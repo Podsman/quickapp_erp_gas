@@ -1,0 +1,846 @@
+<!-- CSS MODULE: Warehouse modal, Timeline FIFO & Cards -->
+<style>
+        /* --- 2. CSS CHO TIMELINE DASHBOARD --- */
+        .timeline-container {
+            position: relative;
+            padding-left: 20px;
+            border-left: 2px solid #e5e7eb;
+            margin-left: 10px;
+        }
+
+        .timeline-item {
+            position: relative;
+            margin-bottom: 25px;
+        }
+
+        .timeline-dot {
+            position: absolute;
+            left: -26px;
+            top: 15px;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 0 2px #e5e7eb;
+            transition: all 0.3s;
+        }
+
+        /* Trạng thái Đủ hàng (Xanh) */
+        .status-ok .timeline-dot {
+            background-color: #10b981;
+            box-shadow: 0 0 0 2px #10b981;
+        }
+
+        .status-ok .timeline-card {
+            border-left: 4px solid #10b981;
+        }
+
+        /* Trạng thái Thiếu hàng (Đỏ) */
+        .status-warning .timeline-dot {
+            background-color: #ef4444;
+            box-shadow: 0 0 0 2px #ef4444;
+        }
+
+        .status-warning .timeline-card {
+            border-left: 4px solid #ef4444;
+        }
+
+        .timeline-card {
+            background: white;
+            border-radius: 12px;
+            padding: 15px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            transition: transform 0.2s;
+            cursor: pointer;
+        }
+
+        .timeline-card:active {
+            transform: scale(0.98);
+        }
+
+        .time-tag {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        .tag-urgent {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        /* Gấp (dưới 1 ngày) */
+        .tag-normal {
+            background: #e0f2fe;
+            color: #075985;
+        }
+
+        /* Bình thường */
+        @keyframes slideDown {
+            from {
+                transform: translateY(-50px);
+                opacity: 0;
+            }
+
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        /* Animation cho Modal */
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+
+        @keyframes scaleIn {
+            from {
+                transform: scale(0.9);
+                opacity: 0;
+            }
+
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        @keyframes slideUp {
+            from {
+                transform: translateY(100%);
+            }
+
+            to {
+                transform: translateY(0);
+            }
+        }
+
+        /* Tối ưu vùng an toàn cho iPhone */
+        .safe-pb {
+            padding-bottom: env(safe-area-inset-bottom, 20px);
+        }
+
+        /* Custom Scrollbar cho Delivery Note */
+        #dlvItemsPreview::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        #dlvItemsPreview::-webkit-scrollbar-thumb {
+            background-color: #ccc;
+            border-radius: 4px;
+        }
+
+        /* --- TIMELINE DASHBOARD MODERN STYLE --- */
+        .timeline-modern {
+            position: relative;
+            padding: 20px 0;
+        }
+
+        /* Đường kẻ dọc nối các điểm */
+        .timeline-modern::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 20px;
+            width: 4px;
+            background: #e5e7eb;
+            border-radius: 2px;
+        }
+
+        .t-item {
+            position: relative;
+            margin-bottom: 30px;
+            padding-left: 50px;
+            /* Chừa chỗ cho dấu chấm */
+            opacity: 0;
+            animation: slideInRight 0.3s ease-out forwards;
+        }
+
+        /* Dấu chấm tròn (Node) */
+        .t-dot {
+            position: absolute;
+            left: 8px;
+            /* Căn giữa đường kẻ (20px/2 - width/2) */
+            top: 20px;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: white;
+            border: 4px solid #9ca3af;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            color: white;
+            transition: all 0.3s;
+        }
+
+        /* Card nội dung */
+        .t-card {
+            background: white;
+            border-radius: 16px;
+            padding: 0;
+            /* Để header tràn viền */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+            border: 1px solid #f3f4f6;
+            overflow: hidden;
+            /* Bo góc cho header */
+            transition: transform 0.2s, box-shadow 0.2s;
+            cursor: pointer;
+        }
+
+        .t-card:active {
+            transform: scale(0.98);
+        }
+
+        .t-card:hover {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Header của Card (Năm/Ngày) */
+        .t-header {
+            padding: 12px 15px;
+            color: white;
+            font-weight: 800;
+            font-size: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .t-body {
+            padding: 15px;
+        }
+
+        /* Trạng thái màu sắc */
+        /* 1. Đủ hàng (Ready) */
+        .status-ready .t-dot {
+            border-color: #10b981;
+            background: #10b981;
+        }
+
+        .status-ready .t-header {
+            background: linear-gradient(135deg, #10b981, #059669);
+        }
+
+        /* 2. Thiếu hàng (Warning) */
+        .status-warning .t-dot {
+            border-color: #ef4444;
+            background: #ef4444;
+        }
+
+        .status-warning .t-header {
+            background: linear-gradient(135deg, #ef4444, #b91c1c);
+        }
+
+        /* 3. Đã xong (Done) */
+        .status-done .t-dot {
+            border-color: #3b82f6;
+            background: #3b82f6;
+        }
+
+        .status-done .t-header {
+            background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+            opacity: 0.8;
+        }
+
+        .status-done .t-card {
+            opacity: 0.7;
+            filter: grayscale(100%);
+        }
+
+        /* Làm mờ đơn đã xong */
+
+        /* Badge trạng thái */
+        .t-badge {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: normal;
+        }
+
+        @keyframes slideInRight {
+            from {
+                opacity: 0;
+                transform: translateX(20px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        /* CSS cho thanh tiến trình trong chi tiết */
+        .stock-bar {
+            height: 6px;
+            background: #e5e7eb;
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 4px;
+        }
+
+        .stock-fill {
+            height: 100%;
+            transition: width 0.5s;
+        }
+
+        /* --- CSS CHO TIMELINE MỚI (ZIGZAG & MODAL CHỒNG) --- */
+
+        /* 1. Overlay Timeline (Lớp nền full màn hình) */
+        #timeline-overlay {
+            z-index: 20000;
+            /* Cao hơn giao diện chính */
+            background-color: #f3f4f6;
+            /* Gray-100 */
+        }
+
+
+        /* 3. Hiệu ứng Modal */
+        .modal-enter {
+            animation: modalPopIn 0.2s ease-out forwards;
+        }
+
+        @keyframes modalPopIn {
+            from {
+                opacity: 0;
+                transform: scale(0.95);
+            }
+
+            to {
+                opacity: 1;
+                transform: scale(1);
+            }
+        }
+
+        /* 4. Thanh cuộn ẩn cho Modal */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* 5. Đường kẻ dọc (Spine) */
+        .timeline-spine {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 4px;
+            height: 100%;
+            background-color: #d1d5db;
+            /* Gray-300 */
+            border-radius: 99px;
+            top: 20px;
+            bottom: 20px;
+        }
+
+        /* 6. Card Timeline */
+        .timeline-card-new {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            cursor: pointer;
+        }
+
+        .timeline-card-new:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        /* BẮT BUỘC PHẢI CÓ ĐỂ MODAL HIỆN LÊN TRÊN */
+        #detail-modal-new {
+            z-index: 21050 !important;
+            /* Cao nhất */
+        }
+
+        #timeline-overlay {
+            z-index: 20000 !important;
+            /* Thấp hơn modal */
+        }
+
+        /* Style cho ô ghi chú kho để chắc chắn nhập được */
+        #whNoteInput_Dyn,
+        #whBuyerInput_Dyn {
+            pointer-events: auto !important;
+            /* Cho phép click */
+            z-index: 100 !important;
+        }
+
+        /* Style cho Timeline Group (Gộp đơn) */
+        .t-group-card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e5e7eb;
+            overflow: hidden;
+            transition: transform 0.2s;
+        }
+
+        .t-group-card:hover {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+
+        .t-group-header {
+            padding: 10px 15px;
+            background: #f9fafb;
+            border-bottom: 1px solid #f3f4f6;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .t-sub-item {
+            padding: 10px 15px;
+            border-bottom: 1px dashed #f3f4f6;
+            cursor: pointer;
+            transition: background 0.2s;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .t-sub-item:last-child {
+            border-bottom: none;
+        }
+
+        .t-sub-item:hover {
+            background-color: #eff6ff;
+        }
+
+        /* Status dots nhỏ */
+        .status-dot-sm {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 6px;
+        }
+
+        .bg-ok {
+            background-color: #10b981;
+        }
+
+        .bg-missing {
+            background-color: #ef4444;
+        }
+
+        .bg-done {
+            background-color: #9ca3af;
+        }
+
+        /* --- CSS TIMELINE SPLIT (XANH TRÁI - ĐỎ PHẢI) --- */
+
+        /* Container cho 1 Hàng (Group theo Khách + Ngày) */
+        .timeline-row-split {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            /* Căn đỉnh để các thẻ bắt đầu từ trên xuống */
+            width: 100%;
+            position: relative;
+            margin-bottom: 40px;
+            /* Khoảng cách giữa các nhóm khách */
+        }
+
+        /* Cột Trái (Chứa thẻ Xanh) */
+        .t-col-left {
+            width: 45%;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            /* Đẩy thẻ về phía trục giữa */
+            gap: 15px;
+            /* Khoảng cách giữa các đơn con */
+            padding-right: 20px;
+        }
+
+        /* Cột Phải (Chứa thẻ Đỏ) */
+        .t-col-right {
+            width: 45%;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            /* Đẩy thẻ về phía trục giữa */
+            gap: 15px;
+            padding-left: 20px;
+        }
+
+        /* Cột Giữa (Trục & Thông tin Khách) */
+        .t-col-center {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            z-index: 10;
+            height: 100%;
+        }
+
+        /* Icon tròn ở giữa */
+        .center-dot-user {
+            width: 40px;
+            height: 40px;
+            background: #fff;
+            border: 4px solid #d1d5db;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+            font-weight: bold;
+            color: #6b7280;
+            margin-bottom: 5px;
+            z-index: 20;
+        }
+
+        /* Label Tên Khách & Ngày (Nằm giữa) */
+        .center-label {
+            background: #f3f4f6;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            color: #374151;
+            text-align: center;
+            border: 1px solid #e5e7eb;
+            white-space: nowrap;
+            z-index: 20;
+        }
+
+        /* THẺ CON NHÔNG (CAPSULE CARD) */
+        .t-capsule {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+            padding: 12px;
+            width: 100%;
+            position: relative;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-left: 5px solid transparent;
+            /* Viền màu sẽ được set inline */
+        }
+
+        .t-capsule:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 8px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Mũi tên trỏ vào trục giữa (Trang trí) */
+        .t-capsule::after {
+            content: '';
+            position: absolute;
+            top: 15px;
+            width: 0;
+            height: 0;
+            border-style: solid;
+        }
+
+        /* Mũi tên cho thẻ bên Trái */
+        .t-col-left .t-capsule::after {
+            right: -10px;
+            /* Chĩa sang phải */
+            border-width: 6px 0 6px 10px;
+            border-color: transparent transparent transparent #fff;
+            /* Màu trùng nền thẻ */
+        }
+
+        /* Mũi tên cho thẻ bên Phải */
+        .t-col-right .t-capsule::after {
+            left: -10px;
+            /* Chĩa sang trái */
+            border-width: 6px 10px 6px 0;
+            border-color: transparent #fff transparent transparent;
+        }
+
+        /* --- CSS DARK MODE & FIX TIMELINE --- */
+
+        /* 1. Mặc định (Dark Mode) cho Timeline Overlay */
+        body:not(.light-mode) #timeline-overlay {
+            background-color: #111827 !important;
+            /* Nền tối */
+            color: #f3f4f6;
+        }
+
+        /* Header trong Dark Mode */
+        body:not(.light-mode) #timeline-overlay .sticky {
+            background-color: #1f2937 !important;
+            /* Header tối */
+            border-color: #374151 !important;
+        }
+
+        body:not(.light-mode) #timeline-overlay h2 {
+            color: #f3f4f6 !important;
+        }
+
+        /* 2. Fix Ô Tìm Kiếm (Search Input) */
+        /* Light Mode: Chữ đen, nền trắng */
+        body.light-mode #timelineSearchInput {
+            background-color: #ffffff !important;
+            color: #111827 !important;
+            /* Chữ đen đậm */
+            border-color: #d1d5db !important;
+        }
+
+        body.light-mode #timelineSearchInput::placeholder {
+            color: #6b7280 !important;
+        }
+
+        /* Dark Mode: Chữ trắng, nền xám */
+        body:not(.light-mode) #timelineSearchInput {
+            background-color: #374151 !important;
+            color: #ffffff !important;
+            border-color: #4b5563 !important;
+        }
+
+        body:not(.light-mode) #timelineSearchInput::placeholder {
+            color: #9ca3af !important;
+        }
+
+        /* 3. Thẻ Con Nhông (Capsule) trong Dark Mode */
+        body:not(.light-mode) .t-capsule {
+            background-color: #1f2937 !important;
+            /* Nền thẻ tối */
+            border: 1px solid #374151;
+            /* Viền nhẹ */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+        }
+
+        /* Chỉnh màu chữ trong thẻ */
+        body:not(.light-mode) .t-capsule .text-gray-800 {
+            color: #e5e7eb !important;
+        }
+
+        /* Tiêu đề */
+        body:not(.light-mode) .t-capsule .text-gray-500 {
+            color: #9ca3af !important;
+        }
+
+        /* Text phụ */
+        body:not(.light-mode) .t-capsule .text-gray-400 {
+            color: #6b7280 !important;
+        }
+
+        /* Icon */
+
+        /* 4. Mũi tên trỏ (Arrow) phải đổi màu theo nền thẻ */
+        /* Bên trái */
+        body:not(.light-mode) .t-col-left .t-capsule::after {
+            border-color: transparent transparent transparent #1f2937 !important;
+        }
+
+        /* Bên phải */
+        body:not(.light-mode) .t-col-right .t-capsule::after {
+            border-color: transparent #1f2937 transparent transparent !important;
+        }
+
+        /* 5. Trục giữa & Label */
+        body:not(.light-mode) .timeline-spine {
+            background-color: #374151 !important;
+        }
+
+        body:not(.light-mode) .center-dot-user {
+            background-color: #374151 !important;
+            border-color: #4b5563 !important;
+            color: #e5e7eb !important;
+        }
+
+        body:not(.light-mode) .center-label {
+            background-color: #374151 !important;
+            color: #e5e7eb !important;
+            border-color: #4b5563 !important;
+        }
+
+        body:not(.light-mode) .center-label div[style*="color:#6b7280"] {
+            color: #9ca3af !important;
+            /* Ngày tháng nhạt hơn chút */
+        }
+
+        /* Style cho ô chọn ngày trên Timeline */
+        #timelineDateInput {
+            transition: all 0.2s;
+            outline: none;
+            cursor: pointer;
+        }
+
+        /* Light Mode */
+        body.light-mode #timelineDateInput {
+            background-color: #ffffff !important;
+            color: #111827 !important;
+            border-color: #d1d5db !important;
+        }
+
+        /* Dark Mode */
+        body:not(.light-mode) #timelineDateInput {
+            background-color: #374151 !important;
+            color: #ffffff !important;
+            border-color: #4b5563 !important;
+            color-scheme: dark;
+            /* Đổi màu icon lịch sang trắng */
+        }
+
+        /* --- MODERN WAREHOUSE MODAL CSS --- */
+
+        /* Hiệu ứng zoom nhẹ khi mở modal */
+        @keyframes modernZoomIn {
+            from {
+                opacity: 0;
+                transform: scale(0.95) translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+
+        /* Nền Modal (Hỗ trợ Dark Mode) */
+        .wh-modal-bg {
+            background-color: rgba(255, 255, 255, 0.98);
+            /* Light Mode: Trắng đục */
+        }
+
+        body:not(.light-mode) .wh-modal-bg {
+            background-color: #111827;
+            /* Dark Mode: Xám đen (Gray-900) */
+            border: 1px solid #374151;
+            /* Viền nhẹ */
+        }
+
+        /* Nút bấm hiện đại */
+        .wh-btn-modern {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .wh-btn-modern:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.15);
+        }
+
+        .wh-btn-modern:active {
+            transform: scale(0.98);
+        }
+
+        /* Icon trôi lên khi hover */
+        .wh-btn-modern:hover i {
+            transform: scale(1.1);
+            transition: transform 0.3s;
+        }
+
+        /* --- MOBILE RESPONSIVE FIXES (BỔ SUNG) --- */
+        @media (max-width: 768px) {
+
+            /* 1. Fix Login Screen */
+            .login-container {
+                width: 95% !important;
+                height: auto !important;
+                max-height: 90vh !important;
+                overflow-y: auto !important;
+                margin-top: 10px;
+            }
+
+            .login-left {
+                display: none;
+            }
+
+            /* Ẩn phần logo bên trái để tiết kiệm chỗ */
+            .login-right {
+                padding: 20px !important;
+            }
+
+            /* 2. Fix Modal Delivery Note (Xếp chồng cột) */
+            #deliveryModal .grid-cols-2 {
+                grid-template-columns: 1fr !important;
+                gap: 10px !important;
+            }
+
+            #deliveryModal .modal-box {
+                height: 100% !important;
+                max-height: 100% !important;
+                border-radius: 0 !important;
+            }
+
+            /* 3. Fix Timeline Dashboard (Chuyển sang dạng thẻ dọc) */
+            .timeline-row-split {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                margin-bottom: 20px !important;
+                background: #fff;
+                padding: 10px;
+                border-radius: 12px;
+                box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+            }
+
+            .t-col-left,
+            .t-col-right {
+                width: 100% !important;
+                padding: 0 !important;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+
+            .t-col-center {
+                position: static !important;
+                transform: none !important;
+                flex-direction: row !important;
+                justify-content: flex-start !important;
+                margin-bottom: 10px !important;
+                width: 100%;
+            }
+
+            .timeline-spine {
+                display: none !important;
+            }
+
+            .t-capsule::after {
+                display: none !important;
+            }
+
+            /* Ẩn mũi tên */
+
+            /* 4. Fix Inventory Report (Cho phép cuộn ngang bảng) */
+            #inventoryReportModal table {
+                min-width: 700px;
+                /* Ép bảng rộng ra để cuộn */
+            }
+
+            /* 5. Fix Font Size Input (Chống zoom iOS) */
+            input,
+            select,
+            textarea {
+                font-size: 16px !important;
+            }
+
+            /* 6. Fix Modal Chung */
+            .modal-box {
+                width: 95% !important;
+                max-width: 95% !important;
+                max-height: 90vh !important;
+                overflow-y: auto !important;
+                padding: 15px !important;
+            }
+
+            /* 7. Fix Nút Bấm Export Grid */
+            .export-grid {
+                grid-template-columns: 1fr !important;
+            }
+        }
+
+</style>

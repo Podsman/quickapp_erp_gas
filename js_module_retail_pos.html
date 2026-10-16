@@ -1,0 +1,919 @@
+<!-- JAVASCRIPT MODULE: Dedicated Modern Retail POS (Responsive Auto-Stretching & Zero-Overflow Engine) -->
+<script>
+// ==========================================================================
+// RETAIL POS STATE & STORE ISOLATION ENGINE
+// ==========================================================================
+(function() {
+    let rposCurrentStore = 'RGSHN';
+    let rposRegisterId = 'Quầy 01';
+    let rposSelectedLineIndex = -1;
+    let rposCurrentPinAction = null;
+    let rposEnteredPin = '';
+    let rposClockInterval = null;
+    let rposCurrentMainTab = 'cart'; // 'cart', 'catalog', 'delivery', 'payments'
+    let rposCurrentRibbonTab = 'transactions'; // 'actions', 'discounts', 'products', 'transactions', 'reports'
+    let rposCatalogSector = 'all';
+    let rposCatalogCategory = 'all';
+
+    // Customer state matching user screenshot
+    let rposCustomer = {
+        id: 'GC',
+        name: 'Khách lẻ',
+        phone: 'Chưa cập nhật SĐT',
+        email: 'Chưa cập nhật Email',
+        tier: 'Khách lẻ',
+        points: 0
+    };
+
+    // Default cart (empty to match Screenshot 1)
+    let rposCart = [];
+
+    // Master products sample for Retail POS catalog (matching user Screenshot 5)
+    const RPOS_SAMPLE_PRODUCTS = [
+        { id: 'HH-01', name: 'Na No 9Ly mã 10', code: 'HH', category: 'hang_hoa', sector: 'material', price: 380250, unit: 'Tấm', stock: 2, loc: 'Kho NaNo' },
+        { id: 'HH-02', name: 'Na No 6Ly mã 10', code: 'HH', category: 'hang_hoa', sector: 'material', price: 379600, unit: 'Tấm', stock: 14, loc: 'Kho NaNo' },
+        { id: 'HH-03', name: 'Na No 9Ly mã 09', code: 'HH', category: 'hang_hoa', sector: 'material', price: 378950, unit: 'Tấm', stock: 1057, loc: 'Kho NaNo' },
+        { id: 'HH-04', name: 'Na No 6Ly mã 09', code: 'HH', category: 'hang_hoa', sector: 'material', price: 378300, unit: 'Tấm', stock: 1091, loc: 'Kho NaNo' },
+        { id: 'HH-05', name: 'Na No 9Ly mã 08', code: 'HH', category: 'hang_hoa', sector: 'material', price: 378000, unit: 'Tấm', stock: 15800, loc: 'Kho NaNo' },
+        { id: 'HH-06', name: 'Na No 6Ly mã 08', code: 'HH', category: 'hang_hoa', sector: 'material', price: 375500, unit: 'Tấm', stock: 113, loc: 'Kho NaNo' },
+        { id: 'HH-07', name: 'Na No 9Ly mã 07', code: 'HH', category: 'hang_hoa', sector: 'material', price: 372000, unit: 'Tấm', stock: 14, loc: 'Kho NaNo' },
+        { id: 'HH-08', name: 'Na No 6Ly mã 07', code: 'HH', category: 'hang_hoa', sector: 'material', price: 370000, unit: 'Tấm', stock: 30, loc: 'Kho NaNo' },
+        { id: 'GO-01', name: 'Tấm gỗ MDF Melamine An Cường 18mm', code: 'GO', category: 'hang_hoa', sector: 'wood', price: 420000, unit: 'Tấm', stock: 85, loc: 'Kho Gỗ' },
+        { id: 'GO-02', name: 'Nẹp chỉ nhựa PVC viền gỗ 21mm', code: 'GO', category: 'hang_hoa', sector: 'wood', price: 45000, unit: 'Cuộn', stock: 240, loc: 'Kho Phụ Kiện' },
+        { id: 'FNB-01', name: 'Cà phê Hạt Robusta Honey Đắk Lắk 500g', code: 'CF', category: 'hang_hoa', sector: 'food', price: 185000, unit: 'Gói', stock: 120, loc: 'Quầy Thu Ngân' },
+        { id: 'FNB-02', name: 'Trà Oolong Thượng Hạng Cầu Đất 250g', code: 'TEA', category: 'hang_hoa', sector: 'food', price: 210000, unit: 'Hộp', stock: 65, loc: 'Quầy Thu Ngân' }
+    ];
+
+    // Format currency to Vietnamese Dong format (xxx.xxx đ)
+    function formatRposCurrency(amount) {
+        return Number(amount || 0).toLocaleString('vi-VN') + ' đ';
+    }
+
+    // SVG QR Code generator for quick crisp rendering without external scripts
+    function generateSimpleQrSvg(text) {
+        return `
+            <svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="http://www.w3.org/2000/svg">
+                <rect width="100" height="100" fill="#ffffff"/>
+                <!-- Corner 1 -->
+                <rect x="10" y="10" width="24" height="24" fill="#0f172a"/>
+                <rect x="14" y="14" width="16" height="16" fill="#ffffff"/>
+                <rect x="18" y="18" width="8" height="8" fill="#0f172a"/>
+                <!-- Corner 2 -->
+                <rect x="66" y="10" width="24" height="24" fill="#0f172a"/>
+                <rect x="70" y="14" width="16" height="16" fill="#ffffff"/>
+                <rect x="74" y="18" width="8" height="8" fill="#0f172a"/>
+                <!-- Corner 3 -->
+                <rect x="10" y="66" width="24" height="24" fill="#0f172a"/>
+                <rect x="14" y="70" width="16" height="16" fill="#ffffff"/>
+                <rect x="18" y="74" width="8" height="8" fill="#0f172a"/>
+                <!-- Data dots pattern -->
+                <rect x="42" y="12" width="6" height="6" fill="#0f172a"/>
+                <rect x="52" y="18" width="6" height="6" fill="#0f172a"/>
+                <rect x="42" y="32" width="16" height="6" fill="#0f172a"/>
+                <rect x="12" y="42" width="6" height="16" fill="#0f172a"/>
+                <rect x="24" y="52" width="6" height="6" fill="#0f172a"/>
+                <rect x="36" y="44" width="8" height="8" fill="#0f172a"/>
+                <rect x="52" y="44" width="14" height="8" fill="#0f172a"/>
+                <rect x="74" y="42" width="14" height="6" fill="#0f172a"/>
+                <rect x="82" y="54" width="6" height="14" fill="#0f172a"/>
+                <rect x="42" y="62" width="8" height="14" fill="#0f172a"/>
+                <rect x="58" y="66" width="14" height="6" fill="#0f172a"/>
+                <rect x="74" y="74" width="14" height="14" fill="#0f172a"/>
+                <rect x="42" y="82" width="22" height="6" fill="#0f172a"/>
+            </svg>
+        `;
+    }
+
+    // Initialize Retail POS workspace
+    function initRetailPosWorkspace() {
+        // Resolve store & user
+        rposCurrentStore = window.currentUserStore || localStorage.getItem('currentStore') || 'RGSHN';
+        const user = window.currentUser || localStorage.getItem('currentUser') || 'Store Syrena';
+        const role = window.currentRole || localStorage.getItem('currentRole') || 'admin';
+        const admin = (role === 'admin' || role === 'store_manager' || (user && user.toLowerCase().includes('admin')));
+
+        // Update Header UI
+        const storeBadgeText = document.getElementById('rposStoreBadgeText');
+        const storeSelect = document.getElementById('rposStoreSelect');
+        const userAvatar = document.getElementById('rposUserAvatar');
+        const userName = document.getElementById('rposUserName');
+        const userRole = document.getElementById('rposUserRole');
+
+        if (storeBadgeText) {
+            storeBadgeText.innerText = `Store Syrena (${rposCurrentStore})`;
+        }
+
+        if (admin && storeSelect) {
+            storeSelect.style.display = 'inline-block';
+            storeSelect.value = rposCurrentStore;
+            if (storeBadgeText) storeBadgeText.style.display = 'none';
+        } else if (storeSelect) {
+            storeSelect.style.display = 'none';
+            if (storeBadgeText) storeBadgeText.style.display = 'inline-flex';
+        }
+
+        if (userName) userName.innerText = user;
+        if (userRole) userRole.innerText = admin ? 'Store Manager (Admin)' : 'Cashier (Staff)';
+        if (userAvatar) {
+            userAvatar.innerText = admin ? 'AD' : (user.length >= 2 ? user.substring(0, 2).toUpperCase() : 'ST');
+        }
+
+        // Customer UI
+        updateCustomerUI();
+
+        // Start live clock
+        startRposClock();
+
+        // Load stored cart or start empty
+        loadStoredCart();
+
+        // Render Active Views
+        renderRposLines();
+        renderRposCatalog();
+        switchRposRibbon('transactions'); // Default purple as in Screenshot 1 & 4
+    }
+
+    // Live clock ticker
+    function startRposClock() {
+        if (rposClockInterval) clearInterval(rposClockInterval);
+        function updateClock() {
+            const now = new Date();
+            const clockEl = document.getElementById('rposLiveClock');
+            const dateEl = document.getElementById('rposLiveDate');
+            if (clockEl) {
+                let h = now.getHours();
+                const m = String(now.getMinutes()).padStart(2, '0');
+                const ampm = h >= 12 ? 'PM' : 'AM';
+                h = h % 12 || 12;
+                clockEl.innerText = `${String(h).padStart(2, '0')}:${m} ${ampm}`;
+            }
+            if (dateEl) {
+                const mm = String(now.getMonth() + 1).padStart(2, '0');
+                const dd = String(now.getDate()).padStart(2, '0');
+                const yyyy = now.getFullYear();
+                dateEl.innerText = `${mm}/${dd}/${yyyy}`;
+            }
+        }
+        updateClock();
+        rposClockInterval = setInterval(updateClock, 1000);
+    }
+
+    // Customer display
+    function updateCustomerUI() {
+        const nameEl = document.getElementById('rposCustName');
+        const phoneEl = document.getElementById('rposCustPhone');
+        const emailEl = document.getElementById('rposCustEmail');
+        const avatarBox = document.getElementById('rposCustAvatarBox');
+
+        if (rposCustomer) {
+            if (nameEl) nameEl.innerText = rposCustomer.name;
+            if (phoneEl) phoneEl.innerText = rposCustomer.phone;
+            if (emailEl) emailEl.innerText = rposCustomer.email;
+            if (avatarBox) avatarBox.innerText = rposCustomer.id || 'GC';
+        } else {
+            if (nameEl) nameEl.innerText = 'Khách lẻ';
+            if (phoneEl) phoneEl.innerText = 'Chưa cập nhật SĐT';
+            if (emailEl) emailEl.innerText = 'Chưa cập nhật Email';
+            if (avatarBox) avatarBox.innerText = 'GC';
+        }
+    }
+
+    // Stored cart management (store-isolated)
+    function loadStoredCart() {
+        try {
+            const saved = localStorage.getItem(`rpos_cart_${rposCurrentStore}`);
+            if (saved) {
+                rposCart = JSON.parse(saved);
+            }
+        } catch (e) {
+            rposCart = [];
+        }
+    }
+
+    function saveCurrentCart() {
+        try {
+            localStorage.setItem(`rpos_cart_${rposCurrentStore}`, JSON.stringify(rposCart));
+        } catch (e) {}
+    }
+
+    // Switch Store Handler
+    window.switchRposStore = function(newStore) {
+        saveCurrentCart();
+        rposCurrentStore = newStore;
+        localStorage.setItem('currentStore', newStore);
+        initRetailPosWorkspace();
+        if (typeof showToast === 'function') showToast(`Đã chuyển làm việc sang chi nhánh: ${newStore}`, 'info');
+    };
+
+    // ==========================================================================
+    // MAIN TABS SWITCHING (GIỎ HÀNG / DANH MỤC / GIAO HÀNG / THANH TOÁN)
+    // ==========================================================================
+    window.switchRposMainTab = function(tabKey) {
+        rposCurrentMainTab = tabKey;
+
+        // Tabs Header
+        const tabMap = {
+            'cart': 'rposMainTabCart',
+            'catalog': 'rposMainTabCatalog',
+            'delivery': 'rposMainTabDelivery',
+            'payments': 'rposMainTabPayments'
+        };
+
+        Object.keys(tabMap).forEach(key => {
+            const btn = document.getElementById(tabMap[key]);
+            if (btn) {
+                if (key === tabKey) btn.classList.add('active');
+                else btn.classList.remove('active');
+            }
+        });
+
+        // Views
+        const viewCart = document.getElementById('rposViewCart');
+        const viewCatalog = document.getElementById('rposViewCatalog');
+        const viewDelivery = document.getElementById('rposViewDelivery');
+        const viewPayments = document.getElementById('rposViewPayments');
+
+        if (viewCart) viewCart.style.display = (tabKey === 'cart') ? 'flex' : 'none';
+        if (viewCatalog) viewCatalog.style.display = (tabKey === 'catalog') ? 'flex' : 'none';
+        if (viewDelivery) viewDelivery.style.display = (tabKey === 'delivery') ? 'block' : 'none';
+        if (viewPayments) viewPayments.style.display = (tabKey === 'payments') ? 'block' : 'none';
+
+        if (tabKey === 'cart') {
+            renderRposLines();
+        } else if (tabKey === 'catalog') {
+            renderRposCatalog();
+        }
+    };
+
+    // ==========================================================================
+    // RENDER CART LINES (TABLE) & TOTALS
+    // ==========================================================================
+    function renderRposLines() {
+        const tableBody = document.getElementById('rposTableBody');
+        if (!tableBody) return;
+
+        if (rposCart.length === 0) {
+            // Empty state matching Screenshot 1
+            tableBody.innerHTML = `
+                <div class="rpos-empty-cart-state">
+                    <i class="fa-solid fa-basket-shopping"></i>
+                    <span>Giỏ hàng trống</span>
+                </div>
+            `;
+            rposSelectedLineIndex = -1;
+        } else {
+            let html = '';
+            rposCart.forEach((item, idx) => {
+                const isSelected = (idx === rposSelectedLineIndex);
+                const lineTotal = item.qty * item.price;
+                html += `
+                    <div class="rpos-cart-row ${isSelected ? 'is-selected' : ''}" onclick="window.rposSelectLine(${idx})">
+                        <div>
+                            <div class="font-bold text-slate-800 leading-tight">${item.title}</div>
+                            <div class="rpos-sub-text">Mã SKU: ${item.sku} • Đơn giá: ${formatRposCurrency(item.price)}</div>
+                        </div>
+                        <div class="text-center font-bold text-slate-900">${item.qty}</div>
+                        <div class="text-slate-600">${item.salesRep || '000713'}</div>
+                        <div class="text-right font-bold text-slate-900">${formatRposCurrency(lineTotal)}</div>
+                    </div>
+                `;
+            });
+            tableBody.innerHTML = html;
+        }
+
+        // Calculate Totals
+        let subtotal = 0;
+        let totalQty = 0;
+        rposCart.forEach(i => {
+            subtotal += (i.qty * i.price);
+            totalQty += i.qty;
+        });
+
+        const discount = 0;
+        const tax = subtotal * 0.08;
+        const deposit = 0;
+        const payments = 0;
+        const due = (subtotal - discount + tax - deposit - payments);
+
+        // Update Financial Footers
+        const linesCountEl = document.getElementById('rposTotalLinesCount');
+        const subtotalEl = document.getElementById('rposSubtotalVal');
+        const discountEl = document.getElementById('rposDiscountVal');
+        const taxEl = document.getElementById('rposTaxVal');
+        const depositEl = document.getElementById('rposDepositVal');
+        const paymentsEl = document.getElementById('rposPaymentsVal');
+        const amountDueEl = document.getElementById('rposAmountDueVal');
+
+        if (linesCountEl) linesCountEl.innerText = rposCart.length;
+        if (subtotalEl) subtotalEl.innerText = formatRposCurrency(subtotal);
+        if (discountEl) discountEl.innerText = formatRposCurrency(discount);
+        if (taxEl) taxEl.innerText = formatRposCurrency(tax);
+        if (depositEl) depositEl.innerText = formatRposCurrency(deposit);
+        if (paymentsEl) paymentsEl.innerText = formatRposCurrency(payments);
+        if (amountDueEl) amountDueEl.innerText = formatRposCurrency(due > 0 ? due : 0);
+
+        saveCurrentCart();
+    }
+
+    window.rposSelectLine = function(index) {
+        rposSelectedLineIndex = index;
+        renderRposLines();
+    };
+
+    // ==========================================================================
+    // CATALOG VIEW LOGIC (SECTOR / CATEGORY FILTERING & GRID RENDERING)
+    // ==========================================================================
+    function renderRposCatalog(filterSearch = '') {
+        const grid = document.getElementById('rposCatalogProductGrid');
+        if (!grid) return;
+
+        let filtered = RPOS_SAMPLE_PRODUCTS.filter(p => {
+            const matchSector = (rposCatalogSector === 'all' || p.sector === rposCatalogSector);
+            const matchCategory = (rposCatalogCategory === 'all' || p.category === rposCatalogCategory);
+            const matchSearch = (!filterSearch || p.name.toLowerCase().includes(filterSearch.toLowerCase()) || p.id.toLowerCase().includes(filterSearch.toLowerCase()));
+            return matchSector && matchCategory && matchSearch;
+        });
+
+        if (filtered.length === 0) {
+            grid.innerHTML = `
+                <div style="grid-column: 1 / -1; padding: 40px; text-align: center; color: #94a3b8; font-size: 13px;">
+                    Không tìm thấy sản phẩm phù hợp với bộ lọc hiện tại.
+                </div>
+            `;
+            return;
+        }
+
+        let html = '';
+        filtered.forEach(p => {
+            const qrSvg = generateSimpleQrSvg(p.id);
+            html += `
+                <div class="rpos-prod-card" onclick="window.rposAddProductToCart('${p.id}')" title="Bấm để thêm vào giỏ hàng">
+                    <div class="rpos-prod-qr-box">
+                        ${qrSvg}
+                        <div class="rpos-prod-loc-badge">${p.loc || 'Kho NaNo'}</div>
+                        <div class="rpos-prod-stock-badge">Tồn: ${p.stock}</div>
+                    </div>
+                    <div class="rpos-prod-code">${p.code || 'HH'}</div>
+                    <div class="rpos-prod-title">${p.name}</div>
+                    <div class="rpos-prod-price-row">
+                        <span class="rpos-prod-price">${Number(p.price).toLocaleString('vi-VN')} đ</span>
+                        <span class="rpos-prod-unit">${p.unit || 'Tấm'}</span>
+                    </div>
+                </div>
+            `;
+        });
+
+        grid.innerHTML = html;
+    }
+
+    window.filterCatalogBySector = function(sector, btn) {
+        rposCatalogSector = sector;
+        if (btn && btn.parentElement) {
+            btn.parentElement.querySelectorAll('.rpos-pill-btn').forEach(b => b.classList.remove('active-pink'));
+            btn.classList.add('active-pink');
+        }
+        renderRposCatalog();
+    };
+
+    window.filterCatalogByCategory = function(category, btn) {
+        rposCatalogCategory = category;
+        if (btn && btn.parentElement) {
+            btn.parentElement.querySelectorAll('.rpos-pill-btn').forEach(b => b.classList.remove('active-pink'));
+            btn.classList.add('active-pink');
+        }
+        renderRposCatalog();
+    };
+
+    window.filterRposCatalogProducts = function(query) {
+        renderRposCatalog(query);
+    };
+
+    window.scrollRposGrid = function(direction) {
+        const grid = document.getElementById('rposCatalogProductGrid');
+        if (grid) {
+            grid.scrollBy({ top: direction * 200, behavior: 'smooth' });
+        }
+    };
+
+    // Add product to cart from Catalog
+    window.rposAddProductToCart = function(prodId) {
+        const found = RPOS_SAMPLE_PRODUCTS.find(p => p.id === prodId);
+        if (!found) return;
+
+        const existing = rposCart.find(i => i.sku === found.id);
+        if (existing) {
+            existing.qty += 1;
+        } else {
+            rposCart.push({
+                id: 'PROD-' + Date.now(),
+                title: found.name,
+                sku: found.id,
+                barcode: '893' + Math.floor(100000000 + Math.random() * 900000000),
+                qty: 1,
+                salesRep: '000713',
+                price: found.price,
+                taxRate: 0.08
+            });
+            rposSelectedLineIndex = rposCart.length - 1;
+        }
+
+        renderRposLines();
+        if (typeof showToast === 'function') showToast(`Đã thêm vào giỏ: ${found.name}`, 'success');
+    };
+
+    // ==========================================================================
+    // RIGHT RIBBON SWITCHING (ACTIONS, DISCOUNTS, PRODUCTS, TRANSACTIONS, REPORTS)
+    // ==========================================================================
+    window.switchRposRibbon = function(ribbonKey) {
+        rposCurrentRibbonTab = ribbonKey;
+
+        // If clicking Reports -> Require Manager PIN
+        if (ribbonKey === 'reports') {
+            rposCheckManagerAuth('reports');
+            return;
+        }
+
+        // Ribbon Tabs Highlight
+        const ribbonTabs = document.querySelectorAll('.rpos-ribbon-tab');
+        ribbonTabs.forEach(t => t.classList.remove('active'));
+
+        const ribbonMap = {
+            'actions': 'rposRibbonActions',
+            'discounts': 'rposRibbonDiscounts',
+            'products': 'rposRibbonProducts',
+            'transactions': 'rposRibbonTransactions'
+        };
+
+        const activeTabEl = document.getElementById(ribbonMap[ribbonKey]);
+        if (activeTabEl) activeTabEl.classList.add('active');
+
+        // Matrix Containers & Themes
+        const container = document.getElementById('rposTilesMatrixContainer');
+        const viewActions = document.getElementById('rposMatrixActions');
+        const viewDiscounts = document.getElementById('rposMatrixDiscounts');
+        const viewProducts = document.getElementById('rposMatrixProducts');
+        const viewTransactions = document.getElementById('rposMatrixTransactions');
+
+        if (container) {
+            container.className = 'rpos-tiles-matrix-scroll';
+            if (ribbonKey === 'actions') container.classList.add('theme-brown');
+            else if (ribbonKey === 'discounts') container.classList.add('theme-blue');
+            else if (ribbonKey === 'products') container.classList.add('theme-green');
+            else if (ribbonKey === 'transactions') container.classList.add('theme-purple');
+        }
+
+        if (viewActions) viewActions.style.display = (ribbonKey === 'actions') ? 'grid' : 'none';
+        if (viewDiscounts) viewDiscounts.style.display = (ribbonKey === 'discounts') ? 'grid' : 'none';
+        if (viewProducts) viewProducts.style.display = (ribbonKey === 'products') ? 'grid' : 'none';
+        if (viewTransactions) viewTransactions.style.display = (ribbonKey === 'transactions') ? 'grid' : 'none';
+    };
+
+    // ==========================================================================
+    // NUMPAD CONTROLLER
+    // ==========================================================================
+    window.rposNumpadPress = function(val) {
+        const input = document.getElementById('rposNumpadInput');
+        if (!input) return;
+
+        if (val === 'backspace') {
+            input.value = input.value.slice(0, -1);
+        } else if (val === 'plusminus') {
+            if (input.value.startsWith('-')) input.value = input.value.substring(1);
+            else if (input.value.length > 0) input.value = '-' + input.value;
+        } else if (val === 'abc') {
+            input.focus();
+        } else {
+            input.value += val;
+        }
+    };
+
+    window.rposApplyNumpadQuantity = function() {
+        const input = document.getElementById('rposNumpadInput');
+        if (!input) return;
+        const val = input.value.trim();
+        if (!val) return;
+
+        const qtyNum = parseInt(val, 10);
+        if (isNaN(qtyNum) || qtyNum < 0) {
+            if (typeof showToast === 'function') showToast('Số lượng không hợp lệ!', 'error');
+            return;
+        }
+
+        if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+            if (qtyNum === 0) {
+                rposCart.splice(rposSelectedLineIndex, 1);
+                rposSelectedLineIndex = rposCart.length - 1;
+            } else {
+                rposCart[rposSelectedLineIndex].qty = qtyNum;
+            }
+            renderRposLines();
+        } else if (rposCart.length > 0) {
+            rposCart[rposCart.length - 1].qty = qtyNum;
+            renderRposLines();
+        }
+        input.value = '';
+    };
+
+    // Global Search Bar Handler (Barcode scanning / item add)
+    window.handleRposSearch = function(query) {
+        if (!query || !query.trim()) return;
+        const q = query.trim().toLowerCase();
+
+        let found = RPOS_SAMPLE_PRODUCTS.find(p => 
+            p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
+        );
+
+        if (found) {
+            window.rposAddProductToCart(found.id);
+            const searchIn = document.getElementById('rposSearchInput');
+            if (searchIn) searchIn.value = '';
+        } else {
+            if (typeof showToast === 'function') showToast(`Không tìm thấy sản phẩm với mã: "${query}"`, 'error');
+        }
+    };
+
+    // ==========================================================================
+    // ROLE-BASED ACCESS CONTROL (RBAC) & MANAGER PIN APPROVAL
+    // ==========================================================================
+    const MANAGER_PIN = '8888';
+
+    window.rposCheckManagerAuth = function(actionType) {
+        const role = window.currentRole || localStorage.getItem('currentRole') || 'admin';
+        const user = window.currentUser || localStorage.getItem('currentUser') || 'Store Syrena';
+        const isAdmin = (role === 'admin' || role === 'store_manager' || (user && user.toLowerCase().includes('admin')));
+
+        if (isAdmin) {
+            executeManagerAction(actionType);
+            return;
+        }
+
+        // Prompt PIN modal for cashier staff
+        rposCurrentPinAction = actionType;
+        rposEnteredPin = '';
+        updatePinDisplay();
+
+        const modal = document.getElementById('rposManagerPinModal');
+        const promptEl = document.getElementById('rposPinActionPrompt');
+        if (promptEl) {
+            const actionNames = {
+                'delete_line': 'HỦY DÒNG HÀNG',
+                'cancel_bill': 'HỦY HÓA ĐƠN ĐANG BÁN',
+                'return_goods': 'TRẢ HÀNG',
+                'merge_bill': 'GỘP HÓA ĐƠN',
+                'edit_price': 'SỬA GIÁ BÁN',
+                'return_order': 'ĐỔI TRẢ ĐƠN HÀNG',
+                'refund_cash': 'HOÀN TRẢ TIỀN MẶT',
+                'daily_report': 'XEM BÁO CÁO NGÀY',
+                'reports': 'TRUY CẬP PHÂN HỆ BÁO CÁO'
+            };
+            promptEl.innerText = `Thao tác "${actionNames[actionType] || actionType}" yêu cầu phê duyệt của Quản trị viên. Vui lòng nhập mã PIN quản lý:`;
+        }
+        if (modal) modal.style.display = 'flex';
+    };
+
+    function executeManagerAction(actionType) {
+        switch (actionType) {
+            case 'delete_line':
+                if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+                    const removed = rposCart.splice(rposSelectedLineIndex, 1)[0];
+                    rposSelectedLineIndex = Math.max(0, rposCart.length - 1);
+                    renderRposLines();
+                    if (typeof showToast === 'function') showToast(`Đã xóa dòng: ${removed.title}`, 'success');
+                } else {
+                    if (typeof showToast === 'function') showToast('Vui lòng chọn dòng hàng cần xóa!', 'info');
+                }
+                break;
+
+            case 'cancel_bill':
+                rposCart = [];
+                renderRposLines();
+                if (typeof showToast === 'function') showToast('Đã hủy bỏ toàn bộ hóa đơn hiện tại!', 'info');
+                break;
+
+            case 'return_goods':
+            case 'return_order':
+                if (typeof showToast === 'function') showToast('Mở quy trình tiếp nhận hàng trả và lập phiếu nhập thu hồi', 'info');
+                break;
+
+            case 'merge_bill':
+                if (typeof showToast === 'function') showToast('Đã mở công cụ gộp các bàn / đơn hàng bán lẻ', 'info');
+                break;
+
+            case 'edit_price':
+                if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+                    const newPrice = prompt(`Nhập đơn giá mới cho "${rposCart[rposSelectedLineIndex].title}":`, rposCart[rposSelectedLineIndex].price);
+                    if (newPrice && !isNaN(Number(newPrice))) {
+                        rposCart[rposSelectedLineIndex].price = Number(newPrice);
+                        renderRposLines();
+                        if (typeof showToast === 'function') showToast('Đã cập nhật giá bán thành công!', 'success');
+                    }
+                }
+                break;
+
+            case 'refund_cash':
+                if (typeof showToast === 'function') showToast('Đã duyệt phiếu chi hoàn tiền mặt cho khách hàng', 'success');
+                break;
+
+            case 'daily_report':
+            case 'reports':
+                if (typeof showToast === 'function') showToast('Đã mở Báo cáo doanh thu & Kết ca bán lẻ ngày hôm nay', 'info');
+                break;
+
+            default:
+                if (typeof showToast === 'function') showToast(`Quản lý đã phê duyệt thao tác: ${actionType}`, 'success');
+                break;
+        }
+    }
+
+    window.rposInputPin = function(digit) {
+        if (rposEnteredPin.length < 8) {
+            rposEnteredPin += digit;
+            updatePinDisplay();
+        }
+    };
+
+    window.rposClearPin = function() {
+        rposEnteredPin = '';
+        updatePinDisplay();
+    };
+
+    function updatePinDisplay() {
+        const pinEl = document.getElementById('rposPinDisplay');
+        if (pinEl) {
+            pinEl.innerText = rposEnteredPin ? '* '.repeat(rposEnteredPin.length) : '****';
+        }
+    }
+
+    window.rposSubmitPin = function() {
+        if (rposEnteredPin === MANAGER_PIN) {
+            closeRposModal('rposManagerPinModal');
+            if (typeof showToast === 'function') showToast('Xác thực Quản trị viên thành công!', 'success');
+            executeManagerAction(rposCurrentPinAction);
+        } else {
+            if (typeof showToast === 'function') showToast('Mã PIN không chính xác! Vui lòng thử lại.', 'error');
+            rposClearPin();
+        }
+    };
+
+    // ==========================================================================
+    // PAYMENT PROCESSING & K80 BILL GENERATION
+    // ==========================================================================
+    window.rposProcessPayment = function(payType) {
+        if (rposCart.length === 0) {
+            if (typeof showToast === 'function') showToast('Giỏ hàng trống! Vui lòng chọn sản phẩm trước.', 'error');
+            return;
+        }
+
+        let subtotal = 0;
+        rposCart.forEach(i => subtotal += (i.qty * i.price));
+        const tax = subtotal * 0.08;
+        const total = subtotal + tax;
+
+        const invId = `INV-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
+        const now = new Date();
+        const dateStr = now.toLocaleDateString('vi-VN') + ' ' + now.toLocaleTimeString('vi-VN');
+
+        // Save transaction to store-isolated storage
+        try {
+            const storeKey = `rpos_trans_${rposCurrentStore}`;
+            const existing = JSON.parse(localStorage.getItem(storeKey) || '[]');
+            existing.unshift({
+                invoiceId: invId,
+                date: dateStr,
+                store: rposCurrentStore,
+                customer: rposCustomer ? rposCustomer.name : 'Khách lẻ',
+                items: [...rposCart],
+                total: total,
+                payType: payType
+            });
+            localStorage.setItem(storeKey, JSON.stringify(existing));
+        } catch (e) {}
+
+        // Render K80 Thermal Receipt
+        const billContainer = document.getElementById('rposK80BillContainer');
+        if (billContainer) {
+            let itemsHtml = '';
+            rposCart.forEach(item => {
+                itemsHtml += `
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                        <span>${item.qty}x ${item.title}</span>
+                        <span>${formatRposCurrency(item.qty * item.price)}</span>
+                    </div>
+                `;
+            });
+
+            const payTypeName = (payType === 'CASH') ? 'Tiền mặt (Cash)' : 'Chuyển khoản QR (Bank)';
+
+            billContainer.innerHTML = `
+                <div style="text-align: center; margin-bottom: 12px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 8px;">
+                    <h2 style="font-size: 14px; font-weight: 800; margin: 0; text-transform: uppercase;">SIÊU THỊ BÁN LẺ POS</h2>
+                    <p style="font-size: 10px; color: #64748b; margin: 2px 0;">Chi nhánh: ${rposCurrentStore} - ${rposRegisterId}</p>
+                    <p style="font-size: 10px; color: #64748b; margin: 0;">Mã HĐ: ${invId}</p>
+                    <p style="font-size: 10px; color: #64748b; margin: 0;">Ngày: ${dateStr}</p>
+                </div>
+                <div style="margin-bottom: 10px; font-size: 11px;">
+                    <div><b>Khách hàng:</b> ${rposCustomer ? rposCustomer.name : 'Khách lẻ'}</div>
+                    <div><b>Thẻ VIP:</b> ${rposCustomer ? rposCustomer.id : 'GC'}</div>
+                </div>
+                <div style="border-top: 1px dashed #cbd5e1; border-bottom: 1px dashed #cbd5e1; padding: 8px 0; margin-bottom: 10px;">
+                    ${itemsHtml}
+                </div>
+                <div style="space-y: 2px; margin-bottom: 10px;">
+                    <div style="display: flex; justify-content: space-between;"><span>Tạm tính (Subtotal):</span> <span>${formatRposCurrency(subtotal)}</span></div>
+                    <div style="display: flex; justify-content: space-between;"><span>Thuế VAT (8%):</span> <span>${formatRposCurrency(tax)}</span></div>
+                    <div style="display: flex; justify-content: space-between; font-weight: 800; font-size: 13px; color: #166534; margin-top: 4px;">
+                        <span>TỔNG CỘNG:</span> <span>${formatRposCurrency(total)}</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
+                        <span>Phương thức:</span> <span>${payTypeName}</span>
+                    </div>
+                </div>
+                <div style="text-align: center; font-size: 10px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 8px;">
+                    Cảm ơn quý khách đã mua sắm!<br>Hotline CSKH: 1900 6364 88
+                </div>
+            `;
+        }
+
+        const modal = document.getElementById('rposReceiptModal');
+        if (modal) modal.style.display = 'flex';
+    };
+
+    window.rposPrintK80Direct = function() {
+        window.print();
+    };
+
+    window.rposStartNewTransaction = function() {
+        rposCart = [];
+        renderRposLines();
+        if (typeof showToast === 'function') showToast('Sẵn sàng cho phiên bán lẻ tiếp theo!', 'success');
+    };
+
+    // Quick cash & presets
+    window.rposPayCardDirect = function() {
+        window.rposProcessPayment('CARD');
+    };
+
+    window.rposOpenQuickCashPresets = function() {
+        if (typeof showToast === 'function') showToast('Gợi ý tiền mặt: 100.000 đ • 200.000 đ • 500.000 đ • 1.000.000 đ', 'info');
+    };
+
+    window.rposPayGiftCard = function() {
+        if (typeof showToast === 'function') showToast('Đã quét mã Gift Card / Điểm thưởng thành viên', 'success');
+    };
+
+    window.rposPrintSalesInvoice = function() {
+        window.rposProcessPayment('CASH');
+    };
+
+    // Modal Helpers
+    window.closeRposModal = function(modalId) {
+        const m = document.getElementById(modalId);
+        if (m) m.style.display = 'none';
+    };
+
+    window.openRposCustomerModal = function() {
+        const modal = document.getElementById('rposCustomerModal');
+        const list = document.getElementById('rposCustModalList');
+        if (list) {
+            list.innerHTML = `
+                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Khách lẻ', 'GC')">
+                    <div><b>Khách lẻ (GC)</b><div class="text-[11px] text-slate-500">Mua hàng vãng lai tại quầy</div></div>
+                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
+                </div>
+                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Nguyễn Văn An', 'VIP-001', '0912345678')">
+                    <div><b>Nguyễn Văn An (VIP Vàng)</b><div class="text-[11px] text-slate-500">SĐT: 0912345678 • Tích lũy: 1.250 pts</div></div>
+                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
+                </div>
+                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Trần Thị Mai', 'VIP-002', '0987654321')">
+                    <div><b>Trần Thị Mai (VIP Bạc)</b><div class="text-[11px] text-slate-500">SĐT: 0987654321 • Tích lũy: 680 pts</div></div>
+                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
+                </div>
+            `;
+        }
+        if (modal) modal.style.display = 'flex';
+    };
+
+    window.rposSelectCustomer = function(name, id, phone = 'Chưa cập nhật SĐT') {
+        rposCustomer = { id, name, phone, email: `${id.toLowerCase()}@client.vn` };
+        updateCustomerUI();
+        closeRposModal('rposCustomerModal');
+        if (typeof showToast === 'function') showToast(`Đã gán khách hàng: ${name}`, 'success');
+    };
+
+    // Stubs for tile actions
+    window.rposAddNote = function() {
+        const note = prompt('Nhập ghi chú cho hóa đơn bán lẻ:');
+        if (note && typeof showToast === 'function') showToast('Đã lưu ghi chú hóa đơn', 'success');
+    };
+
+    window.rposFocusQuantity = function() {
+        const inp = document.getElementById('rposNumpadInput');
+        if (inp) inp.focus();
+    };
+
+    window.rposPrintDraftBill = function() {
+        if (typeof showToast === 'function') showToast('Đang gửi lệnh in phiếu nháp ra quầy...', 'info');
+    };
+
+    window.rposSplitBill = function() {
+        if (typeof showToast === 'function') showToast('Đã mở tính năng Tách Bill hóa đơn', 'info');
+    };
+
+    window.rposExportVATInvoice = function() {
+        if (typeof showToast === 'function') showToast('Đã tạo liên kết xuất Hóa đơn điện tử VAT (e-Invoice)', 'success');
+    };
+
+    window.rposApplyDiscountLinePercent = function() {
+        const p = prompt('Nhập % giảm giá cho dòng hàng:');
+        if (p && typeof showToast === 'function') showToast(`Đã áp dụng giảm giá dòng: ${p}%`, 'success');
+    };
+
+    window.rposApplyDiscountLineAmount = function() {
+        const amt = prompt('Nhập số tiền giảm giá cho dòng hàng (VNĐ):');
+        if (amt && typeof showToast === 'function') showToast(`Đã giảm ${amt} đ cho dòng hàng`, 'success');
+    };
+
+    window.rposApplyDiscountTotalPercent = function() {
+        const p = prompt('Nhập % giảm giá tổng hóa đơn:');
+        if (p && typeof showToast === 'function') showToast(`Đã áp dụng giảm ${p}% toàn đơn`, 'success');
+    };
+
+    window.rposApplyDiscountTotalAmount = function() {
+        const amt = prompt('Nhập số tiền giảm giá tổng hóa đơn:');
+        if (amt && typeof showToast === 'function') showToast(`Đã giảm ${amt} đ cho toàn hóa đơn`, 'success');
+    };
+
+    window.rposApplyVoucherCoupon = function() {
+        const v = prompt('Nhập mã Voucher / Phiếu quà tặng:');
+        if (v && typeof showToast === 'function') showToast(`Đã áp dụng voucher: ${v}`, 'success');
+    };
+
+    window.rposApplySpecialDiscount = function() {
+        rposCheckManagerAuth('special_discount');
+    };
+
+    window.rposCancelDiscount = function() {
+        if (typeof showToast === 'function') showToast('Đã hủy bỏ toàn bộ các chương trình giảm giá áp dụng', 'info');
+    };
+
+    window.rposCheckTierBenefit = function() {
+        if (typeof showToast === 'function') showToast('Hạng thành viên: Khách lẻ (Chưa có chiết khấu)', 'info');
+    };
+
+    window.rposAddGiftItem = function() {
+        if (typeof showToast === 'function') showToast('Đã thêm sản phẩm quà tặng khuyến mãi 0 đ vào giỏ', 'success');
+    };
+
+    window.rposQuickStockUpdate = function() {
+        if (typeof showToast === 'function') showToast('Đã mở pop-up Kiểm kê & Nhập tồn kho nhanh tại quầy', 'info');
+    };
+
+    window.rposPrintPriceTag = function() {
+        if (typeof showToast === 'function') showToast('Đã gửi lệnh in tem bảng giá kệ hàng (Shelf Tags)', 'success');
+    };
+
+    window.rposViewPriceHistory = function() {
+        if (typeof showToast === 'function') showToast('Lịch sử giá: Chưa có thay đổi điều chỉnh trong 30 ngày qua', 'info');
+    };
+
+    window.rposDeepProductAnalytics = function() {
+        if (typeof showToast === 'function') showToast('Biểu đồ tốc độ bán: Sản phẩm bán chạy nhất trong tuần', 'info');
+    };
+
+    window.rposViewOrderHistory = function() {
+        window.rposOpenHeldOrdersModal();
+    };
+
+    window.rposSearchOrderOnline = function() {
+        const id = prompt('Nhập mã đơn hàng cần tra cứu (INV-...):');
+        if (id && typeof showToast === 'function') showToast(`Đang tìm kiếm đơn hàng ${id}...`, 'info');
+    };
+
+    window.rposManageDebt = function() {
+        if (typeof showToast === 'function') showToast('Sổ công nợ khách hàng: Dư nợ 0 đ', 'info');
+    };
+
+    window.toggleRposD365LegacyMode = function() {
+        if (typeof showToast === 'function') showToast('Đã đồng bộ hiển thị chuẩn hệ thống ERP Microsoft Dynamics 365', 'info');
+    };
+
+    window.rposOpenPosAgent = function() {
+        if (typeof showToast === 'function') showToast('POS AI Agent đang hoạt động: Sẵn sàng hỗ trợ thu ngân!', 'info');
+    };
+
+    window.toggleRposFullscreen = function() {
+        if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+            document.exitFullscreen().catch(() => {});
+        }
+    };
+
+    window.syncRposMasterData = function() {
+        if (typeof showToast === 'function') showToast('Đã đồng bộ Master Data giá & tồn kho từ máy chủ!', 'success');
+    };
+
+    // Expose init function globally
+    window.initRetailPosWorkspace = initRetailPosWorkspace;
+})();
+</script>

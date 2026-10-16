@@ -1,0 +1,1016 @@
+<!-- VIEW / MODAL PARTIAL: Main Desktop POS Workspace - Enterprise Procurement / Retail 1.5x Layout -->
+
+<!-- Top progress bar -->
+<div id="dataStatus" class="fixed top-0 left-0 w-full h-1 bg-slate-200 z-50">
+    <div id="dataLoadBar" class="h-full bg-emerald-500 w-0 transition-all duration-500"></div>
+</div>
+
+<div id="posMainWorkspace"
+    class="hidden md:flex flex-col w-full h-full bg-[#f8fafc] text-slate-800 overflow-hidden font-sans select-none">
+
+    <!-- 1. HEADER (Styled exactly like PO Page in Image 1) -->
+    <header
+        class="w-full bg-white border-b border-slate-200/90 px-6 py-3 flex items-center justify-between shrink-0 shadow-2xs z-20">
+        <!-- Left Title & Subtitle Metadata -->
+        <div class="flex items-center gap-3.5">
+            <!-- Green Sheet/Doc Icon badge -->
+            <div
+                class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-xl shadow-xs shrink-0">
+                <i class="fa-solid fa-file-invoice"></i>
+            </div>
+            <div>
+                <div class="flex items-center gap-2.5">
+                    <h1 class="text-[17px] font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
+                        Lập đơn báo giá mới
+                    </h1>
+                </div>
+            </div>
+
+            <!-- Integrated Barcode Scan Input (Moved next to title) -->
+            <div
+                class="relative flex items-center bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl px-2.5 py-1 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-100 transition ml-2">
+                <i class="fa-solid fa-barcode text-slate-400 mr-2 text-sm"></i>
+                <input type="text" id="barcodeInput"
+                    class="bg-transparent text-slate-800 w-48 md:w-60 font-semibold text-xs focus:outline-none placeholder-slate-400 h-6"
+                    placeholder="Quét mã vạch hoặc nhập SKU (Enter)..." autocomplete="off"
+                    onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleEnterScan(this, event); }">
+                <button onclick="startScanner()"
+                    class="ml-1 w-6 h-6 rounded-lg bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center text-xs transition cursor-pointer shrink-0"
+                    title="Mở Camera quét mã">
+                    <i class="fa-solid fa-camera"></i>
+                </button>
+            </div>
+
+            <!-- Location / Warehouse Branch Selector -->
+            <div class="flex items-center bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl px-2.5 py-1 transition ml-2 shadow-2xs"
+                title="Chọn Chi nhánh / Bảng giá kho áp dụng">
+                <i class="fa-solid fa-location-dot text-emerald-600 mr-1.5 text-xs"></i>
+                <select id="locationSelect" onchange="updatePricesByLocation()"
+                    class="bg-transparent text-slate-800 font-bold text-xs outline-none cursor-pointer h-6 pr-1">
+                    <option value="HN" selected>Kho Hà Nội</option>
+                    <option value="HCM">Kho TP.HCM</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Scanner overlay for webcam -->
+        <div id="scanner-container"
+            class="hidden fixed inset-0 z-[10000] bg-black/90 flex flex-col justify-center items-center">
+            <div class="relative w-full max-w-md bg-black rounded-lg overflow-hidden">
+                <div id="reader" class="w-full"></div>
+                <button onclick="stopScanner()"
+                    class="absolute top-2 right-2 bg-red-600 text-white rounded-full w-8 h-8 flex items-center justify-center shadow-lg z-10">
+                    <i class="fa-solid fa-times"></i>
+                </button>
+                <div class="absolute bottom-5 left-0 w-full text-center text-white text-sm bg-black/50 py-2">
+                    Đưa mã vạch vào khung hình
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Action Buttons (Exact sequence & style from Image 1 PO Page) -->
+        <div class="flex items-center gap-2.5">
+            <!-- In Đơn POS -->
+            <button onclick="openSimplePOS()"
+                class="border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shadow-2xs transition cursor-pointer"
+                title="In Đơn POS (A4 / K80 / QR)">
+                <i class="fa-solid fa-print"></i>
+                <span>In Đơn POS (A4 / QR)</span>
+            </button>
+
+            <!-- 1. Lưu nháp / Lưu sổ -->
+            <button onclick="saveToDailyLog()"
+                class="border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shadow-2xs transition cursor-pointer"
+                title="Lưu giao dịch vào sổ bán lẻ Daily Log">
+                <i class="fa-regular fa-floppy-disk text-amber-600"></i>
+                <span>1. Lưu sổ</span>
+            </button>
+
+            <!-- 2. Tạm hoãn -->
+            <button onclick="actionSuspendBill()"
+                class="bg-[#0284c7] hover:bg-[#0369a1] text-white px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shadow-2xs transition cursor-pointer"
+                title="Tạm hoãn hóa đơn này để phục vụ khách khác">
+                <i class="fa-solid fa-bolt text-yellow-300"></i>
+                <span>2. Tạm hoãn</span>
+            </button>
+
+            <!-- Gọi đơn hoãn -->
+            <button onclick="openRecallModal()"
+                class="border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Danh sách các đơn đang tạm hoãn">
+                <i class="fa-solid fa-clock-rotate-left"></i>
+                <span>Gọi đơn</span>
+            </button>
+
+            <!-- 3. Xác nhận POS / Xuất file -->
+            <button onclick="openExportModal()"
+                class="bg-[#14532d] hover:bg-[#052e16] text-white px-4 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shadow-2xs transition cursor-pointer"
+                title="Xác nhận hoàn tất và Xuất dữ liệu">
+                <i class="fa-regular fa-circle-check text-emerald-300"></i>
+                <span>3. In Báo Giá</span>
+            </button>
+
+            <!-- Chuyển sang Bán Lẻ POS chuyên nghiệp (Dynamics 365) -->
+            <button onclick="openModule('retail_pos')"
+                class="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Mở giao diện Bán lẻ POS chuyên nghiệp (Dynamics 365)">
+                <i class="fa-solid fa-cash-register"></i>
+                <span>Bán Lẻ POS</span>
+            </button>
+
+            <!-- Đóng -->
+            <button onclick="openDashboardHub()"
+                class="border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Đóng và quay về Dashboard Hub">
+                <i class="fa-solid fa-xmark"></i>
+                <span>Đóng</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- 2. MAIN BODY (Left Functional Divs + Right Workspace Table) -->
+    <div class="flex-grow flex p-4 gap-4 overflow-hidden">
+
+        <!-- LEFT SIDEBAR: Functional Divs replacing old right sidebar -->
+        <aside class="w-[280px] shrink-0 flex flex-col justify-between h-full overflow-y-auto pr-1 gap-2.5">
+
+            <!-- Functional navigation cards -->
+            <div class="flex flex-col gap-2.5">
+
+                <!-- Div 1: Thông tin Chung & Khách hàng / NCC -->
+                <div id="navDivGeneralInfo" onclick="openGeneralInfoModal()"
+                    class="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 cursor-pointer shadow-2xs transition group hover:border-emerald-300"
+                    title="Bấm để xem/sửa Thông tin Chung, Khách hàng & Nhà cung cấp">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="text-base text-slate-500 group-hover:text-emerald-700 transition">📋</div>
+                            <div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 transition">
+                                    Thông tin Chung & NCC</div>
+                                <div id="navDivGeneralInfoSub"
+                                    class="text-[11px] text-slate-500 mt-0.5 truncate max-w-[170px]">Nhà cung cấp, địa
+                                    chỉ, kho nhận</div>
+                            </div>
+                        </div>
+                        <i
+                            class="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition-all"></i>
+                    </div>
+                </div>
+
+                <!-- Div 2: Chi tiết Mặt hàng & Báo giá (ACTIVE WORKSPACE TAB) -->
+                <div id="navDivQuoteDetails" onclick="activateQuoteDetailsView()"
+                    class="bg-[#14532d] border border-[#14532d] rounded-2xl p-3.5 shadow-md cursor-pointer text-white transition hover:bg-[#166534]"
+                    title="Bấm để kích hoạt bảng Báo giá & Quét mã hàng">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="text-base text-emerald-300">📦</div>
+                            <div>
+                                <div class="text-xs font-bold text-white">Chi tiết Mặt hàng & Báo giá</div>
+                                <div class="text-[11px] text-emerald-200/80 mt-0.5">Danh mục VT/HH (1 dòng), ĐVT, VAT
+                                </div>
+                            </div>
+                        </div>
+                        <span id="badgeActiveTab"
+                            class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-800/90 text-emerald-100 border border-emerald-600/50">Đang
+                            xem</span>
+                    </div>
+                </div>
+
+                <!-- Div 3: Quản lý kho hàng Hamper 2026 (Đầy đủ chức năng trực tiếp trên giao diện) -->
+                <div id="navDivWarehouse"
+                    class="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-2xs transition hover:border-emerald-300">
+                    <!-- Tiêu đề Header & Nút mở rộng Hub -->
+                    <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100">
+                        <div class="flex items-center gap-2">
+                            <div
+                                class="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-xs shadow-2xs">
+                                <i class="fa-solid fa-warehouse"></i>
+                            </div>
+                            <div>
+                                <div class="text-xs font-black text-slate-800 tracking-tight">Quản lý kho Hamper 2026</div>
+                                <div class="text-[10px] text-slate-400 font-medium">Xuất nhập, Tồn kho & Lịch giao</div>
+                            </div>
+                        </div>
+                        <button onclick="openWarehouseActionModal()"
+                            class="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100/80 px-2 py-0.5 rounded-full border border-emerald-200/60 transition cursor-pointer"
+                            title="Mở rộng trung tâm Quản lý kho">
+                            Hub <i class="fa-solid fa-up-right-from-square text-[9px] ml-0.5"></i>
+                        </button>
+                    </div>
+
+                    <!-- Danh sách các nút chức năng trực tiếp -->
+                    <div class="flex flex-col gap-2">
+                        <!-- Hàng 1: Nhập Kho & Xuất Kho -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="initAction_Dyn('IMPORT')"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-emerald-100 bg-gradient-to-br from-white to-emerald-50/60 hover:to-emerald-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-emerald-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-download text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-emerald-800">Nhập Kho</span>
+                            </button>
+
+                            <button onclick="initAction_Dyn('EXPORT')"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-blue-100 bg-gradient-to-br from-white to-blue-50/60 hover:to-blue-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-blue-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-upload text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-blue-800">Xuất Kho</span>
+                            </button>
+                        </div>
+
+                        <!-- Hàng 2: THEO DÕI ĐƠN (Timeline & Check Tồn) -->
+                        <button onclick="openTimelineDashboard()"
+                            class="flex items-center justify-between p-2 px-2.5 rounded-xl border border-rose-100 bg-gradient-to-r from-rose-50/70 to-white hover:bg-rose-100/70 transition group shadow-2xs cursor-pointer hover:border-rose-300">
+                            <div class="flex items-center gap-2">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-chart-line text-xs"></i>
+                                </div>
+                                <div class="text-left">
+                                    <div class="text-xs font-black text-slate-800 group-hover:text-rose-700">THEO DÕI ĐƠN</div>
+                                    <div class="text-[10px] text-slate-400 font-medium">Timeline & Check Tồn</div>
+                                </div>
+                            </div>
+                            <i
+                                class="fa-solid fa-chevron-right text-[10px] text-slate-300 group-hover:text-rose-500 group-hover:translate-x-0.5 transition"></i>
+                        </button>
+
+                        <!-- Hàng 3: LỊCH GIAO HAMPER & VẬN CHUYỂN -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="openHamperScheduleModal()"
+                                class="flex items-center gap-1.5 p-2 rounded-xl border border-pink-100 bg-gradient-to-br from-white to-pink-50/70 hover:to-pink-100/80 transition group shadow-2xs cursor-pointer hover:border-pink-300"
+                                title="Lịch giao đơn quà Hamper">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-pink-100 text-pink-600 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-calendar-check text-xs"></i>
+                                </div>
+                                <div class="text-left truncate">
+                                    <div class="text-[11px] font-bold text-slate-700 group-hover:text-pink-700 truncate">Lịch Hamper</div>
+                                    <div class="text-[9px] text-slate-400 truncate">Giao giỏ quà</div>
+                                </div>
+                            </button>
+
+                            <button onclick="openDeliveryModal()"
+                                class="flex items-center gap-1.5 p-2 rounded-xl border border-sky-100 bg-gradient-to-br from-white to-sky-50/70 hover:to-sky-100/80 transition group shadow-2xs cursor-pointer hover:border-sky-300"
+                                title="Lịch giao hàng & Điều phối vận chuyển">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-truck-fast text-xs"></i>
+                                </div>
+                                <div class="text-left truncate">
+                                    <div class="text-[11px] font-bold text-slate-700 group-hover:text-sky-800 truncate">Vận Chuyển</div>
+                                    <div class="text-[9px] text-slate-400 truncate">Tiến độ xe giao</div>
+                                </div>
+                            </button>
+                        </div>
+
+                        <!-- Hàng 4: Lịch Sử GD & Trả Hàng -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="openWarehouseHistoryModal()"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-orange-100 bg-gradient-to-br from-white to-orange-50/60 hover:to-orange-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-orange-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-clock-rotate-left text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-orange-700">Lịch Sử GD</span>
+                            </button>
+
+                            <button onclick="initAction_Dyn('RETURN')"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-amber-100 bg-gradient-to-br from-white to-amber-50/60 hover:to-amber-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-amber-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-rotate-left text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-amber-700">Trả Hàng</span>
+                            </button>
+                        </div>
+
+                        <!-- Hàng 5: Tra Tồn & Kiểm Kê -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="checkInventory_Dyn()"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-purple-100 bg-gradient-to-br from-white to-purple-50/60 hover:to-purple-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-purple-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-magnifying-glass text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-purple-800">Tra Tồn</span>
+                            </button>
+
+                            <button onclick="openStockTakeModal()"
+                                class="flex items-center gap-2 p-2 rounded-xl border border-teal-100 bg-gradient-to-br from-white to-teal-50/60 hover:to-teal-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-teal-300">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-clipboard-check text-xs"></i>
+                                </div>
+                                <span class="text-xs font-bold text-slate-700 group-hover:text-teal-800">Kiểm Kê</span>
+                            </button>
+                        </div>
+
+                        <!-- Hàng 6: Cấu hình BOM & Xuất Movement CSV -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="openBOMModal()"
+                                class="flex items-center gap-1.5 p-2 rounded-xl border border-indigo-100 bg-gradient-to-br from-white to-indigo-50/60 hover:to-indigo-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-indigo-300"
+                                title="Thiết lập định lượng linh kiện BOM cho giỏ quà">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-layer-group text-xs"></i>
+                                </div>
+                                <span class="text-[11px] font-bold text-slate-700 group-hover:text-indigo-800 truncate">Định Mức BOM</span>
+                            </button>
+
+                            <button onclick="openMovementModal()"
+                                class="flex items-center gap-1.5 p-2 rounded-xl border border-emerald-100 bg-gradient-to-br from-white to-emerald-50/60 hover:to-emerald-100/80 text-left transition group shadow-2xs cursor-pointer hover:border-emerald-300"
+                                title="Tạo file điều chuyển xuất kho CSV trừ giỏ hàng">
+                                <div
+                                    class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-110 transition">
+                                    <i class="fa-solid fa-truck-ramp-box text-xs"></i>
+                                </div>
+                                <span class="text-[11px] font-bold text-slate-700 group-hover:text-emerald-800 truncate">Xuất CSV</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Div 4: Cài đặt nhanh (Click opens functional modal) -->
+                <div id="navDivQuickSettings" onclick="openQuickSettingsActionModal()"
+                    class="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 cursor-pointer shadow-2xs transition group hover:border-slate-300"
+                    title="Bấm để mở Cài đặt nhanh & Tiện ích">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="text-base text-slate-500 group-hover:text-slate-800 transition">⚙</div>
+                            <div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-slate-900 transition">Cài
+                                    đặt nhanh</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">Cấu hình, Sửa số lượng, Chèn ảnh</div>
+                            </div>
+                        </div>
+                        <i
+                            class="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-slate-600 group-hover:translate-x-0.5 transition-all"></i>
+                    </div>
+                </div>
+
+                <!-- Div 5: Tạm hoãn & Nhật ký POS (Click opens functional modal) -->
+                <div id="navDivSuspendJournal" onclick="openSuspendJournalActionModal()"
+                    class="bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 cursor-pointer shadow-2xs transition group hover:border-sky-300"
+                    title="Bấm để mở các chức năng Tạm hoãn & Nhật ký POS">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="text-base text-slate-500 group-hover:text-sky-700 transition">⏱</div>
+                            <div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-sky-900 transition">Tạm
+                                    hoãn & Nhật ký POS</div>
+                                <div class="text-[11px] text-slate-500 mt-0.5">Treo đơn, Gọi lại đơn, Lịch sử</div>
+                            </div>
+                        </div>
+                        <i
+                            class="fa-solid fa-chevron-right text-xs text-slate-400 group-hover:text-sky-600 group-hover:translate-x-0.5 transition-all"></i>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Div Bottom: Tóm lược Đơn hàng PO & Dòng tiền (Styled exactly like Image 1) -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs mt-auto">
+                <div class="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
+                    <div class="flex items-center gap-2">
+                        <span class="text-emerald-600 text-sm">🍃</span>
+                        <h3 class="text-xs font-bold text-slate-800 uppercase tracking-tight">Tóm lược Đơn hàng PO &
+                            Dòng tiền</h3>
+                    </div>
+                    <button onclick="openDiscountModal()"
+                        class="text-[11px] text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Chọn Voucher hoặc Chiết khấu tổng">
+                        <i class="fa-solid fa-tags"></i> Voucher
+                    </button>
+                </div>
+
+                <div class="space-y-1.5 text-xs">
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Tiền hàng chưa thuế:</span>
+                        <strong id="posSubtotal" class="font-bold text-slate-800">0 đ</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span class="flex items-center gap-1">Chiết khấu (<span
+                                id="discountInputSummary">0%</span>):</span>
+                        <strong id="displayDiscountValSide" class="font-bold text-red-500">-0 đ</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Thuế GTGT (VAT):</span>
+                        <strong id="posVatTotal" class="font-bold text-sky-600">+0 đ</strong>
+                    </div>
+                    <div class="border-t border-slate-200 pt-2 mt-2 flex justify-between items-center">
+                        <span class="font-black text-slate-900 text-xs uppercase">TỔNG THANH TOÁN (PO):</span>
+                        <strong id="grandTotal" class="font-black text-base text-[#14532d]">0 đ</strong>
+                    </div>
+                </div>
+
+                <!-- Hidden inputs for backward-compatibility with JS functions -->
+                <input type="number" id="discountInput" value="0" onchange="calculateTotal()" class="hidden">
+                <span id="totalAmount" class="hidden">0</span>
+                <div id="displayDiscountVal" class="hidden">0</div>
+            </div>
+
+        </aside>
+
+        <!-- RIGHT WORKSPACE: Action bar + Tabs + Table (Styled exactly like Image 1) -->
+        <main
+            class="flex-grow flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 overflow-hidden">
+
+            <!-- Session Tabs & State Synchronization Bar -->
+            <div class="flex items-center justify-between gap-3 pb-2.5 border-b border-slate-100 shrink-0">
+                <!-- Session Tabs (Multiple Quote tabs) -->
+                <div class="flex items-center gap-2 overflow-x-auto pb-0.5" id="sessionTabsContainer">
+                </div>
+
+                <!-- Hidden placeholders for JS sync -->
+                <div class="hidden">
+                    <span id="posItemCount">0</span>
+                    <span id="posTotalQty">0</span>
+                    <span id="summarySubtotal">0</span>
+                    <span id="summaryDiscount">0</span>
+                    <span id="summaryVat">0</span>
+                    <span id="summaryGrandTotal">0</span>
+                </div>
+            </div>
+
+            <!-- Main Data Table Container -->
+            <div class="flex-grow overflow-auto border border-slate-200 rounded-xl bg-white relative shadow-2xs">
+                <table class="w-full border-collapse text-left text-xs sheet-table">
+                    <thead
+                        class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
+                        <tr>
+                            <th class="w-10 text-center py-2.5 px-2">STT</th>
+                            <th class="w-36 py-2.5 px-2">MÃ HÀNG HÓA</th>
+                            <th class="py-2.5 px-2">TÊN HÀNG HÓA</th>
+                            <th class="w-16 text-center py-2.5 px-2">ĐVT</th>
+                            <th class="w-28 py-2.5 px-2">DANH MỤC</th>
+                            <th class="w-16 text-center py-2.5 px-2">TỒN KHO</th>
+                            <th class="w-20 text-center py-2.5 px-2">SL ĐẶT</th>
+                            <th class="w-28 text-right py-2.5 px-2">ĐƠN GIÁ</th>
+                            <th class="w-16 text-center py-2.5 px-2">CK %</th>
+                            <th class="w-16 text-center py-2.5 px-2">VAT %</th>
+                            <th class="w-24 text-right py-2.5 px-2">TIỀN THUẾ</th>
+                            <th class="w-28 text-right py-2.5 px-2">THÀNH TIỀN</th>
+                            <th class="w-32 py-2.5 px-2">GHI CHÚ</th>
+                            <th class="w-12 text-center py-2.5 px-2">XÓA</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-slate-100"></tbody>
+                </table>
+
+                <!-- Empty State -->
+                <div id="emptyState" class="text-center py-20 text-slate-400">
+                    <div
+                        class="w-16 h-16 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-300 text-2xl mx-auto mb-3 shadow-2xs">
+                        <i class="fa-solid fa-box-open"></i>
+                    </div>
+                    <p id="emptyText" class="text-xs font-semibold text-slate-500">Đang đồng bộ dữ liệu...</p>
+                    <p class="text-[11px] text-slate-400 mt-1">Quét mã vạch hoặc bấm "Thêm dòng mặt hàng" để lập
+                        đơn
+                        bán
+                        hàng</p>
+                </div>
+            </div>
+
+            <!-- Hidden File Input for images -->
+            <input type="file" id="imageInput" multiple accept="image/*" class="hidden"
+                onchange="handleImageSelect(this)">
+            <div id="imageGallery" class="mt-2 flex flex-wrap gap-2 empty:hidden"></div>
+
+            <!-- Footer Credit -->
+            <div class="text-[11px] text-slate-400 text-right mt-2 shrink-0">
+                Design by <span class="font-bold text-slate-600">Podsman Intel-Tech</span>
+            </div>
+        </main>
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- POPUP MODAL 0: Thông tin Chung & NCC / Khách Hàng -->
+<!-- ========================================== -->
+<div id="generalInfoModal" style="display: none;"
+    class="fixed inset-0 z-[65000] hidden items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-[fadeIn_0.15s_ease-out]"
+    onclick="if(event.target === this) closeGeneralInfoModal()">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+        <!-- Header -->
+        <div class="p-4 px-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-lg shadow-2xs">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-base text-slate-800 tracking-tight">Thông tin Chung & NCC / Khách
+                        Hàng</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Quản lý nhà cung cấp, khách mua, địa chỉ và kho nhận</p>
+                </div>
+            </div>
+            <button onclick="closeGeneralInfoModal()"
+                class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 transition cursor-pointer">
+                <i class="fa-solid fa-times text-sm"></i>
+            </button>
+        </div>
+
+        <!-- Form Body -->
+        <div class="p-5 space-y-3 max-h-[70vh] overflow-y-auto">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Loại đối tác</label>
+                    <select id="genPartnerType"
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+                        <option value="CUSTOMER">Khách hàng lẻ / Doanh nghiệp</option>
+                        <option value="SUPPLIER">Nhà cung cấp / Đối tác</option>
+                        <option value="INTERNAL">Nội bộ / Điều chuyển</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Kho / Chi nhánh nhận</label>
+                    <select id="genLocationSelect"
+                        onchange="if(document.getElementById('locationSelect')) { document.getElementById('locationSelect').value = this.value; updatePricesByLocation(); }"
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+                        <option value="HN" selected>Kho Hà Nội</option>
+                        <option value="HCM">Kho TP. Hồ Chí Minh</option>
+                    </select>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Tên Đối tác / Khách hàng / NCC (*)</label>
+                <input type="text" id="genPartnerName" placeholder="VD: Khách lẻ vãng lai / Annam Distribution..."
+                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Mã thẻ / MST / SĐT</label>
+                    <input type="text" id="genPartnerTaxOrPhone" placeholder="09xxxx hoặc MST..."
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Email liên hệ</label>
+                    <input type="email" id="genPartnerEmail" placeholder="email@domain.com"
+                        class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Địa chỉ giao nhận / Xuất kho</label>
+                <input type="text" id="genPartnerAddress" placeholder="Địa chỉ giao hàng hoặc kho giao..."
+                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500">
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Ghi chú đơn hàng / Ca trực</label>
+                <textarea id="genOrderNote" rows="2" placeholder="Ghi chú đơn hàng..."
+                    class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-500"></textarea>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="p-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+            <button onclick="closeGeneralInfoModal()"
+                class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer">
+                Đóng
+            </button>
+            <button onclick="saveGeneralInfo()"
+                class="px-5 py-1.5 rounded-lg bg-[#14532d] hover:bg-[#052e16] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5">
+                <i class="fa-solid fa-check"></i> Lưu Thông Tin
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- POPUP MODAL 1: Quản lý Kho hàng Hamper 2026 -->
+<!-- ========================================== -->
+<div id="warehouseActionModal" style="display: none;"
+    class="fixed inset-0 z-[65000] hidden items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-[fadeIn_0.15s_ease-out]"
+    onclick="if(event.target === this) closeWarehouseActionModal()">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+        <!-- Modal Header -->
+        <div class="p-4 px-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-lg shadow-2xs">
+                    <i class="fa-solid fa-warehouse"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-base text-slate-800 tracking-tight">Quản lý kho hàng Hamper 2026</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Kiểm tra tồn kho, điều chuyển CSV, lịch giao hàng & định
+                        mức</p>
+                </div>
+            </div>
+            <button onclick="closeWarehouseActionModal()"
+                class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 transition cursor-pointer">
+                <i class="fa-solid fa-times text-sm"></i>
+            </button>
+        </div>
+
+        <!-- Modal Body (Action Cards Grid) -->
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
+            <!-- 1. Nhập Kho -->
+            <button onclick="closeWarehouseActionModal(); initAction_Dyn('IMPORT');"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-download text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-800">Nhập Kho</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tạo phiếu nhập hàng vào kho chi nhánh</div>
+                </div>
+            </button>
+
+            <!-- 2. Xuất Kho -->
+            <button onclick="closeWarehouseActionModal(); initAction_Dyn('EXPORT');"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-upload text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-blue-800">Xuất Kho</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tạo phiếu xuất hàng điều chuyển, xuất kho</div>
+                </div>
+            </button>
+
+            <!-- 3. Theo dõi đơn -->
+            <button onclick="closeWarehouseActionModal(); openTimelineDashboard();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-rose-50/70 border border-slate-200 hover:border-rose-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-chart-line text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-rose-800">THEO DÕI ĐƠN</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Timeline tiến độ đơn & check tồn hàng</div>
+                </div>
+            </button>
+
+            <!-- 4. Lịch giao Hamper -->
+            <button onclick="closeWarehouseActionModal(); openHamperScheduleModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-pink-50/70 border border-slate-200 hover:border-pink-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-pink-100 text-pink-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-calendar-check text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-pink-800">LỊCH GIAO HAMPER</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Các đơn Export có ghi chú quà Hamper</div>
+                </div>
+            </button>
+
+            <!-- 5. Lịch sử giao dịch -->
+            <button onclick="closeWarehouseActionModal(); openWarehouseHistoryModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-orange-50/70 border border-slate-200 hover:border-orange-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-clock-rotate-left text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-orange-800">Lịch Sử Giao Dịch</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tra cứu nhật ký xuất nhập tồn đã thực hiện</div>
+                </div>
+            </button>
+
+            <!-- 6. Trả hàng -->
+            <button onclick="closeWarehouseActionModal(); initAction_Dyn('RETURN');"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-amber-50/70 border border-slate-200 hover:border-amber-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-rotate-left text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-amber-800">Trả Hàng</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tạo phiếu trả hàng về kho hoặc nhà cung cấp</div>
+                </div>
+            </button>
+
+            <!-- 7. Tồn kho -->
+            <button onclick="closeWarehouseActionModal(); checkInventory_Dyn();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-purple-50/70 border border-slate-200 hover:border-purple-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-boxes-stacked text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-purple-800">Kiểm tra tồn kho</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tra cứu tồn kho thực tế tức thì của toàn bộ SKU</div>
+                </div>
+            </button>
+
+            <!-- 8. Kiểm kê -->
+            <button onclick="closeWarehouseActionModal(); openStockTakeModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-teal-50/70 border border-slate-200 hover:border-teal-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-clipboard-check text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-teal-800">Kiểm Kê Kho</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Lập phiếu kiểm kê số lượng thực tế tại quầy</div>
+                </div>
+            </button>
+
+            <!-- 9. Định mức BOM -->
+            <button onclick="closeWarehouseActionModal(); openBOMModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 hover:border-indigo-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-layer-group text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-indigo-800">Cấu hình định mức (BOM)</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Thiết lập định lượng linh kiện cho giỏ quà Hamper</div>
+                </div>
+            </button>
+
+            <!-- 10. Xuất Movement CSV -->
+            <button onclick="closeWarehouseActionModal(); openMovementModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-truck-ramp-box text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-800">Xuất Movement (CSV)</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tạo file điều chuyển xuất kho trừ số lượng giỏ hàng</div>
+                </div>
+            </button>
+
+            <!-- 11. Lịch giao hàng & Vận chuyển -->
+            <button onclick="closeWarehouseActionModal(); openDeliveryModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-truck-fast text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-sky-800">Lịch giao hàng & Vận chuyển</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Kiểm soát tiến độ giao hàng, phân loại xe và ngày nhận</div>
+                </div>
+            </button>
+
+            <!-- 12. Bảng tổng hợp kho tổng -->
+            <button onclick="closeWarehouseActionModal(); openWarehouseModal_Dynamic();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-building-columns text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-800">Quản lý kho hàng tổng</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Bảng tổng hợp kho tổng, xuất nhập theo dòng hàng</div>
+                </div>
+            </button>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="p-3 bg-slate-50 border-t border-slate-100 flex justify-end">
+            <button onclick="closeWarehouseActionModal()"
+                class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- POPUP MODAL 2: Cài đặt nhanh & Tiện ích POS -->
+<!-- ========================================== -->
+<div id="quickSettingsActionModal" style="display: none;"
+    class="fixed inset-0 z-[65000] hidden items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-[fadeIn_0.15s_ease-out]"
+    onclick="if(event.target === this) closeQuickSettingsActionModal()">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+        <!-- Modal Header -->
+        <div class="p-4 px-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center text-lg shadow-2xs">
+                    <i class="fa-solid fa-sliders"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-base text-slate-800 tracking-tight">Cài đặt nhanh & Tiện ích</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Tùy biến dữ liệu báo giá, cấu hình hệ thống & thao tác
+                        phiên</p>
+                </div>
+            </div>
+            <button onclick="closeQuickSettingsActionModal()"
+                class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 transition cursor-pointer">
+                <i class="fa-solid fa-times text-sm"></i>
+            </button>
+        </div>
+
+        <!-- Modal Body (Action Cards Grid) -->
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
+            <!-- 1. Sửa SL -->
+            <button onclick="closeQuickSettingsActionModal(); openBulkQtyModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-pen-to-square text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Sửa SL hàng loạt</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Cập nhật nhanh số lượng đặt cho nhiều dòng hàng</div>
+                </div>
+            </button>
+
+            <!-- 2. Chèn ảnh -->
+            <button onclick="closeQuickSettingsActionModal(); document.getElementById('imageInput').click();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-regular fa-image text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Chèn ảnh sản phẩm</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Đính kèm ảnh minh họa vào bảng báo giá</div>
+                </div>
+            </button>
+
+            <!-- 3. Tải lại Master Data -->
+            <button onclick="closeQuickSettingsActionModal(); forceReloadData();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-rotate text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Tải lại Master Data</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Đồng bộ lại toàn bộ danh mục từ Google Sheets</div>
+                </div>
+            </button>
+
+            <!-- 4. Map Cột Excel -->
+            <button onclick="closeQuickSettingsActionModal(); openColumnConfigModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-table-columns text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Map Cột Excel (Query)</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Ánh xạ tiêu đề cột Sheet Query Result</div>
+                </div>
+            </button>
+
+            <!-- 5. Thiết lập hệ thống -->
+            <button onclick="closeQuickSettingsActionModal(); openSettings();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-gear text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Cài đặt hệ thống</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Thông tin cửa hàng, đổi mật khẩu, phân quyền</div>
+                </div>
+            </button>
+
+            <!-- 6. Giao diện Sáng / Tối -->
+            <button onclick="toggleTheme()"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 hover:border-slate-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-circle-half-stroke text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800">Đổi Sáng / Tối</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Chuyển đổi theme Light / Dark cho giao diện</div>
+                </div>
+            </button>
+
+            <!-- 7. Xóa giỏ hàng -->
+            <button onclick="closeQuickSettingsActionModal(); confirmAction('Xóa toàn bộ giỏ hàng?', clearTable);"
+                class="flex items-start gap-3 p-3.5 bg-red-50/60 hover:bg-red-50 border border-red-200 hover:border-red-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-red-100 text-red-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-regular fa-trash-can text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-red-700">Xóa giỏ hàng</div>
+                    <div class="text-[11px] text-red-500 mt-0.5">Làm trống toàn bộ danh mục mặt hàng hiện tại</div>
+                </div>
+            </button>
+
+            <!-- 8. Đăng xuất -->
+            <button onclick="closeQuickSettingsActionModal(); doLogout();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-red-50/50 border border-slate-200 hover:border-red-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-slate-200 group-hover:bg-red-100 text-slate-600 group-hover:text-red-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-arrow-right-from-bracket text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-red-700">Đăng xuất</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Thoát phiên đăng nhập của người dùng</div>
+                </div>
+            </button>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="p-3 bg-slate-50 border-t border-slate-100 flex justify-end">
+            <button onclick="closeQuickSettingsActionModal()"
+                class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- POPUP MODAL 3: Tạm hoãn & Nhật ký POS -->
+<!-- ========================================== -->
+<div id="suspendJournalActionModal" style="display: none;"
+    class="fixed inset-0 z-[65000] hidden items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-[fadeIn_0.15s_ease-out]"
+    onclick="if(event.target === this) closeSuspendJournalActionModal()">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+        <!-- Modal Header -->
+        <div class="p-4 px-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center text-lg shadow-2xs">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-base text-slate-800 tracking-tight">Tạm hoãn & Nhật ký POS</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Treo đơn chờ, phục hồi đơn tạm và tra cứu lịch sử hóa đơn
+                    </p>
+                </div>
+            </div>
+            <button onclick="closeSuspendJournalActionModal()"
+                class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 transition cursor-pointer">
+                <i class="fa-solid fa-times text-sm"></i>
+            </button>
+        </div>
+
+        <!-- Modal Body (Action Cards Grid) -->
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
+            <!-- 1. Treo đơn -->
+            <button onclick="closeSuspendJournalActionModal(); actionSuspendBill();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-bolt text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-sky-800">Treo đơn hàng (Tạm hoãn)
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Lưu tạm đơn đang soạn để phục vụ khách khác</div>
+                </div>
+            </button>
+
+            <!-- 2. Gọi lại đơn -->
+            <button onclick="closeSuspendJournalActionModal(); openRecallModal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-clock-rotate-left text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-purple-800">Gọi lại đơn đã treo</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Xem danh sách và tải lại đơn hoãn về giỏ hàng</div>
+                </div>
+            </button>
+
+            <!-- 3. Nhật ký hóa đơn -->
+            <button onclick="closeSuspendJournalActionModal(); openJournal();"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-receipt text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-amber-800">Nhật ký POS & In lại</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Tra cứu danh sách hóa đơn đã hoàn tất và in lại</div>
+                </div>
+            </button>
+
+            <!-- 4. In báo cáo ca -->
+            <button
+                onclick="closeSuspendJournalActionModal(); document.getElementById('printLogModal').style.display='flex';"
+                class="flex items-start gap-3 p-3.5 bg-slate-50 hover:bg-sky-50/70 border border-slate-200 hover:border-sky-300 rounded-xl text-left transition group cursor-pointer shadow-2xs">
+                <div
+                    class="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                    <i class="fa-solid fa-book-open text-sm"></i>
+                </div>
+                <div>
+                    <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-800">In báo cáo ca (3 Bước)
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">In báo cáo doanh thu hôm nay hoặc chọn ngày cũ</div>
+                </div>
+            </button>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="p-3 bg-slate-50 border-t border-slate-100 flex justify-end">
+            <button onclick="closeSuspendJournalActionModal()"
+                class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>

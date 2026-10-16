@@ -1,0 +1,2019 @@
+<!-- JAVASCRIPT MODULE: Store Config, Master Data Import, Column Map, Safety Log, Journal -->
+<script>
+// --- PHẦN 1: CẤU HÌNH CỬA HÀNG (STORE CONFIG) ---
+                // --- SỬA LỖI: LOGIC MỞ SETTINGS ---
+                function openSettings() {
+                    const tabsContainer = document.getElementById('settingsTabs');
+
+                    // 1. Vẽ lại Menu Tab
+                    tabsContainer.innerHTML = `
+                  <div class="tab-btn active" onclick="switchTab('tabPassword')">Đổi mật khẩu</div>
+                  <div class="tab-btn" onclick="switchTab('tabStoreConfig')">Thông tin Cửa hàng</div>
+                  <div class="tab-btn" onclick="switchTab('tabSystemActions')">⚡ Tiện ích & Thao tác</div>
+              `;
+
+                    // Thêm tab Admin và Data
+                    if (currentRole === 'admin') {
+                        tabsContainer.innerHTML += `
+                      <div class="tab-btn" onclick="switchTab('tabManageUsers')">Quản lý người dùng</div>
+                      <div class="tab-btn" onclick="switchTab('tab-data')">📂 Cấu hình dữ liệu</div>
+                  `;
+                        loadUserManagement();
+                    }
+
+                    // 2. Xử lý dữ liệu cấu hình an toàn (Tránh lỗi null)
+                    const safeCfg = storeConfig || {}; // Dùng safeCfg thay vì storeConfig trực tiếp
+
+                    // Điền dữ liệu vào form (Sử dụng safeCfg)
+                    document.getElementById('cfgCompany').value = safeCfg.companyName || "";
+                    document.getElementById('cfgAddress').value = safeCfg.address || "";
+                    document.getElementById('cfgBranch').value = safeCfg.branchName || "";
+                    document.getElementById('cfgMST').value = safeCfg.mst || "";
+                    document.getElementById('cfgHotline').value = safeCfg.hotline || "";
+                    document.getElementById('cfgFooter').value = safeCfg.footerText || "";
+
+                    // 3. Hiển thị Modal
+                    document.getElementById('settingsModal').style.display = 'flex';
+                    switchTab('tabPassword');
+                }
+
+                function switchTab(tabId) {
+                    document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+                    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active')); // remove class active cũ nếu có css
+
+                    document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+
+                    const content = document.getElementById(tabId);
+                    if (content) {
+                        content.classList.remove('hidden');
+                        content.classList.add('active'); // Cho CSS animation nếu cần
+                    }
+
+                    // Highlight nút bấm
+                    const btns = document.querySelectorAll('.tab-btn');
+                    btns.forEach(btn => {
+                        const oc = btn.getAttribute('onclick') || '';
+                        if (oc.includes(tabId)) {
+                            btn.classList.add('active');
+                        }
+                    });
+                }
+
+                // --- LƯU CẤU HÌNH ---
+                function saveStoreConfigJS() {
+                    // Kiểm tra xem đã đăng nhập chưa
+                    if (!currentUser) {
+                        showToast("Vui lòng đăng nhập lại!", "error");
+                        return;
+                    }
+
+                    const info = {
+                        companyName: document.getElementById('cfgCompany').value,
+                        address: document.getElementById('cfgAddress').value,
+                        branchName: document.getElementById('cfgBranch').value,
+                        mst: document.getElementById('cfgMST').value,
+                        hotline: document.getElementById('cfgHotline').value,
+                        footerText: document.getElementById('cfgFooter').value
+                    };
+
+                    // Gửi kèm currentUser xuống server
+                    google.script.run.withSuccessHandler(res => {
+                        showToast(res.message, res.success ? "success" : "error");
+                        if (res.success) {
+                            storeConfig = info; // Cập nhật biến toàn cục
+                            if (info.branchName) {
+                                window.currentUserStoreName = info.branchName;
+                                try { localStorage.setItem('currentStoreName', info.branchName); } catch(e) {}
+                            }
+                            if (typeof updateHubUserStoreUI === 'function') {
+                                updateHubUserStoreUI({ storeName: info.branchName });
+                            }
+                        }
+                    }).saveStoreConfig(currentUser, info); // <-- THÊM currentUser VÀO ĐÂY
+                }
+
+                // =========================================================
+                // CẬP NHẬT LẠI HÀM IN ĐỂ DÙNG DỮ LIỆU ĐỘNG (STORE CONFIG)
+                // =========================================================
+
+                /// --- 1. LOGIC IN POS ĐƠN GIẢN (ĐÃ CẬP NHẬT PHÂN QUYỀN) ---
+                function openSimplePOS() {
+                    // --- THÊM ĐOẠN KIỂM TRA QUYỀN TẠI ĐÂY ---
+                    if (currentRole !== 'admin') {
+                        showToast("⛔ Bạn chưa được phân quyền sử dụng chức năng này!", "error");
+                        return; // Dừng hàm ngay lập tức
+                    }
+                    // -----------------------------------------
+
+                    closeExportModal();
+                    if (!tableData || tableData.length === 0) return showToast("Giỏ hàng trống!", "error");
+
+                    // Reset ô nhập và mở modal
+                    const input = document.getElementById('simplePosInput');
+                    if (input) {
+                        input.value = '';
+                        setTimeout(() => input.focus(), 100);
+                    }
+                    document.getElementById('simplePosModal').style.display = 'flex';
+                }
+
+                function printSimplePOS() {
+                    const input = document.getElementById('simplePosInput');
+                    const cardVal = input ? input.value.trim() : "";
+
+                    // Đóng modal ngay
+                    document.getElementById('simplePosModal').style.display = 'none';
+
+                    // Logic tên khách hàng
+                    const custName = cardVal ? "Khách hàng thành viên" : "Khách lẻ";
+
+                    // GỌI HÀM CỐT LÕI (Đây là hàm bị thiếu trước đó)
+                    executePOSPrint(custName, cardVal);
+                }
+
+// --- PHẦN 2: SỔ 3 BƯỚC ATTP (QUẢN LÝ TẬP TRUNG TẠI js_module_print.html) ---
+// Toàn bộ logic in sổ 3 bước: render3StepPages, generateCookingData, generateTableStep1Fresh, 
+// generateTableStep1Dry, generateTableStep2, generateTableStep3, fetchAndPrintDailyLog, handlePrintLogAction
+// đã được chuẩn hóa và gắn lên window tại js_module_print.html.
+
+                /* =========================================
+                LOGIC DELIVERY NOTE (FULL & FIXED)
+                ========================================= */
+
+                const LOGO_URL = "https://res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png";
+                let dnItems = [];
+
+                // 1. Open Delivery Modal
+                function openDeliveryModal() {
+                    closeExportModal();
+                    const modal = document.getElementById('deliveryModal');
+                    if (!modal) return showToast("Lỗi HTML Modal!", "error");
+
+                    modal.style.display = 'flex';
+
+                    // Auto-fill Customer Info
+                    const cName = document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : "";
+                    const cPhone = document.getElementById('customerPhoneInput') ? document.getElementById('customerPhoneInput').value : "";
+                    document.getElementById('dnCustName').value = cName;
+                    document.getElementById('dnContact').value = cPhone;
+                    document.getElementById('dnPayDate').valueAsDate = new Date();
+
+                    // Reset Inputs
+                    document.getElementById('dnShipping').value = "0";
+                    document.getElementById('dnDeposit').value = "0";
+                    document.getElementById('dnDiscountPercent').value = "0";
+                    document.getElementById('dnManAmount').value = "0";
+                    document.getElementById('chkCompany').checked = false;
+                    toggleDnCompany();
+
+                    // Default Mode: Cart
+                    const radioCart = document.querySelector('input[name="dnSource"][value="cart"]');
+                    if (radioCart) radioCart.checked = true;
+                    toggleDnMode();
+
+                    // Load Items
+                    if (tableData && tableData.length > 0) {
+                        dnItems = tableData.map(item => ({
+                            code: item.itemNumber,
+                            name: item.nameEn + (item.nameVn ? " / " + item.nameVn : ""),
+                            unit: item.unit,
+                            qty: item.quantity,
+                            price: item.priceWithVat,
+                            total: item.priceWithVat * item.quantity
+                        }));
+                    } else {
+                        dnItems = [];
+                        addDnRow();
+                    }
+
+                    renderDnTable();
+                    updateDnTotals();
+
+                    // Get Next ID
+                    document.getElementById('dnNextId').innerText = "...";
+                    google.script.run.withSuccessHandler(id => {
+                        document.getElementById('dnNextId').innerText = id;
+                    }).getNextDeliveryId();
+                }
+
+                // 2. Toggles
+                function toggleDnCompany() {
+                    const isYes = document.getElementById('chkCompany').checked;
+                    const group = document.getElementById('dnCompanyGroup');
+                    if (isYes) group.classList.remove('opacity-50', 'pointer-events-none');
+                    else group.classList.add('opacity-50', 'pointer-events-none');
+                }
+
+                function toggleDnMode() {
+                    const mode = document.querySelector('input[name="dnSource"]:checked').value;
+                    const manualGroup = document.getElementById('dnManualGroup');
+                    const tableWrapper = document.getElementById('dnTableWrapper');
+
+                    if (mode === 'manual') {
+                        manualGroup.classList.remove('hidden');
+                        tableWrapper.classList.add('hidden');
+                    } else {
+                        manualGroup.classList.add('hidden');
+                        tableWrapper.classList.remove('hidden');
+                    }
+                    updateDnTotals();
+                }
+
+                // 3. Input Handling
+                function handleMoneyInput(input) {
+                    formatInputMoney(input);
+                    updateDnTotals();
+                }
+
+                function formatInputMoney(input) {
+                    let val = input.value.replace(/\D/g, '');
+                    if (val === '') val = '0';
+                    input.value = parseInt(val).toLocaleString('vi-VN'); // Changed to vi-VN for dot separator
+                }
+
+                // 4. Calculate Totals
+                function updateDnTotals() {
+                    const mode = document.querySelector('input[name="dnSource"]:checked').value;
+                    let amount = 0;
+
+                    if (mode === 'cart') {
+                        amount = dnItems.reduce((sum, item) => sum + item.total, 0);
+                    } else {
+                        amount = parseCurrency(document.getElementById('dnManAmount').value);
+                    }
+
+                    const shipping = parseCurrency(document.getElementById('dnShipping').value);
+                    const deposit = parseCurrency(document.getElementById('dnDeposit').value);
+
+                    let discPercent = parseFloat(document.getElementById('dnDiscountPercent').value) || 0;
+                    if (discPercent < 0) discPercent = 0; if (discPercent > 100) discPercent = 100;
+                    const discountAmt = Math.round(amount * (discPercent / 100));
+
+                    const grandTotal = (amount - discountAmt + shipping) - deposit;
+
+                    document.getElementById('dnTotalAmount').innerText = formatCurrency(amount);
+                    document.getElementById('dnGrandTotal').innerText = formatCurrency(grandTotal);
+
+                    const grandEl = document.getElementById('dnGrandWords');
+                    const depoEl = document.getElementById('dnDepositWords');
+
+                    if (grandEl) grandEl.innerText = grandTotal > 0 ? docSoTienBangChu(grandTotal) : "Không đồng";
+                    if (depoEl) depoEl.innerText = deposit > 0 ? docSoTienBangChu(deposit) : "(Không)";
+                }
+
+                // 5. Number to Words (Vietnamese)
+                function docSoTienBangChu(so) {
+                    if (so === 0) return "Không đồng";
+                    const donvi = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"];
+                    const so09 = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
+                    let chuoi = "", i = 0;
+
+                    while (so > 0) {
+                        let hang = so % 1000;
+                        if (hang > 0) {
+                            let s = "";
+                            let d = Math.floor(hang / 100), c = Math.floor((hang % 100) / 10), m = hang % 10;
+
+                            if (d > 0 || (i > 0 && (c > 0 || m > 0)) || (so > 999 && d === 0)) {
+                                s += so09[d] + " trăm ";
+                            }
+
+                            if (c > 0) {
+                                s += (c === 1 ? "mười" : so09[c] + " mươi");
+                                if (m > 0) s += " " + (m === 1 ? "mốt" : (m === 5 ? "lăm" : so09[m]));
+                            } else if (m > 0) {
+                                if ((d > 0 || (so > 999)) && i >= 0) s += " linh ";
+                                s += so09[m];
+                            }
+
+                            s = s.replace("mười năm", "mười lăm").replace("mươi một", "mươi mốt").replace("linh năm", "linh lăm");
+                            chuoi = s + " " + donvi[i] + " " + chuoi;
+                        }
+                        so = Math.floor(so / 1000);
+                        i++;
+                    }
+
+                    chuoi = chuoi.trim();
+                    if (chuoi.indexOf("không trăm") === 0) chuoi = chuoi.substring(10).trim();
+                    if (chuoi.indexOf("linh") === 0) chuoi = chuoi.substring(4).trim();
+
+                    return chuoi.charAt(0).toUpperCase() + chuoi.slice(1) + " đồng chẵn.";
+                }
+
+                // 6. Table Rendering & Logic
+                function renderDnTable() {
+                    const tbody = document.getElementById('dnTableBody');
+                    if (!tbody) return;
+                    tbody.innerHTML = '';
+                    dnItems.forEach((item, index) => {
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = `
+              <td class="p-1 border border-gray-600 text-center">${index + 1}</td>
+              <td class="p-1 border border-gray-600"><input type="text" value="${item.code || ''}" class="bg-transparent w-full outline-none text-gray-300 text-center" onchange="updateDnItem(${index}, 'code', this.value)"></td>
+              <td class="p-1 border border-gray-600"><input type="text" value="${item.name || ''}" class="bg-transparent w-full outline-none text-white font-bold" onchange="updateDnItem(${index}, 'name', this.value)"></td>
+              <td class="p-1 border border-gray-600"><input type="text" value="${item.unit || ''}" class="bg-transparent w-full outline-none text-center text-gray-300" onchange="updateDnItem(${index}, 'unit', this.value)"></td>
+              <td class="p-1 border border-gray-600"><input type="number" value="${item.qty}" class="bg-transparent w-full outline-none text-center text-yellow-400 font-bold" onchange="updateDnItem(${index}, 'qty', this.value)"></td>
+              <td class="p-1 border border-gray-600"><input type="text" value="${formatCurrency(item.price)}" class="bg-transparent w-full outline-none text-right text-gray-300" onkeyup="handleTableMoneyInput(this, ${index}, 'price')"></td>
+              <td class="p-1 border border-gray-600 text-right font-bold text-cyan-400">${formatCurrency(item.total)}</td>
+              <td class="p-1 border border-gray-600 text-center"><button onclick="removeDnRow(${index})" class="text-red-500 hover:text-red-400"><i class="fa-solid fa-trash"></i></button></td>
+          `;
+                        tbody.appendChild(tr);
+                    });
+                }
+                function addDnRow() { dnItems.push({ code: "", name: "", unit: "Pcs", qty: 1, price: 0, total: 0 }); renderDnTable(); updateDnTotals(); }
+                function removeDnRow(i) { dnItems.splice(i, 1); renderDnTable(); updateDnTotals(); }
+                function updateDnItem(i, f, v) { if (f === 'qty') v = parseFloat(v) || 0; dnItems[i][f] = v; dnItems[i].total = dnItems[i].qty * dnItems[i].price; renderDnTable(); updateDnTotals(); }
+                function handleTableMoneyInput(el, i, f) { formatInputMoney(el); const v = parseCurrency(el.value); dnItems[i][f] = v; dnItems[i].total = dnItems[i].qty * v; el.closest('tr').cells[6].innerText = formatCurrency(dnItems[i].total); updateDnTotals(); }
+
+                // 7. Process & Print
+                function processPrintDelivery() {
+                    const mode = document.querySelector('input[name="dnSource"]:checked').value;
+                    const amount = parseCurrency(document.getElementById('dnTotalAmount').innerText);
+                    const shipping = parseCurrency(document.getElementById('dnShipping').value);
+                    const deposit = parseCurrency(document.getElementById('dnDeposit').value);
+                    const grandTotal = parseCurrency(document.getElementById('dnGrandTotal').innerText);
+
+                    let discPercent = parseFloat(document.getElementById('dnDiscountPercent').value) || 0;
+                    const discountAmt = Math.round(amount * (discPercent / 100));
+
+                    // Prepare Items for JSON storage
+                    let finalItems = [];
+                    if (mode === 'cart') {
+                        finalItems = dnItems;
+                    } else {
+                        // Manual mode -> Create single item object
+                        finalItems = [{
+                            code: "-",
+                            name: document.getElementById('dnManDesc').value,
+                            qty: document.getElementById('dnManQty').value,
+                            unit: "Lô",
+                            price: document.getElementById('dnManAmount').value,
+                            total: parseCurrency(document.getElementById('dnManAmount').value)
+                        }];
+                    }
+
+                    const data = {
+                        id: document.getElementById('dnNextId').innerText,
+                        customerName: document.getElementById('dnCustName').value || "Guest",
+                        address: document.getElementById('dnAddress').value,
+                        contact: document.getElementById('dnContact').value,
+                        deliverer: document.getElementById('dnDeliverer').value || localStorage.getItem('currentUser') || 'Staff',
+                        store: window.currentUserStore || localStorage.getItem('currentStore') || '',
+                        isCompany: document.getElementById('chkCompany').checked,
+                        compName: document.getElementById('dnCompName').value,
+                        compTax: document.getElementById('dnTax').value,
+                        compAddr: document.getElementById('dnCompAddr').value,
+                        deposit: formatCurrency(deposit),
+                        shipping: formatCurrency(shipping),
+                        datePay: document.getElementById('dnPayDate').value,
+                        amount: formatCurrency(amount),
+                        grandTotal: formatCurrency(grandTotal),
+                        discPercent: discPercent,
+                        discountAmt: formatCurrency(discountAmt),
+                        grandWords: document.getElementById('dnGrandWords').innerText,
+                        depositWords: document.getElementById('dnDepositWords').innerText,
+                        payMethod: document.querySelector('input[name="dnPayMethod"]:checked').value,
+                        bankRef: document.getElementById('dnBankRef').value,
+                        poRef: document.getElementById('dnPoRef').value,
+                        mode: mode,
+                        manDesc: document.getElementById('dnManDesc').value,
+                        manQty: document.getElementById('dnManQty').value,
+                        manAmount: document.getElementById('dnManAmount').value,
+                        items: finalItems // <-- Send structured array for JSON storage
+                    };
+
+                    google.script.run.withSuccessHandler(res => {
+                        if (res.success) {
+                            // Update ID with server response
+                            data.id = res.newId;
+                            renderDeliveryPDF(data);
+                            document.getElementById('deliveryModal').style.display = 'none';
+                            showToast("Đã lưu phiếu giao hàng!", "success");
+                        } else {
+                            showToast("Lỗi lưu: " + res.error, "error");
+                        }
+                    }).saveDeliveryNote(data);
+                }
+
+                // 8. Render PDF
+                function renderDeliveryPDF(data) {
+                    const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
+                        companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CN HÀ NỘI",
+                        address: "Tòa nhà Syrena, 51 Xuân Diệu, P.Quảng An, Q.Tây Hồ, Hà Nội",
+                        branchName: "ANNAM GOURMET SYRENA",
+                        hotline: "(0246) 6673 9661 - MST: 0311 187 079"
+                    };
+
+                    const w = window.open('', '_blank', 'width=1100,height=900');
+
+                    const chkYes = data.isCompany ? "&#9745;" : "&#9744;";
+                    const chkNo = !data.isCompany ? "&#9745;" : "&#9744;";
+                    const chkCash = data.payMethod === 'cash' ? "&#9745;" : "&#9744;";
+                    const chkBank = data.payMethod === 'bank' ? "&#9745;" : "&#9744;";
+                    const chkAcc = data.payMethod === 'account' ? "&#9745;" : "&#9744;";
+
+                    const today = new Date();
+                    const dateStr = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+
+                    let rowsHtml = '';
+                    // Check mode or items array directly
+                    // Since we unified logic in processPrintDelivery, data.items should always exist
+                    const itemsToPrint = data.items || [];
+
+                    itemsToPrint.forEach((item, i) => {
+                        rowsHtml += `
+              <tr>
+                  <td style="text-align:center">${i + 1}</td>
+                  <td style="text-align:center">${item.code || '-'}</td>
+                  <td style="text-align:left; padding-left:8px;"><b>${item.name}</b></td>
+                  <td style="text-align:center">${item.qty}</td>
+                  <td style="text-align:center">${item.unit}</td>
+                  <td style="text-align:right; padding-right:8px;">${formatCurrency(item.total)}</td>
+              </tr>`;
+                    });
+
+                    // Fill empty rows
+                    for (let k = itemsToPrint.length; k < 10; k++) {
+                        rowsHtml += `<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>`;
+                    }
+
+                    const html = `
+      <html>
+      <head>
+          <title>${data.id}</title>
+          <style>
+              @page { size: A4; margin: 10mm 8mm; }
+              body { font-family: 'Times New Roman', serif; font-size: 10pt; line-height: 1.3; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              .header-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; border: none; }
+              .header-table td { vertical-align: top; padding: 2px; }
+              .h-left { width: 35%; font-size: 9pt; text-align: left; }
+              .h-center { width: 30%; text-align: center; vertical-align: middle !important; }
+              .h-right { width: 35%; text-align: right; font-size: 10pt; vertical-align: middle !important; }
+              .title { text-align: center; font-size: 20pt; font-weight: 900; margin: 10px 0 20px 0; text-transform: uppercase; color: #000; letter-spacing: 1px; }
+              .info-wrapper { display: flex; gap: 15px; margin-bottom: 15px; }
+              .info-card { flex: 1; border: 1px solid #000; border-radius: 4px; padding: 10px; position: relative; }
+              .card-header { font-weight: bold; font-size: 10pt; text-transform: uppercase; margin-bottom: 8px; border-bottom: 1px solid #999; padding-bottom: 4px; }
+              .row-info { display: flex; margin-bottom: 5px; font-size: 9.5pt; }
+              .lbl { font-weight: bold; width: 85px; flex-shrink: 0; }
+              .val { flex: 1; border-bottom: 1px dotted #aaa; white-space: nowrap; overflow: hidden; }
+              table.main-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; border: 1px solid #000; font-size: 10pt; }
+              .main-table th { background-color: #003366 !important; color: white !important; padding: 6px; font-weight: bold; text-transform: uppercase; border: 1px solid #000; text-align: center; }
+              .main-table td { border: 1px solid #000; padding: 5px; vertical-align: middle; }
+              .footer-wrapper { display: flex; gap: 20px; }
+              .footer-left { width: 60%; font-size: 10pt; }
+              .footer-right { width: 40%; }
+              .payment-box { border: 1px solid #000; padding: 8px; margin-top: 10px; font-size: 9pt; background-color: #f9f9f9; }
+              .total-row { display: flex; justify-content: space-between; margin-bottom: 4px; font-weight: bold; font-size: 10pt; }
+              .grand-row { background-color: #003366 !important; color: white !important; padding: 8px; font-size: 12pt; font-weight: bold; margin-top: 8px; display: flex; justify-content: space-between; border: 1px solid #000; }
+              .signatures { display: flex; justify-content: space-between; margin-top: 40px; text-align: center; font-weight: bold; }
+              .sig-box { width: 32%; }
+          </style>
+      </head>
+      <body>
+          <table class="header-table">
+              <tr>
+                  <td class="h-left">
+                      <div style="font-weight:900; font-size:10pt; text-transform:uppercase; color:#003366">${cfg.companyName}</div>
+                      <div style="margin-top:4px;">${cfg.address}</div>
+                      <div><b>Tel:</b> ${cfg.hotline}</div>
+                      <div><b>Branch:</b> ${cfg.branchName}</div>
+                  </td>
+                  <td class="h-center"><img src="${LOGO_URL}" style="width: 100px; height: auto;"></td>
+                  <td class="h-right">
+                      <div style="font-size:12pt; font-weight:bold; color:#b45309">No: ${data.id}</div>
+                      <div style="margin-top:5px;">Date: ${dateStr}</div>
+                  </td>
+              </tr>
+          </table>
+
+          <div class="title">AGM Delivery Note</div>
+
+          <div class="info-wrapper">
+              <div class="info-card">
+                  <div class="card-header" style="color: #003366;">Customer Info</div>
+                  <div class="row-info"><span class="lbl">Name:</span> <span class="val"><b>${data.customerName}</b></span></div>
+                  <div class="row-info"><span class="lbl">Address:</span> <span class="val">${data.address}</span></div>
+                  <div class="row-info"><span class="lbl">Contact:</span> <span class="val">${data.contact}</span></div>
+                  <div class="row-info"><span class="lbl">Deliverer:</span> <span class="val">${data.deliverer}</span></div>
+              </div>
+              <div class="info-card">
+                  <div class="card-header" style="display:flex; justify-content:space-between; color: #b45309;">
+                      <span>Invoice Info</span> <span style="font-size:9pt; color:#000;">${chkYes} Yes &nbsp; ${chkNo} No</span>
+                  </div>
+                  <div class="row-info"><span class="lbl">Company:</span> <span class="val">${data.compName}</span></div>
+                  <div class="row-info"><span class="lbl">Tax Code:</span> <span class="val">${data.compTax}</span></div>
+                  <div class="row-info"><span class="lbl">Address:</span> <span class="val">${data.compAddr}</span></div>
+              </div>
+          </div>
+
+          <table class="main-table">
+              <thead>
+                  <tr>
+                      <th width="40">No.</th><th width="100">Item Code</th><th>Description</th><th width="60">Qty</th><th width="60">Unit</th><th width="120">Amount</th>
+                  </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+          </table>
+
+          <div class="footer-wrapper">
+              <div class="footer-left">
+                  <div style="margin-bottom: 8px;"><b>Amount in words:</b> <span style="font-style:italic;">${data.grandWords}</span></div>
+                  ${data.deposit > 0 ? `<div style="margin-bottom: 8px;"><b>Deposit in words:</b> <span style="font-style:italic;">${data.depositWords}</span></div>` : ''}
+                  <div class="payment-box">
+                      <b>Payment Method:</b><br>
+                      <div style="margin-top:5px; display:flex; gap:10px; flex-wrap:wrap;">
+                          <span>${chkCash} Cash</span>
+                          <span>${chkBank} Transfer ${data.payMethod === 'bank' ? `(Ref: <b>${data.bankRef}</b>)` : ''}</span>
+                          <span>${chkAcc} On Account ${data.payMethod === 'account' ? `(PO: <b>${data.poRef}</b>)` : ''}</span>
+                      </div>
+                      <div style="margin-top:5px; font-style:italic;">Date of payment: <b>${data.datePay ? data.datePay.split('-').reverse().join('/') : ''}</b></div>
+                  </div>
+              </div>
+              <div class="footer-right">
+                  <div class="total-row"><span>Amount:</span> <span>${data.amount}</span></div>
+                  ${data.discPercent > 0 ? `<div class="total-row" style="color:#d9534f"><span>Discount (${data.discPercent}%):</span> <span>-${data.discountAmt}</span></div>` : ''}
+                  <div class="total-row"><span>Shipping Fee:</span> <span>${data.shipping}</span></div>
+                  <div class="total-row"><span>Deposit:</span> <span>${data.deposit}</span></div>
+                  <div class="grand-row"><span>GRAND TOTAL</span><span>${data.grandTotal}</span></div>
+              </div>
+          </div>
+
+          <div class="signatures">
+              <div class="sig-box">Customer's Signature<br><br><br><br></div>
+              <div class="sig-box">Cashier's Signature<br><br><br><br></div>
+              <div class="sig-box">Store Manager<br><br><br><br></div>
+          </div>
+          <div class="signatures">
+              <div class="sig-box">Accountant's Signature<br><br><br></div>
+              <div class="sig-box">Deliverer's Signature<br><br><br></div>
+              <div class="sig-box">Security Check<br><br><br></div>
+          </div>
+      </body>
+      </html>`;
+
+                    w.document.write(html);
+                    w.document.close();
+                    w.onload = () => { w.focus(); w.print(); };
+                }
+
+                //=====================================
+                // Biến lưu trữ dữ liệu tạm thời
+                var tempExcelData = [];
+
+                // --- HÀM XỬ LÝ CHỌN FILE EXCEL (FRONTEND) ---
+                function handleFileSelect(input) {
+                    var file = input.files[0];
+                    if (!file) return;
+
+                    // Reset UI & Hiện Loading
+                    document.getElementById('file-info').innerHTML = `<span style="color:blue" class="flex items-center justify-center gap-2"><i class="fa-solid fa-spinner fa-spin"></i> Đang phân tích file...</span>`;
+                    document.getElementById('btn-import-data').style.display = 'none';
+
+                    // Dùng setTimeout để UI kịp hiển thị
+                    setTimeout(() => {
+                        var reader = new FileReader();
+
+                        reader.onload = function (e) {
+                            try {
+                                // 1. Đọc dữ liệu Binary
+                                var data = new Uint8Array(e.target.result);
+
+                                // 2. Cấu hình đọc Workbook
+                                var workbook = XLSX.read(data, {
+                                    type: 'array',
+                                    cellDates: false, // Không chuyển ngày sang Object Date để tránh lỗi gửi server
+                                    cellNF: false,    // Bỏ qua định dạng số
+                                    cellText: false
+                                });
+
+                                var worksheet = workbook.Sheets[workbook.SheetNames[0]];
+
+                                // 3. Chuyển sang JSON (Lấy giá trị thô - raw: true)
+                                tempExcelData = XLSX.utils.sheet_to_json(worksheet, {
+                                    header: 1,
+                                    raw: true,
+                                    defval: "" // Ô rỗng thì để là chuỗi rỗng
+                                });
+
+                                // --- 4. XỬ LÝ LÀM SẠCH DỮ LIỆU (THEO YÊU CẦU: CHỈ BỎ DẤU PHẨY) ---
+                                if (tempExcelData.length > 1) {
+                                    tempExcelData = tempExcelData.map((row, idx) => {
+                                        // Giữ nguyên dòng tiêu đề (dòng 0)
+                                        if (idx === 0) return row;
+
+                                        return row.map(cell => {
+                                            // Nếu dữ liệu là chuỗi (VD: "299,000")
+                                            if (typeof cell === 'string') {
+                                                // Chỉ thay thế dấu PHẨY (,) bằng rỗng. 
+                                                // Giữ nguyên dấu chấm (.) nếu có.
+                                                let clean = cell.replace(/,/g, '');
+
+                                                // Kiểm tra lại: Nếu sau khi xóa phẩy mà nó là số hợp lệ -> Chuyển thành số (Number)
+                                                if (!isNaN(parseFloat(clean)) && clean.trim() !== "") {
+                                                    return parseFloat(clean);
+                                                }
+                                                return clean; // Nếu không phải số thì trả về chuỗi đã xóa phẩy
+                                            }
+                                            // Nếu là số hoặc kiểu khác thì giữ nguyên
+                                            return cell;
+                                        });
+                                    });
+                                }
+
+                                // 5. Kiểm tra kết quả và hiển thị nút Import
+                                // Lọc bỏ các dòng hoàn toàn rỗng để đếm cho chuẩn
+                                const validRows = tempExcelData.filter(r => r.some(c => c !== ""));
+
+                                if (validRows.length > 0) {
+                                    document.getElementById('file-info').innerHTML =
+                                        `<div class="text-green-500 font-bold mt-2 bg-green-900/20 p-2 rounded border border-green-500/30">
+                              ✅ Đã đọc xong: ${file.name}<br>
+                              <span class="text-white text-sm">Số lượng: <b>${validRows.length}</b> dòng</span>
+                          </div>`;
+
+                                    const btn = document.getElementById('btn-import-data');
+                                    btn.style.display = 'inline-block';
+                                    btn.disabled = false;
+                                    btn.className = "bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded mt-4 shadow-lg font-bold w-full transition-all";
+                                    btn.innerHTML = '<i class="fas fa-upload mr-2"></i> Cập nhật dữ liệu ngay';
+                                } else {
+                                    showError("File Excel này rỗng!");
+                                }
+
+                                // Giải phóng bộ nhớ
+                                workbook = null;
+                                data = null;
+
+                            } catch (err) {
+                                showError(`<b>Lỗi đọc file!</b><br>Chi tiết: ${err.message}`);
+                            }
+                        };
+
+                        reader.readAsArrayBuffer(file);
+
+                    }, 2500);
+                }
+                // --- BƯỚC 1: HỎI XÁC NHẬN (Thay thế Confirm mặc định) ---
+                function preCheckImport() {
+                    if (!tempExcelData || tempExcelData.length === 0) {
+                        return showToast("Vui lòng chọn file Excel trước!", "error");
+                    }
+
+                    // Gọi Modal Confirm đẹp (customModal đã có trong code của bạn)
+                    confirmAction(
+                        `Hệ thống sẽ cập nhật <b>${tempExcelData.length}</b> dòng dữ liệu mới.<br><br>⚠️ <b>LƯU Ý QUAN TRỌNG:</b><br>- Dữ liệu cũ trong sheet 'Query' sẽ bị thay thế.<br>- Quá trình này sẽ chạy ngầm cho đến khi hoàn tất.`,
+                        function () {
+                            // Callback: Chỉ chạy khi người dùng bấm "Đồng ý" trong Modal
+                            runImportProcess();
+                        }
+                    );
+                }
+                // --- SỬA LỖI GỬI DỮ LIỆU (Illegal value) ---
+                const CHUNK_SIZE = 1000; // Giữ nguyên kích thước chunk
+
+                async function runImportProcess() {
+                    const btn = document.getElementById('btn-import-data');
+                    const info = document.getElementById('file-info');
+
+                    // Khóa nút
+                    btn.disabled = true;
+                    btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Đang xử lý...';
+
+                    // Tạo thanh Progress Bar
+                    let progressBar = document.getElementById('import-progress-bar');
+                    if (!progressBar) {
+                        info.innerHTML += `
+            <div class="mt-4 w-full bg-gray-700 rounded-full h-3 dark:bg-gray-700 border border-gray-600 overflow-hidden">
+              <div id="import-progress-bar" class="bg-blue-500 h-3 rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <div id="import-percent" class="text-center text-xs text-gray-400 mt-2 font-mono">Đang khởi tạo...</div>
+          `;
+                        progressBar = document.getElementById('import-progress-bar');
+                    }
+
+                    const totalRows = tempExcelData.length;
+                    let processedRows = 0;
+                    let chunkIndex = 0;
+
+                    function sendNextChunk() {
+                        const start = chunkIndex * CHUNK_SIZE;
+                        const end = Math.min(start + CHUNK_SIZE, totalRows);
+
+                        // Cắt dữ liệu
+                        let chunkData = tempExcelData.slice(start, end);
+                        const isFirstChunk = (chunkIndex === 0);
+
+                        // --- QUAN TRỌNG: LÀM SẠCH DỮ LIỆU (SANITIZE) ---
+                        // Google Script kỵ nhất là undefined, null, object date, hoặc function trong mảng
+                        const cleanChunk = chunkData.map(row => {
+                            // Nếu row không phải mảng (ví dụ null), trả về mảng rỗng
+                            if (!Array.isArray(row)) return [];
+
+                            return row.map(cell => {
+                                if (cell === null || cell === undefined) return "";
+                                // Chuyển tất cả về chuỗi hoặc số đơn giản
+                                return String(cell).trim();
+                            });
+                        });
+
+                        google.script.run
+                            .withSuccessHandler(function (res) {
+                                processedRows += chunkData.length;
+                                chunkIndex++;
+
+                                // Update UI
+                                const percent = Math.min(Math.floor((processedRows / totalRows) * 100), 99);
+                                if (progressBar) progressBar.style.width = percent + "%";
+
+                                const txtPercent = document.getElementById('import-percent');
+                                if (txtPercent) txtPercent.innerHTML = `<span class="text-blue-400 font-bold">Đang xử lý:</span> ${processedRows}/${totalRows} dòng (${percent}%)`;
+
+                                // Dọn rác
+                                chunkData = null;
+
+                                if (processedRows < totalRows) {
+                                    setTimeout(sendNextChunk, 50);
+                                } else {
+                                    if (progressBar) progressBar.style.width = "100%";
+                                    if (txtPercent) txtPercent.innerHTML = `<span class="text-green-500 font-bold">Hoàn tất!</span>`;
+                                    finishImport();
+                                }
+                            })
+                            .withFailureHandler(function (err) {
+                                console.error(err);
+                                let msg = err.message || err;
+                                if (msg.includes("413") || msg.includes("NetworkError")) {
+                                    msg = `Lỗi kết nối: File quá lớn.`;
+                                }
+                                showError(`Lỗi gửi dữ liệu: ${msg}`);
+
+                                btn.disabled = false;
+                                btn.innerHTML = '<i class="fas fa-redo mr-2"></i> THỬ LẠI';
+                            })
+                            .importDataChunk(cleanChunk, isFirstChunk); // Gửi bản cleanChunk đã làm sạch
+                    }
+
+                    sendNextChunk();
+                }
+
+                // --- HÀM KẾT THÚC (ĐÃ BỎ ALERT) ---
+                function finishImport() {
+                    const btn = document.getElementById('btn-import-data');
+                    const info = document.getElementById('file-info');
+                    const totalRows = tempExcelData.length;
+
+                    // Reset giao diện
+                    btn.innerHTML = '<i class="fas fa-check"></i> Xong';
+                    info.innerHTML = `
+            <div class="text-green-500 font-bold mt-4 p-3 border border-green-500/30 rounded-lg bg-green-500/10 text-center">
+                <i class="fa-solid fa-circle-check text-xl mb-1"></i><br>
+                Đã đồng bộ thành công<br><b>${totalRows}</b> dòng dữ liệu.
+            </div>`;
+
+                    // Xóa dữ liệu đệm
+                    tempExcelData = [];
+                    document.getElementById('master-file-upload').value = "";
+
+                    // Ẩn nút sau 1.5 giây
+                    setTimeout(() => { btn.style.display = 'none'; }, 1500);
+
+                    // Gọi Modal Xanh (Success)
+                    showSuccess(
+                        "CẬP NHẬT HOÀN TẤT!",
+                        `Hệ thống đã xử lý xong <b>${totalRows}</b> dòng dữ liệu.<br>Bạn có thể bắt đầu bán hàng ngay.`
+                    );
+                }
+
+                // Hàm chuyển tab (nếu bạn chưa có)
+                function openTab(evt, tabName) {
+                    var i, tabcontent, tablinks;
+                    tabcontent = document.getElementsByClassName("tab-content");
+                    for (i = 0; i < tabcontent.length; i++) {
+                        tabcontent[i].style.display = "none";
+                    }
+                    tablinks = document.getElementsByClassName("tab-link");
+                    for (i = 0; i < tablinks.length; i++) {
+                        tablinks[i].className = tablinks[i].className.replace(" active", "");
+                    }
+                    document.getElementById(tabName).style.display = "block";
+                    evt.currentTarget.className += " active";
+                }
+                // --- HÀM HIỂN THỊ POPUP THÀNH CÔNG ---
+                function showSuccess(title, message) {
+                    document.getElementById('successTitle').innerText = title;
+                    document.getElementById('successMessage').innerHTML = message; // Phải là innerHTML
+
+                    const modal = document.getElementById('successModal');
+                    modal.style.display = 'flex';
+                    modal.style.zIndex = "10001"; // Ép nổi lên trên
+                }
+
+                function closeSuccessModal() {
+                    document.getElementById('successModal').style.display = 'none';
+
+                    // Tự động đóng luôn modal cấu hình dữ liệu để màn hình sạch sẽ
+                    document.getElementById('settingsModal').style.display = 'none';
+                }
+
+                // --- SỬA LOGIC NÚT BẤM CẬP NHẬT (Thay thế Confirm mặc định) ---
+                function confirmImportAction() {
+                    if (tempExcelData.length === 0) return showToast("Chưa chọn file hoặc file rỗng!", "error");
+
+                    // Gọi Modal Confirm có sẵn của bạn (customModal) thay vì confirm()
+                    confirmAction(
+                        `File Excel có ${tempExcelData.length} dòng.\n\nDữ liệu cũ trong hệ thống sẽ bị thay thế hoàn toàn.\nBạn có chắc chắn muốn cập nhật không?`,
+                        function () {
+                            // Nếu người dùng bấm "Đồng ý" thì mới chạy hàm processImport
+                            processImport();
+                        }
+                    );
+                }
+                function showError(msg) {
+                    document.getElementById('errorMessage').innerHTML = msg;
+                    document.getElementById('errorModal').style.display = 'flex';
+                }
+                // --- LOGIC IN LẠI BILL CŨ ---
+
+                function openReprintModal() {
+                    // Đóng modal POS hiện tại nếu đang mở
+                    const simplePos = document.getElementById('simplePosModal');
+                    if (simplePos) simplePos.style.display = 'none';
+
+                    // Mở modal in lại
+                    document.getElementById('reprintModal').style.display = 'flex';
+                    document.getElementById('reprintIdInput').value = '';
+
+                    // Auto focus vào ô nhập
+                    setTimeout(() => document.getElementById('reprintIdInput').focus(), 100);
+                }
+
+                function processReprint() {
+                    const id = document.getElementById('reprintIdInput').value.trim();
+                    if (!id) return showToast("Vui lòng nhập số hóa đơn!", "error");
+
+                    const btn = event.currentTarget; // Lấy nút đang bấm (an toàn hơn event.target)
+                    const oldText = btn.innerHTML;
+
+                    // Hiệu ứng loading
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang tìm...';
+                    btn.disabled = true;
+
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            // Reset nút
+                            btn.innerHTML = oldText;
+                            btn.disabled = false;
+
+                            if (res.success) {
+                                // Tìm thấy -> Đóng modal và In
+                                document.getElementById('reprintModal').style.display = 'none';
+                                showToast("Đã tìm thấy hóa đơn!", "success");
+
+                                // Gọi hàm vẽ bill (res.data chứa thông tin bill, res.data.items chứa danh sách hàng)
+                                doPrintWindow(res.data.id, res.data, res.data.items);
+                            } else {
+                                // Không thấy -> Báo lỗi
+                                showToast(res.message, "error");
+                            }
+                        })
+                        .withFailureHandler(err => {
+                            // Lỗi mạng/server
+                            btn.innerHTML = oldText;
+                            btn.disabled = false;
+                            showToast("Lỗi kết nối: " + err, "error");
+                        })
+                        .getInvoiceDetail(id); // Gọi hàm server tìm kiếm
+                }
+
+                // --- HÀM MỞ TRANG CHỦ ---
+                function openHomeModal() {
+                    // Đóng các modal khác để tránh bị đè
+                    const exportModal = document.getElementById('exportModal');
+                    if (exportModal) exportModal.style.display = 'none';
+
+                    // Mở Home Modal
+                    const homeModal = document.getElementById('homeModal');
+                    if (homeModal) {
+                        homeModal.style.display = 'flex';
+                    } else {
+                        showToast("Lỗi: Không tìm thấy giao diện Trang chủ!", "error");
+                    }
+                }
+
+                // --- LOGIC ĐÓNG/MỞ SIDEBAR ---
+                function toggleSidebar() {
+                    document.body.classList.toggle('sidebar-closed');
+
+                    // (Tùy chọn) Lưu trạng thái vào localStorage để F5 không bị mất
+                    const isClosed = document.body.classList.contains('sidebar-closed');
+                    localStorage.setItem('sidebarState', isClosed ? 'closed' : 'open');
+                }
+
+                // Khôi phục trạng thái sidebar khi tải trang (Thêm vào window.onload)
+                function loadSidebarState() {
+                    const state = localStorage.getItem('sidebarState');
+                    if (state === 'closed') {
+                        document.body.classList.add('sidebar-closed');
+                    }
+                }
+
+                // --- LOGIC JOURNAL (NHẬT KÝ) ---
+                // --- MỞ NHẬT KÝ (CÓ PHÂN QUYỀN) ---
+                function openJournal() {
+                    // Kiểm tra quyền Admin
+                    if (currentRole !== 'admin') {
+                        showToast("⛔ Quyền hạn: Chỉ ADMIN mới được xem Nhật ký!", "error");
+                        return;
+                    }
+
+                    if (document.getElementById('exportModal')) document.getElementById('exportModal').style.display = 'none';
+
+                    const modal = document.getElementById('journalModal');
+                    modal.style.display = 'flex';
+
+                    loadJournalData();
+                }
+
+                function loadJournalData() {
+                    const curStore = window.currentUserStore || localStorage.getItem('currentStore') || '';
+                    const curRole = window.currentUserRole || localStorage.getItem('currentRole') || '';
+                    const tbody = document.getElementById('journalTableBody');
+                    tbody.innerHTML = '<tr><td colspan="7" class="text-center p-8 text-gray-500"><i class="fa-solid fa-circle-notch fa-spin text-2xl"></i><br>Đang tải danh sách theo kho ' + (curStore || 'tất cả') + '...</td></tr>';
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getInvoiceJournal === 'function') {
+                        google.script.run
+                            .withSuccessHandler(renderJournalTable)
+                            .withFailureHandler(err => {
+                                tbody.innerHTML = `<tr><td colspan="7" class="text-center p-4 text-red-500">Lỗi: ${err}</td></tr>`;
+                            })
+                            .getInvoiceJournal(curStore, curRole);
+                    } else {
+                        // Offline preview / Mock fallback
+                        setTimeout(() => {
+                            let mockList = [];
+                            try {
+                                const raw = localStorage.getItem('mockInvoiceLog');
+                                if (raw) mockList = JSON.parse(raw);
+                            } catch (e) { }
+                            if (!mockList || mockList.length === 0) {
+                                mockList = [
+                                    { id: "HD000088", date: "15/10/2026 10:15", customer: "Khách lẻ VIP", total: 450000, staff: "syrena", store: "RGSHN" },
+                                    { id: "HD000089", date: "15/10/2026 11:20", customer: "CTY Tân Phát", total: 1250000, staff: "longbien", store: "RGSVLB" },
+                                    { id: "HD000090", date: "15/10/2026 11:45", customer: "Nguyễn Văn A", total: 780000, staff: "staff_tbp", store: "RGSTBP" }
+                                ];
+                            }
+                            // Lọc theo store nếu không phải admin
+                            if (curRole !== 'admin' && curStore && curStore !== 'ALL') {
+                                mockList = mockList.filter(x => !x.store || x.store === curStore);
+                            }
+                            renderJournalTable(mockList);
+                        }, 200);
+                    }
+                }
+
+                function renderJournalTable(data) {
+                    const tbody = document.getElementById('journalTableBody');
+                    tbody.innerHTML = '';
+
+                    if (!data || data.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="7" class="text-center p-6 text-gray-400">Chưa có dữ liệu hóa đơn nào thuộc kho này.</td></tr>';
+                        return;
+                    }
+
+                    data.forEach((row, index) => {
+                        const tr = document.createElement('tr');
+                        tr.className = "hover:bg-gray-800 transition-colors";
+
+                        // Format tiền tệ
+                        const totalFmt = new Intl.NumberFormat('en-US').format(row.total);
+                        const storeCode = row.store || "N/A";
+                        const staffName = row.staff || "";
+
+                        tr.innerHTML = `
+              <td class="p-3 text-center text-gray-500">${index + 1}</td>
+              <td class="p-3 text-xs text-gray-400 whitespace-nowrap">${row.date}</td>
+              <td class="p-3 font-bold text-blue-400 font-mono whitespace-nowrap">${row.id}</td>
+              <td class="p-3 whitespace-nowrap">
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-900/60 text-emerald-300 border border-emerald-700/50">
+                      ${storeCode}
+                  </span>
+                  ${staffName ? `<span class="text-[11px] text-gray-400 ml-1">(${staffName})</span>` : ''}
+              </td>
+              <td class="p-3 font-bold text-white">${row.customer}</td>
+              <td class="p-3 text-right font-bold text-green-400 whitespace-nowrap">${totalFmt} đ</td>
+              <td class="p-3 text-center">
+                  <button onclick="reprintFromJournal('${row.id}')" class="bg-gray-700 hover:bg-blue-600 text-white px-3 py-1 rounded text-xs transition-colors" title="In lại">
+                      <i class="fa-solid fa-print"></i>
+                  </button>
+              </td>
+          `;
+                        tbody.appendChild(tr);
+                    });
+                }
+
+                function reprintFromJournal(id) {
+                    showToast("Đang tải hóa đơn " + id + "...", "info");
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (res.success) {
+                                doPrintWindow(res.data.id, res.data, res.data.items);
+                            } else {
+                                showToast(res.message, "error");
+                            }
+                        })
+                        .withFailureHandler(err => showToast("Lỗi: " + err, "error"))
+                        .getInvoiceDetail(id);
+                }
+
+                function filterJournal() {
+                    const filter = document.getElementById("journalSearch").value.toUpperCase();
+                    const rows = document.getElementById("journalTableBody").getElementsByTagName("tr");
+                    for (let i = 0; i < rows.length; i++) {
+                        const txt = rows[i].innerText || rows[i].textContent;
+                        rows[i].style.display = txt.toUpperCase().indexOf(filter) > -1 ? "" : "none";
+                    }
+                }
+
+                function forceReloadData() {
+                    if (!confirm("Bạn muốn xóa bộ nhớ đệm và tải lại dữ liệu mới nhất từ Server?")) return;
+
+                    localStorage.removeItem('localProductCache'); // Xóa cache cũ
+                    location.reload(); // F5 lại trang để code tự chạy luồng tải mới
+                }
+
+                function closeDiscountModal() {
+                    document.getElementById('discountModal').style.display = 'none';
+                }
+
+                function setQuickDisc(val) {
+                    document.getElementById('modalDiscInput').value = val;
+                }
+
+                // --- LOGIC ÁP DỤNG GIẢM GIÁ TỪ SIDEBAR ---
+                function applyDiscount() {
+                    const val = document.getElementById('modalDiscInput').value;
+
+                    // 1. Lưu giá trị vào input ẩn dưới footer
+                    document.getElementById('discountInput').value = val;
+
+                    // 2. Tính toán lại toàn bộ tiền
+                    calculateTotal();
+
+                    // 3. Đóng modal
+                    closeDiscountModal();
+                }
+                /* =========================================
+                  LOGIC CẤU HÌNH CỘT (MAP COLUMN)
+                  ========================================= */
+
+                // Danh sách các trường dữ liệu chuẩn cần Map
+                const REQUIRED_FIELDS = [
+                    { key: 'id', label: 'Mã hàng (ID/Item No)', required: true },
+                    { key: 'barcode', label: 'Mã vạch (Barcode)', required: true },
+                    { key: 'nameEn', label: 'Tên Tiếng Anh', required: false },
+                    { key: 'nameVn', label: 'Tên Tiếng Việt', required: false },
+                    { key: 'unit', label: 'Đơn vị tính (Unit)', required: false },
+                    { key: 'vat', label: 'Thuế (VAT)', required: false },
+                    { key: 'pHN', label: 'Giá Bán (Hà Nội)', required: true },
+                    { key: 'wHN', label: 'Giá Vốn (Hà Nội)', required: false },
+                    { key: 'pHCM', label: 'Giá Bán (HCM)', required: false },
+                    { key: 'wHCM', label: 'Giá Vốn (HCM)', required: false },
+                    { key: 'cat2', label: 'Danh mục / Nhóm hàng (Cột AC - Level 2)', required: false }
+                ];
+
+                let currentSheetHeaders = [];
+
+                function openColumnConfigModal() {
+                    // 1. Đóng modal menu chính nếu đang mở
+                    if (document.getElementById('homeModal')) document.getElementById('homeModal').style.display = 'none';
+
+                    // 2. Mở modal config
+                    const modal = document.getElementById('columnConfigModal');
+                    if (!modal) { showToast("Lỗi: Thiếu HTML Modal!", "error"); return; }
+                    modal.style.display = 'flex';
+
+                    // 3. Gọi Server lấy danh sách cột thực tế trong Sheet
+                    const container = document.getElementById('columnMappingContainer');
+                    container.innerHTML = `<div class="text-center text-gray-400 py-10"><i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2"></i><br>Đang đọc header từ Sheet...</div>`;
+
+                    google.script.run
+                        .withSuccessHandler(data => {
+                            currentSheetHeaders = data.headers || [];
+                            renderMappingForm(data.headers, data.mapping);
+                        })
+                        .withFailureHandler(err => {
+                            container.innerHTML = `<div class="text-red-500 text-center">Lỗi: ${err.message}</div>`;
+                        })
+                        .getSheetHeadersAndMapping(); // Hàm này đã có trong Code.gs ở bước trước
+                }
+
+                function renderMappingForm(headers, savedMapping) {
+                    const container = document.getElementById('columnMappingContainer');
+                    container.innerHTML = '';
+
+                    if (!headers || headers.length === 0) {
+                        container.innerHTML = `<div class="text-yellow-500 text-center p-4 border border-yellow-500/30 rounded bg-yellow-900/10">Sheet chưa có dữ liệu hoặc chưa có dòng tiêu đề.</div>`;
+                        return;
+                    }
+
+                    REQUIRED_FIELDS.forEach(field => {
+                        let savedVal = savedMapping ? savedMapping[field.key] : "";
+
+                        // Tự động gợi ý thông minh nếu chưa có cấu hình lưu
+                        if (!savedVal && headers && headers.length > 0) {
+                            if (field.key === 'cat2') {
+                                const found = headers.find(h => {
+                                    const hl = h.toLowerCase();
+                                    return hl.includes('category name level 2') || (hl.includes('level 2') && hl.includes('category'));
+                                });
+                                if (found) savedVal = found;
+                                else if (headers.length > 28 && headers[28].toLowerCase().includes('category')) {
+                                    savedVal = headers[28];
+                                }
+                            }
+                        }
+
+                        // Tạo options cho select
+                        let optionsHtml = `<option value="" class="text-gray-400">-- Tự động chọn --</option>`;
+                        headers.forEach(h => {
+                            const isSelected = h === savedVal ? "selected" : "";
+                            optionsHtml += `<option value="${h}" ${isSelected}>${h}</option>`;
+                        });
+
+                        const row = document.createElement('div');
+                        row.className = "flex items-center justify-between gap-4 p-2 hover:bg-gray-700/50 rounded transition";
+                        row.innerHTML = `
+              <div class="w-1/2">
+                  <div class="font-bold text-gray-300 text-sm">${field.label} ${field.required ? '<span class="text-red-500">*</span>' : ''}</div>
+                  <div class="text-xs text-gray-500 font-mono">${field.key}</div>
+              </div>
+              <div class="w-1/2">
+                  <select id="map_${field.key}" class="w-full bg-gray-800 border border-gray-600 text-white text-sm rounded px-3 py-2 focus:border-indigo-500 outline-none">
+                      ${optionsHtml}
+                  </select>
+              </div>
+          `;
+                        container.appendChild(row);
+                    });
+                }
+
+                function saveColumnConfig() {
+                    const mapping = {};
+                    REQUIRED_FIELDS.forEach(field => {
+                        const val = document.getElementById(`map_${field.key}`).value;
+                        if (val) mapping[field.key] = val;
+                    });
+
+                    const btn = document.querySelector('#columnConfigModal .btn-primary');
+                    const oldText = btn.innerHTML;
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
+                    btn.disabled = true;
+
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            showToast("✅ Đã lưu cấu hình cột!", "success");
+                            document.getElementById('columnConfigModal').style.display = 'none';
+                            btn.innerHTML = oldText;
+                            btn.disabled = false;
+
+                            // Hỏi người dùng có muốn tải lại dữ liệu không
+                            setTimeout(() => {
+                                confirmAction("Cấu hình thay đổi. Bạn có muốn tải lại dữ liệu ngay?", forceReloadData, "Cập nhật dữ liệu");
+                            }, 500);
+                        })
+                        .withFailureHandler(err => {
+                            showToast("Lỗi lưu: " + err, "error");
+                            btn.innerHTML = oldText;
+                            btn.disabled = false;
+                        })
+                        .saveColumnMapping(mapping); // Hàm này đã có trong Code.gs
+                }
+
+                /* ==============================================
+                  LOGIC ĐỒNG BỘ GIAO DIỆN MOBILE (APP STYLE)
+                  ============================================== */
+                /* ==============================================
+                LOGIC MỚI CHO MOBILE
+                ============================================== */
+
+                // 1. Hàm đổi vị trí (HN <-> HCM) ngay trên Mobile
+                function toggleMobileLocation() {
+                    const select = document.getElementById('locationSelect');
+                    const current = select.value;
+
+                    // Đảo ngược giá trị
+                    const newVal = (current === 'HN') ? 'HCM' : 'HN';
+                    select.value = newVal;
+
+                    // Gọi hàm cập nhật giá gốc của hệ thống
+                    updatePricesByLocation();
+
+                    // Cập nhật giao diện Mobile ngay lập tức
+                    updateMobileLocationUI(newVal);
+                }
+
+                // 2. Cập nhật UI nút vị trí
+                function updateMobileLocationUI(loc) {
+                    const label = document.getElementById('mobLocationLabel');
+                    const icon = document.getElementById('mobLocIcon');
+                    const text = document.getElementById('mobLocText');
+
+                    if (!label) return; // Chưa render mobile view
+
+                    label.innerText = loc;
+
+                    if (loc === 'HN') {
+                        label.className = "font-bold text-teal-600 bg-teal-50 px-2 py-0.5 rounded border border-teal-100";
+                        if (text) text.innerText = "Hà Nội";
+                        if (icon) icon.className = "fa-solid fa-landmark text-xl mb-1"; // Icon chùa một cột/tháp rùa (ẩn dụ)
+                    } else {
+                        label.className = "font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded border border-orange-100";
+                        if (text) text.innerText = "TP.HCM";
+                        if (icon) icon.className = "fa-solid fa-building text-xl mb-1"; // Icon tòa nhà
+                    }
+                }
+
+                // 3. CẬP NHẬT: Gọi hàm update UI mobile khi render bảng
+                // Tìm hàm renderMobileList cũ của bạn và THÊM dòng này vào cuối hàm:
+                /* ... bên trong renderMobileList() ...
+                  updateMobileTotals(...);
+                  
+                  // THÊM DÒNG NÀY:
+                  const currentLoc = document.getElementById('locationSelect').value;
+                  updateMobileLocationUI(currentLoc);
+                */
+
+                // Hoặc bạn có thể override lại hàm renderMobileList tại đây để chắc chắn:
+                const originalRenderMobileList = renderMobileList;
+                renderMobileList = function () {
+                    if (typeof originalRenderMobileList === 'function') originalRenderMobileList();
+
+                    // Cập nhật thêm Label Location
+                    const loc = document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : 'HN';
+                    updateMobileLocationUI(loc);
+                };
+
+                /* =========================================================
+                  LOGIC GIAO DIỆN MOBILE - BẢN FIX HOÀN CHỈNH
+                  ========================================================= */
+
+                // 1. Hàm Render Mobile (Vẽ danh sách sản phẩm)
+                function renderMobileList() {
+                    // Nếu màn hình lớn (Desktop) thì bỏ qua để tối ưu
+                    if (window.innerWidth > 768) return;
+
+                    const container = document.getElementById('mobileProductList');
+                    if (!container) return;
+
+                    // A. Kiểm tra dữ liệu trống
+                    if (!tableData || tableData.length === 0) {
+                        container.innerHTML = `
+              <div class="flex flex-col items-center justify-center h-full text-gray-400">
+                  <div class="bg-gray-200 p-6 rounded-full mb-4">
+                      <i class="fa-solid fa-cart-shopping text-4xl text-gray-400"></i>
+                  </div>
+                  <p class="font-medium">Giỏ hàng trống</p>
+                  <p class="text-xs mt-1">Quét mã để thêm hàng</p>
+              </div>`;
+                        updateMobileUIValues(); // Reset số tiền về 0
+                        return;
+                    }
+
+                    // B. [QUAN TRỌNG] Kiểm tra xem người dùng có đang nhập số lượng không?
+                    // Nếu có, DỪNG việc vẽ lại HTML để không bị mất con trỏ chuột (Focus)
+                    const activeEl = document.activeElement;
+                    if (activeEl && activeEl.classList.contains('mob-qty-input')) {
+                        updateMobileUIValues(); // Chỉ cập nhật số tiền tổng bên dưới
+                        return;
+                    }
+
+                    // C. Vẽ danh sách (Đảo ngược để cái mới nhất lên đầu)
+                    let html = '';
+                    // Copy mảng rồi đảo ngược để không ảnh hưởng mảng gốc
+                    [...tableData].reverse().forEach((item, revIndex) => {
+                        // Tính lại index thực trong mảng gốc (Vì đang loop ngược)
+                        const realIndex = tableData.length - 1 - revIndex;
+
+                        const lineTotal = item.priceWithVat * item.quantity * ((100 - (item.lineDiscount || 0)) / 100);
+                        const firstLetter = item.nameVn ? item.nameVn.charAt(0).toUpperCase() : "S";
+
+                        html += `
+          <div class="bg-white p-3 rounded-xl shadow-sm border border-gray-100 flex gap-3 items-start mb-3 animate-[fadeIn_0.3s_ease-out]">
+              <div class="w-12 h-12 bg-teal-50 rounded-lg flex items-center justify-center shrink-0 text-teal-700 font-bold text-lg border border-teal-100">
+                  ${firstLetter}
+              </div>
+
+              <div class="flex-grow min-w-0">
+                  <div class="flex justify-between items-start">
+                      <h4 class="font-bold text-gray-800 text-sm truncate pr-2 line-clamp-1">${item.nameVn || item.nameEn}</h4>
+                      <button onclick="removeRowMobile(${realIndex})" class="text-gray-300 hover:text-red-500 px-2 -mr-2 w-8 h-8 flex items-center justify-center">
+                          <i class="fa-solid fa-times"></i>
+                      </button>
+                  </div>
+                  
+                  <div class="text-[10px] text-gray-500 mb-2 font-mono bg-gray-50 inline-block px-1 rounded border border-gray-100">
+                      ${item.itemNumber}
+                  </div>
+                  
+                  <div class="flex justify-between items-end">
+                      <div class="flex items-center border border-gray-300 rounded-lg bg-white h-8 shadow-sm">
+                          <button onclick="changeMobileQty(${realIndex}, -1)" class="w-8 h-full flex items-center justify-center text-gray-600 active:bg-gray-200 rounded-l-lg border-r border-gray-100">
+                              <i class="fa-solid fa-minus text-xs"></i>
+                          </button>
+                          
+                          <input type="number" 
+                                value="${item.quantity}" 
+                                class="mob-qty-input w-12 text-center text-sm font-bold outline-none text-gray-800 bg-transparent h-full" 
+                                onfocus="this.select()"
+                                onchange="updateQuantityMobileDirect(${realIndex}, this.value)">
+                          
+                          <button onclick="changeMobileQty(${realIndex}, 1)" class="w-8 h-full flex items-center justify-center text-gray-600 active:bg-gray-200 rounded-r-lg border-l border-gray-100">
+                              <i class="fa-solid fa-plus text-xs"></i>
+                          </button>
+                      </div>
+
+                      <div class="text-right">
+                          ${item.lineDiscount > 0 ? `<div class="text-[10px] text-gray-400 line-through">${formatCurrency(item.priceWithVat * item.quantity)}</div>` : ''}
+                          <div class="text-teal-700 font-extrabold text-sm">${formatCurrency(lineTotal)}</div>
+                      </div>
+                  </div>
+              </div>
+          </div>`;
+                    });
+
+                    container.innerHTML = html;
+                    updateMobileUIValues(); // Cập nhật tổng tiền lần cuối
+                }
+
+
+
+// --- PHẦN 3: UI MANAGER, LỊCH SỬ GIAO DỊCH & POPUPS ---
+                // --- 1. HỆ THỐNG POPUP HIỆN ĐẠI (UI MANAGER) ---
+                const ui = {
+                    // Popup Thông báo (Alert)
+                    alert: (msg, title = "Thông báo", type = "info") => {
+                        ui.showModal(title, msg, type, [{
+                            text: "Đóng",
+                            class: "bg-gray-200 text-gray-800 hover:bg-gray-300 dark:bg-gray-700 dark:text-white",
+                            action: () => ui.closeModal()
+                        }]);
+                    },
+
+                    // Popup Xác nhận (Confirm)
+                    confirm: (msg, onYes, title = "Xác nhận", type = "warning") => {
+                        ui.showModal(title, msg, type, [
+                            {
+                                text: "Hủy bỏ",
+                                class: "bg-white border border-gray-300 text-gray-600 hover:bg-gray-50 dark:bg-transparent dark:border-gray-600 dark:text-gray-300",
+                                action: () => ui.closeModal()
+                            },
+                            {
+                                text: "Đồng ý",
+                                class: "bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-lg hover:shadow-orange-500/40 border-none",
+                                action: () => { ui.closeModal(); if (onYes) onYes(); }
+                            }
+                        ]);
+                    },
+
+                    // Core hiển thị modal
+                    showModal: (title, msg, type, buttons) => {
+                        const modal = document.getElementById('appGlobalModal');
+                        const iconContainer = document.getElementById('globalModalIcon');
+                        const btnGroup = document.getElementById('globalModalBtnGroup');
+
+                        // Setup Icon & Color
+                        let iconHtml = '';
+                        let iconBg = '';
+                        if (type === 'success') {
+                            iconHtml = '<i class="fa-solid fa-check text-3xl text-green-500"></i>';
+                            iconBg = 'bg-green-100 dark:bg-green-900/30';
+                        } else if (type === 'warning') {
+                            iconHtml = '<i class="fa-solid fa-exclamation text-3xl text-yellow-500"></i>';
+                            iconBg = 'bg-yellow-100 dark:bg-yellow-900/30';
+                        } else if (type === 'error') {
+                            iconHtml = '<i class="fa-solid fa-times text-3xl text-red-500"></i>';
+                            iconBg = 'bg-red-100 dark:bg-red-900/30';
+                        } else {
+                            iconHtml = '<i class="fa-solid fa-info text-3xl text-blue-500"></i>';
+                            iconBg = 'bg-blue-100 dark:bg-blue-900/30';
+                        }
+
+                        iconContainer.className = `w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${iconBg}`;
+                        iconContainer.innerHTML = iconHtml;
+                        document.getElementById('globalModalTitle').innerText = title;
+                        document.getElementById('globalModalMessage').innerText = msg;
+
+                        // Setup Buttons
+                        btnGroup.innerHTML = '';
+                        buttons.forEach(btn => {
+                            const b = document.createElement('button');
+                            b.className = `px-5 py-2.5 rounded-xl font-bold flex-1 transition-all active:scale-95 ${btn.class}`;
+                            b.innerText = btn.text;
+                            b.onclick = btn.action;
+                            btnGroup.appendChild(b);
+                        });
+
+                        modal.style.display = 'flex';
+                        modal.classList.remove('hidden');
+                    },
+
+                    closeModal: () => {
+                        const modal = document.getElementById('appGlobalModal');
+                        modal.classList.add('hidden');
+                        modal.style.display = 'none';
+                    }
+                };
+
+                // ================================================================
+                // SCRIPT VÁ LỖI TỰ ĐỘNG: HỆ THỐNG GIẢM GIÁ (AUTO-FIX DISCOUNT)
+                // ================================================================
+
+                // 1. KHAI BÁO BIẾN TOÀN CỤC (Đảm bảo luôn tồn tại)
+                if (typeof currentDiscount === 'undefined') {
+                    var currentDiscount = { type: 'NONE', value: 0, name: '' };
+                }
+
+                // 2. HÀM KHỞI TẠO LẠI GIAO DIỆN (Tự động chạy sau 1.5s)
+                setTimeout(function () {
+
+                    // A. Chèn Modal Danh sách (Nếu chưa có)
+                    if (!document.getElementById('discountListModal')) {
+                        const modalHtml = `
+        <div id="discountListModal" class="fixed inset-0 z-[60000] hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]" style="display:none;">
+            <div class="bg-white dark:bg-gray-900 w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[85vh] border border-gray-200 dark:border-gray-700">
+                <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center bg-gray-50 dark:bg-gray-800 shrink-0 rounded-t-2xl">
+                    <div>
+                        <h3 class="font-black text-lg text-gray-800 dark:text-white uppercase tracking-tight flex items-center gap-2">
+                            <i class="fa-solid fa-tags text-orange-500"></i> CHƯƠNG TRÌNH KHUYẾN MÃI
+                        </h3>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Chọn mã giảm giá</p>
+                    </div>
+                    <button onclick="closeDiscountModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors"><i class="fa-solid fa-times text-xl"></i></button>
+                </div>
+                <div class="flex-1 overflow-y-auto bg-white dark:bg-gray-900 custom-scrollbar p-4">
+                    <div id="discountListContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="text-center col-span-2 py-10 text-gray-400"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải...</div>
+                    </div>
+                </div>
+                <div class="p-4 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center rounded-b-2xl">
+                    <button onclick="removeDiscount()" class="text-red-500 hover:text-red-700 text-sm font-bold flex items-center gap-2"><i class="fa-solid fa-trash"></i> Bỏ mã</button>
+                    <button onclick="closeDiscountModal()" class="px-5 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-white rounded-lg font-bold">Đóng</button>
+                </div>
+            </div>
+        </div>`;
+                        document.body.insertAdjacentHTML('beforeend', modalHtml);
+                    }
+
+                    // B. Tìm và Sửa Nút Bấm ở Sidebar (Footer)
+                    // Tìm ô đang chứa 'displayDiscountVal' hoặc ô input cũ
+                    const discDisplay = document.getElementById('displayDiscountVal');
+                    if (discDisplay) {
+                        // Tìm thẻ cha (td) để thay thế nội dung
+                        const parentTd = discDisplay.closest('td');
+                        if (parentTd) {
+                            parentTd.innerHTML = `
+                <div class="flex items-center justify-end gap-1 bg-gray-800 p-1 rounded border border-gray-600">
+                    <input type="number" id="discountInput" value="0" onchange="calculateTotal()"
+                        class="w-12 bg-transparent text-right text-yellow-400 font-bold outline-none text-sm placeholder-gray-500" placeholder="0">
+                    <span class="text-gray-500 text-xs font-bold mr-1">%</span>
+                    <button onclick="openDiscountModal()" class="w-8 h-8 bg-blue-600 hover:bg-blue-500 text-white rounded shadow-md flex items-center justify-center transition-colors" title="Chọn Voucher">
+                        <i class="fa-solid fa-tags text-xs"></i>
+                    </button>
+                </div>
+                <div id="displayDiscountVal" class="text-[11px] text-gray-400 mt-1 font-mono text-right pr-1">0</div>
+            `;
+                        }
+                    }
+
+                }, 1500); // Chạy sau 1.5 giây để đảm bảo trang đã load xong
+
+
+                // ============================================================
+                // 📡 LOGIC GIẢM GIÁ (KẾT NỐI SERVER GOOGLE SHEETS)
+                // ============================================================
+                // ============================================================
+                // 🧹 CLEANUP & FORCE RENDER (XÓA CŨ - TẠO MỚI - ÉP HIỂN THỊ)
+                // ============================================================
+
+                // 1. HÀM DỌN DẸP (Chạy ngay lập tức)
+                (function cleanupOldModals() {
+                    const oldModals = document.querySelectorAll('#discountListModal');
+                    oldModals.forEach(m => m.remove()); // Xóa sạch sẽ
+                })();
+
+                // 2. HÀM TẠO HTML MỚI (Style cứng để không bị lỗi CSS)
+                function ensureDiscountModalHTML() {
+                    // Kiểm tra lại lần nữa
+                    if (document.getElementById('discountListModal')) return;
+
+                    const html = `
+    <div id="discountListModal" class="fixed inset-0 flex items-center justify-center" 
+         style="z-index: 2147483647 !important; background-color: rgba(0,0,0,0.7); display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;">
+        
+        <div style="background: white; width: 95%; max-width: 600px; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; max-height: 85vh; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
+            
+            <div style="padding: 15px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #f9fafb;">
+                <div>
+                    <h3 style="margin: 0; font-size: 18px; font-weight: bold; color: #1f2937; text-transform: uppercase;">
+                        <i class="fa-solid fa-tags" style="color: #f97316;"></i> Khuyến Mãi
+                    </h3>
+                    <p style="margin: 5px 0 0 0; font-size: 12px; color: #6b7280;">Chọn mã để áp dụng cho đơn hàng</p>
+                </div>
+                <button onclick="document.getElementById('discountListModal').style.display='none'" style="border: none; background: #e5e7eb; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+                    <i class="fa-solid fa-times" style="font-size: 16px; color: #374151;"></i>
+                </button>
+            </div>
+
+            <div style="flex: 1; overflow-y: auto; padding: 15px; background: #fff;">
+                <div id="discountListContainer" style="display: grid; grid-template-columns: 1fr; gap: 10px;">
+                    </div>
+            </div>
+
+            <div style="padding: 15px; background: #f9fafb; border-top: 1px solid #eee; display: flex; justify-content: space-between; align-items: center;">
+                <button onclick="removeDiscount()" style="border: none; background: transparent; color: #ef4444; font-weight: bold; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 5px;">
+                    <i class="fa-solid fa-trash"></i> Bỏ giảm giá
+                </button>
+                <button onclick="document.getElementById('discountListModal').style.display='none'" style="padding: 8px 20px; background: #374151; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer;">
+                    Đóng
+                </button>
+            </div>
+        </div>
+    </div>`;
+                    document.body.insertAdjacentHTML('beforeend', html);
+                }
+
+                // 3. HÀM MỞ MODAL (Ghi đè)
+                window.openDiscountModal = function () {
+                    ensureDiscountModalHTML();
+                    const modal = document.getElementById('discountListModal');
+                    const container = document.getElementById('discountListContainer');
+
+                    // Ép hiển thị bằng style trực tiếp
+                    modal.style.display = 'flex';
+
+                    // Hiển thị loading
+                    container.innerHTML = `
+        <div style="text-align: center; padding: 20px; color: #6b7280;">
+            <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; color: #f97316;"></i>
+            <p style="margin-top: 10px;">Đang tải dữ liệu...</p>
+        </div>`;
+
+                    google.script.run
+                        .withSuccessHandler(data => {
+                            renderDiscounts(data);
+                        })
+                        .withFailureHandler(err => {
+                            container.innerHTML = `<div style="color: red; text-align: center;">Lỗi: ${err.message}</div>`;
+                        })
+                        .getDiscountConfig();
+                };
+
+                // ============================================================
+                // 🛠️ FIX LỖI "HẾT HẠN" DÙ CÒN NGÀY (CẬP NHẬT LOGIC NGÀY THÁNG)
+                // ============================================================
+
+                window.renderDiscounts = function (list) {
+                    const container = document.getElementById('discountListContainer');
+                    if (!container) return;
+                    container.innerHTML = '';
+
+                    if (!list || list.length === 0) {
+                        container.innerHTML = '<div class="col-span-2 text-center py-10 text-gray-400">Không có chương trình nào.</div>';
+                        return;
+                    }
+
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+
+                    list.forEach(item => {
+                        let from = new Date(item.fromDate);
+                        let to = new Date(item.toDate);
+                        if (isNaN(from.getTime())) from = new Date('2000-01-01');
+                        if (isNaN(to.getTime())) to = new Date('2099-12-31');
+                        to.setHours(23, 59, 59, 999);
+
+                        const isValid = (today >= from && today <= to);
+
+                        // Hiển thị điều kiện nếu có
+                        let conditionText = "";
+                        if (item.minOrder > 0) {
+                            conditionText = `<div class="text-[10px] text-gray-500 mt-1"><i class="fa-solid fa-circle-info"></i> Đơn tối thiểu: <b>${new Intl.NumberFormat('vi-VN').format(item.minOrder)}đ</b></div>`;
+                        }
+
+                        let valueDisplay = item.type === 'PERCENT' ? `${item.value}%` : new Intl.NumberFormat('vi-VN').format(item.value) + 'đ';
+
+                        // --- QUAN TRỌNG: TRUYỀN item.minOrder VÀO HÀM APPLY ---
+                        const html = `
+        <div class="relative bg-white dark:bg-gray-800 border-2 border-gray-100 dark:border-gray-700 rounded-xl p-4 flex items-center justify-between transition-all ${isValid ? 'hover:border-orange-500 cursor-pointer shadow-sm' : 'opacity-50 grayscale cursor-not-allowed'}" 
+             ${isValid ? `onclick="applyDiscount('${item.type}', ${item.value}, '${item.name}', ${item.minOrder || 0})"` : ''}>
+            
+            <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 text-xl shrink-0">
+                    <i class="fa-solid ${item.type === 'PERCENT' ? 'fa-percent' : 'fa-money-bill'}"></i>
+                </div>
+                <div>
+                    <div class="font-bold text-gray-800 dark:text-white line-clamp-1 text-sm">${item.name}</div>
+                    <div class="text-xs text-gray-400 mt-1"><i class="fa-regular fa-clock"></i> HSD: ${new Date(item.toDate).toLocaleDateString('vi-VN')}</div>
+                    ${conditionText}
+                </div>
+            </div>
+            <div class="text-right pl-2">
+                <div class="font-black text-lg text-orange-500">${valueDisplay}</div>
+                ${!isValid ? '<div class="text-[10px] text-red-500 font-bold bg-red-50 px-2 py-0.5 rounded inline-block">Hết hạn</div>' : '<div class="text-[10px] text-green-600 font-bold bg-green-50 px-2 py-0.5 rounded inline-block">Áp dụng</div>'}
+            </div>
+        </div>`;
+                        container.innerHTML += html;
+                    });
+                };
+
+                // 4. HÀM ÁP DỤNG & GỠ BỎ (Giữ nguyên)
+                window.applyDiscount = function (type, value, name) {
+                    if (typeof currentDiscount === 'undefined') window.currentDiscount = {};
+                    currentDiscount = { type: type, value: value, name: name };
+
+                    const input = document.getElementById('discountInput');
+                    if (input) input.value = value;
+
+                    if (typeof calculateTotal === 'function') calculateTotal();
+                    document.getElementById('discountListModal').style.display = 'none';
+
+                    if (typeof showToast === 'function') showToast(`Đã áp dụng: ${name}`, "success");
+                };
+
+                window.removeDiscount = function () {
+                    currentDiscount = { type: 'NONE', value: 0, name: '' };
+                    const input = document.getElementById('discountInput');
+                    if (input) input.value = 0;
+
+                    if (typeof calculateTotal === 'function') calculateTotal();
+                    document.getElementById('discountListModal').style.display = 'none';
+                };
+
+                function closeDiscountModal() {
+                    const modal = document.getElementById('discountListModal');
+                    if (modal) {
+                        modal.style.display = 'none';
+                        modal.classList.add('hidden');
+                    }
+                }
+
+                /* ========================================================================
+                   LOGIC LỊCH SỬ GIAO DỊCH (AUTO-GENERATED MODAL)
+                   ======================================================================== */
+
+                // 1. Hàm được gọi khi bấm nút "Lịch sử"
+                function openWarehouseHistoryModal() {
+
+                    // Kiểm tra xem Modal đã được tạo chưa? Nếu chưa thì tạo mới.
+                    let modal = document.getElementById('dynamicHistoryModal');
+
+                    if (!modal) {
+                        createHistoryModalHTML();
+                        modal = document.getElementById('dynamicHistoryModal');
+                        // --- FIX: Khởi tạo ngày mặc định (30 ngày gần nhất) ---
+                        const today = new Date();
+                        const past = new Date();
+                        past.setDate(today.getDate() - 30);
+
+                        // Fix timezone issue: Use local date components
+                        const toVal = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+                        const fromVal = past.getFullYear() + '-' + String(past.getMonth() + 1).padStart(2, '0') + '-' + String(past.getDate()).padStart(2, '0');
+
+
+                        if (document.getElementById('histFromDate')) document.getElementById('histFromDate').value = fromVal;
+                        if (document.getElementById('histToDate')) document.getElementById('histToDate').value = toVal;
+
+
+                    }
+
+                    // Hiển thị Modal
+                    modal.style.display = 'block';
+                    // Gọi hàm tải dữ liệu (Tách riêng để tái sử dụng)
+                    loadHistoryData_Dyn();
+                }
+
+                // --- NEW: Hàm tải dữ liệu với tham số ngày ---
+                function loadHistoryData_Dyn() {
+
+                    // Hiển thị trạng thái Loading
+                    const tbody = document.getElementById('histTableBody');
+                    if (tbody) {
+                        tbody.innerHTML = '<tr><td colspan="12" style="text-align: center; padding: 40px; color: #666;"><i class="fa-solid fa-circle-notch fa-spin" style="font-size: 30px; color: #3b82f6; margin-bottom: 10px;"></i><br>Đang tải dữ liệu từ server...</td></tr>';
+                    }
+
+                    const curRole = window.currentUserRole || localStorage.getItem('currentRole') || '';
+                    const curStore = window.currentUserStore || localStorage.getItem('currentStore') || '';
+                    const branchCode = (curRole === 'admin') 
+                        ? (window.currentSelectedBranch || 'ALL') 
+                        : (curStore || window.currentSelectedBranch || 'ALL');
+
+                    // --- FIX: Tự động điền ngày nếu trống (Mặc định 30 ngày) ---
+                    const fromEl = document.getElementById('histFromDate');
+                    const toEl = document.getElementById('histToDate');
+
+                    if (fromEl && !fromEl.value) {
+                        const d = new Date();
+                        d.setDate(d.getDate() - 30);
+                        // Format YYYY-MM-DD thủ công để chuẩn múi giờ
+                        fromEl.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+                    }
+                    if (toEl && !toEl.value) {
+                        const d = new Date();
+                        toEl.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+                    }
+
+                    const fromDateRaw = fromEl ? fromEl.value : "";
+                    const toDateRaw = toEl ? toEl.value : "";
+
+
+                    // Convert to DD/MM/YYYY for Server
+                    const formatDate = (iso) => {
+                        if (!iso) return "";
+                        const [y, m, d] = iso.split('-');
+                        return `${d}/${m}/${y}`;
+                    }
+
+                    const fromDate = formatDate(fromDateRaw);
+                    const toDate = formatDate(toDateRaw);
+
+
+                    // Gọi Server lấy dữ liệu
+                    google.script.run
+                        .withSuccessHandler((data) => {
+                            renderHistoryTable_Dyn(data);
+                        })
+                        .withFailureHandler(err => {
+                            alert("Lỗi tải dữ liệu: " + err);
+                            if (tbody) tbody.innerHTML = `<tr><td colspan="12" style="text-align: center; color: red;">Lỗi: ${err}</td></tr>`;
+                        })
+                        .getWarehouseLogHistory(branchCode, fromDate, toDate);
+                }
+
+                // 2. Hàm đóng Modal
+                function closeHistoryModal_Dyn() {
+                    const modal = document.getElementById('dynamicHistoryModal');
+                    if (modal) modal.style.display = 'none';
+                }
+                /* ========================================================================
+                   QUẢN LÝ LỊCH SỬ GIAO DỊCH (CÓ PHÂN TRANG & TÌM KIẾM)
+                   ======================================================================== */
+
+                // --- BIẾN TOÀN CỤC QUẢN LÝ PHÂN TRANG ---
+                var hist_GlobalData = [];   // Lưu toàn bộ dữ liệu gốc từ Server
+                var hist_FilteredData = []; // Lưu dữ liệu sau khi lọc (search)
+                var hist_CurrentPage = 1;   // Trang hiện tại
+                var hist_RowsPerPage = 20;  // Số dòng mỗi trang
+
+                // 1. Hàm tạo khung HTML (Thêm thanh phân trang ở Footer)
+                function createHistoryModalHTML() {
+                    const oldModal = document.getElementById('dynamicHistoryModal');
+                    if (oldModal) oldModal.remove();
+
+                    const html = `
+    <div id="dynamicHistoryModal" style="display: none; position: fixed; z-index: 2147483647; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.6); backdrop-filter: blur(3px); font-family: sans-serif;">
+        <div style="background-color: #fff; margin: 2vh auto; width: 98%; max-width: 1400px; height: 95vh; border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); display: flex; flex-direction: column; overflow: hidden; animation: fadeInModal 0.2s ease-out;">
+            
+            <div style="padding: 12px 20px; background-color: #111827; color: white; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
+                <h3 style="margin: 0; font-size: 16px; font-weight: 600; text-transform: uppercase;">
+                    <i class="fa-solid fa-clock-rotate-left"></i> Lịch sử Giao Dịch
+                </h3>
+                <span onclick="closeHistoryModal_Dyn()" style="cursor: pointer; font-size: 24px; opacity: 0.8;">&times;</span>
+            </div>
+
+            <div style="padding: 10px 15px; background-color: #f3f4f6; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                
+                <div style="display: flex; align-items: center; gap: 5px;">
+                    <input type="date" id="histFromDate" style="padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 13px; outline: none;">
+                    <span style="color: #6b7280;">-</span>
+                    <input type="date" id="histToDate" style="padding: 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 13px; outline: none;">
+                    <button onclick="loadHistoryData_Dyn()" style="padding: 8px 15px; background-color: #2563eb; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px;">
+                        <i class="fa-solid fa-filter"></i> Xem
+                    </button>
+                </div>
+
+                <div style="position: relative; flex-grow: 1; max-width: 400px;">
+                    <i class="fa-solid fa-search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #6b7280;"></i>
+                    <input type="text" id="histSearchInput" onkeyup="handleHistSearch()" placeholder="Tìm trong kết quả tải về..." 
+
+                           style="width: 100%; padding: 8px 15px 8px 35px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 13px;">
+                </div>
+            </div>
+
+            <div style="flex-grow: 1; overflow: auto; padding: 0;">
+                <table style="width: 100%; border-collapse: collapse; min-width: 1200px; font-size: 13px;">
+                    <thead style="position: sticky; top: 0; background-color: #e5e7eb; z-index: 10; border-bottom: 2px solid #d1d5db;">
+                        <tr style="color: #374151; text-align: left; text-transform: uppercase; font-weight: 700;">
+                            <th style="padding: 10px;">Thời gian</th>
+                            <th style="padding: 10px;">Kho</th>
+                            <th style="padding: 10px;">Hành động</th>
+                            <th style="padding: 10px;">Mã hàng</th>
+                            <th style="padding: 10px;">Tên sản phẩm</th>
+                            <th style="padding: 10px; text-align: right;">SL</th>
+                            <th style="padding: 10px; text-align: center;">ĐVT</th>
+                            <th style="padding: 10px;">Đối tác / Hamper</th>
+                            <th style="padding: 10px;">Nhà Cung Cấp</th>
+                            <th style="padding: 10px;">Người tạo</th>
+                            <th style="padding: 10px;">Ghi chú</th>
+                            <th style="padding: 10px;">Trạng thái</th>
+                            ${canEdit ? '<th style="padding: 10px; text-align: center;">Thao tác</th>' : ''}
+
+                        </tr>
+                    </thead>
+                    <tbody id="histTableBody" style="color: #1f2937;">
+                        </tbody>
+                </table>
+            </div>
+
+            <div style="padding: 8px 20px; background-color: #f9fafb; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
+                
+                <div style="display: flex; align-items: center; gap: 10px; font-size: 13px; color: #4b5563;">
+                    <span>Hiển thị:</span>
+                    <select id="histRowsSelect" onchange="changeHistRowsPerPage()" style="padding: 4px; border: 1px solid #d1d5db; border-radius: 4px;">
+                        <option value="10">10</option>
+                        <option value="20" selected>20</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                        <option value="-1">Tất cả</option>
+                    </select>
+                    <span id="histRecordInfo">0 - 0 của 0</span>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 5px;">
+                    <button onclick="changeHistPage(-1)" id="btnHistPrev" style="padding: 5px 12px; border: 1px solid #d1d5db; background: white; border-radius: 4px; cursor: pointer;" disabled><i class="fa-solid fa-chevron-left"></i></button>
+                    <span id="histPageInfo" style="font-size: 13px; font-weight: 600; min-width: 80px; text-align: center;">Trang 1</span>
+                    <button onclick="changeHistPage(1)" id="btnHistNext" style="padding: 5px 12px; border: 1px solid #d1d5db; background: white; border-radius: 4px; cursor: pointer;" disabled><i class="fa-solid fa-chevron-right"></i></button>
+                </div>
+
+                <button onclick="closeHistoryModal_Dyn()" style="padding: 6px 20px; background-color: #4b5563; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px;">Đóng</button>
+            </div>
+        </div>
+        <style>
+            @keyframes fadeInModal { from { opacity: 0; transform: scale(0.99); } to { opacity: 1; transform: scale(1); } }
+            #histTableBody tr { border-bottom: 1px solid #f3f4f6; }
+            #histTableBody tr:hover { background-color: #eff6ff; }
+            #histTableBody td { padding: 8px 10px; vertical-align: middle; }
+            button:disabled { opacity: 0.5; cursor: not-allowed; }
+        </style>
+    </div>
+    `;
+
+                    document.body.insertAdjacentHTML('beforeend', html);
+
+                    document.getElementById('dynamicHistoryModal').onclick = function (e) {
+                        if (e.target === this) closeHistoryModal_Dyn();
+                    };
+                }
+
+                // 2. Hàm nhận dữ liệu từ Server & Khởi tạo
+                function renderHistoryTable_Dyn(data) {
+                    if (data === null || typeof data === 'undefined') {
+                        if (typeof showToast === 'function') showToast("Không tìm thấy dữ liệu (Server trả về null)", "warning");
+                        data = [];
+                    }
+
+
+                    // Lưu vào biến toàn cục
+                    hist_GlobalData = data;
+                    hist_FilteredData = data; // Ban đầu chưa lọc
+                    hist_CurrentPage = 1;     // Reset về trang 1
+
+                    renderHistTablePage();    // Vẽ trang đầu tiên
+                }
+
+                // 3. Hàm Xử lý Tìm kiếm (Client-side)
+                function handleHistSearch() {
+                    const keyword = document.getElementById('histSearchInput').value.toLowerCase();
+
+                    if (!keyword) {
+                        hist_FilteredData = hist_GlobalData;
+                    } else {
+                        // Lọc dữ liệu trong bộ nhớ
+                        hist_FilteredData = hist_GlobalData.filter(row => {
+                            const str = [
+                                row.code,
+                                row.name,
+                                row.partner,
+                                row.vendor,
+                                row.user,
+                                row.note,
+                                row.branch || row.warehouse
+
+                            ].join(' ').toLowerCase();
+                            return str.includes(keyword);
+                        });
+                    }
+
+                    hist_CurrentPage = 1; // Tìm kiếm xong thì về trang 1
+                    renderHistTablePage();
+                }
+
+                // 4. Hàm Chuyển Trang (Prev/Next)
+                function changeHistPage(delta) {
+                    const totalPages = Math.ceil(hist_FilteredData.length / hist_RowsPerPage);
+                    const newPage = hist_CurrentPage + delta;
+
+                    if (newPage >= 1 && (hist_RowsPerPage === -1 || newPage <= totalPages)) {
+                        hist_CurrentPage = newPage;
+                        renderHistTablePage();
+                    }
+                }
+
+                // 5. Hàm Đổi số dòng hiển thị
+                function changeHistRowsPerPage() {
+                    hist_RowsPerPage = parseInt(document.getElementById('histRowsSelect').value);
+                    hist_CurrentPage = 1;
+                    renderHistTablePage();
+                }
+
+                // 6. Hàm Vẽ Bảng theo trang hiện tại (CORE LOGIC)
+                function renderHistTablePage() {
+                    try {
+                        const tbody = document.getElementById('histTableBody');
+                        if (!tbody) { return; }
+                        tbody.innerHTML = '';
+
+                        const totalRecords = hist_FilteredData.length;
+
+                        // Tính toán cắt mảng dữ liệu
+                        let startIndex = 0;
+                        let endIndex = totalRecords;
+                        let totalPages = 1;
+
+                        if (hist_RowsPerPage !== -1) {
+                            startIndex = (hist_CurrentPage - 1) * hist_RowsPerPage;
+                            endIndex = Math.min(startIndex + hist_RowsPerPage, totalRecords);
+                            totalPages = Math.ceil(totalRecords / hist_RowsPerPage);
+                            if (totalPages === 0) totalPages = 1;
+                        }
+
+                        // Lấy dữ liệu của trang hiện tại
+                        const pageData = hist_FilteredData.slice(startIndex, endIndex);
+
+                        // Cập nhật Footer Info
+                        const recordInfo = document.getElementById('histRecordInfo');
+                        const pageInfo = document.getElementById('histPageInfo');
+                        if (recordInfo) recordInfo.innerText = `${totalRecords > 0 ? startIndex + 1 : 0} - ${endIndex} của ${totalRecords}`;
+                        if (pageInfo) pageInfo.innerText = `Trang ${hist_CurrentPage} / ${totalPages}`;
+
+                        // Enable/Disable nút
+                        const btnPrev = document.getElementById('btnHistPrev');
+                        const btnNext = document.getElementById('btnHistNext');
+                        if (btnPrev) btnPrev.disabled = (hist_CurrentPage === 1);
+                        if (btnNext) btnNext.disabled = (hist_CurrentPage === totalPages || hist_RowsPerPage === -1);
+
+                        // Kiểm tra quyền
+                        const userRole = currentRole || localStorage.getItem('currentRole');
+                        const canEdit = ['admin', 'manager'].includes(userRole);
+
+
+                        // Render Rows
+                        if (pageData.length === 0) {
+                            tbody.innerHTML = '<tr><td colspan="12" style="text-align: center; padding: 30px; color: #6b7280;">Không tìm thấy dữ liệu.</td></tr>';
+                            return;
+                        }
+
+                        pageData.forEach((row, index) => {
+                            let timeStr = row.timestamp || "-";
+
+                            let typeBadge = '';
+                            if (row.action === 'IMPORT') typeBadge = `<span style="color: #166534; background: #dcfce7; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 11px;">NHẬP</span>`;
+                            else if (row.action === 'EXPORT') typeBadge = `<span style="color: #1e40af; background: #dbeafe; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 11px;">XUẤT</span>`;
+                            else typeBadge = `<span style="color: #374151; background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 11px;">${row.action}</span>`;
+
+                            let statusHtml = row.status || "";
+                            if (row.status === 'PENDING') statusHtml = `<span style="color: #d97706; font-weight: 600; font-size: 11px;">Treo</span>`;
+                            else if (row.status === 'COMPLETED') statusHtml = `<span style="color: #16a34a; font-weight: 600; font-size: 11px;">Xong</span>`;
+                            // Nút thao tác
+                            let actionBtns = '';
+                            if (canEdit) {
+                                // Tính index thực trong mảng filtered để lấy dữ liệu khi click
+                                const realIndex = startIndex + index;
+                                actionBtns = `<td style="text-align: center; white-space: nowrap;">
+                    <button onclick="openTransactionForm('EDIT', ${realIndex})" class="text-blue-600 hover:text-blue-800 mx-1" title="Sửa"><i class="fa-solid fa-pen-to-square"></i></button>
+                    <button onclick="deleteTransaction('${row.id}')" class="text-red-500 hover:text-red-700 mx-1" title="Xóa"><i class="fa-solid fa-trash"></i></button>
+                </td>`;
+                            }
+
+                            let tr = `
+                <tr>
+                    <td style="white-space: nowrap; color: #6b7280; font-size: 12px;">${timeStr}</td>
+                    <td style="font-weight: bold; color: #4b5563; font-size: 12px;">${row.branch || row.warehouse || ""}</td>
+                    <td style="text-align: center;">${typeBadge}</td>
+                    <td style="font-family: monospace; font-weight: 600; color: #111;">${row.code || ""}</td>
+                    <td><div style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${row.name}">${row.name || ""}</div></td>
+                    <td style="text-align: right; font-weight: bold; color: #111;">${row.qty}</td>
+                    <td style="text-align: center; color: #6b7280;">${row.unit || ""}</td>
+                    <td style="color: #4b5563;">${row.partner || ""}</td>
+                    <td style="color: #2563eb; font-size: 12px;">${row.vendor || ""}</td>
+                    <td style="font-size: 12px;">${row.user || ""}</td>
+                    <td style="color: #6b7280; font-style: italic; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${row.note}">${row.note || ""}</td>
+                    <td>${statusHtml}</td>
+                        ${actionBtns}
+                </tr>
+            `;
+                            tbody.insertAdjacentHTML('beforeend', tr);
+                        });
+                    } catch (e) {
+                    }
+                }
+</script>

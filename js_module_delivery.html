@@ -1,0 +1,277 @@
+<!-- JAVASCRIPT MODULE: Delivery Note & Movement Export -->
+<script>
+// --- PHẦN 1: XUẤT MOVEMENT CSV & CẤU HÌNH KHO ---
+                // --- LOGIC XUẤT MOVEMENT CSV (CẬP NHẬT) ---
+                // --- BIẾN TOÀN CỤC ---
+                let warehouseList = [];
+                let reasonList = [];
+
+                // --- HÀM MỞ MODAL & LOAD DỮ LIỆU ---
+                function openMovementModal() {
+                    // Đóng các modal khác nếu đang mở
+                    if (document.getElementById('exportModal')) document.getElementById('exportModal').style.display = 'none';
+
+                    document.getElementById('movementModal').style.display = 'flex';
+
+                    // Set ngày mặc định
+                    document.getElementById('moveDate').valueAsDate = new Date();
+
+                    // Luôn hiển thị trạng thái đang tải trước khi gọi server
+                    // Chỉ tải nếu danh sách rỗng
+                    if (warehouseList.length === 0 || reasonList.length === 0) {
+                        const selectReason = document.getElementById('moveDim7');
+                        selectReason.innerHTML = '<option>Đang tải dữ liệu...</option>';
+                        document.getElementById('moveWarehouse').innerHTML = '<option>Đang tải dữ liệu...</option>';
+
+                        google.script.run.withSuccessHandler(data => {
+                            warehouseList = data.warehouses;
+                            reasonList = data.reasons;
+
+                            renderWarehouseOptions();
+                            renderReasonOptions();
+                        }).getMovementConfig();
+                    }
+                }
+
+                function closeMovementModal() {
+                    document.getElementById('movementModal').style.display = 'none';
+                }
+
+                // --- HÀM RENDER KHO (WAREHOUSE) ---
+                function renderWarehouseOptions() {
+                    const select = document.getElementById('moveWarehouse');
+                    select.innerHTML = '';
+
+                    if (!warehouseList || warehouseList.length === 0) {
+                        select.innerHTML = '<option value="">Lỗi: Không có dữ liệu kho</option>';
+                        return;
+                    }
+
+                    warehouseList.forEach((wh, index) => {
+                        const opt = document.createElement('option');
+                        opt.value = index;
+                        opt.text = wh.label; // VD: Store Hai Bà Trưng
+                        select.add(opt);
+                    });
+                    updateWarehousePreview(); // Update các ô readonly bên cạnh
+                }
+
+                function updateWarehousePreview() {
+                    const idx = document.getElementById('moveWarehouse').value;
+                    if (idx !== "" && warehouseList[idx]) {
+                        const wh = warehouseList[idx];
+                        document.getElementById('viewCode').value = wh.code || "";
+                        document.getElementById('viewWh').value = wh.wh || "";
+                        document.getElementById('viewSite').value = wh.site || "";
+                    }
+                }
+
+                // --- HÀM RENDER LÝ DO (DIM_7) ---
+                // --- HÀM RENDER LÝ DO (DIM_7) ---
+                function renderReasonOptions() {
+                    const select = document.getElementById('moveDim7');
+                    select.innerHTML = '';
+
+                    if (!reasonList || reasonList.length === 0) {
+                        select.innerHTML = '<option value="NA">Không có dữ liệu</option>';
+                        document.getElementById('viewReasonCode').innerText = "NA";
+                        return;
+                    }
+
+                    reasonList.forEach(r => {
+                        const opt = document.createElement('option');
+                        // Value là MÃ (CO01) để lấy khi xuất file
+                        opt.value = r.code;
+                        // Text là TÊN (Damaged) để hiển thị cho dễ chọn
+                        opt.text = r.label;
+
+                        // Mặc định chọn Not Available
+                        if (String(r.label).includes('Not Available') || r.code === 'NA') {
+                            opt.selected = true;
+                        }
+
+                        select.add(opt);
+                    });
+
+                    // Cập nhật ngay cái mã màu đỏ bên cạnh
+                    updateReasonPreview();
+                }
+
+                // Hàm hiển thị mã đỏ bên cạnh khi người dùng chọn dòng khác
+                function updateReasonPreview() {
+                    const select = document.getElementById('moveDim7');
+                    const val = select.value; // Lấy giá trị value (CO01...)
+
+                    const labelDiv = document.getElementById('viewReasonCode');
+                    if (labelDiv) labelDiv.innerText = val;
+                }
+
+                // --- HÀM XUẤT CSV ---
+                function processMovementExport() {
+                    if (!tableData || tableData.length === 0) return showToast("Giỏ hàng trống!", "error");
+
+                    const idx = document.getElementById('moveWarehouse').value;
+                    if (idx === "") return showToast("Vui lòng chọn Kho!", "error");
+
+                    const whInfo = warehouseList[idx];
+                    const dateVal = document.getElementById('moveDate').value;
+
+                    // Lấy mã Code từ dropdown Dim_7 (VD: CO01)
+                    const dim7Code = document.getElementById('moveDim7').value;
+
+                    const headers = [
+                        "ItemId", "Quantity", "Price", "Date", "Warehouse",
+                        "Batch number", "Vintage", "WSLocation", "WSStatus",
+                        "Dim_1", "Dim_2", "Dim_3", "Dim_4",
+                        "Dim_5", "Dim_6", "Dim_7", "Dim_8"
+                    ];
+
+                    let csvRows = [];
+                    csvRows.push(headers.join(";"));
+
+                    tableData.forEach(item => {
+                        const itemId = item.itemNumber || item.barcode;
+                        const quantity = -1 * Math.abs(item.quantity);
+
+                        // Tạo dòng dữ liệu
+                        const rowData = [
+                            itemId,                   // ItemId
+                            quantity,                 // Quantity (Âm)
+                            "",                       // Price
+                            dateVal,                  // Date
+                            whInfo.code,              // Warehouse (RGSHBT)
+                            "Retail",                 // Batch number
+                            "NA",                     // Vintage
+                            "R11",                    // WSLocation
+                            "Good",                   // WSStatus
+                            "RAGM",                   // Dim_1
+                            whInfo.wh,                // Dim_2 (S02_11)
+                            "",                       // Dim_3
+                            whInfo.site,              // Dim_4 (SGNAHBT)
+                            "",                       // Dim_5
+                            "",                       // Dim_6
+                            dim7Code,                 // Dim_7 (Reason Code: CO01...)
+                            "NA"                      // Dim_8
+                        ];
+
+                        // Xử lý chuỗi để tránh lỗi CSV
+                        const cleanRow = rowData.map(field => {
+                            let str = String(field !== undefined && field !== null ? field : "").trim();
+                            return str.replace(/;/g, " ");
+                        });
+
+                        csvRows.push(cleanRow.join(";"));
+                    });
+
+                    const csvString = csvRows.join("\r\n");
+                    const BOM = "\uFEFF";
+                    const blob = new Blob([BOM + csvString], { type: "text/csv;charset=utf-8;" });
+
+                    saveAs(blob, `Movement_${whInfo.code}_${dateVal}.csv`);
+                    showToast("Đã xuất file Movement CSV!", "success");
+                    closeMovementModal();
+                }
+
+
+// --- PHẦN 2: DELIVERY NOTE TỪ TIMELINE & XỬ LÝ GIAO HÀNG ---
+                // --- 4. TỰ ĐỘNG TẠO DELIVERY NOTE TỪ TIMELINE (FIX LỖI GIÁ 0đ) ---
+                function createAutoDeliveryNote(index) {
+                    // Lưu ý: Hàm này dùng index của mảng newTimelineData
+                    if (!newTimelineData || !newTimelineData[index]) return;
+                    const order = newTimelineData[index];
+
+                    // Lấy khu vực hiện tại (HN/HCM) để lấy giá đúng
+                    const currentLocation = document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : 'HN';
+
+                    // 1. Chuyển đổi dữ liệu order thành items của bảng POS
+                    // KẾT HỢP DỮ LIỆU TỪ `localProductCache` ĐỂ LẤY GIÁ
+                    tableData = order.items.map(i => {
+                        // Tìm thông tin sản phẩm trong Cache (đã tải lúc mở web)
+                        // localProductCache là biến toàn cục chứa danh sách hàng hóa đầy đủ
+                        const productInfo = (typeof localProductCache !== 'undefined')
+                            ? localProductCache.find(p => p.i == i.code || p.b == i.code)
+                            : null;
+
+                        let price = 0;
+                        let unit = "Pcs";
+                        let nameVn = i.name;
+                        let nameEn = i.name;
+
+                        if (productInfo) {
+                            // Lấy giá theo vùng
+                            // Cấu trúc productInfo: { pHN: ..., pHCM: ..., u: unit, v: nameVN, e: nameEN ... }
+                            // Cần xử lý parse số an toàn (bỏ dấu phẩy nếu có)
+                            const pHN = (typeof productInfo.pHN === 'number') ? productInfo.pHN : parseFloat(String(productInfo.pHN).replace(/,/g, '')) || 0;
+                            const pHCM = (typeof productInfo.pHCM === 'number') ? productInfo.pHCM : parseFloat(String(productInfo.pHCM).replace(/,/g, '')) || 0;
+
+                            price = (currentLocation === 'HCM') ? pHCM : pHN;
+                            unit = productInfo.u || "Pcs";
+                            nameVn = productInfo.v || i.name;
+                            nameEn = productInfo.e || i.name;
+                        }
+
+                        return {
+                            itemNumber: i.code,
+                            barcode: productInfo ? productInfo.b : "",
+                            nameEn: nameEn,
+                            nameVn: nameVn,
+                            quantity: i.qty,
+                            unit: unit,
+                            priceWithVat: price, // Đã lấy được giá!
+                            priceNoVat: Math.round(price / 1.08), // Giả định VAT 8% hoặc tính sau
+                            total: price * i.qty
+                        };
+                    });
+
+                    // 2. Mở Modal Delivery Note
+                    removeElementById('orderDetailModal'); // Đóng bảng chi tiết
+                    removeElementById('timelineModal');    // Đóng timeline nếu muốn (hoặc giữ lại)
+                    closeNewDetailModal();                 // Đóng modal chi tiết mới
+
+                    // Auto fill thông tin
+                    setTimeout(() => {
+                        openDeliveryModal(); // Hàm này sẽ render lại bảng Delivery Note dựa trên tableData vừa gán
+
+                        // Điền tên khách
+                        const custInput = document.getElementById('dnCustName');
+                        if (custInput) custInput.value = order.customer;
+
+                        // Tính toán lại tổng tiền hiển thị
+                        if (typeof updateDnTotals === 'function') updateDnTotals();
+
+                        showToast("Đã chuyển dữ liệu sang phiếu giao hàng!", "success");
+                    }, 300);
+                }
+
+                // --- 5. CẬP NHẬT TRẠNG THÁI (DONE/DELIVERED) ---
+                function updateStatusAction(index, status) {
+                    if (!globalTimelineData || !globalTimelineData.orders[index]) return;
+                    const order = globalTimelineData.orders[index];
+
+                    const confirmMsg = status === 'DONE'
+                        ? "Xác nhận đơn hàng này đã hoàn tất?"
+                        : "Đánh dấu đơn hàng đang giao?";
+
+                    confirmAction(confirmMsg, function () {
+                        // UI Loading
+                        const btn = event.target; // Nút vừa bấm
+                        if (btn) { btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Xử lý...'; btn.disabled = true; }
+
+                        const payload = {
+                            customer: order.customer,
+                            date: order.date, // YYYY-MM-DD
+                            status: status
+                        };
+
+                        google.script.run.withSuccessHandler(res => {
+                            if (res.success) {
+                                showToast("Cập nhật trạng thái thành công!", "success");
+                                removeElementById('orderDetailModal');
+                                loadTimelineData(); // Load lại timeline để thấy thay đổi
+                            } else {
+                                ui.alert("Lỗi: " + res.error);
+                            }
+                        }).updateOrderStatus(payload);
+                    });
+                }
+</script>

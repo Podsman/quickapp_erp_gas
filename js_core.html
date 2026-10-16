@@ -1,0 +1,706 @@
+<!-- JAVASCRIPT MODULE: Core State, Session Tabs, Theme & Utilities -->
+<script>
+let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bảng 1", items: [], discount: 0}, ...]
+                let currentSessionId = 1; // ID của bảng đang mở
+                var currentDiscount = { type: 'NONE', value: 0, name: '' };
+                let productCache = [];
+                let isDataReady = false;
+                let currentUser = null;
+                let currentRole = null;
+                let storeConfig = null;
+                const MAX_IMAGES = 5;
+                // --- BIẾN QUẢN LÝ PHÂN TRANG KHO ---
+                // --- BIẾN QUẢN LÝ KHO ---
+                // FIX: Thay thế biến template server-side bằng logic client-side an toàn
+                Object.defineProperty(window, 'canEdit', {
+                    get: function () {
+                        const role = currentRole || localStorage.getItem('currentRole');
+                        return ['admin', 'manager'].includes(role);
+                    },
+                    configurable: true
+                });
+
+                // Global UI helper for backward compatibility with old code calls to ui.alert
+                window.ui = window.ui || {
+                    alert: function(msg) {
+                        if (typeof showToast === 'function') {
+                            showToast(String(msg || ''), 'warning');
+                        } else if (typeof alert === 'function') {
+                            alert(String(msg || ''));
+                        } else {
+                            console.warn('[UI ALERT]', msg);
+                        }
+                    }
+                };
+
+                // DANH SÁCH TÀI KHOẢN NGƯỜI DÙNG TỪ SHEET USERS
+                var SYSTEM_USERS_DATABASE = [
+                    { username: 'Phú Nguyễn', password: '0903432567', role: 'admin', store: 'RGSTBP', storeName: 'Phú Nguyễn (Admin)', email: 'phu.nh@annam-gourmet.com' },
+                    { username: 'HOÀNG TUẤN PHONG', password: '123456', role: 'user', store: 'RGSTBP', storeName: 'Store Hanoi Centre', email: 'phong.hoang@annam-gourmet.com' },
+                    { username: 'Store Hanoi Centre', password: '123456', role: 'user', store: 'RGSTBP', storeName: 'Store Hanoi Centre', email: 'admin.tb@annam-gourmet.com' },
+                    { username: 'Store Syrena', password: '123456', role: 'user', store: 'RGSHN', storeName: 'Store Syrena', email: 'admin.ghn@annam-gourmet.com' },
+                    { username: 'Store VCP Long_Biên', password: 'agm12345', role: 'user', store: 'RGSVLB', storeName: 'Store VCP Long Biên', email: 'admin.lbghn@annam-gourmet.com' },
+                    { username: 'Store Hai Bà Trưng', password: '123456', role: 'user', store: 'RGSHBT', storeName: 'Store Hai Bà Trưng', email: 'hbt@annam-gourmet.com' },
+                    { username: 'Store An Phú', password: '123456', role: 'user', store: 'RGSAP', storeName: 'Store An Phú', email: 'ap@annam-gourmet.com' },
+                    { username: 'Store Phú Mỹ Hưng', password: '123456', role: 'user', store: 'RGSPMH', storeName: 'Store Phú Mỹ Hưng', email: 'pmh@annam-gourmet.com' },
+                    { username: 'Store Saigon Centre', password: '123456', role: 'user', store: 'RGSTAKA', storeName: 'Store Saigon Centre', email: 'sc@annam-gourmet.com' },
+                    { username: 'Store Feliz Vista', password: '123456', role: 'user', store: 'RGSFLIZ', storeName: 'Store Feliz Vista', email: 'feliz@annam-gourmet.com' },
+                    { username: 'Store Estella', password: '123456', role: 'user', store: 'RGSEST', storeName: 'Store Estella', email: 'estella@annam-gourmet.com' },
+                    { username: 'Store Q2 Thảo Điền', password: '123456', role: 'user', store: 'RGSQ2', storeName: 'Store Q2 Thảo Điền', email: 'q2@annam-gourmet.com' },
+                    { username: 'Store Saigon Pearl', password: '123456', role: 'user', store: 'RGSSGP', storeName: 'Store Saigon Pearl', email: 'sgp@annam-gourmet.com' },
+                    { username: 'Store Ascentia', password: '123456', role: 'user', store: 'RGSAST', storeName: 'Store Ascentia', email: 'ascentia@annam-gourmet.com' },
+                    { username: 'Store Landmark', password: '123456', role: 'user', store: 'RGSLMK', storeName: 'Store Landmark', email: 'landmark@annam-gourmet.com' },
+                    { username: 'Store Nguyễn Văn Trỗi', password: '123456', role: 'user', store: 'RGSNVT', storeName: 'Store Nguyễn Văn Trỗi', email: 'nvt@annam-gourmet.com' },
+                    { username: 'Store Socar SaLa', password: '123456', role: 'user', store: 'SSGNASOS', storeName: 'Store Socar SaLa', email: 'ssl@annam-gourmet.com' },
+                    { username: 'Store Thảo Điền Green', password: '123456', role: 'user', store: 'RGSTDG', storeName: 'Store Thảo Điền Green', email: 'tdg@annam-gourmet.com' },
+                    { username: 'admin', password: '123', role: 'admin', store: 'ALL', storeName: 'Hệ Thống Tổng (Admin)', email: 'admin@annam-gourmet.com' }
+                ];
+                window.SYSTEM_USERS_DATABASE = SYSTEM_USERS_DATABASE;
+
+                var invCurrentDataSet = []; // Dữ liệu gốc từ Server
+                var invFilteredData = [];   // Dữ liệu sau khi tìm kiếm
+                var invCurrentPage = 1;     // Trang hiện tại
+                var invRowsPerPage = 20;    // Số dòng mỗi trang
+
+                const loginLayer = document.getElementById('loginLayer');
+                const cacheStatusText = document.getElementById('cacheStatusText');
+                const loginUserSelect = document.getElementById('loginUser');
+                const barcodeInput = document.getElementById('barcodeInput');
+                const btnSettings = document.getElementById('btnSettings');
+
+                // Thay thế biến tableData cũ bằng Getter/Setter ảo để code cũ không bị gãy
+                // Bất cứ khi nào code cũ gọi tableData, nó sẽ lấy items của bảng hiện tại
+                Object.defineProperty(window, 'tableData', {
+                    get: function () {
+                        const sess = sessions.find(s => s.id === currentSessionId);
+                        return sess ? sess.items : [];
+                    },
+                    set: function (val) {
+                        const sess = sessions.find(s => s.id === currentSessionId);
+                        if (sess) sess.items = val;
+                    }
+                });
+
+                // --- KHỞI TẠO ỨNG DỤNG ---
+                window.onload = () => {
+                    // 1. Khôi phục phiên làm việc
+                    checkSession();
+
+                    // 2. Tải dữ liệu hàng hóa
+                    if (typeof loadDataWithCache === 'function') {
+                        loadDataWithCache();
+                    } else if (typeof google !== 'undefined' && google.script && google.script.run) {
+                        google.script.run.withSuccessHandler(d => { productCache = d; isDataReady = true; }).getAllDataForCache();
+                    } else {
+                        isDataReady = true;
+                    }
+
+                    // 3. Khôi phục giao diện
+                    loadSavedTheme();
+                    loadSidebarState();
+
+                    // 4. Khởi tạo tính năng Đa Báo Giá
+                    if (typeof initSessions === 'function') initSessions();
+
+                    // 5. QUAN TRỌNG: Tải ngay cấu hình Store nếu đã có user trong localStorage
+                    const storedUser = localStorage.getItem('currentUser');
+                    if (storedUser) {
+                        if (typeof updateHubUserStoreUI === 'function') {
+                            updateHubUserStoreUI();
+                        }
+                        if (typeof loadStoreConfigJS === 'function') {
+                            loadStoreConfigJS(); // Gọi hàm tải cấu hình
+                        }
+                    }
+                };
+
+                // 3. Khôi phục giao diện người dùng
+                loadSavedTheme();     // Chế độ Sáng/Tối
+                loadSidebarState();   // Trạng thái Sidebar (Đóng/Mở)
+                if (typeof loadUsersForLogin === 'function') {
+                    loadUsersForLogin();
+                }
+
+                // Hàm khôi phục trạng thái sidebar
+                function loadSidebarState() {
+                    try {
+                        const state = localStorage.getItem('sidebarState');
+                        if (state === 'closed') {
+                            document.body.classList.add('sidebar-closed');
+                        }
+                    } catch (e) {}
+                }
+
+                /* =========================================
+                  1. KHAI BÁO BIẾN TOÀN CỤC (QUAN TRỌNG NHẤT)
+                  ========================================= */
+                // Phải khai báo ở đây thì tất cả các hàm bên dưới mới nhìn thấy được
+                var localProductCache = [];
+
+                // Hàm tải cache (Chạy ngay khi mở web)
+                document.addEventListener('DOMContentLoaded', function () {
+                    if (typeof showToast === 'function') showToast("Đang đồng bộ dữ liệu...", "info");
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run) {
+                        google.script.run
+                            .withSuccessHandler(function (data) {
+                                localProductCache = data || [];
+                                if (typeof showToast === 'function') showToast(`Đã tải xong ${localProductCache.length} sản phẩm!`, "success");
+                            })
+                            .withFailureHandler(function (err) {
+                                if (typeof showToast === 'function') showToast("Lỗi tải dữ liệu: " + err.message, "error");
+                            })
+                            .getAllDataForCache();
+                    }
+                });
+                /* ========================================= */
+                // 4. Khởi tạo tính năng Đa Bảng Báo Giá (Multi-Session)
+                // Hàm này sẽ tạo bảng đầu tiên nếu chưa có và render giao diện tab
+                window.addEventListener('DOMContentLoaded', function() {
+                    if (typeof initSessions === 'function') {
+                        initSessions();
+                    }
+                });
+
+                // 1. Cập nhật cấu trúc Session (Thêm trường images)
+                function initSessions() {
+                    if (sessions.length === 0) {
+                        sessions.push({
+                            id: 1,
+                            name: "Báo giá #1",
+                            items: [],
+                            discount: 0,
+                            images: [] // <--- Thêm mảng chứa ảnh cho từng bảng
+                        });
+                    }
+                    currentSessionId = 1;
+                    renderTabs();
+                    if (typeof renderTable === 'function') renderTable();
+                    loadImagesForCurrentSession(); // Tải ảnh của bảng 1
+                }
+                // --- 1. HÀM ĐÓNG/MỞ MODAL THÔNG BÁO ---
+                function openAlertModal(msg) {
+                    const modal = document.getElementById('alertModal');
+                    const content = document.getElementById('alertMessageContent');
+                    if (modal && content) {
+                        content.innerHTML = msg; // Dùng innerHTML để hỗ trợ thẻ <br> hoặc <b>
+                        modal.style.display = 'flex';
+
+                        // Tự động focus vào nút đóng để bấm Enter là tắt
+                        const btn = modal.querySelector('button');
+                        if (btn) setTimeout(() => btn.focus(), 100);
+                    } else {
+                    }
+                }
+
+                function closeAlertModal() {
+                    const modal = document.getElementById('alertModal');
+                    if (modal) modal.style.display = 'none';
+                }
+                // --- HÀM XỬ LÝ KHI BẤM ENTER Ở Ô SCAN ---
+                function handleEnterScan(inputElement, ev) {
+                    if (ev && typeof ev.preventDefault === 'function') {
+                        ev.preventDefault();
+                    } else if (typeof window.event !== 'undefined' && window.event && typeof window.event.preventDefault === 'function') {
+                        window.event.preventDefault();
+                    }
+
+                    if (!inputElement) return;
+                    const val = inputElement.value ? inputElement.value.trim() : '';
+
+                    if (val) {
+                        // Gọi hàm xử lý quét mã (hỗ trợ Barcode, SKU, mã cân, tìm tên)
+                        if (typeof handleBatchScan === 'function') {
+                            handleBatchScan(val);
+                        } else if (typeof window.handleBatchScan === 'function') {
+                            window.handleBatchScan(val);
+                        } else {
+                            console.warn("Hàm handleBatchScan chưa sẵn sàng");
+                            if (typeof showToast === 'function') {
+                                showToast("Đang đồng bộ dữ liệu, vui lòng thử lại sau giây lát...", "warning");
+                            }
+                        }
+
+                        // Xóa ô nhập sau khi quét xong
+                        inputElement.value = '';
+                    }
+                }
+                window.handleEnterScan = handleEnterScan;
+
+
+                // --- 2. GHI ĐÈ HÀM ALERT MẶC ĐỊNH ---
+                // Từ giờ, mọi lệnh alert('ABC') sẽ hiện Modal đẹp thay vì popup trình duyệt
+                window.alert = function (message) {
+                    openAlertModal(message);
+                };
+                // --- HÀM TẢI CẤU HÌNH TỪ SERVER ---
+                function loadStoreConfigJS() {
+                    // Lấy user từ biến toàn cục hoặc localStorage
+                    const userToLoad = currentUser || localStorage.getItem('currentUser');
+
+                    if (!userToLoad) return;
+
+                    google.script.run.withSuccessHandler(cfg => {
+                        if (cfg) {
+                            storeConfig = cfg; // Cập nhật biến toàn cục
+                            if (cfg.branchName) {
+                                window.currentUserStoreName = cfg.branchName;
+                                try { localStorage.setItem('currentStoreName', cfg.branchName); } catch(e) {}
+                            }
+                            if (typeof updateHubUserStoreUI === 'function') {
+                                updateHubUserStoreUI({ storeName: cfg.branchName });
+                            }
+
+                            // Nếu đang mở modal settings thì điền luôn vào form
+                            if (document.getElementById('settingsModal') && document.getElementById('settingsModal').style.display === 'flex') {
+                                if (document.getElementById('cfgCompany')) document.getElementById('cfgCompany').value = cfg.companyName || "";
+                                if (document.getElementById('cfgAddress')) document.getElementById('cfgAddress').value = cfg.address || "";
+                                if (document.getElementById('cfgBranch')) document.getElementById('cfgBranch').value = cfg.branchName || "";
+                                if (document.getElementById('cfgMST')) document.getElementById('cfgMST').value = cfg.mst || "";
+                                if (document.getElementById('cfgHotline')) document.getElementById('cfgHotline').value = cfg.hotline || "";
+                                if (document.getElementById('cfgFooter')) document.getElementById('cfgFooter').value = cfg.footerText || "";
+                            }
+                        }
+                    }).getStoreConfig(userToLoad);
+                }
+
+
+                function renderTabs() {
+                    const container = document.getElementById('sessionTabsContainer');
+                    container.innerHTML = '';
+
+                    // Render các Tab hiện có
+                    sessions.forEach((sess, index) => {
+                        const isActive = sess.id === currentSessionId;
+                        const div = document.createElement('div');
+                        div.className = `session-tab ${isActive ? 'active' : ''}`;
+                        div.onclick = () => switchSession(sess.id);
+
+                        // Tên bảng + Số lượng item
+                        div.innerHTML = `
+              <span>${sess.name} <span class="text-xs bg-gray-700 px-1 rounded text-gray-300 ml-1">${sess.items.length}</span></span>
+              ${sessions.length > 1 ? `<i class="fa-solid fa-times text-xs hover:text-red-500 ml-2" onclick="event.stopPropagation(); removeSession(${sess.id})"></i>` : ''}
+          `;
+                        container.appendChild(div);
+                    });
+
+                    // Nút Thêm Mới
+                    const addBtn = document.createElement('div');
+                    addBtn.className = 'btn-add-session';
+                    addBtn.innerHTML = '<i class="fa-solid fa-plus"></i> Thêm Báo Giá';
+                    addBtn.onclick = addNewSession;
+                    container.appendChild(addBtn);
+                }
+
+                // 2. Thêm mới Session (Cũng phải có mảng images rỗng)
+                function addNewSession() {
+                    const newId = Date.now();
+                    const nextNum = sessions.length + 1;
+
+                    // Lưu ảnh của session cũ trước khi tạo mới
+                    saveImagesToCurrentSession();
+
+                    sessions.push({
+                        id: newId,
+                        name: `Báo giá #${nextNum}`,
+                        items: [],
+                        discount: 0,
+                        images: []
+                    });
+
+                    switchSession(newId);
+                }
+
+
+                // 3. Chuyển đổi Session (Lưu ảnh cũ -> Xóa màn hình -> Tải ảnh mới)
+                function switchSession(id) {
+                    // A. LƯU DỮ LIỆU CỦA BẢNG CŨ TRƯỚC KHI CHUYỂN
+                    const oldSess = sessions.find(s => s.id === currentSessionId);
+                    if (oldSess) {
+                        // Lưu Discount
+                        const discInput = document.getElementById('discountInput');
+                        oldSess.discount = parseFloat(discInput ? discInput.value : 0);
+                        // Lưu Ảnh
+                        saveImagesToCurrentSession();
+                    }
+
+                    // B. CHUYỂN ID
+                    currentSessionId = id;
+                    const newSess = sessions.find(s => s.id === currentSessionId);
+
+                    // C. KHÔI PHỤC DỮ LIỆU CỦA BẢNG MỚI
+                    if (newSess) {
+                        document.getElementById('discountInput').value = newSess.discount;
+                        const discDisplay = document.getElementById('displayDiscountVal');
+                        if (discDisplay) discDisplay.innerText = newSess.discount;
+                    }
+
+                    renderTabs();
+                    if (typeof renderTable === 'function') renderTable();
+                    loadImagesForCurrentSession(); // <--- Tải ảnh của bảng mới lên màn hình
+
+                    showToast(`Đã chuyển sang: ${newSess.name}`, "info");
+                }
+                // 4. Hàm Lưu ảnh từ màn hình vào biến Session
+                function saveImagesToCurrentSession() {
+                    const sess = sessions.find(s => s.id === currentSessionId);
+                    if (!sess) return;
+
+                    const imgElements = document.querySelectorAll('.gallery-img');
+                    const imgData = [];
+                    imgElements.forEach(img => {
+                        imgData.push(img.src); // Lưu Base64 của ảnh
+                    });
+                    sess.images = imgData;
+                }
+
+                // 5. Hàm Tải ảnh từ biến Session ra màn hình
+                function loadImagesForCurrentSession() {
+                    const container = document.getElementById('imageGallery');
+                    container.innerHTML = ''; // Xóa trắng màn hình ảnh
+
+                    const sess = sessions.find(s => s.id === currentSessionId);
+                    if (!sess || !sess.images) return;
+
+                    sess.images.forEach(src => {
+                        const div = document.createElement('div');
+                        div.className = 'gallery-item relative group';
+                        div.innerHTML = `<img src="${src}" class="gallery-img"><button onclick="this.parentElement.remove(); saveImagesToCurrentSession();" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 shadow"><i class="fa-solid fa-times"></i></button>`;
+                        container.appendChild(div);
+                    });
+                }
+
+
+                function removeSession(id) {
+                    if (!confirm("Bạn muốn xóa bảng báo giá này?")) return;
+
+                    const idx = sessions.findIndex(s => s.id === id);
+                    if (idx > -1) {
+                        sessions.splice(idx, 1);
+                        // Nếu xóa bảng đang chọn, chuyển về bảng đầu tiên
+                        if (id === currentSessionId) {
+                            currentSessionId = sessions[0].id;
+                        }
+                        renderTabs();
+                        switchSession(currentSessionId);
+                    }
+                }
+
+                // --- HÀM KIỂM TRA PHIÊN (PHIÊN BẢN KHÔNG TỰ ĐĂNG NHẬP) ---
+                function checkSession() {
+                    // 1. Reset biến người dùng về null
+                    currentUser = null;
+                    currentRole = null;
+
+
+                    // 2. Bắt buộc hiện màn hình Login
+                    const loginLayer = document.getElementById('loginLayer');
+                    if (loginLayer) {
+                        loginLayer.style.display = 'flex'; // Hiện Login
+                    }
+
+                    // 3. Ẩn nút Cài đặt (vì chưa đăng nhập)
+                    const btnSettings = document.getElementById('btnSettings');
+                    if (btnSettings) {
+                        btnSettings.style.display = 'none';
+                    }
+
+                    // 4. Load danh sách User để người dùng chọn
+                    if (typeof loadUsersForLogin === 'function') {
+                        loadUsersForLogin();
+                    }
+
+                    // (Tùy chọn) Nếu bạn muốn xóa luôn thông tin trong bộ nhớ để sạch sẽ:
+                    // localStorage.removeItem('currentUser');
+                    // localStorage.removeItem('currentRole');
+                }
+
+                // --- GHI ĐÈ ALERT MẶC ĐỊNH BẰNG TOAST ---
+                window.alert = function (message) {
+                    showToast(message, "error"); // Hiển thị Toast màu đỏ thay vì Popup
+                };
+
+                // 2. Chặn Confirm mặc định (Lưu ý: Confirm cũ chặn dòng lệnh, cái này thì không)
+                // Do đó code cũ dùng if(!confirm()) return; sẽ không hoạt động đúng nếu chỉ override thế này.
+                // Tuy nhiên, ta đã sửa logic import sang callback nên không lo.
+
+                // --- ĐỒNG BỘ DARK / LIGHT MODE TOÀN ỨNG DỤNG ---
+                function applyTheme(isLight) {
+                    const body = document.body;
+                    if (isLight) {
+                        body.classList.add('light-mode');
+                        localStorage.setItem('theme', 'light');
+                    } else {
+                        body.classList.remove('light-mode');
+                        localStorage.setItem('theme', 'dark');
+                    }
+
+                    // 1. Cập nhật Icon trên các nút theme trong Sidebar & Header
+                    const allThemeIcons = document.querySelectorAll('.hub-tongue-btn i.fa-moon, .hub-tongue-btn i.fa-sun, .hub-tongue-btn i.fa-circle-half-stroke, .sidebar-btn i.fa-moon, .sidebar-btn i.fa-sun, .sidebar-btn i.fa-circle-half-stroke, .fa-circle-half-stroke');
+                    allThemeIcons.forEach(icon => {
+                        icon.className = isLight ? 'fa-regular fa-moon' : 'fa-solid fa-sun text-yellow-300';
+                    });
+
+                    // 2. Cập nhật Title Tooltip
+                    const btns = document.querySelectorAll('button[onclick="toggleTheme()"]');
+                    btns.forEach(btn => {
+                        btn.title = isLight ? "Chuyển sang chế độ Tối (Dark Mode)" : "Chuyển sang chế độ Sáng (Light Mode)";
+                    });
+
+                    // 3. Đồng bộ chip Sáng / Tối trên Top Nav của Dashboard Hub
+                    const lightChip = document.getElementById('hubThemeLightChip');
+                    const darkChip = document.getElementById('hubThemeDarkChip');
+                    if (lightChip && darkChip) {
+                        if (isLight) {
+                            lightChip.classList.add('active');
+                            darkChip.classList.remove('active');
+                        } else {
+                            darkChip.classList.add('active');
+                            lightChip.classList.remove('active');
+                        }
+                    }
+                }
+
+                function toggleTheme() {
+                    const isLight = document.body.classList.contains('light-mode');
+                    applyTheme(!isLight);
+                }
+
+                // Kiểm tra cài đặt cũ của người dùng khi tải trang
+                function loadSavedTheme() {
+                    const savedTheme = localStorage.getItem('theme');
+                    // Mặc định là Light Mode nếu chưa lưu, hoặc dùng cài đặt đã lưu
+                    const isLight = (savedTheme === 'light' || savedTheme === null);
+                    applyTheme(isLight);
+                }
+
+
+                function loadUsersForLogin() {
+                    const select = document.getElementById('loginUser');
+                    if (!select) return;
+                    // Hiện trạng thái đang tải
+                    select.innerHTML = '<option value="" disabled selected>🔄 Đang tải danh sách...</option>';
+
+                    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                        select.innerHTML = '<option value="" disabled selected>-- Chọn tài khoản người dùng --</option>';
+                        SYSTEM_USERS_DATABASE.forEach(item => {
+                            const option = document.createElement('option');
+                            option.value = item.username;
+                            option.text = `${item.username} (${item.role === 'admin' ? '👑 Admin' : '👤 ' + item.store})`;
+                            if (item.username === localStorage.getItem('currentUser')) {
+                                option.selected = true;
+                            }
+                            select.appendChild(option);
+                        });
+                        return;
+                    }
+
+                    google.script.run
+                        .withSuccessHandler(users => {
+                            select.innerHTML = '<option value="" disabled selected>-- Chọn tài khoản --</option>';
+
+                            // Nếu không có user nào -> Thêm Admin mặc định để cứu hộ
+                            if (!users || users.length === 0) {
+                                const op = document.createElement('option');
+                                op.value = "admin";
+                                op.text = "admin (Mặc định - Kiểm tra lại Sheet Users)";
+                                select.appendChild(op);
+                                return;
+                            }
+
+                            // Vẽ danh sách user
+                            users.forEach(u => {
+                                const option = document.createElement('option');
+                                option.value = u;
+                                option.text = u;
+                                // Tự động chọn nếu trùng với user đăng nhập lần trước
+                                if (u === localStorage.getItem('currentUser')) {
+                                    option.selected = true;
+                                }
+                                select.appendChild(option);
+                            });
+                        })
+                        .withFailureHandler(err => {
+                            select.innerHTML = '<option value="" disabled selected>Lỗi tải dữ liệu!</option>';
+                            showToast("Lỗi tải User: " + err.message, "error");
+                        })
+                        .getUsersList();
+                }
+
+
+                // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
+                function loadDataWithCache() {
+                    const statusText = document.getElementById('cacheStatusText');
+                    const progressBar = document.getElementById('dataLoadBar');
+                    const dataStatusLayer = document.getElementById('dataStatus');
+                    const barcodeInput = document.getElementById('barcodeInput');
+
+                    // Reset biến toàn cục
+                    productCache = [];
+                    isDataReady = false;
+
+                    // 1. Cập nhật giao diện lúc đang tải
+                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-cloud-arrow-down fa-bounce text-yellow-500"></i> Đang đồng bộ dữ liệu từ Server...`;
+
+                    if (progressBar) {
+                        progressBar.style.width = "30%";
+                        if (dataStatusLayer) dataStatusLayer.style.display = 'block';
+                    }
+
+                    // [FIX] Safe Element Access
+                    if (barcodeInput) {
+                        barcodeInput.disabled = true;
+                        barcodeInput.placeholder = "Đang tải dữ liệu...";
+                    }
+
+                    // 2. GỌI SERVER
+                    if (typeof google !== 'undefined' && google.script && google.script.run) {
+                        google.script.run
+                            .withSuccessHandler((data) => {
+                                if (!data || !Array.isArray(data)) {
+                                    productCache = [];
+                                } else {
+                                    productCache = data;
+                                }
+
+                                isDataReady = true;
+
+                                // 3. Cập nhật giao diện khi tải xong
+                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
+
+                                if (progressBar) progressBar.style.width = "100%";
+
+                                if (dataStatusLayer) {
+                                    setTimeout(() => {
+                                        if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                    }, 500);
+                                }
+
+                                // [FIX] Safe Element Access
+                                if (barcodeInput) {
+                                    barcodeInput.disabled = false;
+                                    barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
+                                    barcodeInput.focus();
+                                }
+                            })
+                            .withFailureHandler((err) => {
+                                console.error(err);
+                                if (statusText) {
+                                    statusText.innerText = "Lỗi kết nối Server. Vui lòng F5.";
+                                    statusText.style.color = "#ef4444";
+                                }
+                                if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                if (barcodeInput) {
+                                    barcodeInput.disabled = false;
+                                    barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
+                                }
+                            })
+                            .getAllDataForCache();
+                    } else {
+                        // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
+                        productCache = [
+                            { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+                            { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+                            { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
+                            { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
+                            { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
+                            { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
+                            { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
+                            { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample' }
+                        ];
+                        isDataReady = true;
+                        if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
+                        if (progressBar) progressBar.style.width = "100%";
+                        if (dataStatusLayer) {
+                            setTimeout(() => {
+                                if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                            }, 500);
+                        }
+                        if (barcodeInput) {
+                            barcodeInput.disabled = false;
+                            barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
+                        }
+                    }
+                }
+                // Safe global fallbacks for POS action modals and location updates
+                window.openGeneralInfoModal = window.openGeneralInfoModal || function() {
+                    const m = document.getElementById('generalInfoModal');
+                    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); m.style.display = 'flex'; }
+                };
+                window.closeGeneralInfoModal = window.closeGeneralInfoModal || function() {
+                    const m = document.getElementById('generalInfoModal');
+                    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); m.style.display = 'none'; }
+                };
+                window.openWarehouseActionModal = window.openWarehouseActionModal || function() {
+                    const m = document.getElementById('warehouseActionModal');
+                    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); m.style.display = 'flex'; }
+                };
+                window.closeWarehouseActionModal = window.closeWarehouseActionModal || function() {
+                    const m = document.getElementById('warehouseActionModal');
+                    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); m.style.display = 'none'; }
+                };
+                window.openQuickSettingsActionModal = window.openQuickSettingsActionModal || function() {
+                    const m = document.getElementById('quickSettingsActionModal');
+                    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); m.style.display = 'flex'; }
+                };
+                window.closeQuickSettingsActionModal = window.closeQuickSettingsActionModal || function() {
+                    const m = document.getElementById('quickSettingsActionModal');
+                    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); m.style.display = 'none'; }
+                };
+                window.openSuspendJournalActionModal = window.openSuspendJournalActionModal || function() {
+                    const m = document.getElementById('suspendJournalActionModal');
+                    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); m.style.display = 'flex'; }
+                };
+                window.closeSuspendJournalActionModal = window.closeSuspendJournalActionModal || function() {
+                    const m = document.getElementById('suspendJournalActionModal');
+                    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); m.style.display = 'none'; }
+                };
+                window.activateQuoteDetailsView = window.activateQuoteDetailsView || function() {
+                    const bInput = document.getElementById('barcodeInput');
+                    if (bInput && !bInput.disabled) { bInput.focus(); bInput.select(); }
+                };
+                window.updatePricesByLocation = window.updatePricesByLocation || function() {
+                    const loc = (document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : null) ||
+                                (document.getElementById('genLocationSelect') ? document.getElementById('genLocationSelect').value : null) || 'HCM';
+                    try { localStorage.setItem('currentLocation', loc); } catch(e) {}
+                };
+
+                // --- TOGGLE EXPANDABLE SIDEBAR (BẤM LOGO MỞ RỘNG KÈM TÊN CHỨC NĂNG) ---
+                function toggleHubSidebar(event) {
+                    if (event) {
+                        event.stopPropagation();
+                    }
+                    const sidebar = document.querySelector('.hub-dynamic-sidebar');
+                    const wrapper = document.querySelector('.hub-sidebar-wrapper');
+                    if (!sidebar) return;
+
+                    const isExpanded = sidebar.classList.toggle('expanded');
+                    if (wrapper) wrapper.classList.toggle('expanded', isExpanded);
+                }
+                window.toggleHubSidebar = toggleHubSidebar;
+
+                // Tự động thu gọn khi click ra ngoài canvas hoặc bấm phím ESC
+                document.addEventListener('click', function(e) {
+                    const sidebar = document.querySelector('.hub-dynamic-sidebar');
+                    const wrapper = document.querySelector('.hub-sidebar-wrapper');
+                    if (sidebar && sidebar.classList.contains('expanded')) {
+                        if (!sidebar.contains(e.target)) {
+                            sidebar.classList.remove('expanded');
+                            if (wrapper) wrapper.classList.remove('expanded');
+                        }
+                    }
+                });
+
+                document.addEventListener('keydown', function(e) {
+                    if (e.key === 'Escape') {
+                        const sidebar = document.querySelector('.hub-dynamic-sidebar');
+                        const wrapper = document.querySelector('.hub-sidebar-wrapper');
+                        if (sidebar && sidebar.classList.contains('expanded')) {
+                            sidebar.classList.remove('expanded');
+                            if (wrapper) wrapper.classList.remove('expanded');
+                        }
+                    }
+                });
+
+                //# sourceURL=js_core.js
+</script>
