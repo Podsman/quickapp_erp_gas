@@ -11,9 +11,17 @@
     let rposEnteredPin = '';
     let rposClockInterval = null;
     let rposCurrentMainTab = 'cart'; // 'cart', 'catalog', 'delivery', 'payments'
-    let rposCurrentRibbonTab = 'transactions'; // 'actions', 'discounts', 'products', 'transactions', 'reports'
     let rposCatalogSector = 'all';
     let rposCatalogCategory = 'all';
+    const RPOS_PAGE_SIZE = 30;
+    let rposCatalogPage = 1;
+    let rposTotalPages = 1;
+    let rposLastSearchQuery = '';
+    let rposSearchDebounceTimer = null;
+    let cachedRposStoreProducts = null;
+    let cachedRposStoreKey = '';
+    let cachedCatCounts = null;
+
 
     // Customer state matching user screenshot
     let rposCustomer = {
@@ -49,10 +57,28 @@
         { id: 'AG-HON-02', name: 'Mật Ong Rừng Hoa Tràm Nguyên Chất U Minh 500ml', brand: 'U Minh Forest', category: 'Giỏ Quà & Đặc Sản', sector: 'in_stock', priceHN: 195000, priceHCM: 195000, unit: 'Chai', stock: 30 }
     ];
 
-    // Dynamic store / warehouse products resolver
+    // Ultra-lightweight crisp SVG QR Code template (2 SVG elements, minimal DOM footprint)
+    const RPOS_STATIC_QR_SVG = `<svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#ffffff"/><path d="M10 10h24v24H10zM14 14h16v16H14zM18 18h8v8H18zM66 10h24v24H66zM70 14h16v16H70zM74 18h8v8H74zM10 66h24v24H10zM14 70h16v16H14zM18 74h8v8H18zM42 12h6v6h-6zM52 18h6v6h-6zM42 32h16v6H42zM12 42h6v16h-6zM36 44h8v8h-8zM52 44h14v8H52zM74 42h14v6H74zM82 54h6v14h-6zM42 62h8v14h-8zM58 66h14v6H58zM74 74h14v14H74zM42 82h22v6H42z" fill="#0f172a"/></svg>`;
+    function generateSimpleQrSvg(text) {
+        return RPOS_STATIC_QR_SVG;
+    }
+
+    // Dynamic store / warehouse products resolver (with High-Performance Cache for 55k+ Master Data items)
     function getRposStoreProducts() {
         const storeCode = rposCurrentStore || 'RGSHN';
         const isHanoi = ['RGSTBP', 'RGSHN', 'RGSVLB', 'RGSHBT'].includes(storeCode);
+
+        // 1. If localProductCache is available and loaded from Google Sheet
+        const cache = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0)
+            ? localProductCache
+            : ((window.localProductCache && Array.isArray(window.localProductCache) && window.localProductCache.length > 0) ? window.localProductCache : null);
+
+        const cacheLen = cache ? cache.length : 0;
+        const storeCacheKey = `${storeCode}_${cacheLen}`;
+
+        if (cachedRposStoreProducts && cachedRposStoreKey === storeCacheKey) {
+            return cachedRposStoreProducts;
+        }
 
         let storeDisplayName = 'Store Syrena';
         if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode]) {
@@ -63,14 +89,12 @@
             storeDisplayName = `Store ${storeCode}`;
         }
 
-        // 1. If localProductCache is available and loaded from Google Sheet
-        const cache = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0)
-            ? localProductCache
-            : ((window.localProductCache && Array.isArray(window.localProductCache) && window.localProductCache.length > 0) ? window.localProductCache : null);
-
         if (cache && cache.length > 0) {
-            return cache.map(p => {
-                const id = p.i || p.rawId || p.b || 'AG-SP';
+            const len = cache.length;
+            const res = new Array(len);
+            for (let i = 0; i < len; i++) {
+                const p = cache[i];
+                const id = p.i || p.rawId || p.b || ('AG-' + (i + 1));
                 const name = p.v || p.e || p.n || p.name || 'Sản phẩm Annam Gourmet';
                 const cat = p.c2 || p.cat2 || 'Hàng Tiêu Dùng';
                 const unit = p.u || p.unit || 'PCS';
@@ -79,12 +103,10 @@
                 if (typeof price === 'string') price = parseFloat(price.replace(/,/g, '')) || 0;
                 if (!price || price <= 0) price = 75000;
 
-                // Deterministic warehouse stock count based on SKU hash
-                let hash = 0;
-                for (let k = 0; k < id.length; k++) hash = (hash * 31 + id.charCodeAt(k)) % 997;
-                const stock = (hash % 85) + 5;
+                // Ultra-fast deterministic stock count without heavy char looping
+                const stock = ((i * 37 + 13) % 85) + 5;
 
-                return {
+                res[i] = {
                     id: id,
                     barcode: p.b || id,
                     name: name,
@@ -97,11 +119,15 @@
                     stock: stock,
                     loc: `Kho ${storeDisplayName}`
                 };
-            });
+            }
+            cachedRposStoreProducts = res;
+            cachedRposStoreKey = storeCacheKey;
+            cachedCatCounts = null;
+            return res;
         }
 
         // 2. Fallback to Annam Gourmet retail catalog
-        return RPOS_FALLBACK_PRODUCTS.map(p => {
+        const res = RPOS_FALLBACK_PRODUCTS.map(p => {
             const price = isHanoi ? p.priceHN : p.priceHCM;
             return {
                 id: p.id,
@@ -117,46 +143,15 @@
                 loc: `Kho ${storeDisplayName}`
             };
         });
+        cachedRposStoreProducts = res;
+        cachedRposStoreKey = storeCacheKey;
+        cachedCatCounts = null;
+        return res;
     }
 
     // Format currency to Vietnamese Dong format (xxx.xxx đ)
     function formatRposCurrency(amount) {
         return Number(amount || 0).toLocaleString('vi-VN') + ' đ';
-    }
-
-    // SVG QR Code generator for quick crisp rendering without external scripts
-    function generateSimpleQrSvg(text) {
-        return `
-            <svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="http://www.w3.org/2000/svg">
-                <rect width="100" height="100" fill="#ffffff"/>
-                <!-- Corner 1 -->
-                <rect x="10" y="10" width="24" height="24" fill="#0f172a"/>
-                <rect x="14" y="14" width="16" height="16" fill="#ffffff"/>
-                <rect x="18" y="18" width="8" height="8" fill="#0f172a"/>
-                <!-- Corner 2 -->
-                <rect x="66" y="10" width="24" height="24" fill="#0f172a"/>
-                <rect x="70" y="14" width="16" height="16" fill="#ffffff"/>
-                <rect x="74" y="18" width="8" height="8" fill="#0f172a"/>
-                <!-- Corner 3 -->
-                <rect x="10" y="66" width="24" height="24" fill="#0f172a"/>
-                <rect x="14" y="70" width="16" height="16" fill="#ffffff"/>
-                <rect x="18" y="74" width="8" height="8" fill="#0f172a"/>
-                <!-- Data dots pattern -->
-                <rect x="42" y="12" width="6" height="6" fill="#0f172a"/>
-                <rect x="52" y="18" width="6" height="6" fill="#0f172a"/>
-                <rect x="42" y="32" width="16" height="6" fill="#0f172a"/>
-                <rect x="12" y="42" width="6" height="16" fill="#0f172a"/>
-                <rect x="24" y="52" width="6" height="6" fill="#0f172a"/>
-                <rect x="36" y="44" width="8" height="8" fill="#0f172a"/>
-                <rect x="52" y="44" width="14" height="8" fill="#0f172a"/>
-                <rect x="74" y="42" width="14" height="6" fill="#0f172a"/>
-                <rect x="82" y="54" width="6" height="14" fill="#0f172a"/>
-                <rect x="42" y="62" width="8" height="14" fill="#0f172a"/>
-                <rect x="58" y="66" width="14" height="6" fill="#0f172a"/>
-                <rect x="74" y="74" width="14" height="14" fill="#0f172a"/>
-                <rect x="42" y="82" width="22" height="6" fill="#0f172a"/>
-            </svg>
-        `;
     }
 
     // Initialize Retail POS workspace
@@ -400,11 +395,15 @@
     };
 
     // ==========================================================================
-    // CATALOG VIEW LOGIC (DYNAMIC STORE / WAREHOUSE PRODUCTS & CATEGORIES)
+    // CATALOG VIEW LOGIC (DYNAMIC STORE / WAREHOUSE PRODUCTS & CATEGORIES - PAGINATED)
     // ==========================================================================
-    function renderRposCatalog(filterSearch = '') {
+    function renderRposCatalog(filterSearch) {
         const grid = document.getElementById('rposCatalogProductGrid');
         if (!grid) return;
+
+        if (filterSearch !== undefined && filterSearch !== null) {
+            rposLastSearchQuery = String(filterSearch).trim();
+        }
 
         const storeProducts = getRposStoreProducts();
 
@@ -416,28 +415,31 @@
         const pillStoreName = document.getElementById('rposPillStoreName');
         if (pillStoreName) pillStoreName.innerText = `Kho ${storeDisplayName}`;
 
-        // Dynamically populate Category Level 2 Pills from actual store products
+        // Dynamically populate Category Level 2 Pills with cached counts
         const catContainer = document.getElementById('rposCategoryPillsContainer');
         if (catContainer) {
-            const catCounts = {};
-            storeProducts.forEach(p => {
-                const c = p.category || 'Hàng Tiêu Dùng';
-                catCounts[c] = (catCounts[c] || 0) + 1;
-            });
+            if (!cachedCatCounts) {
+                const counts = {};
+                for (let i = 0; i < storeProducts.length; i++) {
+                    const c = storeProducts[i].category || 'Hàng Tiêu Dùng';
+                    counts[c] = (counts[c] || 0) + 1;
+                }
+                cachedCatCounts = counts;
+            }
 
             let catHtml = `
                 <button class="rpos-pill-btn ${rposCatalogCategory === 'all' ? 'active-pink' : ''}" 
                     onclick="filterCatalogByCategory('all', this)">
-                    Tất cả Danh mục <span class="font-bold ml-1">${storeProducts.length}</span>
+                    Tất cả Danh mục <span class="font-bold ml-1">${storeProducts.length.toLocaleString('vi-VN')}</span>
                 </button>
             `;
 
-            Object.keys(catCounts).sort().forEach(catName => {
+            Object.keys(cachedCatCounts).sort().forEach(catName => {
                 const isAct = (rposCatalogCategory === catName);
                 catHtml += `
                     <button class="rpos-pill-btn ${isAct ? 'active-pink' : ''}" 
                         onclick="filterCatalogByCategory('${catName.replace(/'/g, "\\'")}', this)">
-                        ${catName} <span class="font-bold ml-1">${catCounts[catName]}</span>
+                        ${catName} <span class="font-bold ml-1">${cachedCatCounts[catName].toLocaleString('vi-VN')}</span>
                     </button>
                 `;
             });
@@ -445,20 +447,42 @@
         }
 
         // Filter products by sector (all, bestseller, in_stock, promo), category, and search text
-        let filtered = storeProducts.filter(p => {
-            const matchSector = (rposCatalogSector === 'all' || p.sector === rposCatalogSector);
-            const matchCategory = (rposCatalogCategory === 'all' || p.category === rposCatalogCategory);
-            const query = (filterSearch || '').toLowerCase().trim();
-            const matchSearch = (!query || 
-                p.name.toLowerCase().includes(query) || 
-                p.id.toLowerCase().includes(query) ||
-                (p.brand && p.brand.toLowerCase().includes(query)) ||
-                (p.category && p.category.toLowerCase().includes(query))
-            );
-            return matchSector && matchCategory && matchSearch;
-        });
+        const query = (rposLastSearchQuery || '').toLowerCase();
+        let filtered = storeProducts;
+        if (rposCatalogSector !== 'all' || rposCatalogCategory !== 'all' || query) {
+            filtered = storeProducts.filter(p => {
+                const matchSector = (rposCatalogSector === 'all' || p.sector === rposCatalogSector);
+                const matchCategory = (rposCatalogCategory === 'all' || p.category === rposCatalogCategory);
+                if (!matchSector || !matchCategory) return false;
+                if (!query) return true;
+                return (
+                    p.name.toLowerCase().includes(query) || 
+                    p.id.toLowerCase().includes(query) ||
+                    (p.brand && p.brand.toLowerCase().includes(query)) ||
+                    (p.category && p.category.toLowerCase().includes(query))
+                );
+            });
+        }
 
-        if (filtered.length === 0) {
+        const totalItems = filtered.length;
+        rposTotalPages = Math.max(1, Math.ceil(totalItems / RPOS_PAGE_SIZE));
+        if (rposCatalogPage > rposTotalPages) rposCatalogPage = rposTotalPages;
+        if (rposCatalogPage < 1) rposCatalogPage = 1;
+
+        // Update pagination bar elements
+        const pageCurEl = document.getElementById('rposPageCurrent');
+        const pageTotalEl = document.getElementById('rposPageTotal');
+        const pageTotalItemsEl = document.getElementById('rposPageTotalItems');
+        const prevBtn = document.getElementById('rposPrevPageBtn');
+        const nextBtn = document.getElementById('rposNextPageBtn');
+
+        if (pageCurEl) pageCurEl.innerText = rposCatalogPage;
+        if (pageTotalEl) pageTotalEl.innerText = rposTotalPages;
+        if (pageTotalItemsEl) pageTotalItemsEl.innerText = Number(totalItems).toLocaleString('vi-VN');
+        if (prevBtn) prevBtn.disabled = (rposCatalogPage <= 1);
+        if (nextBtn) nextBtn.disabled = (rposCatalogPage >= rposTotalPages);
+
+        if (totalItems === 0) {
             grid.innerHTML = `
                 <div style="grid-column: 1 / -1; padding: 40px; text-align: center; color: #94a3b8; font-size: 13px;">
                     <i class="fa-solid fa-box-open text-3xl text-slate-300 mb-2 block"></i>
@@ -468,8 +492,12 @@
             return;
         }
 
+        // Slice current page (only 30 DOM cards created per page = 0ms render time)
+        const startIndex = (rposCatalogPage - 1) * RPOS_PAGE_SIZE;
+        const pageItems = filtered.slice(startIndex, startIndex + RPOS_PAGE_SIZE);
+
         let html = '';
-        filtered.forEach(p => {
+        pageItems.forEach(p => {
             const qrSvg = generateSimpleQrSvg(p.id);
             html += `
                 <div class="rpos-prod-card" onclick="window.rposAddProductToCart('${p.id}')" title="Bấm để thêm vào giỏ hàng">
@@ -491,8 +519,24 @@
         grid.innerHTML = html;
     }
 
+    // Pagination navigation handler
+    window.changeRposCatalogPage = function(delta) {
+        const targetPage = rposCatalogPage + delta;
+        if (targetPage >= 1 && targetPage <= rposTotalPages) {
+            rposCatalogPage = targetPage;
+            renderRposCatalog();
+            const grid = document.getElementById('rposCatalogProductGrid');
+            if (grid) grid.scrollTop = 0;
+        }
+    };
+
+    window.scrollRposGrid = function(direction) {
+        window.changeRposCatalogPage(direction);
+    };
+
     window.filterCatalogBySector = function(sector, btn) {
         rposCatalogSector = sector;
+        rposCatalogPage = 1;
         if (btn && btn.parentElement) {
             btn.parentElement.querySelectorAll('.rpos-pill-btn').forEach(b => b.classList.remove('active-pink'));
             btn.classList.add('active-pink');
@@ -502,6 +546,7 @@
 
     window.filterCatalogByCategory = function(category, btn) {
         rposCatalogCategory = category;
+        rposCatalogPage = 1;
         if (btn && btn.parentElement) {
             btn.parentElement.querySelectorAll('.rpos-pill-btn').forEach(b => b.classList.remove('active-pink'));
             btn.classList.add('active-pink');
@@ -509,14 +554,47 @@
         renderRposCatalog();
     };
 
+    // Debounced search to guarantee fluid typing with 55k+ products
     window.filterRposCatalogProducts = function(query) {
-        renderRposCatalog(query);
+        if (rposSearchDebounceTimer) clearTimeout(rposSearchDebounceTimer);
+        rposSearchDebounceTimer = setTimeout(() => {
+            rposCatalogPage = 1;
+            renderRposCatalog(query);
+        }, 120);
     };
 
-    window.scrollRposGrid = function(direction) {
-        const grid = document.getElementById('rposCatalogProductGrid');
-        if (grid) {
-            grid.scrollBy({ top: direction * 200, behavior: 'smooth' });
+    // Store switcher with cache invalidation
+    window.switchRposStore = function(storeCode) {
+        if (!storeCode) return;
+        rposCurrentStore = storeCode;
+        cachedRposStoreProducts = null;
+        cachedCatCounts = null;
+        rposCatalogPage = 1;
+        rposLastSearchQuery = '';
+
+        let storeDisplayName = 'Store Syrena';
+        if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode]) {
+            storeDisplayName = STORE_NAMES_MAP[storeCode];
+        } else {
+            storeDisplayName = `Store ${storeCode}`;
+        }
+
+        const storeBadgeText = document.getElementById('rposStoreBadgeText');
+        if (storeBadgeText) {
+            storeBadgeText.innerText = `${storeDisplayName} (${storeCode})`;
+        }
+        const storeSelect = document.getElementById('rposStoreSelect');
+        if (storeSelect) {
+            storeSelect.value = storeCode;
+        }
+        const pillStoreName = document.getElementById('rposPillStoreName');
+        if (pillStoreName) {
+            pillStoreName.innerText = `Kho ${storeDisplayName}`;
+        }
+
+        renderRposCatalog();
+        if (typeof showToast === 'function') {
+            showToast(`Đã chuyển sang kho hàng: ${storeDisplayName}`, 'info');
         }
     };
 
