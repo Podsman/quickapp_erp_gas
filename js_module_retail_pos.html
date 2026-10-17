@@ -154,20 +154,65 @@
         return Number(amount || 0).toLocaleString('vi-VN') + ' đ';
     }
 
-    // Initialize Retail POS workspace
-    function initRetailPosWorkspace() {
-        // Resolve store & user
-        rposCurrentStore = window.currentUserStore || localStorage.getItem('currentStore') || 'RGSHN';
-        const user = window.currentUser || localStorage.getItem('currentUser') || 'Store Syrena';
-        const role = window.currentRole || localStorage.getItem('currentRole') || 'admin';
-        const admin = (role === 'admin' || role === 'store_manager' || (user && user.toLowerCase().includes('admin')));
+    // Helper: Determine if current session is an Administrator / Store Manager with full permissions
+    function isRposAdminUser() {
+        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' ? currentRole : '') || '').toLowerCase();
+        if (role === 'cashier' || role === 'staff' || role === 'user' || role === 'thu ngân' || role === 'nhân viên') {
+            return false;
+        }
+        if (role === 'admin' || role === 'store_manager' || role === 'manager' || role === 'quản trị viên' || role === 'giám đốc' || role === 'quantri') {
+            return true;
+        }
+        const user = (localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' ? currentUser : '') || '').toLowerCase();
+        return (
+            user === 'admin' || 
+            user.includes('admin') || 
+            user.includes('quản trị') ||
+            user.includes('phú nguyễn')
+        );
+    }
+    window.isRposAdminUser = isRposAdminUser;
 
-        // Update Header UI
+    // Helper: Sync Active Logged-in User Information to Topbar & Dropdown Header
+    function syncRposUserDropdownUI() {
+        rposCurrentStore = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
+        window.currentUserStore = rposCurrentStore;
+
+        // Strictly prioritize the active logged in account from session storage
+        const user = localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' && currentUser ? currentUser : '') || 'Store Hanoi Centre';
+        window.currentUser = user;
+
+        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' && currentRole ? currentRole : '') || '').toLowerCase();
+        if (role) {
+            window.currentUserRole = role;
+            window.currentRole = role;
+        }
+
+        const admin = isRposAdminUser();
+
+        // Calculate initials
+        let initials = 'ST';
+        if (admin) {
+            initials = 'AD';
+        } else if (user) {
+            const parts = user.trim().split(/\s+/);
+            if (parts.length >= 2) {
+                initials = (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+            } else {
+                initials = user.substring(0, 2).toUpperCase();
+            }
+        }
+
+        const roleLabel = admin ? 'Store Manager (Admin)' : 'Cashier (Staff)';
+
+        // 1. Topbar User Badge Elements
         const storeBadgeText = document.getElementById('rposStoreBadgeText');
         const storeSelect = document.getElementById('rposStoreSelect');
         const userAvatar = document.getElementById('rposUserAvatar');
         const userName = document.getElementById('rposUserName');
+        const userRoleText = document.getElementById('rposUserRoleText');
         const userRole = document.getElementById('rposUserRole');
+        const adminCheckIcon = document.getElementById('rposAdminCheckIcon');
 
         const storeDisplayName = (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[rposCurrentStore]) 
             ? STORE_NAMES_MAP[rposCurrentStore] 
@@ -177,20 +222,118 @@
             storeBadgeText.innerText = `${storeDisplayName} (${rposCurrentStore})`;
         }
 
-        if (admin && storeSelect) {
-            storeSelect.style.display = 'inline-block';
+        if (storeSelect) {
             storeSelect.value = rposCurrentStore;
-            if (storeBadgeText) storeBadgeText.style.display = 'none';
-        } else if (storeSelect) {
-            storeSelect.style.display = 'none';
-            if (storeBadgeText) storeBadgeText.style.display = 'inline-flex';
+            storeSelect.style.display = 'block';
         }
 
         if (userName) userName.innerText = user;
-        if (userRole) userRole.innerText = admin ? 'Store Manager (Admin)' : 'Cashier (Staff)';
-        if (userAvatar) {
-            userAvatar.innerText = admin ? 'AD' : (user.length >= 2 ? user.substring(0, 2).toUpperCase() : 'ST');
+        if (userRoleText) {
+            userRoleText.innerText = roleLabel;
+        } else if (userRole) {
+            userRole.innerText = roleLabel;
         }
+
+        if (adminCheckIcon) {
+            adminCheckIcon.style.display = admin ? 'inline-block' : 'none';
+        }
+
+        if (userAvatar) {
+            userAvatar.innerText = initials;
+            userAvatar.style.background = admin ? '#166534' : '#0369a1';
+            userAvatar.style.borderColor = admin ? '#22c55e' : '#38bdf8';
+        }
+
+        // 2. Dropdown Menu Card Elements (Synchronize directly with the logged-in account)
+        const dropdownAvatar = document.getElementById('rposDropdownAvatar');
+        const dropdownUserName = document.getElementById('rposDropdownUserName');
+        const dropdownRoleText = document.getElementById('rposDropdownRoleText');
+        const dropdownRole = document.getElementById('rposDropdownRole');
+        const dropdownStatusDot = document.getElementById('rposDropdownStatusDot');
+
+        if (dropdownAvatar) {
+            dropdownAvatar.innerText = initials;
+            dropdownAvatar.style.background = admin ? '#166534' : '#0369a1';
+            dropdownAvatar.style.borderColor = admin ? '#22c55e' : '#38bdf8';
+        }
+
+        if (dropdownUserName) {
+            dropdownUserName.innerText = user;
+        }
+
+        if (dropdownRoleText) {
+            dropdownRoleText.innerText = roleLabel;
+        }
+
+        if (dropdownRole) {
+            dropdownRole.style.color = admin ? '#16a34a' : '#0284c7';
+        }
+
+        if (dropdownStatusDot) {
+            dropdownStatusDot.style.background = admin ? '#22c55e' : '#38bdf8';
+        }
+    }
+    window.syncRposUserDropdownUI = syncRposUserDropdownUI;
+
+    // Toggle User Profile Dropdown (Includes Store Switcher, Live Clock & Session Info)
+    window.rposToggleUserDropdown = function(event) {
+        if (event && event.stopPropagation) event.stopPropagation();
+        const menu = document.getElementById('rposUserDropdownMenu');
+        const chevron = document.getElementById('rposUserDropdownChevron');
+        if (!menu) return;
+
+        const isClosed = (menu.style.display === 'none' || !menu.style.display);
+        if (isClosed) {
+            syncRposUserDropdownUI();
+            menu.style.display = 'block';
+            if (chevron) chevron.style.transform = 'rotate(180deg)';
+        } else {
+            menu.style.display = 'none';
+            if (chevron) chevron.style.transform = 'rotate(0deg)';
+        }
+    };
+
+    // Close dropdown when clicking outside
+    document.addEventListener('click', function(e) {
+        const wrapper = document.querySelector('.rpos-user-menu-wrapper');
+        const menu = document.getElementById('rposUserDropdownMenu');
+        const chevron = document.getElementById('rposUserDropdownChevron');
+        if (menu && menu.style.display === 'block') {
+            if (!wrapper || !wrapper.contains(e.target)) {
+                menu.style.display = 'none';
+                if (chevron) chevron.style.transform = 'rotate(0deg)';
+            }
+        }
+    });
+
+    // Toggle Ribbon Rail (collapsible right sidebar)
+    window.toggleRposRibbonRail = function() {
+        const ribbon = document.getElementById('rposRibbonRail');
+        if (ribbon) {
+            ribbon.classList.toggle('is-open');
+            const isOpen = ribbon.classList.contains('is-open');
+            if (typeof showToast === 'function') {
+                showToast(isOpen ? 'Đã mở thanh chức năng mở rộng (Ribbon Rail)' : 'Đã thu gọn thanh chức năng (Chuẩn 3 cột)', 'info');
+            }
+        }
+    };
+
+    // Initialize Retail POS workspace
+    function initRetailPosWorkspace() {
+        const admin = isRposAdminUser();
+
+        // Apply Admin Full Rights CSS state to Container (hides all lock badges when admin)
+        const layer = document.getElementById('retailPosLayer');
+        if (layer) {
+            if (admin) {
+                layer.classList.add('rpos-is-admin');
+            } else {
+                layer.classList.remove('rpos-is-admin');
+            }
+        }
+
+        // Update Header UI & Dropdown UI according to active logged-in account
+        syncRposUserDropdownUI();
 
         // Customer UI
         updateCustomerUI();
@@ -204,7 +347,7 @@
         // Render Active Views
         renderRposLines();
         renderRposCatalog();
-        switchRposRibbon('transactions'); // Default purple as in Screenshot 1 & 4
+        switchRposRibbon('actions'); // Default Theme 1: Thao Tác (Brown chocolate matching image)
     }
 
     // Live clock ticker
@@ -384,10 +527,102 @@
         if (taxEl) taxEl.innerText = formatRposCurrency(tax);
         if (depositEl) depositEl.innerText = formatRposCurrency(deposit);
         if (paymentsEl) paymentsEl.innerText = formatRposCurrency(payments);
-        if (amountDueEl) amountDueEl.innerText = formatRposCurrency(due > 0 ? due : 0);
+        const finalDueStr = formatRposCurrency(due > 0 ? due : 0);
+        if (amountDueEl) amountDueEl.innerText = finalDueStr;
+
+        // Synchronize KPI Cards in Payment View (Screenshot 4)
+        const payTotalEl = document.getElementById('rposPayTotalBillVal');
+        const payRecordedEl = document.getElementById('rposPayRecordedVal');
+        const payRemainingEl = document.getElementById('rposPayRemainingVal');
+        if (payTotalEl) payTotalEl.innerText = finalDueStr;
+        if (payRecordedEl) payRecordedEl.innerText = formatRposCurrency(payments);
+        if (payRemainingEl) payRemainingEl.innerText = finalDueStr;
 
         saveCurrentCart();
     }
+
+    // ==========================================================================
+    // DELIVERY & PAYMENT STATUS HANDLERS
+    // ==========================================================================
+    window.selectRposDeliveryService = function(type) {
+        const btnBike = document.getElementById('rposDelivBtnBike');
+        const btnCar = document.getElementById('rposDelivBtnCar');
+        const feeEl = document.getElementById('rposDeliveryFeeVal');
+        const distEl = document.getElementById('rposDeliveryDistanceVal');
+
+        if (type === 'bike') {
+            if (btnBike) {
+                btnBike.className = 'flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg font-bold text-xs bg-[#be185d] text-white shadow-sm transition cursor-pointer';
+            }
+            if (btnCar) {
+                btnCar.className = 'flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg font-bold text-xs bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-sm transition cursor-pointer';
+            }
+            if (feeEl) feeEl.innerText = '15.000 đ';
+            if (distEl) distEl.innerText = '3.2 km';
+        } else {
+            if (btnCar) {
+                btnCar.className = 'flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg font-bold text-xs bg-[#be185d] text-white shadow-sm transition cursor-pointer';
+            }
+            if (btnBike) {
+                btnBike.className = 'flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg font-bold text-xs bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-sm transition cursor-pointer';
+            }
+            if (feeEl) feeEl.innerText = '35.000 đ';
+            if (distEl) distEl.innerText = '3.2 km';
+        }
+    };
+
+    window.confirmRposDelivery = function() {
+        const name = (document.getElementById('rposDeliveryRecvName') || {}).value || 'Khách lẻ';
+        const addr = (document.getElementById('rposDeliveryAddress') || {}).value || '';
+        if (typeof showToast === 'function') {
+            showToast(`Đã thiết lập cấu hình giao hàng tới: ${name} (${addr || 'Tại địa chỉ khách'})`, 'success');
+        }
+    };
+
+    let rposRecordedPayments = {
+        CASH: false,
+        BANK: false,
+        CARD: false,
+        DEPOSIT: false
+    };
+
+    window.recordRposPaymentDetail = function(method) {
+        const statusMap = {
+            CASH: 'rposPayStatusCash',
+            BANK: 'rposPayStatusBank',
+            CARD: 'rposPayStatusCard',
+            DEPOSIT: 'rposPayStatusDeposit'
+        };
+
+        const elId = statusMap[method];
+        const el = document.getElementById(elId);
+        if (el) {
+            rposRecordedPayments[method] = !rposRecordedPayments[method];
+            if (rposRecordedPayments[method]) {
+                el.innerText = 'Đã ghi nhận thành công';
+                el.className = 'text-[11px] font-bold text-emerald-600';
+                if (typeof showToast === 'function') showToast(`Đã ghi nhận hình thức thanh toán: ${method}`, 'success');
+            } else {
+                el.innerText = 'Chưa ghi nhận';
+                el.className = 'text-[11px] text-slate-400';
+            }
+        }
+    };
+
+    window.resetRposPaymentStatus = function() {
+        ['CASH', 'BANK', 'CARD', 'DEPOSIT'].forEach(m => {
+            rposRecordedPayments[m] = false;
+        });
+        const statusIds = ['rposPayStatusCash', 'rposPayStatusBank', 'rposPayStatusCard', 'rposPayStatusDeposit'];
+        statusIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.innerText = 'Chưa ghi nhận';
+                el.className = 'text-[11px] text-slate-400';
+            }
+        });
+        if (typeof showToast === 'function') showToast('Đã xóa tất cả trạng thái thanh toán!', 'info');
+    };
 
     window.rposSelectLine = function(index) {
         rposSelectedLineIndex = index;
@@ -650,12 +885,12 @@
     };
 
     // ==========================================================================
-    // RIGHT RIBBON SWITCHING (ACTIONS, DISCOUNTS, PRODUCTS, TRANSACTIONS, REPORTS)
+    // RIGHT RIBBON & MINI THEME SWITCHING (ACTIONS, DISCOUNTS, PRODUCTS, TRANSACTIONS)
     // ==========================================================================
     window.switchRposRibbon = function(ribbonKey) {
         rposCurrentRibbonTab = ribbonKey;
 
-        // If clicking Reports -> Require Manager PIN
+        // If clicking Reports -> Require Manager PIN if not Admin
         if (ribbonKey === 'reports') {
             rposCheckManagerAuth('reports');
             return;
@@ -674,6 +909,18 @@
 
         const activeTabEl = document.getElementById(ribbonMap[ribbonKey]);
         if (activeTabEl) activeTabEl.classList.add('active');
+
+        // Sync Mini Theme Switcher Pills inside Column 3
+        const pills = document.querySelectorAll('.rpos-theme-pill');
+        pills.forEach(p => p.classList.remove('active'));
+        const pillMap = {
+            'actions': 'rposThemeBtnActions',
+            'discounts': 'rposThemeBtnDiscounts',
+            'products': 'rposThemeBtnProducts',
+            'transactions': 'rposThemeBtnTransactions'
+        };
+        const activePill = document.getElementById(pillMap[ribbonKey]);
+        if (activePill) activePill.classList.add('active');
 
         // Matrix Containers & Themes
         const container = document.getElementById('rposTilesMatrixContainer');
@@ -747,8 +994,11 @@
         if (!query || !query.trim()) return;
         const q = query.trim().toLowerCase();
 
-        let found = RPOS_SAMPLE_PRODUCTS.find(p => 
-            p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
+        const storeProducts = getRposStoreProducts();
+        const found = storeProducts.find(p => 
+            p.id.toLowerCase() === q || 
+            (p.barcode && p.barcode.toLowerCase() === q) || 
+            p.name.toLowerCase().includes(q)
         );
 
         if (found) {
@@ -756,7 +1006,10 @@
             const searchIn = document.getElementById('rposSearchInput');
             if (searchIn) searchIn.value = '';
         } else {
-            if (typeof showToast === 'function') showToast(`Không tìm thấy sản phẩm với mã: "${query}"`, 'error');
+            window.switchRposMainTab('catalog');
+            const catSearch = document.getElementById('rposCatalogSearch');
+            if (catSearch) catSearch.value = query;
+            renderRposCatalog(query);
         }
     };
 
@@ -766,16 +1019,15 @@
     const MANAGER_PIN = '8888';
 
     window.rposCheckManagerAuth = function(actionType) {
-        const role = window.currentRole || localStorage.getItem('currentRole') || 'admin';
-        const user = window.currentUser || localStorage.getItem('currentUser') || 'Store Syrena';
-        const isAdmin = (role === 'admin' || role === 'store_manager' || (user && user.toLowerCase().includes('admin')));
+        const isAdmin = isRposAdminUser();
 
+        // Admin accounts have full permissions: execute action immediately with zero PIN prompts!
         if (isAdmin) {
             executeManagerAction(actionType);
             return;
         }
 
-        // Prompt PIN modal for cashier staff
+        // Regular cashier staff: prompt PIN modal for manager override
         rposCurrentPinAction = actionType;
         rposEnteredPin = '';
         updatePinDisplay();
@@ -792,9 +1044,10 @@
                 'return_order': 'ĐỔI TRẢ ĐƠN HÀNG',
                 'refund_cash': 'HOÀN TRẢ TIỀN MẶT',
                 'daily_report': 'XEM BÁO CÁO NGÀY',
-                'reports': 'TRUY CẬP PHÂN HỆ BÁO CÁO'
+                'reports': 'TRUY CẬP PHÂN HỆ BÁO CÁO',
+                'special_discount': 'GIẢM GIÁ ĐẶC BIỆT'
             };
-            promptEl.innerText = `Thao tác "${actionNames[actionType] || actionType}" yêu cầu phê duyệt của Quản trị viên. Vui lòng nhập mã PIN quản lý:`;
+            promptEl.innerText = `Thao tác "${actionNames[actionType] || actionType}" yêu cầu phê duyệt của Quản trị viên (Admin). Vui lòng nhập mã PIN quản lý:`;
         }
         if (modal) modal.style.display = 'flex';
     };
