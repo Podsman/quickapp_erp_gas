@@ -2294,6 +2294,49 @@ function getDeptListFromConfig() {
   }
 }
 
+/**
+ * Lấy danh sách đầy đủ các Store & Lounge từ sheet Config_Warehouse
+ * Cột A: Tên store (Details Store)
+ * Cột B: Mã store (Dept)
+ * Cột C: Warehouse
+ * Cột D: Site
+ */
+function getStoreListFromConfig() {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName("Config_Warehouse") || ss.getSheetByName(WAREHOUSE_CONFIG);
+    if (!sheet) return null;
+
+    const data = sheet.getDataRange().getValues();
+    const stores = [];
+
+    // Header ở dòng 0: Details Store | Dept | Warehouse | Site ...
+    for (let i = 1; i < data.length; i++) {
+      const name = String(data[i][0] || '').trim();
+      const code = String(data[i][1] || '').trim().toUpperCase();
+      const warehouse = String(data[i][2] || '').trim();
+      const site = String(data[i][3] || '').trim();
+
+      if (name && code && code !== "ALL") {
+        if (!stores.some(s => s.code === code)) {
+          stores.push({
+            name: name,
+            code: code,
+            warehouse: warehouse,
+            site: site,
+            fullName: name + " (" + code + ")"
+          });
+        }
+      }
+    }
+
+    return stores;
+  } catch (e) {
+    Logger.log("Lỗi getStoreListFromConfig: " + e.message);
+    return null;
+  }
+}
+
 // --- XỬ LÝ SUSPEND & RECALL BILL ---
 
 function getSuspendedSheet() {

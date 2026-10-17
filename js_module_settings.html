@@ -12,9 +12,10 @@
                   <div class="tab-btn" onclick="switchTab('tabSystemActions')">⚡ Tiện ích & Thao tác</div>
               `;
 
-                    // Thêm tab Admin và Data
+                    // Thêm tab Admin (Mã khóa POS, Quản lý người dùng, Cấu hình dữ liệu)
                     if (currentRole === 'admin') {
                         tabsContainer.innerHTML += `
+                      <div class="tab-btn" onclick="switchTab('tabPosSecurity')">🔒 Mã Khóa POS</div>
                       <div class="tab-btn" onclick="switchTab('tabManageUsers')">Quản lý người dùng</div>
                       <div class="tab-btn" onclick="switchTab('tab-data')">📂 Cấu hình dữ liệu</div>
                   `;
@@ -32,10 +33,50 @@
                     document.getElementById('cfgHotline').value = safeCfg.hotline || "";
                     document.getElementById('cfgFooter').value = safeCfg.footerText || "";
 
+                    // Điền mã khóa POS
+                    const pinInput = document.getElementById('cfgPosManagerPin');
+                    if (pinInput) {
+                        try {
+                            pinInput.value = localStorage.getItem('rpos_manager_pin') || window.POS_SECURITY_PIN || '8888';
+                        } catch(e) {
+                            pinInput.value = window.POS_SECURITY_PIN || '8888';
+                        }
+                    }
+
                     // 3. Hiển thị Modal
                     document.getElementById('settingsModal').style.display = 'flex';
                     switchTab('tabPassword');
                 }
+
+                function savePosSecurityPin() {
+                    const pinInput = document.getElementById('cfgPosManagerPin');
+                    if (!pinInput) return;
+                    const pin = pinInput.value.trim();
+                    if (!pin || pin.length < 4 || !/^\d+$/.test(pin)) {
+                        if (typeof showToast === 'function') showToast('Mã PIN POS phải từ 4 đến 6 chữ số!', 'error');
+                        return;
+                    }
+                    try {
+                        localStorage.setItem('rpos_manager_pin', pin);
+                    } catch(e) {}
+                    window.POS_SECURITY_PIN = pin;
+                    if (typeof showToast === 'function') showToast('Đã lưu mã khóa POS thành công!', 'success');
+                }
+                window.savePosSecurityPin = savePosSecurityPin;
+
+                function togglePosPinVisibility() {
+                    const pinInput = document.getElementById('cfgPosManagerPin');
+                    const eyeIcon = document.getElementById('cfgPosPinEyeIcon');
+                    if (!pinInput) return;
+                    if (pinInput.type === 'password') {
+                        pinInput.type = 'text';
+                        if (eyeIcon) eyeIcon.className = 'fa-solid fa-eye-slash';
+                    } else {
+                        pinInput.type = 'password';
+                        if (eyeIcon) eyeIcon.className = 'fa-solid fa-eye';
+                    }
+                }
+                window.togglePosPinVisibility = togglePosPinVisibility;
 
                 function switchTab(tabId) {
                     document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));

@@ -57,9 +57,30 @@
         { id: 'AG-HON-02', name: 'Mật Ong Rừng Hoa Tràm Nguyên Chất U Minh 500ml', brand: 'U Minh Forest', category: 'Giỏ Quà & Đặc Sản', sector: 'in_stock', priceHN: 195000, priceHCM: 195000, unit: 'Chai', stock: 30 }
     ];
 
-    // Ultra-lightweight crisp SVG QR Code template (2 SVG elements, minimal DOM footprint)
+    // Ultra-crisp Dynamic QR Code generator for retail products (scannable via camera/scanner)
     const RPOS_STATIC_QR_SVG = `<svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#ffffff"/><path d="M10 10h24v24H10zM14 14h16v16H14zM18 18h8v8H18zM66 10h24v24H66zM70 14h16v16H70zM74 18h8v8H74zM10 66h24v24H10zM14 70h16v16H14zM18 74h8v8H18zM42 12h6v6h-6zM52 18h6v6h-6zM42 32h16v6H42zM12 42h6v16h-6zM36 44h8v8h-8zM52 44h14v8H52zM74 42h14v6H74zM82 54h6v14h-6zM42 62h8v14h-8zM58 66h14v6H58zM74 74h14v14H74zM42 82h22v6H42z" fill="#0f172a"/></svg>`;
+    const rposQrSvgCache = new Map();
     function generateSimpleQrSvg(text) {
+        if (!text) text = 'AG-PROD';
+        const str = String(text).trim();
+        if (rposQrSvgCache.has(str)) {
+            return rposQrSvgCache.get(str);
+        }
+        try {
+            if (typeof qrcode !== 'undefined') {
+                const qr = qrcode(0, 'M');
+                qr.addData(str);
+                qr.make();
+                let svgTag = qr.createSvgTag({ scalable: true, margin: 1 });
+                if (!svgTag.includes('class=')) {
+                    svgTag = svgTag.replace('<svg ', '<svg class="rpos-prod-qr-img" ');
+                }
+                rposQrSvgCache.set(str, svgTag);
+                return svgTag;
+            }
+        } catch (e) {
+            console.warn('QR code generation error for:', str, e);
+        }
         return RPOS_STATIC_QR_SVG;
     }
 
@@ -358,6 +379,9 @@
         // Update Header UI & Dropdown UI according to active logged-in account
         syncRposUserDropdownUI();
 
+        // Load store list from sheet for Admin selection
+        loadRposStoresFromSheet();
+
         // Customer UI
         updateCustomerUI();
 
@@ -371,6 +395,58 @@
         renderRposLines();
         renderRposCatalog();
         switchRposRibbon('actions'); // Default Theme 1: Thao Tác (Brown chocolate matching image)
+    }
+
+    // Load dynamic store list from Config_Warehouse Sheet
+    function loadRposStoresFromSheet() {
+        try {
+            const cached = localStorage.getItem('rpos_sheet_stores');
+            if (cached) {
+                const storeList = JSON.parse(cached);
+                if (Array.isArray(storeList) && storeList.length > 0) {
+                    populateRposStoreDropdown(storeList);
+                }
+            }
+        } catch (e) {}
+
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+            google.script.run
+                .withSuccessHandler(function(storeList) {
+                    if (Array.isArray(storeList) && storeList.length > 0) {
+                        try {
+                            localStorage.setItem('rpos_sheet_stores', JSON.stringify(storeList));
+                        } catch (e) {}
+                        populateRposStoreDropdown(storeList);
+                    }
+                })
+                .withFailureHandler(function(err) {
+                    console.warn('Lỗi load danh sách store từ Sheet Config_Warehouse:', err);
+                })
+                .getStoreListFromConfig();
+        }
+    }
+
+    function populateRposStoreDropdown(storeList) {
+        if (!Array.isArray(storeList) || storeList.length === 0) return;
+        const select = document.getElementById('rposStoreSelect');
+        if (!select) return;
+
+        storeList.forEach(s => {
+            if (s.code && s.name && typeof STORE_NAMES_MAP !== 'undefined') {
+                STORE_NAMES_MAP[s.code] = s.name;
+            }
+        });
+
+        const curVal = rposCurrentStore || select.value || 'RGSHN';
+        let html = '<option value="ALL">Toàn Hệ Thống (ALL)</option>';
+        storeList.forEach(s => {
+            const label = s.fullName || `${s.name} (${s.code})`;
+            html += `<option value="${s.code}">${label}</option>`;
+        });
+
+        select.innerHTML = html;
+        select.value = curVal;
+        if (!select.value) select.value = curVal;
     }
 
     // Live clock ticker
@@ -756,10 +832,11 @@
 
         let html = '';
         pageItems.forEach(p => {
-            const qrSvg = generateSimpleQrSvg(p.id);
+            const qrText = p.barcode || p.code || p.id;
+            const qrSvg = generateSimpleQrSvg(qrText);
             html += `
                 <div class="rpos-prod-card" onclick="window.rposAddProductToCart('${p.id}')" title="Bấm để thêm vào giỏ hàng">
-                    <div class="rpos-prod-qr-box">
+                    <div class="rpos-prod-qr-box" title="Mã sản phẩm: ${qrText}">
                         ${qrSvg}
                         <div class="rpos-prod-loc-badge" title="${p.loc}">${p.loc}</div>
                         <div class="rpos-prod-stock-badge">Tồn: ${p.stock}</div>
@@ -991,30 +1068,94 @@
         }
     };
 
+    let rposNumpadScanTimer = null;
+    window.rposOnNumpadInputChange = function(val) {
+        if (rposNumpadScanTimer) clearTimeout(rposNumpadScanTimer);
+        if (!val) return;
+        const trimmed = String(val).trim();
+        if (!trimmed || trimmed.length < 3) return;
+
+        // Auto-detect barcode scanner stream (180ms debounce)
+        rposNumpadScanTimer = setTimeout(() => {
+            const input = document.getElementById('rposNumpadInput');
+            if (!input || input.value.trim() !== trimmed) return;
+
+            const storeProducts = getRposStoreProducts();
+            const q = trimmed.toLowerCase();
+            const found = storeProducts.find(p => 
+                (p.barcode && String(p.barcode).trim().toLowerCase() === q) || 
+                (p.id && String(p.id).trim().toLowerCase() === q)
+            );
+            if (found) {
+                window.rposAddProductToCart(found.id);
+                if (typeof showToast === 'function') {
+                    showToast(`Đã quét mã thêm: ${found.name}`, 'success');
+                }
+                input.value = '';
+            }
+        }, 180);
+    };
+
     window.rposApplyNumpadQuantity = function() {
+        if (rposNumpadScanTimer) clearTimeout(rposNumpadScanTimer);
         const input = document.getElementById('rposNumpadInput');
         if (!input) return;
         const val = input.value.trim();
         if (!val) return;
 
-        const qtyNum = parseInt(val, 10);
-        if (isNaN(qtyNum) || qtyNum < 0) {
-            if (typeof showToast === 'function') showToast('Số lượng không hợp lệ!', 'error');
+        const storeProducts = getRposStoreProducts();
+        const q = val.toLowerCase();
+
+        // 1. Try to find product by exact barcode, ID, or name
+        let found = storeProducts.find(p => 
+            (p.barcode && String(p.barcode).trim().toLowerCase() === q) ||
+            (p.id && String(p.id).trim().toLowerCase() === q) ||
+            (p.name && String(p.name).trim().toLowerCase() === q)
+        );
+
+        // If not exact, check if barcode or ID includes query (e.g. partial scan / entered code)
+        if (!found && q.length >= 3) {
+            found = storeProducts.find(p => 
+                (p.barcode && String(p.barcode).trim().toLowerCase().includes(q)) ||
+                (p.id && String(p.id).trim().toLowerCase().includes(q))
+            );
+        }
+
+        if (found) {
+            window.rposAddProductToCart(found.id);
+            if (typeof showToast === 'function') {
+                showToast(`Đã thêm vào giỏ: ${found.name}`, 'success');
+            }
+            input.value = '';
             return;
         }
 
-        if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
-            if (qtyNum === 0) {
-                rposCart.splice(rposSelectedLineIndex, 1);
-                rposSelectedLineIndex = rposCart.length - 1;
-            } else {
-                rposCart[rposSelectedLineIndex].qty = qtyNum;
+        // 2. If not a product match, check if it's a numeric quantity for the cart item
+        if (/^-?\d+$/.test(val)) {
+            const qtyNum = parseInt(val, 10);
+            if (!isNaN(qtyNum) && qtyNum >= 0) {
+                if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+                    if (qtyNum === 0) {
+                        rposCart.splice(rposSelectedLineIndex, 1);
+                        rposSelectedLineIndex = rposCart.length - 1;
+                    } else {
+                        rposCart[rposSelectedLineIndex].qty = qtyNum;
+                    }
+                    renderRposLines();
+                } else if (rposCart.length > 0) {
+                    rposCart[rposCart.length - 1].qty = qtyNum;
+                    renderRposLines();
+                }
+                input.value = '';
+                return;
             }
-            renderRposLines();
-        } else if (rposCart.length > 0) {
-            rposCart[rposCart.length - 1].qty = qtyNum;
-            renderRposLines();
         }
+
+        // 3. Fallback: switch to catalog tab and search
+        window.switchRposMainTab('catalog');
+        const catSearch = document.getElementById('rposCatalogSearch');
+        if (catSearch) catSearch.value = val;
+        renderRposCatalog(val);
         input.value = '';
     };
 
@@ -1155,7 +1296,8 @@
     }
 
     window.rposSubmitPin = function() {
-        if (rposEnteredPin === MANAGER_PIN) {
+        const configuredPin = localStorage.getItem('rpos_manager_pin') || window.POS_SECURITY_PIN || MANAGER_PIN || '8888';
+        if (rposEnteredPin === configuredPin) {
             closeRposModal('rposManagerPinModal');
             if (typeof showToast === 'function') showToast('Xác thực Quản trị viên thành công!', 'success');
             executeManagerAction(rposCurrentPinAction);
