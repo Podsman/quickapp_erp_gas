@@ -395,6 +395,7 @@
         renderRposLines();
         renderRposCatalog();
         switchRposRibbon('actions'); // Default Theme 1: Thao Tác (Brown chocolate matching image)
+        updateRposTilesLockBadges();
     }
 
     // Load dynamic store list from Config_Warehouse Sheet
@@ -1047,6 +1048,9 @@
         if (viewDiscounts) viewDiscounts.style.display = (ribbonKey === 'discounts') ? 'flex' : 'none';
         if (viewProducts) viewProducts.style.display = (ribbonKey === 'products') ? 'flex' : 'none';
         if (viewTransactions) viewTransactions.style.display = (ribbonKey === 'transactions') ? 'flex' : 'none';
+
+        // Dynamically sync lock badges on tiles according to current user's permissions
+        updateRposTilesLockBadges();
     };
 
     // ==========================================================================
@@ -1197,6 +1201,23 @@
             return;
         }
 
+        // Consult dynamic function lock access for this user / role
+        const access = (typeof getPosActionAccess === 'function') 
+            ? getPosActionAccess(actionType, rposCurrentUser)
+            : 'pin';
+
+        if (access === 'open') {
+            executeManagerAction(actionType);
+            return;
+        }
+
+        if (access === 'locked') {
+            if (typeof showToast === 'function') {
+                showToast('⚠️ Quản trị viên đã vô hiệu hóa chức năng này cho tài khoản của bạn!', 'error');
+            }
+            return;
+        }
+
         // Regular cashier staff: prompt PIN modal for manager override
         rposCurrentPinAction = actionType;
         rposEnteredPin = '';
@@ -1220,6 +1241,72 @@
             promptEl.innerText = `Thao tác "${actionNames[actionType] || actionType}" yêu cầu phê duyệt của Quản trị viên (Admin). Vui lòng nhập mã PIN quản lý:`;
         }
         if (modal) modal.style.display = 'flex';
+    };
+
+    window.updateRposTilesLockBadges = function() {
+        const isAdmin = isRposAdminUser();
+        const container = document.getElementById('rposTilesMatrixContainer');
+        if (!container) return;
+
+        const actionSelectors = {
+            'delete_line': '[onclick*="delete_line"]',
+            'cancel_bill': '[onclick*="cancel_bill"]',
+            'return_goods': '[onclick*="return_goods"]',
+            'merge_bill': '[onclick*="merge_bill"]',
+            'edit_price': '[onclick*="edit_price"]',
+            'special_discount': '[onclick*="special_discount"]',
+            'return_order': '[onclick*="return_order"]',
+            'refund_cash': '[onclick*="refund_cash"]',
+            'daily_report': '[onclick*="daily_report"]',
+            'split_bill': '[onclick*="split_bill"]'
+        };
+
+        Object.keys(actionSelectors).forEach(act => {
+            const btn = container.querySelector(actionSelectors[act]);
+            if (!btn) return;
+
+            let badge = btn.querySelector('.rpos-tile-lock-badge');
+            if (isAdmin) {
+                if (badge) badge.style.display = 'none';
+                btn.style.opacity = '1';
+                btn.style.pointerEvents = 'auto';
+                return;
+            }
+
+            const access = (typeof getPosActionAccess === 'function') 
+                ? getPosActionAccess(act, rposCurrentUser) 
+                : 'pin';
+
+            if (access === 'open') {
+                if (badge) badge.style.display = 'none';
+                btn.style.opacity = '1';
+                btn.style.pointerEvents = 'auto';
+            } else if (access === 'locked') {
+                if (!badge) {
+                    badge = document.createElement('div');
+                    badge.className = 'rpos-tile-lock-badge';
+                    btn.appendChild(badge);
+                }
+                badge.style.display = 'flex';
+                badge.style.background = '#475569';
+                badge.title = 'Chức năng bị khóa';
+                badge.innerHTML = '<i class="fa-solid fa-ban"></i>';
+                btn.style.opacity = '0.45';
+                btn.style.pointerEvents = 'auto';
+            } else { // 'pin'
+                if (!badge) {
+                    badge = document.createElement('div');
+                    badge.className = 'rpos-tile-lock-badge';
+                    btn.appendChild(badge);
+                }
+                badge.style.display = 'flex';
+                badge.style.background = '#dc2626';
+                badge.title = 'Yêu cầu mã PIN Quản lý';
+                badge.innerHTML = '<i class="fa-solid fa-lock"></i>';
+                btn.style.opacity = '1';
+                btn.style.pointerEvents = 'auto';
+            }
+        });
     };
 
     function executeManagerAction(actionType) {

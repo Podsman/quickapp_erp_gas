@@ -1269,7 +1269,8 @@ function hubAcceptBoardMeeting() {
                             { id: 'gsheets_sync', title: 'Đồng bộ Google Sheets', desc: 'Cập nhật dữ liệu từ trang tính đám mây', icon: 'fa-solid fa-cloud-arrow-down', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => hubSyncMasterData() },
                             { id: 'backup_restore', title: 'Sao lưu & Phục hồi', desc: 'Tải bản sao lưu dự phòng hệ thống', icon: 'fa-solid fa-database', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => openSubmoduleDetail('Sao lưu dữ liệu', 'Tải bản backup cấu hình hệ thống và dữ liệu cục bộ.') },
                             { id: 'audit_log', title: 'Nhật ký hệ thống Audit Log', desc: 'Theo dõi thao tác người dùng và bảo mật', icon: 'fa-solid fa-clock-rotate-left', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => openSubmoduleDetail('Audit Log', 'Xem lịch sử các thao tác thay đổi giá, xuất nhập kho và đăng nhập.') },
-                            { id: 'printer_setup', title: 'Cài đặt máy in & Mẫu in', desc: 'Khổ giấy K80, A4, mẫu hóa đơn VAT', icon: 'fa-solid fa-print', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openSettings === 'function') openSettings(); } }
+                            { id: 'printer_setup', title: 'Cài đặt máy in & Mẫu in', desc: 'Khổ giấy K80, A4, mẫu hóa đơn VAT', icon: 'fa-solid fa-print', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openSettings === 'function') openSettings(); } },
+                            { id: 'pos_function_locks', title: 'Khóa & Bảo Mật Chức Năng POS', desc: 'Cấu hình đóng/mở khóa các thao tác bán hàng POS cho từng tài khoản hoặc toàn hệ thống & đặt mã PIN quản lý', icon: 'fa-solid fa-cash-register', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => openPosFunctionLocksModal() }
                         ]
                     }
                 };
@@ -1724,6 +1725,465 @@ function hubAcceptBoardMeeting() {
                     }
                 }
 
+                /* ==============================================================
+                   HỆ THỐNG QUẢN LÝ KHÓA & BẢO MẬT CHỨC NĂNG RETAIL POS
+                   ============================================================== */
+                const RPOS_FUNCTIONS_CATALOG = [
+                    {
+                        group: 'cart_bill',
+                        groupTitle: 'Thao Tác Hóa Đơn & Giỏ Hàng',
+                        groupIcon: 'fa-solid fa-basket-shopping',
+                        groupColor: '#78350f',
+                        items: [
+                            { id: 'delete_line', name: 'Hủy dòng hàng (Delete Line)', desc: 'Xóa bớt sản phẩm đã thêm trong giỏ hàng', icon: 'fa-solid fa-xmark', iconBg: '#fee2e2', iconColor: '#dc2626', defaultState: 'pin' },
+                            { id: 'cancel_bill', name: 'Hủy hóa đơn đang bán (Cancel Bill)', desc: 'Xóa toàn bộ giỏ hàng, hủy bỏ phiên bán hiện tại', icon: 'fa-solid fa-trash-can', iconBg: '#fee2e2', iconColor: '#b91c1c', defaultState: 'pin' },
+                            { id: 'hold_bill', name: 'Tạm lưu / Treo đơn (Hold Order)', desc: 'Tạm lưu đơn hàng để phục vụ khách khác', icon: 'fa-solid fa-pause', iconBg: '#fef3c7', iconColor: '#d97706', defaultState: 'open' },
+                            { id: 'recall_bill', name: 'Gọi lại hóa đơn tạm (Recall Order)', desc: 'Mở lại các đơn hàng đang treo để thanh toán', icon: 'fa-solid fa-play', iconBg: '#fef3c7', iconColor: '#b45309', defaultState: 'open' },
+                            { id: 'split_bill', name: 'Tách hóa đơn (Split Bill)', desc: 'Tách sản phẩm ra thành các đơn thanh toán riêng', icon: 'fa-solid fa-table-columns', iconBg: '#ffedd5', iconColor: '#ea580c', defaultState: 'open' },
+                            { id: 'merge_bill', name: 'Gộp hóa đơn (Merge Bill)', desc: 'Gộp các bàn / đơn hàng bán lẻ lại với nhau', icon: 'fa-solid fa-object-ungroup', iconBg: '#ffedd5', iconColor: '#c2410c', defaultState: 'pin' },
+                            { id: 'draft_print', name: 'In phiếu tạm tính (Draft Receipt)', desc: 'In trước phiếu thanh toán K80 cho khách xem', icon: 'fa-regular fa-file-lines', iconBg: '#e2e8f0', iconColor: '#475569', defaultState: 'open' }
+                        ]
+                    },
+                    {
+                        group: 'discounts_pricing',
+                        groupTitle: 'Chính Sách Giá & Chiết Khấu (Discounts)',
+                        groupIcon: 'fa-solid fa-tags',
+                        groupColor: '#1e40af',
+                        items: [
+                            { id: 'edit_price', name: 'Sửa đơn giá bán (Edit Price)', desc: 'Chỉnh sửa trực tiếp đơn giá bán của sản phẩm tại quầy', icon: 'fa-solid fa-pencil', iconBg: '#dbeafe', iconColor: '#2563eb', defaultState: 'pin' },
+                            { id: 'special_discount', name: 'Giảm giá đặc biệt (Special Discount)', desc: 'Áp dụng chiết khấu đặc cách vượt khung cho khách VIP', icon: 'fa-regular fa-star', iconBg: '#fef3c7', iconColor: '#d97706', defaultState: 'pin' },
+                            { id: 'line_discount', name: 'Giảm giá theo dòng (Line Discount)', desc: 'Giảm % hoặc trừ tiền trên từng mặt hàng', icon: 'fa-solid fa-percent', iconBg: '#dbeafe', iconColor: '#1d4ed8', defaultState: 'open' },
+                            { id: 'total_discount', name: 'Giảm giá tổng đơn (Total Discount)', desc: 'Giảm % hoặc trừ tiền trên tổng hóa đơn thanh toán', icon: 'fa-solid fa-dollar-sign', iconBg: '#dbeafe', iconColor: '#1e40af', defaultState: 'open' },
+                            { id: 'apply_voucher', name: 'Phiếu giảm giá / Voucher (Voucher Coupon)', desc: 'Áp dụng mã voucher khuyến mãi vào hóa đơn', icon: 'fa-solid fa-ticket', iconBg: '#e0e7ff', iconColor: '#4338ca', defaultState: 'open' }
+                        ]
+                    },
+                    {
+                        group: 'returns_refunds',
+                        groupTitle: 'Đổi Trả Hàng & Hoàn Tiền (Returns & Refunds)',
+                        groupIcon: 'fa-solid fa-rotate-left',
+                        groupColor: '#6b21a8',
+                        items: [
+                            { id: 'return_goods', name: 'Tiếp nhận hàng trả (Return Goods)', desc: 'Nhận lại hàng hóa khách trả tại quầy', icon: 'fa-solid fa-rotate-left', iconBg: '#f3e8ff', iconColor: '#7e22ce', defaultState: 'pin' },
+                            { id: 'return_order', name: 'Đổi trả đơn hàng (Return Order)', desc: 'Xử lý đổi trả hóa đơn cũ từ lịch sử đơn hàng', icon: 'fa-solid fa-arrow-rotate-left', iconBg: '#f3e8ff', iconColor: '#6b21a8', defaultState: 'pin' },
+                            { id: 'refund_cash', name: 'Hoàn trả tiền mặt (Cash Refund)', desc: 'Lập phiếu chi hoàn trả tiền mặt cho khách', icon: 'fa-solid fa-arrow-turn-down fa-rotate-90', iconBg: '#fce7f3', iconColor: '#be185d', defaultState: 'pin' }
+                        ]
+                    },
+                    {
+                        group: 'reports_admin',
+                        groupTitle: 'Báo Cáo, Két Tiền & Quản Trị Ca',
+                        groupIcon: 'fa-solid fa-shield-halved',
+                        groupColor: '#065f46',
+                        items: [
+                            { id: 'daily_report', name: 'Xem báo cáo ngày / Kết ca (Daily Report)', desc: 'Xem doanh thu, tổng tiền mặt, quẹt thẻ và kết thúc ca', icon: 'fa-regular fa-file-lines', iconBg: '#ccfbf1', iconColor: '#0f766e', defaultState: 'pin' },
+                            { id: 'reports', name: 'Truy cập phân hệ báo cáo (Reports Module)', desc: 'Mở xem toàn bộ báo cáo doanh thu & chi tiết', icon: 'fa-solid fa-chart-line', iconBg: '#ccfbf1', iconColor: '#115e59', defaultState: 'pin' },
+                            { id: 'open_cash_drawer', name: 'Mở két tiền mặt (Open Cash Drawer)', desc: 'Bật lệnh mở ngăn kéo tiền không cần hóa đơn', icon: 'fa-solid fa-cash-register', iconBg: '#ecfdf5', iconColor: '#047857', defaultState: 'pin' },
+                            { id: 'change_store', name: 'Đổi kho / Cửa hàng (Switch Store)', desc: 'Chuyển đổi giữa các kho bán hàng', icon: 'fa-solid fa-store', iconBg: '#ecfdf5', iconColor: '#065f46', defaultState: 'pin' }
+                        ]
+                    }
+                ];
+
+                let currentPosLockTargetUser = 'all_users';
+                let currentDraftPosLocks = {};
+
+                function getAllPosFunctionLocks() {
+                    try {
+                        const saved = localStorage.getItem('rpos_function_locks');
+                        if (saved) return JSON.parse(saved);
+                    } catch (e) {
+                        console.error("Error reading POS function locks:", e);
+                    }
+                    return {};
+                }
+
+                function getTargetUserPosLocks(targetUser) {
+                    const all = getAllPosFunctionLocks();
+                    // Generate default template
+                    const def = {};
+                    RPOS_FUNCTIONS_CATALOG.forEach(grp => {
+                        grp.items.forEach(it => {
+                            def[it.id] = it.defaultState || 'open';
+                        });
+                    });
+
+                    const globalLocks = all['all_users'] || {};
+                    if (!targetUser || targetUser === 'all_users') {
+                        return { ...def, ...globalLocks };
+                    }
+
+                    const userSpecific = all[targetUser] || {};
+                    return { ...def, ...globalLocks, ...userSpecific };
+                }
+
+                function openPosFunctionLocksModal(targetUser) {
+                    if (!isUserAdmin()) {
+                        if (typeof showToast === 'function') {
+                            showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền cấu hình khóa chức năng POS!", "error");
+                        }
+                        return;
+                    }
+
+                    const modal = document.getElementById('posFunctionLocksModal');
+                    if (!modal) return;
+
+                    // Populate Select Target User
+                    const select = document.getElementById('posLockTargetUser');
+                    if (select) {
+                        select.innerHTML = `
+                            <optgroup label="Cấu hình áp dụng chung">
+                                <option value="all_users">🌐 Tất cả tài khoản User / Toàn hệ thống (Mặc định)</option>
+                                <option value="default_staff">👤 Tài khoản Nhân viên thông thường (Staff/Cashier)</option>
+                                <option value="manager">👔 Quản lý Cửa hàng (Manager)</option>
+                            </optgroup>
+                        `;
+
+                        // Add users from SYSTEM_USERS_DATABASE & loginUser
+                        const userOptGroup = document.createElement('optgroup');
+                        userOptGroup.label = "Tài khoản người dùng cụ thể";
+                        const addedUsernames = new Set(['admin', 'all_users', 'default_staff', 'manager']);
+
+                        const sysUsers = window.SYSTEM_USERS_DATABASE || [];
+                        sysUsers.forEach(u => {
+                            if (u.username && !addedUsernames.has(u.username)) {
+                                addedUsernames.add(u.username);
+                                const opt = document.createElement('option');
+                                opt.value = u.username;
+                                opt.innerText = `👤 ${u.username} (${u.role === 'admin' ? '👑 Admin' : u.store || 'Staff'})`;
+                                userOptGroup.appendChild(opt);
+                            }
+                        });
+
+                        const loginSel = document.getElementById('loginUser');
+                        if (loginSel && loginSel.options) {
+                            for (let i = 0; i < loginSel.options.length; i++) {
+                                const val = loginSel.options[i].value;
+                                if (val && !addedUsernames.has(val) && !val.includes('--')) {
+                                    addedUsernames.add(val);
+                                    const opt = document.createElement('option');
+                                    opt.value = val;
+                                    opt.innerText = `👤 ${val}`;
+                                    userOptGroup.appendChild(opt);
+                                }
+                            }
+                        }
+
+                        if (userOptGroup.children.length > 0) {
+                            select.appendChild(userOptGroup);
+                        }
+
+                        if (targetUser) {
+                            select.value = targetUser;
+                        }
+                    }
+
+                    // Populate Manager PIN input
+                    const pinInput = document.getElementById('posModalManagerPin');
+                    if (pinInput) {
+                        try {
+                            pinInput.value = localStorage.getItem('rpos_manager_pin') || window.POS_SECURITY_PIN || '8888';
+                        } catch(e) {
+                            pinInput.value = '8888';
+                        }
+                    }
+
+                    const activeTarget = (select && select.value) ? select.value : (targetUser || 'all_users');
+                    currentPosLockTargetUser = activeTarget;
+                    currentDraftPosLocks = { ...getTargetUserPosLocks(activeTarget) };
+
+                    renderPosFunctionLocksMatrix(activeTarget);
+                    modal.style.display = 'flex';
+                }
+
+                function onPosLockTargetUserChange(newUserKey) {
+                    currentPosLockTargetUser = newUserKey;
+                    currentDraftPosLocks = { ...getTargetUserPosLocks(newUserKey) };
+                    renderPosFunctionLocksMatrix(newUserKey);
+                }
+
+                function renderPosFunctionLocksMatrix(userKey) {
+                    const container = document.getElementById('posFunctionGroupsContainer');
+                    if (!container) return;
+
+                    const lockMap = currentDraftPosLocks;
+                    let totalCount = 0;
+                    let openCount = 0;
+                    let pinCount = 0;
+                    let lockedCount = 0;
+                    let html = '';
+
+                    RPOS_FUNCTIONS_CATALOG.forEach(grp => {
+                        let groupItemsHtml = '';
+
+                        grp.items.forEach(it => {
+                            totalCount++;
+                            const state = lockMap[it.id] || it.defaultState || 'open';
+                            if (state === 'open') openCount++;
+                            else if (state === 'pin') pinCount++;
+                            else if (state === 'locked') lockedCount++;
+
+                            groupItemsHtml += `
+                                <div class="pos-action-card status-${state}" id="posActionCard-${it.id}" data-action-id="${it.id}">
+                                    <div class="flex items-center gap-3 overflow-hidden min-w-0">
+                                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-sm flex-shrink-0 shadow-sm" style="background: ${it.iconBg}; color: ${it.iconColor};">
+                                            <i class="${it.icon}"></i>
+                                        </div>
+                                        <div class="min-w-0">
+                                            <div class="font-bold text-xs text-slate-800 truncate" title="${it.name}">${it.name}</div>
+                                            <div class="text-[10px] text-slate-500 truncate" title="${it.desc}">${it.desc}</div>
+                                            <span class="pos-state-badge inline-block text-[9px] font-bold mt-1 px-1.5 py-0.5 rounded ${
+                                                state === 'open' ? 'text-emerald-700 bg-emerald-100/80' : 
+                                                (state === 'pin' ? 'text-amber-700 bg-amber-100/80' : 'text-rose-700 bg-rose-100/80')
+                                            }">
+                                                ${state === 'open' ? '🔓 Tự do (Không PIN)' : (state === 'pin' ? '🔐 Cần PIN Quản lý' : '🚫 Khóa cấm thao tác')}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <div class="pos-state-segmented">
+                                        <button type="button" class="pos-state-btn ${state === 'open' ? 'active btn-open' : ''}" onclick="setPosActionState('${it.id}', 'open')" title="Cho phép nhân viên thao tác tự do">
+                                            <i class="fa-solid fa-lock-open text-[10px]"></i> Tự do
+                                        </button>
+                                        <button type="button" class="pos-state-btn ${state === 'pin' ? 'active btn-pin' : ''}" onclick="setPosActionState('${it.id}', 'pin')" title="Yêu cầu nhập mã PIN quản lý khi bấm">
+                                            <i class="fa-solid fa-lock text-[10px]"></i> Cần PIN
+                                        </button>
+                                        <button type="button" class="pos-state-btn ${state === 'locked' ? 'active btn-locked' : ''}" onclick="setPosActionState('${it.id}', 'locked')" title="Khóa hoàn toàn, cấm thực hiện thao tác">
+                                            <i class="fa-solid fa-ban text-[10px]"></i> Cấm
+                                        </button>
+                                    </div>
+                                </div>
+                            `;
+                        });
+
+                        html += `
+                            <div class="hub-perm-group" data-pos-group="${grp.group}">
+                                <div class="hub-perm-group-header">
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="w-3 h-3 rounded-full flex items-center justify-center text-[8px] text-white" style="background: ${grp.groupColor};">
+                                            <i class="${grp.groupIcon}"></i>
+                                        </span>
+                                        <h4 class="font-extrabold text-xs text-slate-800 tracking-tight">${grp.groupTitle}</h4>
+                                        <span class="text-[10px] font-semibold text-slate-500 bg-white px-2 py-0.5 rounded-full border border-slate-200">${grp.items.length} chức năng</span>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <button type="button" onclick="quickTogglePosGroupState('${grp.group}', 'open')" class="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 hover:underline">
+                                            Mở nhóm
+                                        </button>
+                                        <span class="text-slate-300">|</span>
+                                        <button type="button" onclick="quickTogglePosGroupState('${grp.group}', 'pin')" class="text-[11px] font-bold text-amber-700 hover:text-amber-800 hover:underline">
+                                            Khóa PIN nhóm
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="hub-perm-grid">
+                                    ${groupItemsHtml}
+                                </div>
+                            </div>
+                        `;
+                    });
+
+                    container.innerHTML = html;
+                    updatePosLockStatsCounter(openCount, pinCount, lockedCount, totalCount);
+                }
+
+                function setPosActionState(actionId, state) {
+                    currentDraftPosLocks[actionId] = state;
+
+                    const card = document.getElementById(`posActionCard-${actionId}`);
+                    if (card) {
+                        card.className = `pos-action-card status-${state}`;
+                        const badge = card.querySelector('.pos-state-badge');
+                        if (badge) {
+                            badge.className = `pos-state-badge inline-block text-[9px] font-bold mt-1 px-1.5 py-0.5 rounded ${
+                                state === 'open' ? 'text-emerald-700 bg-emerald-100/80' : 
+                                (state === 'pin' ? 'text-amber-700 bg-amber-100/80' : 'text-rose-700 bg-rose-100/80')
+                            }`;
+                            badge.innerText = state === 'open' ? '🔓 Tự do (Không PIN)' : (state === 'pin' ? '🔐 Cần PIN Quản lý' : '🚫 Khóa cấm thao tác');
+                        }
+
+                        const btns = card.querySelectorAll('.pos-state-btn');
+                        btns.forEach(btn => {
+                            btn.className = 'pos-state-btn';
+                            if (btn.innerText.includes('Tự do') && state === 'open') btn.className = 'pos-state-btn active btn-open';
+                            else if (btn.innerText.includes('Cần PIN') && state === 'pin') btn.className = 'pos-state-btn active btn-pin';
+                            else if (btn.innerText.includes('Cấm') && state === 'locked') btn.className = 'pos-state-btn active btn-locked';
+                        });
+                    }
+
+                    recalcPosLockStats();
+                }
+
+                function quickTogglePosGroupState(groupKey, state) {
+                    const group = document.querySelector(`.hub-perm-group[data-pos-group="${groupKey}"]`);
+                    if (!group) return;
+                    group.querySelectorAll('.pos-action-card').forEach(card => {
+                        const actionId = card.getAttribute('data-action-id');
+                        if (actionId) setPosActionState(actionId, state);
+                    });
+                }
+
+                function quickSetPosLocks(preset) {
+                    RPOS_FUNCTIONS_CATALOG.forEach(grp => {
+                        grp.items.forEach(it => {
+                            let targetState = 'open';
+                            if (preset === 'all_open') {
+                                targetState = 'open';
+                            } else if (preset === 'all_pin') {
+                                targetState = 'pin';
+                            } else if (preset === 'reset_default') {
+                                targetState = it.defaultState || 'open';
+                            } else if (preset === 'cashier_standard') {
+                                targetState = it.defaultState || 'open';
+                            }
+                            setPosActionState(it.id, targetState);
+                        });
+                    });
+
+                    if (typeof showToast === 'function') {
+                        const msgMap = {
+                            'all_open': 'Đã thiết lập: Mở tự do tất cả chức năng POS',
+                            'all_pin': 'Đã thiết lập: Yêu cầu mã PIN Quản lý toàn bộ chức năng',
+                            'cashier_standard': 'Đã áp dụng chuẩn phân quyền Thu Ngân POS',
+                            'reset_default': 'Đã khôi phục phân quyền POS mặc định'
+                        };
+                        showToast(msgMap[preset] || 'Đã cập nhật thiết lập', 'info');
+                    }
+                }
+
+                function updatePosLockStatsCounter(open, pin, locked, total) {
+                    const el = document.getElementById('posLockStatsText');
+                    if (el) {
+                        el.innerHTML = `<span class="text-emerald-700">🔓 ${open} Tự do</span> &bull; <span class="text-amber-700">🔐 ${pin} Cần PIN</span> &bull; <span class="text-rose-700">🚫 ${locked} Cấm</span>`;
+                    }
+                }
+
+                function recalcPosLockStats() {
+                    let total = 0, open = 0, pin = 0, locked = 0;
+                    Object.values(currentDraftPosLocks).forEach(st => {
+                        total++;
+                        if (st === 'open') open++;
+                        else if (st === 'pin') pin++;
+                        else if (st === 'locked') locked++;
+                    });
+                    updatePosLockStatsCounter(open, pin, locked, total);
+                }
+
+                function filterPosFunctionItems(query) {
+                    const q = (query || '').trim().toLowerCase();
+                    document.querySelectorAll('.pos-action-card').forEach(card => {
+                        const text = card.innerText.toLowerCase();
+                        card.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+                    });
+                    document.querySelectorAll('.hub-perm-group[data-pos-group]').forEach(grp => {
+                        const visibleCards = grp.querySelectorAll('.pos-action-card[style*="display: flex"], .pos-action-card:not([style*="display: none"])');
+                        grp.style.display = (visibleCards.length > 0) ? 'block' : 'none';
+                    });
+                }
+
+                function savePosFunctionLocks() {
+                    const targetUser = currentPosLockTargetUser || 'all_users';
+                    const allLocks = getAllPosFunctionLocks();
+                    allLocks[targetUser] = { ...currentDraftPosLocks };
+
+                    try {
+                        localStorage.setItem('rpos_function_locks', JSON.stringify(allLocks));
+                    } catch (e) {
+                        console.error("Error saving POS function locks:", e);
+                    }
+                    window.POS_FUNCTION_LOCKS = allLocks;
+
+                    // Save Manager PIN from input if provided
+                    const pinInput = document.getElementById('posModalManagerPin');
+                    if (pinInput && pinInput.value.trim()) {
+                        const pin = pinInput.value.trim();
+                        if (pin.length >= 4 && /^\d+$/.test(pin)) {
+                            try {
+                                localStorage.setItem('rpos_manager_pin', pin);
+                            } catch(e) {}
+                            window.POS_SECURITY_PIN = pin;
+                            const cfgPin = document.getElementById('cfgPosManagerPin');
+                            if (cfgPin) cfgPin.value = pin;
+                        }
+                    }
+
+                    // Update live Retail POS layer if open
+                    if (typeof updateRposTilesLockBadges === 'function') {
+                        updateRposTilesLockBadges();
+                    }
+
+                    const modal = document.getElementById('posFunctionLocksModal');
+                    if (modal) modal.style.display = 'none';
+
+                    if (typeof showToast === 'function') {
+                        const label = targetUser === 'all_users' ? 'Toàn Hệ Thống (ALL)' : targetUser;
+                        showToast(`✅ Đã lưu và áp dụng khóa chức năng POS cho: ${label}`, "success");
+                    }
+                }
+
+                function savePosModalPinOnly() {
+                    const pinInput = document.getElementById('posModalManagerPin');
+                    if (!pinInput) return;
+                    const pin = pinInput.value.trim();
+                    if (!pin || pin.length < 4 || !/^\d+$/.test(pin)) {
+                        if (typeof showToast === 'function') showToast('Mã PIN POS phải từ 4 đến 6 chữ số!', 'error');
+                        return;
+                    }
+                    try {
+                        localStorage.setItem('rpos_manager_pin', pin);
+                    } catch(e) {}
+                    window.POS_SECURITY_PIN = pin;
+                    const cfgPin = document.getElementById('cfgPosManagerPin');
+                    if (cfgPin) cfgPin.value = pin;
+                    if (typeof showToast === 'function') showToast('Đã lưu mã khóa Quản trị POS thành công!', 'success');
+                }
+
+                function togglePosModalPinVisibility() {
+                    const pinInput = document.getElementById('posModalManagerPin');
+                    const eyeIcon = document.getElementById('posModalPinEyeIcon');
+                    if (!pinInput || !eyeIcon) return;
+                    if (pinInput.type === 'password') {
+                        pinInput.type = 'text';
+                        eyeIcon.classList.remove('fa-eye');
+                        eyeIcon.classList.add('fa-eye-slash');
+                    } else {
+                        pinInput.type = 'password';
+                        eyeIcon.classList.remove('fa-eye-slash');
+                        eyeIcon.classList.add('fa-eye');
+                    }
+                }
+
+                function getPosActionAccess(actionType, user) {
+                    if (typeof isUserAdmin === 'function' && isUserAdmin()) {
+                        return 'open';
+                    }
+                    const role = (window.currentUserRole || localStorage.getItem('currentRole') || '').toLowerCase();
+                    if (role === 'admin') return 'open';
+
+                    const u = user || window.currentUser || localStorage.getItem('currentUser') || 'default_staff';
+                    const allLocks = getAllPosFunctionLocks();
+
+                    // 1. User specific override
+                    if (allLocks[u] && allLocks[u][actionType]) {
+                        return allLocks[u][actionType];
+                    }
+                    // 2. Role specific (manager vs default_staff)
+                    const roleKey = (role === 'manager') ? 'manager' : 'default_staff';
+                    if (allLocks[roleKey] && allLocks[roleKey][actionType]) {
+                        return allLocks[roleKey][actionType];
+                    }
+                    // 3. Global default
+                    if (allLocks['all_users'] && allLocks['all_users'][actionType]) {
+                        return allLocks['all_users'][actionType];
+                    }
+
+                    // 4. Fallback defaults
+                    const defaultPinActions = [
+                        'delete_line', 'cancel_bill', 'edit_price', 'special_discount',
+                        'merge_bill', 'return_goods', 'return_order', 'refund_cash',
+                        'daily_report', 'reports', 'open_cash_drawer', 'change_store'
+                    ];
+                    return defaultPinActions.includes(actionType) ? 'pin' : 'open';
+                }
+                window.getPosActionAccess = getPosActionAccess;
+
                 function renderSubModulesGrid(moduleId) {
                     const mod = HUB_MODULES_CONFIG[moduleId];
                     if (!mod) return;
@@ -1895,8 +2355,18 @@ function hubAcceptBoardMeeting() {
                 window.quickResetDefaultPermissions = quickResetDefaultPermissions;
                 window.saveCurrentPermissions = saveCurrentPermissions;
                 window.filterPermissionItems = filterPermissionItems;
-                window.onPermCardClick = onPermCardClick;
                 window.isSubmoduleUnlockedForUser = isSubmoduleUnlockedForUser;
+                window.openPosFunctionLocksModal = openPosFunctionLocksModal;
+                window.onPosLockTargetUserChange = onPosLockTargetUserChange;
+                window.renderPosFunctionLocksMatrix = renderPosFunctionLocksMatrix;
+                window.setPosActionState = setPosActionState;
+                window.quickTogglePosGroupState = quickTogglePosGroupState;
+                window.quickSetPosLocks = quickSetPosLocks;
+                window.filterPosFunctionItems = filterPosFunctionItems;
+                window.savePosFunctionLocks = savePosFunctionLocks;
+                window.savePosModalPinOnly = savePosModalPinOnly;
+                window.togglePosModalPinVisibility = togglePosModalPinVisibility;
+                window.getAllPosFunctionLocks = getAllPosFunctionLocks;
 
                 function closeDashboardHub() {
                     const hub = document.getElementById('dashboardHubLayer');
