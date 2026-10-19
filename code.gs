@@ -3029,6 +3029,171 @@ function handleWarehouseTransaction(payload) {
 }
 
 /* =========================================================
+   API: XỬ LÝ CHỨNG TỪ KHO ĐA NGÀNH HÀNG (GRN / GIN / TRN / RET)
+   ========================================================= */
+function processWarehouseAction_Dyn(payload) {
+  try {
+    if (!payload) return { success: false, error: "Dữ liệu rỗng" };
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName("WarehouseLog");
+    if (!sheet) {
+      sheet = ss.insertSheet("WarehouseLog");
+      sheet.appendRow(["Timestamp", "Action Type", "Item Code", "Item Name", "Unit", "Quantity", "User", "Branch", "Partner", "Note", "DeliveryDate", "Status", "Nhà Cung Cấp"]);
+    } else {
+      ensureStoreColumn(sheet, 'Branch');
+    }
+
+    var timestamp = new Date();
+    var user = payload.user || payload.staff || getStoreForActiveUser() || "Admin";
+    var branch = payload.warehouse || payload.branch || getStoreForActiveUser() || "ALL";
+    var partner = payload.partner || payload.buyer || "";
+    var vNum = payload.voucherNumber || "";
+    var note = (vNum ? ("[" + vNum + "] ") : "") + (payload.reason || payload.note || "");
+    var deliveryDate = payload.date || Utilities.formatDate(timestamp, VN_TIMEZONE || "GMT+7", "yyyy-MM-dd");
+    var status = payload.status || "COMPLETED";
+
+    var newRows = [];
+    if (payload.items && payload.items.length > 0) {
+      payload.items.forEach(function(item) {
+        var qty = Number(item.quantity || item.qty || 0);
+        var price = Number(item.price || 0);
+        var vendorName = item.vendor || item.supplier || partner || "";
+        var itemNote = note + (item.note ? (" | " + item.note) : "") + (price > 0 ? (" | Đơn giá: " + price) : "");
+
+        if (qty > 0) {
+          newRows.push([
+            timestamp,
+            payload.action || "IMPORT",
+            item.code || item.itemNumber || "",
+            item.name || item.nameVn || "",
+            item.unit || "Cái",
+            qty,
+            user,
+            branch,
+            partner,
+            itemNote,
+            deliveryDate,
+            status,
+            vendorName
+          ]);
+        }
+      });
+
+      if (newRows.length > 0) {
+        sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+        return { success: true, message: "Đã lưu chứng từ kho " + vNum + " thành công!", rowCount: newRows.length };
+      }
+    }
+    return { success: false, error: "Không có sản phẩm nào hợp lệ để lưu." };
+  } catch (err) {
+    Logger.log("processWarehouseAction_Dyn error: " + err.toString());
+    return { success: false, error: err.toString() };
+  }
+}
+
+/* =========================================================
+   API: LẤY CẤU HÌNH KHO & CÔNG TY CHUẨN (StoreConfigs & Config_Warehouse)
+   ========================================================= */
+function getWarehouseMasterData(userStore) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var warehouses = [];
+    var reasonCodes = [];
+    var companyInfo = {
+      companyName: "Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet",
+      address: "Tầng 1-2, Tòa nhà Hanoi Centre, Hoàn Kiếm, Hà Nội",
+      mst: "0311187079",
+      hotline: "(0246) 6673 9661",
+      branchName: "ANNAM GOURMET HANOI CENTRE"
+    };
+
+    // 1. Đọc Config_Warehouse
+    var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+    if (whSheet && whSheet.getLastRow() > 1) {
+      var whRows = whSheet.getDataRange().getValues();
+      for (var i = 1; i < whRows.length; i++) {
+        var storeLabel = String(whRows[i][0] || '').trim();
+        var dept = String(whRows[i][1] || '').trim();
+        var whCode = String(whRows[i][2] || '').trim();
+        var site = String(whRows[i][3] || '').trim();
+        var reason = String(whRows[i][4] || '').trim();
+        var rCode = String(whRows[i][5] || '').trim();
+
+        if (storeLabel && !warehouses.some(function(w) { return w.label === storeLabel; })) {
+          warehouses.push({
+            label: storeLabel,
+            dept: dept,
+            warehouse: whCode,
+            site: site
+          });
+        }
+
+        if (reason && rCode && !reasonCodes.some(function(r) { return r.code === rCode; })) {
+          reasonCodes.push({
+            name: reason,
+            code: rCode
+          });
+        }
+      }
+    }
+
+    // Luôn đảm bảo có 2 kho tổng
+    if (!warehouses.some(function(w) { return w.warehouse === 'S01_17' && w.label.includes('Kho Tổng'); })) {
+      warehouses.unshift({ label: 'S01_17 Kho Tổng Miền Bắc (Hà Nội)', dept: 'WH-MB', warehouse: 'S01_17', site: 'HANATBP' });
+    }
+    if (!warehouses.some(function(w) { return w.warehouse === 'S02_14' && w.label.includes('Kho Tổng'); })) {
+      warehouses.splice(1, 0, { label: 'S02_14 Kho Tổng Miền Nam (Phú Mỹ Hưng - HCM)', dept: 'WH-MN', warehouse: 'S02_14', site: 'SGNAPMH' });
+    }
+
+    // 2. Đọc StoreConfigs
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    if (cfgSheet && cfgSheet.getLastRow() > 1) {
+      var cfgRows = cfgSheet.getDataRange().getValues();
+      var targetStore = String(userStore || '').toLowerCase().trim();
+      var matchedRow = null;
+      if (targetStore) {
+        matchedRow = cfgRows.slice(1).find(function(r) {
+          return String(r[0] || '').toLowerCase().trim() === targetStore ||
+                 String(r[3] || '').toLowerCase().includes(targetStore);
+        });
+      }
+      if (!matchedRow) matchedRow = cfgRows[1];
+      if (matchedRow) {
+        companyInfo = {
+          companyName: matchedRow[1] || companyInfo.companyName,
+          address: matchedRow[2] || companyInfo.address,
+          branchName: matchedRow[3] || companyInfo.branchName,
+          mst: matchedRow[4] || companyInfo.mst,
+          hotline: matchedRow[5] || companyInfo.hotline
+        };
+      }
+    }
+
+    return {
+      success: true,
+      warehouses: warehouses,
+      reasonCodes: reasonCodes,
+      companyInfo: companyInfo
+    };
+  } catch (err) {
+    Logger.log("getWarehouseMasterData error: " + err.toString());
+    return {
+      success: false,
+      error: err.toString(),
+      warehouses: [],
+      reasonCodes: [],
+      companyInfo: {
+        companyName: "Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet",
+        address: "Tầng 1-2, Tòa nhà Hanoi Centre, Hoàn Kiếm, Hà Nội",
+        mst: "0311187079",
+        hotline: "(0246) 6673 9661"
+      }
+    };
+  }
+}
+
+
+/* =========================================================
    TÍNH NĂNG: KIỂM KÊ VÀ CÂN BẰNG KHO
    ========================================================= */
 /**
