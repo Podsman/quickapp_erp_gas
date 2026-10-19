@@ -392,6 +392,174 @@
                 var currentVoucherMode = 'IMPORT';
                 var voucherRowSequence = 0;
 
+                // --------------------------------------------------------------------------
+                // 1. PRODUCT LOOKUP & NORMALIZATION (FROM GOOGLE SHEETS CACHE / INVENTORY)
+                // --------------------------------------------------------------------------
+                function findWarehouseProduct(query) {
+                    if (!query) return null;
+                    const q = String(query).trim().toUpperCase();
+                    if (!q) return null;
+
+                    // Cache sources in priority order:
+                    // 1. localProductCache (populated from Google Sheets)
+                    // 2. productCache (populated from Google Sheets / local preview cache)
+                    // 3. DATA_SP / window.DATA_SP
+                    // 4. cachedRealTimeInventory / window.cachedRealTimeInventory
+                    const list = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0)
+                        ? localProductCache
+                        : ((window.localProductCache && Array.isArray(window.localProductCache) && window.localProductCache.length > 0)
+                            ? window.localProductCache
+                            : ((typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0)
+                                ? productCache
+                                : ((window.productCache && Array.isArray(window.productCache) && window.productCache.length > 0)
+                                    ? window.productCache
+                                    : ((typeof DATA_SP !== 'undefined' && Array.isArray(DATA_SP)) ? DATA_SP : []))));
+
+                    let found = null;
+                    if (list && list.length > 0) {
+                        // 1. Exact match on item id / code / barcode / rawId
+                        found = list.find(p => {
+                            const pi = (p.i || p.id || p.code || '').toString().trim().toUpperCase();
+                            const pb = (p.b || p.barcode || '').toString().trim().toUpperCase();
+                            const praw = (p.rawId || '').toString().trim().toUpperCase();
+                            return pi === q || pb === q || praw === q || (praw && praw.endsWith(' ' + q));
+                        });
+
+                        // 2. Partial match on id / name if not found
+                        if (!found) {
+                            found = list.find(p => {
+                                const pi = (p.i || p.id || p.code || '').toString().trim().toUpperCase();
+                                const pn = (p.v || p.n || p.name || p.e || '').toString().trim().toUpperCase();
+                                return (pi && (pi.includes(q) || q.includes(pi))) || (pn && pn.includes(q));
+                            });
+                        }
+                    }
+
+                    // 3. Fallback: cachedRealTimeInventory
+                    if (!found && typeof cachedRealTimeInventory !== 'undefined' && Array.isArray(cachedRealTimeInventory)) {
+                        found = cachedRealTimeInventory.find(p => {
+                            const pi = (p.code || p.id || '').toString().trim().toUpperCase();
+                            const pb = (p.barcode || '').toString().trim().toUpperCase();
+                            const pn = (p.name || '').toString().trim().toUpperCase();
+                            return pi === q || pb === q || pi.includes(q) || pn.includes(q);
+                        });
+                    }
+
+                    if (found) {
+                        return normalizeWarehouseProduct(found, q);
+                    }
+                    return null;
+                }
+
+                function normalizeWarehouseProduct(p, fallbackCode) {
+                    if (!p) return null;
+                    const code = p.i || p.code || p.id || p.b || fallbackCode || '';
+                    const name = p.v || p.name || p.title || p.n || p.e || ('Sản phẩm ' + code);
+
+                    // ĐƠN VỊ TÍNH: Lấy chuẩn từ dữ liệu Sheet (u, unit, dvt, dvt_chuan...)
+                    // Tuyệt đối không mặc định "Cái" nếu dữ liệu Sheet đã có đơn vị (KG, PCS, G, CHAI, HOP...)
+                    let unit = p.u || p.unit || p.dvt || p.dvt_chuan || '';
+                    if (!unit || unit.trim() === '') {
+                        unit = 'Cái';
+                    } else {
+                        unit = unit.trim().toUpperCase();
+                    }
+
+                    // ĐƠN GIÁ: Ưu tiên giá bán buôn/giá vốn cho nghiệp vụ kho (wHN, wHCM), sau đó giá bán lẻ (pHN, pHCM, price, dongia)
+                    let price = 0;
+                    if (typeof p.wHN !== 'undefined' || typeof p.wHCM !== 'undefined') {
+                        price = Number(p.wHN || p.wHCM || 0);
+                    }
+                    if (!price && (typeof p.pHN !== 'undefined' || typeof p.pHCM !== 'undefined')) {
+                        price = Number(p.pHN || p.pHCM || 0);
+                    }
+                    if (!price && typeof p.price !== 'undefined') {
+                        price = Number(p.price);
+                    }
+                    if (!price && typeof p.dongia !== 'undefined') {
+                        price = Number(p.dongia);
+                    }
+                    if (isNaN(price)) price = 0;
+
+                    return {
+                        code: code,
+                        name: name,
+                        unit: unit,
+                        price: price,
+                        raw: p
+                    };
+                }
+
+                // --------------------------------------------------------------------------
+                // 2. SEQUENTIAL VOUCHER NUMBER AUTO-INCREMENT CONTROLLER
+                // --------------------------------------------------------------------------
+                function getNextVoucherSequence(mode) {
+                    const prefixMap = {
+                        'IMPORT': 'PNK',
+                        'EXPORT': 'PXK',
+                        'RETURN': 'PRT',
+                        'TRANSFER': 'PDC'
+                    };
+                    const prefix = prefixMap[mode] || 'PNK';
+                    const now = new Date();
+                    const yy = String(now.getFullYear()).slice(-2);
+                    const storageKey = 'quickapp_seq_' + prefix + '_' + yy;
+
+                    let seq = parseInt(localStorage.getItem(storageKey) || '0', 10);
+                    try {
+                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
+                        const reg = new RegExp('^' + prefix + yy + '(\\d+)$');
+                        history.forEach(item => {
+                            if (item && item.voucherNumber) {
+                                const m = String(item.voucherNumber).match(reg);
+                                if (m && m[1]) {
+                                    const num = parseInt(m[1], 10);
+                                    if (num > seq) seq = num;
+                                }
+                            }
+                        });
+                    } catch(e) {}
+
+                    const nextSeq = seq + 1;
+                    const padded = String(nextSeq).padStart(4, '0');
+                    return prefix + yy + padded;
+                }
+
+                function incrementVoucherSequence(mode) {
+                    const prefixMap = {
+                        'IMPORT': 'PNK',
+                        'EXPORT': 'PXK',
+                        'RETURN': 'PRT',
+                        'TRANSFER': 'PDC'
+                    };
+                    const prefix = prefixMap[mode] || 'PNK';
+                    const now = new Date();
+                    const yy = String(now.getFullYear()).slice(-2);
+                    const storageKey = 'quickapp_seq_' + prefix + '_' + yy;
+
+                    let seq = parseInt(localStorage.getItem(storageKey) || '0', 10);
+                    try {
+                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
+                        const reg = new RegExp('^' + prefix + yy + '(\\d+)$');
+                        history.forEach(item => {
+                            if (item && item.voucherNumber) {
+                                const m = String(item.voucherNumber).match(reg);
+                                if (m && m[1]) {
+                                    const num = parseInt(m[1], 10);
+                                    if (num > seq) seq = num;
+                                }
+                            }
+                        });
+                    } catch(e) {}
+
+                    seq++;
+                    localStorage.setItem(storageKey, String(seq));
+                    return seq;
+                }
+
+                // --------------------------------------------------------------------------
+                // 3. MODAL LIFECYCLE & INITIALIZATION
+                // --------------------------------------------------------------------------
                 function openWarehouseVoucherModal(mode) {
                     currentVoucherMode = (mode || 'IMPORT').toUpperCase();
                     const modal = document.getElementById('warehouseVoucherModal');
@@ -435,14 +603,18 @@
                         }
                     }
 
-                    const randNum = Math.floor(100000 + Math.random() * 900000);
+                    // SỐ PHIẾU TỰ ĐỘNG TĂNG THEO CHUẨN THỨ TỰ CHỨNG TỪ (KHÔNG CHO PHÉP SỬA THỦ CÔNG)
+                    const vCode = getNextVoucherSequence(currentVoucherMode);
+                    if (codeBadgeEl) codeBadgeEl.innerText = vCode;
+                    if (voucherNumInput) {
+                        voucherNumInput.value = vCode;
+                        voucherNumInput.readOnly = true;
+                        voucherNumInput.title = "Số phiếu được hệ thống cấp tự động tăng theo thứ tự chứng từ";
+                    }
 
                     if (currentVoucherMode === 'IMPORT') {
                         if (titleEl) titleEl.innerText = "PHIẾU NHẬP KHO VẬT TƯ / THÀNH PHẨM (GRN)";
                         if (subtitleEl) subtitleEl.innerText = "Ghi nhận và hạch toán chứng từ kho đa ngành hàng theo thời gian thực";
-                        const vCode = 'PNK' + randNum;
-                        if (codeBadgeEl) codeBadgeEl.innerText = vCode;
-                        if (voucherNumInput) voucherNumInput.value = vCode;
                         if (industryBadgeEl) industryBadgeEl.innerText = "Cơ khí & Chế tạo máy (Discrete)";
                         if (iconEl) iconEl.className = "fa-solid fa-box text-emerald-700";
                         if (reasonEl) reasonEl.value = "Nhập kho hàng hóa vật tư";
@@ -452,9 +624,6 @@
                     } else if (currentVoucherMode === 'EXPORT') {
                         if (titleEl) titleEl.innerText = "PHIẾU XUẤT KHO KIÊM BẢN VẬN CHUYỂN (GIN)";
                         if (subtitleEl) subtitleEl.innerText = "Lập lệnh xuất kho, bàn giao vật tư và khấu trừ tồn kho thực tế";
-                        const vCode = 'PXK' + randNum;
-                        if (codeBadgeEl) codeBadgeEl.innerText = vCode;
-                        if (voucherNumInput) voucherNumInput.value = vCode;
                         if (industryBadgeEl) industryBadgeEl.innerText = "Thương mại & Bán buôn (Wholesale)";
                         if (iconEl) iconEl.className = "fa-solid fa-truck-ramp-box text-blue-700";
                         if (reasonEl) reasonEl.value = "Xuất kho bán hàng / Giao khách";
@@ -464,9 +633,6 @@
                     } else if (currentVoucherMode === 'RETURN') {
                         if (titleEl) titleEl.innerText = "PHIẾU NHẬP HÀNG TRẢ LẠI / THU HỒI (GRN-RET)";
                         if (subtitleEl) subtitleEl.innerText = "Thu hồi hàng hóa đổi trả, kiểm đếm chất lượng và nhập hoàn kho";
-                        const vCode = 'PRT' + randNum;
-                        if (codeBadgeEl) codeBadgeEl.innerText = vCode;
-                        if (voucherNumInput) voucherNumInput.value = vCode;
                         if (industryBadgeEl) industryBadgeEl.innerText = "Bán lẻ & Chuỗi F&B";
                         if (iconEl) iconEl.className = "fa-solid fa-rotate-left text-amber-600";
                         if (reasonEl) reasonEl.value = "Khách đổi trả hàng hóa / Hoàn kho";
@@ -476,9 +642,6 @@
                     } else if (currentVoucherMode === 'TRANSFER') {
                         if (titleEl) titleEl.innerText = "PHIẾU ĐIỀU CHUYỂN KHO NỘI BỘ (TRN)";
                         if (subtitleEl) subtitleEl.innerText = "Điều chuyển luân chuyển kho hàng giữa các chi nhánh HN & HCM";
-                        const vCode = 'PDC' + randNum;
-                        if (codeBadgeEl) codeBadgeEl.innerText = vCode;
-                        if (voucherNumInput) voucherNumInput.value = vCode;
                         if (industryBadgeEl) industryBadgeEl.innerText = "Kho vận & Chuỗi cung ứng";
                         if (iconEl) iconEl.className = "fa-solid fa-truck-moving text-cyan-700";
                         if (reasonEl) reasonEl.value = "Điều chuyển tồn kho nội bộ";
@@ -497,7 +660,7 @@
                                 addVoucherItemRow({
                                     code: item.code || item.id || '',
                                     name: item.name || item.title || '',
-                                    unit: item.unit || item.dvt || 'Cái',
+                                    unit: item.unit || item.dvt || '',
                                     qty: item.quantity || item.qty || 1,
                                     price: item.price || item.dongia || 0,
                                     note: item.note || ''
@@ -536,21 +699,42 @@
                     }
                 }
 
+                // --------------------------------------------------------------------------
+                // 4. TABLE ROW OPERATIONS WITH SHEET UNIT & AUTO-LOOKUP
+                // --------------------------------------------------------------------------
                 function addVoucherItemRow(data) {
                     voucherRowSequence++;
                     const tbody = document.getElementById('voucherItemsTableBody');
                     if (!tbody) return;
 
+                    let itemCode = (data && data.code) ? String(data.code).trim() : '';
+                    let itemName = (data && data.name) ? String(data.name).trim() : '';
+                    let itemUnit = (data && data.unit) ? String(data.unit).trim() : '';
+                    let itemQty = (data && data.qty !== undefined) ? Number(data.qty) : 1;
+                    let itemPrice = (data && data.price !== undefined) ? Number(data.price) : 0;
+                    let itemNote = (data && data.note) ? String(data.note).trim() : '';
+
+                    // TỰ ĐỘNG TRA CỨU SẢN PHẨM TỪ SHEET NẾU CÓ MÃ
+                    if (itemCode) {
+                        const prod = findWarehouseProduct(itemCode);
+                        if (prod) {
+                            itemCode = prod.code || itemCode;
+                            if (!itemName) itemName = prod.name;
+                            // ĐƠN VỊ TÍNH: Lấy đúng thuộc tính từ Sheet thay vì mặc định "Cái"
+                            if (!itemUnit || itemUnit === 'Cái') {
+                                itemUnit = prod.unit || 'Cái';
+                            }
+                            if (itemPrice === 0 && prod.price > 0) {
+                                itemPrice = prod.price;
+                            }
+                        }
+                    }
+
+                    if (!itemUnit) itemUnit = 'Cái';
+
                     const row = document.createElement('tr');
                     row.className = "hover:bg-slate-50/80 transition";
                     row.id = "voucherRow_" + voucherRowSequence;
-
-                    const itemCode = (data && data.code) ? data.code : '';
-                    const itemName = (data && data.name) ? data.name : '';
-                    const itemUnit = (data && data.unit) ? data.unit : 'Cái';
-                    const itemQty = (data && data.qty) ? Number(data.qty) : 1;
-                    const itemPrice = (data && data.price) ? Number(data.price) : 0;
-                    const itemNote = (data && data.note) ? data.note : '';
 
                     const isImport = currentVoucherMode === 'IMPORT';
                     const defaultDebit = isImport ? '1561' : (currentVoucherMode === 'EXPORT' ? '632' : '1561');
@@ -558,11 +742,11 @@
 
                     row.innerHTML = 
                         '<td class="p-2 text-center text-slate-400 font-mono row-index">' + (tbody.children.length + 1) + '</td>' +
-                        '<td class="p-2"><input type="text" value="' + itemCode + '" placeholder="Mã Hàng" class="v-code w-full p-1.5 border border-slate-200 rounded-lg outline-none font-mono uppercase text-xs" onchange="onVoucherCodeChange(this)"></td>' +
+                        '<td class="p-2"><input type="text" value="' + itemCode + '" placeholder="Mã Hàng" class="v-code w-full p-1.5 border border-slate-200 rounded-lg outline-none font-mono uppercase text-xs" oninput="onVoucherCodeChange(this)" onchange="onVoucherCodeChange(this)" onkeydown="handleVoucherCodeKey(event, this)"></td>' +
                         '<td class="p-2"><input type="text" value="' + itemName + '" placeholder="Tên Hàng / Vật Tư" class="v-name w-full p-1.5 border border-slate-200 rounded-lg outline-none text-xs"></td>' +
-                        '<td class="p-2"><input type="text" value="' + itemUnit + '" class="v-unit w-full p-1.5 border border-slate-200 rounded-lg outline-none text-center text-xs"></td>' +
-                        '<td class="p-2"><input type="number" min="1" value="' + itemQty + '" class="v-qty w-full p-1.5 border border-slate-200 rounded-lg outline-none text-right font-bold text-xs" oninput="recalculateVoucherTotals()"></td>' +
-                        '<td class="p-2"><input type="number" min="0" value="' + itemPrice + '" class="v-price w-full p-1.5 border border-slate-200 rounded-lg outline-none text-right font-bold text-xs" oninput="recalculateVoucherTotals()"></td>' +
+                        '<td class="p-2"><input type="text" value="' + itemUnit + '" placeholder="ĐVT" class="v-unit w-full p-1.5 border border-slate-200 rounded-lg outline-none text-center font-bold text-xs"></td>' +
+                        '<td class="p-2"><input type="number" min="1" value="' + itemQty + '" class="v-qty w-full p-1.5 border border-slate-200 rounded-lg outline-none text-right font-bold text-xs" oninput="recalculateVoucherTotals()" onkeydown="handleVoucherRowKey(event, this)"></td>' +
+                        '<td class="p-2"><input type="number" min="0" value="' + itemPrice + '" class="v-price w-full p-1.5 border border-slate-200 rounded-lg outline-none text-right font-bold text-xs" oninput="recalculateVoucherTotals()" onkeydown="handleVoucherRowKey(event, this)"></td>' +
                         '<td class="p-2 text-right font-mono font-bold text-slate-800 v-total text-xs">0 đ</td>' +
                         '<td class="p-2 text-center"><input type="text" value="' + defaultDebit + '" class="v-tk-no w-14 p-1 border border-slate-200 rounded text-center font-mono text-[11px]"></td>' +
                         '<td class="p-2 text-center"><input type="text" value="' + defaultCredit + '" class="v-tk-co w-14 p-1 border border-slate-200 rounded text-center font-mono text-[11px]"></td>' +
@@ -597,30 +781,68 @@
                     if (countHeader) countHeader.innerText = countStr;
                 }
 
+                // --------------------------------------------------------------------------
+                // 5. INPUT LISTENERS: CODE INPUT AUTO-FILL (NAME, SHEET UNIT, PRICE)
+                // --------------------------------------------------------------------------
                 function onVoucherCodeChange(input) {
-                    const code = (input.value || '').trim().toUpperCase();
-                    if (!code) return;
+                    if (!input) return;
+                    const rawVal = (input.value || '').trim();
+                    if (!rawVal) return;
+                    const code = rawVal.toUpperCase();
                     input.value = code;
 
-                    // Lookup in DATA_SP / catalog
-                    let match = null;
-                    if (typeof DATA_SP !== 'undefined' && Array.isArray(DATA_SP)) {
-                        match = DATA_SP.find(p => (p.code && p.code.toUpperCase() === code) || (p.id && p.id.toUpperCase() === code));
-                    }
-                    if (!match && typeof cachedRealTimeInventory !== 'undefined' && Array.isArray(cachedRealTimeInventory)) {
-                        match = cachedRealTimeInventory.find(p => (p.code && p.code.toUpperCase() === code));
-                    }
-
+                    const match = findWarehouseProduct(code);
                     if (match) {
                         const row = input.closest('tr');
                         if (row) {
                             const nameIn = row.querySelector('.v-name');
                             const unitIn = row.querySelector('.v-unit');
                             const priceIn = row.querySelector('.v-price');
-                            if (nameIn && !nameIn.value) nameIn.value = match.name || match.title || '';
-                            if (unitIn) unitIn.value = match.unit || match.dvt || 'Cái';
-                            if (priceIn && Number(priceIn.value) === 0) priceIn.value = match.price || match.dongia || 0;
+
+                            if (nameIn) {
+                                nameIn.value = match.name;
+                            }
+                            if (unitIn) {
+                                // TỰ ĐỘNG ĐIỀN ĐƠN VỊ TÍNH TỪ SHEET (KG, PCS, G, CHAI, HOP...) THAY VÌ MẶC ĐỊNH "CÁI"
+                                unitIn.value = match.unit || 'Cái';
+                            }
+                            if (priceIn) {
+                                priceIn.value = match.price || 0;
+                            }
                             recalculateVoucherTotals();
+                        }
+                    }
+                }
+
+                function handleVoucherCodeKey(e, input) {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        onVoucherCodeChange(input);
+                        const row = input.closest('tr');
+                        if (row) {
+                            const qtyIn = row.querySelector('.v-qty');
+                            if (qtyIn) {
+                                qtyIn.focus();
+                                qtyIn.select();
+                            }
+                        }
+                    }
+                }
+
+                function handleVoucherRowKey(e, input) {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const row = input.closest('tr');
+                        if (row && row.nextElementSibling) {
+                            const nextCodeIn = row.nextElementSibling.querySelector('.v-code');
+                            if (nextCodeIn) nextCodeIn.focus();
+                        } else {
+                            addVoucherItemRow();
+                            const tbody = document.getElementById('voucherItemsTableBody');
+                            if (tbody && tbody.lastElementChild) {
+                                const newCodeIn = tbody.lastElementChild.querySelector('.v-code');
+                                if (newCodeIn) newCodeIn.focus();
+                            }
                         }
                     }
                 }
@@ -630,61 +852,204 @@
                         e.preventDefault();
                         const input = document.getElementById('voucherBarcodeInput');
                         if (!input || !input.value.trim()) return;
-                        const query = input.value.trim().toUpperCase();
+                        const query = input.value.trim();
 
-                        let match = null;
-                        if (typeof DATA_SP !== 'undefined' && Array.isArray(DATA_SP)) {
-                            match = DATA_SP.find(p => 
-                                (p.code && p.code.toUpperCase() === query) || 
-                                (p.barcode && p.barcode.toUpperCase() === query) ||
-                                (p.name && p.name.toUpperCase().includes(query))
-                            );
-                        }
-
+                        const match = findWarehouseProduct(query);
                         if (match) {
                             addVoucherItemRow({
-                                code: match.code || match.id,
-                                name: match.name || match.title,
-                                unit: match.unit || match.dvt || 'Cái',
+                                code: match.code,
+                                name: match.name,
+                                unit: match.unit,
                                 qty: 1,
-                                price: match.price || match.dongia || 0
+                                price: match.price
                             });
                             input.value = '';
                             switchVoucherTab(2);
                         } else {
-                            addVoucherItemRow({ code: query, name: query, unit: 'Cái', qty: 1, price: 0 });
+                            addVoucherItemRow({ code: query.toUpperCase(), name: query, unit: 'Cái', qty: 1, price: 0 });
                             input.value = '';
                             switchVoucherTab(2);
                         }
                     }
                 }
 
-                function pasteExcelVoucherRows() {
-                    const text = prompt("Dán dữ liệu từ Excel / Google Sheets vào đây (định dạng các cột phân tách bằng Tab: Mã Hàng [Tab] Tên Hàng [Tab] ĐVT [Tab] Số Lượng [Tab] Đơn Giá):");
+                // --------------------------------------------------------------------------
+                // 6. FAST PASTE / DÁN EXCEL DATA PROCESSOR
+                // --------------------------------------------------------------------------
+                async function pasteExcelVoucherRows() {
+                    let text = '';
+                    // Ưu tiên đọc trực tiếp từ Clipboard của hệ thống
+                    if (navigator.clipboard && navigator.clipboard.readText) {
+                        try {
+                            text = await navigator.clipboard.readText();
+                        } catch (err) {
+                            console.warn("Clipboard access denied or unavailable, fallback to prompt:", err);
+                        }
+                    }
+                    if (!text || !text.trim()) {
+                        text = prompt("Dán dữ liệu từ Excel / Google Sheets vào đây:\n(Hỗ trợ dán cột Mã hàng hoặc nhiều cột: Mã Hàng [Tab] Tên [Tab] ĐVT [Tab] Số Lượng [Tab] Đơn Giá)");
+                    }
                     if (!text || !text.trim()) return;
 
-                    const lines = text.trim().split(/\r?\n/);
-                    let count = 0;
-                    lines.forEach(line => {
-                        const parts = line.split('\t');
-                        if (parts.length >= 2) {
-                            addVoucherItemRow({
-                                code: (parts[0] || '').trim(),
-                                name: (parts[1] || '').trim(),
-                                unit: (parts[2] || 'Cái').trim(),
-                                qty: Number((parts[3] || '1').replace(/[,\.]/g, '')) || 1,
-                                price: Number((parts[4] || '0').replace(/[,\.]/g, '')) || 0
-                            });
-                            count++;
+                    processVoucherPastedData(text);
+                }
+
+                function processVoucherPastedData(text) {
+                    if (!text || !text.trim()) return;
+                    const lines = text.trim().split(/\r?\n/).filter(l => l.trim().length > 0);
+                    if (lines.length === 0) return;
+
+                    // Kiểm tra và bỏ qua dòng tiêu đề nếu người dùng copy cả header từ sheet
+                    let startIdx = 0;
+                    const firstLineLower = lines[0].toLowerCase();
+                    if ((firstLineLower.includes('mã') || firstLineLower.includes('code') || firstLineLower.includes('sku')) &&
+                        (firstLineLower.includes('tên') || firstLineLower.includes('name') || firstLineLower.includes('số lượng') || firstLineLower.includes('qty') || firstLineLower.includes('đvt'))) {
+                        startIdx = 1;
+                    }
+
+                    // Nếu bảng hiện chỉ có 1 dòng duy nhất chưa nhập liệu thì xóa dòng trống đó trước khi dán
+                    const tbody = document.getElementById('voucherItemsTableBody');
+                    if (tbody && tbody.children.length === 1) {
+                        const firstRow = tbody.children[0];
+                        const firstCode = (firstRow.querySelector('.v-code') ? firstRow.querySelector('.v-code').value : '').trim();
+                        const firstName = (firstRow.querySelector('.v-name') ? firstRow.querySelector('.v-name').value : '').trim();
+                        if (!firstCode && !firstName) {
+                            tbody.innerHTML = '';
                         }
-                    });
+                    }
+
+                    let count = 0;
+                    for (let i = startIdx; i < lines.length; i++) {
+                        const line = lines[i].trim();
+                        if (!line) continue;
+
+                        let parts = line.split('\t');
+                        if (parts.length === 1 && line.includes(',')) {
+                            parts = line.split(',');
+                        } else if (parts.length === 1 && line.includes(';')) {
+                            parts = line.split(';');
+                        }
+
+                        let rawCode = (parts[0] || '').trim();
+                        if (!rawCode) continue;
+
+                        // Tra cứu ngay sản phẩm từ Sheet để bổ sung thông tin
+                        const prod = findWarehouseProduct(rawCode);
+
+                        let code = prod ? prod.code : rawCode;
+                        let name = '';
+                        let unit = '';
+                        let qty = 1;
+                        let price = 0;
+                        let note = '';
+
+                        if (parts.length === 1) {
+                            // Chỉ copy 1 cột mã hàng từ Sheet
+                            name = prod ? prod.name : rawCode;
+                            unit = prod ? prod.unit : 'Cái';
+                            price = prod ? prod.price : 0;
+                        } else if (parts.length === 2) {
+                            // Mã | Số lượng HOẶC Mã | Tên
+                            const p1 = parts[1].trim();
+                            const numVal = Number(p1.replace(/[,\.]/g, ''));
+                            if (!isNaN(numVal) && numVal > 0 && String(numVal) === p1.replace(/[,\.]/g, '')) {
+                                qty = numVal;
+                                name = prod ? prod.name : rawCode;
+                                unit = prod ? prod.unit : 'Cái';
+                                price = prod ? prod.price : 0;
+                            } else {
+                                name = p1 || (prod ? prod.name : rawCode);
+                                unit = prod ? prod.unit : 'Cái';
+                                price = prod ? prod.price : 0;
+                            }
+                        } else if (parts.length === 3) {
+                            // Mã | Tên | Số lượng HOẶC Mã | Số lượng | Đơn giá
+                            const p1 = parts[1].trim();
+                            const p2 = parts[2].trim();
+                            const num1 = Number(p1.replace(/[,\.]/g, ''));
+                            const num2 = Number(p2.replace(/[,\.]/g, ''));
+                            if (!isNaN(num1) && !isNaN(num2)) {
+                                qty = num1 || 1;
+                                price = num2 || (prod ? prod.price : 0);
+                                name = prod ? prod.name : rawCode;
+                                unit = prod ? prod.unit : 'Cái';
+                            } else {
+                                name = p1 || (prod ? prod.name : rawCode);
+                                qty = num2 || 1;
+                                unit = prod ? prod.unit : 'Cái';
+                                price = prod ? prod.price : 0;
+                            }
+                        } else if (parts.length === 4) {
+                            name = parts[1].trim() || (prod ? prod.name : rawCode);
+                            const p2 = parts[2].trim();
+                            const p3 = parts[3].trim();
+                            const num2 = Number(p2.replace(/[,\.]/g, ''));
+                            const num3 = Number(p3.replace(/[,\.]/g, ''));
+                            if (!isNaN(num2) && !isNaN(num3)) {
+                                unit = prod ? prod.unit : 'Cái';
+                                qty = num2 || 1;
+                                price = num3 || (prod ? prod.price : 0);
+                            } else {
+                                unit = p2 || (prod ? prod.unit : 'Cái');
+                                qty = num3 || 1;
+                                price = prod ? prod.price : 0;
+                            }
+                        } else {
+                            // 5 cột trở lên: Mã | Tên | ĐVT | SL | Đơn giá [| Ghi chú]
+                            name = parts[1].trim() || (prod ? prod.name : rawCode);
+                            unit = parts[2].trim() || (prod ? prod.unit : 'Cái');
+                            qty = Number((parts[3] || '1').replace(/[,\.]/g, '')) || 1;
+                            price = Number((parts[4] || '0').replace(/[,\.]/g, '')) || (prod ? prod.price : 0);
+                            if (parts[5]) note = parts[5].trim();
+                        }
+
+                        // Ưu tiên ĐVT từ Sheet nếu dán không có ĐVT hoặc là mặc định "Cái"
+                        if ((!unit || unit === 'Cái') && prod && prod.unit) {
+                            unit = prod.unit;
+                        }
+
+                        addVoucherItemRow({
+                            code: code,
+                            name: name,
+                            unit: unit,
+                            qty: qty,
+                            price: price,
+                            note: note
+                        });
+                        count++;
+                    }
 
                     if (count > 0) {
-                        if (typeof showToast === 'function') showToast("Đã thêm thành công " + count + " dòng hàng từ Excel!", 'success');
+                        if (typeof showToast === 'function') {
+                            showToast("✅ Đã dán thành công " + count + " dòng hàng từ Excel vào bảng kho!", 'success');
+                        }
                         switchVoucherTab(2);
                     }
                 }
 
+                // Lắng nghe sự kiện Paste (Ctrl+V) toàn cục khi người dùng đang ở Tab chi tiết hàng hóa
+                document.addEventListener('paste', function(e) {
+                    const modal = document.getElementById('warehouseVoucherModal');
+                    if (!modal || modal.style.display === 'none') return;
+
+                    const tab2 = document.getElementById('voucherTabContent2');
+                    if (!tab2 || tab2.style.display === 'none') return;
+
+                    const clipboardData = e.clipboardData || window.clipboardData;
+                    if (!clipboardData) return;
+                    const text = clipboardData.getData('text');
+                    if (!text) return;
+
+                    // Nếu dữ liệu chứa nhiều dòng hoặc chứa ký tự tab của Excel
+                    if (text.includes('\n') || text.includes('\t')) {
+                        e.preventDefault();
+                        processVoucherPastedData(text);
+                    }
+                });
+
+                // --------------------------------------------------------------------------
+                // 7. TOTALS & KẾ TOÁN VAS RE-CALCULATION
+                // --------------------------------------------------------------------------
                 function recalculateVoucherTotals() {
                     const tbody = document.getElementById('voucherItemsTableBody');
                     if (!tbody) return;
@@ -738,6 +1103,9 @@
                     if (tCreditTotal) tCreditTotal.innerText = fmtGrandTotal;
                 }
 
+                // --------------------------------------------------------------------------
+                // 8. SAVE VOUCHER (AUTO-INCREMENTS SEQUENCE UPON COMPLETION)
+                // --------------------------------------------------------------------------
                 function saveWarehouseVoucher() {
                     const vNum = (document.getElementById('voucherNumber') ? document.getElementById('voucherNumber').value : '').trim();
                     const partner = (document.getElementById('voucherPartnerName') ? document.getElementById('voucherPartnerName').value : '').trim();
@@ -783,6 +1151,9 @@
                         reason: reason,
                         items: items
                     };
+
+                    // TỰ ĐỘNG TĂNG SỐ PHIẾU CHO LẦN LẬP TIẾP THEO
+                    incrementVoucherSequence(currentVoucherMode);
 
                     // Send to backend if available
                     if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.processWarehouseAction_Dyn === 'function') {
@@ -857,14 +1228,21 @@
                 }
 
                 // Expose globally
+                window.findWarehouseProduct = findWarehouseProduct;
+                window.normalizeWarehouseProduct = normalizeWarehouseProduct;
+                window.getNextVoucherSequence = getNextVoucherSequence;
+                window.incrementVoucherSequence = incrementVoucherSequence;
                 window.openWarehouseVoucherModal = openWarehouseVoucherModal;
                 window.closeWarehouseVoucherModal = closeWarehouseVoucherModal;
                 window.switchVoucherTab = switchVoucherTab;
                 window.addVoucherItemRow = addVoucherItemRow;
                 window.removeVoucherItemRow = removeVoucherItemRow;
                 window.recalculateVoucherTotals = recalculateVoucherTotals;
+                window.handleVoucherCodeKey = handleVoucherCodeKey;
+                window.handleVoucherRowKey = handleVoucherRowKey;
                 window.handleVoucherBarcodeKey = handleVoucherBarcodeKey;
                 window.pasteExcelVoucherRows = pasteExcelVoucherRows;
+                window.processVoucherPastedData = processVoucherPastedData;
                 window.saveWarehouseVoucher = saveWarehouseVoucher;
                 window.printWarehouseVoucherA4 = printWarehouseVoucherA4;
                 window.onVoucherCodeChange = onVoucherCodeChange;
