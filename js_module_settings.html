@@ -1,24 +1,46 @@
 <!-- JAVASCRIPT MODULE: Store Config, Master Data Import, Column Map, Safety Log, Journal -->
 <script>
 // --- PHẦN 1: CẤU HÌNH CỬA HÀNG (STORE CONFIG) ---
+                function isDevOrAdminUser() {
+                    let u = '';
+                    if (typeof window.currentUser === 'string') u = window.currentUser;
+                    else if (window.currentUser && typeof window.currentUser === 'object' && window.currentUser.username) u = window.currentUser.username;
+                    else if (typeof currentUser === 'string') u = currentUser;
+                    else u = localStorage.getItem('currentUser') || '';
+                    u = String(u).toLowerCase().trim();
+
+                    if (u === 'admin' || u.includes('admin') || u.includes('developer') || u.includes('dev') || u.includes('phu nguyen') || u.includes('phú nguyễn') || u.includes('quản trị')) {
+                        return true;
+                    }
+
+                    let role = '';
+                    if (typeof window.currentRole === 'string') role = window.currentRole;
+                    else if (typeof currentRole === 'string') role = currentRole;
+                    else if (typeof window.currentUserRole === 'string') role = window.currentUserRole;
+                    else role = localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '';
+                    role = String(role).toLowerCase().trim();
+
+                    if (role === 'admin' || role === 'superadmin' || role === 'developer' || role === 'dev' || role === 'quantri' || role === 'manager') {
+                        return true;
+                    }
+
+                    return false;
+                }
+                window.isDevOrAdminUser = isDevOrAdminUser;
+
                 // --- SỬA LỖI: LOGIC MỞ SETTINGS ---
                 function openSettings() {
-                    const tabsContainer = document.getElementById('settingsTabs');
+                    const isAdminOrDev = isDevOrAdminUser();
 
-                    // 1. Vẽ lại Menu Tab
-                    tabsContainer.innerHTML = `
-                  <div class="tab-btn active" onclick="switchTab('tabPassword')">Đổi mật khẩu</div>
-                  <div class="tab-btn" onclick="switchTab('tabStoreConfig')">Thông tin Cửa hàng</div>
-                  <div class="tab-btn" onclick="switchTab('tabSystemActions')">⚡ Tiện ích & Thao tác</div>
-              `;
+                    // 1. Phân quyền hiển thị các Tab đặc quyền Admin / Developer
+                    const tabSec = document.getElementById('tabBtnPosSecurity');
+                    if (tabSec) tabSec.style.display = isAdminOrDev ? 'block' : 'none';
+                    const tabUsers = document.getElementById('tabBtnManageUsers');
+                    if (tabUsers) tabUsers.style.display = isAdminOrDev ? 'block' : 'none';
+                    const tabData = document.getElementById('tabBtnData');
+                    if (tabData) tabData.style.display = isAdminOrDev ? 'block' : 'none';
 
-                    // Thêm tab Admin (Mã khóa POS, Quản lý người dùng, Cấu hình dữ liệu)
-                    if (currentRole === 'admin') {
-                        tabsContainer.innerHTML += `
-                      <div class="tab-btn" onclick="switchTab('tabPosSecurity')">🔒 Mã Khóa POS</div>
-                      <div class="tab-btn" onclick="switchTab('tabManageUsers')">Quản lý người dùng</div>
-                      <div class="tab-btn" onclick="switchTab('tab-data')">📂 Cấu hình dữ liệu</div>
-                  `;
+                    if (isAdminOrDev && typeof loadUserManagement === 'function') {
                         loadUserManagement();
                     }
 
@@ -33,6 +55,37 @@
                     document.getElementById('cfgHotline').value = safeCfg.hotline || "";
                     document.getElementById('cfgFooter').value = safeCfg.footerText || "";
 
+                    // Điền cấu hình tài khoản ngân hàng nhận tiền VietQR
+                    const savedBankCfgStr = localStorage.getItem('rpos_bank_config');
+                    let savedBankCfg = null;
+                    try { if (savedBankCfgStr) savedBankCfg = JSON.parse(savedBankCfgStr); } catch(e) {}
+
+                    const curBankBin = (savedBankCfg && savedBankCfg.bankBin) || safeCfg.bankBin || '970422';
+                    const curBankName = (savedBankCfg && savedBankCfg.bankName) || safeCfg.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)';
+                    const curBankAcc = (savedBankCfg && savedBankCfg.bankAccount) || safeCfg.bankAccount || '0909123456';
+                    const curAccHolder = (savedBankCfg && savedBankCfg.accountHolder) || safeCfg.accountHolder || 'CTY TNHH TM&BL THUC PHAM CAO CAP';
+
+                    const bankSel = document.getElementById('cfgBankCode');
+                    if (bankSel) {
+                        let matched = false;
+                        for (let opt of bankSel.options) {
+                            if (opt.value.startsWith(curBankBin) || opt.value.includes(curBankName)) {
+                                bankSel.value = opt.value;
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (!matched && bankSel.options.length > 0) {
+                            bankSel.selectedIndex = 0;
+                        }
+                    }
+                    if (document.getElementById('cfgBankAccount')) {
+                        document.getElementById('cfgBankAccount').value = curBankAcc;
+                    }
+                    if (document.getElementById('cfgAccountHolder')) {
+                        document.getElementById('cfgAccountHolder').value = curAccHolder;
+                    }
+
                     // Điền mã khóa POS
                     const pinInput = document.getElementById('cfgPosManagerPin');
                     if (pinInput) {
@@ -43,10 +96,46 @@
                         }
                     }
 
+                    // Điền trạng thái khóa toàn bộ chức năng POS cho nhân viên
+                    const lockAllCheck = document.getElementById('cfgPosLockAllStaff');
+                    if (lockAllCheck) {
+                        const isLocked = localStorage.getItem('rpos_lock_all_functions_for_staff') !== 'false';
+                        lockAllCheck.checked = isLocked;
+                        const statusEl = document.getElementById('cfgPosLockAllStaffStatus');
+                        if (statusEl) {
+                            if (isLocked) {
+                                statusEl.innerHTML = '<i class="fa-solid fa-shield-check text-amber-400"></i><span>ĐANG BẬT BẢO VỆ CAO CẤP: Tất cả các nút thao tác trên POS đều hiển thị ổ khóa đỏ và yêu cầu Quản trị viên phê duyệt.</span>';
+                            } else {
+                                statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-yellow-400"></i><span>CHẾ ĐỘ TÙY CHỈNH: Các thao tác POS tuân theo bảng phân quyền chi tiết từng chức năng.</span>';
+                            }
+                        }
+                    }
+
                     // 3. Hiển thị Modal
                     document.getElementById('settingsModal').style.display = 'flex';
                     switchTab('tabPassword');
                 }
+
+                function togglePosLockAllStaffSetting(checked) {
+                    try {
+                        localStorage.setItem('rpos_lock_all_functions_for_staff', checked ? 'true' : 'false');
+                    } catch(e) {}
+                    const statusEl = document.getElementById('cfgPosLockAllStaffStatus');
+                    if (statusEl) {
+                        if (checked) {
+                            statusEl.innerHTML = '<i class="fa-solid fa-shield-check text-amber-400"></i><span>ĐANG BẬT BẢO VỆ CAO CẤP: Tất cả các nút thao tác trên POS đều hiển thị ổ khóa đỏ và yêu cầu Quản trị viên phê duyệt.</span>';
+                        } else {
+                            statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-yellow-400"></i><span>CHẾ ĐỘ TÙY CHỈNH: Các thao tác POS tuân theo bảng phân quyền chi tiết từng chức năng.</span>';
+                        }
+                    }
+                    if (typeof updateRposTilesLockBadges === 'function') {
+                        updateRposTilesLockBadges();
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(checked ? 'Đã kích hoạt chế độ khóa toàn bộ chức năng POS cho nhân viên!' : 'Đã chuyển sang chế độ phân quyền linh hoạt POS', 'info');
+                    }
+                }
+                window.togglePosLockAllStaffSetting = togglePosLockAllStaffSetting;
 
                 function savePosSecurityPin() {
                     const pinInput = document.getElementById('cfgPosManagerPin');
@@ -98,6 +187,13 @@
                             btn.classList.add('active');
                         }
                     });
+
+                    // Tự động kiểm tra quyền & nạp cấu hình CSDL Master Data khi mở tab-data
+                    if (tabId === 'tab-data') {
+                        if (typeof checkAndRenderMasterDataConfigUI === 'function') {
+                            checkAndRenderMasterDataConfigUI();
+                        }
+                    }
                 }
 
                 // --- LƯU CẤU HÌNH ---
@@ -108,20 +204,58 @@
                         return;
                     }
 
+                    const bankSel = document.getElementById('cfgBankCode');
+                    let bankBin = '970422';
+                    let bankName = 'MBBank (Ngân hàng TMCP Quân Đội)';
+                    if (bankSel && bankSel.value) {
+                        const parts = bankSel.value.split('|');
+                        bankBin = parts[0] || '970422';
+                        bankName = parts[1] || 'MBBank';
+                    }
+                    const bankAccount = (document.getElementById('cfgBankAccount') ? document.getElementById('cfgBankAccount').value.trim() : '') || '0909123456';
+                    const accountHolder = (document.getElementById('cfgAccountHolder') ? document.getElementById('cfgAccountHolder').value.trim().toUpperCase() : '') || 'CTY TNHH TM&BL THUC PHAM CAO CAP';
+
+                    const bankConfigObj = {
+                        bankBin: bankBin,
+                        bankName: bankName,
+                        bankAccount: bankAccount,
+                        accountHolder: accountHolder
+                    };
+                    try {
+                        localStorage.setItem('rpos_bank_config', JSON.stringify(bankConfigObj));
+                    } catch(e) {}
+
                     const info = {
                         companyName: document.getElementById('cfgCompany').value,
                         address: document.getElementById('cfgAddress').value,
                         branchName: document.getElementById('cfgBranch').value,
                         mst: document.getElementById('cfgMST').value,
                         hotline: document.getElementById('cfgHotline').value,
-                        footerText: document.getElementById('cfgFooter').value
+                        footerText: document.getElementById('cfgFooter').value,
+                        bankBin: bankBin,
+                        bankName: bankName,
+                        bankAccount: bankAccount,
+                        accountHolder: accountHolder
                     };
+
+                    storeConfig = info;
+                    window.storeConfig = info;
+
+                    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                        showToast("Đã lưu cấu hình cửa hàng & tài khoản ngân hàng thành công!", "success");
+                        if (info.branchName) {
+                            window.currentUserStoreName = info.branchName;
+                            try { localStorage.setItem('currentStoreName', info.branchName); } catch(e) {}
+                        }
+                        return;
+                    }
 
                     // Gửi kèm currentUser xuống server
                     google.script.run.withSuccessHandler(res => {
-                        showToast(res.message, res.success ? "success" : "error");
+                        showToast(res.message || "Đã lưu cấu hình thành công!", res.success ? "success" : "error");
                         if (res.success) {
                             storeConfig = info; // Cập nhật biến toàn cục
+                            window.storeConfig = info;
                             if (info.branchName) {
                                 window.currentUserStoreName = info.branchName;
                                 try { localStorage.setItem('currentStoreName', info.branchName); } catch(e) {}
@@ -130,7 +264,9 @@
                                 updateHubUserStoreUI({ storeName: info.branchName });
                             }
                         }
-                    }).saveStoreConfig(currentUser, info); // <-- THÊM currentUser VÀO ĐÂY
+                    }).withFailureHandler(err => {
+                        showToast("Đã lưu cục bộ! " + (err.message || err), "info");
+                    }).saveStoreConfig(currentUser, info);
                 }
 
                 // =========================================================
@@ -873,6 +1009,229 @@
                     document.getElementById('errorMessage').innerHTML = msg;
                     document.getElementById('errorModal').style.display = 'flex';
                 }
+
+                /* ==============================================================
+                   👑 CẤU HÌNH CSDL MASTER DATA THEO GOOGLE SHEET ID (ADMIN / DEV)
+                   ============================================================== */
+                // Sử dụng hàm window.isDevOrAdminUser đã định nghĩa đồng bộ ở đầu module
+
+                function checkAndRenderMasterDataConfigUI() {
+                    const isAdminOrDev = isDevOrAdminUser();
+                    const adminSection = document.getElementById('masterDataDevAdminSection');
+                    const lockNotice = document.getElementById('masterDataDevAdminLockNotice');
+
+                    if (isAdminOrDev) {
+                        if (adminSection) adminSection.style.display = 'block';
+                        if (lockNotice) lockNotice.style.display = 'none';
+                        loadMasterSheetConfigUI();
+                    } else {
+                        if (adminSection) adminSection.style.display = 'none';
+                        if (lockNotice) lockNotice.style.display = 'block';
+                    }
+                }
+                window.checkAndRenderMasterDataConfigUI = checkAndRenderMasterDataConfigUI;
+
+                function loadMasterSheetConfigUI() {
+                    const badge = document.getElementById('masterSheetStatusBadge');
+                    const fileNameEl = document.getElementById('masterDataFileName');
+
+                    if (badge) {
+                        badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-blue-900/60 text-blue-300 border border-blue-700/50";
+                        badge.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i>Đang kiểm tra...';
+                    }
+
+                    const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
+
+                    // Fallback nếu chạy ở môi trường Preview cục bộ (không có backend google.script.run)
+                    if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.getMasterSheetConfig !== 'function') {
+                        const mockConfig = JSON.parse(localStorage.getItem('mock_master_sheet_config') || 'null') || {
+                            success: true,
+                            canConfigure: true,
+                            isExternal: false,
+                            customId: '',
+                            currentId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms_INTERNAL',
+                            fileName: 'Annam_Gourmet_Distribution_System_Master',
+                            sheetName: 'Query result',
+                            rowCount: 2450
+                        };
+                        updateMasterSheetConfigUIFromData(mockConfig);
+                        return;
+                    }
+
+                    google.script.run
+                        .withSuccessHandler(function(res) {
+                            if (res && res.success) {
+                                updateMasterSheetConfigUIFromData(res);
+                            } else {
+                                if (badge) {
+                                    badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-rose-900/60 text-rose-300 border border-rose-700/50";
+                                    badge.innerHTML = '<i class="fa-solid fa-triangle-exclamation mr-1"></i>Lỗi cấu hình';
+                                }
+                                if (fileNameEl) fileNameEl.innerText = res.message || "Lỗi đọc cấu hình CSDL";
+                            }
+                        })
+                        .withFailureHandler(function(err) {
+                            console.error("Lỗi getMasterSheetConfig:", err);
+                            if (badge) {
+                                badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-amber-900/60 text-amber-300 border border-amber-700/50";
+                                badge.innerHTML = '<i class="fa-solid fa-file-spreadsheet mr-1"></i>Bảng tính nội bộ';
+                            }
+                        })
+                        .getMasterSheetConfig(currentU);
+                }
+                window.loadMasterSheetConfigUI = loadMasterSheetConfigUI;
+
+                function updateMasterSheetConfigUIFromData(data) {
+                    const input = document.getElementById('cfgMasterSheetInput');
+                    const badge = document.getElementById('masterSheetStatusBadge');
+                    const fileNameEl = document.getElementById('masterDataFileName');
+                    const sheetNameEl = document.getElementById('masterDataSheetName');
+                    const rowCountEl = document.getElementById('masterDataRowCount');
+                    const idDisplayEl = document.getElementById('masterDataIdDisplay');
+                    const btnReset = document.getElementById('btnResetMasterDefault');
+
+                    if (input && !input.value) input.value = data.customId || '';
+                    if (fileNameEl) fileNameEl.innerText = data.fileName || 'Chưa xác định';
+                    if (sheetNameEl) sheetNameEl.innerText = data.sheetName || 'Query result';
+                    if (rowCountEl) rowCountEl.innerText = (data.rowCount || 0).toLocaleString('vi-VN') + ' sản phẩm';
+                    if (idDisplayEl) idDisplayEl.innerText = data.customId || data.currentId || '(Bảng tính nội bộ)';
+
+                    if (data.isExternal) {
+                        if (badge) {
+                            badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-emerald-900/70 text-emerald-300 border border-emerald-500/50 flex items-center gap-1";
+                            badge.innerHTML = '<i class="fa-solid fa-cloud text-[11px] text-emerald-400"></i> CSDL Ngoài (Đang kết nối)';
+                        }
+                        if (btnReset) btnReset.style.display = 'inline-flex';
+                    } else {
+                        if (badge) {
+                            badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-blue-900/60 text-blue-300 border border-blue-600/50 flex items-center gap-1";
+                            badge.innerHTML = '<i class="fa-solid fa-file-spreadsheet text-[11px] text-blue-400"></i> Bảng tính nội bộ (Mặc định)';
+                        }
+                        if (btnReset) btnReset.style.display = 'none';
+                    }
+                }
+                window.updateMasterSheetConfigUIFromData = updateMasterSheetConfigUIFromData;
+
+                function saveMasterSheetConfigJS() {
+                    if (!isDevOrAdminUser()) {
+                        showToast("Chỉ tài khoản Admin hoặc Developer mới có quyền đổi CSDL!", "error");
+                        return;
+                    }
+
+                    const input = document.getElementById('cfgMasterSheetInput');
+                    const val = input ? input.value.trim() : '';
+                    if (!val) {
+                        showToast("Vui lòng nhập ID hoặc dán Link URL Google Sheet Master Data!", "error");
+                        if (input) input.focus();
+                        return;
+                    }
+
+                    const btn = document.getElementById('btnSaveMasterSheetConfig');
+                    const origHtml = btn ? btn.innerHTML : '';
+                    if (btn) {
+                        btn.disabled = true;
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang kết nối CSDL...';
+                    }
+
+                    const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
+
+                    if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.saveMasterSheetConfig !== 'function') {
+                        // Offline mock preview
+                        setTimeout(() => {
+                            if (btn) {
+                                btn.disabled = false;
+                                btn.innerHTML = origHtml;
+                            }
+                            const cleanId = val.includes('/d/') ? (val.match(/\/d\/([a-zA-Z0-9-_]+)/) || ['', val])[1] : val;
+                            const mock = {
+                                success: true,
+                                canConfigure: true,
+                                isExternal: true,
+                                customId: cleanId,
+                                currentId: cleanId,
+                                fileName: 'Master_Data_Catalog_2026_Updated',
+                                sheetName: 'Query result',
+                                rowCount: 3120,
+                                message: `Đã kết nối thành công CSDL mới: "Master_Data_Catalog_2026_Updated" (3,120 sản phẩm)!`
+                            };
+                            localStorage.setItem('mock_master_sheet_config', JSON.stringify(mock));
+                            updateMasterSheetConfigUIFromData(mock);
+                            showToast(mock.message, "success");
+                            if (typeof forceReloadData === 'function') forceReloadData();
+                        }, 600);
+                        return;
+                    }
+
+                    google.script.run
+                        .withSuccessHandler(function(res) {
+                            if (btn) {
+                                btn.disabled = false;
+                                btn.innerHTML = origHtml;
+                            }
+                            if (res && res.success) {
+                                showToast(res.message, "success");
+                                loadMasterSheetConfigUI();
+                                // Nạp lại dữ liệu sản phẩm trong ứng dụng ngay lập tức
+                                if (typeof forceReloadData === 'function') {
+                                    forceReloadData();
+                                }
+                            } else {
+                                showError(res ? res.message : "Không thể kết nối tới Google Sheet này.");
+                            }
+                        })
+                        .withFailureHandler(function(err) {
+                            if (btn) {
+                                btn.disabled = false;
+                                btn.innerHTML = origHtml;
+                            }
+                            showError("Lỗi hệ thống khi lưu CSDL: " + (err.message || err));
+                        })
+                        .saveMasterSheetConfig(val, currentU);
+                }
+                window.saveMasterSheetConfigJS = saveMasterSheetConfigJS;
+
+                function resetMasterSheetConfigJS() {
+                    if (!isDevOrAdminUser()) {
+                        showToast("Chỉ tài khoản Admin hoặc Developer mới có quyền đổi CSDL!", "error");
+                        return;
+                    }
+
+                    confirmAction(
+                        "Bạn có chắc chắn muốn ngắt kết nối CSDL ngoài và <b>khôi phục về bảng tính mặc định</b> của hệ thống không?",
+                        function() {
+                            const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
+
+                            if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.resetMasterSheetToDefault !== 'function') {
+                                localStorage.removeItem('mock_master_sheet_config');
+                                const input = document.getElementById('cfgMasterSheetInput');
+                                if (input) input.value = '';
+                                loadMasterSheetConfigUI();
+                                showToast("Đã khôi phục CSDL về mặc định!", "success");
+                                if (typeof forceReloadData === 'function') forceReloadData();
+                                return;
+                            }
+
+                            google.script.run
+                                .withSuccessHandler(function(res) {
+                                    if (res && res.success) {
+                                        showToast(res.message, "success");
+                                        const input = document.getElementById('cfgMasterSheetInput');
+                                        if (input) input.value = '';
+                                        loadMasterSheetConfigUI();
+                                        if (typeof forceReloadData === 'function') forceReloadData();
+                                    } else {
+                                        showError(res ? res.message : "Lỗi khi khôi phục CSDL.");
+                                    }
+                                })
+                                .withFailureHandler(function(err) {
+                                    showError("Lỗi hệ thống: " + (err.message || err));
+                                })
+                                .resetMasterSheetToDefault(currentU);
+                        }
+                    );
+                }
+                window.resetMasterSheetConfigJS = resetMasterSheetConfigJS;
+
                 // --- LOGIC IN LẠI BILL CŨ ---
 
                 function openReprintModal() {

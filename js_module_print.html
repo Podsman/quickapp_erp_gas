@@ -1207,59 +1207,93 @@
                   HÀM LƯU SỔ (THÊM CAT 5)
                   ========================================= */
                 function saveToDailyLog() {
+                    if (window._isSavingDailyLog) {
+                        if (typeof showToast === 'function') showToast("⏳ Đang xử lý lưu sổ, vui lòng chờ...", "warning");
+                        return;
+                    }
+
                     if (!tableData || tableData.length === 0) {
-                        showToast("Chưa có sản phẩm nào!", "warning");
+                        if (typeof showToast === 'function') showToast("Chưa có sản phẩm nào trong danh sách!", "warning");
                         return;
                     }
 
-                    if (!localProductCache || localProductCache.length === 0) {
-                        showToast("⚠️ Đang tải dữ liệu gốc... Vui lòng đợi!", "warning");
-                        if (typeof loadDataForCache === 'function') loadDataForCache();
-                        return;
+                    // Lấy mã kho hiện tại của người dùng
+                    const currentStore = window.currentUserStore || localStorage.getItem('currentStore') || '';
+
+                    // Tạo index tra cứu nhanh từ localProductCache nếu có để tránh duyệt mảng tuần tự O(N*M)
+                    const cache = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache)) ? localProductCache : [];
+                    let cacheMap = new Map();
+                    if (cache.length > 0) {
+                        for (let i = 0; i < cache.length; i++) {
+                            const p = cache[i];
+                            if (p.i) cacheMap.set(String(p.i).toUpperCase(), p);
+                            if (p.b) cacheMap.set(String(p.b).toUpperCase(), p);
+                        }
                     }
 
-                    // Map dữ liệu: Lấy Cat 5 từ Cache (biến c5)
+                    // Map dữ liệu: Ưu tiên dữ liệu đã có sẵn trong item, bổ sung từ cache nếu có
                     const dataToSave = tableData.map(item => {
-                        const cacheItem = localProductCache.find(p =>
-                            (p.i && p.i == item.itemNumber) ||
-                            (p.b && p.b == item.barcode) ||
-                            (p.i && p.i == item.code)
-                        );
+                        const codeKey = String(item.itemNumber || item.barcode || item.code || '').trim().toUpperCase();
+                        const cacheItem = cacheMap.get(codeKey) || null;
 
                         return {
-                            code: item.itemNumber || item.barcode || item.code,
-                            name: item.nameVn || item.name || (cacheItem ? cacheItem.n : ""),
-                            unit: item.unit || "PCS",
-                            quantity: item.quantity || 0,
+                            code: codeKey || item.itemNumber || item.barcode || item.code,
+                            name: item.nameVn || item.name || (cacheItem ? cacheItem.n : "") || "Sản phẩm",
+                            unit: item.unit || (cacheItem ? cacheItem.u : "") || "PCS",
+                            quantity: parseFloat(item.quantity || item.qty) || 0,
 
-                            // --- CẬP NHẬT ĐỦ BỘ ---
-                            cat2: cacheItem ? cacheItem.c2 : "",
-                            cat3: cacheItem ? cacheItem.c3 : "",
-                            cat5: cacheItem ? cacheItem.c5 : "", // <--- MỚI: CAT 5
-                            brand: cacheItem ? cacheItem.br : "NCC Annam",
-                            origin: cacheItem ? cacheItem.or : "VN"
+                            // Đầy đủ bộ phân loại & nguồn gốc
+                            cat2: (cacheItem && cacheItem.c2) || item.cat2 || item.cat1 || "",
+                            cat3: (cacheItem && cacheItem.c3) || item.cat3 || item.cat2 || "",
+                            cat5: (cacheItem && cacheItem.c5) || item.cat5 || item.cat3 || "",
+                            brand: (cacheItem && cacheItem.br) || item.brand || item.vendor || "NCC Annam",
+                            origin: (cacheItem && cacheItem.or) || item.origin || "VN",
+                            store: item.store || currentStore
                         };
                     });
 
                     confirmAction(
                         `Lưu <b>${dataToSave.length}</b> dòng vào Sổ 3 Bước?`,
                         function () {
-                            showToast("Đang lưu...", "info");
+                            if (window._isSavingDailyLog) return;
+                            window._isSavingDailyLog = true;
+                            if (typeof showToast === 'function') showToast("⏳ Đang lưu sổ nhật ký...", "info");
+
+                            // Fallback chế độ Preview/Offline nếu không có Apps Script runtime
+                            if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                                console.log("[Preview Mode] Đã lưu dữ liệu vào local storage:", dataToSave);
+                                try {
+                                    const oldLogs = JSON.parse(localStorage.getItem('mockDailyLog') || '[]');
+                                    localStorage.setItem('mockDailyLog', JSON.stringify(oldLogs.concat(dataToSave)));
+                                } catch (e) {}
+                                setTimeout(() => {
+                                    window._isSavingDailyLog = false;
+                                    if (typeof showToast === 'function') showToast(`✅ Đã lưu ${dataToSave.length} dòng vào Sổ (Chế độ xem trước)!`, "success");
+                                    if (typeof clearTable === 'function') clearTable();
+                                }, 300);
+                                return;
+                            }
+
                             google.script.run
                                 .withSuccessHandler(res => {
-                                    if (res.success) {
-                                        showToast(`✅ Đã lưu ${res.count} dòng!`, "success");
-                                        clearTable();
+                                    window._isSavingDailyLog = false;
+                                    if (res && res.success) {
+                                        if (typeof showToast === 'function') showToast(`✅ Đã lưu thành công ${res.count || dataToSave.length} dòng!`, "success");
+                                        if (typeof clearTable === 'function') clearTable();
                                     } else {
-                                        showToast("Lỗi: " + res.message, "error");
+                                        if (typeof showToast === 'function') showToast("Lỗi: " + (res ? (res.message || res.error) : "Không thể lưu"), "error");
                                     }
                                 })
-                                .withFailureHandler(err => showToast("Lỗi: " + err.message, "error"))
+                                .withFailureHandler(err => {
+                                    window._isSavingDailyLog = false;
+                                    if (typeof showToast === 'function') showToast("Lỗi: " + (err.message || err), "error");
+                                })
                                 .saveItemsToFoodSafetyLog(dataToSave);
                         },
                         "Lưu Sổ"
                     );
                 }
+                window.saveToDailyLog = saveToDailyLog;
                 // 1. HÀM GỌI TỪ NÚT BẤM (KIỂM TRA GIỎ HOẶC IN LẠI DỮ LIỆU ĐÃ LƯU TRONG NGÀY TỪ SHEET)
                 function printFoodSafetyLog() {
                     if (typeof closeExportModal === 'function') closeExportModal();

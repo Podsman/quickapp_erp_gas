@@ -36,13 +36,230 @@ function include(filename) {
 
 
 /* ==========================================================================
+   MASTER DATA CLOUD DATABASE CONFIGURATION (ADMIN & DEVELOPER ONLY)
+   ========================================================================== */
+
+// Trích xuất Spreadsheet ID từ URL Google Sheets / Google Drive hoặc chuỗi ID trần
+function extractSpreadsheetId(input) {
+  if (!input) return '';
+  input = String(input).trim();
+  const match = input.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) return match[1];
+  return input;
+}
+
+// Kiểm tra quyền hạn: Chỉ Admin hoặc Developer mới có quyền can thiệp CSDL Master Data
+function isUserAdminOrDev_(username) {
+  try {
+    if (Session && typeof Session.getActiveUser === 'function') {
+      const email = Session.getActiveUser().getEmail().toLowerCase().trim();
+      if (email && (email.includes('admin') || email.includes('dev') || email.includes('phu nguyen'))) {
+        return true;
+      }
+    }
+  } catch (e) {}
+
+  if (!username) return false;
+  const clean = String(username).toLowerCase().trim();
+  if (clean === 'admin' || clean.includes('admin') || clean.includes('dev') || clean.includes('developer') || clean.includes('phu nguyen')) {
+    return true;
+  }
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
+    if (sheet) {
+      const data = sheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        const u = String(data[i][0] || '').toLowerCase().trim();
+        const email = String(data[i][5] || '').toLowerCase().trim();
+        if (u === clean || (email && email === clean)) {
+          const role = String(data[i][2] || '').toLowerCase().trim();
+          if (role === 'admin' || role === 'developer' || role === 'superadmin' || role === 'quantri' || role === 'dev') {
+            return true;
+          }
+        }
+      }
+    }
+  } catch (err) {}
+
+  return false;
+}
+
+// Lấy Spreadsheet chứa Master Data (Mở file ngoài theo ID nếu có cấu hình, fallback về Active)
+function getMasterSpreadsheet() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const masterId = props.getProperty('MASTER_DATA_SHEET_ID');
+    if (masterId && masterId.trim() !== '') {
+      return SpreadsheetApp.openById(masterId.trim());
+    }
+  } catch (err) {
+    console.warn("Không mở được Master Sheet theo ID đã lưu, fallback về Active Spreadsheet: " + err.message);
+  }
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+// Helper tìm Sheet dữ liệu hàng hóa linh hoạt
+function getMasterDataSheet_() {
+  const ss = getMasterSpreadsheet();
+  return ss.getSheetByName("Export") || 
+         ss.getSheetByName("Query result") || 
+         ss.getSheetByName("Master Data") || 
+         ss.getSheetByName(SHEET_NAME) ||
+         ss.getSheetByName("query") || 
+         (ss.getSheets().length > 0 ? ss.getSheets()[0] : null);
+}
+
+// API: Lưu cấu hình ID/URL Master Data mới (Bảo mật: Chỉ Admin / Developer)
+function saveMasterSheetConfig(urlOrId, username) {
+  if (!isUserAdminOrDev_(username)) {
+    return {
+      success: false,
+      message: "Quyền truy cập bị từ chối! Chỉ tài khoản Quản trị viên (Admin) hoặc Nhà phát triển (Developer) mới có quyền thay đổi CSDL Master Data."
+    };
+  }
+
+  const id = extractSpreadsheetId(urlOrId);
+  if (!id) {
+    return { success: false, message: "ID hoặc Link Google Sheet không hợp lệ!" };
+  }
+
+  try {
+    const targetSs = SpreadsheetApp.openById(id);
+    const fileName = targetSs.getName();
+    
+    // Tìm sheet hàng hóa tương ứng
+    const sheet = targetSs.getSheetByName("Export") || 
+                  targetSs.getSheetByName("Query result") || 
+                  targetSs.getSheetByName("Master Data") || 
+                  targetSs.getSheetByName(SHEET_NAME) ||
+                  targetSs.getSheetByName("query") || 
+                  (targetSs.getSheets().length > 0 ? targetSs.getSheets()[0] : null);
+    
+    if (!sheet) {
+      return { success: false, message: `Mở được file "${fileName}" nhưng không tìm thấy Sheet dữ liệu hàng hóa nào!` };
+    }
+
+    const rowCount = Math.max(0, sheet.getLastRow() - 1);
+    
+    // Lưu cấu hình an toàn trên Cloud ScriptProperties
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty('MASTER_DATA_SHEET_ID', id);
+    props.setProperty('MASTER_DATA_SHEET_NAME', fileName);
+    props.setProperty('MASTER_DATA_UPDATED_AT', new Date().toISOString());
+    props.setProperty('MASTER_DATA_UPDATED_BY', String(username || 'Admin'));
+
+    return {
+      success: true,
+      id: id,
+      fileName: fileName,
+      sheetName: sheet.getName(),
+      rowCount: rowCount,
+      updatedBy: username || 'Admin',
+      message: `Đã kết nối thành công CSDL mới: "${fileName}" (Sheet: ${sheet.getName()} - ${rowCount} sản phẩm)!`
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: "Không thể mở file với ID này. Hãy chắc chắn bạn đã Share quyền 'Người xem' (Viewer) hoặc 'Người chỉnh sửa' (Editor) cho tài khoản Google chạy Web App! Chi tiết: " + err.message
+    };
+  }
+}
+
+// API: Lấy thông tin cấu hình Master Data hiện tại
+function getMasterSheetConfig(username) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const customId = props.getProperty('MASTER_DATA_SHEET_ID') || '';
+    const customName = props.getProperty('MASTER_DATA_SHEET_NAME') || '';
+    const updatedAt = props.getProperty('MASTER_DATA_UPDATED_AT') || '';
+    const updatedBy = props.getProperty('MASTER_DATA_UPDATED_BY') || '';
+    
+    const canConfigure = isUserAdminOrDev_(username);
+    
+    let currentSs = null;
+    let isExternal = false;
+
+    if (customId) {
+      try {
+        currentSs = SpreadsheetApp.openById(customId);
+        isExternal = true;
+      } catch (e) {
+        console.warn("Không mở được file theo customId: " + e.message);
+      }
+    }
+    
+    if (!currentSs) {
+      currentSs = SpreadsheetApp.getActiveSpreadsheet();
+      isExternal = false;
+    }
+
+    const actualFileName = currentSs.getName();
+    const sheet = currentSs.getSheetByName("Export") || 
+                  currentSs.getSheetByName("Query result") || 
+                  currentSs.getSheetByName("Master Data") || 
+                  currentSs.getSheetByName(SHEET_NAME) || 
+                  currentSs.getSheetByName("query") || 
+                  (currentSs.getSheets().length > 0 ? currentSs.getSheets()[0] : null);
+
+    let actualSheetName = "Không xác định";
+    let rowCount = 0;
+    if (sheet) {
+      actualSheetName = sheet.getName();
+      rowCount = Math.max(0, sheet.getLastRow() - 1);
+    }
+
+    return {
+      success: true,
+      canConfigure: canConfigure,
+      isExternal: isExternal,
+      customId: customId,
+      currentId: currentSs.getId(),
+      fileName: actualFileName,
+      sheetName: actualSheetName,
+      rowCount: rowCount,
+      updatedAt: updatedAt,
+      updatedBy: updatedBy
+    };
+  } catch (err) {
+    return {
+      success: false,
+      canConfigure: isUserAdminOrDev_(username),
+      message: err.message
+    };
+  }
+}
+
+// API: Khôi phục CSDL về bảng tính mặc định (Bảo mật: Chỉ Admin / Developer)
+function resetMasterSheetToDefault(username) {
+  if (!isUserAdminOrDev_(username)) {
+    return {
+      success: false,
+      message: "Quyền truy cập bị từ chối! Chỉ tài khoản Quản trị viên (Admin) hoặc Nhà phát triển (Developer) mới có quyền đặt lại CSDL Master Data."
+    };
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('MASTER_DATA_SHEET_ID');
+  props.deleteProperty('MASTER_DATA_SHEET_NAME');
+  props.deleteProperty('MASTER_DATA_UPDATED_AT');
+  props.deleteProperty('MASTER_DATA_UPDATED_BY');
+
+  const activeSs = SpreadsheetApp.getActiveSpreadsheet();
+  return {
+    success: true,
+    message: `Đã khôi phục CSDL Master Data về bảng tính mặc định (${activeSs.getName()})!`
+  };
+}
+
+/* ==========================================================================
    1. DATA LOADING & MAPPING (SỬA LỖI GIÁ & MAP CỘT)
    ========================================================================== */
 
 // Lấy danh sách cột để hiển thị trên Modal Mapping
 function getSheetHeadersAndMapping() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(SHEET_NAME);
+  const sheet = getMasterDataSheet_();
   
   if (!sheet) return { headers: [], mapping: {} };
   
@@ -50,8 +267,9 @@ function getSheetHeadersAndMapping() {
   // Lấy dòng 1 làm Header
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
   
-  // Lấy mapping đã lưu trước đó
+  // Lấy mapping đã lưu trước đó từ Spreadsheet vận hành của ứng dụng
   let savedMapping = {};
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   const mapSheet = ss.getSheetByName(MAPPING_SHEET);
   if (mapSheet) {
     const data = mapSheet.getDataRange().getValues();
@@ -87,9 +305,8 @@ function saveColumnMapping(mappingObj) {
    ========================================= */
 function getAllDataForCache() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    // 1. Tìm sheet theo tên ưu tiên
-    const sheet = ss.getSheetByName("Query result") || ss.getSheetByName("Master Data") || ss.getSheetByName(SHEET_NAME);
+    // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
+    const sheet = getMasterDataSheet_();
     
     if (!sheet) return [];
 
@@ -806,17 +1023,32 @@ function getStoreConfig(username) {
   let sheet = ss.getSheetByName(CONFIG_SHEET);
   if (!sheet) {
     sheet = ss.insertSheet(CONFIG_SHEET);
-    sheet.appendRow(["Username", "CompanyName", "Address", "BranchName", "MST", "Hotline", "FooterText"]);
+    sheet.appendRow(["Username", "CompanyName", "Address", "BranchName", "MST", "Hotline", "FooterText", "BankName", "BankAccount", "AccountHolder", "BankBin"]);
   }
   const data = sheet.getDataRange().getValues();
   const userConfig = data.find(r => r[0] === username);
   if (userConfig) {
     return {
       companyName: userConfig[1], address: userConfig[2], branchName: userConfig[3],
-      mst: userConfig[4], hotline: userConfig[5], footerText: userConfig[6]
+      mst: userConfig[4], hotline: userConfig[5], footerText: userConfig[6],
+      bankName: userConfig[7] || "MBBank (Ngân hàng TMCP Quân Đội)",
+      bankAccount: userConfig[8] || "0909123456",
+      accountHolder: userConfig[9] || "CTY TNHH TM&BL THUC PHAM CAO CAP",
+      bankBin: userConfig[10] || "970422"
     };
   }
-  return { companyName: "ANNAM GOURMET", address: "Hanoi", branchName: "AGM", mst: "", hotline: "", footerText: "" };
+  return {
+    companyName: "ANNAM GOURMET",
+    address: "Hanoi",
+    branchName: "AGM",
+    mst: "0311 187 079",
+    hotline: "1900 6364 88",
+    footerText: "www.annam-gourmet.com",
+    bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
+    bankAccount: "0909123456",
+    accountHolder: "CTY TNHH TM&BL THUC PHAM CAO CAP",
+    bankBin: "970422"
+  };
 }
 
 function saveStoreConfig(username, config) {
@@ -827,8 +1059,20 @@ function saveStoreConfig(username, config) {
   for(let i=1; i<data.length; i++) {
     if(data[i][0] === username) { rowIndex = i + 1; break; }
   }
-  const rowData = [username, config.companyName, config.address, config.branchName, config.mst, config.hotline, config.footerText];
-  if(rowIndex > 0) sheet.getRange(rowIndex, 1, 1, 7).setValues([rowData]);
+  const rowData = [
+    username,
+    config.companyName || "",
+    config.address || "",
+    config.branchName || "",
+    config.mst || "",
+    config.hotline || "",
+    config.footerText || "",
+    config.bankName || "MBBank",
+    config.bankAccount || "0909123456",
+    config.accountHolder || "CTY TNHH TM&BL THUC PHAM CAO CAP",
+    config.bankBin || "970422"
+  ];
+  if(rowIndex > 0) sheet.getRange(rowIndex, 1, 1, rowData.length).setValues([rowData]);
   else sheet.appendRow(rowData);
   return { success: true, message: "Đã lưu cấu hình!" };
 }
@@ -837,8 +1081,8 @@ function saveStoreConfig(username, config) {
    4. IMPORT EXCEL CHUNKING (GIỮ NGUYÊN)
    ========================================================================== */
 function importDataChunk(data, isFirstChunk) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(SHEET_NAME);
+  const ss = getMasterSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAME) || ss.getSheetByName("Query result") || ss.getSheetByName("Master Data");
   if (!sheet) sheet = ss.insertSheet(SHEET_NAME);
   if (isFirstChunk) sheet.clearContents();
   
@@ -1030,14 +1274,7 @@ function getDeliveryList(userStore, userRole) {
    2. LƯU VÀO SỔ LOG & LẤY DỮ LIỆU SỔ 3 BƯỚC
    ========================================= */
 
-// Helper: Tìm sheet danh mục hàng hóa (Export / Query result / Master Data)
-function getMasterDataSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  return ss.getSheetByName("Export") || 
-         ss.getSheetByName("Query result") || 
-         ss.getSheetByName("Master Data") || 
-         ss.getSheetByName(SHEET_NAME);
-}
+// getMasterDataSheet_() đã được khai báo ở phần Cấu hình Master Data phía trên (hỗ trợ CSDL ngoài theo ID)
 
 // Helper: Xây dựng bản đồ Master Data để bổ sung thông tin (Brand, Origin, Cat2, Cat3, Cat5, Unit)
 function buildMasterDataLookupMap_() {
@@ -1172,55 +1409,72 @@ function getExpiryDisplay_(isFresh, name, customExp) {
 }
 
 function saveItemsToFoodSafetyLog(items) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheetLog = ss.getSheetByName("FoodSafetyLog");
-  
-  if (!sheetLog) {
+  try {
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return { success: false, message: "Dữ liệu rỗng" };
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheetLog = ss.getSheetByName("FoodSafetyLog");
+    
+    if (!sheetLog) {
       sheetLog = ss.insertSheet("FoodSafetyLog");
       sheetLog.appendRow(["Date", "Time", "Item Code", "Item Name", "Unit", "Quantity", "Cat 2", "Cat 3", "Brand", "Origin", "Cat 5", "Store"]);
-  } else {
-      ensureStoreColumn(sheetLog);
-  }
+    } else {
+      // Chỉ kiểm tra/thêm cột Store nếu sheet có ít hơn 12 cột (tránh đọc header liên tục)
+      if (sheetLog.getLastColumn() < 12) {
+        ensureStoreColumn(sheetLog);
+      }
+    }
 
-  const masterMap = buildMasterDataLookupMap_();
-  const now = new Date();
-  const timeStr = Utilities.formatDate(now, VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7", "HH:mm");
-  const storeCode = getStoreForActiveUser() || "";
+    const now = new Date();
+    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+    const timeStr = Utilities.formatDate(now, tz, "HH:mm");
+    
+    // Ưu tiên Store truyền trực tiếp từ client (tránh đọc sheet Users & Config_Warehouse mỗi lần lưu)
+    let storeCode = (items[0] && items[0].store) ? String(items[0].store).trim() : "";
+    if (!storeCode) {
+      storeCode = getStoreForActiveUser() || "";
+    }
 
-  const rows = items.map(item => {
+    const rows = items.map(item => {
       const codeKey = String(item.code || item.itemNumber || '').trim().toUpperCase();
-      const masterInfo = masterMap[codeKey] || {};
-      
-      const name = item.name || item.nameVn || masterInfo.nameVn || masterInfo.nameEn || "";
-      const unit = item.unit || masterInfo.unit || "Pcs";
-      const cat2 = item.cat2 || masterInfo.cat2 || "";
-      const cat3 = item.cat3 || masterInfo.cat3 || "";
-      const brand = item.brand || masterInfo.brand || "";
-      const origin = item.origin || masterInfo.origin || "";
-      const cat5 = item.cat5 || masterInfo.cat5 || "";
+      const name = item.name || item.nameVn || item.nameEn || codeKey || "Sản phẩm";
+      const unit = item.unit || "PCS";
+      const cat2 = item.cat2 || "";
+      const cat3 = item.cat3 || "";
+      const brand = item.brand || "NCC Annam";
+      const origin = item.origin || "VN";
+      const cat5 = item.cat5 || "";
       const store = item.store || storeCode;
 
       return [
-          now, 
-          timeStr, 
-          codeKey, 
-          name, 
-          unit, 
-          parseFloat(item.quantity || item.qty) || 0,
-          cat2, 
-          cat3, 
-          brand, 
-          origin,
-          cat5,
-          store
+        now, 
+        timeStr, 
+        codeKey, 
+        name, 
+        unit, 
+        parseFloat(item.quantity || item.qty) || 0,
+        cat2, 
+        cat3, 
+        brand, 
+        origin,
+        cat5,
+        store
       ];
-  });
+    });
 
-  if (rows.length > 0) {
-      sheetLog.getRange(sheetLog.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    if (rows.length > 0) {
+      const lastRow = sheetLog.getLastRow();
+      sheetLog.getRange(lastRow + 1, 1, rows.length, rows[0].length).setValues(rows);
+      SpreadsheetApp.flush();
       return { success: true, count: rows.length };
+    }
+    return { success: false, message: "Dữ liệu rỗng" };
+  } catch (err) {
+    Logger.log("saveItemsToFoodSafetyLog error: " + err.toString());
+    return { success: false, message: err.toString() };
   }
-  return { success: false, message: "Dữ liệu rỗng" };
 }
 
 function saveBatchFoodSafetyLog(posItems) {
@@ -1229,17 +1483,19 @@ function saveBatchFoodSafetyLog(posItems) {
       return { success: false, message: 'No items to save' };
     }
 
+    const currentStore = (posItems[0] && posItems[0].store) ? posItems[0].store : (getStoreForActiveUser() || "");
+
     const mapped = posItems.map(it => ({
       code: it.itemNumber || it.code || it.item || '',
       name: it.nameVn || it.name || it.nameEn || '',
       unit: it.unit || it.u || 'PCS',
       quantity: parseFloat(it.quantity || it.qty) || 0,
-      cat2: it.cat2 || '',
-      cat3: it.cat3 || '',
-      cat5: it.cat5 || '',
-      brand: it.brand || it.vendor || '',
-      origin: it.origin || '',
-      store: it.store || ''
+      cat2: it.cat2 || it.cat1 || '',
+      cat3: it.cat3 || it.cat2 || '',
+      cat5: it.cat5 || it.cat3 || '',
+      brand: it.brand || it.vendor || 'NCC Annam',
+      origin: it.origin || 'VN',
+      store: it.store || currentStore
     }));
 
     return saveItemsToFoodSafetyLog(mapped);
@@ -1308,8 +1564,14 @@ function getDailyFoodSafetyData(dateStr) {
       Logger.log("storeConfig read error: " + errCfg.toString());
     }
 
-    // 3. TẢI MASTER DATA LOOKUP
-    const masterMap = buildMasterDataLookupMap_();
+    // 3. TẢI MASTER DATA LOOKUP (Lazy load - chỉ tải nếu dòng trong FoodSafetyLog bị thiếu thông tin)
+    let masterMap = null;
+    const getMaster = (code) => {
+      if (!masterMap) {
+        masterMap = buildMasterDataLookupMap_();
+      }
+      return masterMap[code] || {};
+    };
 
     // 4. LẤY DỮ LIỆU THỰC TẾ TỪ FoodSafetyLog
     const sheetLog = ss.getSheetByName("FoodSafetyLog");
@@ -1340,17 +1602,27 @@ function getDailyFoodSafetyData(dateStr) {
 
           const rawCode = String(row[2] || "").trim();
           const codeUpper = rawCode.toUpperCase();
-          const master = masterMap[codeUpper] || {};
-
-          const rawName = String(row[3] || master.nameVn || master.nameEn || "").trim();
-          let unit = String(row[4] || master.unit || "g").trim();
+          
+          let rawName = String(row[3] || "").trim();
+          let unit = String(row[4] || "").trim();
           const qty = parseFloat(row[5]) || 0;
 
-          const cat2 = String(row[6] || master.cat2 || "").trim().toUpperCase();
-          const cat3 = String(row[7] || master.cat3 || "").trim().toUpperCase();
-          const cat5 = String(row[10] || master.cat5 || "").trim().toUpperCase();
-          const brand = String(row[8] || master.brand || "").trim();
-          const origin = String(row[9] || master.origin || "").trim();
+          let cat2 = String(row[6] || "").trim().toUpperCase();
+          let cat3 = String(row[7] || "").trim().toUpperCase();
+          let brand = String(row[8] || "").trim();
+          let origin = String(row[9] || "").trim();
+          let cat5 = String(row[10] || "").trim().toUpperCase();
+
+          if (!rawName || !cat2) {
+            const master = getMaster(codeUpper);
+            if (!rawName) rawName = master.nameVn || master.nameEn || rawCode;
+            if (!unit) unit = master.unit || "g";
+            if (!cat2) cat2 = (master.cat2 || "").toUpperCase();
+            if (!cat3) cat3 = (master.cat3 || "").toUpperCase();
+            if (!cat5) cat5 = (master.cat5 || "").toUpperCase();
+            if (!brand) brand = master.brand || "";
+            if (!origin) origin = master.origin || "";
+          }
 
           const isFresh = isFreshFood_(cat2, cat3, rawName);
           const isCert = isQuarantineCertRequired_(cat2, cat3, rawName);
@@ -3615,7 +3887,7 @@ function getDashboardStats(storeCode) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     let productCount = 0;
-    const prodSheet = ss.getSheetByName(SHEET_NAME);
+    const prodSheet = getMasterDataSheet_();
     if (prodSheet) {
       productCount = Math.max(0, prodSheet.getLastRow() - 1);
     }

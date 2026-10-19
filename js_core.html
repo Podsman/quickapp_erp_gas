@@ -243,6 +243,17 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     google.script.run.withSuccessHandler(cfg => {
                         if (cfg) {
                             storeConfig = cfg; // Cập nhật biến toàn cục
+                            window.storeConfig = cfg;
+                            if (cfg.bankAccount) {
+                                try {
+                                    localStorage.setItem('rpos_bank_config', JSON.stringify({
+                                        bankBin: cfg.bankBin || '970422',
+                                        bankName: cfg.bankName || 'MBBank',
+                                        bankAccount: cfg.bankAccount || '0909123456',
+                                        accountHolder: cfg.accountHolder || 'CTY TNHH TM&BL THUC PHAM CAO CAP'
+                                    }));
+                                } catch(e) {}
+                            }
                             if (cfg.branchName) {
                                 window.currentUserStoreName = cfg.branchName;
                                 try { localStorage.setItem('currentStoreName', cfg.branchName); } catch(e) {}
@@ -259,6 +270,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 if (document.getElementById('cfgMST')) document.getElementById('cfgMST').value = cfg.mst || "";
                                 if (document.getElementById('cfgHotline')) document.getElementById('cfgHotline').value = cfg.hotline || "";
                                 if (document.getElementById('cfgFooter')) document.getElementById('cfgFooter').value = cfg.footerText || "";
+                                if (document.getElementById('cfgBankAccount') && cfg.bankAccount) document.getElementById('cfgBankAccount').value = cfg.bankAccount;
+                                if (document.getElementById('cfgAccountHolder') && cfg.accountHolder) document.getElementById('cfgAccountHolder').value = cfg.accountHolder;
                             }
                         }
                     }).getStoreConfig(userToLoad);
@@ -466,12 +479,39 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     applyTheme(!isLight);
                 }
 
+                function toggleHighContrast(force) {
+                    const isHC = force !== undefined ? force : !document.body.classList.contains('high-contrast');
+                    if (isHC) {
+                        document.body.classList.add('high-contrast');
+                        localStorage.setItem('quickapp_high_contrast', '1');
+                    } else {
+                        document.body.classList.remove('high-contrast');
+                        localStorage.setItem('quickapp_high_contrast', '0');
+                    }
+                    const hcBadge = document.getElementById('cfgHighContrastStatus');
+                    if (hcBadge) {
+                        hcBadge.textContent = isHC ? 'Đang BẬT' : 'Đang TẮT';
+                        hcBadge.className = isHC ? 'text-xs font-bold text-emerald-400' : 'text-xs text-gray-400';
+                    }
+                    if (typeof showToast === 'function' && force === undefined) {
+                        showToast(isHC ? 'Đã bật chế độ Siêu Tương Phản (High Contrast)' : 'Đã tắt chế độ Siêu Tương Phản', 'info');
+                    }
+                }
+
+                function loadSavedHighContrast() {
+                    const saved = localStorage.getItem('quickapp_high_contrast');
+                    if (saved === '1') {
+                        toggleHighContrast(true);
+                    }
+                }
+
                 // Kiểm tra cài đặt cũ của người dùng khi tải trang
                 function loadSavedTheme() {
                     const savedTheme = localStorage.getItem('theme');
                     // Mặc định là Light Mode nếu chưa lưu, hoặc dùng cài đặt đã lưu
                     const isLight = (savedTheme === 'light' || savedTheme === null);
                     applyTheme(isLight);
+                    loadSavedHighContrast();
                 }
 
 
