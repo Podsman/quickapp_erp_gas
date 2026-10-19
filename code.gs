@@ -556,6 +556,12 @@ function getAllDataForCache() {
       cat5Idx = 31;
     }
 
+    // CỘT TRẠNG THÁI (Cột AU: Purchasing Status)
+    let statusIdx = headersLow.findIndex(h => h.includes('purchasing status') || h === 'purchasing' || h.includes('status'));
+    if (statusIdx === -1 && headers.length > 46) {
+      statusIdx = 46;
+    }
+
     // 11. MAP DỮ LIỆU
     return rows.map(r => {
       const val = (i) => (i > -1 && r[i] !== undefined) ? r[i] : "";
@@ -640,6 +646,8 @@ function getAllDataForCache() {
         c5: String(val(cat5Idx)).trim(),
         cat5: String(val(cat5Idx)).trim(),
         br: String(val(brandIdx)).trim(), // Thương hiệu (Cột I: Brand Name)
+        st: String(val(statusIdx)).trim(), // Trạng thái Purchasing Status (Cột AU)
+        status: String(val(statusIdx)).trim(),
         or: ""
       };
     }).filter(item => item !== null);
@@ -3273,6 +3281,175 @@ function getWarehouseVouchersList(mode, branchFilter) {
     Logger.log("getWarehouseVouchersList error: " + err.toString());
     return [];
   }
+}
+
+/* =========================================================
+   API: LẤY DANH SÁCH SẢN PHẨM LOUNGE & BAKERY TỪ MASTER DATA
+   - Lọc theo Cột AD (Category 50xxx, loại trừ 50801, 50802, 50901)
+   - Lọc trạng thái Cột AU: Purchasing Status == 'None'
+   - Phân loại theo từng Category riêng như trong Cột AD
+   ========================================================= */
+function getLoungeProducts(userStore) {
+  try {
+    const sheet = getMasterDataSheet_();
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { success: false, items: [], categories: [], message: "Không tìm thấy sheet dữ liệu hàng hóa" };
+    }
+
+    const data = sheet.getDataRange().getValues();
+    const headers = data[0].map(h => String(h || '').trim());
+    const headersLow = headers.map(h => h.toLowerCase());
+
+    // 1. Xác định vị trí cột linh hoạt
+    // Cột B: Product ID
+    let idIdx = headersLow.findIndex(h => h === 'product id' || h.includes('item number') || h.includes('mã hàng') || h === 'id');
+    if (idIdx === -1 && headers.length > 1) idIdx = 1;
+
+    // Cột Barcode
+    let barcodeIdx = headersLow.findIndex(h => h.includes('barcode') || h.includes('mã vạch'));
+    if (barcodeIdx === -1) barcodeIdx = idIdx;
+
+    // Tên tiếng Anh & tiếng Việt
+    let nameEnIdx = headersLow.findIndex(h => h.includes('product name price tag') || h.includes('english name') || (h.includes('product name') && !h.includes('vi')));
+    if (nameEnIdx === -1 && headers.length > 2) nameEnIdx = 2;
+
+    let nameVnIdx = headersLow.findIndex(h => h.includes('product name vi price tag') || h.includes('vietnamese name') || h.includes('tên hàng') || h.includes('tên sp'));
+    if (nameVnIdx === -1 && headers.length > 4) nameVnIdx = 4;
+
+    // ĐVT
+    let unitIdx = headersLow.findIndex(h => h.includes('inventory unit') || h.includes('unit') || h.includes('đvt'));
+    if (unitIdx === -1 && headers.length > 9) unitIdx = 9;
+
+    // Giá HN & HCM
+    let pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude'));
+    if (pHNIdx === -1 && headers.length > 14) pHNIdx = 14;
+
+    let pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('price') && !h.includes('exclude'));
+    if (pHCMIdx === -1 && headers.length > 19) pHCMIdx = 19;
+
+    // Cột AD: Category Level 3
+    let cat3Idx = headersLow.findIndex(h => h.includes('category name level 3') || h.includes('category level 3') || h.includes('name level 3') || h.includes('level 3') || h.includes('cat 3'));
+    if (cat3Idx === -1 && headers.length > 29) cat3Idx = 29;
+
+    // Cột AU: Purchasing Status
+    let statusIdx = headersLow.findIndex(h => h.includes('purchasing status') || h === 'purchasing' || h.includes('status'));
+    if (statusIdx === -1 && headers.length > 46) statusIdx = 46;
+
+    // Các category loại trừ theo yêu cầu
+    const EXCLUDED_CATS = ['50801', '50802', '50901'];
+
+    const items = [];
+    const catMap = {};
+
+    const parseNum = function(v) {
+      if (typeof v === 'number') return (isNaN(v) || v > 1000000000) ? 0 : v;
+      if (!v) return 0;
+      let s = String(v).trim();
+      if (s.includes('.') && !s.includes(',')) {
+        if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+      } else if (s.includes(',') && !s.includes('.')) {
+        if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
+        else if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, '');
+        else s = s.replace(',', '.');
+      }
+      let n = parseFloat(s) || 0;
+      return (isNaN(n) || n > 1000000000) ? 0 : n;
+    };
+
+    const isStoreHcm = String(userStore || '').toUpperCase().includes('HCM') || String(userStore || '').toUpperCase().includes('SAIGON');
+
+    for (let r = 1; r < data.length; r++) {
+      const row = data[r];
+
+      // 1. Kiểm tra Cột AD: Category 50xxx
+      const rawCat = String(cat3Idx > -1 ? row[cat3Idx] || '' : '').trim();
+      if (!rawCat) continue;
+
+      // Phải thuộc 50xxx (bắt đầu bằng 50 hoặc chứa mã 50xxx)
+      const is50xxx = /^50\d{3}/.test(rawCat) || rawCat.startsWith('50') || /(?:^|\D)50\d{3}(?:\D|$)/.test(rawCat);
+      if (!is50xxx) continue;
+
+      // Loại trừ 50801, 50802, 50901
+      const isExcluded = EXCLUDED_CATS.some(ex => rawCat.includes(ex));
+      if (isExcluded) continue;
+
+      // 2. Kiểm tra Cột AU: Trạng thái 'None'
+      const rawStatus = String(statusIdx > -1 ? row[statusIdx] || '' : '').trim().toLowerCase();
+      if (rawStatus !== 'none') continue;
+
+      // 3. Trích xuất thông tin sản phẩm
+      const rawId = String(idIdx > -1 ? row[idIdx] || '' : '').trim();
+      const cleanId = rawId.replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      if (!cleanId) continue;
+
+      const barcode = String(barcodeIdx > -1 ? row[barcodeIdx] || '' : '').trim() || cleanId;
+      let nameEn = String(nameEnIdx > -1 ? row[nameEnIdx] || '' : '').trim();
+      let nameVn = String(nameVnIdx > -1 ? row[nameVnIdx] || '' : '').trim();
+      if (!nameVn) nameVn = nameEn || cleanId;
+      if (!nameEn) nameEn = nameVn;
+
+      const unit = String(unitIdx > -1 ? row[unitIdx] || '' : '').trim() || 'Phần';
+      const priceHN = parseNum(pHNIdx > -1 ? row[pHNIdx] : 0);
+      const priceHCM = parseNum(pHCMIdx > -1 ? row[pHCMIdx] : 0);
+      const price = (isStoreHcm && priceHCM > 0) ? priceHCM : (priceHN > 0 ? priceHN : (priceHCM > 0 ? priceHCM : 45000));
+
+      // Nhóm Category riêng theo từng giá trị trong Cột AD
+      if (!catMap[rawCat]) {
+        catMap[rawCat] = {
+          id: rawCat,
+          name: rawCat,
+          count: 0
+        };
+      }
+      catMap[rawCat].count++;
+
+      items.push({
+        id: cleanId,
+        code: cleanId,
+        barcode: barcode,
+        nameVn: nameVn,
+        nameEn: nameEn,
+        category: rawCat,
+        categoryCode: rawCat,
+        price: price,
+        priceHN: priceHN,
+        priceHCM: priceHCM,
+        unit: unit,
+        status: 'None',
+        prepTime: '3-5 phút',
+        badge: '',
+        icon: getLoungeItemIcon_(rawCat, nameVn),
+        recipeId: '',
+        inStock: true,
+        desc: `${nameVn} - Phân loại ${rawCat}`
+      });
+    }
+
+    const categories = Object.keys(catMap).map(k => catMap[k]);
+
+    return {
+      success: true,
+      items: items,
+      categories: categories,
+      totalCount: items.length
+    };
+  } catch (err) {
+    Logger.log("getLoungeProducts error: " + err.toString());
+    return { success: false, items: [], categories: [], error: err.toString() };
+  }
+}
+
+// Helper chọn icon tự động theo tên / category món Lounge
+function getLoungeItemIcon_(cat, name) {
+  const n = (name + ' ' + cat).toLowerCase();
+  if (n.includes('espresso') || n.includes('cà phê') || n.includes('coffee') || n.includes('latte') || n.includes('cappuccino') || n.includes('americano') || n.includes('macchiato')) return 'fa-mug-hot';
+  if (n.includes('trà') || n.includes('tea') || n.includes('matcha')) return 'fa-leaf';
+  if (n.includes('nước ép') || n.includes('juice') || n.includes('sinh tố') || n.includes('smoothie')) return 'fa-blender';
+  if (n.includes('croissant') || n.includes('bánh mì') || n.includes('pastry') || n.includes('bread') || n.includes('danish') || n.includes('sourdough')) return 'fa-bread-slice';
+  if (n.includes('tiramisu') || n.includes('cake') || n.includes('bánh ngọt') || n.includes('cheesecake') || n.includes('dessert') || n.includes('macaron')) return 'fa-cake-candles';
+  if (n.includes('sandwich') || n.includes('salad') || n.includes('burger') || n.includes('brunch') || n.includes('thịt')) return 'fa-burger';
+  if (n.includes('kem') || n.includes('gelato') || n.includes('ice cream')) return 'fa-ice-cream';
+  return 'fa-utensils';
 }
 
 /* =========================================================
