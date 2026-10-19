@@ -3174,6 +3174,107 @@ function processWarehouseAction_Dyn(payload) {
   }
 }
 
+/**
+ * API: LẤY DANH SÁCH CHỨNG TỪ KHO ĐÃ TẠO (PNK / PXK / PCK / ALL)
+ */
+function getWarehouseVouchersList(mode, branchFilter) {
+  try {
+    var ss = getMasterSpreadsheet() || SpreadsheetApp.getActiveSpreadsheet();
+    if (!ss) return [];
+    var sheet = ss.getSheetByName("WarehouseLog");
+    if (!sheet) return [];
+    
+    var data = sheet.getDataRange().getValues();
+    if (data.length < 2) return [];
+
+    var targetMode = (mode || 'ALL').toUpperCase();
+    var vouchersMap = {};
+
+    for (var i = data.length - 1; i >= 1; i--) {
+      var row = data[i];
+      var rawAction = String(row[1] || '').trim().toUpperCase();
+      
+      if (targetMode !== 'ALL') {
+        if (targetMode === 'IMPORT' && rawAction !== 'IMPORT' && rawAction !== 'PNK') continue;
+        if (targetMode === 'EXPORT' && rawAction !== 'EXPORT' && rawAction !== 'PXK') continue;
+        if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC') continue;
+        if (targetMode === 'RETURN' && rawAction !== 'RETURN' && rawAction !== 'PRT') continue;
+      }
+
+      var rowBranch = String(row[7] || '').trim();
+      if (branchFilter && branchFilter !== 'ALL' && rowBranch && rowBranch !== branchFilter) {
+        continue;
+      }
+
+      var note = String(row[9] || '');
+      var vNum = "";
+      var m = note.match(/^\[([^\]]+)\]/);
+      if (m && m[1]) {
+        vNum = m[1].trim();
+      } else {
+        vNum = (rawAction === 'EXPORT' ? 'PXK' : (rawAction === 'TRANSFER' ? 'PCK' : 'PNK')) + (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "yyMMdd") : "260001");
+      }
+
+      var ts = row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm") : "";
+      var dateStr = row[10] ? (row[10] instanceof Date ? Utilities.formatDate(row[10], Session.getScriptTimeZone(), "dd/MM/yyyy") : String(row[10])) : (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy") : "");
+
+      var itemPrice = 0;
+      var priceMatch = note.match(/Đơn giá:\s*([0-9.]+)/);
+      if (priceMatch && priceMatch[1]) {
+        itemPrice = parseFloat(priceMatch[1]) || 0;
+      }
+
+      var qty = Number(row[5]) || 0;
+      var amount = qty * (itemPrice > 0 ? itemPrice : 100000);
+
+      if (!vouchersMap[vNum]) {
+        vouchersMap[vNum] = {
+          voucherNumber: vNum,
+          code: vNum,
+          action: rawAction,
+          type: rawAction === 'EXPORT' ? 'PXK' : (rawAction === 'TRANSFER' ? 'PCK' : 'PNK'),
+          date: dateStr,
+          timestamp: ts,
+          partner: String(row[8] || (rawAction === 'EXPORT' ? 'Khách hàng / Đại lý' : 'Khách Kiểm Thử')),
+          warehouse: rowBranch || 'Kho POS',
+          sourceWarehouse: rowBranch || 'Kho POS',
+          destWarehouse: 'Khu vực lưu bãi chính',
+          reason: note.replace(/^\[[^\]]+\]\s*/, ''),
+          status: String(row[11] || 'Đã ghi sổ'),
+          user: String(row[6] || 'Admin'),
+          industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
+          items: [],
+          itemsCount: 0,
+          totalQuantity: 0,
+          grandTotal: 0
+        };
+      }
+
+      vouchersMap[vNum].items.push({
+        code: String(row[2] || ''),
+        name: String(row[3] || ''),
+        unit: String(row[4] || 'Cái'),
+        quantity: qty,
+        price: itemPrice,
+        amount: amount,
+        vendor: String(row[12] || '')
+      });
+      vouchersMap[vNum].itemsCount++;
+      vouchersMap[vNum].totalQuantity += qty;
+      vouchersMap[vNum].grandTotal += amount;
+    }
+
+    var list = [];
+    for (var key in vouchersMap) {
+      list.push(vouchersMap[key]);
+    }
+    return list;
+  } catch (err) {
+    Logger.log("getWarehouseVouchersList error: " + err.toString());
+    return [];
+  }
+}
+
 /* =========================================================
    API: LẤY CẤU HÌNH KHO & CÔNG TY CHUẨN (StoreConfigs & Config_Warehouse)
    ========================================================= */
