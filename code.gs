@@ -1,7 +1,13 @@
 /* ==========================================================================
    CONFIG & CONSTANTS
    ========================================================================== */
-const SPREADSHEET_ID = SpreadsheetApp.getActiveSpreadsheet().getId();
+const SPREADSHEET_ID = (function() {
+  try {
+    const act = SpreadsheetApp.getActiveSpreadsheet();
+    if (act) return act.getId();
+  } catch(e) {}
+  return "1OPkLYlSsB1KW81DygYxNGq1VhGz9MiMHymvQMcJjkOY";
+})();
 const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
@@ -17,7 +23,11 @@ const VN_TIMEZONE = "GMT+7";
    CORE: SERVE HTML
    ========================================================================== */
 function doGet() {
-  initUsersSheet(); 
+  try {
+    initUsersSheet(); 
+  } catch(e) {
+    Logger.log("doGet initUsersSheet warning: " + e.toString());
+  }
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
       .setTitle('Annam Gourmet Distribution System')
@@ -66,17 +76,19 @@ function isUserAdminOrDev_(username) {
   }
 
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
-    if (sheet) {
-      const data = sheet.getDataRange().getValues();
-      for (let i = 1; i < data.length; i++) {
-        const u = String(data[i][0] || '').toLowerCase().trim();
-        const email = String(data[i][5] || '').toLowerCase().trim();
-        if (u === clean || (email && email === clean)) {
-          const role = String(data[i][2] || '').toLowerCase().trim();
-          if (role === 'admin' || role === 'developer' || role === 'superadmin' || role === 'quantri' || role === 'dev') {
-            return true;
+    const ss = SpreadsheetApp.getActiveSpreadsheet() || getMasterSpreadsheet();
+    if (ss) {
+      const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
+      if (sheet) {
+        const data = sheet.getDataRange().getValues();
+        for (let i = 1; i < data.length; i++) {
+          const u = String(data[i][0] || '').toLowerCase().trim();
+          const email = String(data[i][5] || '').toLowerCase().trim();
+          if (u === clean || (email && email === clean)) {
+            const role = String(data[i][2] || '').toLowerCase().trim();
+            if (role === 'admin' || role === 'developer' || role === 'superadmin' || role === 'quantri' || role === 'dev') {
+              return true;
+            }
           }
         }
       }
@@ -95,20 +107,64 @@ function getMasterSpreadsheet() {
       return SpreadsheetApp.openById(masterId.trim());
     }
   } catch (err) {
-    console.warn("Không mở được Master Sheet theo ID đã lưu, fallback về Active Spreadsheet: " + err.message);
+    console.warn("Không mở được Master Sheet theo ID đã lưu: " + err.message);
   }
-  return SpreadsheetApp.getActiveSpreadsheet();
+  try {
+    const act = SpreadsheetApp.getActiveSpreadsheet();
+    if (act) return act;
+  } catch (err) {}
+  try {
+    return SpreadsheetApp.openById("1OPkLYlSsB1KW81DygYxNGq1VhGz9MiMHymvQMcJjkOY");
+  } catch (err) {}
+  return null;
 }
 
 // Helper tìm Sheet dữ liệu hàng hóa linh hoạt
 function getMasterDataSheet_() {
   const ss = getMasterSpreadsheet();
-  return ss.getSheetByName("Export") || 
-         ss.getSheetByName("Query result") || 
-         ss.getSheetByName("Master Data") || 
-         ss.getSheetByName(SHEET_NAME) ||
-         ss.getSheetByName("query") || 
-         (ss.getSheets().length > 0 ? ss.getSheets()[0] : null);
+  if (!ss) {
+    console.warn("getMasterDataSheet_: getMasterSpreadsheet() trả về null");
+    return null;
+  }
+
+  // 1. Kiểm tra các tên sheet chuẩn
+  const candidateNames = ["Export", "Query result", "Master Data", "query", "Data", "Sản phẩm", "San Pham", "Hàng hóa", "Hang Hoa", "Products", "Items", "Catalog"];
+  for (let i = 0; i < candidateNames.length; i++) {
+    const s = ss.getSheetByName(candidateNames[i]);
+    if (s && s.getLastRow() > 1) return s;
+  }
+
+  // 2. Tìm không phân biệt hoa thường
+  try {
+    const allSheets = ss.getSheets();
+    for (let i = 0; i < allSheets.length; i++) {
+      const s = allSheets[i];
+      const sName = s.getName().toLowerCase().trim();
+      if (sName.includes('query') || sName.includes('export') || sName.includes('master') || sName.includes('sản phẩm') || sName.includes('hang hoa') || sName.includes('product') || sName.includes('data')) {
+        if (s.getLastRow() > 1) return s;
+      }
+    }
+
+    // 3. Tìm sheet có nhiều dòng nhất không thuộc hệ thống
+    const systemSheets = ['users', 'storeconfigs', 'foodsafetylog', 'invoicelog', 'deliverylogs', 'config_warehouse', 'config_columnmapping'];
+    let bestSheet = null;
+    let maxRows = 0;
+    for (let i = 0; i < allSheets.length; i++) {
+      const s = allSheets[i];
+      const sName = s.getName().toLowerCase().trim();
+      if (systemSheets.includes(sName)) continue;
+      const r = s.getLastRow();
+      if (r > maxRows) {
+        maxRows = r;
+        bestSheet = s;
+      }
+    }
+    if (bestSheet && maxRows > 1) return bestSheet;
+    return allSheets.length > 0 ? allSheets[0] : null;
+  } catch(e) {
+    console.warn("Lỗi getMasterDataSheet_: " + e.message);
+  }
+  return null;
 }
 
 // API: Lưu cấu hình ID/URL Master Data mới (Bảo mật: Chỉ Admin / Developer)
@@ -191,17 +247,27 @@ function getMasterSheetConfig(username) {
     }
     
     if (!currentSs) {
-      currentSs = SpreadsheetApp.getActiveSpreadsheet();
+      try {
+        currentSs = SpreadsheetApp.getActiveSpreadsheet();
+      } catch(e) {}
+      if (!currentSs) {
+        try {
+          currentSs = SpreadsheetApp.openById("1OPkLYlSsB1KW81DygYxNGq1VhGz9MiMHymvQMcJjkOY");
+        } catch(e) {}
+      }
       isExternal = false;
     }
 
+    if (!currentSs) {
+      return {
+        success: false,
+        canConfigure: canConfigure,
+        message: "Chưa cấu hình CSDL Master Data. Vui lòng dán ID hoặc Link Google Sheet!"
+      };
+    }
+
     const actualFileName = currentSs.getName();
-    const sheet = currentSs.getSheetByName("Export") || 
-                  currentSs.getSheetByName("Query result") || 
-                  currentSs.getSheetByName("Master Data") || 
-                  currentSs.getSheetByName(SHEET_NAME) || 
-                  currentSs.getSheetByName("query") || 
-                  (currentSs.getSheets().length > 0 ? currentSs.getSheets()[0] : null);
+    const sheet = getMasterDataSheet_() || (currentSs.getSheets().length > 0 ? currentSs.getSheets()[0] : null);
 
     let actualSheetName = "Không xác định";
     let rowCount = 0;
@@ -269,13 +335,15 @@ function getSheetHeadersAndMapping() {
   
   // Lấy mapping đã lưu trước đó từ Spreadsheet vận hành của ứng dụng
   let savedMapping = {};
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const mapSheet = ss.getSheetByName(MAPPING_SHEET);
-  if (mapSheet) {
-    const data = mapSheet.getDataRange().getValues();
-    data.forEach(r => {
-      if(r[0] && r[1]) savedMapping[r[0]] = r[1];
-    });
+  const ss = getMasterSpreadsheet() || (sheet ? sheet.getParent() : null);
+  if (ss) {
+    const mapSheet = ss.getSheetByName(MAPPING_SHEET);
+    if (mapSheet) {
+      const data = mapSheet.getDataRange().getValues();
+      data.forEach(r => {
+        if(r[0] && r[1]) savedMapping[r[0]] = r[1];
+      });
+    }
   }
   
   return { headers: headers, mapping: savedMapping };
@@ -283,7 +351,8 @@ function getSheetHeadersAndMapping() {
 
 // Lưu cấu hình Mapping người dùng chọn
 function saveColumnMapping(mappingObj) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getMasterSpreadsheet() || (function() { try { return SpreadsheetApp.getActiveSpreadsheet(); } catch(e) { return null; } })();
+  if (!ss) return { success: false, message: "Không tìm thấy bảng tính!" };
   let sheet = ss.getSheetByName(MAPPING_SHEET);
   if (!sheet) {
     sheet = ss.insertSheet(MAPPING_SHEET);
@@ -306,13 +375,21 @@ function saveColumnMapping(mappingObj) {
 function getAllDataForCache() {
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
+    const ss = getMasterSpreadsheet();
     const sheet = getMasterDataSheet_();
     
-    if (!sheet) return [];
+    if (!sheet) {
+      Logger.log("getAllDataForCache: getMasterDataSheet_ trả về null");
+      console.warn("getAllDataForCache: getMasterDataSheet_ trả về null");
+      return [];
+    }
 
     const lastRow = sheet.getLastRow();
     const lastCol = sheet.getLastColumn();
-    if (lastRow < 2) return [];
+    if (lastRow < 2) {
+      Logger.log("getAllDataForCache: Sheet rỗng hoặc chỉ có 1 dòng tiêu đề (" + lastRow + ")");
+      return [];
+    }
 
     // 2. Lấy toàn bộ dữ liệu 1 lần
     const data = sheet.getRange(1, 1, lastRow, lastCol).getValues();
@@ -322,7 +399,7 @@ function getAllDataForCache() {
 
     // 3. Lấy Mapping thủ công (nếu có sheet Config)
     let mapping = {};
-    const mapSheet = ss.getSheetByName("Config_ColumnMapping"); 
+    const mapSheet = ss ? ss.getSheetByName("Config_ColumnMapping") : null; 
     if (mapSheet) {
       const mapData = mapSheet.getDataRange().getValues();
       mapData.forEach(r => { if(r[0]) mapping[r[0]] = r[1]; });
@@ -341,7 +418,7 @@ function getAllDataForCache() {
     }
     // Ưu tiên 3: Tự động đoán theo từ khóa
     if (idIdx === -1) {
-      idIdx = headersLow.findIndex(h => (h.includes('product id') || h.includes('item number') || h.includes('mã hàng') || h.includes('mã sp') || h.includes('sku')) && !h.includes('system'));
+      idIdx = headersLow.findIndex(h => (h.includes('product id') || h.includes('item number') || h.includes('mã hàng') || h.includes('mã sp') || h.includes('item id') || h.includes('sku') || h === 'id' || h === 'code') && !h.includes('system'));
     }
     // Ưu tiên 4: Mặc định Cột B (index 1) nếu bảng có nhiều hơn 1 cột
     if (idIdx === -1 && headers.length > 1) {
@@ -519,6 +596,11 @@ function getAllDataForCache() {
       };
 
       let rawId = String(val(idIdx)).trim();
+      // Nếu cột idIdx bị rỗng, kiểm tra cột 1 hoặc cột 0
+      if (!rawId) {
+        if (idIdx !== 1 && val(1)) rawId = String(val(1)).trim();
+        else if (idIdx !== 0 && val(0)) rawId = String(val(0)).trim();
+      }
       let cleanId = rawId.replace(/^MS\s+D365\s+FO\s+/i, '').trim();
 
       let rawBarcode = String(val(barcodeIdx)).trim();
@@ -564,6 +646,7 @@ function getAllDataForCache() {
 
   } catch (e) {
     Logger.log("Error getAllDataForCache: " + e.toString());
+    console.error("Error getAllDataForCache: " + e.toString());
     return [];
   }
 }

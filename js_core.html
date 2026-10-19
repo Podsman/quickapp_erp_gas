@@ -144,7 +144,16 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     if (typeof google !== 'undefined' && google.script && google.script.run) {
                         google.script.run
                             .withSuccessHandler(function (data) {
-                                localProductCache = data || [];
+                                if (data && Array.isArray(data) && data.length > 0) {
+                                    localProductCache = data;
+                                    productCache = data;
+                                    window.localProductCache = data;
+                                    window.productCache = data;
+                                    isDataReady = true;
+                                    try {
+                                        localStorage.setItem('localProductCache', JSON.stringify(data.slice(0, 10000)));
+                                    } catch(e) {}
+                                }
                                 if (typeof showToast === 'function') showToast(`Đã tải xong ${localProductCache.length} sản phẩm!`, "success");
                             })
                             .withFailureHandler(function (err) {
@@ -597,10 +606,35 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     if (typeof google !== 'undefined' && google.script && google.script.run) {
                         google.script.run
                             .withSuccessHandler((data) => {
-                                if (!data || !Array.isArray(data)) {
+                                if (!data || !Array.isArray(data) || data.length === 0) {
+                                    console.warn("Server trả về 0 sản phẩm, thử khôi phục từ localStorage");
+                                    const saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                                    if (saved) {
+                                        try {
+                                            const parsed = JSON.parse(saved);
+                                            if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+                                                productCache = parsed;
+                                                localProductCache = parsed;
+                                                window.productCache = parsed;
+                                                window.localProductCache = parsed;
+                                                isDataReady = true;
+                                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                                return;
+                                            }
+                                        } catch(e) {}
+                                    }
                                     productCache = [];
+                                    localProductCache = [];
+                                    window.productCache = [];
+                                    window.localProductCache = [];
                                 } else {
                                     productCache = data;
+                                    localProductCache = data;
+                                    window.productCache = data;
+                                    window.localProductCache = data;
+                                    try {
+                                        localStorage.setItem('localProductCache', JSON.stringify(data.slice(0, 10000)));
+                                    } catch(e) {}
                                 }
 
                                 isDataReady = true;
@@ -624,9 +658,28 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 }
                             })
                             .withFailureHandler((err) => {
-                                console.error(err);
+                                console.error("Lỗi getAllDataForCache:", err);
+                                const saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                                if (saved) {
+                                    try {
+                                        const parsed = JSON.parse(saved);
+                                        if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+                                            productCache = parsed;
+                                            localProductCache = parsed;
+                                            window.productCache = parsed;
+                                            window.localProductCache = parsed;
+                                            isDataReady = true;
+                                            if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                            if (barcodeInput) {
+                                                barcodeInput.disabled = false;
+                                                barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
+                                            }
+                                            return;
+                                        }
+                                    } catch(e) {}
+                                }
                                 if (statusText) {
-                                    statusText.innerText = "Lỗi kết nối Server. Vui lòng F5.";
+                                    statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
                                     statusText.style.color = "#ef4444";
                                 }
                                 if (dataStatusLayer) dataStatusLayer.style.display = 'none';

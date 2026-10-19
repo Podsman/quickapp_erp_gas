@@ -103,14 +103,40 @@
 
                 // --- HÀM TÌM KIẾM SẢN PHẨM THÔNG MINH TRONG CACHE (SKU, BARCODE, SỐ THẬP PHÂN, SỐ 0 ĐẦU) ---
                 function findProductInCache(code) {
-                    if (!productCache || !productCache.length) return null;
+                    const cache = (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0)
+                        ? productCache
+                        : ((typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0)
+                            ? localProductCache
+                            : ((window.productCache && Array.isArray(window.productCache) && window.productCache.length > 0)
+                                ? window.productCache
+                                : ((window.localProductCache && Array.isArray(window.localProductCache) && window.localProductCache.length > 0)
+                                    ? window.localProductCache
+                                    : (function() {
+                                        try {
+                                            const saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                                            if (saved) return JSON.parse(saved);
+                                        } catch(e) {}
+                                        return [];
+                                    })())));
+
+                    if (!cache || !cache.length) {
+                        console.warn("findProductInCache: Cache sản phẩm đang rỗng! Chưa tải xong CSDL.");
+                        return null;
+                    }
+
+                    // Đồng bộ lại giữa các biến toàn cục nếu 1 bên rỗng
+                    if (typeof productCache !== 'undefined' && productCache.length === 0) productCache = cache;
+                    if (typeof localProductCache !== 'undefined' && localProductCache.length === 0) localProductCache = cache;
+                    window.productCache = cache;
+                    window.localProductCache = cache;
+
                     const rawCode = String(code || '').trim();
                     if (!rawCode) return null;
                     const searchLow = rawCode.toLowerCase();
                     const cleanSearch = searchLow.replace(/^ms\s+d365\s+fo\s+/i, '').trim();
 
                     // 1. So khớp chính xác Item Number (i), Barcode (b) hoặc rawId (có/không có tiền tố)
-                    let found = productCache.find(p => {
+                    let found = cache.find(p => {
                         const pI = String(p.i || '').trim().toLowerCase();
                         const pB = String(p.b || '').trim().toLowerCase();
                         const pRaw = String(p.rawId || '').trim().toLowerCase();
@@ -119,7 +145,7 @@
                     if (found) return found;
 
                     // 2. So khớp khi bỏ đuôi .0 (lỗi định dạng số thực từ Excel / Google Sheets)
-                    found = productCache.find(p => {
+                    found = cache.find(p => {
                         const pI = String(p.i || '').trim().replace(/\.0+$/, '').toLowerCase();
                         const pB = String(p.b || '').trim().replace(/\.0+$/, '').toLowerCase();
                         const cleanS = cleanSearch.replace(/\.0+$/, '');
@@ -130,7 +156,7 @@
                     // 3. So khớp không tính số 0 dẫn đầu (VD: '012345' khớp '12345')
                     const noLeadingZeros = cleanSearch.replace(/^0+/, '');
                     if (noLeadingZeros && noLeadingZeros !== cleanSearch) {
-                        found = productCache.find(p => {
+                        found = cache.find(p => {
                             const pI = String(p.i || '').trim().replace(/^0+/, '').toLowerCase();
                             const pB = String(p.b || '').trim().replace(/^0+/, '').toLowerCase();
                             return pI === noLeadingZeros || pB === noLeadingZeros;
@@ -140,7 +166,7 @@
 
                     // 4. Tìm kiếm tương đối theo chuỗi con (Sub-string match mã SKU từ 4 ký tự trở lên)
                     if (cleanSearch.length >= 4) {
-                        found = productCache.find(p => {
+                        found = cache.find(p => {
                             const pI = String(p.i || '').trim().toLowerCase();
                             const pB = String(p.b || '').trim().toLowerCase();
                             const pRaw = String(p.rawId || '').trim().toLowerCase();
@@ -151,7 +177,7 @@
 
                     // 5. Nếu nhập tên sản phẩm tiếng Việt hoặc tiếng Anh (từ 2 ký tự trở lên)
                     if (searchLow.length >= 2) {
-                        found = productCache.find(p => {
+                        found = cache.find(p => {
                             const nameV = String(p.v || '').toLowerCase();
                             const nameE = String(p.e || '').toLowerCase();
                             return nameV.includes(searchLow) || nameE.includes(searchLow);
