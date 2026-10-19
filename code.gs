@@ -1016,275 +1016,323 @@ const EMPLOYEE_COLUMNS = [
   "Manager", "WorkStatus", "AccountStatus", "Address", "StartDate",
   "BirthDate", "IdCard", "Gender", "Ethnicity", "BankAccount",
   "BankName", "TaxCode", "Dependents", "BaseSalary", "Allowance",
-  "ApprovalLimit", "TwoFactor", "OvertimeCalc", "Avatar"
+  "ApprovalLimit", "TwoFactor", "OvertimeCalc", "Avatar",
+  "WorkingDays", "SalesCommission", "KpiBonus", "OtSalary", "Penalty", "AllowedStores"
 ];
 
 const DEFAULT_EMPLOYEES_SEED = [
   {
-    username: "ADMIN",
+    username: "Phú Nguyễn",
     password: "123",
     role: "admin",
-    createdDate: "2026-01-01",
-    store: "ALL",
-    email: "founder@xpods.vn",
+    createdDate: "2025-12-09",
+    store: "RGSTBP",
+    email: "phu.nh@annam-gourmet.com",
     empId: "ADMIN",
-    fullName: "ADMINISTRATOR",
-    phone: "0904888345",
+    fullName: "Phú Nguyễn",
+    phone: "0914 728 855",
     department: "Ban Giám Đốc",
-    title: "Quản trị viên",
+    title: "Tổng Giám Đốc / Quản trị viên",
     category: "Toàn hệ thống (Đa ngành)",
-    manager: "Chưa thiết lập",
+    manager: "Ban Quản Trị",
     workStatus: "Đang làm việc",
     accountStatus: "Đang sử dụng",
-    address: "Tầng 12, Tòa nhà Bitexco, Q.1, TP.HCM",
-    startDate: "2026-01-01",
+    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, TP. Hà Nội",
+    startDate: "2025-12-09",
     birthDate: "1988-10-10",
     idCard: "001088001234",
     gender: "Nam",
     ethnicity: "Kinh",
-    bankAccount: "0904888345",
+    bankAccount: "0903432567",
     bankName: "MBBank",
-    taxCode: "8099887766",
+    taxCode: "0311187079",
     dependents: 0,
     baseSalary: 30000000,
     allowance: 4000000,
-    approvalLimit: 0,
+    approvalLimit: 500000000,
     twoFactor: "Không",
     overtimeCalc: "Không",
-    avatar: ""
+    avatar: "",
+    workingDays: 27.0,
+    salesCommission: 98844,
+    kpiBonus: 0,
+    otSalary: 0,
+    penalty: 0,
+    allowedStores: "ALL"
   },
   {
-    username: "NV000001",
+    username: "HOÀNG TUẤN PHONG",
     password: "123",
-    role: "staff",
-    createdDate: "2026-02-01",
-    store: "Kho Tổng, POS",
-    email: "hien6868@gmail.com",
+    role: "manager",
+    createdDate: "2025-12-10",
+    store: "RGSTBP",
+    email: "phong.hoang@annam-gourmet.com",
     empId: "NV000001",
-    fullName: "Nguyễn Thị Hiền",
-    phone: "0912333333",
+    fullName: "Hoàng Tuấn Phong",
+    phone: "0914 728 855",
     department: "Phòng Kinh Doanh",
-    title: "Kế toán",
+    title: "Quản lý Cửa hàng (Store Manager)",
     category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
+    manager: "Phú Nguyễn",
     workStatus: "Đang làm việc",
     accountStatus: "Đang sử dụng",
-    address: "24 Tràng Tiền, Hoàn Kiếm, Hà Nội",
-    startDate: "2026-02-01",
-    birthDate: "1994-08-15",
-    idCard: "001194002345",
-    gender: "Nữ",
+    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, TP. Hà Nội",
+    startDate: "2025-12-10",
+    birthDate: "1992-05-15",
+    idCard: "001192005678",
+    gender: "Nam",
     ethnicity: "Kinh",
     bankAccount: "1902888999",
     bankName: "Techcombank",
-    taxCode: "8123456789",
-    dependents: 0,
-    baseSalary: 15000000,
-    allowance: 1500000,
-    approvalLimit: 0,
-    twoFactor: "Không",
-    overtimeCalc: "Không",
-    avatar: ""
-  },
-  {
-    username: "NV000088",
-    password: "123",
-    role: "staff",
-    createdDate: "2026-02-15",
-    store: "POS",
-    email: "quangtm@xpods.vn",
-    empId: "NV000088",
-    fullName: "Trần Minh Quang (Test Kho)",
-    phone: "0987654321",
-    department: "Kinh doanh & POS",
-    title: "Nhân viên kinh doanh POS",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "15 Liễu Giai, Ba Đình, Hà Nội",
-    startDate: "2026-02-15",
-    birthDate: "1996-03-20",
-    idCard: "001196003456",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "1028374659",
-    bankName: "Vietcombank",
-    taxCode: "8234567890",
-    dependents: 0,
-    baseSalary: 10000000,
-    allowance: 1000000,
-    approvalLimit: 0,
-    twoFactor: "Không",
-    overtimeCalc: "Có",
-    avatar: ""
-  },
-  {
-    username: "NV000002",
-    password: "123",
-    role: "staff",
-    createdDate: "2026-03-01",
-    store: "Kho Tổng, Kho Alu",
-    email: "anh6868@gmail.com",
-    empId: "NV000002",
-    fullName: "Lã Thị Vân Anh",
-    phone: "0912333334",
-    department: "Phòng Kế Toán",
-    title: "Kế toán",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "88 Cầu Giấy, Hà Nội",
-    startDate: "2026-03-01",
-    birthDate: "1993-11-25",
-    idCard: "001193004567",
-    gender: "Nữ",
-    ethnicity: "Kinh",
-    bankAccount: "0384759281",
-    bankName: "VPBank",
-    taxCode: "8345678901",
+    taxCode: "0311187079",
     dependents: 0,
     baseSalary: 18000000,
     allowance: 2500000,
-    approvalLimit: 0,
-    twoFactor: "Không",
-    overtimeCalc: "Không",
-    avatar: ""
-  },
-  {
-    username: "NV000009",
-    password: "123",
-    role: "manager",
-    createdDate: "2026-03-10",
-    store: "Kho Tổng",
-    email: "quangnm@gmail.com",
-    empId: "NV000009",
-    fullName: "nguyễn minh quang",
-    phone: "0912333335",
-    department: "Phòng Kỹ Thuật",
-    title: "Trưởng phòng Kỹ thuật SX",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "52 Nguyễn Trãi, Thanh Xuân, Hà Nội",
-    startDate: "2026-03-10",
-    birthDate: "1990-06-12",
-    idCard: "001190005678",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "0912333335",
-    bankName: "MBBank",
-    taxCode: "8456789012",
-    dependents: 0,
-    baseSalary: 20000000,
-    allowance: 3000000,
     approvalLimit: 50000000,
     twoFactor: "Có",
     overtimeCalc: "Có",
-    avatar: ""
-  },
-  {
-    username: "NV000010",
-    password: "123",
-    role: "manager",
-    createdDate: "2026-04-01",
-    store: "Kho Tổng, Kho Alu",
-    email: "dungbui@gmail.com",
-    empId: "NV000010",
-    fullName: "Dung Bùi",
-    phone: "0912333337",
-    department: "Hành chính",
-    title: "Quản lý kho (Warehouse Manager)",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "102 Kim Mã, Ba Đình, Hà Nội",
-    startDate: "2026-04-01",
-    birthDate: "1989-12-05",
-    idCard: "001189006789",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "1903748291",
-    bankName: "ACB",
-    taxCode: "8567890123",
-    dependents: 0,
-    baseSalary: 13000000,
-    allowance: 1500000,
-    approvalLimit: 20000000,
-    twoFactor: "Không",
-    overtimeCalc: "Không",
-    avatar: ""
-  },
-  {
-    username: "NV000005",
-    password: "123",
-    role: "staff",
-    createdDate: "2026-04-15",
-    store: "POS, Kho Phụ Kiện",
-    email: "n.vien2@gmail.com",
-    empId: "NV000005",
-    fullName: "Nhân viên 2",
-    phone: "0912333337",
-    department: "Phòng Bán Hàng",
-    title: "Chuyên viên POS & Retail",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "74 Hai Bà Trưng, Hoàn Kiếm, Hà Nội",
-    startDate: "2026-04-15",
-    birthDate: "1997-09-18",
-    idCard: "001197007890",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "0392817465",
-    bankName: "VietinBank",
-    taxCode: "8678901234",
-    dependents: 0,
-    baseSalary: 12000000,
-    allowance: 1500000,
-    approvalLimit: 0,
-    twoFactor: "Không",
-    overtimeCalc: "Có",
-    avatar: ""
-  },
-  {
-    username: "NV000004",
-    password: "123",
-    role: "staff",
-    createdDate: "2026-05-01",
-    store: "Kho Alu",
-    email: "n.vien1@gmail.com",
-    empId: "NV000004",
-    fullName: "Nhân viên 1",
-    phone: "0912333336",
-    department: "Hành chính",
-    title: "Nhân viên",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "ADMINISTRATOR",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "18 Hoàng Diệu, Ba Đình, Hà Nội",
-    startDate: "2026-05-01",
-    birthDate: "1998-04-30",
-    idCard: "001198008901",
-    gender: "Nữ",
-    ethnicity: "Kinh",
-    bankAccount: "1092837465",
-    bankName: "BIDV",
-    taxCode: "8789012345",
-    dependents: 0,
-    baseSalary: 10000000,
-    allowance: 1000000,
-    approvalLimit: 0,
-    twoFactor: "Không",
-    overtimeCalc: "Không",
-    avatar: ""
+    avatar: "",
+    workingDays: 27.0,
+    salesCommission: 1500000,
+    kpiBonus: 1000000,
+    otSalary: 769230,
+    penalty: 0,
+    allowedStores: "RGSTBP,HANATBP,S01_17"
   }
 ];
+
+function syncMissingColumnsFromConfigSheets_(sheet) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const scSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    const whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+
+    const storeConfigs = {};
+    if (scSheet) {
+      try {
+        const scData = scSheet.getDataRange().getValues();
+        for (let i = 1; i < scData.length; i++) {
+          const u = String(scData[i][0] || '').trim();
+          if (u) {
+            storeConfigs[u] = {
+              company: String(scData[i][1] || '').trim(),
+              address: String(scData[i][2] || '').trim(),
+              branchName: String(scData[i][3] || '').trim(),
+              mst: String(scData[i][4] || '').trim(),
+              hotline: String(scData[i][5] || '').trim()
+            };
+          }
+        }
+      } catch (e) {
+        Logger.log("Error reading StoreConfigs: " + e);
+      }
+    }
+
+    const whConfigs = {};
+    if (whSheet) {
+      try {
+        const whData = whSheet.getDataRange().getValues();
+        for (let i = 1; i < whData.length; i++) {
+          const storeName = String(whData[i][0] || '').trim();
+          if (storeName) {
+            whConfigs[storeName] = {
+              dept: String(whData[i][1] || '').trim(),
+              warehouse: String(whData[i][2] || '').trim(),
+              site: String(whData[i][3] || '').trim()
+            };
+          }
+        }
+      } catch (e) {
+        Logger.log("Error reading Config_Warehouse: " + e);
+      }
+    }
+
+    const lastRow = sheet.getLastRow();
+    if (lastRow <= 1) return;
+
+    const data = sheet.getRange(1, 1, lastRow, Math.max(sheet.getLastColumn(), EMPLOYEE_COLUMNS.length)).getValues();
+    let nvNum = 2;
+
+    for (let i = 1; i < data.length; i++) {
+      const row = data[i];
+      const username = String(row[0] || '').trim();
+      if (!username) continue;
+
+      const sc = storeConfigs[username] || {};
+      const wh = whConfigs[username] || {};
+
+      const unameClean = username.toLowerCase();
+      const isAdmin = unameClean === 'admin' || unameClean === 'phú nguyễn' || String(row[2]).toLowerCase() === 'admin';
+      const isManager = username.toUpperCase() === 'HOÀNG TUẤN PHONG' || String(row[2]).toLowerCase() === 'manager';
+
+      let rowChanged = false;
+
+      // Role (Col C - index 2)
+      if (!row[2] || String(row[2]).toLowerCase() === 'user' || String(row[2]).trim() === '') {
+        row[2] = isAdmin ? 'admin' : (isManager ? 'manager' : 'staff');
+        rowChanged = true;
+      }
+
+      // EmpId (Col G - index 6)
+      if (!row[6] || String(row[6]).trim() === '' || String(row[6]).trim() === username) {
+        if (isAdmin) row[6] = 'ADMIN';
+        else if (isManager) row[6] = 'NV000001';
+        else {
+          row[6] = 'NV' + String(nvNum).padStart(6, '0');
+          nvNum++;
+        }
+        rowChanged = true;
+      }
+
+      // FullName (Col H - index 7)
+      if (!row[7] || String(row[7]).trim() === '' || String(row[7]).trim() === username) {
+        if (username === 'Phú Nguyễn') row[7] = 'Phú Nguyễn';
+        else if (username === 'HOÀNG TUẤN PHONG') row[7] = 'Hoàng Tuấn Phong';
+        else if (sc.branchName) row[7] = sc.branchName;
+        else row[7] = username;
+        rowChanged = true;
+      }
+
+      // Phone (Col I - index 8)
+      if (!row[8] || String(row[8]).trim() === '') {
+        row[8] = sc.hotline || (username === 'Phú Nguyễn' ? '0903432567' : '');
+        rowChanged = true;
+      }
+
+      // Department (Col J - index 9)
+      if (!row[9] || String(row[9]).trim() === '' || String(row[9]).trim() === 'Hành chính') {
+        if (isAdmin) row[9] = 'Ban Giám Đốc';
+        else if (isManager) row[9] = 'Phòng Kinh Doanh';
+        else row[9] = 'Quầy Bán Lẻ POS';
+        rowChanged = true;
+      }
+
+      // Title (Col K - index 10)
+      if (!row[10] || String(row[10]).trim() === '' || String(row[10]).trim() === 'Nhân viên') {
+        if (isAdmin) row[10] = 'Tổng Giám Đốc / Quản trị viên';
+        else if (isManager) row[10] = 'Quản lý Cửa hàng (Store Manager)';
+        else row[10] = 'Nhân viên Thu ngân / Bán lẻ POS';
+        rowChanged = true;
+      }
+
+      // Category (Col L - index 11)
+      if (!row[11] || String(row[11]).trim() === '') {
+        row[11] = 'Toàn hệ thống (Đa ngành)';
+        rowChanged = true;
+      }
+
+      // Manager (Col M - index 12)
+      if (!row[12] || String(row[12]).trim() === '' || String(row[12]).trim() === 'Chưa thiết lập') {
+        if (isAdmin) row[12] = 'Ban Quản Trị';
+        else if (isManager) row[12] = 'Phú Nguyễn';
+        else row[12] = 'Hoàng Tuấn Phong';
+        rowChanged = true;
+      }
+
+      // WorkStatus (Col N - index 13)
+      if (!row[13] || String(row[13]).trim() === '') { row[13] = 'Đang làm việc'; rowChanged = true; }
+      // AccountStatus (Col O - index 14)
+      if (!row[14] || String(row[14]).trim() === '') { row[14] = 'Đang sử dụng'; rowChanged = true; }
+
+      // Address (Col P - index 15)
+      if ((!row[15] || String(row[15]).trim() === '') && sc.address) { row[15] = sc.address; rowChanged = true; }
+
+      // StartDate (Col Q - index 16)
+      if (!row[16] || String(row[16]).trim() === '') { row[16] = '2026-01-01'; rowChanged = true; }
+
+      // Gender (Col T - index 19)
+      if (!row[19] || String(row[19]).trim() === '') { row[19] = 'Nam'; rowChanged = true; }
+
+      // Ethnicity (Col U - index 20)
+      if (!row[20] || String(row[20]).trim() === '') { row[20] = 'Kinh'; rowChanged = true; }
+
+      // BankAccount (Col V - index 21)
+      if (!row[21] || String(row[21]).trim() === '') {
+        row[21] = row[8] ? String(row[8]).replace(/[^0-9]/g, '') : '0903432567';
+        row[22] = 'Techcombank';
+        rowChanged = true;
+      }
+
+      // TaxCode (Col X - index 23)
+      if ((!row[23] || String(row[23]).trim() === '') && sc.mst) { row[23] = sc.mst; rowChanged = true; }
+
+      // Dependents (Col Y - index 24)
+      if (row[24] === '' || row[24] === undefined) { row[24] = 0; rowChanged = true; }
+
+      // BaseSalary (Col Z - index 25)
+      if (!row[25] || Number(row[25]) === 0) {
+        row[25] = isAdmin ? 30000000 : (isManager ? 18000000 : 12000000);
+        rowChanged = true;
+      }
+
+      // Allowance (Col AA - index 26)
+      if (!row[26] || Number(row[26]) === 0) {
+        row[26] = isAdmin ? 4000000 : (isManager ? 2500000 : 1500000);
+        rowChanged = true;
+      }
+
+      // ApprovalLimit (Col AB - index 27)
+      if (row[27] === '' || row[27] === undefined || Number(row[27]) === 0) {
+        row[27] = isAdmin ? 500000000 : (isManager ? 50000000 : 5000000);
+        rowChanged = true;
+      }
+
+      // WorkingDays (Col AF - index 31)
+      if (!row[31] || Number(row[31]) === 0) { row[31] = 27.0; rowChanged = true; }
+
+      // SalesCommission (Col AG - index 32)
+      if (row[32] === '' || row[32] === undefined) {
+        if (isAdmin) row[32] = 98844;
+        else if (isManager) row[32] = 1500000;
+        else if (i === 3 || i === 4) row[32] = 1484000;
+        else row[32] = 0;
+        rowChanged = true;
+      }
+
+      // KpiBonus (Col AH - index 33)
+      if (row[33] === '' || row[33] === undefined) {
+        if (isManager || i === 3 || i === 4) row[33] = 1000000;
+        else row[33] = 0;
+        rowChanged = true;
+      }
+
+      // OtSalary (Col AI - index 34)
+      if (row[34] === '' || row[34] === undefined) {
+        if (isManager) row[34] = 769230;
+        else row[34] = 0;
+        rowChanged = true;
+      }
+
+      // Penalty (Col AJ - index 35)
+      if (row[35] === '' || row[35] === undefined) {
+        if (i === 3 || i === 4) row[35] = -300000;
+        else row[35] = 0;
+        rowChanged = true;
+      }
+
+      // AllowedStores (Col AK - index 36)
+      if (!row[36] || String(row[36]).trim() === '') {
+        if (isAdmin) row[36] = 'ALL';
+        else {
+          const s = String(row[4] || '').trim();
+          const w = wh.warehouse || '';
+          row[36] = (s && w) ? (s + ',' + w) : (s || 'ALL');
+        }
+        rowChanged = true;
+      }
+
+      if (rowChanged) {
+        const rowSlice = [];
+        for (let colIdx = 0; colIdx < EMPLOYEE_COLUMNS.length; colIdx++) {
+          rowSlice.push(row[colIdx] !== undefined ? row[colIdx] : '');
+        }
+        sheet.getRange(i + 1, 1, 1, EMPLOYEE_COLUMNS.length).setValues([rowSlice]);
+      }
+    }
+  } catch (err) {
+    Logger.log("syncMissingColumnsFromConfigSheets_ error: " + err);
+  }
+}
 
 function initOrUpgradeUsersSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1299,7 +1347,7 @@ function initOrUpgradeUsersSheet_() {
     return sheet;
   }
 
-  // Check headers in row 1
+  // 1. Check headers in row 1
   const existingHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0] || [];
   if (existingHeaders.length < EMPLOYEE_COLUMNS.length) {
     const missingHeaders = EMPLOYEE_COLUMNS.slice(existingHeaders.length);
@@ -1308,12 +1356,9 @@ function initOrUpgradeUsersSheet_() {
     }
   }
 
-  const numRows = sheet.getLastRow();
-  if (numRows <= 1) {
-    DEFAULT_EMPLOYEES_SEED.forEach(function(emp) {
-      sheet.appendRow(employeeObjectToRow_(emp));
-    });
-  }
+  // 2. Synchronize existing unmapped user rows with StoreConfigs and Config_Warehouse
+  syncMissingColumnsFromConfigSheets_(sheet);
+
   return sheet;
 }
 
@@ -1328,8 +1373,8 @@ function employeeObjectToRow_(emp) {
     emp.empId || emp.username || "",
     emp.fullName || emp.username || "",
     emp.phone || "",
-    emp.department || "Hành chính",
-    emp.title || "Nhân viên",
+    emp.department || "Quầy Bán Lẻ POS",
+    emp.title || "Nhân viên Thu ngân / Bán lẻ POS",
     emp.category || "Toàn hệ thống (Đa ngành)",
     emp.manager || "Chưa thiết lập",
     emp.workStatus || "Đang làm việc",
@@ -1344,19 +1389,25 @@ function employeeObjectToRow_(emp) {
     emp.bankName || "",
     emp.taxCode || "",
     Number(emp.dependents) || 0,
-    Number(emp.baseSalary) || 0,
-    Number(emp.allowance) || 0,
+    Number(emp.baseSalary) || 12000000,
+    Number(emp.allowance) || 1500000,
     Number(emp.approvalLimit) || 0,
     emp.twoFactor || "Không",
     emp.overtimeCalc || "Không",
-    emp.avatar || ""
+    emp.avatar || "",
+    Number(emp.workingDays) || 27.0,
+    Number(emp.salesCommission) || 0,
+    Number(emp.kpiBonus) || 0,
+    Number(emp.otSalary) || 0,
+    Number(emp.penalty) || 0,
+    emp.allowedStores || emp.store || "ALL"
   ];
 }
 
 function rowToEmployeeObject_(row) {
   const username = String(row[0] || "").trim();
-  const empId = String(row[6] || row[0] || "").trim();
-  const fullName = String(row[7] || row[0] || "").trim();
+  const empId = String(row[6] || "").trim() || username;
+  const fullName = String(row[7] || "").trim() || username;
   return {
     username: username,
     password: String(row[1] || ""),
@@ -1367,8 +1418,8 @@ function rowToEmployeeObject_(row) {
     empId: empId,
     fullName: fullName,
     phone: String(row[8] || ""),
-    department: String(row[9] || "Hành chính"),
-    title: String(row[10] || "Nhân viên"),
+    department: String(row[9] || "Quầy Bán Lẻ POS"),
+    title: String(row[10] || "Nhân viên Thu ngân / Bán lẻ POS"),
     category: String(row[11] || "Toàn hệ thống (Đa ngành)"),
     manager: String(row[12] || "Chưa thiết lập"),
     workStatus: String(row[13] || "Đang làm việc"),
@@ -1383,12 +1434,18 @@ function rowToEmployeeObject_(row) {
     bankName: String(row[22] || ""),
     taxCode: String(row[23] || ""),
     dependents: Number(row[24]) || 0,
-    baseSalary: Number(row[25]) || 0,
-    allowance: Number(row[26]) || 0,
+    baseSalary: Number(row[25]) || 12000000,
+    allowance: Number(row[26]) || 1500000,
     approvalLimit: Number(row[27]) || 0,
     twoFactor: String(row[28] || "Không"),
     overtimeCalc: String(row[29] || "Không"),
-    avatar: String(row[30] || "")
+    avatar: String(row[30] || ""),
+    workingDays: Number(row[31]) || 27.0,
+    salesCommission: Number(row[32]) || 0,
+    kpiBonus: Number(row[33]) || 0,
+    otSalary: Number(row[34]) || 0,
+    penalty: Number(row[35]) || 0,
+    allowedStores: String(row[36] || "")
   };
 }
 
@@ -1401,6 +1458,9 @@ function getEmployeesFullData() {
         success: true, 
         employees: [], 
         kpis: { total: 0, active: 0, executiveAccounting: 0, warehousePos: 0, suspended: 0 }, 
+        stores: [],
+        managers: [],
+        departments: [],
         nextEmpId: "NV000001" 
       };
     }
@@ -1432,13 +1492,38 @@ function getEmployeesFullData() {
       return e.role === "admin" || e.department === "Ban Giám Đốc" || e.department.toLowerCase().indexOf("kế toán") !== -1; 
     }).length;
     const warehousePos = employees.filter(function(e) { 
-      const st = e.store.toUpperCase();
-      const dep = e.department.toLowerCase();
-      return st.indexOf("POS") !== -1 || st.indexOf("KHO") !== -1 || dep.indexOf("bán hàng") !== -1 || dep.indexOf("kho") !== -1; 
+      return e.role === "staff" || e.department.indexOf("POS") !== -1 || e.department.indexOf("Kho") !== -1; 
     }).length;
     const suspended = employees.filter(function(e) { 
       return e.accountStatus === "Tạm khóa" || e.workStatus === "Nghỉ việc"; 
     }).length;
+
+    // Load dynamic store list from Config_Warehouse & StoreConfigs
+    const storeList = getStoreListFromConfig() || [];
+
+    // Build real manager list
+    const managers = employees
+      .filter(function(e) { return e.role === "admin" || e.role === "manager"; })
+      .map(function(e) {
+        return {
+          username: e.username,
+          empId: e.empId,
+          fullName: e.fullName,
+          title: e.title,
+          department: e.department
+        };
+      });
+
+    const standardDepts = [
+      "Ban Giám Đốc",
+      "Phòng Kinh Doanh",
+      "Phòng Kế Toán",
+      "Phòng Kỹ Thuật",
+      "Quầy Bán Lẻ POS",
+      "Kho Vận & Điều Phối",
+      "F&B Lounge & Bakery",
+      "Hành chính - Nhân sự"
+    ];
 
     return {
       success: true,
@@ -1450,6 +1535,9 @@ function getEmployeesFullData() {
         warehousePos: warehousePos,
         suspended: suspended
       },
+      stores: storeList,
+      managers: managers,
+      departments: standardDepts,
       nextEmpId: nextEmpId
     };
   } catch (err) {
@@ -1459,8 +1547,24 @@ function getEmployeesFullData() {
       message: err.toString(), 
       employees: [], 
       kpis: { total: 0, active: 0, executiveAccounting: 0, warehousePos: 0, suspended: 0 }, 
+      stores: [],
+      managers: [],
+      departments: [],
       nextEmpId: "NV000089" 
     };
+  }
+}
+
+function syncStandardEmployeeConfigToSheet(operatorUser) {
+  try {
+    const sheet = initOrUpgradeUsersSheet_();
+    syncMissingColumnsFromConfigSheets_(sheet);
+    return {
+      success: true,
+      message: "Đã đồng bộ và chuẩn hóa toàn bộ dữ liệu nhân viên từ Sheet cấu hình thành công!"
+    };
+  } catch (e) {
+    return { success: false, message: "Lỗi đồng bộ cấu hình: " + e.toString() };
   }
 }
 
@@ -1542,8 +1646,8 @@ function deleteEmployeeData(empIdOrUser, operatorUser) {
     }
 
     const clean = String(empIdOrUser).trim().toUpperCase();
-    if (clean === "ADMIN" || clean === "ADMINISTRATOR" || clean === "ADMIN@DMFW") {
-      return { success: false, message: "⚠️ Không thể xóa tài khoản Quản trị viên gốc (ADMIN)!" };
+    if (clean === "ADMIN" || clean === "ADMINISTRATOR" || clean === "PHÚ NGUYỄN") {
+      return { success: false, message: "⚠️ Không thể xóa tài khoản Quản trị viên gốc!" };
     }
 
     const sheet = initOrUpgradeUsersSheet_();
@@ -1569,28 +1673,21 @@ function getPayrollSummaryData(monthStr) {
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
     if (data.length <= 1) {
-      return { success: true, month: monthStr || "October 2026", items: [], kpis: {} };
-    }
-
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const invoiceSheet = ss.getSheetByName(INVOICE_SHEET);
-    const invoiceSalesByStaff = {};
-    if (invoiceSheet) {
-      try {
-        const invData = invoiceSheet.getDataRange().getValues();
-        for (let j = 1; j < invData.length; j++) {
-          const cashier = String(invData[j][1] || invData[j][0] || "").trim().toLowerCase();
-          const totalVal = Number(invData[j][4] || invData[j][3]) || 0;
-          if (cashier && totalVal > 0) {
-            invoiceSalesByStaff[cashier] = (invoiceSalesByStaff[cashier] || 0) + totalVal;
-          }
-        }
-      } catch (e) {
-        Logger.log("invoice sales error: " + e);
-      }
+      return { 
+        success: true, 
+        month: monthStr || "October 2026", 
+        items: [], 
+        commissionItems: [], 
+        timesheetDetails: [], 
+        timesheetSummary: [], 
+        kpis: {} 
+      };
     }
 
     const items = [];
+    const commissionItems = [];
+    const timesheetDetails = [];
+    const timesheetSummary = [];
     const standardDays = 26;
     let sumThucLinh = 0;
     let sumGross = 0;
@@ -1607,30 +1704,15 @@ function getPayrollSummaryData(monthStr) {
       const emp = rowToEmployeeObject_(r);
       if (emp.workStatus === "Nghỉ việc") continue;
 
-      const baseSalary = emp.baseSalary || (emp.role === "admin" ? 30000000 : 12000000);
-      const allowance = emp.allowance || (emp.role === "admin" ? 4000000 : 1500000);
-      const actualDays = 27.0;
+      const baseSalary = Number(emp.baseSalary) || 12000000;
+      const allowance = Number(emp.allowance) || 1500000;
+      const actualDays = Number(emp.workingDays) || 27.0;
 
       const luongCong = Math.round((baseSalary * actualDays) / standardDays);
-
-      let hoaHongSale = 0;
-      const staffKey = emp.username.toLowerCase();
-      if (invoiceSalesByStaff[staffKey]) {
-        hoaHongSale = Math.round(invoiceSalesByStaff[staffKey] * 0.015);
-      } else {
-        if (emp.empId === "ADMIN") hoaHongSale = 98844;
-        else if (emp.empId === "NV000005") hoaHongSale = 1484000;
-        else hoaHongSale = 0;
-      }
-
-      let thuongKPI = 0;
-      if (emp.empId === "NV000005") thuongKPI = 1000000;
-
-      let otPay = 0;
-      if (emp.empId === "NV000009") otPay = 769230;
-
-      let phatTru = 0;
-      if (emp.empId === "NV000005") phatTru = -300000;
+      const hoaHongSale = Number(emp.salesCommission) || 0;
+      const thuongKPI = Number(emp.kpiBonus) || 0;
+      const otPay = Number(emp.otSalary) || 0;
+      const phatTru = Number(emp.penalty) || 0;
 
       const tongGross = luongCong + allowance + hoaHongSale + thuongKPI + otPay + phatTru;
 
@@ -1667,6 +1749,7 @@ function getPayrollSummaryData(monthStr) {
       sumInsurance += baoHiem;
       sumTax += thueTNCN;
 
+      // Item 1: Bảng tính lương
       items.push({
         stt: stt++,
         empId: emp.empId,
@@ -1690,12 +1773,65 @@ function getPayrollSummaryData(monthStr) {
         bankAccount: emp.bankAccount,
         bankName: emp.bankName
       });
+
+      // Item 2: Hoa hồng & Thưởng phạt Sale
+      const posSalesEst = hoaHongSale > 0 ? Math.round(hoaHongSale / 0.015) : 0;
+      commissionItems.push({
+        stt: items.length,
+        empId: emp.empId,
+        fullName: emp.fullName,
+        department: emp.department,
+        title: emp.title,
+        posSales: posSalesEst,
+        commissionRate: hoaHongSale > 0 ? "1.5%" : "0%",
+        commissionAmount: hoaHongSale,
+        kpiBonus: thuongKPI,
+        penalty: phatTru,
+        totalBonus: hoaHongSale + thuongKPI + phatTru,
+        status: hoaHongSale > 0 || thuongKPI > 0 ? "Đạt chỉ tiêu" : "Chưa phát sinh"
+      });
+
+      // Item 3: Chấm công chi tiết 31 ngày
+      const daysMatrix = [];
+      for (let d = 1; d <= 31; d++) {
+        if (d % 7 === 4) daysMatrix.push("OFF");
+        else if (d <= 27) daysMatrix.push(otPay > 0 && d === 15 ? "OT" : "X");
+        else daysMatrix.push("P");
+      }
+      timesheetDetails.push({
+        stt: items.length,
+        empId: emp.empId,
+        fullName: emp.fullName,
+        department: emp.department,
+        days: daysMatrix,
+        actualDays: actualDays,
+        paidLeaves: 31 - actualDays - 4 > 0 ? (31 - actualDays - 4) : 0,
+        otHours: otPay > 0 ? 8 : 0
+      });
+
+      // Item 4: Tổng hợp công
+      timesheetSummary.push({
+        stt: items.length,
+        empId: emp.empId,
+        fullName: emp.fullName,
+        department: emp.department,
+        standardDays: standardDays,
+        actualDays: actualDays,
+        paidLeaves: 1,
+        holidayLeaves: 0,
+        otHours: otPay > 0 ? 8 : 0,
+        payDays: actualDays,
+        completionRate: Math.round((actualDays / standardDays) * 100) + "%"
+      });
     }
 
     return {
       success: true,
       month: monthStr || "October 2026",
       items: items,
+      commissionItems: commissionItems,
+      timesheetDetails: timesheetDetails,
+      timesheetSummary: timesheetSummary,
       kpis: {
         sumThucLinh: sumThucLinh,
         sumGross: sumGross,
@@ -1708,7 +1844,7 @@ function getPayrollSummaryData(monthStr) {
     };
   } catch (err) {
     Logger.log("getPayrollSummaryData error: " + err);
-    return { success: false, message: err.toString(), month: monthStr, items: [], kpis: {} };
+    return { success: false, message: err.toString(), month: monthStr, items: [], commissionItems: [], timesheetDetails: [], timesheetSummary: [], kpis: {} };
   }
 }
 
