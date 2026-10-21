@@ -1,0 +1,574 @@
+<!-- ==========================================================================
+     MODAL / VIEW PARTIAL: ACCOUNTING & FINANCIAL MANAGEMENT (TÀI CHÍNH & THU CHI)
+     Theo chuẩn ERP Minh Quang Enterprise & Chuẩn MISA VAS Thông tư 200/133
+     Bao gồm 6 phân hệ: Sổ quỹ, Phiếu thu, Phiếu chi, Đối soát ca, Sổ phụ NH, BCTC ngày
+     ========================================================================== -->
+
+<!-- ==========================================================================
+     1. SỔ QUỸ TIỀN MẶT (CASH BOOK - MẪU S01-DN)
+     ========================================================================== -->
+<div id="accountingCashBookModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl shadow-sm border border-emerald-100">
+                    <i class="fa-solid fa-vault"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Sổ Quỹ Tiền Mặt &amp; Két Sắt Chi Nhánh</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Mẫu S01-DN (TT200)
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi thu, chi, tồn quỹ tiền mặt theo ca và ngày tại quầy thu ngân và két sắt chi nhánh</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingCashBookModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">SỐ DƯ ĐẦU KỲ</div>
+                <div id="cashBookOpeningBalance" class="text-lg font-black text-slate-800 mt-0.5">45,200,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TỔNG THU TRONG KỲ</div>
+                <div id="cashBookTotalReceipts" class="text-lg font-black text-emerald-700 mt-0.5">185,600,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">TỔNG CHI TRONG KỲ</div>
+                <div id="cashBookTotalPayments" class="text-lg font-black text-rose-600 mt-0.5">62,350,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">TỒN QUỸ HIỆN TẠI (TK 111)</div>
+                <div id="cashBookClosingBalance" class="text-lg font-black text-blue-700 mt-0.5">168,450,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="cashBookSearchInput" oninput="filterCashBookTable()" placeholder="Tìm theo mã CT, nội dung, người nộp/nhận..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-emerald-600 bg-slate-50/50">
+                </div>
+                <select id="cashBookTypeFilter" onchange="filterCashBookTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả chứng từ (Thu &amp; Chi)</option>
+                    <option value="RECEIPT">Chỉ Phiếu Thu (PT)</option>
+                    <option value="PAYMENT">Chỉ Phiếu Chi (PC)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportCashBookExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Sổ Excel</span>
+                </button>
+                <button onclick="openCreateReceiptFromCashBook()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Phiếu Thu/Chi</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3 w-28">NGÀY GHI SỔ</th>
+                        <th class="p-3 w-32">SỐ CHỨNG TỪ</th>
+                        <th class="p-3 min-w-[240px]">DIỄN GIẢI NGHIỆP VỤ</th>
+                        <th class="p-3 w-24 text-center">TK ĐỐI ỨNG</th>
+                        <th class="p-3 text-right text-emerald-700 w-32">THU (NỢ 111)</th>
+                        <th class="p-3 text-right text-rose-600 w-32">CHI (CÓ 111)</th>
+                        <th class="p-3 text-right font-black w-36">TỒN QUỸ (VNĐ)</th>
+                        <th class="p-3 w-36 text-center">NGƯỜI THỰC HIỆN</th>
+                        <th class="p-3 text-center w-24">THAO TÁC</th>
+                    </tr>
+                </thead>
+                <tbody id="cashBookTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     2. QUẢN LÝ PHIẾU THU TIỀN MẶT (MẪU 01-TT)
+     ========================================================================== -->
+<div id="accountingReceiptsModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl shadow-sm border border-blue-100">
+                    <i class="fa-solid fa-receipt"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Danh Sách Phiếu Thu Tiền Mặt (Mẫu 01-TT)</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                            Chuẩn VAS TT200
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Quản lý biên nhận thu tiền mặt từ khách bán lẻ POS, thu hồi công nợ B2B và hoàn ứng nội bộ</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingReceiptsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">TỔNG THU HÔM NAY</div>
+                <div id="receiptsTodayTotal" class="text-lg font-black text-blue-700 mt-0.5">68,500,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">THU CÔNG NỢ B2B (TK 131)</div>
+                <div id="receiptsB2bTotal" class="text-lg font-black text-emerald-700 mt-0.5">42,000,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">THU BÁN LẺ POS (TK 511)</div>
+                <div id="receiptsRetailTotal" class="text-lg font-black text-amber-700 mt-0.5">24,500,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-purple-50 rounded-2xl border border-purple-200">
+                <div class="text-[10px] font-extrabold text-purple-800 uppercase">THU HOÀN ỨNG (TK 141)</div>
+                <div id="receiptsAdvanceTotal" class="text-lg font-black text-purple-700 mt-0.5">2,000,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="receiptsSearchInput" oninput="filterReceiptsTable()" placeholder="Tìm số PT, đối tượng, lý do thu..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-blue-600 bg-slate-50/50">
+                </div>
+                <select id="receiptsReasonFilter" onchange="filterReceiptsTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả loại thu</option>
+                    <option value="B2B">Thu nợ khách hàng B2B</option>
+                    <option value="RETAIL">Thu tiền nộp ca POS</option>
+                    <option value="ADVANCE">Thu hoàn ứng nhân viên</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportReceiptsExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Excel</span>
+                </button>
+                <button onclick="openCreateReceiptModal()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Phiếu Thu Mới</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3 w-32">SỐ PHIẾU THU</th>
+                        <th class="p-3 w-28">NGÀY THU</th>
+                        <th class="p-3 min-w-[200px]">NGƯỜI / ĐỐI TƯỢNG NỘP TIỀN</th>
+                        <th class="p-3 min-w-[240px]">LÝ DO THU TIỀN</th>
+                        <th class="p-3 text-right font-black text-emerald-700 w-36">SỐ TIỀN (VNĐ)</th>
+                        <th class="p-3 text-center w-28">ĐỊNH KHOẢN</th>
+                        <th class="p-3 text-center w-28">TRẠNG THÁI</th>
+                        <th class="p-3 text-center w-24">THAO TÁC</th>
+                    </tr>
+                </thead>
+                <tbody id="receiptsTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     3. QUẢN LÝ PHIẾU CHI TIỀN MẶT (MẪU 02-TT)
+     ========================================================================== -->
+<div id="accountingPaymentsModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-xl shadow-sm border border-rose-100">
+                    <i class="fa-solid fa-money-bill-transfer"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Danh Sách Phiếu Chi Tiền Mặt (Mẫu 02-TT)</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                            Chuẩn VAS TT200
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi chi trả nhà cung cấp, chi phí vận hành cửa hàng, điện nước và chi tạm ứng công tác</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingPaymentsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">TỔNG CHI HÔM NAY</div>
+                <div id="paymentsTodayTotal" class="text-lg font-black text-rose-600 mt-0.5">28,400,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">THANH TOÁN NCC (TK 331)</div>
+                <div id="paymentsVendorTotal" class="text-lg font-black text-amber-700 mt-0.5">18,500,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">CHI PHÍ VẬN HÀNH (TK 642)</div>
+                <div id="paymentsOpexTotal" class="text-lg font-black text-blue-700 mt-0.5">7,900,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">TẠM ỨNG NHÂN VIÊN (TK 141)</div>
+                <div id="paymentsAdvanceTotal" class="text-lg font-black text-slate-800 mt-0.5">2,000,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="paymentsSearchInput" oninput="filterPaymentsTable()" placeholder="Tìm số PC, đơn vị thụ hưởng, lý do chi..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-rose-600 bg-slate-50/50">
+                </div>
+                <select id="paymentsTypeFilter" onchange="filterPaymentsTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả khoản chi</option>
+                    <option value="VENDOR">Chi trả NCC (331)</option>
+                    <option value="OPEX">Chi phí hoạt động (642)</option>
+                    <option value="ADVANCE">Tạm ứng nhân sự (141)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportPaymentsExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Excel</span>
+                </button>
+                <button onclick="openCreatePaymentModal()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Phiếu Chi Mới</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3 w-32">SỐ PHIẾU CHI</th>
+                        <th class="p-3 w-28">NGÀY CHI</th>
+                        <th class="p-3 min-w-[200px]">NGƯỜI NHẬN / ĐƠN VỊ THỤ HƯỞNG</th>
+                        <th class="p-3 min-w-[240px]">LÝ DO CHI TIỀN</th>
+                        <th class="p-3 text-right font-black text-rose-600 w-36">SỐ TIỀN CHI (VNĐ)</th>
+                        <th class="p-3 text-center w-28">ĐỊNH KHOẢN</th>
+                        <th class="p-3 text-center w-32">NGƯỜI DUYỆT CHI</th>
+                        <th class="p-3 text-center w-24">THAO TÁC</th>
+                    </tr>
+                </thead>
+                <tbody id="paymentsTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     4. ĐỐI SOÁT CA BÁN HÀNG & BÀN GIAO TIỀN THU NGÂN (SHIFT RECONCILIATION)
+     ========================================================================== -->
+<div id="accountingShiftReconcileModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-lime-50 text-lime-700 flex items-center justify-center text-xl shadow-sm border border-lime-200">
+                    <i class="fa-solid fa-scale-balanced"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Biên Bản Đối Soát Ca Bán Hàng &amp; Bàn Giao Tiền Thu Ngân</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-lime-50 text-lime-800 border border-lime-300">
+                            Kiểm Đếm Cuối Ca
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Đối chiếu doanh thu máy POS với tiền mặt thực kiểm đếm tại két, xác nhận chênh lệch thừa thiếu</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingShiftReconcileModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">TỔNG DOANH SỐ CA</div>
+                <div id="shiftTotalRevenue" class="text-lg font-black text-slate-800 mt-0.5">34,820,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TIỀN MẶT THỰC ĐẾM</div>
+                <div id="shiftCashActual" class="text-lg font-black text-emerald-700 mt-0.5">18,250,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">CHUYỂN KHOẢN &amp; VIETQR</div>
+                <div id="shiftTransferActual" class="text-lg font-black text-blue-700 mt-0.5">16,570,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-lime-50 rounded-2xl border border-lime-300">
+                <div class="text-[10px] font-extrabold text-lime-900 uppercase">CHÊNH LỆCH THỪA / THIẾU</div>
+                <div id="shiftVarianceStatus" class="text-lg font-black text-emerald-600 mt-0.5">0 ₫ (Khớp 100%)</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="shiftSearchInput" oninput="filterShiftTable()" placeholder="Tìm theo mã ca, thu ngân, chi nhánh..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-lime-600 bg-slate-50/50">
+                </div>
+                <select id="shiftNameFilter" onchange="filterShiftTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả ca trực</option>
+                    <option value="SANG">Ca Sáng (07:00 - 15:00)</option>
+                    <option value="CHIEU">Ca Chiều (15:00 - 22:30)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportShiftReconcileExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Biên Bản Excel</span>
+                </button>
+                <button onclick="openCreateShiftReconcileModal()" class="px-4 py-2 rounded-xl bg-lime-700 hover:bg-lime-800 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Biên Bản Ca Mới</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3 w-32">MÃ PHIẾU CA</th>
+                        <th class="p-3 w-28">CA TRỰC</th>
+                        <th class="p-3 w-36">THU NGÂN PHỤ TRÁCH</th>
+                        <th class="p-3 text-right w-32">DOANH SỐ POS</th>
+                        <th class="p-3 text-right font-bold text-emerald-700 w-32">TIỀN MẶT THỰC ĐẾM</th>
+                        <th class="p-3 text-right font-bold text-blue-700 w-32">TIỀN CK / QR</th>
+                        <th class="p-3 text-center font-bold w-28">CHÊNH LỆCH</th>
+                        <th class="p-3 text-center w-28">TRẠNG THÁI</th>
+                        <th class="p-3 text-center w-24">THAO TÁC</th>
+                    </tr>
+                </thead>
+                <tbody id="shiftTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     5. SỔ PHỤ NGÂN HÀNG & ĐỐI SOÁT VIETQR (BANK STATEMENTS)
+     ========================================================================== -->
+<div id="accountingBankStatementModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-cyan-50 text-cyan-600 flex items-center justify-center text-xl shadow-sm border border-cyan-100">
+                    <i class="fa-solid fa-building-columns"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Sổ Phụ Ngân Hàng &amp; Đối Soát Giao Dịch VietQR</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200">
+                            VietQR Auto Reconcile
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Sao kê tài khoản ngân hàng doanh nghiệp, đối soát tự động biến động số dư và giao dịch quét mã QR</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingBankStatementModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-cyan-50 rounded-2xl border border-cyan-200">
+                <div class="text-[10px] font-extrabold text-cyan-800 uppercase">SỐ DƯ TÀI KHOẢN (TK 112)</div>
+                <div id="bankClosingBalance" class="text-lg font-black text-cyan-700 mt-0.5">520,400,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TỔNG TIỀN VÀO (CREDIT +)</div>
+                <div id="bankTotalCredit" class="text-lg font-black text-emerald-700 mt-0.5">95,200,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">TỔNG TIỀN RA (DEBIT -)</div>
+                <div id="bankTotalDebit" class="text-lg font-black text-rose-600 mt-0.5">35,000,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-purple-50 rounded-2xl border border-purple-200">
+                <div class="text-[10px] font-extrabold text-purple-800 uppercase">TỶ LỆ KHỚP QR TỰ ĐỘNG</div>
+                <div id="bankReconcileRate" class="text-lg font-black text-purple-700 mt-0.5">100% (42/42 GD)</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="bankSearchInput" oninput="filterBankTable()" placeholder="Tìm mã GD, nội dung chuyển khoản, mã đơn..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-cyan-600 bg-slate-50/50">
+                </div>
+                <select id="bankAccountFilter" onchange="filterBankTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả tài khoản NH</option>
+                    <option value="MB">MB Bank - 0388.999.888</option>
+                    <option value="VCB">Vietcombank - 0011.0022.3344</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="syncBankWebhook()" class="px-3.5 py-2 rounded-xl border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                    <i class="fa-solid fa-rotate text-cyan-600"></i>
+                    <span>Đồng Bộ Sao Kê</span>
+                </button>
+                <button onclick="exportBankStatementExcel()" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-xs"></i>
+                    <span>Xuất Sao Kê Excel</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3 w-36">MÃ GIAO DỊCH</th>
+                        <th class="p-3 w-36">THỜI GIAN GD</th>
+                        <th class="p-3 w-32">TÀI KHOẢN NH</th>
+                        <th class="p-3 text-right font-black text-emerald-700 w-32">GHI CÓ (+ THU)</th>
+                        <th class="p-3 text-right font-black text-rose-600 w-32">GHI NỢ (- CHI)</th>
+                        <th class="p-3 min-w-[260px]">NỘI DUNG CHUYỂN KHOẢN</th>
+                        <th class="p-3 w-32 text-center">HÓA ĐƠN KHỚP</th>
+                        <th class="p-3 text-center w-28">TRẠNG THÁI</th>
+                    </tr>
+                </thead>
+                <tbody id="bankStatementTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     6. BÁO CÁO TÀI CHÍNH NGÀY & CÂN ĐỐI THU CHI (DAILY FINANCIALS & P&L)
+     ========================================================================== -->
+<div id="accountingDailyFinancialsModal" class="modal-overlay erp-fullscreen-modal accounting-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4 shrink-0">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl shadow-sm border border-amber-100">
+                    <i class="fa-solid fa-chart-pie"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Báo Cáo Tài Chính Ngày &amp; Cân Đối Thu Chi Siêu Thị</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                            P&amp;L Daily Summary
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Tổng hợp doanh thu, giá vốn hàng bán, chi phí quản lý vận hành và lợi nhuận thuần trong ngày</p>
+                </div>
+            </div>
+            <button onclick="closeAccountingModal('accountingDailyFinancialsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" title="Đóng">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4 shrink-0">
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TỔNG DOANH THU THUẦN</div>
+                <div id="pnlRevenueTotal" class="text-lg font-black text-emerald-700 mt-0.5">125,800,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-orange-50 rounded-2xl border border-orange-200">
+                <div class="text-[10px] font-extrabold text-orange-800 uppercase">GIÁ VỐN HÀNG BÁN (COGS)</div>
+                <div id="pnlCogsTotal" class="text-lg font-black text-orange-600 mt-0.5">82,400,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">TỔNG CHI PHÍ VẬN HÀNH (OPEX)</div>
+                <div id="pnlOpexTotal" class="text-lg font-black text-rose-600 mt-0.5">11,200,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">LỢI NHUẬN THUẦN TRƯỚC THUẾ</div>
+                <div id="pnlNetProfit" class="text-lg font-black text-blue-700 mt-0.5">32,200,000 ₫ (25.6%)</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5 shrink-0">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <span class="text-xs font-bold text-slate-700">Ngày báo cáo:</span>
+                <input type="date" id="pnlDateInput" value="2026-10-20" onchange="filterPnlReport()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                <select id="pnlStoreFilter" onchange="filterPnlReport()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Toàn chuỗi hệ thống (HN &amp; HCM)</option>
+                    <option value="HN">Store Hanoi Centre (RGSTBP)</option>
+                    <option value="HCM">Store Thao Dien (RGSTB)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportDailyFinancialsPdf()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-file-pdf text-rose-600"></i>
+                    <span>Xuất PDF</span>
+                </button>
+                <button onclick="exportDailyFinancialsExcel()" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                    <i class="fa-solid fa-file-excel text-xs"></i>
+                    <span>Xuất Báo Cáo Excel</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- P&L Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex-1 overflow-y-auto erp-fullscreen-table-wrap">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 w-16 text-center">MÃ SỐ</th>
+                        <th class="p-3 min-w-[260px]">CHỈ TIÊU KẾ TOÁN TÀI CHÍNH</th>
+                        <th class="p-3 w-28 text-center">THUYẾT MINH</th>
+                        <th class="p-3 text-right w-36 font-bold">SỐ HÔM NAY (VNĐ)</th>
+                        <th class="p-3 text-right w-36 font-bold">LŨY KẾ THÁNG (VNĐ)</th>
+                        <th class="p-3 text-center w-28">% DOANH THU</th>
+                    </tr>
+                </thead>
+                <tbody id="dailyFinancialsTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>

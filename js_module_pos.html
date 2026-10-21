@@ -189,6 +189,236 @@
                 window.findProductInCache = findProductInCache;
 
 
+                // --- HÀM KIỂM TRA ĐƠN VỊ TÍNH THEO CÂN ĐO (KG, KILOGRAM, G, GR) ---
+                function isWeightUnit(unit) {
+                    if (!unit) return false;
+                    const u = String(unit).trim().toLowerCase().replace(/\.+$/, '');
+                    return u === 'kg' || u === 'kilogram' || u === 'kilo' || u === 'kgs' ||
+                           u === 'g' || u === 'gr' || u === 'gram' || u === 'grams' ||
+                           u === 'lang' || u === 'lạng';
+                }
+                window.isWeightUnit = isWeightUnit;
+
+                // --- BIẾN & CONTROLLER MÀN HÌNH NHẬP SỐ LƯỢNG HÀNG CÂN (WEIGHT QTY MODAL) ---
+                var activeWeightProduct = null;
+                var isWeightInputFresh = true;
+
+                function openWeightQtyModal(product) {
+                    if (!product) return;
+                    activeWeightProduct = product;
+                    isWeightInputFresh = true;
+
+                    const modal = document.getElementById('weightQtyModal');
+                    if (!modal) {
+                        const customQty = prompt(`Nhập số lượng / trọng lượng cho [${product.v || product.i}] (${product.u || 'kg'}):`, "1");
+                        if (customQty !== null) {
+                            const parsed = parseFloat(customQty);
+                            if (!isNaN(parsed) && parsed > 0) {
+                                addProductWithCustomQty(product, parsed);
+                            }
+                        }
+                        return;
+                    }
+
+                    const unit = String(product.u || product.unit || 'Kg').trim();
+                    const isGram = (unit.toLowerCase() === 'g' || unit.toLowerCase() === 'gr' || unit.toLowerCase() === 'gram' || unit.toLowerCase() === 'grams');
+
+                    // Cập nhật thông tin sản phẩm
+                    const nameEl = document.getElementById('weightModalProdName');
+                    if (nameEl) nameEl.innerText = product.v || product.e || product.name || 'Sản phẩm';
+
+                    const skuEl = document.getElementById('weightModalProdCode');
+                    if (skuEl) skuEl.innerText = `SKU: ${product.i || '-'}`;
+
+                    const bcEl = document.getElementById('weightModalBarcode');
+                    if (bcEl) bcEl.innerText = `Barcode: ${product.b || '-'}`;
+
+                    const badgeEl = document.getElementById('weightModalUnitBadge');
+                    if (badgeEl) badgeEl.innerText = unit.toUpperCase();
+
+                    const suffixEl = document.getElementById('weightModalUnitSuffix');
+                    if (suffixEl) suffixEl.innerText = unit.toLowerCase();
+
+                    // Tính đơn giá theo kho hiện tại
+                    const loc = getSelectedLocation();
+                    const rawData = {
+                        pHN: cleanParse(product.pHN), wHN: cleanParse(product.wHN),
+                        pHCM: cleanParse(product.pHCM), wHCM: cleanParse(product.wHCM)
+                    };
+                    let vRate = String(product.t || "").includes('8') ? 0.08 : (String(product.t || "").includes('10') ? 0.10 : 0);
+                    let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
+                    let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
+                    let priceWithVat = 0;
+                    if (val1 > 0 && val2 > 0) priceWithVat = Math.max(val1, val2);
+                    else if (val2 > 0) priceWithVat = val2;
+                    else if (val1 > 0) priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+
+                    const priceEl = document.getElementById('weightModalUnitPrice');
+                    if (priceEl) priceEl.innerText = `${formatCurrency(priceWithVat)} / ${unit}`;
+
+                    // Tạo nhanh các phím chọn khối lượng
+                    const presetsContainer = document.getElementById('weightPresetsContainer');
+                    if (presetsContainer) {
+                        if (isGram) {
+                            presetsContainer.innerHTML = `
+                                <button type="button" onclick="setWeightPreset(50)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">50g</button>
+                                <button type="button" onclick="setWeightPreset(100)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">100g</button>
+                                <button type="button" onclick="setWeightPreset(200)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">200g</button>
+                                <button type="button" onclick="setWeightPreset(250)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">250g</button>
+                                <button type="button" onclick="setWeightPreset(300)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">300g</button>
+                                <button type="button" onclick="setWeightPreset(500)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">500g</button>
+                                <button type="button" onclick="adjustWeightDelta(50)" class="py-1 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition">+50g</button>
+                                <button type="button" onclick="adjustWeightDelta(100)" class="py-1 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition">+100g</button>
+                            `;
+                        } else {
+                            presetsContainer.innerHTML = `
+                                <button type="button" onclick="setWeightPreset(0.25)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">0.25 kg</button>
+                                <button type="button" onclick="setWeightPreset(0.5)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">0.5 kg</button>
+                                <button type="button" onclick="setWeightPreset(0.75)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">0.75 kg</button>
+                                <button type="button" onclick="setWeightPreset(1)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">1.0 kg</button>
+                                <button type="button" onclick="setWeightPreset(1.5)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">1.5 kg</button>
+                                <button type="button" onclick="setWeightPreset(2)" class="py-1 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition">2.0 kg</button>
+                                <button type="button" onclick="adjustWeightDelta(0.1)" class="py-1 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition">+0.1</button>
+                                <button type="button" onclick="adjustWeightDelta(0.5)" class="py-1 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition">+0.5</button>
+                            `;
+                        }
+                    }
+
+                    // Điền giá trị khởi tạo
+                    const input = document.getElementById('weightQtyInput');
+                    if (input) {
+                        input.value = isGram ? '100' : '1';
+                        updateWeightModalLiveTotal();
+                    }
+
+                    // Mở modal
+                    modal.classList.remove('hidden');
+                    modal.style.display = 'flex';
+
+                    setTimeout(() => {
+                        if (input) {
+                            input.focus();
+                            input.select();
+                        }
+                    }, 100);
+                }
+                window.openWeightQtyModal = openWeightQtyModal;
+
+                function closeWeightQtyModal() {
+                    const modal = document.getElementById('weightQtyModal');
+                    if (modal) {
+                        modal.style.display = 'none';
+                        modal.classList.add('hidden');
+                    }
+                    activeWeightProduct = null;
+                    const bInput = document.getElementById('barcodeInput');
+                    if (bInput && !bInput.disabled) {
+                        bInput.value = '';
+                        bInput.focus();
+                    }
+                }
+                window.closeWeightQtyModal = closeWeightQtyModal;
+
+                function updateWeightModalLiveTotal() {
+                    if (!activeWeightProduct) return;
+                    const input = document.getElementById('weightQtyInput');
+                    const totalEl = document.getElementById('weightModalLineTotal');
+                    const qty = parseFloat(input ? input.value : 0) || 0;
+
+                    const loc = getSelectedLocation();
+                    const rawData = {
+                        pHN: cleanParse(activeWeightProduct.pHN), wHN: cleanParse(activeWeightProduct.wHN),
+                        pHCM: cleanParse(activeWeightProduct.pHCM), wHCM: cleanParse(activeWeightProduct.wHCM)
+                    };
+                    let vRate = String(activeWeightProduct.t || "").includes('8') ? 0.08 : (String(activeWeightProduct.t || "").includes('10') ? 0.10 : 0);
+
+                    let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
+                    let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
+
+                    let priceWithVat = 0;
+                    if (val1 > 0 && val2 > 0) {
+                        priceWithVat = Math.max(val1, val2);
+                    } else if (val2 > 0) {
+                        priceWithVat = val2;
+                    } else if (val1 > 0) {
+                        priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                    }
+
+                    const lineTotal = priceWithVat * qty;
+                    if (totalEl) totalEl.innerText = formatCurrency(lineTotal);
+                }
+                window.updateWeightModalLiveTotal = updateWeightModalLiveTotal;
+
+                function setWeightPreset(val) {
+                    const input = document.getElementById('weightQtyInput');
+                    if (!input) return;
+                    input.value = val;
+                    isWeightInputFresh = false;
+                    updateWeightModalLiveTotal();
+                    input.focus();
+                }
+                window.setWeightPreset = setWeightPreset;
+
+                function adjustWeightDelta(delta) {
+                    const input = document.getElementById('weightQtyInput');
+                    if (!input) return;
+                    let curr = parseFloat(input.value) || 0;
+                    curr = Math.max(0.001, Math.round((curr + delta) * 1000) / 1000);
+                    input.value = curr;
+                    isWeightInputFresh = false;
+                    updateWeightModalLiveTotal();
+                    input.focus();
+                }
+                window.adjustWeightDelta = adjustWeightDelta;
+
+                function weightNumpadClick(key) {
+                    const input = document.getElementById('weightQtyInput');
+                    if (!input) return;
+                    if (key === 'C') {
+                        input.value = '';
+                        isWeightInputFresh = false;
+                    } else if (key === '⌫') {
+                        input.value = input.value.slice(0, -1);
+                    } else {
+                        if (isWeightInputFresh) {
+                            if (key === '.') input.value = '0.';
+                            else input.value = key;
+                            isWeightInputFresh = false;
+                        } else {
+                            if (key === '.' && input.value.includes('.')) return;
+                            input.value += key;
+                        }
+                    }
+                    updateWeightModalLiveTotal();
+                }
+                window.weightNumpadClick = weightNumpadClick;
+
+                function confirmWeightQty() {
+                    if (!activeWeightProduct) return closeWeightQtyModal();
+                    const input = document.getElementById('weightQtyInput');
+                    const qty = parseFloat(input ? input.value : 0);
+
+                    if (isNaN(qty) || qty <= 0) {
+                        if (typeof showToast === 'function') showToast("Vui lòng nhập khối lượng / số lượng lớn hơn 0!", "warning");
+                        if (input) {
+                            input.focus();
+                            input.select();
+                        }
+                        return;
+                    }
+
+                    const prod = activeWeightProduct;
+                    const unit = prod.u || prod.unit || 'Kg';
+                    closeWeightQtyModal();
+
+                    // Thêm vào giỏ (tạo dòng mới trên cùng) với số lượng đã nhập
+                    addProductWithCustomQty(prod, qty);
+                    if (typeof showToast === 'function') {
+                        showToast(`✅ Đã thêm: ${prod.v || prod.nameVn || prod.i} (${qty} ${unit})`, 'success');
+                    }
+                }
+                window.confirmWeightQty = confirmWeightQty;
+
                 // --- XỬ LÝ QUÉT MÃ HÀNG LOẠT & MÃ CÂN (LOGIC ƯU TIÊN KG/G) ---
                 function handleBatchScan(inputString) {
                     if (!isDataReady) return showToast("Đang tải dữ liệu...", "error");
@@ -202,9 +432,11 @@
                     codes.forEach(code => {
                         let foundProduct = null;
                         let scanQty = 1;
+                        let isScaleBarcode = false;
 
                         // --- TRƯỜNG HỢP A: MÃ CÂN (Bắt đầu bằng 23 và dài 13 ký tự) ---
                         if (code.startsWith('23') && code.length === 13) {
+                            isScaleBarcode = true;
                             // 1. Tách mã: Lấy 6 ký tự từ vị trí 2 đến 8 (VD: 160121 từ 23160121...)
                             const productCodeFragment = code.substring(2, 8);
 
@@ -221,7 +453,7 @@
                                 // BƯỚC 1: Tìm sản phẩm có đơn vị là Kg, G, Gr trước
                                 let priorityMatch = candidates.find(p => {
                                     const u = String(p.u || '').toLowerCase();
-                                    return u === 'kg' || u === 'g' || u === 'gr' || u === 'gram';
+                                    return isWeightUnit(u);
                                 });
 
                                 // BƯỚC 2: Nếu không thấy mã cân, mới tìm mã PCS
@@ -232,12 +464,12 @@
                                 // BƯỚC 3: Nếu vẫn không thấy, lấy cái đầu tiên tìm được
                                 foundProduct = priorityMatch || candidates[0];
 
-                                // --- TÍNH TOÁN SỐ LƯỢNG ---
+                                // --- TÍNH TOÁN SỐ LƯỢNG TỪ TEM CÂN ---
                                 if (foundProduct) {
                                     const unitLower = String(foundProduct.u || '').toLowerCase();
-                                    if (unitLower === 'kg') {
+                                    if (unitLower === 'kg' || unitLower === 'kilogram' || unitLower === 'kilo') {
                                         scanQty = weightRaw / 1000; // 450 -> 0.45 kg
-                                    } else if (unitLower === 'g' || unitLower === 'gr') {
+                                    } else if (unitLower === 'g' || unitLower === 'gr' || unitLower === 'gram') {
                                         scanQty = weightRaw;        // 450 -> 450 g
                                     } else {
                                         if (weightRaw > 100) {
@@ -256,8 +488,15 @@
                         }
 
                         if (foundProduct) {
-                            addToCartProcess(foundProduct, scanQty);
-                            successCount++;
+                            const unit = foundProduct.u || foundProduct.unit;
+                            // NẾU NGƯỜI DÙNG NHẬP MÃ THỦ CÔNG/MÃ THƯỜNG & LÀ HÀNG CÂN (KG/G/GR) -> MỞ POPUP NHẬP SỐ LƯỢNG
+                            // NẾU SCAN BẰNG DẠNG TEM CÂN TRUYỀN THỐNG (23...) -> TỰ ĐỘNG THÊM NGAY KHÔNG CẦN MỞ MÀN HÌNH NHẬP SỐ LƯỢNG
+                            if (!isScaleBarcode && isWeightUnit(unit)) {
+                                openWeightQtyModal(foundProduct);
+                            } else {
+                                addToCartProcess(foundProduct, scanQty);
+                                successCount++;
+                            }
                         } else {
                             console.warn("Không tìm thấy mã:", code);
                             failCount++;
@@ -267,7 +506,7 @@
                     if (successCount > 0) {
                         showToast(`Đã thêm ${successCount} sản phẩm vào bảng.`, "success");
                         // Tự động xóa các ô tìm kiếm nếu có
-                        const inputs = ['mobileSearch', 'headerSearchInput', 'searchInput'];
+                        const inputs = ['mobileSearch', 'headerSearchInput', 'searchInput', 'barcodeInput'];
                         inputs.forEach(id => {
                             const el = document.getElementById(id);
                             if (el) {
@@ -281,18 +520,13 @@
                 }
                 window.handleBatchScan = handleBatchScan;
 
-                // --- HÀM THÊM VÀO GIỎ & GHI LOG (CHUẨN) ---
+                // --- HÀM THÊM VÀO GIỎ & GHI LOG (KHÔNG CỘNG DỒN, MỖI LẦN LÀ 1 DÒNG MỚI ĐỘC LẬP) ---
                 function addToCartProcess(product, qtyToAdd) {
-                    const existingIdx = tableData.findIndex(row => row.itemNumber === product.i);
-                    if (existingIdx !== -1) {
-                        const newQty = (parseFloat(tableData[existingIdx].quantity) || 0) + (parseFloat(qtyToAdd) || 1);
-                        updateQuantity(existingIdx, newQty);
-                    } else {
-                        addProductWithCustomQty(product, qtyToAdd);
-                    }
+                    // Không tự cộng dồn khi trùng mã hàng mà thêm thành 1 dòng mới trên cùng
+                    addProductWithCustomQty(product, qtyToAdd);
                 }
 
-                // --- CẬP NHẬT: HÀM BATCH SCAN AN TOÀN VÀ ĐẦY ĐỦ CỘT ---
+                // --- CẬP NHẬT: HÀM THÊM SẢN PHẨM VÀO BẢNG (LUÔN CHÈN LÊN TRÊN CÙNG UNSHIFT) ---
                 function addProductWithCustomQty(i, customQty) {
                     const loc = getSelectedLocation();
                     const rawData = {
@@ -327,7 +561,8 @@
                         priceNoVat = 0;
                     }
 
-                    tableData.push({
+                    // unshift chèn dòng mới lên trên cùng thay vì push xuống dòng cuối
+                    tableData.unshift({
                         itemNumber: i.i || "",
                         barcode: i.b || "",
                         nameEn: i.e || "",
@@ -357,10 +592,14 @@
                     return parseFloat(str) || 0;
                 }
 
-                // --- CẬP NHẬT: HÀM THÊM SẢN PHẨM VÀO BẢNG ---
+                // --- CẬP NHẬT: HÀM THÊM SẢN PHẨM VÀO BẢNG (KIỂM TRA HÀNG CÂN) ---
                 function addProductToTable(i) {
-                    addProductWithCustomQty(i, 1);
-                    showToast(`Đã thêm: ${i.i || i.v || ''}`, "success");
+                    if (isWeightUnit(i.u || i.unit)) {
+                        openWeightQtyModal(i);
+                    } else {
+                        addProductWithCustomQty(i, 1);
+                        showToast(`Đã thêm: ${i.i || i.v || ''}`, "success");
+                    }
                 }
                 // --- HÀM CẬP NHẬT GIÁ KHI ĐỔI VÙNG (HÀ NỘI / TP.HCM) ---
                 function updatePricesByLocation() {
@@ -420,7 +659,12 @@
 
                     if (!tableData.length) {
                         tbody.innerHTML = '';
-                        if (emptyState) emptyState.style.display = 'block';
+                        if (emptyState) {
+                            emptyState.style.display = 'block';
+                            if (typeof updatePosEmptyState === 'function') {
+                                updatePosEmptyState(!!window.isDataReady || (Array.isArray(window.productCache) && window.productCache.length > 0));
+                            }
+                        }
                         calculateTotal();
                         return;
                     }
@@ -614,7 +858,38 @@
                 }
 
                 function removeRow(i) { tableData.splice(i, 1); renderTable(); }
-                function clearTable() { tableData = []; document.getElementById('discountInput').value = 0; document.getElementById('imageGallery').innerHTML = ''; renderTable(); }
+                function clearTable() {
+                    tableData = [];
+                    const disc = document.getElementById('discountInput');
+                    if (disc) disc.value = 0;
+                    const gal = document.getElementById('imageGallery');
+                    if (gal) gal.innerHTML = '';
+                    renderTable();
+                    calculateTotal();
+                }
+
+                // --- HÀM XÓA NHANH TOÀN BỘ SẢN PHẨM TRONG BẢNG ---
+                function quickClearTable() {
+                    if (!tableData || tableData.length === 0) {
+                        showToast("Bảng hàng hóa hiện đang trống!", "info");
+                        return;
+                    }
+                    confirmAction(
+                        `Xác nhận xóa nhanh toàn bộ <b>${tableData.length}</b> sản phẩm trong bảng?`,
+                        () => {
+                            clearTable();
+                            const bInput = document.getElementById('barcodeInput');
+                            if (bInput) {
+                                bInput.value = '';
+                                bInput.focus();
+                            }
+                            showToast("Đã xóa sạch toàn bộ sản phẩm trong bảng!", "success");
+                        },
+                        "Xóa nhanh bảng hàng hóa",
+                        "Xóa toàn bộ",
+                        true
+                    );
+                }
 
                 // --- HỖ TRỢ THÊM DÒNG & FOCUS SCAN ---
                 function focusScanOrAdd() {
@@ -632,10 +907,13 @@
                 }
                 // --- FORMAT TIỀN TỆ CHUẨN VIỆT NAM (DẤU CHẤM PHÂN CÁCH) ---
                 function formatCurrency(n) {
-                    // Sử dụng locale 'vi-VN' để có dấu chấm phân cách hàng nghìn
+                    if (n === null || n === undefined) return '0';
+                    let num = typeof n === 'number' ? n : parseFloat(String(n).replace(/,/g, '').replace(/[^\d.-]/g, ''));
+                    if (isNaN(num)) return '0';
+                    // Sử dụng locale 'vi-VN' để có dấu chấm phân cách hàng nghìn (chỉ số, không kèm ký hiệu để tránh trùng lặp)
                     return new Intl.NumberFormat('vi-VN', {
                         maximumFractionDigits: 0
-                    }).format(n);
+                    }).format(num);
                 }
                 function showToast(m, t = 'info') { const x = document.getElementById('toast'); if (x) { x.innerText = m; x.className = "show " + t; setTimeout(() => x.className = x.className.replace("show", ""), 3000); } }
                 // Tự động focus vào ô Scan khi click ra ngoài, NHƯNG trừ các ô nhập liệu khác ra
@@ -662,7 +940,9 @@
                         !isModalOpen('warehouseModal_Dyn') &&
                         !isModalOpen('bomModal') &&
                         !isModalOpen('deliveryModal') &&
+                        !isModalOpen('weightQtyModal') &&
 
+                        !e.target.closest('#weightQtyModal') &&
                         !e.target.closest('.modal-scroll-container') &&
                         !e.target.closest('.modal-center-content') &&
                         !e.target.closest('#generalInfoModal') &&
@@ -1458,11 +1738,6 @@
                     });
                 }
 
-                // Hàm format tiền tệ (hỗ trợ)
-                function formatCurrency(num) {
-                    return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num);
-                }
-
                 /* =========================================================
                   FIX LOGIC: DOWNLOAD PDF/EXCEL & MODAL
                   ========================================================= */
@@ -2186,9 +2461,18 @@
                 window.closeSuspendJournalActionModal = closeSuspendJournalActionModal;
                 window.handleBatchScan = handleBatchScan;
                 window.findProductInCache = findProductInCache;
-                window.getSelectedLocation = getSelectedLocation;
-                window.updatePricesByLocation = updatePricesByLocation;
                 window.addProductWithCustomQty = addProductWithCustomQty;
+                window.openWeightQtyModal = openWeightQtyModal;
+                window.closeWeightQtyModal = closeWeightQtyModal;
+                window.confirmWeightQty = confirmWeightQty;
+                window.confirmWeightQtyModal = confirmWeightQty;
+                window.isWeightUnit = isWeightUnit;
+                window.updateWeightModalLiveTotal = updateWeightModalLiveTotal;
+                window.setWeightPreset = setWeightPreset;
+                window.adjustWeightDelta = adjustWeightDelta;
+                window.weightNumpadClick = weightNumpadClick;
+                window.clearTable = clearTable;
+                window.quickClearTable = quickClearTable;
 
                 //# sourceURL=js_module_pos.js
 </script>

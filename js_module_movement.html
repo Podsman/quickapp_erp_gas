@@ -1,0 +1,545 @@
+<!-- JAVASCRIPT MODULE: Movement Workspace & Dynamics 365 CSV Export -->
+<script>
+    // ==========================================================================
+    // MOVEMENT WORKSPACE CONTROLLER
+    // ==========================================================================
+    let movementTableData = [];
+    let movementWarehouseList = [
+        { code: 'RGSHBT', label: 'Store Hai Bà Trưng (RGSHBT)', wh: 'S02_11', site: 'SGNAHBT' },
+        { code: 'RGSSYR', label: 'Store Syrena (RGSSYR)', wh: 'S01_11', site: 'SGNASYR' },
+        { code: 'RGSTHD', label: 'Store Thảo Điền (RGSTHD)', wh: 'S03_11', site: 'SGNATHD' },
+        { code: 'RGSCRV', label: 'Store Phú Mỹ Hưng (RGSCRV)', wh: 'S04_11', site: 'SGNACRV' },
+        { code: 'RGSSGC', label: 'Store Saigon Centre (RGSSGC)', wh: 'S05_11', site: 'SGNASGC' },
+        { code: 'WHHN01', label: 'Kho Tổng Hà Nội (WHHN01)', wh: 'W01', site: 'HANWH01' },
+        { code: 'WHHCM01', label: 'Kho Tổng TP.HCM (WHHCM01)', wh: 'W02', site: 'HCMWH01' }
+    ];
+    let movementReasonList = [
+        { code: 'CO01', label: 'CO01 - Hàng hư hỏng / Bể vỡ (Damaged)' },
+        { code: 'CO02', label: 'CO02 - Hàng cận date / Hết hạn (Expired)' },
+        { code: 'CO03', label: 'CO03 - Hàng mẫu thử / Tasting (Sample)' },
+        { code: 'CO04', label: 'CO04 - Xuất điều chuyển nội bộ (Internal Transfer)' },
+        { code: 'CO05', label: 'CO05 - Đóng gói Giỏ quà Hamper (Hamper Assembly)' },
+        { code: 'CO06', label: 'CO06 - Xuất sử dụng tại chỗ / Bếp (Internal Use)' },
+        { code: 'NA', label: 'NA - Không xác định (Not Available)' }
+    ];
+    let movementScannerInstance = null;
+
+    // --- MỞ WORKSPACE XUẤT MOVEMENT ---
+    window.openMovementWorkspace = function() {
+        // Đóng dashboard hub và retail pos
+        if (typeof closeDashboardHub === 'function') closeDashboardHub();
+        const hub = document.getElementById('dashboardHubLayer');
+        if (hub) hub.style.display = 'none';
+
+        const rpos = document.getElementById('retailPosLayer');
+        if (rpos) rpos.style.display = 'none';
+
+        const workspace = document.getElementById('movementMainWorkspace');
+        if (workspace) {
+            workspace.style.display = 'flex';
+        }
+
+        // Khởi tạo ngày hiện tại
+        const dateInput = document.getElementById('moveWorkDate');
+        if (dateInput && !dateInput.value) {
+            dateInput.valueAsDate = new Date();
+        }
+
+        // Khởi tạo danh sách kho & lý do
+        initMovementConfig();
+
+        // Focus vào ô quét mã vạch
+        setTimeout(() => {
+            const bInput = document.getElementById('movementBarcodeInput');
+            if (bInput) {
+                bInput.focus();
+                bInput.select();
+            }
+        }, 150);
+
+        renderMovementTable();
+    };
+
+    // --- ĐÓNG WORKSPACE MOVEMENT ---
+    window.closeMovementWorkspace = function() {
+        const workspace = document.getElementById('movementMainWorkspace');
+        if (workspace) workspace.style.display = 'none';
+        if (typeof openDashboardHub === 'function') openDashboardHub();
+    };
+
+    // --- KHỞI TẠO CẤU HÌNH KHO & LÝ DO ---
+    function initMovementConfig() {
+        // Nếu có Google Apps Script backend, load config ngầm
+        if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getMovementConfig === 'function') {
+            google.script.run.withSuccessHandler(data => {
+                if (data && data.warehouses && data.warehouses.length > 0) {
+                    movementWarehouseList = data.warehouses;
+                }
+                if (data && data.reasons && data.reasons.length > 0) {
+                    movementReasonList = data.reasons;
+                }
+                renderMovementWarehouseOptions();
+                renderMovementReasonOptions();
+            }).getMovementConfig();
+        } else {
+            renderMovementWarehouseOptions();
+            renderMovementReasonOptions();
+        }
+    }
+
+    function renderMovementWarehouseOptions() {
+        const select = document.getElementById('moveWorkWarehouse');
+        if (!select) return;
+        select.innerHTML = '';
+
+        movementWarehouseList.forEach((wh, idx) => {
+            const opt = document.createElement('option');
+            opt.value = idx;
+            opt.text = wh.label || wh.code;
+            select.add(opt);
+        });
+
+        updateMovementWhPreview();
+    }
+
+    window.updateMovementWhPreview = function() {
+        const select = document.getElementById('moveWorkWarehouse');
+        if (!select) return;
+        const idx = select.value;
+        const wh = movementWarehouseList[idx];
+        if (wh) {
+            const codeEl = document.getElementById('moveWorkViewCode');
+            const whEl = document.getElementById('moveWorkViewWh');
+            const siteEl = document.getElementById('moveWorkViewSite');
+            if (codeEl) codeEl.value = wh.code || '';
+            if (whEl) whEl.value = wh.wh || '';
+            if (siteEl) siteEl.value = wh.site || '';
+        }
+    };
+
+    function renderMovementReasonOptions() {
+        const select = document.getElementById('moveWorkDim7');
+        if (!select) return;
+        select.innerHTML = '';
+
+        movementReasonList.forEach(r => {
+            const opt = document.createElement('option');
+            opt.value = r.code;
+            opt.text = r.label;
+            if (r.code === 'CO01' || r.code === 'NA') {
+                opt.selected = true;
+            }
+            select.add(opt);
+        });
+
+        updateMovementReasonPreview();
+    }
+
+    window.updateMovementReasonPreview = function() {
+        const select = document.getElementById('moveWorkDim7');
+        if (!select) return;
+        const val = select.value || 'NA';
+        const badge = document.getElementById('moveWorkReasonBadge');
+        if (badge) badge.innerText = val;
+    };
+
+    // --- QUÉT MÃ VẠCH / NHẬP SKU CHO MOVEMENT ---
+    window.handleMovementEnterScan = function(inputEl, event) {
+        if (!inputEl) return;
+        const query = String(inputEl.value || '').trim();
+        if (!query) return;
+
+        processMovementAddCode(query);
+        inputEl.value = '';
+        inputEl.focus();
+    };
+
+    function getMovementProductsPool() {
+        if (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0) {
+            return localProductCache;
+        }
+        if (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0) {
+            return productCache;
+        }
+        if (typeof RPOS_FALLBACK_PRODUCTS !== 'undefined' && Array.isArray(RPOS_FALLBACK_PRODUCTS)) {
+            return RPOS_FALLBACK_PRODUCTS.map(p => ({
+                i: p.id,
+                b: p.barcode || p.id,
+                v: p.name,
+                e: p.name,
+                u: p.unit || 'Cái',
+                pHN: p.priceHN || 0,
+                pHCM: p.priceHCM || 0,
+                c2: p.category || 'Hàng Tiêu Dùng'
+            }));
+        }
+        return [];
+    }
+
+    function processMovementAddCode(code) {
+        const q = String(code).trim().toLowerCase();
+        const pool = getMovementProductsPool();
+
+        // 1. Kiểm tra tem cân 13 số bắt đầu bằng 23 hoặc 20-29, 02
+        let scanQty = 1;
+        let searchKey = q;
+        if (code.length === 13 && /^(2[0-9]|02)/.test(code)) {
+            const fragment = code.substring(2, 8).toLowerCase();
+            const weightRaw = parseFloat(code.substring(8, 12)) || 0;
+            const cand = pool.find(p =>
+                (p.i && String(p.i).toLowerCase().includes(fragment)) ||
+                (p.b && String(p.b).toLowerCase().includes(fragment))
+            );
+            if (cand) {
+                const u = String(cand.u || '').toLowerCase();
+                if (u === 'kg' || u === 'kilogram') scanQty = weightRaw / 1000;
+                else if (u === 'g' || u === 'gr') scanQty = weightRaw;
+                else scanQty = (weightRaw > 0 && weightRaw <= 100) ? weightRaw : 1;
+                addMovementProductToTable(cand, scanQty);
+                return;
+            }
+        }
+
+        // 2. Tìm kiếm chính xác mã Barcode / SKU / Tên
+        let match = pool.find(p => (p.b && String(p.b).trim().toLowerCase() === q) || (p.i && String(p.i).trim().toLowerCase() === q));
+        if (!match) {
+            // Khớp tiền tố (prefix)
+            match = pool.find(p => p.i && String(p.i).trim().toLowerCase().startsWith(q));
+        }
+        if (!match) {
+            // Khớp chứa
+            match = pool.find(p => (p.b && String(p.b).toLowerCase().includes(q)) || (p.i && String(p.i).toLowerCase().includes(q)) || (p.v && String(p.v).toLowerCase().includes(q)));
+        }
+
+        if (match) {
+            addMovementProductToTable(match, 1);
+            if (typeof showToast === 'function') {
+                showToast(`Đã thêm vào phiếu Movement: ${match.v || match.e || match.i}`, 'success');
+            }
+        } else {
+            if (typeof showToast === 'function') {
+                showToast(`Không tìm thấy sản phẩm với mã: "${code}"`, 'warning');
+            }
+        }
+    }
+
+    function addMovementProductToTable(prod, qty) {
+        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const price = (loc === 'HCM') ? (parseFloat(prod.pHCM) || parseFloat(prod.pHN) || 0) : (parseFloat(prod.pHN) || parseFloat(prod.pHCM) || 0);
+
+        // Kiểm tra nếu sản phẩm đã tồn tại trong bảng thì cộng dồn số lượng
+        const existing = movementTableData.find(item => item.sku === (prod.i || prod.id) || item.barcode === (prod.b || prod.barcode));
+        if (existing) {
+            existing.quantity = Math.round((existing.quantity + qty) * 1000) / 1000;
+        } else {
+            // Thêm mới lên TRÊN CÙNG (Index 0)
+            const newLine = {
+                sku: prod.i || prod.id || 'SKU-' + Date.now(),
+                barcode: prod.b || prod.barcode || '',
+                name: prod.v || prod.e || prod.name || 'Sản phẩm Annam Gourmet',
+                unit: prod.u || prod.unit || 'Cái',
+                category: prod.c2 || prod.cat2 || 'Hàng Tiêu Dùng',
+                stock: prod.stock != null ? prod.stock : Math.floor(Math.random() * 50 + 5),
+                quantity: qty || 1,
+                price: price,
+                note: ''
+            };
+            movementTableData.unshift(newLine);
+        }
+
+        renderMovementTable();
+    }
+
+    // --- RENDER BẢNG VÀ TÍNH TỔNG ---
+    function renderMovementTable() {
+        const tbody = document.getElementById('movementTableBody');
+        const emptyState = document.getElementById('movementEmptyState');
+        const countBadge = document.getElementById('movementLineCountBadge');
+        if (!tbody) return;
+
+        if (!movementTableData || movementTableData.length === 0) {
+            tbody.innerHTML = '';
+            if (emptyState) emptyState.style.display = 'block';
+            if (countBadge) countBadge.innerText = '0 dòng';
+            updateMovementSummary(0, 0, 0);
+            return;
+        }
+
+        if (emptyState) emptyState.style.display = 'none';
+        if (countBadge) countBadge.innerText = `${movementTableData.length} dòng`;
+
+        let html = '';
+        let totalItems = movementTableData.length;
+        let totalQty = 0;
+        let totalVal = 0;
+
+        movementTableData.forEach((item, index) => {
+            const lineQty = parseFloat(item.quantity) || 0;
+            const lineTotal = Math.round(lineQty * (item.price || 0));
+            totalQty += lineQty;
+            totalVal += lineTotal;
+
+            html += `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="text-center font-mono py-2 px-2 text-slate-500 font-bold">${index + 1}</td>
+                    <td class="py-2 px-2 font-mono font-bold text-slate-900">${escapeHtml(item.sku)}</td>
+                    <td class="py-2 px-2">
+                        <div class="font-bold text-slate-800 leading-snug">${escapeHtml(item.name)}</div>
+                        ${item.barcode ? `<div class="text-[10px] text-slate-400 font-mono">${escapeHtml(item.barcode)}</div>` : ''}
+                    </td>
+                    <td class="text-center py-2 px-2">
+                        <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">${escapeHtml(item.unit)}</span>
+                    </td>
+                    <td class="py-2 px-2 text-slate-600 truncate max-w-[120px] text-[11px]">${escapeHtml(item.category)}</td>
+                    <td class="text-center py-2 px-2 font-bold text-slate-700">${item.stock}</td>
+                    <td class="text-center py-2 px-2">
+                        <input type="number" step="any" min="0.001" value="${lineQty}"
+                            onchange="updateMovementLineQty(${index}, this.value)"
+                            class="w-20 text-center font-black text-rose-600 bg-rose-50/50 border border-rose-200 rounded-lg py-1 px-1 text-xs outline-none focus:bg-white focus:border-rose-500">
+                    </td>
+                    <td class="text-right py-2 px-2 font-mono text-slate-600">${formatCurrency(item.price)}</td>
+                    <td class="text-right py-2 px-2 font-mono font-black text-emerald-800">${formatCurrency(lineTotal)}</td>
+                    <td class="py-2 px-2">
+                        <input type="text" value="${escapeHtml(item.note || '')}" placeholder="Lý do xuất..."
+                            onchange="updateMovementLineNote(${index}, this.value)"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] text-slate-700 outline-none focus:bg-white focus:border-emerald-600">
+                    </td>
+                    <td class="text-center py-2 px-2">
+                        <button onclick="removeMovementLine(${index})"
+                            class="w-7 h-7 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer" title="Xóa dòng">
+                            <i class="fa-regular fa-trash-can"></i>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        });
+
+        tbody.innerHTML = html;
+        updateMovementSummary(totalItems, totalQty, totalVal);
+    }
+
+    function updateMovementSummary(items, qty, val) {
+        const itemEl = document.getElementById('moveTotalItems');
+        const qtyEl = document.getElementById('moveTotalQty');
+        const valEl = document.getElementById('moveTotalAmount');
+
+        if (itemEl) itemEl.innerText = `${items} SKU`;
+        if (qtyEl) qtyEl.innerText = `-${qty}`;
+        if (valEl) valEl.innerText = formatCurrency(val);
+    }
+
+    window.updateMovementLineQty = function(index, newQty) {
+        if (!movementTableData[index]) return;
+        const parsed = parseFloat(newQty);
+        if (isNaN(parsed) || parsed <= 0) {
+            if (typeof showToast === 'function') showToast("Số lượng phải lớn hơn 0!", "warning");
+            renderMovementTable();
+            return;
+        }
+        movementTableData[index].quantity = parsed;
+        renderMovementTable();
+    };
+
+    window.updateMovementLineNote = function(index, newNote) {
+        if (!movementTableData[index]) return;
+        movementTableData[index].note = newNote;
+    };
+
+    window.removeMovementLine = function(index) {
+        if (!movementTableData[index]) return;
+        movementTableData.splice(index, 1);
+        renderMovementTable();
+    };
+
+    window.quickClearMovementTable = function() {
+        if (!movementTableData || movementTableData.length === 0) return;
+        if (confirm("Bạn có chắc chắn muốn xóa toàn bộ sản phẩm trong bảng Movement?")) {
+            movementTableData = [];
+            renderMovementTable();
+            if (typeof showToast === 'function') showToast("Đã làm trống bảng Movement!", "info");
+        }
+    };
+
+    window.updateMovementPricesByLocation = function() {
+        renderMovementTable();
+    };
+
+    // --- HÀM XUẤT FILE CSV CHUẨN DYNAMICS 365 (THAY CHO NÚT IN BÁO GIÁ) ---
+    window.exportMovementCsv = function() {
+        if (!movementTableData || movementTableData.length === 0) {
+            if (typeof showToast === 'function') {
+                showToast("Bảng Movement đang trống! Vui lòng quét hoặc nhập mã hàng trước khi xuất.", "warning");
+            } else {
+                alert("Bảng Movement đang trống! Vui lòng quét hoặc nhập mã hàng trước khi xuất.");
+            }
+            return;
+        }
+
+        const dateVal = document.getElementById('moveWorkDate')?.value || new Date().toISOString().split('T')[0];
+        const whSelect = document.getElementById('moveWorkWarehouse');
+        const whIdx = whSelect ? whSelect.value : 0;
+        const whInfo = movementWarehouseList[whIdx] || movementWarehouseList[0];
+        const dim7Code = document.getElementById('moveWorkDim7')?.value || 'CO01';
+
+        // Headers chuẩn theo quy định hệ thống Dynamics 365
+        const headers = [
+            "ItemId", "Quantity", "Price", "Date", "Warehouse",
+            "Batch number", "Vintage", "WSLocation", "WSStatus",
+            "Dim_1", "Dim_2", "Dim_3", "Dim_4",
+            "Dim_5", "Dim_6", "Dim_7", "Dim_8"
+        ];
+
+        let csvRows = [];
+        csvRows.push(headers.join(";"));
+
+        movementTableData.forEach(item => {
+            const itemId = item.sku || item.barcode;
+            // Số lượng chuyển sang số âm theo đúng nghiệp vụ Movement xuất kho
+            const quantity = -1 * Math.abs(parseFloat(item.quantity) || 1);
+
+            const rowData = [
+                itemId,                   // ItemId
+                quantity,                 // Quantity (Âm)
+                "",                       // Price (để trống theo chuẩn D365)
+                dateVal,                  // Date
+                whInfo.code || "RGSHBT",  // Warehouse (VD: RGSHBT)
+                "Retail",                 // Batch number
+                "NA",                     // Vintage
+                "R11",                    // WSLocation
+                "Good",                   // WSStatus
+                "RAGM",                   // Dim_1
+                whInfo.wh || "S02_11",    // Dim_2 (WhCode: S02_11...)
+                "",                       // Dim_3
+                whInfo.site || "SGNAHBT", // Dim_4 (Site: SGNAHBT...)
+                "",                       // Dim_5
+                "",                       // Dim_6
+                dim7Code,                 // Dim_7 (Reason Code: CO01...)
+                "NA"                      // Dim_8
+            ];
+
+            // Làm sạch chuỗi để không phá vỡ cấu trúc file CSV chấm phẩy
+            const cleanRow = rowData.map(field => {
+                let str = String(field !== undefined && field !== null ? field : "").trim();
+                return str.replace(/;/g, " ");
+            });
+
+            csvRows.push(cleanRow.join(";"));
+        });
+
+        const csvContent = csvRows.join("\r\n");
+
+        // Tạo file blob UTF-8 kèm BOM (\uFEFF) để Excel hiển thị mượt mà không lỗi font
+        const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+
+        const timeStr = new Date().toISOString().replace(/[-:T.]/g, '').substring(0, 14);
+        const fileName = `Movement_EXPORT_${whInfo.code || 'WH'}_${timeStr}.csv`;
+
+        link.setAttribute("href", url);
+        link.setAttribute("download", fileName);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        if (typeof showToast === 'function') {
+            showToast(`✅ Đã xuất thành công file: ${fileName} (${movementTableData.length} dòng hàng)!`, 'success');
+        }
+
+        // Tự động ghi nhận log kiểm toán (Audit log)
+        if (typeof recordSystemLog === 'function') {
+            recordSystemLog('EXPORT_MOVEMENT_CSV', `Xuất file ${fileName} với ${movementTableData.length} SKU.`);
+        }
+    };
+
+    // --- MODAL NHẬP MÃ HÀNG HÀNG LOẠT (BATCH SKU MODAL) ---
+    window.openMovementBatchModal = function() {
+        const modal = document.getElementById('movementBatchModal');
+        if (modal) {
+            modal.style.display = 'flex';
+            setTimeout(() => {
+                const txt = document.getElementById('movementBatchInput');
+                if (txt) {
+                    txt.value = '';
+                    txt.focus();
+                }
+            }, 100);
+        }
+    };
+
+    window.closeMovementBatchModal = function() {
+        const modal = document.getElementById('movementBatchModal');
+        if (modal) modal.style.display = 'none';
+    };
+
+    window.applyMovementBatchInput = function() {
+        const txt = document.getElementById('movementBatchInput');
+        if (!txt) return;
+        const val = txt.value.trim();
+        if (!val) {
+            closeMovementBatchModal();
+            return;
+        }
+
+        // Tách theo dòng hoặc dấu phẩy
+        const codes = val.split(/[\r\n,]+/).map(c => c.trim()).filter(c => c.length > 0);
+        let added = 0;
+        codes.forEach(c => {
+            processMovementAddCode(c);
+            added++;
+        });
+
+        closeMovementBatchModal();
+        if (typeof showToast === 'function') {
+            showToast(`Đã nạp ${added} mã vào phiếu xuất Movement!`, 'info');
+        }
+    };
+
+    // --- WEBCAM SCANNER CHO MOVEMENT ---
+    window.startMovementScanner = function() {
+        const container = document.getElementById('movement-scanner-container');
+        if (!container) return;
+        container.classList.remove('hidden');
+
+        if (typeof Html5Qrcode !== 'undefined') {
+            movementScannerInstance = new Html5Qrcode("movement-reader");
+            movementScannerInstance.start(
+                { facingMode: "environment" },
+                { fps: 10, qrbox: { width: 250, height: 150 } },
+                (decodedText) => {
+                    stopMovementScanner();
+                    processMovementAddCode(decodedText);
+                },
+                () => {}
+            ).catch(err => {
+                console.error("Scanner error:", err);
+                stopMovementScanner();
+                if (typeof showToast === 'function') showToast("Không thể khởi động camera!", "error");
+            });
+        }
+    };
+
+    window.stopMovementScanner = function() {
+        const container = document.getElementById('movement-scanner-container');
+        if (container) container.classList.add('hidden');
+        if (movementScannerInstance) {
+            movementScannerInstance.stop().then(() => {
+                movementScannerInstance.clear();
+                movementScannerInstance = null;
+            }).catch(() => {
+                movementScannerInstance = null;
+            });
+        }
+    };
+
+    function escapeHtml(text) {
+        if (!text) return '';
+        return String(text)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+</script>

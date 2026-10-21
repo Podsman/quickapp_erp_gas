@@ -1,0 +1,991 @@
+<!-- ==========================================================================
+     MODAL / VIEW PARTIAL: SALES MODULE EXTENSIONS (NGHIỆP VỤ BÁN HÀNG & PHÂN PHỐI)
+     Theo chuẩn ERP Minh Quang Enterprise & Annam Gourmet Vietnam
+     Bổ sung toàn diện 19 chức năng nghiệp vụ bán hàng thực tế
+     ========================================================================== -->
+<!-- ==========================================================================
+     1. KHÁCH HÀNG: DANH SÁCH & LỊCH SỬ MUA HÀNG (CUSTOMERS MODAL)
+     ========================================================================== -->
+<div id="salesCustomersModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-cyan-50 text-cyan-600 flex items-center justify-center text-xl shadow-sm border border-cyan-100">
+                    <i class="fa-solid fa-users"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Hồ Sơ Khách Hàng &amp; Đối Tác B2B</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200">
+                            CRM &amp; Loyalty
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Quản lý danh sách khách hàng doanh nghiệp, khách VIP, hạn mức tín dụng và lịch sử mua hàng</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesCustomersModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">TỔNG KHÁCH HÀNG</div>
+                <div id="custKpiTotal" class="text-lg font-black text-slate-800 mt-0.5">48 đối tác</div>
+            </div>
+            <div class="p-3.5 bg-cyan-50 rounded-2xl border border-cyan-200">
+                <div class="text-[10px] font-extrabold text-cyan-800 uppercase">KHÁCH VIP &amp; B2B</div>
+                <div id="custKpiVip" class="text-lg font-black text-cyan-700 mt-0.5">18 doanh nghiệp</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">DƯ NỢ CÔNG NỢ (131)</div>
+                <div id="custKpiDebt" class="text-lg font-black text-rose-600 mt-0.5">145,200,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TỔNG MUA TÍCH LŨY</div>
+                <div id="custKpiRevenue" class="text-lg font-black text-emerald-700 mt-0.5">1,850,000,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="custSearchInput" oninput="filterSalesCustomersTable()" placeholder="Tìm theo tên, mã KH, SĐT, MST..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-cyan-600 bg-slate-50/50">
+                </div>
+                <select id="custTierFilter" onchange="filterSalesCustomersTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả hạng thẻ</option>
+                    <option value="DIAMOND">💎 Kim Cương (Platinum)</option>
+                    <option value="GOLD">🥇 Vàng (Gold)</option>
+                    <option value="SILVER">🥈 Bạc (Silver)</option>
+                    <option value="MEMBER">👤 Thành viên (Member)</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportSalesCustomersExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Excel</span>
+                </button>
+                <button onclick="openAddCustomerModal()" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Thêm Khách Hàng</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Mã KH</th>
+                        <th class="p-3">Tên Khách Hàng / Doanh Nghiệp</th>
+                        <th class="p-3">Liên Hệ (SĐT / Email)</th>
+                        <th class="p-3">Hạng Thẻ VIP</th>
+                        <th class="p-3 text-right">Hạn Mức Tín Dụng</th>
+                        <th class="p-3 text-right">Dư Nợ (TK 131)</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesCustomersTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     2. HỢP ĐỒNG BÁN HÀNG: KÝ KẾT & QUẢN LÝ (CONTRACTS MODAL)
+     ========================================================================== -->
+<div id="salesContractsModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center text-xl shadow-sm border border-orange-100">
+                    <i class="fa-solid fa-layer-group"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Quản Lý Hợp Đồng Bán Hàng Thương Mại</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
+                            Chuẩn Pháp Lý VAS
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi ký kết hợp đồng, điều khoản tạm ứng, tiến độ giao hàng và quyết toán giá trị hợp đồng</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesContractsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">HỢP ĐỒNG ĐANG CHẠY</div>
+                <div id="contractKpiActive" class="text-lg font-black text-slate-800 mt-0.5">14 hợp đồng</div>
+            </div>
+            <div class="p-3.5 bg-orange-50 rounded-2xl border border-orange-200">
+                <div class="text-[10px] font-extrabold text-orange-800 uppercase">TỔNG GIÁ TRỊ HỢP ĐỒNG</div>
+                <div id="contractKpiTotalVal" class="text-lg font-black text-orange-600 mt-0.5">4,850,000,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">ĐÃ THANH TOÁN (THỰC THU)</div>
+                <div id="contractKpiPaid" class="text-lg font-black text-emerald-700 mt-0.5">3,280,000,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">TIẾN ĐỘ THỰC HIỆN</div>
+                <div id="contractKpiProgress" class="text-lg font-black text-blue-700 mt-0.5">67.6%</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="contractSearchInput" oninput="filterSalesContractsTable()" placeholder="Tìm số HĐ, khách hàng đối tác..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-orange-500 bg-slate-50/50">
+                </div>
+                <select id="contractStatusFilter" onchange="filterSalesContractsTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả trạng thái</option>
+                    <option value="ACTIVE">Đang thực hiện</option>
+                    <option value="PENDING">Chờ ký kết</option>
+                    <option value="COMPLETED">Đã hoàn tất</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="openCreateContractModal()" class="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Hợp Đồng Mới</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Số Hợp Đồng</th>
+                        <th class="p-3">Ngày Ký</th>
+                        <th class="p-3">Khách Hàng (Bên Mua)</th>
+                        <th class="p-3 text-right">Giá Trị Hợp Đồng</th>
+                        <th class="p-3 text-right">Đã Thanh Toán</th>
+                        <th class="p-3">Thời Hạn Hiệu Lực</th>
+                        <th class="p-3 text-center">Trạng Thái</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesContractsTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     3. ĐƠN ĐẶT HÀNG (SALES ORDERS - SO) & TỔNG QUAN BÁN SỈ B2B
+     ========================================================================== -->
+<div id="salesOrdersModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl shadow-sm border border-blue-100">
+                    <i class="fa-solid fa-cart-flatbed"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight" id="soModalTitle">Quản Lý Đơn Đặt Hàng (Sales Orders) &amp; Bán Sỉ B2B</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                            Omnichannel B2B
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi tiếp nhận đơn đặt hàng từ khách sỉ, phân bổ tồn kho và tiến độ giao hàng toàn hệ thống</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesOrdersModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">TỔNG ĐƠN ĐẶT HÀNG</div>
+                <div id="soKpiTotalCount" class="text-lg font-black text-slate-800 mt-0.5">32 đơn hàng</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">CHỜ ĐÓNG GÓI / XỬ LÝ</div>
+                <div id="soKpiPendingCount" class="text-lg font-black text-amber-600 mt-0.5">7 đơn hàng</div>
+            </div>
+            <div class="p-3.5 bg-blue-50 rounded-2xl border border-blue-200">
+                <div class="text-[10px] font-extrabold text-blue-800 uppercase">ĐANG VẬN CHUYỂN</div>
+                <div id="soKpiShippingCount" class="text-lg font-black text-blue-600 mt-0.5">5 đơn hàng</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">DOANH SỐ ĐÃ GIAO</div>
+                <div id="soKpiTotalAmount" class="text-lg font-black text-emerald-700 mt-0.5">924,500,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div class="flex items-center gap-2 flex-1 min-w-[300px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="soSearchInput" oninput="filterSalesOrdersTable()" placeholder="Tìm theo mã SO, tên khách, mặt hàng..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-blue-500 bg-slate-50/50">
+                </div>
+                <select id="soStatusFilter" onchange="filterSalesOrdersTable()" class="text-xs p-2 border border-slate-200 rounded-xl outline-none bg-white font-semibold">
+                    <option value="ALL">Tất cả trạng thái</option>
+                    <option value="NEW">Đơn mới tiếp nhận</option>
+                    <option value="PACKING">Đang đóng gói kho</option>
+                    <option value="SHIPPING">Đang giao vận</option>
+                    <option value="COMPLETED">Đã hoàn thành</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="exportSalesOrdersExcel()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                    <span>Xuất Excel</span>
+                </button>
+                <button onclick="openCreateSalesOrderModal()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Đơn Đặt Hàng SO</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Mã Đơn SO</th>
+                        <th class="p-3">Ngày Đặt</th>
+                        <th class="p-3">Khách Hàng Đối Tác</th>
+                        <th class="p-3">Chi Nhánh Cung Ứng</th>
+                        <th class="p-3 text-right">Tổng Tiền (VNĐ)</th>
+                        <th class="p-3 text-center">Trạng Thái Đơn</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesOrdersTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     4. TRẢ LẠI HÀNG BÁN (SALES RETURNS MODAL)
+     ========================================================================== -->
+<div id="salesReturnsModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-xl shadow-sm border border-rose-100">
+                    <i class="fa-solid fa-right-left"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Xử Lý Hàng Bị Trả Lại &amp; Hoàn Tiền</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                            Mẫu C41-HD TT200
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Tiếp nhận hàng trả về từ khách hàng, kiểm định chất lượng kho và hạch toán giảm trừ doanh số</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesReturnsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">TỔNG PHIẾU TRẢ HÀNG</div>
+                <div id="retKpiCount" class="text-lg font-black text-slate-800 mt-0.5">8 phiếu</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">TỔNG TIỀN HOÀN TRẢ</div>
+                <div id="retKpiAmount" class="text-lg font-black text-rose-600 mt-0.5">24,650,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">NHẬP LẠI KHO (1561)</div>
+                <div id="retKpiRestock" class="text-lg font-black text-emerald-700 mt-0.5">6 phiếu (Tốt)</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">HỦY HÀNG CẬN DATE</div>
+                <div id="retKpiScrap" class="text-lg font-black text-amber-700 mt-0.5">2 phiếu (Hủy)</div>
+            </div>
+        </div>
+
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+                <div class="relative w-full max-w-sm">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-slate-400 text-xs"></i>
+                    <input type="text" id="retSearchInput" oninput="filterSalesReturnsTable()" placeholder="Tìm số phiếu trả, hóa đơn gốc, khách..." class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none focus:border-rose-500 bg-slate-50/50">
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button onclick="openCreateSalesReturnModal()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition flex items-center gap-1.5 shadow-md">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>+ Lập Phiếu Trả Hàng</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Số Phiếu Trả</th>
+                        <th class="p-3">Ngày Lập</th>
+                        <th class="p-3">Khách Hàng</th>
+                        <th class="p-3">Hóa Đơn Bán Gốc</th>
+                        <th class="p-3 text-right">Tổng Tiền Hoàn Trả</th>
+                        <th class="p-3">Hình Thức Hoàn</th>
+                        <th class="p-3 text-center">Trạng Thái</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesReturnsTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     5. BIỂU ĐỒ DOANH SỐ & THỐNG KÊ (CHARTS MODAL)
+     ========================================================================== -->
+<div id="salesChartsModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center text-xl shadow-sm border border-teal-100">
+                    <i class="fa-solid fa-chart-column"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Phân Tích &amp; Trực Quan Hóa Doanh Số Bán Hàng</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Biểu đồ cơ cấu doanh thu theo nhóm mặt hàng Cột AC Level 2, kênh bán sỉ/lẻ và khung giờ vàng</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesChartsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 3 Interactive Visual Sections -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+            <!-- Col 1: Cơ cấu ngành hàng Level 2 -->
+            <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="font-bold text-slate-800 text-xs uppercase mb-3 flex items-center gap-1.5">
+                    <i class="fa-solid fa-pie-chart text-teal-600"></i>
+                    <span>Tỷ Trọng Ngành Hàng Level 2</span>
+                </div>
+                <div class="space-y-3 text-xs">
+                    <div>
+                        <div class="flex justify-between font-semibold mb-1">
+                            <span>Thực phẩm khô &amp; Bánh kẹo Âu</span>
+                            <span class="font-bold text-teal-700">38.4% (365M)</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-teal-600" style="width: 38.4%;"></div></div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between font-semibold mb-1">
+                            <span>Phô mai, Bơ &amp; Sữa tươi</span>
+                            <span class="font-bold text-blue-700">24.2% (230M)</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-blue-600" style="width: 24.2%;"></div></div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between font-semibold mb-1">
+                            <span>Rượu Vang &amp; Bia cao cấp</span>
+                            <span class="font-bold text-purple-700">21.8% (207M)</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-purple-600" style="width: 21.8%;"></div></div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between font-semibold mb-1">
+                            <span>Hàng tươi sống &amp; Rau hữu cơ</span>
+                            <span class="font-bold text-emerald-700">15.6% (148M)</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-emerald-600" style="width: 15.6%;"></div></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Col 2: Kênh bán hàng -->
+            <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="font-bold text-slate-800 text-xs uppercase mb-3 flex items-center gap-1.5">
+                    <i class="fa-solid fa-store text-blue-600"></i>
+                    <span>Phân Bổ Kênh Bán Hàng</span>
+                </div>
+                <div class="space-y-3.5 text-xs">
+                    <div class="p-3 bg-white rounded-xl border border-slate-100 flex items-center justify-between">
+                        <div>
+                            <div class="font-bold text-slate-800">Quầy Bán Lẻ POS &amp; Touchscreen</div>
+                            <div class="text-[11px] text-slate-500">Thu ngân trực tiếp siêu thị</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="font-black text-emerald-700 text-sm">62.5%</div>
+                            <div class="text-[10px] text-slate-500">594,000,000 ₫</div>
+                        </div>
+                    </div>
+                    <div class="p-3 bg-white rounded-xl border border-slate-100 flex items-center justify-between">
+                        <div>
+                            <div class="font-bold text-slate-800">Đơn Sỉ B2B &amp; Doanh Nghiệp</div>
+                            <div class="text-[11px] text-slate-500">Hợp đồng &amp; báo giá nhanh</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="font-black text-blue-700 text-sm">37.5%</div>
+                            <div class="text-[10px] text-slate-500">356,000,000 ₫</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Col 3: Khung giờ vàng bán lẻ -->
+            <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="font-bold text-slate-800 text-xs uppercase mb-3 flex items-center gap-1.5">
+                    <i class="fa-solid fa-clock text-amber-600"></i>
+                    <span>Khung Giờ Bán Hàng Cao Điểm</span>
+                </div>
+                <div class="space-y-2.5 text-xs">
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-amber-50/70 border border-amber-200 text-amber-900">
+                        <span class="font-bold">⏰ 11:30 - 13:30 (Giờ trưa)</span>
+                        <span class="font-mono font-bold">142 đơn • 185M</span>
+                    </div>
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-orange-50/70 border border-orange-200 text-orange-900">
+                        <span class="font-bold">⏰ 17:30 - 20:30 (Giờ tối)</span>
+                        <span class="font-mono font-bold">218 đơn • 340M</span>
+                    </div>
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700">
+                        <span>⏰ Các khung giờ khác</span>
+                        <span class="font-mono font-semibold">165 đơn • 190M</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button onclick="downloadExcel()" class="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-800 font-bold text-xs hover:bg-emerald-100 border border-emerald-200">
+                <i class="fa-solid fa-file-excel mr-1"></i> Xuất Dữ Liệu Excel
+            </button>
+            <button onclick="closeSalesModal('salesChartsModal')" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     6. CHỨC NĂNG HỖ TRỢ KHÁC (SALES SUPPORT TOOLS MODAL)
+     ========================================================================== -->
+<div id="salesOtherToolsModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center text-xl shadow-sm">
+                    <i class="fa-solid fa-toolbox"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-800">Công Cụ Tiện Ích Bổ Trợ Bán Hàng</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Tiện ích hỗ trợ thu ngân: Tra cứu mã vạch nhanh, in lại bill cũ, tính thuế VAT</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesOtherToolsModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mb-4 text-xs">
+            <!-- Tool 1: Barcode Quick Lookup -->
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <div class="font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-barcode text-cyan-600"></i> Tra Cứu Barcode Siêu Tốc
+                </div>
+                <input type="text" id="quickToolBarcode" placeholder="Quét hoặc nhập mã EAN..." class="w-full p-2 border border-slate-200 rounded-lg text-xs mb-2">
+                <button onclick="runQuickBarcodeLookup()" class="w-full py-1.5 bg-cyan-600 text-white font-bold rounded-lg hover:bg-cyan-700">Tra cứu tồn &amp; giá</button>
+            </div>
+
+            <!-- Tool 2: Reprint Bill -->
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <div class="font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-print text-emerald-600"></i> In Lại Hóa Đơn Cũ
+                </div>
+                <input type="text" id="quickToolBillNo" placeholder="Nhập số bill POS..." class="w-full p-2 border border-slate-200 rounded-lg text-xs mb-2">
+                <button onclick="runQuickReprintBill()" class="w-full py-1.5 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700">In lại bill K80</button>
+            </div>
+
+            <!-- Tool 3: VAT Calculator -->
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <div class="font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-percent text-amber-600"></i> Bảng Thuế Suất VAT
+                </div>
+                <p class="text-[11px] text-slate-600">Thực phẩm khô: 10% • Hàng nông sản sơ chế: 5% / 0% • Dịch vụ F&amp;B: 8% (Nghị quyết 110).</p>
+            </div>
+
+            <!-- Tool 4: Currency Exchange -->
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <div class="font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
+                    <i class="fa-solid fa-coins text-purple-600"></i> Tỷ Giá Ngoại Tệ Bán Lẻ
+                </div>
+                <p class="text-[11px] text-slate-600 font-mono">1 USD = 25,450 ₫<br>1 EUR = 27,200 ₫<br>Chấp nhận thẻ Visa/Mastercard/Amex.</p>
+            </div>
+        </div>
+
+        <div class="flex justify-end pt-3 border-t border-slate-100">
+            <button onclick="closeSalesModal('salesOtherToolsModal')" class="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-200">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     7. ĐƠN HÀNG KHUNG (BLANKET ORDERS - CAM KẾT SẢN LƯỢNG NĂM)
+     ========================================================================== -->
+<div id="salesBlanketOrdersModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl shadow-sm border border-indigo-100">
+                    <i class="fa-solid fa-file-invoice"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Quản Lý Đơn Hàng Khung (Blanket Sales Orders)</h3>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            Cam Kết Sản Lượng Năm
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">Cam kết sản lượng tiêu thụ định kỳ cả năm cho khách hàng lớn, khóa mức đơn giá ưu đãi và release từng đợt</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesBlanketOrdersModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="text-[10px] font-extrabold text-slate-500 uppercase">HỢP ĐỒNG ĐƠN KHUNG</div>
+                <div class="text-lg font-black text-slate-800 mt-0.5">6 hợp đồng</div>
+            </div>
+            <div class="p-3.5 bg-indigo-50 rounded-2xl border border-indigo-200">
+                <div class="text-[10px] font-extrabold text-indigo-800 uppercase">SẢN LƯỢNG CAM KẾT NĂM</div>
+                <div class="text-lg font-black text-indigo-700 mt-0.5">28,500 sản phẩm</div>
+            </div>
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">ĐÃ RELEASE XUẤT KHO</div>
+                <div class="text-lg font-black text-emerald-700 mt-0.5">18,240 sp (64%)</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">SẢN LƯỢNG CÒN LẠI</div>
+                <div class="text-lg font-black text-amber-700 mt-0.5">10,260 sản phẩm</div>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Mã Đơn Khung</th>
+                        <th class="p-3">Khách Hàng Đối Tác</th>
+                        <th class="p-3">Mặt Hàng Khóa Giá</th>
+                        <th class="p-3 text-right">Đơn Giá Cố Định</th>
+                        <th class="p-3 text-right">SL Cam Kết Năm</th>
+                        <th class="p-3 text-right">Đã Xuất (Release)</th>
+                        <th class="p-3 text-center">Tiến Độ Release</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesBlanketOrdersTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     8. HẠN MỨC TÍN DỤNG (CREDIT LIMIT APPROVAL VIEW)
+     ========================================================================== -->
+<div id="salesCreditApprovalModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-xl shadow-sm border border-rose-100">
+                    <i class="fa-solid fa-shield-halved"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Kiểm Soát &amp; Phê Duyệt Hạn Mức Tín Dụng B2B</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Kiểm tra công nợ cho phép, cảnh báo rủi ro tín dụng và phê duyệt ngoại lệ xuất kho</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesCreditApprovalModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- Table of Credit Checks -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Mã Đơn SO</th>
+                        <th class="p-3">Khách Hàng B2B</th>
+                        <th class="p-3 text-right">Hạn Mức Cấp Phép</th>
+                        <th class="p-3 text-right">Dư Nợ Hiện Tại</th>
+                        <th class="p-3 text-right">Giá Trị Đơn Mới</th>
+                        <th class="p-3 text-center">Trạng Thái Tín Dụng</th>
+                        <th class="p-3 text-center">Phê Duyệt Ngoại Lệ</th>
+                    </tr>
+                </thead>
+                <tbody id="salesCreditApprovalTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     9. TUỔI NỢ PHẢI THU AR (AR AGING & COLLECTION DASHBOARD)
+     ========================================================================== -->
+<div id="salesArAgingModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl shadow-sm border border-emerald-100">
+                    <i class="fa-solid fa-building-columns"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Phân Tích Tuổi Nợ Phải Thu Khách Hàng (AR Aging)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Sổ chi tiết tài khoản 131, phân loại thời hạn 30 - 60 - 90+ ngày và quy trình thu hồi công nợ</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesArAgingModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 4 Aging Buckets -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+            <div class="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200">
+                <div class="text-[10px] font-extrabold text-emerald-800 uppercase">TRONG HẠN (&lt; 30 NGÀY)</div>
+                <div class="text-lg font-black text-emerald-700 mt-0.5">92,400,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-amber-50 rounded-2xl border border-amber-200">
+                <div class="text-[10px] font-extrabold text-amber-800 uppercase">QUÁ HẠN 31 - 60 NGÀY</div>
+                <div class="text-lg font-black text-amber-600 mt-0.5">34,500,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-orange-50 rounded-2xl border border-orange-200">
+                <div class="text-[10px] font-extrabold text-orange-800 uppercase">QUÁ HẠN 61 - 90 NGÀY</div>
+                <div class="text-lg font-black text-orange-600 mt-0.5">14,300,000 ₫</div>
+            </div>
+            <div class="p-3.5 bg-rose-50 rounded-2xl border border-rose-200">
+                <div class="text-[10px] font-extrabold text-rose-800 uppercase">QUÁ HẠN TRÊN 90 NGÀY</div>
+                <div class="text-lg font-black text-rose-600 mt-0.5">4,000,000 ₫</div>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Hóa Đơn / Khách Hàng</th>
+                        <th class="p-3 text-right">Tổng Nợ TK 131</th>
+                        <th class="p-3 text-right">Trong Hạn</th>
+                        <th class="p-3 text-right">31-60 Ngày</th>
+                        <th class="p-3 text-right">61-90 Ngày</th>
+                        <th class="p-3 text-right">&gt; 90 Ngày</th>
+                        <th class="p-3 text-center">Thao Tác Thu Nợ</th>
+                    </tr>
+                </thead>
+                <tbody id="salesArAgingTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     10. ĐỊNH TUYẾN ĐƠN HÀNG PHÂN TÁN (DOM ROUTING MODAL)
+     ========================================================================== -->
+<div id="salesDomRoutingModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center text-xl shadow-sm border border-sky-100">
+                    <i class="fa-solid fa-paper-plane"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-800">Định Tuyến Đơn Hàng Phân Tán (DOM - Distributed Order Management)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Tự động quét tồn kho và điều phối đơn từ kho gần nhất (Kho Hà Nội / Kho TP.HCM)</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesDomRoutingModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <div class="space-y-3 mb-4 text-xs">
+            <div class="p-3.5 bg-sky-50 rounded-2xl border border-sky-200">
+                <div class="flex justify-between items-center mb-1">
+                    <span class="font-bold text-sky-900">Đơn DOM-2026-0089 • Giao Quận 1, TP. Hồ Chí Minh</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px]">Đã định tuyến</span>
+                </div>
+                <div class="text-sky-800 text-[11px]">📍 Xuất từ: <b>Kho Thảo Điền RGSTB (HCM)</b> • Tồn kho sẵn sàng: 100% • Khoảng cách: 4.2 km</div>
+            </div>
+            <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
+                <div class="flex justify-between items-center mb-1">
+                    <span class="font-bold text-slate-800">Đơn DOM-2026-0088 • Giao Quận Ba Đình, Hà Nội</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px]">Đã định tuyến</span>
+                </div>
+                <div class="text-slate-700 text-[11px]">📍 Xuất từ: <b>Kho Store Hanoi Centre RGSTBP</b> • Tồn kho sẵn sàng: 100% • Khoảng cách: 2.1 km</div>
+            </div>
+        </div>
+
+        <div class="flex justify-end pt-3 border-t border-slate-100">
+            <button onclick="closeSalesModal('salesDomRoutingModal')" class="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-200">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     11. CHIẾT KHẤU / REBATE ĐẠI LÝ (REBATE MANAGEMENT MODAL)
+     ========================================================================== -->
+<div id="salesRebateModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center text-xl shadow-sm border border-purple-100">
+                    <i class="fa-solid fa-ribbon"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Chiết Khấu Thương Doanh Số Bậc Thang (Sales Rebate)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi doanh số tích lũy quý/năm của đại lý, tính thưởng bậc thang và phát hành Credit Memo</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesRebateModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- Rebate Tiers Info -->
+        <div class="grid grid-cols-4 gap-2.5 mb-4 text-center text-xs">
+            <div class="p-2.5 bg-purple-50 rounded-xl border border-purple-100">
+                <div class="font-bold text-purple-900">Bậc 1: &gt; 50M</div>
+                <div class="text-purple-700 font-black mt-0.5">Thưởng 2.0%</div>
+            </div>
+            <div class="p-2.5 bg-purple-50 rounded-xl border border-purple-100">
+                <div class="font-bold text-purple-900">Bậc 2: &gt; 100M</div>
+                <div class="text-purple-700 font-black mt-0.5">Thưởng 4.0%</div>
+            </div>
+            <div class="p-2.5 bg-purple-50 rounded-xl border border-purple-100">
+                <div class="font-bold text-purple-900">Bậc 3: &gt; 200M</div>
+                <div class="text-purple-700 font-black mt-0.5">Thưởng 6.0%</div>
+            </div>
+            <div class="p-2.5 bg-purple-100 rounded-xl border border-purple-200">
+                <div class="font-bold text-purple-950">Bậc 4: &gt; 500M</div>
+                <div class="text-purple-800 font-black mt-0.5">Thưởng 8.0%</div>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Khách Hàng Đại Lý</th>
+                        <th class="p-3">Kỳ Quyết Toán</th>
+                        <th class="p-3 text-right">Doanh Thu Thuần</th>
+                        <th class="p-3 text-center">Bậc Thưởng</th>
+                        <th class="p-3 text-right">Tiền Thưởng (Giảm nợ 131)</th>
+                        <th class="p-3 text-center">Trạng Thái</th>
+                    </tr>
+                </thead>
+                <tbody id="salesRebateTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     12. HÀNG KÝ GỬI SIÊU THỊ (CONSIGNMENT INVENTORY MODAL)
+     ========================================================================== -->
+<div id="salesConsignmentModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl shadow-sm border border-emerald-100">
+                    <i class="fa-solid fa-shop"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Quản Lý Kho Hàng Ký Gửi Siêu Thị (Consignment)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Theo dõi hàng hóa gửi bán tại các siêu thị đối tác (Tài khoản 157) và đối soát bán ra hàng tháng</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesConsignmentModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Điểm Siêu Thị Ký Gửi</th>
+                        <th class="p-3">Mặt Hàng Ký Gửi</th>
+                        <th class="p-3 text-right">Tồn Gửi (157)</th>
+                        <th class="p-3 text-right">Đã Bán Trong Kỳ</th>
+                        <th class="p-3 text-right">Giá Trị Quyết Toán</th>
+                        <th class="p-3 text-center">Trạng Thái</th>
+                    </tr>
+                </thead>
+                <tbody id="salesConsignmentTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     13. QUY TRÌNH RMA CREDIT MEMO 3 BƯỚC (RMA MODAL)
+     ========================================================================== -->
+<div id="salesRmaModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-xl shadow-sm border border-rose-100">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800 tracking-tight">Quy Trình Trả Hàng RMA &amp; Phát Hành Credit Memo</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">3 bước kiểm định: 1. Đề nghị RMA -&gt; 2. Giám định kho -&gt; 3. Xuất Credit Memo giảm trừ công nợ</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesRmaModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <!-- 3 Steps Visual -->
+        <div class="grid grid-cols-3 gap-3 mb-4 text-center text-xs">
+            <div class="p-3 bg-amber-50 rounded-xl border border-amber-200">
+                <div class="font-bold text-amber-900">BƯỚC 1: RMA REQUEST</div>
+                <div class="text-[11px] text-amber-800 mt-0.5">Tiếp nhận yêu cầu từ khách</div>
+            </div>
+            <div class="p-3 bg-blue-50 rounded-xl border border-blue-200">
+                <div class="font-bold text-blue-900">BƯỚC 2: QUALITY INSPECT</div>
+                <div class="text-[11px] text-blue-800 mt-0.5">Kiểm định &amp; nhận hàng kho</div>
+            </div>
+            <div class="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
+                <div class="font-bold text-emerald-900">BƯỚC 3: CREDIT MEMO</div>
+                <div class="text-[11px] text-emerald-800 mt-0.5">Phát hành chứng từ giảm nợ</div>
+            </div>
+        </div>
+
+        <!-- Table -->
+        <div class="border border-slate-200 rounded-2xl overflow-hidden shadow-sm max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold sticky top-0 z-10 text-[11px] uppercase tracking-wider">
+                    <tr>
+                        <th class="p-3 text-center w-12">STT</th>
+                        <th class="p-3">Mã RMA</th>
+                        <th class="p-3">Khách Hàng</th>
+                        <th class="p-3">Hóa Đơn Nguồn</th>
+                        <th class="p-3 text-right">SL Trả</th>
+                        <th class="p-3 text-right">Giá Trị Credit Memo</th>
+                        <th class="p-3 text-center">Tiến Độ Quy Trình</th>
+                        <th class="p-3 text-center">Thao Tác</th>
+                    </tr>
+                </thead>
+                <tbody id="salesRmaTableBody" class="divide-y divide-slate-100 bg-white">
+                    <!-- Populated by JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     14. PROMOTION ENGINE (KHUYẾN MÃI & CHIẾT KHẤU ĐA NGÀNH NGHỀ)
+     ========================================================================== -->
+<div id="salesPromoEngineModal" class="modal-overlay erp-fullscreen-modal sales-erp-modal" style="display: none; z-index: 100060;">
+    <div class="modal-box">>
+        <div class="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl shadow-sm border border-amber-100">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                </div>
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-800">Promotion Engine - Mô Phỏng Khuyến Mãi Tự Động</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Công cụ kiểm thử thuật toán áp dụng chiết khấu combo, quà tặng đính kèm và điểm thưởng VIP</p>
+                </div>
+            </div>
+            <button onclick="closeSalesModal('salesPromoEngineModal')" class="text-slate-400 hover:text-slate-700 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center transition">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+
+        <div class="space-y-3 mb-4 text-xs">
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <label class="block font-bold text-slate-700 mb-1">Mô phỏng giá trị giỏ hàng:</label>
+                <div class="flex gap-2">
+                    <input type="number" id="promoEngineAmountInput" value="2000000" class="flex-1 p-2 border border-slate-200 rounded-xl text-xs font-mono font-bold">
+                    <button onclick="runPromotionSimulation()" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl">Chạy Mô Phỏng</button>
+                </div>
+            </div>
+
+            <div id="promoEngineResultsBox" class="p-4 bg-amber-50/50 rounded-2xl border border-amber-200 space-y-2">
+                <div class="font-bold text-amber-900 border-b border-amber-200 pb-1">Kết Quả Áp Dụng Promotion Engine:</div>
+                <div class="flex justify-between py-1"><span>• Giảm 10% Bộ sưu tập Phô mai Pháp:</span><b class="text-rose-600">-200,000 ₫</b></div>
+                <div class="flex justify-between py-1"><span>• Quà tặng: Túi vải Canvas Annam Gourmet (Đơn &gt; 1.5M):</span><b class="text-emerald-700">Miễn phí (Trị giá 120,000 ₫)</b></div>
+                <div class="flex justify-between py-1"><span>• Tích điểm Hội viên Vàng (x2 Điểm thưởng):</span><b class="text-blue-700">+36 Điểm VIP</b></div>
+                <div class="flex justify-between py-1 pt-2 border-t border-amber-200 font-extrabold text-sm text-slate-800">
+                    <span>Tổng tiền thanh toán sau khuyến mãi:</span>
+                    <span class="text-emerald-700">1,800,000 ₫</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-end pt-3 border-t border-slate-100">
+            <button onclick="closeSalesModal('salesPromoEngineModal')" class="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-200">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>

@@ -39,6 +39,11 @@
     // Authentic Annam Gourmet Retail Products (Fallback when offline or before GAS sync)
     const RPOS_FALLBACK_PRODUCTS = [
         { id: 'AG-WIN-01', name: 'Rượu Vang Đỏ Bordeaux Chateau Margaux 750ml', brand: 'Chateau Margaux', category: 'Rượu Vang & Đồ Uống', sector: 'bestseller', priceHN: 1250000, priceHCM: 1280000, unit: 'Chai', stock: 12 },
+        { id: 'AG-BEEF-01', name: 'Thịt Bò Wagyu A5 Ribeye Nhật Bản (Hàng Cân)', brand: 'Miyazaki Wagyu', category: 'Thịt Tươi & Hàng Cân', sector: 'bestseller', priceHN: 3850000, priceHCM: 3950000, unit: 'Kg', stock: 15, barcode: '2316012104505' },
+        { id: 'AG-SALM-02', name: 'Cá Hồi Tươi Nauy Fillet Cao Cấp (Hàng Cân)', brand: 'Leroy Seafood', category: 'Thịt Tươi & Hàng Cân', sector: 'in_stock', priceHN: 650000, priceHCM: 650000, unit: 'Kg', stock: 25, barcode: '2316020007502' },
+        { id: 'AG-HAM-02', name: 'Đùi Heo Muối Iberico Cắt Lát Tại Quầy (Gr)', brand: 'Cinco Jotas', category: 'Thịt Nguội & Xúc Xích', sector: 'bestseller', priceHN: 4200, priceHCM: 4300, unit: 'Gr', stock: 50, barcode: '2316040015003' },
+        { id: 'AG-CHE-03', name: 'Phô Mai Tươi Parmigiano Reggiano Cắt Khối (Kg)', brand: 'Parmigiano', category: 'Phô Mai & Bơ Sữa', sector: 'bestseller', priceHN: 1150000, priceHCM: 1150000, unit: 'Kg', stock: 18, barcode: '2316030003001' },
+        { id: 'AG-FRU-01', name: 'Nho Xanh Mẫu Đơn Shine Muscat Nhật Bản (Kg)', brand: 'Okayama', category: 'Rau Củ & Trái Cây', sector: 'bestseller', priceHN: 850000, priceHCM: 850000, unit: 'Kg', stock: 20, barcode: '2316050012004' },
         { id: 'AG-BEV-02', name: 'Nước Khoáng Thiên Nhiên Có Ga San Pellegrino 750ml', brand: 'San Pellegrino', category: 'Rượu Vang & Đồ Uống', sector: 'in_stock', priceHN: 68000, priceHCM: 70000, unit: 'Chai', stock: 48 },
         { id: 'AG-BEV-03', name: 'Nước Ép Táo Hữu Cơ Étoile Bio Pháp 1L', brand: 'Étoile Bio', category: 'Rượu Vang & Đồ Uống', sector: 'in_stock', priceHN: 115000, priceHCM: 115000, unit: 'Chai', stock: 24 },
         { id: 'AG-CHE-01', name: 'Phô Mai Pháp Brie De Meaux AOP 200g', brand: 'Brie De Meaux', category: 'Phô Mai & Bơ Sữa', sector: 'bestseller', priceHN: 185000, priceHCM: 185000, unit: 'Hộp', stock: 18 },
@@ -784,11 +789,11 @@
                                 <span>${item.title}</span>
                                 ${discBadge}
                             </div>
-                            <div class="rpos-sub-text">Mã SKU: ${item.sku} • ${priceDisplay}</div>
+                            <div class="rpos-sub-text">Mã SKU: ${item.sku} • ĐVT: ${item.unit || 'PCS'} • ${priceDisplay}</div>
                         </div>
-                        <div class="text-center font-bold text-slate-900">${item.qty}</div>
+                        <div class="text-center font-bold text-slate-900">${item.qty} <span class="text-[10px] text-slate-500 font-semibold uppercase">${item.unit || ''}</span></div>
                         <div class="text-slate-600">${item.salesRep || '000713'}</div>
-                        <div class="text-right font-bold text-slate-900">${formatRposCurrency(item.finalGrossTotal || (item.qty * item.price))}</div>
+                        <div class="text-right font-bold text-slate-900">${formatRposCurrency(item.finalGrossTotal || Math.round(item.qty * item.price))}</div>
                     </div>
                 `;
             });
@@ -1133,55 +1138,406 @@
         }
     };
 
-    // Fast global search / barcode scanner handler
-    window.handleRposSearch = function(query) {
-        if (!query || !query.trim()) return;
-        const q = query.trim().toLowerCase();
-        const storeProducts = getRposStoreProducts();
-        const exactMatch = storeProducts.find(p => 
-            p.id.toLowerCase() === q || 
-            (p.barcode && p.barcode.toLowerCase() === q) || 
-            p.name.toLowerCase() === q
-        );
-        if (exactMatch) {
-            window.rposAddProductToCart(exactMatch.id);
-            const input = document.getElementById('rposSearchInput');
-            if (input) input.value = '';
+    // --- HÀM KIỂM TRA ĐƠN VỊ TÍNH THEO CÂN ĐO (KG, KILOGRAM, G, GR) ---
+    function isRposWeightUnit(unit) {
+        if (!unit) return false;
+        const u = String(unit).trim().toLowerCase().replace(/\.+$/, '');
+        return u === 'kg' || u === 'kilogram' || u === 'kilo' || u === 'kgs' ||
+               u === 'g' || u === 'gr' || u === 'gram' || u === 'grams' ||
+               u === 'lang' || u === 'lạng';
+    }
+    window.isRposWeightUnit = isRposWeightUnit;
+
+    // --- CONTROLLER MÀN HÌNH NHẬP SỐ LƯỢNG / TRỌNG LƯỢNG (WEIGHT QTY MODAL) ---
+    let rposActiveWeightProduct = null;
+    let rposIsWeightInputFresh = true;
+
+    window.rposOpenWeightQtyModal = function(product, defaultQty) {
+        if (!product) return;
+        rposActiveWeightProduct = product;
+        rposIsWeightInputFresh = true;
+
+        const modal = document.getElementById('rposWeightQtyModal');
+        if (!modal) {
+            const customQty = prompt(`Nhập số lượng / trọng lượng cho [${product.name || product.id}] (${product.unit || 'Kg'}):`, "1");
+            if (customQty !== null) {
+                const parsed = parseFloat(customQty);
+                if (!isNaN(parsed) && parsed > 0) {
+                    window.rposAddProductToCart(product.id, parsed, true);
+                }
+            }
+            return;
+        }
+
+        const unit = String(product.unit || 'Kg').trim();
+        const isGram = (unit.toLowerCase() === 'g' || unit.toLowerCase() === 'gr' || unit.toLowerCase() === 'gram' || unit.toLowerCase() === 'grams');
+
+        // Cập nhật thông tin sản phẩm trên modal
+        const nameEl = document.getElementById('rposWeightModalProdName');
+        if (nameEl) nameEl.innerText = product.name || 'Sản phẩm';
+
+        const skuEl = document.getElementById('rposWeightModalProdCode');
+        if (skuEl) skuEl.innerText = `SKU: ${product.id || '-'}`;
+
+        const bcEl = document.getElementById('rposWeightModalBarcode');
+        if (bcEl) bcEl.innerText = `Barcode: ${product.barcode || '-'}`;
+
+        const badgeEl = document.getElementById('rposWeightModalUnitBadge');
+        if (badgeEl) badgeEl.innerText = unit.toUpperCase();
+
+        const suffixEl = document.getElementById('rposWeightModalUnitSuffix');
+        if (suffixEl) suffixEl.innerText = unit.toUpperCase();
+
+        const priceEl = document.getElementById('rposWeightModalUnitPrice');
+        if (priceEl) priceEl.innerText = `${formatRposCurrency(product.price)} / ${unit}`;
+
+        // Tạo nhanh các phím chọn khối lượng
+        const presetsContainer = document.getElementById('rposWeightPresetsContainer');
+        if (presetsContainer) {
+            if (isGram) {
+                presetsContainer.innerHTML = `
+                    <button type="button" onclick="rposSetWeightPreset(50)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">50g</button>
+                    <button type="button" onclick="rposSetWeightPreset(100)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">100g</button>
+                    <button type="button" onclick="rposSetWeightPreset(200)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">200g</button>
+                    <button type="button" onclick="rposSetWeightPreset(250)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">250g</button>
+                    <button type="button" onclick="rposSetWeightPreset(300)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">300g</button>
+                    <button type="button" onclick="rposSetWeightPreset(500)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">500g</button>
+                    <button type="button" onclick="rposAdjustWeightDelta(50)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+50g</button>
+                    <button type="button" onclick="rposAdjustWeightDelta(100)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+100g</button>
+                `;
+            } else {
+                presetsContainer.innerHTML = `
+                    <button type="button" onclick="rposSetWeightPreset(0.25)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.25 kg</button>
+                    <button type="button" onclick="rposSetWeightPreset(0.5)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.5 kg</button>
+                    <button type="button" onclick="rposSetWeightPreset(0.75)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.75 kg</button>
+                    <button type="button" onclick="rposSetWeightPreset(1)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">1.0 kg</button>
+                    <button type="button" onclick="rposSetWeightPreset(1.5)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">1.5 kg</button>
+                    <button type="button" onclick="rposSetWeightPreset(2)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">2.0 kg</button>
+                    <button type="button" onclick="rposAdjustWeightDelta(0.1)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+0.1</button>
+                    <button type="button" onclick="rposAdjustWeightDelta(0.5)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+0.5</button>
+                `;
+            }
+        }
+
+        // Điền giá trị khởi tạo
+        const input = document.getElementById('rposWeightQtyInput');
+        if (input) {
+            if (defaultQty && !isNaN(defaultQty) && Number(defaultQty) > 0) {
+                input.value = defaultQty;
+            } else {
+                input.value = isGram ? '100' : '1';
+            }
+            rposUpdateWeightModalLiveTotal();
+        }
+
+        modal.style.display = 'flex';
+        setTimeout(() => {
+            if (input) {
+                input.focus();
+                input.select();
+            }
+        }, 100);
+    };
+
+    window.closeRposWeightQtyModal = function() {
+        const modal = document.getElementById('rposWeightQtyModal');
+        if (modal) modal.style.display = 'none';
+        rposActiveWeightProduct = null;
+        if (typeof focusRposNumpadInput === 'function') focusRposNumpadInput();
+    };
+
+    window.rposUpdateWeightModalLiveTotal = function() {
+        if (!rposActiveWeightProduct) return;
+        const input = document.getElementById('rposWeightQtyInput');
+        const totalEl = document.getElementById('rposWeightModalLineTotal');
+        const qty = parseFloat(input ? input.value : 0) || 0;
+        const price = rposActiveWeightProduct.price || 0;
+        const lineTotal = Math.round(price * qty);
+        if (totalEl) totalEl.innerText = formatRposCurrency(lineTotal);
+    };
+
+    window.rposSetWeightPreset = function(val) {
+        const input = document.getElementById('rposWeightQtyInput');
+        if (!input) return;
+        input.value = val;
+        rposIsWeightInputFresh = false;
+        rposUpdateWeightModalLiveTotal();
+        input.focus();
+    };
+
+    window.rposAdjustWeightDelta = function(delta) {
+        const input = document.getElementById('rposWeightQtyInput');
+        if (!input) return;
+        let curr = parseFloat(input.value) || 0;
+        curr = Math.max(0.001, Math.round((curr + delta) * 1000) / 1000);
+        input.value = curr;
+        rposIsWeightInputFresh = false;
+        rposUpdateWeightModalLiveTotal();
+        input.focus();
+    };
+
+    window.rposWeightNumpadClick = function(key) {
+        const input = document.getElementById('rposWeightQtyInput');
+        if (!input) return;
+        if (key === 'C') {
+            input.value = '';
+            rposIsWeightInputFresh = false;
+        } else if (key === 'backspace' || key === '⌫') {
+            input.value = input.value.slice(0, -1);
         } else {
-            // Switch to catalog view and filter
-            window.switchRposMainTab('catalog');
-            const catSearch = document.getElementById('rposCatalogSearch');
-            if (catSearch) catSearch.value = query;
-            renderRposCatalog(query);
+            if (rposIsWeightInputFresh) {
+                if (key === '.') input.value = '0.';
+                else input.value = key;
+                rposIsWeightInputFresh = false;
+            } else {
+                if (key === '.' && input.value.includes('.')) return;
+                input.value += key;
+            }
+        }
+        rposUpdateWeightModalLiveTotal();
+    };
+
+    window.rposConfirmWeightQty = function() {
+        if (!rposActiveWeightProduct) {
+            closeRposWeightQtyModal();
+            return;
+        }
+        const input = document.getElementById('rposWeightQtyInput');
+        const qty = parseFloat(input ? input.value : 0);
+        if (isNaN(qty) || qty <= 0) {
+            if (typeof showToast === 'function') showToast("Vui lòng nhập khối lượng / số lượng lớn hơn 0!", "warning");
+            if (input) {
+                input.focus();
+                input.select();
+            }
+            return;
+        }
+
+        const prod = rposActiveWeightProduct;
+        const unit = prod.unit || 'Kg';
+        closeRposWeightQtyModal();
+
+        // Thêm vào giỏ hàng: không cộng dồn, đưa lên trên cùng
+        window.rposAddProductToCart(prod.id, qty, true);
+        if (typeof showToast === 'function') {
+            showToast(`✅ Đã thêm: ${prod.name || prod.id} (${qty} ${unit})`, 'success');
         }
     };
 
-    // Add product to cart from Catalog with dynamic store pricing
-    window.rposAddProductToCart = function(prodId) {
-        const storeProducts = getRposStoreProducts();
-        const found = storeProducts.find(p => p.id === prodId);
-        if (!found) return;
+    // Global hardware barcode scanner stream detector (< 45ms per keystroke)
+    let rposLastKeyTime = 0;
+    let rposScanCharCount = 0;
+    let rposIsHardwareScanner = false;
 
-        const existing = rposCart.find(i => i.sku === found.id);
-        if (existing) {
-            existing.qty += 1;
-        } else {
-            rposCart.push({
-                id: 'PROD-' + Date.now(),
-                title: found.name,
-                sku: found.id,
-                barcode: found.barcode || ('893' + Math.floor(100000000 + Math.random() * 900000000)),
-                qty: 1,
-                salesRep: '000713',
-                price: found.price,
-                unit: found.unit || 'PCS',
-                taxRate: 0.08
-            });
-            rposSelectedLineIndex = rposCart.length - 1;
+    document.addEventListener('keydown', function(e) {
+        const now = Date.now();
+        if (e.key && e.key.length === 1) {
+            const delta = now - rposLastKeyTime;
+            if (delta < 45) {
+                rposScanCharCount++;
+                if (rposScanCharCount >= 3) {
+                    rposIsHardwareScanner = true;
+                }
+            } else {
+                rposScanCharCount = 1;
+                rposIsHardwareScanner = false;
+            }
+            rposLastKeyTime = now;
+        } else if (e.key === 'Enter') {
+            // Keep flag active during synchronous Enter dispatch, reset after a short tick
+            setTimeout(() => {
+                rposScanCharCount = 0;
+                rposIsHardwareScanner = false;
+            }, 80);
+        }
+    }, true);
+
+    function focusRposNumpadInput() {
+        requestAnimationFrame(() => {
+            setTimeout(() => {
+                const input = document.getElementById('rposNumpadInput');
+                const posView = document.getElementById('view_retail_pos');
+                if (input && (!posView || posView.style.display !== 'none')) {
+                    input.focus();
+                    input.select();
+                }
+            }, 60);
+        });
+    }
+    window.focusRposNumpadInput = focusRposNumpadInput;
+
+    function clearRposSearchInputs() {
+        const sInput = document.getElementById('rposSearchInput');
+        if (sInput) sInput.value = '';
+        const nInput = document.getElementById('rposNumpadInput');
+        if (nInput) nInput.value = '';
+        focusRposNumpadInput();
+    }
+
+    // Fast global search / barcode scanner handler
+    // Logic:
+    // 1. Tem cân điện tử (13 số bắt đầu bằng 20-29 hoặc 02): tự động bóc tách số cân, thêm thẳng vào cart (không bật modal).
+    // 2. Scan barcode (quét mã vạch sản phẩm / hardware scanner / khớp p.barcode): tự động thêm vào cart (không bật modal).
+    // 3. Người dùng nhập mã sản phẩm (SKU) hoặc Tên SP bấm Enter:
+    //    - Nếu đơn vị tính là unit thông thường (pcs, cái, hộp,...): tự động chèn vào cart (qty = 1, trên cùng).
+    //    - Nếu đơn vị tính là hàng cân (gr, g, kg, kilogram,...): hiện màn hình nhập số lượng (modal).
+    window.handleRposSearch = function(query, isHardwareScanner) {
+        if (!query || !query.trim()) return;
+        const q = String(query).trim();
+        const qLower = q.toLowerCase();
+        const storeProducts = getRposStoreProducts();
+        const isScan = (isHardwareScanner === true) || (typeof rposIsHardwareScanner !== 'undefined' && rposIsHardwareScanner === true);
+
+        // 1. Kiểm tra nếu là mã vạch tem cân điện tử (EAN-13, bắt đầu bằng 20-29 hoặc 02)
+        if (q.length === 13 && /^(2[0-9]|02)/.test(q)) {
+            const codeFragment = q.substring(2, 8);
+            const weightRaw = parseFloat(q.substring(8, 12)) || 0;
+
+            const candidates = storeProducts.filter(p =>
+                (p.id && String(p.id).toLowerCase().includes(codeFragment.toLowerCase())) ||
+                (p.barcode && String(p.barcode).toLowerCase().includes(codeFragment.toLowerCase())) ||
+                (p.barcode && String(p.barcode).toLowerCase().includes(qLower))
+            );
+
+            if (candidates.length > 0) {
+                let match = candidates.find(p => isRposWeightUnit(p.unit)) || candidates[0];
+                let scanQty = 1;
+                const u = String(match.unit || '').toLowerCase();
+                if (u === 'kg' || u === 'kilogram' || u === 'kilo' || u === 'kgs') {
+                    scanQty = weightRaw / 1000;
+                } else if (u === 'g' || u === 'gr' || u === 'gram' || u === 'grams') {
+                    scanQty = weightRaw;
+                } else {
+                    scanQty = (weightRaw > 0 && weightRaw <= 100) ? weightRaw : 1;
+                }
+                if (scanQty <= 0) scanQty = 1;
+
+                window.rposAddProductToCart(match.id, scanQty, true); // true = scale barcode -> direct add to top without modal
+                if (typeof showToast === 'function') {
+                    showToast(`⚖️ Quét tem cân: ${match.name} (${scanQty} ${match.unit || 'Kg'})`, 'success');
+                }
+                clearRposSearchInputs();
+                return;
+            }
         }
 
+        // 2. SCAN BARCODE (QUÉT MÃ VẠCH SẢN PHẨM):
+        // Nếu là luồng quét từ máy quét (isScan) HOẶC chuỗi nhập khớp chính xác với barcode sản phẩm:
+        const barcodeMatch = storeProducts.find(p => p.barcode && String(p.barcode).trim().toLowerCase() === qLower);
+        if (barcodeMatch && (isScan || (barcodeMatch.barcode && String(barcodeMatch.barcode).trim().toLowerCase() === qLower && barcodeMatch.barcode !== barcodeMatch.id) || /^\d{8,14}$/.test(q))) {
+            // Đây là quét mã vạch sản phẩm (scanbarcode) -> TỰ ĐỘNG THÊM VÀO CART (không bật modal)
+            window.rposAddProductToCart(barcodeMatch.id, 1, true); // true = scanbarcode -> direct add
+            if (typeof showToast === 'function') {
+                showToast(`🏷️ Quét mã vạch: ${barcodeMatch.name}`, 'success');
+            }
+            clearRposSearchInputs();
+            return;
+        }
+
+        // Nếu là máy quét mã vạch phần cứng quét mã (kể cả mã vạch trùng với SKU):
+        if (isScan) {
+            const scanMatch = barcodeMatch || storeProducts.find(p => p.id && String(p.id).trim().toLowerCase() === qLower);
+            if (scanMatch) {
+                window.rposAddProductToCart(scanMatch.id, 1, true);
+                if (typeof showToast === 'function') {
+                    showToast(`🏷️ Quét mã vạch: ${scanMatch.name}`, 'success');
+                }
+                clearRposSearchInputs();
+                return;
+            }
+        }
+
+        // 3. NGƯỜI DÙNG NHẬP MÃ SẢN PHẨM (SKU / ID / TÊN) BẤM ENTER:
+        // Tìm kiếm theo mã sản phẩm (SKU/ID):
+        // a. Khớp chính xác SKU:
+        let productMatch = storeProducts.find(p => (p.id && String(p.id).trim().toLowerCase() === qLower));
+        // b. Khớp tiền tố SKU (ví dụ: F119 -> F119087, F132 -> F132065):
+        if (!productMatch && q.length >= 3) {
+            productMatch = storeProducts.find(p => (p.id && String(p.id).trim().toLowerCase().startsWith(qLower)));
+        }
+        // c. Khớp barcode nếu có:
+        if (!productMatch) {
+            productMatch = barcodeMatch;
+        }
+        // d. Khớp tên sản phẩm:
+        if (!productMatch) {
+            productMatch = storeProducts.find(p => p.name && String(p.name).toLowerCase() === qLower) ||
+                           storeProducts.find(p => p.name && String(p.name).toLowerCase().includes(qLower));
+        }
+
+        if (productMatch) {
+            const isWeight = isRposWeightUnit(productMatch.unit);
+            if (isWeight) {
+                // Đơn vị tính là hàng cân (gr, g, kg, kilogram,...):
+                // HIỆN MÀN HÌNH NHẬP SỐ LƯỢNG / TRỌNG LƯỢNG
+                window.rposOpenWeightQtyModal(productMatch);
+            } else {
+                // Đơn vị tính là unit thông thường (pcs, cái, hộp,...):
+                // TỰ ĐỘNG CHÈN VÀO CART (số lượng 1, hiển thị trên cùng)
+                window.rposAddProductToCart(productMatch.id, 1, false);
+                if (typeof showToast === 'function') {
+                    showToast(`✅ Đã thêm: ${productMatch.name}`, 'success');
+                }
+            }
+            clearRposSearchInputs();
+            return;
+        }
+
+        // 4. Nếu không tìm thấy: chuyển sang tab Danh mục để lọc tìm kiếm
+        window.switchRposMainTab('catalog');
+        const catSearch = document.getElementById('rposCatalogSearch');
+        if (catSearch) catSearch.value = query;
+        renderRposCatalog(query);
+    };
+
+    // Add product to cart: KHÔNG CỘNG DỒN SỐ LƯỢNG, MÃ MỚI LUÔN HIỂN THỊ TRÊN CÙNG
+    window.rposAddProductToCart = function(prodId, customQty, isScaleOrDirect) {
+        const storeProducts = getRposStoreProducts();
+        const found = storeProducts.find(p => p.id === prodId || (p.barcode && p.barcode === prodId));
+        if (!found) return;
+
+        // Kiểm tra nếu sản phẩm là đơn vị cân (kg, gr, ...) và chưa qua modal xác nhận
+        const isWeight = isRposWeightUnit(found.unit);
+        if (isWeight && !isScaleOrDirect) {
+            window.rposOpenWeightQtyModal(found, customQty);
+            return;
+        }
+
+        const finalQty = (customQty !== undefined && customQty !== null && !isNaN(customQty) && Number(customQty) > 0)
+            ? Number(customQty)
+            : 1;
+
+        // Tạo dòng hàng mới: KHÔNG CỘNG DỒN, MỖI LẦN SCAN/THÊM TẠO 1 DÒNG ĐỘC LẬP
+        const newLine = {
+            id: 'PROD-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+            title: found.name,
+            sku: found.id,
+            barcode: found.barcode || ('893' + Math.floor(100000000 + Math.random() * 900000000)),
+            qty: finalQty,
+            salesRep: '000713',
+            price: found.price,
+            originalPrice: found.price,
+            unit: found.unit || 'PCS',
+            taxRate: 0.08
+        };
+
+        // unshift: Luôn đưa sản phẩm mới thêm vào TRÊN CÙNG (Index 0)
+        rposCart.unshift(newLine);
+        rposSelectedLineIndex = 0; // Chọn dòng đầu tiên trên cùng
+
         renderRposLines();
-        if (typeof showToast === 'function') showToast(`Đã thêm vào giỏ: ${found.name}`, 'success');
+        saveCurrentCart();
+
+        // Cuộn bảng giỏ hàng lên đầu để nhìn thấy ngay sản phẩm vừa thêm
+        const tableBody = document.getElementById('rposTableBody');
+        if (tableBody) tableBody.scrollTop = 0;
+
+        if (typeof showToast === 'function' && !isScaleOrDirect) {
+            showToast(`Đã thêm vào giỏ: ${found.name}`, 'success');
+        }
+
+        // Tự động chuyển focus về lại ô nhập numpad để sẵn sàng scan/nhập món tiếp theo
+        focusRposNumpadInput();
     };
 
     // ==========================================================================
@@ -1265,119 +1621,64 @@
         }
     };
 
-    let rposNumpadScanTimer = null;
     window.rposOnNumpadInputChange = function(val) {
-        if (rposNumpadScanTimer) clearTimeout(rposNumpadScanTimer);
-        if (!val) return;
-        const trimmed = String(val).trim();
-        if (!trimmed || trimmed.length < 3) return;
-
-        // Auto-detect barcode scanner stream (180ms debounce)
-        rposNumpadScanTimer = setTimeout(() => {
-            const input = document.getElementById('rposNumpadInput');
-            if (!input || input.value.trim() !== trimmed) return;
-
-            const storeProducts = getRposStoreProducts();
-            const q = trimmed.toLowerCase();
-            const found = storeProducts.find(p => 
-                (p.barcode && String(p.barcode).trim().toLowerCase() === q) || 
-                (p.id && String(p.id).trim().toLowerCase() === q)
-            );
-            if (found) {
-                window.rposAddProductToCart(found.id);
-                if (typeof showToast === 'function') {
-                    showToast(`Đã quét mã thêm: ${found.name}`, 'success');
-                }
-                input.value = '';
-            }
-        }, 180);
+        // Tuyệt đối không tự động tìm kiếm hay bật popup khi đang gõ ký tự (như F119, F132...)
+        // Người dùng nhập xong bấm Enter hoặc click nút check để áp dụng chuẩn logic.
     };
 
     window.rposApplyNumpadQuantity = function() {
-        if (rposNumpadScanTimer) clearTimeout(rposNumpadScanTimer);
         const input = document.getElementById('rposNumpadInput');
         if (!input) return;
         const val = input.value.trim();
         if (!val) return;
 
-        const storeProducts = getRposStoreProducts();
-        const q = val.toLowerCase();
-
-        // 1. Try to find product by exact barcode, ID, or name
-        let found = storeProducts.find(p => 
-            (p.barcode && String(p.barcode).trim().toLowerCase() === q) ||
-            (p.id && String(p.id).trim().toLowerCase() === q) ||
-            (p.name && String(p.name).trim().toLowerCase() === q)
-        );
-
-        // If not exact, check if barcode or ID includes query (e.g. partial scan / entered code)
-        if (!found && q.length >= 3) {
-            found = storeProducts.find(p => 
-                (p.barcode && String(p.barcode).trim().toLowerCase().includes(q)) ||
-                (p.id && String(p.id).trim().toLowerCase().includes(q))
-            );
-        }
-
-        if (found) {
-            window.rposAddProductToCart(found.id);
-            if (typeof showToast === 'function') {
-                showToast(`Đã thêm vào giỏ: ${found.name}`, 'success');
-            }
+        // 1. Kiểm tra nếu là tem cân 13 số bắt đầu bằng 20-29 hoặc 02
+        if (val.length === 13 && /^(2[0-9]|02)/.test(val)) {
+            window.handleRposSearch(val, true);
             input.value = '';
             return;
         }
 
-        // 2. If not a product match, check if it's a numeric quantity for the cart item
-        if (/^-?\d+$/.test(val)) {
-            const qtyNum = parseInt(val, 10);
+        // 2. Kiểm tra nếu là số thuần túy (dùng để sửa số lượng của dòng hàng đang chọn trong cart)
+        // Ví dụ: "2", "5", "0.5", "1.25", "-1"
+        const isPureNumber = /^-?\d+(\.\d+)?$/.test(val);
+        const storeProducts = getRposStoreProducts();
+        const q = val.toLowerCase();
+
+        // Kiểm tra xem có sản phẩm nào có SKU/Barcode chính xác là chuỗi này không
+        const exactProd = storeProducts.find(p => 
+            (p.barcode && String(p.barcode).trim().toLowerCase() === q) ||
+            (p.id && String(p.id).trim().toLowerCase() === q)
+        );
+
+        if (isPureNumber && !exactProd && rposCart.length > 0) {
+            const qtyNum = parseFloat(val);
             if (!isNaN(qtyNum) && qtyNum >= 0) {
-                if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+                const targetIdx = (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) ? rposSelectedLineIndex : 0;
+                if (rposCart[targetIdx]) {
                     if (qtyNum === 0) {
-                        rposCart.splice(rposSelectedLineIndex, 1);
-                        rposSelectedLineIndex = rposCart.length - 1;
+                        rposCart.splice(targetIdx, 1);
+                        rposSelectedLineIndex = rposCart.length > 0 ? 0 : -1;
                     } else {
-                        rposCart[rposSelectedLineIndex].qty = qtyNum;
+                        rposCart[targetIdx].qty = qtyNum;
                     }
                     renderRposLines();
-                } else if (rposCart.length > 0) {
-                    rposCart[rposCart.length - 1].qty = qtyNum;
-                    renderRposLines();
+                    saveCurrentCart();
+                    if (typeof showToast === 'function') {
+                        showToast(`✏️ Đã cập nhật số lượng dòng chọn: ${qtyNum}`, 'info');
+                    }
                 }
                 input.value = '';
+                focusRposNumpadInput();
                 return;
             }
         }
 
-        // 3. Fallback: switch to catalog tab and search
-        window.switchRposMainTab('catalog');
-        const catSearch = document.getElementById('rposCatalogSearch');
-        if (catSearch) catSearch.value = val;
-        renderRposCatalog(val);
+        // 3. Nếu là mã sản phẩm, barcode hoặc tên sản phẩm: chuyển sang handleRposSearch xử lý chuẩn
+        const isScan = (typeof rposIsHardwareScanner !== 'undefined' && rposIsHardwareScanner === true);
+        window.handleRposSearch(val, isScan);
         input.value = '';
-    };
-
-    // Global Search Bar Handler (Barcode scanning / item add)
-    window.handleRposSearch = function(query) {
-        if (!query || !query.trim()) return;
-        const q = query.trim().toLowerCase();
-
-        const storeProducts = getRposStoreProducts();
-        const found = storeProducts.find(p => 
-            p.id.toLowerCase() === q || 
-            (p.barcode && p.barcode.toLowerCase() === q) || 
-            p.name.toLowerCase().includes(q)
-        );
-
-        if (found) {
-            window.rposAddProductToCart(found.id);
-            const searchIn = document.getElementById('rposSearchInput');
-            if (searchIn) searchIn.value = '';
-        } else {
-            window.switchRposMainTab('catalog');
-            const catSearch = document.getElementById('rposCatalogSearch');
-            if (catSearch) catSearch.value = query;
-            renderRposCatalog(query);
-        }
+        focusRposNumpadInput();
     };
 
     // ==========================================================================
@@ -1561,6 +1862,15 @@
                 break;
 
             case 'quantity':
+                if (rposSelectedLineIndex >= 0 && rposCart[rposSelectedLineIndex]) {
+                    const item = rposCart[rposSelectedLineIndex];
+                    const storeProducts = getRposStoreProducts();
+                    const found = storeProducts.find(p => p.id === item.sku) || item;
+                    if (isRposWeightUnit(item.unit || found.unit)) {
+                        window.rposOpenWeightQtyModal(found, item.qty);
+                        break;
+                    }
+                }
                 if (typeof rposFocusQuantity === 'function') {
                     rposFocusQuantity();
                 }
@@ -2057,12 +2367,12 @@
                     if (d > due && chips.length < 5) chips.push({ label: formatRposCurrency(d), val: d });
                 });
                 [20000, 50000, 100000].forEach(addVal => {
-                    if (chips.length < 8) chips.push({ label: '+' + formatRposCurrency(addVal), val: due + addVal });
+                    if (chips.length < 8) chips.push({ label: '+' + formatRposCurrency(addVal), val: due + addVal, isAdd: true });
                 });
 
                 chipsContainer.innerHTML = chips.map(c => `
-                    <button type="button" class="rpos-quick-chip ${c.isExact ? 'chip-exact font-bold' : ''}" onclick="window.rposSetCashGiven(${c.val})">
-                        ${c.label}
+                    <button type="button" class="rpos-quick-chip ${c.isExact ? 'chip-exact font-black' : (c.isAdd ? 'chip-add' : '')}" onclick="window.rposSetCashGiven(${c.val})">
+                        ${c.isExact ? '<i class="fa-solid fa-check mr-1 text-emerald-600"></i>' : ''}${c.label}
                     </button>
                 `).join('');
             }
@@ -2149,17 +2459,33 @@
         rposSaveTransactionAndReceipt(orderData);
     };
 
+    function getRposCurrentDue() {
+        if (typeof rposCurrentOrderTotals !== 'undefined' && rposCurrentOrderTotals && rposCurrentOrderTotals.due !== undefined) {
+            return rposCurrentOrderTotals.due;
+        }
+        if (typeof rposCalculateCurrentOrderTotals === 'function') {
+            const t = rposCalculateCurrentOrderTotals();
+            if (t && t.due !== undefined) return t.due;
+        }
+        const dueEl = document.getElementById('rposCashDueAmount');
+        if (dueEl) {
+            const raw = dueEl.innerText.replace(/\D/g, '');
+            if (raw) return parseInt(raw, 10);
+        }
+        return 0;
+    }
+
     window.rposSetCashGiven = function(val) {
         const num = Math.max(0, Math.round(Number(val) || 0));
         rposCurrentCashGiven = num;
         const inputEl = document.getElementById('rposCashGivenInput');
         if (inputEl) inputEl.value = num > 0 ? num.toLocaleString('vi-VN') : '0';
-        const due = rposCurrentOrderTotals ? rposCurrentOrderTotals.due : 0;
+        const due = getRposCurrentDue();
         rposUpdateCashChange(num, due);
     };
 
     window.rposSetExactCash = function() {
-        const due = rposCurrentOrderTotals ? rposCurrentOrderTotals.due : 0;
+        const due = getRposCurrentDue();
         window.rposSetCashGiven(due);
     };
 
@@ -2169,7 +2495,7 @@
         rposCurrentCashGiven = num;
         const inputEl = document.getElementById('rposCashGivenInput');
         if (inputEl) inputEl.value = num > 0 ? num.toLocaleString('vi-VN') : '';
-        const due = rposCurrentOrderTotals ? rposCurrentOrderTotals.due : 0;
+        const due = getRposCurrentDue();
         rposUpdateCashChange(num, due);
     };
 
@@ -2192,7 +2518,7 @@
         const num = parseInt(currentStr, 10) || 0;
         rposCurrentCashGiven = num;
         if (inputEl) inputEl.value = num > 0 ? num.toLocaleString('vi-VN') : '0';
-        const due = rposCurrentOrderTotals ? rposCurrentOrderTotals.due : 0;
+        const due = getRposCurrentDue();
         rposUpdateCashChange(num, due);
     };
 
@@ -2203,19 +2529,24 @@
         const confirmBtn = document.getElementById('rposConfirmCashPayBtn') || document.getElementById('rposCashConfirmBtn');
         const cardEl = document.getElementById('rposChangeDueCard');
         const iconEl = document.getElementById('rposChangeDueIcon');
+        const statusBadgeEl = document.getElementById('rposChangeDueBadge');
 
         if (change >= 0) {
-            if (labelEl) labelEl.innerText = 'TIỀN THỪA TRẢ LẠI KHÁCH:';
+            if (labelEl) labelEl.innerText = 'TIỀN THỪA TRẢ LẠI:';
             if (changeEl) {
                 changeEl.innerText = formatRposCurrency(change);
-                changeEl.className = 'text-2xl font-black font-mono text-emerald-700';
+                changeEl.className = 'text-2xl font-black font-mono text-emerald-700 tracking-tight';
             }
             if (cardEl) {
                 cardEl.className = 'rpos-change-box status-success';
             }
             if (iconEl) {
-                iconEl.className = 'w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg';
+                iconEl.className = 'w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm flex-shrink-0';
                 iconEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+            }
+            if (statusBadgeEl) {
+                statusBadgeEl.className = 'rpos-change-badge status-badge-success';
+                statusBadgeEl.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i>Đủ tiền trả lại';
             }
             if (confirmBtn) {
                 confirmBtn.disabled = false;
@@ -2223,17 +2554,21 @@
                 confirmBtn.style.cursor = 'pointer';
             }
         } else {
-            if (labelEl) labelEl.innerText = 'KHÁCH ĐƯA CÒN THIẾU:';
+            if (labelEl) labelEl.innerText = 'CÒN THIẾU:';
             if (changeEl) {
                 changeEl.innerText = formatRposCurrency(Math.abs(change));
-                changeEl.className = 'text-2xl font-black font-mono text-rose-600';
+                changeEl.className = 'text-2xl font-black font-mono text-rose-600 tracking-tight';
             }
             if (cardEl) {
                 cardEl.className = 'rpos-change-box status-warning';
             }
             if (iconEl) {
-                iconEl.className = 'w-10 h-10 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center text-lg';
+                iconEl.className = 'w-8 h-8 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center text-sm flex-shrink-0';
                 iconEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
+            }
+            if (statusBadgeEl) {
+                statusBadgeEl.className = 'rpos-change-badge status-badge-warning';
+                statusBadgeEl.innerHTML = '<i class="fa-solid fa-circle-exclamation mr-1"></i>Chưa đủ tiền';
             }
             if (confirmBtn) {
                 confirmBtn.disabled = false;
@@ -5813,6 +6148,60 @@
                 showToast('✅ Đã trích xuất thành công Sổ Nhật ký Bán hàng chi nhánh ' + rposCurrentStore, 'success');
             }
         }, 600);
+    };
+
+    // ==========================================================================
+    // INTEGRATION: NHẬN MÓN TỪ LOUNGE & BAKERY WORKSPACE VÀO RETAIL POS
+    // ==========================================================================
+    window.rposImportLoungeOrder = function(orderItems, tableName, notes) {
+        if (!Array.isArray(orderItems) || orderItems.length === 0) return false;
+
+        const storeKey = rposCurrentStore || localStorage.getItem('currentStore') || 'RGSTBP';
+
+        // Load existing cart if needed
+        if (!Array.isArray(rposCart)) {
+            try {
+                const saved = localStorage.getItem(`rpos_cart_${storeKey}`);
+                rposCart = saved ? JSON.parse(saved) : [];
+            } catch(e) {
+                rposCart = [];
+            }
+        }
+
+        orderItems.forEach(order => {
+            const p = order.item || {};
+            const baseName = p.nameVn || p.title || p.name || 'Món Lounge';
+            const tableSuffix = tableName ? ` [${tableName}]` : '';
+            const noteSuffix = order.note ? ` (${order.note})` : '';
+            const itemTitle = `${baseName}${tableSuffix}${noteSuffix}`;
+
+            const sku = p.code || p.id || ('LNG-' + Date.now());
+            const barcode = p.barcode || sku;
+            const price = Number(p.price) || 0;
+            const qty = Number(order.qty) || 1;
+
+            const existing = rposCart.find(i => i.sku === sku && i.title === itemTitle);
+            if (existing) {
+                existing.qty += qty;
+            } else {
+                rposCart.push({
+                    id: 'PROD-LNG-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+                    title: itemTitle,
+                    sku: sku,
+                    barcode: barcode,
+                    qty: qty,
+                    salesRep: '000713',
+                    price: price,
+                    unit: p.unit || 'Phần',
+                    taxRate: 0.08
+                });
+            }
+        });
+
+        rposSelectedLineIndex = rposCart.length - 1;
+        saveCurrentCart();
+        renderRposLines();
+        return true;
     };
 
     // Expose init function globally

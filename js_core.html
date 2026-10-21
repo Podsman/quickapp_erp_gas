@@ -459,9 +459,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const body = document.body;
                     if (isLight) {
                         body.classList.add('light-mode');
+                        body.classList.remove('dark');
+                        document.documentElement.classList.remove('dark');
                         localStorage.setItem('theme', 'light');
                     } else {
                         body.classList.remove('light-mode');
+                        body.classList.add('dark');
+                        document.documentElement.classList.add('dark');
                         localStorage.setItem('theme', 'dark');
                     }
 
@@ -585,6 +589,33 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
 
 
+                // --- HÀM CẬP NHẬT TRẠNG THÁI PLACEHOLDER POS & SCANNER KHI TẢI DỮ LIỆU ---
+                function updatePosEmptyState(isReady) {
+                    const emptyText = document.getElementById('emptyText');
+                    const emptySubText = document.getElementById('emptySubText');
+                    const emptyIcon = document.getElementById('emptyIcon');
+                    const barcodeInput = document.getElementById('barcodeInput');
+
+                    if (isReady) {
+                        if (emptyText) emptyText.innerText = "Chưa có sản phẩm nào trong báo giá";
+                        if (emptySubText) emptySubText.innerText = 'Quét mã vạch hoặc nhập SKU để thêm mặt hàng vào bảng';
+                        if (emptyIcon) emptyIcon.innerHTML = '<i class="fa-solid fa-box-open text-slate-300 text-2xl"></i>';
+                        if (barcodeInput) {
+                            barcodeInput.disabled = false;
+                            barcodeInput.placeholder = "Quét mã vạch hoặc nhập SKU (Enter)...";
+                        }
+                    } else {
+                        if (emptyText) emptyText.innerText = "Đang đồng bộ dữ liệu...";
+                        if (emptySubText) emptySubText.innerText = 'Hệ thống đang tải danh mục sản phẩm từ máy chủ...';
+                        if (emptyIcon) emptyIcon.innerHTML = '<i class="fa-solid fa-rotate fa-spin text-emerald-600 text-2xl"></i>';
+                        if (barcodeInput) {
+                            barcodeInput.disabled = true;
+                            barcodeInput.placeholder = "Đang đồng bộ dữ liệu...";
+                        }
+                    }
+                }
+                window.updatePosEmptyState = updatePosEmptyState;
+
                 // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
                 function loadDataWithCache() {
                     const statusText = document.getElementById('cacheStatusText');
@@ -597,17 +628,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     isDataReady = false;
 
                     // 1. Cập nhật giao diện lúc đang tải
+                    updatePosEmptyState(false);
                     if (statusText) statusText.innerHTML = `<i class="fa-solid fa-cloud-arrow-down fa-bounce text-yellow-500"></i> Đang đồng bộ dữ liệu từ Server...`;
 
                     if (progressBar) {
                         progressBar.style.width = "30%";
                         if (dataStatusLayer) dataStatusLayer.style.display = 'block';
-                    }
-
-                    // [FIX] Safe Element Access
-                    if (barcodeInput) {
-                        barcodeInput.disabled = true;
-                        barcodeInput.placeholder = "Đang tải dữ liệu...";
                     }
 
                     // 2. GỌI SERVER
@@ -627,6 +653,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                                 window.localProductCache = parsed;
                                                 isDataReady = true;
                                                 if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                                updatePosEmptyState(true);
                                                 return;
                                             }
                                         } catch(e) {}
@@ -658,10 +685,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     }, 500);
                                 }
 
-                                // [FIX] Safe Element Access
+                                updatePosEmptyState(true);
                                 if (barcodeInput) {
-                                    barcodeInput.disabled = false;
-                                    barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
                                     barcodeInput.focus();
                                 }
                             })
@@ -678,10 +703,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                             window.localProductCache = parsed;
                                             isDataReady = true;
                                             if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
-                                            if (barcodeInput) {
-                                                barcodeInput.disabled = false;
-                                                barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
-                                            }
+                                            updatePosEmptyState(true);
                                             return;
                                         }
                                     } catch(e) {}
@@ -691,10 +713,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     statusText.style.color = "#ef4444";
                                 }
                                 if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                                if (barcodeInput) {
-                                    barcodeInput.disabled = false;
-                                    barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
-                                }
+                                updatePosEmptyState(false);
                             })
                             .getAllDataForCache();
                     } else {
@@ -717,10 +736,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 if (dataStatusLayer) dataStatusLayer.style.display = 'none';
                             }, 500);
                         }
-                        if (barcodeInput) {
-                            barcodeInput.disabled = false;
-                            barcodeInput.placeholder = "Sẵn sàng! Quét mã ngay...";
-                        }
+                        updatePosEmptyState(true);
                     }
                 }
                 // Safe global fallbacks for POS action modals and location updates

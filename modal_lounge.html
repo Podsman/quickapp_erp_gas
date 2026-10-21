@@ -341,36 +341,93 @@
         </div>
 
         <!-- ======================================================================
-             SCREEN 1: MENU LOUNGE (MÀN HÌNH THỰC ĐƠN ĐỘC LẬP)
+             SCREEN 1: MENU LOUNGE (MÀN HÌNH THỰC ĐƠN ĐỘC LẬP & PHÂN TRANG)
              ====================================================================== -->
         <div id="loungeScreen_menu" class="lounge-screen-view space-y-4" style="display: none;">
             
-            <!-- Category Filter Bar & Header -->
-            <div class="lounge-card-box p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4">
-                <div class="flex items-center gap-3">
-                    <div>
-                        <h3 class="text-base font-black lounge-title-text flex items-center gap-2">
-                            <i class="fa-solid fa-utensils text-rose-500"></i>
-                            <span>Thực Đơn Quầy Lounge &amp; Bakery</span>
-                            <span class="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 font-bold" id="loungeMenuCount">24</span>
-                        </h3>
-                        <p class="text-xs lounge-subtitle-text mt-0.5">Danh mục món theo Cột AD (50xxx) &amp; Cột AU (None) từ Master Data</p>
+            <!-- Category Filter Bar, Search & Group Tabs -->
+            <div class="lounge-card-box p-4 rounded-2xl border space-y-3.5 shadow-sm">
+                <!-- Top Row: Title, Sync and Search Bar -->
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <div>
+                            <h3 class="text-base font-black lounge-title-text flex items-center gap-2">
+                                <i class="fa-solid fa-utensils text-rose-500"></i>
+                                <span>Thực Đơn Quầy Lounge &amp; Bakery</span>
+                                <span class="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 font-bold" id="loungeMenuCount">24</span>
+                            </h3>
+                            <p class="text-xs lounge-subtitle-text mt-0.5">Trích xuất tự động từ Cache Master Data hệ thống theo Cột AD (50xxx) &amp; Cột AU (None)</p>
+                        </div>
+                        <button onclick="reloadLoungeProducts()" class="px-2.5 py-1.5 rounded-xl lounge-btn-secondary text-xs font-bold transition flex items-center gap-1.5" title="Đồng bộ danh sách món từ Cache sản phẩm Master Data (Cột AD & AU)">
+                            <i class="fa-solid fa-rotate text-amber-500" id="loungeSyncIcon"></i>
+                            <span class="hidden sm:inline">Tải lại</span>
+                        </button>
                     </div>
-                    <button onclick="reloadLoungeProducts()" class="px-2.5 py-1.5 rounded-xl lounge-btn-secondary text-xs font-bold transition flex items-center gap-1.5" title="Đồng bộ danh sách món từ Master Data Sheet">
-                        <i class="fa-solid fa-rotate text-amber-500" id="loungeSyncIcon"></i>
-                        <span class="hidden sm:inline">Tải lại</span>
-                    </button>
+
+                    <!-- Search Input for Menu & Bakery -->
+                    <div class="relative w-full sm:w-72">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="loungeMenuSearchInput" onkeyup="handleLoungeMenuSearch(this.value)" placeholder="Tìm món trong Menu &amp; Bakery..." 
+                            class="lounge-search-input w-full pl-8 pr-8 py-2 rounded-xl text-xs transition focus:outline-none">
+                        <button id="loungeClearMenuSearchBtn" onclick="clearLoungeMenuSearch()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 text-xs">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
                 </div>
 
-                <!-- Category Filters (Dynamic from Column AD) -->
-                <div class="flex items-center gap-1.5 flex-wrap" id="loungeMenuCategoryContainer">
+                <!-- Middle Row: Phân Nhóm Lớn (Menu Đồ Uống vs Bakery Bánh Tươi vs Brunch) & Page Size Selector -->
+                <div class="pt-2.5 border-t border-slate-700/20 flex flex-wrap items-center justify-between gap-2.5">
+                    <!-- Segmented Group Tabs -->
+                    <div class="flex items-center gap-1.5 flex-wrap" id="loungeMenuGroupTabsContainer">
+                        <button onclick="setLoungeMenuGroup('all')" data-menu-group="all" class="lounge-group-tab active">
+                            <i class="fa-solid fa-border-all text-xs"></i> <span>Tất Cả Món</span> (<span id="loungeCountGroupAll">24</span>)
+                        </button>
+                        <button onclick="setLoungeMenuGroup('drinks')" data-menu-group="drinks" class="lounge-group-tab">
+                            <i class="fa-solid fa-mug-hot text-xs text-amber-500"></i> <span>1. Menu Đồ Uống</span> (<span id="loungeCountGroupDrinks">11</span>)
+                        </button>
+                        <button onclick="setLoungeMenuGroup('bakery')" data-menu-group="bakery" class="lounge-group-tab">
+                            <i class="fa-solid fa-bread-slice text-xs text-rose-500"></i> <span>2. Bakery &amp; Bánh Tươi</span> (<span id="loungeCountGroupBakery">8</span>)
+                        </button>
+                        <button onclick="setLoungeMenuGroup('brunch')" data-menu-group="brunch" class="lounge-group-tab">
+                            <i class="fa-solid fa-burger text-xs text-emerald-500"></i> <span>3. Brunch &amp; Món Mặn</span> (<span id="loungeCountGroupBrunch">3</span>)
+                        </button>
+                    </div>
+
+                    <!-- Items per page selector dropdown -->
+                    <div class="flex items-center gap-2 text-xs lounge-subtitle-text font-bold">
+                        <span>Hiển thị:</span>
+                        <select id="loungeMenuPageSizeSelect" onchange="changeLoungeMenuPageSize(this.value)" class="lounge-search-input px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer">
+                            <option value="8">8 món / trang</option>
+                            <option value="12" selected>12 món / trang</option>
+                            <option value="16">16 món / trang</option>
+                            <option value="24">24 món / trang</option>
+                            <option value="all">Tất cả món</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Bottom Row: Subcategory Filters (Dynamic from Column AD 50xxx) -->
+                <div class="flex items-center gap-1.5 flex-wrap pt-1" id="loungeMenuCategoryContainer">
                     <button onclick="filterLoungeMenuCategory('all')" data-cat="all" class="lounge-cat-btn active">Tất Cả</button>
                 </div>
             </div>
 
             <!-- Items Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4" id="loungeMenuGrid">
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 min-h-[320px]" id="loungeMenuGrid">
                 <!-- Injected via renderLoungeMenuItems() -->
+            </div>
+
+            <!-- Pagination Toolbar for Menu & Bakery Lounge -->
+            <div id="loungeMenuPaginationBar" class="lounge-card-box p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <!-- Left: Info summary -->
+                <div class="text-xs lounge-subtitle-text font-bold flex items-center gap-2" id="loungeMenuPaginationInfo">
+                    <span>Đang hiển thị <b class="text-amber-500 font-extrabold" id="loungeMenuPageStart">1</b> - <b class="text-amber-500 font-extrabold" id="loungeMenuPageEnd">12</b> trên tổng số <b class="lounge-title-text font-black" id="loungeMenuPageTotal">24</b> món</span>
+                </div>
+
+                <!-- Right: Pagination Buttons -->
+                <div class="flex items-center gap-1" id="loungeMenuPaginationControls">
+                    <!-- Injected via renderLoungeMenuPagination() -->
+                </div>
             </div>
         </div>
 
@@ -379,18 +436,47 @@
              ====================================================================== -->
         <div id="loungeScreen_pos" class="lounge-screen-view space-y-4" style="display: none;">
             
-            <!-- Table Selector Ribbon -->
-            <div class="lounge-card-box p-3.5 rounded-2xl border flex items-center justify-between gap-3 overflow-x-auto scrollbar-none">
-                <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-xs font-bold lounge-subtitle-text flex items-center gap-1.5">
-                        <i class="fa-solid fa-chair text-emerald-500"></i> Chọn Bàn:
-                    </span>
-                    <div class="flex items-center gap-1.5" id="loungeTableButtonsContainer">
+            <!-- Table & Area Floor Plan Ribbon (Senior Frontend Minimalist Architecture) -->
+            <div class="lounge-card-box px-4 py-3 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div class="flex items-center gap-3 flex-wrap">
+                    <!-- Sơ đồ bàn & Khu vực Trigger Button (Minimalist, Senior FE style) -->
+                    <button onclick="openLoungeTableMapModal()" id="loungeOpenTableMapBtn" 
+                        class="lounge-table-map-btn flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition border"
+                        title="Mở sơ đồ bố trí bàn và trạng thái từng khu vực">
+                        <i class="fa-solid fa-table-cells-large text-xs"></i>
+                        <span>Sơ Đồ Bàn &amp; Khu Vực</span>
+                        <span id="loungeOccupancyBadge" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border">
+                            4/18 bàn
+                        </span>
+                    </button>
+
+                    <div class="h-4 w-px bg-slate-300 dark:bg-slate-700 hidden sm:block"></div>
+
+                    <!-- Current Active Table Indicator -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider hidden md:inline">Bàn Đang Mở:</span>
+                        <button onclick="openLoungeTableMapModal()" class="lounge-current-table-pill flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition" title="Nhấn để đổi bàn khác">
+                            <i class="fa-solid fa-chair text-slate-400"></i>
+                            <span id="loungeCurrentTablePillLabel">Bàn L-01</span>
+                            <span id="loungeCurrentTableStatusPill">
+                                <!-- Status badge -->
+                            </span>
+                        </button>
+                    </div>
+
+                    <!-- Quick Switcher Table Chips -->
+                    <div class="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5" id="loungeTableButtonsContainer">
                         <!-- Populated via renderLoungeTables() -->
                     </div>
                 </div>
-                <div class="text-xs lounge-subtitle-text font-bold shrink-0">
-                    Khu Vực: <b class="text-emerald-500">Quầy Bar Lounge Trệt</b>
+
+                <!-- Right: Active Area info -->
+                <div class="flex items-center gap-2 text-xs font-medium text-slate-500">
+                    <span>Phân khu:</span>
+                    <b id="loungeCurrentAreaLabel" class="text-slate-800 dark:text-slate-200">Sảnh Cafe &amp; Sofa</b>
+                    <button onclick="openLoungeTableMapModal()" class="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 font-bold underline decoration-slate-300 underline-offset-4 ml-1">
+                        Đổi Sơ Đồ
+                    </button>
                 </div>
             </div>
 
@@ -412,7 +498,7 @@
                         </div>
                     </div>
 
-                    <!-- 2. Danh Mục Sản Phẩm Lounge Theo Cột AD -->
+                    <!-- 2. Danh Mục Sản Phẩm Lounge Theo Cột AD (Có Phân Nhóm Menu/Bakery & Phân Trang) -->
                     <div class="lounge-card-box p-4 rounded-2xl border space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <h4 class="text-xs font-black lounge-title-text uppercase tracking-wider flex items-center gap-1.5">
@@ -426,14 +512,30 @@
                             </div>
                         </div>
 
+                        <!-- POS Group Tabs: Tất Cả | Menu Đồ Uống | Bakery | Brunch -->
+                        <div class="flex items-center gap-1.5 flex-wrap" id="loungePosGroupTabsContainer">
+                            <button onclick="setLoungePosGroup('all')" data-pos-group="all" class="lounge-group-tab active text-xs py-1 px-2.5">Tất Cả</button>
+                            <button onclick="setLoungePosGroup('drinks')" data-pos-group="drinks" class="lounge-group-tab text-xs py-1 px-2.5">☕ Menu Đồ Uống</button>
+                            <button onclick="setLoungePosGroup('bakery')" data-pos-group="bakery" class="lounge-group-tab text-xs py-1 px-2.5">🥐 Bakery &amp; Bánh</button>
+                            <button onclick="setLoungePosGroup('brunch')" data-pos-group="brunch" class="lounge-group-tab text-xs py-1 px-2.5">🥪 Brunch &amp; Mặn</button>
+                        </div>
+
                         <!-- POS Category Pills (Dynamic from Column AD) -->
                         <div class="flex items-center gap-1.5 flex-wrap" id="loungePosCategoryContainer">
                             <!-- Populated via renderLoungePosCategories() -->
                         </div>
 
                         <!-- POS Products Grid for Selected Category -->
-                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-[460px] overflow-y-auto pr-1" id="loungePosProductsGrid">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-[460px] overflow-y-auto pr-1 min-h-[140px]" id="loungePosProductsGrid">
                             <!-- Populated via renderLoungePosProducts() -->
+                        </div>
+
+                        <!-- POS Pagination Bar -->
+                        <div id="loungePosPaginationBar" class="pt-2 border-t border-slate-700/20 flex items-center justify-between text-xs lounge-subtitle-text font-bold">
+                            <span id="loungePosPageInfo">Trang 1 / 1 (24 món)</span>
+                            <div class="flex items-center gap-1" id="loungePosPaginationControls">
+                                <!-- Next/Prev buttons -->
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -482,7 +584,7 @@
 
                     <!-- Action Buttons -->
                     <div class="grid grid-cols-2 gap-2 mt-4 pt-2">
-                        <button onclick="pushLoungeOrderToMainPos()" class="px-3 py-2.5 rounded-xl lounge-btn-secondary text-xs font-bold transition flex items-center justify-center gap-1.5 shadow" title="Đẩy toàn bộ món vào bảng POS chính của phần mềm">
+                        <button onclick="pushLoungeOrderToMainPos()" class="px-3 py-2.5 rounded-xl lounge-btn-secondary text-xs font-bold transition flex items-center justify-center gap-1.5 shadow" title="Chuyển nhanh toàn bộ món sang Retail POS để bán lẻ và thanh toán">
                             <i class="fa-solid fa-cart-arrow-down text-blue-500"></i> Đẩy Sang POS Tổng
                         </button>
                         <button onclick="payAndPrintLoungeBill()" class="px-3 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-xs font-bold text-white transition flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-700/30" title="Thanh toán ngay và xuất hóa đơn Lounge">
@@ -808,6 +910,100 @@
         </div>
     </footer>
 
+    <!-- ======================================================================
+         MODAL: SƠ ĐỒ BÀN & PHÂN KHU VỰC LOUNGE (SENIOR FRONTEND ARCHITECTURE)
+         Tối giản màu sắc, phong cách trung tính doanh nghiệp cao cấp,
+         Hiển thị trạng thái rõ ràng: Trống, Đang phục vụ, Chờ thanh toán, Đã đặt.
+         ====================================================================== -->
+    <div id="loungeTableMapModal" class="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-sm transition-opacity duration-200" style="display: none;">
+        <div class="lounge-map-modal-card w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden transition-all duration-200">
+            
+            <!-- Modal Header (Minimalist & High-Contrast) -->
+            <div class="px-5 py-4 border-b flex items-center justify-between shrink-0 lounge-modal-header">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-sm border border-slate-200 dark:border-slate-700 shrink-0">
+                        <i class="fa-solid fa-table-cells-large"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-base font-extrabold lounge-title-text tracking-tight">Sơ Đồ Bàn &amp; Quản Lý Chỗ Ngồi</h3>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 font-bold uppercase tracking-wider">Lounge Floor Plan</span>
+                        </div>
+                        <p class="text-xs lounge-subtitle-text mt-0.5">Chọn bàn để bắt đầu order, xem trạng thái món đang phục vụ hoặc chuyển bàn</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button onclick="closeLoungeTableMapModal()" class="w-8 h-8 rounded-lg lounge-btn-secondary flex items-center justify-center text-xs font-bold transition" title="Đóng [Esc]">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Toolbar: Minimalist KPI Counters & Filter Ribbon -->
+            <div class="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 lounge-modal-subbar">
+                <!-- Status Counters (Neutral, Monochrome, High Contrast) -->
+                <div class="flex items-center gap-2 flex-wrap text-xs">
+                    <span class="text-slate-400 font-bold text-[11px] uppercase tracking-wider">Trạng thái:</span>
+                    <button onclick="filterLoungeTableMapStatus('all')" data-status-filter="all" class="lounge-map-status-pill active text-xs font-bold py-1 px-2.5 rounded-lg border transition">
+                        Tất cả (<span id="loungeCountMapTotal">18</span>)
+                    </button>
+                    <button onclick="filterLoungeTableMapStatus('available')" data-status-filter="available" class="lounge-map-status-pill text-xs font-bold py-1 px-2.5 rounded-lg border transition">
+                        <span class="inline-block w-2 h-2 rounded-full border border-slate-400 mr-1"></span>Trống (<span id="loungeCountMapAvailable">11</span>)
+                    </button>
+                    <button onclick="filterLoungeTableMapStatus('occupied')" data-status-filter="occupied" class="lounge-map-status-pill text-xs font-bold py-1 px-2.5 rounded-lg border transition">
+                        <span class="inline-block w-2 h-2 rounded-full bg-slate-800 dark:bg-slate-200 mr-1"></span>Có khách (<span id="loungeCountMapOccupied">5</span>)
+                    </button>
+                    <button onclick="filterLoungeTableMapStatus('billing')" data-status-filter="billing" class="lounge-map-status-pill text-xs font-bold py-1 px-2.5 rounded-lg border transition">
+                        <i class="fa-solid fa-receipt text-[10px] mr-1"></i>Chờ tính (<span id="loungeCountMapBilling">1</span>)
+                    </button>
+                    <button onclick="filterLoungeTableMapStatus('reserved')" data-status-filter="reserved" class="lounge-map-status-pill text-xs font-bold py-1 px-2.5 rounded-lg border transition">
+                        <i class="fa-solid fa-clock text-[10px] mr-1"></i>Đã đặt (<span id="loungeCountMapReserved">1</span>)
+                    </button>
+                </div>
+
+                <!-- Table Search & Sort -->
+                <div class="relative w-full sm:w-56">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                    <input type="text" id="loungeTableMapSearchInput" onkeyup="handleLoungeTableMapSearch(this.value)" placeholder="Tìm mã bàn, tên, khách..." 
+                        class="lounge-search-input w-full pl-8 pr-3 py-1.5 rounded-xl text-xs transition focus:outline-none">
+                </div>
+            </div>
+
+            <!-- Area / Zone Tabs (Phân Khu Vực) -->
+            <div class="px-5 py-2.5 border-b flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0 lounge-modal-zonebar" id="loungeMapAreaTabsContainer">
+                <!-- Populated via renderLoungeMapAreaTabs() -->
+            </div>
+
+            <!-- Floor Plan Grid Body (Scrollable) -->
+            <div class="p-5 overflow-y-auto flex-1 min-h-[320px] lounge-map-body">
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3" id="loungeTableMapGrid">
+                    <!-- Populated via renderLoungeTableMap() -->
+                </div>
+            </div>
+
+            <!-- Modal Footer: Quick Selected Table Detail & Actions -->
+            <div class="px-5 py-3 border-t flex flex-wrap items-center justify-between gap-3 shrink-0 lounge-modal-footer">
+                <div class="flex items-center gap-3 text-xs lounge-subtitle-text" id="loungeMapSelectedSummary">
+                    <span>Đang xem: <b id="loungeMapSelectedName" class="lounge-title-text font-black text-sm">Bàn L-01</b></span>
+                    <span>•</span>
+                    <span id="loungeMapSelectedDetails">Sảnh Cafe &amp; Sofa — Đang phục vụ (3 món • 195.000 ₫)</span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button onclick="closeLoungeTableMapModal()" class="px-3.5 py-2 rounded-xl lounge-btn-secondary text-xs font-bold transition">
+                        Đóng [Esc]
+                    </button>
+                    <button onclick="confirmSelectLoungeTableFromMap()" class="px-4 py-2 rounded-xl lounge-btn-primary-action text-xs font-bold transition flex items-center gap-1.5 shadow-sm">
+                        <i class="fa-solid fa-arrow-right-to-bracket text-xs"></i>
+                        <span>Vào POS Order Bàn Này</span>
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
 </div>
 
 <!-- ==============================================================================
@@ -924,6 +1120,62 @@
         background: #f59e0b !important;
         color: #0f172a !important;
         border-color: #f59e0b !important;
+    }
+    body:not(.light-mode) .lounge-group-tab {
+        background: #1e293b;
+        border: 1px solid #334155;
+        color: #94a3b8;
+        padding: 6px 14px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    body:not(.light-mode) .lounge-group-tab:hover {
+        color: #f8fafc;
+        border-color: #64748b;
+        background: #334155;
+    }
+    body:not(.light-mode) .lounge-group-tab.active {
+        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+        color: #0f172a !important;
+        border-color: #f59e0b !important;
+        box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);
+    }
+    body:not(.light-mode) .lounge-page-btn {
+        background: #1e293b;
+        border: 1px solid #334155;
+        color: #cbd5e1;
+        min-width: 32px;
+        height: 32px;
+        padding: 0 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    body:not(.light-mode) .lounge-page-btn:hover:not(:disabled) {
+        background: #334155;
+        color: #ffffff;
+        border-color: #64748b;
+    }
+    body:not(.light-mode) .lounge-page-btn.active {
+        background: #f59e0b !important;
+        color: #0f172a !important;
+        border-color: #f59e0b !important;
+        box-shadow: 0 2px 8px rgba(245, 158, 11, 0.4);
+    }
+    body:not(.light-mode) .lounge-page-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
     }
     body:not(.light-mode) .lounge-btn-secondary {
         background: #1e293b !important;
@@ -1136,6 +1388,62 @@
         border-color: #f59e0b !important;
         box-shadow: 0 2px 8px rgba(245, 158, 11, 0.3);
     }
+    body.light-mode .lounge-group-tab {
+        background: #f1f5f9;
+        border: 1px solid #e2e8f0;
+        color: #64748b;
+        padding: 6px 14px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    body.light-mode .lounge-group-tab:hover {
+        color: #0f172a;
+        border-color: #cbd5e1;
+        background: #e2e8f0;
+    }
+    body.light-mode .lounge-group-tab.active {
+        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
+        color: #ffffff !important;
+        border-color: #f59e0b !important;
+        box-shadow: 0 3px 10px rgba(245, 158, 11, 0.25);
+    }
+    body.light-mode .lounge-page-btn {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        min-width: 32px;
+        height: 32px;
+        padding: 0 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    body.light-mode .lounge-page-btn:hover:not(:disabled) {
+        background: #f8fafc;
+        color: #0f172a;
+        border-color: #cbd5e1;
+    }
+    body.light-mode .lounge-page-btn.active {
+        background: #f59e0b !important;
+        color: #ffffff !important;
+        border-color: #f59e0b !important;
+        box-shadow: 0 2px 8px rgba(245, 158, 11, 0.3);
+    }
+    body.light-mode .lounge-page-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+    }
     body.light-mode .lounge-btn-secondary {
         background: #f8fafc !important;
         border: 1px solid #e2e8f0 !important;
@@ -1233,5 +1541,202 @@
         background: #ffffff !important;
         border-color: #cbd5e1 !important;
         color: #0f172a !important;
+    }
+
+    /* -------------------------------------------------------------------------
+       3. LOUNGE TABLE & FLOOR PLAN MAP STYLES (SENIOR FRONTEND MONOCHROME AESTHETIC)
+       ------------------------------------------------------------------------- */
+    /* DARK MODE */
+    body:not(.light-mode) .lounge-table-map-btn {
+        background: #1e293b;
+        border-color: #334155;
+        color: #f8fafc;
+    }
+    body:not(.light-mode) .lounge-table-map-btn:hover {
+        background: #334155;
+        border-color: #475569;
+    }
+    body:not(.light-mode) .lounge-current-table-pill {
+        background: #0f172a;
+        border-color: #334155;
+        color: #f8fafc;
+    }
+    body:not(.light-mode) .lounge-current-table-pill:hover {
+        border-color: #64748b;
+    }
+    body:not(.light-mode) .lounge-map-modal-card {
+        background: #0b1120;
+        border-color: #1e293b;
+        color: #f1f5f9;
+    }
+    body:not(.light-mode) .lounge-modal-header,
+    body:not(.light-mode) .lounge-modal-subbar,
+    body:not(.light-mode) .lounge-modal-zonebar,
+    body:not(.light-mode) .lounge-modal-footer {
+        border-color: #1e293b;
+    }
+    body:not(.light-mode) .lounge-map-body {
+        background: #070d19;
+    }
+    body:not(.light-mode) .lounge-map-status-pill {
+        background: #111c33;
+        border-color: #1e293b;
+        color: #94a3b8;
+    }
+    body:not(.light-mode) .lounge-map-status-pill:hover {
+        background: #1e293b;
+        color: #f8fafc;
+    }
+    body:not(.light-mode) .lounge-map-status-pill.active {
+        background: #f8fafc !important;
+        color: #0f172a !important;
+        border-color: #f8fafc !important;
+    }
+    body:not(.light-mode) .lounge-zone-tab {
+        background: #111c33;
+        border: 1px solid #1e293b;
+        color: #94a3b8;
+        padding: 5px 12px;
+        border-radius: 10px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    body:not(.light-mode) .lounge-zone-tab:hover {
+        background: #1e293b;
+        color: #f8fafc;
+    }
+    body:not(.light-mode) .lounge-zone-tab.active {
+        background: #f8fafc !important;
+        color: #0f172a !important;
+        border-color: #f8fafc !important;
+    }
+    body:not(.light-mode) .lounge-table-card {
+        background: #0f172a;
+        border: 1px solid #1e293b;
+        color: #f8fafc;
+        border-radius: 14px;
+        padding: 12px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    body:not(.light-mode) .lounge-table-card:hover {
+        border-color: #475569;
+        transform: translateY(-2px);
+    }
+    body:not(.light-mode) .lounge-table-card.active-table {
+        border-color: #f8fafc !important;
+        box-shadow: 0 0 0 2px rgba(248, 250, 252, 0.4);
+    }
+    body:not(.light-mode) .lounge-btn-primary-action {
+        background: #f8fafc;
+        color: #0f172a;
+        border: 1px solid #f8fafc;
+    }
+    body:not(.light-mode) .lounge-btn-primary-action:hover {
+        background: #e2e8f0;
+    }
+
+    /* LIGHT MODE */
+    body.light-mode .lounge-table-map-btn {
+        background: #f8fafc;
+        border-color: #e2e8f0;
+        color: #0f172a;
+    }
+    body.light-mode .lounge-table-map-btn:hover {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+    }
+    body.light-mode .lounge-current-table-pill {
+        background: #ffffff;
+        border-color: #e2e8f0;
+        color: #0f172a;
+    }
+    body.light-mode .lounge-current-table-pill:hover {
+        border-color: #94a3b8;
+    }
+    body.light-mode .lounge-map-modal-card {
+        background: #ffffff;
+        border-color: #e2e8f0;
+        color: #0f172a;
+    }
+    body.light-mode .lounge-modal-header,
+    body.light-mode .lounge-modal-subbar,
+    body.light-mode .lounge-modal-zonebar,
+    body.light-mode .lounge-modal-footer {
+        border-color: #e2e8f0;
+    }
+    body.light-mode .lounge-map-body {
+        background: #f8fafc;
+    }
+    body.light-mode .lounge-map-status-pill {
+        background: #ffffff;
+        border-color: #e2e8f0;
+        color: #475569;
+    }
+    body.light-mode .lounge-map-status-pill:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+    body.light-mode .lounge-map-status-pill.active {
+        background: #0f172a !important;
+        color: #ffffff !important;
+        border-color: #0f172a !important;
+    }
+    body.light-mode .lounge-zone-tab {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        padding: 5px 12px;
+        border-radius: 10px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+    body.light-mode .lounge-zone-tab:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+    body.light-mode .lounge-zone-tab.active {
+        background: #0f172a !important;
+        color: #ffffff !important;
+        border-color: #0f172a !important;
+    }
+    body.light-mode .lounge-table-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        color: #0f172a;
+        border-radius: 14px;
+        padding: 12px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+    body.light-mode .lounge-table-card:hover {
+        border-color: #94a3b8;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 16px -2px rgba(0, 0, 0, 0.08);
+    }
+    body.light-mode .lounge-table-card.active-table {
+        border-color: #0f172a !important;
+        box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.25);
+    }
+    body.light-mode .lounge-btn-primary-action {
+        background: #0f172a;
+        color: #ffffff;
+        border: 1px solid #0f172a;
+    }
+    body.light-mode .lounge-btn-primary-action:hover {
+        background: #1e293b;
     }
 </style>
