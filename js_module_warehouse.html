@@ -380,10 +380,10 @@
                 <i class="fa-solid fa-wifi"></i> Lỗi kết nối: ${err.message}</div>`;
                             }
                         })
-                        .getCurrentUserBranchDetails();
+                        .getCurrentUserBranchDetails(token);
                 }
                 // --- BIẾN TOÀN CỤC (Nếu chưa có thì thêm dòng này ở đầu file JS) ---
-                var currentSelectedBranch = "RGSHN";
+                var currentSelectedBranch = '';
 
 
                 // ==========================================================================
@@ -501,66 +501,59 @@
                         'TRANSFER': 'PDC'
                     };
                     const prefix = prefixMap[mode] || 'PNK';
-                    const now = new Date();
-                    const yy = String(now.getFullYear()).slice(-2);
-                    const storageKey = 'quickapp_seq_' + prefix + '_' + yy;
-
-                    let seq = parseInt(localStorage.getItem(storageKey) || '0', 10);
-                    try {
-                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
-                        const reg = new RegExp('^' + prefix + yy + '(\\d+)$');
-                        history.forEach(item => {
-                            if (item && item.voucherNumber) {
-                                const m = String(item.voucherNumber).match(reg);
-                                if (m && m[1]) {
-                                    const num = parseInt(m[1], 10);
-                                    if (num > seq) seq = num;
-                                }
-                            }
-                        });
-                    } catch(e) {}
-
-                    const nextSeq = seq + 1;
-                    const padded = String(nextSeq).padStart(4, '0');
-                    return prefix + yy + padded;
-                }
-
-                function incrementVoucherSequence(mode) {
-                    const prefixMap = {
-                        'IMPORT': 'PNK',
-                        'EXPORT': 'PXK',
-                        'RETURN': 'PRT',
-                        'TRANSFER': 'PDC'
-                    };
-                    const prefix = prefixMap[mode] || 'PNK';
-                    const now = new Date();
-                    const yy = String(now.getFullYear()).slice(-2);
-                    const storageKey = 'quickapp_seq_' + prefix + '_' + yy;
-
-                    let seq = parseInt(localStorage.getItem(storageKey) || '0', 10);
-                    try {
-                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
-                        const reg = new RegExp('^' + prefix + yy + '(\\d+)$');
-                        history.forEach(item => {
-                            if (item && item.voucherNumber) {
-                                const m = String(item.voucherNumber).match(reg);
-                                if (m && m[1]) {
-                                    const num = parseInt(m[1], 10);
-                                    if (num > seq) seq = num;
-                                }
-                            }
-                        });
-                    } catch(e) {}
-
-                    seq++;
-                    localStorage.setItem(storageKey, String(seq));
-                    return seq;
+                    const timestamp = new Date().toISOString().replace(/\D/g, '');
+                    const nonce = Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+                    return `${prefix}-${timestamp}-${nonce}`;
                 }
 
                 // --------------------------------------------------------------------------
                 // 3. MODAL LIFECYCLE & INITIALIZATION
                 // --------------------------------------------------------------------------
-                function openWarehouseVoucherModal(mode) {
+                function loadWarehouseVoucherOptions(selectedCode, selectedDestinationCode) {
+                    const source = document.getElementById('voucherWarehouseSelect');
+                    const destination = document.getElementById('voucherDestinationWarehouseSelect');
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!source || !destination) return;
+                    source.disabled = true;
+                    destination.disabled = true;
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        showToast('Đăng nhập hệ thống để tải danh sách kho.', 'error');
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(function(config) {
+                            if (!config || !Array.isArray(config.warehouses)) {
+                                showToast('Cấu hình kho từ Sheet không hợp lệ.', 'error');
+                                return;
+                            }
+                            [source, destination].forEach(function(select) {
+                                select.innerHTML = '';
+                                config.warehouses.forEach(function(warehouse) {
+                                    const option = document.createElement('option');
+                                    option.value = warehouse.code;
+                                    option.textContent = warehouse.label + ' (' + warehouse.code + ')';
+                                    select.appendChild(option);
+                                });
+                            });
+                            const preferred = selectedCode || window.currentUserStore || '';
+                            if (preferred && Array.from(source.options).some(function(option) { return option.value === preferred; })) {
+                                source.value = preferred;
+                            } else if (source.options.length) {
+                                source.selectedIndex = 0;
+                            }
+                            if (selectedDestinationCode && Array.from(destination.options).some(function(option) { return option.value === selectedDestinationCode; })) {
+                                destination.value = selectedDestinationCode;
+                            }
+                            source.disabled = source.options.length === 0;
+                            destination.disabled = destination.options.length < 2;
+                        })
+                        .withFailureHandler(function(error) {
+                            showToast('Không tải được cấu hình kho: ' + (error.message || error), 'error');
+                        })
+                        .getMovementConfig(token);
+                }
+
+                function openWarehouseVoucherModal(mode, selectedWarehouse, selectedDestinationWarehouse) {
                     currentVoucherMode = (mode || 'IMPORT').toUpperCase();
                     const modal = document.getElementById('warehouseVoucherModal');
                     if (!modal) return;
@@ -1178,50 +1171,33 @@
                         timestamp: new Date().toISOString()
                     };
 
-                    try {
-                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
-                        const idx = history.findIndex(h => (h.voucherNumber === vNum || h.code === vNum));
-                        if (idx >= 0) history[idx] = richVoucher;
-                        else history.unshift(richVoucher);
-                        localStorage.setItem('rpos_warehouse_vouchers', JSON.stringify(history.slice(0, 100)));
-                    } catch(e) {}
-
-                    // TỰ ĐỘNG TĂNG SỐ PHIẾU CHO LẦN LẬP TIẾP THEO
-                    incrementVoucherSequence(currentVoucherMode);
-
                     // Send to backend if available
                     if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.processWarehouseAction_Dyn === 'function') {
                         google.script.run
                             .withSuccessHandler(function(res) {
-                                if (typeof showToast === 'function') showToast("✅ Lưu phiếu kho " + vNum + " thành công vào hệ thống!", "success");
-                                closeWarehouseVoucherModal();
-                                if (typeof filterWarehouseVouchersTable === 'function') {
-                                    loadAndRenderWarehouseVouchers();
+                                if (!res || !res.success) {
+                                    showToast("Không lưu được phiếu kho: " + (res && res.error || "Phản hồi không hợp lệ."), "error");
+                                    return;
                                 }
+                                if (typeof showToast === 'function') showToast(res.message, "success");
+                                closeWarehouseVoucherModal();
+                                if (typeof filterWarehouseVouchersTable === 'function') loadAndRenderWarehouseVouchers();
                             })
                             .withFailureHandler(function(err) {
-                                if (typeof showToast === 'function') showToast("⚠️ Đã lưu phiếu cục bộ (Server: " + err.message + ")", "info");
-                                closeWarehouseVoucherModal();
-                                if (typeof filterWarehouseVouchersTable === 'function') {
-                                    loadAndRenderWarehouseVouchers();
-                                }
+                                if (typeof showToast === 'function') showToast("Không lưu được phiếu kho: " + err.message, "error");
                             })
-                            .processWarehouseAction_Dyn(payload);
+                            .processWarehouseAction_Dyn(token, payload);
                     } else {
-                        if (typeof showToast === 'function') showToast("✅ Đã lập và lưu thành công chứng từ kho: " + vNum + "!", "success");
-                        closeWarehouseVoucherModal();
-                        if (typeof filterWarehouseVouchersTable === 'function') {
-                            loadAndRenderWarehouseVouchers();
-                        }
+                        showToast("Không có kết nối Apps Script; phiếu chưa được lưu.", "error");
                     }
                 }
 
                 function printWarehouseVoucherA4() {
-                    const vNum = (document.getElementById('voucherNumber') ? document.getElementById('voucherNumber').value : 'PNK915483');
+                    const vNum = (document.getElementById('voucherNumber') ? document.getElementById('voucherNumber').value : '');
                     const title = (document.getElementById('voucherModalTitle') ? document.getElementById('voucherModalTitle').innerText : 'PHIẾU KHO');
                     const partner = (document.getElementById('voucherPartnerName') ? document.getElementById('voucherPartnerName').value : '---');
                     const reason = (document.getElementById('voucherReason') ? document.getElementById('voucherReason').value : '---');
-                    const warehouse = (document.getElementById('voucherWarehouseSelect') ? document.getElementById('voucherWarehouseSelect').value : 'POS');
+                    const warehouse = (document.getElementById('voucherWarehouseSelect') ? document.getElementById('voucherWarehouseSelect').value : '');
                     const vDate = (document.getElementById('voucherDate') ? document.getElementById('voucherDate').value : new Date().toLocaleDateString('vi-VN'));
                     const grandTotal = (document.getElementById('voucherTableGrandTotal') ? document.getElementById('voucherTableGrandTotal').innerText : '0 đ');
 
@@ -1363,7 +1339,11 @@
                         // Reset nút bấm (nếu modal chưa đóng hẳn)
                         btn.innerHTML = 'Xác nhận';
                         btn.disabled = false;
-                    }).handleWarehouseTransaction(payload);
+                    }).withFailureHandler(error => {
+                        showToast('Không ghi được giao dịch kho: ' + (error.message || error), 'error');
+                        btn.disabled = false;
+                        btn.innerHTML = 'Xác nhận';
+                    }).handleWarehouseTransaction(token, payload);
                 }
                 // =========================================================
                 // FIX LỖI TIMELINE: TỰ TẠO ID & XỬ LÝ CLICK
@@ -1489,7 +1469,7 @@
                             const container = document.getElementById('timeline-container-new');
                             if (container) container.innerHTML = `<div class="text-center text-red-500 mt-10">Lỗi tải dữ liệu: ${err.message}</div>`;
                         })
-                        .getOrderTimelineData();
+                        .getOrderTimelineData(sessionStorage.getItem('purchaseSession'));
                 }
 
                 // --- BIẾN TOÀN CỤC MỚI ---
@@ -1916,7 +1896,7 @@
                         btn.innerText = oldText;
                         btn.disabled = false;
                         showToast("❌ Lỗi kết nối: " + err.message, "error");
-                    }).updateOrderDeliveryDate(payload);
+                    }).updateOrderDeliveryDate(token, payload);
                 }
 
                 function closeNewDetailModal() {
@@ -1973,7 +1953,7 @@
                             btn.innerText = oldText;
                             btn.disabled = false;
                         }
-                    }).updateOrderStatus(payload);
+                    }).updateOrderStatus(sessionStorage.getItem('purchaseSession'), payload);
                 }
 
 
@@ -2090,7 +2070,7 @@
                     }).withFailureHandler(err => {
                         alert("Lỗi tải dữ liệu: " + err.message);
                     })
-                        .getInventoryOnlyLog(myStore);
+                        .getInventoryOnlyLog(token, myStore);
                 }
 
                 // --- 3. XỬ LÝ TÌM KIẾM ---
@@ -2267,7 +2247,7 @@
                             google.script.run
                                 .withSuccessHandler(resolve)
                                 .withFailureHandler(reject)
-                                .getExportDataWithSortingAndVendor();
+                                .getExportDataWithSortingAndVendor(sessionStorage.getItem('purchaseSession'));
                         });
 
 
@@ -2898,7 +2878,7 @@
                         renderStockTakeTable();
                     }).withFailureHandler(err => {
                         alert("Lỗi tải dữ liệu: " + err.message);
-                    }).getInventoryOnlyLog(branch);
+                    }).getInventoryOnlyLog(token, branch, true);
                 }
                 function filterStockTake() {
                     const term = document.getElementById('stSearchInput').value.toLowerCase().trim();
@@ -3084,7 +3064,7 @@
                         btn.innerHTML = oldHtml;
                         btn.disabled = false;
                         alert("Lỗi kết nối: " + err.message);
-                    }).processStockTake(payload);
+                    }).processStockTake(sessionStorage.getItem('purchaseSession'), payload);
                 }
 
                 function saveStockTake() {
@@ -3146,7 +3126,7 @@
                         btn.innerHTML = oldText;
                         btn.disabled = false;
                         alert("Lỗi kết nối: " + err.message);
-                    }).processStockTake(payload);
+                    }).processStockTake(sessionStorage.getItem('purchaseSession'), payload);
                 }
 
                 // ==========================================================================
@@ -3473,108 +3453,12 @@
                 function loadHamperBOMDetail(parentCode) {
                     const tbody = document.getElementById('hamperBomTableBody');
                     const statusBadge = document.getElementById('hamperBomStatusBadge');
-                    if (!tbody) return;
-                    tbody.innerHTML = '';
-
-                    const hamper = DEFAULT_HAMPERS[parentCode] || DEFAULT_HAMPERS['H122131'];
-                    const assembleQty = parseInt(document.getElementById('hamperAssembleQty')?.value || '1', 10);
-                    let allSufficient = true;
-
-                    hamper.components.forEach((comp, idx) => {
-                        const requiredTotal = comp.qty * assembleQty;
-                        const isSufficient = comp.currentStock >= requiredTotal;
-                        if (!isSufficient) allSufficient = false;
-
-                        const tr = document.createElement('tr');
-                        tr.className = "hover:bg-slate-50/80 transition";
-                        tr.innerHTML = `
-                            <td class="p-2.5 text-center font-bold text-slate-400">${idx + 1}</td>
-                            <td class="p-2.5 font-mono font-bold text-emerald-800">${comp.code}</td>
-                            <td class="p-2.5 font-semibold text-slate-800">${comp.name}</td>
-                            <td class="p-2.5 text-center font-medium text-slate-600">${comp.unit}</td>
-                            <td class="p-2.5 text-right font-bold text-slate-700">${comp.qty} (Cần: <span class="text-pink-600">${requiredTotal}</span>)</td>
-                            <td class="p-2.5 text-right font-mono font-bold ${isSufficient ? 'text-emerald-700' : 'text-red-600'}">${comp.currentStock}</td>
-                            <td class="p-2.5 text-center">
-                                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isSufficient ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
-                                    ${isSufficient ? '✓ Đủ hàng' : '✕ Thiếu ' + (requiredTotal - comp.currentStock)}
-                                </span>
-                            </td>
-                        `;
-                        tbody.appendChild(tr);
-                    });
-
-                    if (statusBadge) {
-                        if (allSufficient) {
-                            statusBadge.className = "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800";
-                            statusBadge.innerText = "✓ Đủ linh kiện đóng gói " + assembleQty + " giỏ";
-                        } else {
-                            statusBadge.className = "px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800";
-                            statusBadge.innerText = "⚠️ Thiếu linh kiện tồn kho";
-                        }
-                    }
+                    if (tbody) tbody.innerHTML = '';
+                    if (statusBadge) statusBadge.innerText = 'Chưa có dữ liệu BOM/tồn kho từ Sheet.';
                 }
 
                 function executeHamperAssembly() {
-                    const select = document.getElementById('hamperParentSelect');
-                    const parentCode = select ? select.value : 'H122131';
-                    const hamper = DEFAULT_HAMPERS[parentCode] || DEFAULT_HAMPERS['H122131'];
-                    const assembleQty = parseInt(document.getElementById('hamperAssembleQty')?.value || '1', 10);
-
-                    if (assembleQty <= 0) {
-                        if (typeof showToast === 'function') showToast('Vui lòng nhập số lượng đóng gói hợp lệ (> 0)!', 'error');
-                        return;
-                    }
-
-                    // Check sufficiency
-                    let canAssemble = true;
-                    hamper.components.forEach(comp => {
-                        if (comp.currentStock < comp.qty * assembleQty) canAssemble = false;
-                    });
-
-                    if (!canAssemble) {
-                        if (typeof showToast === 'function') showToast('Không thể đóng gói: Số lượng tồn kho một số linh kiện không đủ!', 'error');
-                        return;
-                    }
-
-                    // Deduct stock
-                    hamper.components.forEach(comp => {
-                        comp.currentStock -= (comp.qty * assembleQty);
-                    });
-
-                    // Log voucher into warehouse log
-                    const voucherNum = 'PKG' + Math.floor(100000 + Math.random() * 900000);
-                    const payload = {
-                        action: 'ASSEMBLY',
-                        voucherNumber: voucherNum,
-                        date: new Date().toISOString().split('T')[0],
-                        partner: 'Bộ phận Đóng gói Giỏ Quà Tết Annam Gourmet',
-                        warehouse: (typeof currentStore !== 'undefined' && currentStore) ? currentStore : 'Store Hanoi Centre',
-                        reason: 'Đóng gói thành phẩm giỏ quà: ' + hamper.name,
-                        items: hamper.components.map(c => ({
-                            code: c.code,
-                            name: c.name,
-                            unit: c.unit,
-                            qty: -(c.qty * assembleQty),
-                            price: 0
-                        })).concat([{
-                            code: parentCode,
-                            name: hamper.name,
-                            unit: 'Giỏ',
-                            qty: assembleQty,
-                            price: 0
-                        }])
-                    };
-
-                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.processWarehouseAction_Dyn === 'function') {
-                        google.script.run.processWarehouseAction_Dyn(payload);
-                    }
-
-                    // Refresh BOM table view
-                    loadHamperBOMDetail(parentCode);
-
-                    if (typeof showToast === 'function') {
-                        showToast('🎉 Đã đóng gói thành công ' + assembleQty + ' giỏ quà [' + parentCode + '] và trừ tồn kho linh kiện!', 'success');
-                    }
+                    if (typeof showToast === 'function') showToast('Đóng gói combo chưa được kết nối với BOM và tồn kho trên Sheet.', 'error');
                 }
 
                 // Global exports for Food Safety & Hamper Packaging
@@ -3724,226 +3608,35 @@
                     filterWarehouseVouchersTable();
                 }
 
-                function getLocalWarehouseVouchers() {
-                    try {
-                        const raw = localStorage.getItem('rpos_warehouse_vouchers');
-                        if (raw) {
-                            const parsed = JSON.parse(raw);
-                            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-                        }
-                    } catch(e) {}
-                    return null;
-                }
-
-                function seedInitialWarehouseVouchersIfEmpty() {
-                    const existing = getLocalWarehouseVouchers();
-                    if (!existing || existing.length === 0) {
-                        const seed = [
-                            {
-                                voucherNumber: 'PNK-RET-389235',
-                                code: 'PNK-RET-389235',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '30/09/2026',
-                                postingDate: '30/09/2026',
-                                partner: 'Khách Kiểm Thử',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT001', name: 'Thép tấm SKD11', unit: 'Cái', quantity: 1, price: 100000, amount: 100000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 100000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            },
-                            {
-                                voucherNumber: 'PNK-RET-316922',
-                                code: 'PNK-RET-316922',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '30/09/2026',
-                                postingDate: '30/09/2026',
-                                partner: 'Khách Test',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT002', name: 'Ốc vít titan M4', unit: 'Cái', quantity: 1, price: 100000, amount: 100000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 100000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            },
-                            {
-                                voucherNumber: 'PNK-RET-255958',
-                                code: 'PNK-RET-255958',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '30/09/2026',
-                                postingDate: '30/09/2026',
-                                partner: 'Khách Kiểm Thử',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT003', name: 'Nhôm tấm định hình', unit: 'Cái', quantity: 1, price: 100000, amount: 100000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 100000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            },
-                            {
-                                voucherNumber: 'PNK-RET-185951',
-                                code: 'PNK-RET-185951',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '30/09/2026',
-                                postingDate: '30/09/2026',
-                                partner: 'Khách Kiểm Thử',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT004', name: 'Đồng đỏ thanh', unit: 'Cái', quantity: 1, price: 100000, amount: 100000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 100000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            },
-                            {
-                                voucherNumber: 'PNK-RET-915482',
-                                code: 'PNK-RET-915482',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '28/09/2026',
-                                postingDate: '28/09/2026',
-                                partner: 'KH D2 Test',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT005', name: 'Bạc đạn NSK 6204', unit: 'Cái', quantity: 1, price: 450000, amount: 450000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 450000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            },
-                            {
-                                voucherNumber: 'PNK-RET-729980',
-                                code: 'PNK-RET-729980',
-                                action: 'IMPORT',
-                                type: 'PNK',
-                                date: '28/09/2026',
-                                postingDate: '28/09/2026',
-                                partner: 'Return Test Customer',
-                                warehouse: 'Kho POS',
-                                sourceWarehouse: 'Kho POS',
-                                destWarehouse: 'Khu vực lưu bãi chính',
-                                reason: 'Nhập kho mua hàng vật tư',
-                                industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
-                                subProfile: 'Tieu_chuan_ERP',
-                                items: [{ code: 'VT006', name: 'Van khí nén Festo', unit: 'Cái', quantity: 1, price: 450000, amount: 450000 }],
-                                itemsCount: 1,
-                                totalQuantity: 1,
-                                grandTotal: 450000,
-                                status: 'Đã nhập kho',
-                                subStatus: 'Đã ghi sổ',
-                                refVoucher: 'PNK • VAS C30'
-                            }
-                        ];
-                        try {
-                            localStorage.setItem('rpos_warehouse_vouchers', JSON.stringify(seed));
-                        } catch(e) {}
-                        return seed;
-                    }
-                    return existing;
-                }
-
                 function loadAndRenderWarehouseVouchers() {
-                    const list = seedInitialWarehouseVouchersIfEmpty() || [];
-                    currentWhListVouchers = list;
-
-                    // Render table immediately with local data
-                    filterWarehouseVouchersTable();
-
-                    // Also fetch fresh from server if available
-                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getWarehouseVouchersList === 'function') {
-                        const icon = document.getElementById('whRefreshIcon');
-                        if (icon) icon.classList.add('fa-spin');
-                        google.script.run
-                            .withSuccessHandler(function(serverList) {
-                                if (icon) icon.classList.remove('fa-spin');
-                                if (serverList && Array.isArray(serverList) && serverList.length > 0) {
-                                    const merged = [...serverList];
-                                    currentWhListVouchers.forEach(loc => {
-                                        if (!merged.some(s => (s.voucherNumber === loc.voucherNumber || s.code === loc.code))) {
-                                            merged.push(loc);
-                                        }
-                                    });
-                                    currentWhListVouchers = merged;
-                                    try {
-                                        localStorage.setItem('rpos_warehouse_vouchers', JSON.stringify(merged.slice(0, 100)));
-                                    } catch(e) {}
-                                    filterWarehouseVouchersTable();
-                                }
-                            })
-                            .withFailureHandler(function(err) {
-                                if (icon) icon.classList.remove('fa-spin');
-                                console.warn('getWarehouseVouchersList error:', err);
-                            })
-                            .getWarehouseVouchersList(currentVouchersListMode, 'ALL');
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const icon = document.getElementById('whRefreshIcon');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        currentWhListVouchers = [];
+                        filterWarehouseVouchersTable();
+                        showToast('Cần phiên Apps Script để tải sổ kho.', 'error');
+                        return;
                     }
+                    if (icon) icon.classList.add('fa-spin');
+                    google.script.run
+                        .withSuccessHandler(function(serverList) {
+                            if (icon) icon.classList.remove('fa-spin');
+                            currentWhListVouchers = Array.isArray(serverList) ? serverList : [];
+                            filterWarehouseVouchersTable();
+                        })
+                        .withFailureHandler(function(error) {
+                            if (icon) icon.classList.remove('fa-spin');
+                            currentWhListVouchers = [];
+                            filterWarehouseVouchersTable();
+                            showToast('Không tải được sổ kho: ' + (error.message || error), 'error');
+                        })
+                        .getWarehouseVouchersList(token, currentVouchersListMode, 'ALL');
                 }
 
                 function refreshWarehouseVouchersList() {
                     const icon = document.getElementById('whRefreshIcon');
                     if (icon) icon.classList.add('fa-spin');
-                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getWarehouseVouchersList === 'function') {
-                        google.script.run
-                            .withSuccessHandler(function(serverList) {
-                                if (icon) icon.classList.remove('fa-spin');
-                                if (serverList && Array.isArray(serverList)) {
-                                    currentWhListVouchers = serverList;
-                                    try {
-                                        localStorage.setItem('rpos_warehouse_vouchers', JSON.stringify(serverList.slice(0, 100)));
-                                    } catch(e) {}
-                                }
-                                filterWarehouseVouchersTable();
-                                if (typeof showToast === 'function') showToast("Đã đồng bộ dữ liệu chứng từ kho!", "success");
-                            })
-                            .withFailureHandler(function(err) {
-                                if (icon) icon.classList.remove('fa-spin');
-                                if (typeof showToast === 'function') showToast("Lỗi đồng bộ: " + err.message, "error");
-                            })
-                            .getWarehouseVouchersList(currentVouchersListMode, 'ALL');
-                    } else {
-                        setTimeout(() => {
-                            if (icon) icon.classList.remove('fa-spin');
-                            loadAndRenderWarehouseVouchers();
-                            if (typeof showToast === 'function') showToast("Đã làm mới danh sách phiếu kho!", "success");
-                        }, 300);
-                    }
+                    loadAndRenderWarehouseVouchers();
                 }
 
                 function filterWarehouseVouchersTable() {

@@ -867,13 +867,189 @@ function saveInvoiceToSheet(payload) {
    3. CÁC HÀM CŨ GIỮ NGUYÊN (USER, STORE CONFIG...)
    ========================================================================== */
 function initUsersSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(USERS_SHEET_NAME);
+  const spreadsheet = getPurchaseSpreadsheet_();
+  return spreadsheet.getSheetByName(USERS_SHEET_NAME);
+}
+
+const USER_ACCESS_PASSWORD_ITERATIONS_ = 100000;
+const USER_ACCESS_PERMISSION_SHEET_ = 'UserModulePermissions';
+const USER_ACCESS_PERMISSION_HEADERS_ = [
+  'SchemaVersion', 'TargetUser', 'PermissionKey', 'Allowed', 'UpdatedBy', 'UpdatedAt'
+];
+
+function userAccessHex_(bytes) {
+  return bytes.map(function(byte) {
+    return ('0' + ((byte + 256) % 256).toString(16)).slice(-2);
+  }).join('');
+}
+
+function userAccessPasswordHash_(password, saltHex, iterations) {
+  var saltBytes = [];
+  for (var i = 0; i < saltHex.length; i += 2) {
+    saltBytes.push(parseInt(saltHex.substring(i, i + 2), 16));
+  }
+  var block = saltBytes.concat([0, 0, 0, 1]);
+  var u = Utilities.computeHmacSha256Signature(block, password, Utilities.Charset.UTF_8);
+  var result = u.map(function(byte) { return (byte + 256) % 256; });
+  for (var round = 1; round < iterations; round++) {
+    u = Utilities.computeHmacSha256Signature(u, password);
+    for (var j = 0; j < result.length; j++) {
+      result[j] ^= (u[j] + 256) % 256;
+    }
+  }
+  return userAccessHex_(result);
+}
+
+function userAccessNewPasswordHash_(password) {
+  var salt = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var iterations = USER_ACCESS_PASSWORD_ITERATIONS_;
+  return 'pbkdf2-sha256$' + iterations + '$' + salt + '$' +
+    userAccessPasswordHash_(password, salt, iterations);
+}
+
+function userAccessVerifyPassword_(stored, password) {
+  var value = String(stored || '');
+  var match = value.match(/^pbkdf2-sha256\$(\d{5,7})\$([a-f0-9]{64})\$([a-f0-9]{64})$/i);
+  if (!match) return { valid: value === String(password), needsUpgrade: value === String(password) };
+  var actual = userAccessPasswordHash_(String(password), match[2], Number(match[1]));
+  var expected = match[3].toLowerCase();
+  var diff = actual.length ^ expected.length;
+  for (var i = 0; i < Math.min(actual.length, expected.length); i++) {
+    diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return { valid: diff === 0, needsUpgrade: false };
+}
+
+function userAccessRequireAdmin_(token) {
+  var resolved = getPurchaseActor_(token, ['admin', 'superadmin']);
+  if (resolved.error) throw resolved.error;
+  return resolved.actor;
+}
+
+function userAccessEnsurePermissionSheet_(createIfMissing) {
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(USER_ACCESS_PERMISSION_SHEET_);
   if (!sheet) {
-    sheet = ss.insertSheet(USERS_SHEET_NAME);
-    sheet.appendRow(["Username", "Password", "Role", "CreatedDate"]);
-    sheet.getRange("B:B").setNumberFormat("@");
-    sheet.appendRow(["admin", "123456", "admin", new Date()]);
+    if (!createIfMissing) throw new Error('SCHEMA_MISMATCH: Chưa có sheet phân quyền module; admin cần khởi tạo cấu hình.');
+    sheet = spreadsheet.insertSheet(USER_ACCESS_PERMISSION_SHEET_);
+    sheet.appendRow(USER_ACCESS_PERMISSION_HEADERS_);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  var headers = sheet.getRange(1, 1, 1, USER_ACCESS_PERMISSION_HEADERS_.length).getValues()[0];
+  for (var i = 0; i < USER_ACCESS_PERMISSION_HEADERS_.length; i++) {
+    if (String(headers[i] || '') !== USER_ACCESS_PERMISSION_HEADERS_[i]) {
+      throw new Error('SCHEMA_MISMATCH: Tiêu đề sheet phân quyền module không đúng.');
+    }
+  }
+  return sheet;
+}
+
+function initializeUserModulePermissions(token) {
+  try {
+    userAccessRequireAdmin_(token);
+    userAccessEnsurePermissionSheet_(true);
+    return { success: true, message: 'Sheet phân quyền module đã sẵn sàng.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  }
+}
+
+function getUserModulePermissions(token, targetUser) {
+  try {
+    var resolved = getPurchaseActor_(token);
+    if (resolved.error) throw resolved.error;
+    var actor = resolved.actor;
+    var target = String(targetUser || actor.username).trim();
+    if (target.toLowerCase() !== actor.username.toLowerCase() &&
+        !['admin', 'superadmin'].includes(actor.role)) {
+      throw new Error('FORBIDDEN: Không được xem quyền của tài khoản khác.');
+    }
+    var sheet = userAccessEnsurePermissionSheet_(false);
+    var rows = sheet.getDataRange().getValues();
+    var permissions = {};
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][1] || '').toLowerCase() === target.toLowerCase()) {
+        permissions[String(rows[i][2])] = rows[i][3] === true || String(rows[i][3]).toLowerCase() === 'true';
+      }
+    }
+    return { success: true, data: { targetUser: target, permissions: permissions } };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  }
+}
+
+function saveUserModulePermissions(token, targetUser, permissions) {
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var target = String(targetUser || '').trim();
+    if (!target || !permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+      throw new Error('INVALID_PERMISSION_REQUEST: Dữ liệu quyền không hợp lệ.');
+    }
+    var userSheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (target !== 'default_staff') {
+      if (!userSheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+      var users = userSheet.getDataRange().getValues();
+      var exists = users.slice(1).some(function(row) {
+        return String(row[0] || '').trim().toLowerCase() === target.toLowerCase();
+      });
+      if (!exists) throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản được phân quyền.');
+    }
+    var keys = Object.keys(permissions);
+    if (keys.length > 300 || keys.some(function(key) {
+      return !/^[a-z0-9_-]+:[a-z0-9_-]+$/i.test(key) || typeof permissions[key] !== 'boolean';
+    })) {
+      throw new Error('INVALID_PERMISSION_REQUEST: Danh sách quyền có định dạng không hợp lệ.');
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var sheet = userAccessEnsurePermissionSheet_(false);
+      var rows = sheet.getDataRange().getValues();
+      var now = new Date();
+      var rowIndexes = {};
+      for (var i = 1; i < rows.length; i++) {
+        if (String(rows[i][1] || '').toLowerCase() !== target.toLowerCase()) continue;
+        var key = String(rows[i][2] || '').toLowerCase();
+        rowIndexes[key] = i + 1;
+        rows[i][0] = 1;
+        rows[i][3] = false;
+        rows[i][4] = actor.username;
+        rows[i][5] = now;
+      }
+      if (rows.length > 1) {
+        sheet.getRange(2, 1, rows.length - 1, USER_ACCESS_PERMISSION_HEADERS_.length)
+          .setValues(rows.slice(1).map(function(row) { return row.slice(0, USER_ACCESS_PERMISSION_HEADERS_.length); }));
+      }
+      var updates = [];
+      keys.forEach(function(key) {
+        var rowIndex = rowIndexes[key.toLowerCase()];
+        var values = [1, target, key, permissions[key], actor.username, now];
+        if (rowIndex) sheet.getRange(rowIndex, 1, 1, values.length).setValues([values]);
+        else updates.push(values);
+      });
+      if (updates.length) {
+        sheet.getRange(sheet.getLastRow() + 1, 1, updates.length, USER_ACCESS_PERMISSION_HEADERS_.length).setValues(updates);
+      }
+      return { success: true, message: 'Đã lưu phân quyền vào Google Sheets.' };
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
   }
 }
 
@@ -916,44 +1092,25 @@ function resolveStoreName(storeCode, username) {
     Logger.log("resolveStoreName StoreConfigs error: " + e);
   }
 
-  // 3. Tra cứu từ bảng mã chuẩn Annam Gourmet
-  const KNOWN_STORES = {
-    'RGSTBP': 'Store Hanoi Centre',
-    'RGSHN': 'Store Syrena',
-    'RGSVLB': 'Store VCP Long Biên',
-    'RGSHBT': 'Store Hai Bà Trưng',
-    'RGSAP': 'Store An Phú',
-    'RGSPMH': 'Store Phú Mỹ Hưng',
-    'RGSTAKA': 'Store Saigon Centre',
-    'RGSFLIZ': 'Store Feliz Vista',
-    'RGSEST': 'Store Estella',
-    'RGSQ2': 'Store Q2 Thảo Điền',
-    'RGSSGP': 'Store Saigon Pearl',
-    'RGSAST': 'Store Ascentia',
-    'RGSLMK': 'Store Landmark',
-    'RGSNVT': 'Store Nguyễn Văn Trỗi',
-    'SSGNASOS': 'Store Socar SaLa',
-    'RGSTDG': 'Store Thảo Điền Green',
-    'RGSTB': 'Store Thảo Điền',
-    'ALL': 'Hệ Thống Tổng (Admin)'
-  };
-  if (KNOWN_STORES[cleanCode]) return KNOWN_STORES[cleanCode];
-
-  return "Store " + cleanCode;
+  return "";
 }
 
-function getUserStoreDetails(username) {
+function getUserStoreDetails(token) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    var resolved = getPurchaseActor_(token);
+    if (resolved.error) throw resolved.error;
+    var username = resolved.actor.username;
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName("Users");
-    if (!sheet) return { store: "ALL", storeName: "Hệ Thống Tổng", role: "admin" };
+    if (!sheet) return null;
     const data = sheet.getDataRange().getValues();
     const cleanUser = String(username || "").trim().toLowerCase();
 
     for (let i = 1; i < data.length; i++) {
       if (String(data[i][0]).trim().toLowerCase() === cleanUser) {
-        const storeCode = data[i][4] ? String(data[i][4]).trim().toUpperCase() : "ALL";
-        const userRole = data[i][2] || "staff";
+        const storeCode = String(data[i][4] || "").trim().toUpperCase();
+        const userRole = String(data[i][2] || "").trim();
+        if (!storeCode || !userRole) return null;
         const storeName = resolveStoreName(storeCode, data[i][0]);
         return {
           success: true,
@@ -988,28 +1145,37 @@ function getUserStoreDetails(username) {
   } catch (e) {
     Logger.log("getUserStoreDetails error: " + e);
   }
-  return {
-    success: true,
-    username: username || "User",
-    role: "staff",
-    store: "RGSTBP",
-    storeName: "Store Hanoi Centre"
-  };
+  return null;
 }
 
 function loginUser(username, password) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet() ||
-    (typeof getMasterSpreadsheet === "function" ? getMasterSpreadsheet() : null);
-  if (!ss) return { success: false, message: "Không truy cập được bảng dữ liệu người dùng." };
+  const cleanUsername = String(username || '').trim();
+  const suppliedPassword = String(password || '');
+  if (!cleanUsername || !suppliedPassword) return { success: false, message: "Nhập tài khoản và mật khẩu." };
+  const ss = getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName("Users");
   if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
   const data = sheet.getDataRange().getValues();
 
   for (let i = 1; i < data.length; i++) {
-    // Giả sử: Col 0=User, Col 1=Pass, Col 2=Role, Col 4=Store
-    if (String(data[i][0]).trim() === String(username).trim() && String(data[i][1]).trim() === String(password).trim()) {
-      const userRole = data[i][2] || "staff";
-      const storeCode = data[i][4] ? String(data[i][4]).trim().toUpperCase() : "ALL";
+    if (String(data[i][0]).trim().toLowerCase() !== cleanUsername.toLowerCase()) continue;
+    var status = String(data[i][14] || '').trim().toLowerCase();
+    if (status && !['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'].includes(status)) {
+      return { success: false, message: "Tài khoản đã bị khóa hoặc ngừng hoạt động." };
+    }
+    var passwordCheck = userAccessVerifyPassword_(data[i][1], suppliedPassword);
+    if (passwordCheck.valid) {
+      const userRole = String(data[i][2] || "").trim().toLowerCase();
+      const storeCode = data[i][4]
+        ? String(data[i][4]).trim().toUpperCase()
+        : (['admin', 'superadmin'].includes(userRole) ? 'ALL' : '');
+      if (!userRole || !storeCode) {
+        return { success: false, message: "Tài khoản chưa được cấu hình vai trò hoặc chi nhánh." };
+      }
+      if (passwordCheck.needsUpgrade) {
+        sheet.getRange(i + 1, 2).setNumberFormat('@');
+        sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(suppliedPassword));
+      }
       const storeName = resolveStoreName(storeCode, data[i][0]);
       var purchaseSession = "";
       try {
@@ -1020,7 +1186,7 @@ function loginUser(username, password) {
       }
       if (!purchaseSession) return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
       return { 
-        success: true, 
+        success: true,
         username: String(data[i][0]), 
         role: userRole,
         store: storeCode,
@@ -1033,14 +1199,15 @@ function loginUser(username, password) {
 }
 
 
-function getUsersList() {
+function getUsersList(token) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName("Users"); // Đảm bảo tên sheet trong file là "Users"
+    userAccessRequireAdmin_(token);
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName("Users");
     
     if (!sheet) {
       Logger.log("Lỗi: Không tìm thấy sheet 'Users'");
-      return []; 
+      throw new Error("Không tìm thấy sheet Users.");
     }
 
     const data = sheet.getDataRange().getValues();
@@ -1051,62 +1218,185 @@ function getUsersList() {
     // Lấy cột A (Username) từ dòng thứ 2 trở đi
     // Cấu trúc mảng: [ [User, Pass, Role...], ... ]
     // r[0] là cột A
-    const users = data.slice(1).map(r => String(r[0]).trim()).filter(u => u !== "");
+    const users = data.slice(1)
+      .filter(r => {
+        const status = String(r[14] || '').trim().toLowerCase();
+        return !status || ['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'].includes(status);
+      })
+      .map(r => String(r[0] || '').trim())
+      .filter(Boolean);
     
     Logger.log("Danh sách User tìm thấy: " + users);
     return users;
 
   } catch (e) {
     Logger.log("Lỗi getUsersList: " + e.toString());
-    return [];
+    throw e;
   }
 }
 
-function getAllUsers() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
-  if(!sheet) return [];
-  return sheet.getDataRange().getValues().slice(1).map(r => ({ username: r[0], password: r[1], role: r[2] }));
+function getAllUsers(token) {
+  try {
+    userAccessRequireAdmin_(token);
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    return sheet.getDataRange().getValues().slice(1)
+      .filter(function(row) { return String(row[0] || '').trim(); })
+      .map(function(row) {
+        return {
+          username: String(row[0] || ''),
+          role: String(row[2] || ''),
+          store: String(row[4] || ''),
+          email: String(row[5] || ''),
+          fullName: String(row[7] || row[0] || ''),
+          status: String(row[14] || '')
+        };
+      });
+  } catch (error) {
+    Logger.log('getAllUsers failed: ' + String(error && error.message || error));
+    throw error;
+  }
 }
 
-function addNewUser(reqUser, u, p, r) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
-  const data = sheet.getDataRange().getValues();
-  if(data.some(row => String(row[0]) === u)) return { success: false, message: "Đã tồn tại!" };
-  sheet.appendRow([u, p, r, new Date()]);
-  return { success: true, message: "Đã thêm user!" };
-}
-
-function updateUser(u, p, r) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
-  const data = sheet.getDataRange().getValues();
-  for(let i=1; i<data.length; i++) {
-    if(String(data[i][0]) === u) {
-      if(p) sheet.getRange(i+1, 2).setValue(p);
-      if(r) sheet.getRange(i+1, 3).setValue(r);
-      return { success: true, message: "Cập nhật thành công!" };
+function addNewUser(reqUser, u, p, r, token, store) {
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var username = String(u || '').trim();
+    var password = String(p || '');
+    var role = String(r || '').trim().toLowerCase();
+    var branch = String(store || (actor.store !== 'ALL' ? actor.store : '')).trim().toUpperCase();
+    if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username) || password.length < 12 ||
+        !/^[a-z][a-z0-9_-]{1,39}$/.test(role) || !branch) {
+      throw new Error('INVALID_USER: Tài khoản, vai trò, chi nhánh không hợp lệ hoặc mật khẩu dưới 12 ký tự.');
     }
-  }
-  return { success: false, message: "Không tìm thấy user!" };
-}
-
-function deleteUser(u) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
-  const data = sheet.getDataRange().getValues();
-  for(let i=1; i<data.length; i++) {
-    if(String(data[i][0]) === u) {
-      sheet.deleteRow(i+1);
-      return { success: true, message: "Đã xóa user!" };
+    if (['admin', 'superadmin'].includes(role) && actor.role !== 'superadmin') {
+      throw new Error('FORBIDDEN: Chỉ superadmin được tạo tài khoản quản trị.');
     }
+    var allowed = purchaseKnownWarehouses_();
+    if (branch !== 'ALL' && allowed.indexOf(branch) === -1) {
+      throw new Error('INVALID_BRANCH: Chi nhánh không tồn tại trong Config_Warehouse.');
+    }
+    if (branch === 'ALL' && !['admin', 'superadmin'].includes(role)) {
+      throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
+    }
+    var ss = getPurchaseSpreadsheet_();
+    var sheet = ss.getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var data = sheet.getDataRange().getValues();
+    if (data.slice(1).some(function(row) { return String(row[0] || '').trim().toLowerCase() === username.toLowerCase(); })) {
+      throw new Error('USER_EXISTS: Tài khoản đã tồn tại.');
+    }
+    var row = Array(Math.max(sheet.getLastColumn(), 37)).fill('');
+    row[0] = username;
+    row[1] = userAccessNewPasswordHash_(password);
+    row[2] = role;
+    row[3] = new Date();
+    row[4] = branch;
+    row[6] = username;
+    row[7] = username;
+    row[13] = 'Đang làm việc';
+    row[14] = 'Đang sử dụng';
+    row[36] = branch;
+    sheet.appendRow(row);
+    return { success: true, message: 'Đã tạo tài khoản.' };
+  } catch (error) {
+    return { success: false, message: String(error.message || error) };
   }
-  return { success: false, message: "Lỗi xóa user" };
 }
 
-function changePassword(u, oldP, newP) {
-  return updateUser(u, newP, null); 
+function updateUser(u, p, r, token, store, status) {
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var target = String(u || '').trim();
+    if (status !== undefined && status !== null &&
+        target.toLowerCase() === actor.username.toLowerCase() && !status) {
+      throw new Error('INVALID_STATUS: Không thể tự khóa tài khoản đang sử dụng.');
+    }
+    var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim().toLowerCase() !== target.toLowerCase()) continue;
+      var currentRole = String(rows[i][2] || '').toLowerCase();
+      var nextRole = r ? String(r).trim().toLowerCase() : currentRole;
+      var nextStore = store ? String(store).trim().toUpperCase() : String(rows[i][4] || '').trim().toUpperCase();
+      if (!/^[a-z][a-z0-9_-]{1,39}$/.test(nextRole) ||
+          (nextStore !== 'ALL' && purchaseKnownWarehouses_().indexOf(nextStore) === -1)) {
+        throw new Error('INVALID_USER: Vai trò hoặc chi nhánh không hợp lệ.');
+      }
+      if (['admin', 'superadmin'].includes(nextRole) && actor.role !== 'superadmin') {
+        throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò quản trị.');
+      }
+      if (nextStore === 'ALL' && !['admin', 'superadmin'].includes(nextRole)) {
+        throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
+      }
+      if (p) {
+        if (String(p).length < 12) throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 12 ký tự.');
+        sheet.getRange(i + 1, 2).setNumberFormat('@');
+        sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(p)));
+      }
+      sheet.getRange(i + 1, 3).setValue(nextRole);
+      sheet.getRange(i + 1, 5).setValue(nextStore);
+      sheet.getRange(i + 1, 37).setValue(nextStore);
+      if (status !== undefined && status !== null) {
+        sheet.getRange(i + 1, 15).setValue(status ? 'Đang sử dụng' : 'Đã khóa');
+      }
+      return { success: true, message: 'Đã cập nhật tài khoản.' };
+    }
+    throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+  } catch (error) {
+    return { success: false, message: String(error.message || error) };
+  }
+}
+
+function deleteUser(u, token) {
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    if (String(u || '').trim().toLowerCase() === actor.username.toLowerCase()) {
+      throw new Error('INVALID_STATUS: Không thể tự khóa tài khoản đang sử dụng.');
+    }
+    var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim().toLowerCase() === String(u || '').trim().toLowerCase()) {
+        sheet.getRange(i + 1, 15).setValue('Đã khóa');
+        return { success: true, message: 'Đã khóa tài khoản; lịch sử được giữ nguyên.' };
+      }
+    }
+    throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+  } catch (error) {
+    return { success: false, message: String(error.message || error) };
+  }
+}
+
+function changePassword(u, oldP, newP, token) {
+  try {
+    var resolved = getPurchaseActor_(token);
+    if (resolved.error) throw resolved.error;
+    if (String(u || '').trim().toLowerCase() !== resolved.actor.username.toLowerCase()) {
+      throw new Error('FORBIDDEN: Chỉ được đổi mật khẩu của phiên hiện tại.');
+    }
+    if (String(newP || '').length < 12) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu mới phải có ít nhất 12 ký tự.');
+    }
+    var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim().toLowerCase() !== resolved.actor.username.toLowerCase()) continue;
+      if (!userAccessVerifyPassword_(rows[i][1], String(oldP || '')).valid) {
+        throw new Error('INVALID_PASSWORD: Mật khẩu hiện tại không đúng.');
+      }
+      sheet.getRange(i + 1, 2).setNumberFormat('@');
+      sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(newP)));
+      return { success: true, message: 'Đã đổi mật khẩu.' };
+    }
+    throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+  } catch (error) {
+    return { success: false, message: String(error.message || error) };
+  }
 }
 
 /* ==========================================================================
@@ -1123,387 +1413,52 @@ const EMPLOYEE_COLUMNS = [
   "WorkingDays", "SalesCommission", "KpiBonus", "OtSalary", "Penalty", "AllowedStores"
 ];
 
-const DEFAULT_EMPLOYEES_SEED = [
-  {
-    username: "Phú Nguyễn",
-    password: "123",
-    role: "admin",
-    createdDate: "2025-12-09",
-    store: "RGSTBP",
-    email: "phu.nh@annam-gourmet.com",
-    empId: "ADMIN",
-    fullName: "Phú Nguyễn",
-    phone: "0914 728 855",
-    department: "Ban Giám Đốc",
-    title: "Tổng Giám Đốc / Quản trị viên",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "Ban Quản Trị",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, TP. Hà Nội",
-    startDate: "2025-12-09",
-    birthDate: "1988-10-10",
-    idCard: "001088001234",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "0903432567",
-    bankName: "MBBank",
-    taxCode: "0311187079",
-    dependents: 0,
-    baseSalary: 30000000,
-    allowance: 4000000,
-    approvalLimit: 500000000,
-    twoFactor: "Không",
-    overtimeCalc: "Không",
-    avatar: "",
-    workingDays: 27.0,
-    salesCommission: 98844,
-    kpiBonus: 0,
-    otSalary: 0,
-    penalty: 0,
-    allowedStores: "ALL"
-  },
-  {
-    username: "HOÀNG TUẤN PHONG",
-    password: "123",
-    role: "manager",
-    createdDate: "2025-12-10",
-    store: "RGSTBP",
-    email: "phong.hoang@annam-gourmet.com",
-    empId: "NV000001",
-    fullName: "Hoàng Tuấn Phong",
-    phone: "0914 728 855",
-    department: "Phòng Kinh Doanh",
-    title: "Quản lý Cửa hàng (Store Manager)",
-    category: "Toàn hệ thống (Đa ngành)",
-    manager: "Phú Nguyễn",
-    workStatus: "Đang làm việc",
-    accountStatus: "Đang sử dụng",
-    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, TP. Hà Nội",
-    startDate: "2025-12-10",
-    birthDate: "1992-05-15",
-    idCard: "001192005678",
-    gender: "Nam",
-    ethnicity: "Kinh",
-    bankAccount: "1902888999",
-    bankName: "Techcombank",
-    taxCode: "0311187079",
-    dependents: 0,
-    baseSalary: 18000000,
-    allowance: 2500000,
-    approvalLimit: 50000000,
-    twoFactor: "Có",
-    overtimeCalc: "Có",
-    avatar: "",
-    workingDays: 27.0,
-    salesCommission: 1500000,
-    kpiBonus: 1000000,
-    otSalary: 769230,
-    penalty: 0,
-    allowedStores: "RGSTBP,HANATBP,S01_17"
-  }
-];
-
-function syncMissingColumnsFromConfigSheets_(sheet) {
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const scSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
-    const whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
-
-    const storeConfigs = {};
-    if (scSheet) {
-      try {
-        const scData = scSheet.getDataRange().getValues();
-        for (let i = 1; i < scData.length; i++) {
-          const u = String(scData[i][0] || '').trim();
-          if (u) {
-            storeConfigs[u] = {
-              company: String(scData[i][1] || '').trim(),
-              address: String(scData[i][2] || '').trim(),
-              branchName: String(scData[i][3] || '').trim(),
-              mst: String(scData[i][4] || '').trim(),
-              hotline: String(scData[i][5] || '').trim()
-            };
-          }
-        }
-      } catch (e) {
-        Logger.log("Error reading StoreConfigs: " + e);
-      }
-    }
-
-    const whConfigs = {};
-    if (whSheet) {
-      try {
-        const whData = whSheet.getDataRange().getValues();
-        for (let i = 1; i < whData.length; i++) {
-          const storeName = String(whData[i][0] || '').trim();
-          if (storeName) {
-            whConfigs[storeName] = {
-              dept: String(whData[i][1] || '').trim(),
-              warehouse: String(whData[i][2] || '').trim(),
-              site: String(whData[i][3] || '').trim()
-            };
-          }
-        }
-      } catch (e) {
-        Logger.log("Error reading Config_Warehouse: " + e);
-      }
-    }
-
-    const lastRow = sheet.getLastRow();
-    if (lastRow <= 1) return;
-
-    const data = sheet.getRange(1, 1, lastRow, Math.max(sheet.getLastColumn(), EMPLOYEE_COLUMNS.length)).getValues();
-    let nvNum = 2;
-
-    for (let i = 1; i < data.length; i++) {
-      const row = data[i];
-      const username = String(row[0] || '').trim();
-      if (!username) continue;
-
-      const sc = storeConfigs[username] || {};
-      const wh = whConfigs[username] || {};
-
-      const unameClean = username.toLowerCase();
-      const isAdmin = unameClean === 'admin' || unameClean === 'phú nguyễn' || String(row[2]).toLowerCase() === 'admin';
-      const isManager = username.toUpperCase() === 'HOÀNG TUẤN PHONG' || String(row[2]).toLowerCase() === 'manager';
-
-      let rowChanged = false;
-
-      // Role (Col C - index 2)
-      if (!row[2] || String(row[2]).toLowerCase() === 'user' || String(row[2]).trim() === '') {
-        row[2] = isAdmin ? 'admin' : (isManager ? 'manager' : 'staff');
-        rowChanged = true;
-      }
-
-      // EmpId (Col G - index 6)
-      if (!row[6] || String(row[6]).trim() === '' || String(row[6]).trim() === username) {
-        if (isAdmin) row[6] = 'ADMIN';
-        else if (isManager) row[6] = 'NV000001';
-        else {
-          row[6] = 'NV' + String(nvNum).padStart(6, '0');
-          nvNum++;
-        }
-        rowChanged = true;
-      }
-
-      // FullName (Col H - index 7)
-      if (!row[7] || String(row[7]).trim() === '' || String(row[7]).trim() === username) {
-        if (username === 'Phú Nguyễn') row[7] = 'Phú Nguyễn';
-        else if (username === 'HOÀNG TUẤN PHONG') row[7] = 'Hoàng Tuấn Phong';
-        else if (sc.branchName) row[7] = sc.branchName;
-        else row[7] = username;
-        rowChanged = true;
-      }
-
-      // Phone (Col I - index 8)
-      if (!row[8] || String(row[8]).trim() === '') {
-        row[8] = sc.hotline || (username === 'Phú Nguyễn' ? '0903432567' : '');
-        rowChanged = true;
-      }
-
-      // Department (Col J - index 9)
-      if (!row[9] || String(row[9]).trim() === '' || String(row[9]).trim() === 'Hành chính') {
-        if (isAdmin) row[9] = 'Ban Giám Đốc';
-        else if (isManager) row[9] = 'Phòng Kinh Doanh';
-        else row[9] = 'Quầy Bán Lẻ POS';
-        rowChanged = true;
-      }
-
-      // Title (Col K - index 10)
-      if (!row[10] || String(row[10]).trim() === '' || String(row[10]).trim() === 'Nhân viên') {
-        if (isAdmin) row[10] = 'Tổng Giám Đốc / Quản trị viên';
-        else if (isManager) row[10] = 'Quản lý Cửa hàng (Store Manager)';
-        else row[10] = 'Nhân viên Thu ngân / Bán lẻ POS';
-        rowChanged = true;
-      }
-
-      // Category (Col L - index 11)
-      if (!row[11] || String(row[11]).trim() === '') {
-        row[11] = 'Toàn hệ thống (Đa ngành)';
-        rowChanged = true;
-      }
-
-      // Manager (Col M - index 12)
-      if (!row[12] || String(row[12]).trim() === '' || String(row[12]).trim() === 'Chưa thiết lập') {
-        if (isAdmin) row[12] = 'Ban Quản Trị';
-        else if (isManager) row[12] = 'Phú Nguyễn';
-        else row[12] = 'Hoàng Tuấn Phong';
-        rowChanged = true;
-      }
-
-      // WorkStatus (Col N - index 13)
-      if (!row[13] || String(row[13]).trim() === '') { row[13] = 'Đang làm việc'; rowChanged = true; }
-      // AccountStatus (Col O - index 14)
-      if (!row[14] || String(row[14]).trim() === '') { row[14] = 'Đang sử dụng'; rowChanged = true; }
-
-      // Address (Col P - index 15)
-      if ((!row[15] || String(row[15]).trim() === '') && sc.address) { row[15] = sc.address; rowChanged = true; }
-
-      // StartDate (Col Q - index 16)
-      if (!row[16] || String(row[16]).trim() === '') { row[16] = '2026-01-01'; rowChanged = true; }
-
-      // Gender (Col T - index 19)
-      if (!row[19] || String(row[19]).trim() === '') { row[19] = 'Nam'; rowChanged = true; }
-
-      // Ethnicity (Col U - index 20)
-      if (!row[20] || String(row[20]).trim() === '') { row[20] = 'Kinh'; rowChanged = true; }
-
-      // BankAccount (Col V - index 21)
-      if (!row[21] || String(row[21]).trim() === '') {
-        row[21] = row[8] ? String(row[8]).replace(/[^0-9]/g, '') : '0903432567';
-        row[22] = 'Techcombank';
-        rowChanged = true;
-      }
-
-      // TaxCode (Col X - index 23)
-      if ((!row[23] || String(row[23]).trim() === '') && sc.mst) { row[23] = sc.mst; rowChanged = true; }
-
-      // Dependents (Col Y - index 24)
-      if (row[24] === '' || row[24] === undefined) { row[24] = 0; rowChanged = true; }
-
-      // BaseSalary (Col Z - index 25)
-      if (!row[25] || Number(row[25]) === 0) {
-        row[25] = isAdmin ? 30000000 : (isManager ? 18000000 : 12000000);
-        rowChanged = true;
-      }
-
-      // Allowance (Col AA - index 26)
-      if (!row[26] || Number(row[26]) === 0) {
-        row[26] = isAdmin ? 4000000 : (isManager ? 2500000 : 1500000);
-        rowChanged = true;
-      }
-
-      // ApprovalLimit (Col AB - index 27)
-      if (row[27] === '' || row[27] === undefined || Number(row[27]) === 0) {
-        row[27] = isAdmin ? 500000000 : (isManager ? 50000000 : 5000000);
-        rowChanged = true;
-      }
-
-      // WorkingDays (Col AF - index 31)
-      if (!row[31] || Number(row[31]) === 0) { row[31] = 27.0; rowChanged = true; }
-
-      // SalesCommission (Col AG - index 32)
-      if (row[32] === '' || row[32] === undefined) {
-        if (isAdmin) row[32] = 98844;
-        else if (isManager) row[32] = 1500000;
-        else if (i === 3 || i === 4) row[32] = 1484000;
-        else row[32] = 0;
-        rowChanged = true;
-      }
-
-      // KpiBonus (Col AH - index 33)
-      if (row[33] === '' || row[33] === undefined) {
-        if (isManager || i === 3 || i === 4) row[33] = 1000000;
-        else row[33] = 0;
-        rowChanged = true;
-      }
-
-      // OtSalary (Col AI - index 34)
-      if (row[34] === '' || row[34] === undefined) {
-        if (isManager) row[34] = 769230;
-        else row[34] = 0;
-        rowChanged = true;
-      }
-
-      // Penalty (Col AJ - index 35)
-      if (row[35] === '' || row[35] === undefined) {
-        if (i === 3 || i === 4) row[35] = -300000;
-        else row[35] = 0;
-        rowChanged = true;
-      }
-
-      // AllowedStores (Col AK - index 36)
-      if (!row[36] || String(row[36]).trim() === '') {
-        if (isAdmin) row[36] = 'ALL';
-        else {
-          const s = String(row[4] || '').trim();
-          const w = wh.warehouse || '';
-          row[36] = (s && w) ? (s + ',' + w) : (s || 'ALL');
-        }
-        rowChanged = true;
-      }
-
-      if (rowChanged) {
-        const rowSlice = [];
-        for (let colIdx = 0; colIdx < EMPLOYEE_COLUMNS.length; colIdx++) {
-          rowSlice.push(row[colIdx] !== undefined ? row[colIdx] : '');
-        }
-        sheet.getRange(i + 1, 1, 1, EMPLOYEE_COLUMNS.length).setValues([rowSlice]);
-      }
-    }
-  } catch (err) {
-    Logger.log("syncMissingColumnsFromConfigSheets_ error: " + err);
-  }
-}
-
 function initOrUpgradeUsersSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sheet = ss.getSheetByName(USERS_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(USERS_SHEET_NAME);
-    sheet.appendRow(EMPLOYEE_COLUMNS);
-    sheet.getRange("B:B").setNumberFormat("@");
-    DEFAULT_EMPLOYEES_SEED.forEach(function(emp) {
-      sheet.appendRow(employeeObjectToRow_(emp));
-    });
-    return sheet;
-  }
-
-  // 1. Check headers in row 1
-  const existingHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0] || [];
-  if (existingHeaders.length < EMPLOYEE_COLUMNS.length) {
-    const missingHeaders = EMPLOYEE_COLUMNS.slice(existingHeaders.length);
-    if (missingHeaders.length > 0) {
-      sheet.getRange(1, existingHeaders.length + 1, 1, missingHeaders.length).setValues([missingHeaders]);
-    }
-  }
-
-  // 2. Synchronize existing unmapped user rows with StoreConfigs and Config_Warehouse
-  syncMissingColumnsFromConfigSheets_(sheet);
-
+  const ss = getPurchaseSpreadsheet_();
+  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
+  if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users; không tự tạo hoặc nạp tài khoản mẫu.');
   return sheet;
 }
 
 function employeeObjectToRow_(emp) {
   return [
     emp.username || emp.empId || "",
-    emp.password || "123",
+    emp.password || "",
     emp.role || "staff",
     emp.createdDate || new Date(),
-    emp.store || "ALL",
+    emp.store || "",
     emp.email || "",
     emp.empId || emp.username || "",
     emp.fullName || emp.username || "",
     emp.phone || "",
-    emp.department || "Quầy Bán Lẻ POS",
-    emp.title || "Nhân viên Thu ngân / Bán lẻ POS",
-    emp.category || "Toàn hệ thống (Đa ngành)",
-    emp.manager || "Chưa thiết lập",
-    emp.workStatus || "Đang làm việc",
-    emp.accountStatus || "Đang sử dụng",
+    emp.department || "",
+    emp.title || "",
+    emp.category || "",
+    emp.manager || "",
+    emp.workStatus || "",
+    emp.accountStatus || "",
     emp.address || "",
     emp.startDate || "",
     emp.birthDate || "",
     emp.idCard || "",
-    emp.gender || "Nam",
-    emp.ethnicity || "Kinh",
+    emp.gender || "",
+    emp.ethnicity || "",
     emp.bankAccount || "",
     emp.bankName || "",
     emp.taxCode || "",
-    Number(emp.dependents) || 0,
-    Number(emp.baseSalary) || 12000000,
-    Number(emp.allowance) || 1500000,
+    emp.dependents === undefined || emp.dependents === '' ? '' : Number(emp.dependents),
+    emp.baseSalary === undefined || emp.baseSalary === '' ? '' : Number(emp.baseSalary),
+    emp.allowance === undefined || emp.allowance === '' ? '' : Number(emp.allowance),
     Number(emp.approvalLimit) || 0,
-    emp.twoFactor || "Không",
-    emp.overtimeCalc || "Không",
+    emp.twoFactor || "",
+    emp.overtimeCalc || "",
     emp.avatar || "",
-    Number(emp.workingDays) || 27.0,
+    emp.workingDays === undefined || emp.workingDays === '' ? '' : Number(emp.workingDays),
     Number(emp.salesCommission) || 0,
     Number(emp.kpiBonus) || 0,
     Number(emp.otSalary) || 0,
     Number(emp.penalty) || 0,
-    emp.allowedStores || emp.store || "ALL"
+    emp.allowedStores || emp.store || ""
   ];
 }
 
@@ -1513,37 +1468,36 @@ function rowToEmployeeObject_(row) {
   const fullName = String(row[7] || "").trim() || username;
   return {
     username: username,
-    password: String(row[1] || ""),
-    role: String(row[2] || "staff").toLowerCase(),
+    role: String(row[2] || "").toLowerCase(),
     createdDate: row[3] ? String(row[3]) : "",
-    store: String(row[4] || "ALL"),
+    store: String(row[4] || ""),
     email: String(row[5] || ""),
     empId: empId,
     fullName: fullName,
     phone: String(row[8] || ""),
-    department: String(row[9] || "Quầy Bán Lẻ POS"),
-    title: String(row[10] || "Nhân viên Thu ngân / Bán lẻ POS"),
-    category: String(row[11] || "Toàn hệ thống (Đa ngành)"),
-    manager: String(row[12] || "Chưa thiết lập"),
-    workStatus: String(row[13] || "Đang làm việc"),
-    accountStatus: String(row[14] || "Đang sử dụng"),
+    department: String(row[9] || ""),
+    title: String(row[10] || ""),
+    category: String(row[11] || ""),
+    manager: String(row[12] || ""),
+    workStatus: String(row[13] || ""),
+    accountStatus: String(row[14] || ""),
     address: String(row[15] || ""),
     startDate: row[16] ? String(row[16]) : "",
     birthDate: row[17] ? String(row[17]) : "",
     idCard: String(row[18] || ""),
-    gender: String(row[19] || "Nam"),
-    ethnicity: String(row[20] || "Kinh"),
+    gender: String(row[19] || ""),
+    ethnicity: String(row[20] || ""),
     bankAccount: String(row[21] || ""),
     bankName: String(row[22] || ""),
     taxCode: String(row[23] || ""),
     dependents: Number(row[24]) || 0,
-    baseSalary: Number(row[25]) || 12000000,
-    allowance: Number(row[26]) || 1500000,
+    baseSalary: Number(row[25]) || 0,
+    allowance: Number(row[26]) || 0,
     approvalLimit: Number(row[27]) || 0,
-    twoFactor: String(row[28] || "Không"),
-    overtimeCalc: String(row[29] || "Không"),
+    twoFactor: String(row[28] || ""),
+    overtimeCalc: String(row[29] || ""),
     avatar: String(row[30] || ""),
-    workingDays: Number(row[31]) || 27.0,
+    workingDays: Number(row[31]) || 0,
     salesCommission: Number(row[32]) || 0,
     kpiBonus: Number(row[33]) || 0,
     otSalary: Number(row[34]) || 0,
@@ -1552,22 +1506,11 @@ function rowToEmployeeObject_(row) {
   };
 }
 
-function getEmployeesFullData() {
+function getEmployeesFullData(token) {
   try {
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
-    if (data.length <= 1) {
-      return { 
-        success: true, 
-        employees: [], 
-        kpis: { total: 0, active: 0, executiveAccounting: 0, warehousePos: 0, suspended: 0 }, 
-        stores: [],
-        managers: [],
-        departments: [],
-        nextEmpId: "NV000001" 
-      };
-    }
-
     const employees = [];
     let maxNvNum = 0;
 
@@ -1575,13 +1518,13 @@ function getEmployeesFullData() {
       const r = data[i];
       if (!r[0] && !r[6]) continue;
       const emp = rowToEmployeeObject_(r);
-      employees.push(emp);
-
       const m = emp.empId.match(/^NV(\d+)$/i);
-      if (m && m[1]) {
-        const num = parseInt(m[1], 10);
-        if (num > maxNvNum) maxNvNum = num;
-      }
+      if (m && m[1]) maxNvNum = Math.max(maxNvNum, parseInt(m[1], 10));
+      const employeeStores = String(emp.allowedStores || emp.store || '').split(/[,;|]/)
+        .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
+      if (!employeeStores.length ||
+          (!actor.isGlobal && employeeStores.some(function(store) { return actor.allowedStores.indexOf(store) === -1; }))) continue;
+      employees.push(emp);
     }
 
     const nextEmpNum = maxNvNum + 1;
@@ -1602,7 +1545,11 @@ function getEmployeesFullData() {
     }).length;
 
     // Load dynamic store list from Config_Warehouse & StoreConfigs
-    const storeList = getStoreListFromConfig() || [];
+    const allStores = getStoreListFromConfig_();
+    if (!allStores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không tải được Config_Warehouse.');
+    const storeList = actor.isGlobal ? allStores : allStores.filter(function(store) {
+      return actor.allowedStores.indexOf(String(store.code || '').toUpperCase()) !== -1;
+    });
 
     // Build real manager list
     const managers = employees
@@ -1653,35 +1600,23 @@ function getEmployeesFullData() {
       stores: [],
       managers: [],
       departments: [],
-      nextEmpId: "NV000089" 
+      nextEmpId: ""
     };
   }
 }
 
-function syncStandardEmployeeConfigToSheet(operatorUser) {
-  try {
-    const sheet = initOrUpgradeUsersSheet_();
-    syncMissingColumnsFromConfigSheets_(sheet);
-    return {
-      success: true,
-      message: "Đã đồng bộ và chuẩn hóa toàn bộ dữ liệu nhân viên từ Sheet cấu hình thành công!"
-    };
-  } catch (e) {
-    return { success: false, message: "Lỗi đồng bộ cấu hình: " + e.toString() };
-  }
+function syncStandardEmployeeConfigToSheet(token) {
+  userAccessRequireAdmin_(token);
+  return {
+    success: false,
+    message: "Đã tắt tự điền dữ liệu nhân viên bằng giá trị mặc định; hãy cập nhật từng bản ghi nguồn trong Sheet Users."
+  };
 }
 
-function saveEmployeeFullData(empData, operatorUser) {
+function saveEmployeeFullData(empData, operatorUser, token) {
   try {
     if (!empData) return { success: false, message: "Dữ liệu nhân viên không hợp lệ!" };
-
-    // RBAC: Verify operator has admin or manager rights
-    if (operatorUser) {
-      const opDetails = getUserStoreDetails(operatorUser);
-      if (opDetails && opDetails.role !== "admin" && opDetails.role !== "manager") {
-        return { success: false, message: "⚠️ Bạn không có quyền thêm hoặc sửa thông tin nhân sự. Yêu cầu Quản trị viên (Admin)!" };
-      }
-    }
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
 
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
@@ -1696,25 +1631,77 @@ function saveEmployeeFullData(empData, operatorUser) {
       const rowEmpId = String(data[i][6] || "").trim().toUpperCase();
       if ((cleanId && rowEmpId === cleanId) || (cleanUser && rowUser === cleanUser)) {
         targetRowIndex = i + 1;
-        if (!empData.password) {
-          empData.password = data[i][1];
-        }
+        if (!empData.store) empData.store = data[i][4];
+        if (!empData.allowedStores) empData.allowedStores = data[i][36];
         break;
       }
     }
 
-    if (!empData.empId) {
-      const res = getEmployeesFullData();
-      empData.empId = res.nextEmpId || "NV000089";
+    if (targetRowIndex < 0) {
+      const maxId = data.slice(1).reduce(function(max, row) {
+        const match = String(row[6] || '').match(/^NV(\d+)$/i);
+        return match ? Math.max(max, Number(match[1])) : max;
+      }, 0);
+      empData.empId = 'NV' + String(maxId + 1).padStart(6, '0');
     }
-    if (!empData.username) {
-      empData.username = empData.empId + "@DMFW";
+    if (!empData.username || !empData.store) {
+      throw new Error('INVALID_USER: Tài khoản và chi nhánh phải được nhập từ dữ liệu thật.');
     }
-    if (!empData.password) {
-      empData.password = "123456";
+    if (!['Đang làm việc', 'Thử việc', 'Tạm hoãn', 'Nghỉ việc'].includes(String(empData.workStatus || '')) ||
+        !['Đang sử dụng', 'Tạm khóa', 'Đã khóa'].includes(String(empData.accountStatus || ''))) {
+      throw new Error('INVALID_USER: Cần chọn trạng thái làm việc và trạng thái tài khoản hợp lệ.');
+    }
+    const role = String(empData.role || 'staff').toLowerCase();
+    const store = String(empData.store || '').trim().toUpperCase();
+    const configuredStoreCodes = (getStoreListFromConfig_() || []).map(function(item) {
+      return String(item.code || '').toUpperCase();
+    });
+    if (!configuredStoreCodes.length) {
+      throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không có chi nhánh hợp lệ trong Config_Warehouse.');
+    }
+    if (targetRowIndex > 0 && !actor.isGlobal) {
+      const existingStores = String(data[targetRowIndex - 1][36] || data[targetRowIndex - 1][4] || '')
+        .split(/[,;|]/).map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
+      if (!existingStores.some(function(value) { return actor.allowedStores.indexOf(value) !== -1; })) {
+        throw new Error('FORBIDDEN: Tài khoản nằm ngoài phạm vi kho được giao.');
+      }
+    }
+    if (!/^[a-z][a-z0-9_-]{1,39}$/.test(role) ||
+        (store !== 'ALL' && configuredStoreCodes.indexOf(store) === -1)) {
+      throw new Error('INVALID_USER: Vai trò hoặc chi nhánh không có trong cấu hình thật.');
+    }
+    if (!actor.isGlobal && actor.allowedStores.indexOf(store) === -1) {
+      throw new Error('FORBIDDEN: Chi nhánh chính nằm ngoài phạm vi được giao.');
+    }
+    if (['admin', 'superadmin'].includes(role) && actor.role !== 'superadmin') {
+      throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò quản trị.');
+    }
+    if (store === 'ALL' && !['admin', 'superadmin'].includes(role)) {
+      throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
+    }
+    const suppliedPassword = String(empData.password || '');
+    const requestedStores = String(empData.allowedStores || store).split(/[,;|]/)
+      .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
+    if (!requestedStores.length ||
+        (requestedStores.includes('ALL') && !actor.isGlobal) ||
+        (!actor.isGlobal && requestedStores.some(function(value) { return actor.allowedStores.indexOf(value) === -1; })) ||
+        requestedStores.some(function(value) { return value !== 'ALL' && configuredStoreCodes.indexOf(value) === -1; })) {
+      throw new Error('FORBIDDEN: Không thể cấp phạm vi kho ngoài quyền được giao.');
+    }
+    if (actor.role === 'manager' && (['admin', 'superadmin', 'manager'].includes(role) ||
+        (targetRowIndex > 0 && String(data[targetRowIndex - 1][2] || '').toLowerCase() !== 'staff'))) {
+      throw new Error('FORBIDDEN: Quản lý chỉ được tạo hoặc cập nhật tài khoản nhân viên trong phạm vi được giao.');
+    }
+    if (targetRowIndex < 0 && suppliedPassword.length < 12) {
+      throw new Error('INVALID_PASSWORD: Tài khoản mới cần mật khẩu tối thiểu 12 ký tự.');
+    }
+    if (suppliedPassword && suppliedPassword.length < 12) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 12 ký tự.');
     }
 
     const newRow = employeeObjectToRow_(empData);
+    if (targetRowIndex > 0 && !suppliedPassword) newRow[1] = data[targetRowIndex - 1][1];
+    else newRow[1] = userAccessNewPasswordHash_(suppliedPassword);
 
     if (targetRowIndex > 0) {
       sheet.getRange(targetRowIndex, 1, 1, newRow.length).setValues([newRow]);
@@ -1737,21 +1724,12 @@ function saveEmployeeFullData(empData, operatorUser) {
   }
 }
 
-function deleteEmployeeData(empIdOrUser, operatorUser) {
+function deleteEmployeeData(empIdOrUser, operatorUser, token) {
   try {
     if (!empIdOrUser) return { success: false, message: "Mã nhân viên không hợp lệ!" };
-    
-    if (operatorUser) {
-      const opDetails = getUserStoreDetails(operatorUser);
-      if (opDetails && opDetails.role !== "admin") {
-        return { success: false, message: "⚠️ Chỉ có Quản trị viên (Admin) mới có quyền xóa nhân sự khỏi hệ thống!" };
-      }
-    }
+    const actor = userAccessRequireAdmin_(token);
 
     const clean = String(empIdOrUser).trim().toUpperCase();
-    if (clean === "ADMIN" || clean === "ADMINISTRATOR" || clean === "PHÚ NGUYỄN") {
-      return { success: false, message: "⚠️ Không thể xóa tài khoản Quản trị viên gốc!" };
-    }
 
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
@@ -1760,8 +1738,11 @@ function deleteEmployeeData(empIdOrUser, operatorUser) {
       const rowUser = String(data[i][0] || "").trim().toUpperCase();
       const rowEmpId = String(data[i][6] || "").trim().toUpperCase();
       if (rowEmpId === clean || rowUser === clean) {
-        sheet.deleteRow(i + 1);
-        return { success: true, message: "Đã xóa nhân viên [" + clean + "] khỏi hệ thống!" };
+        if (rowUser.toLowerCase() === actor.username.toLowerCase()) {
+          throw new Error('INVALID_STATUS: Không thể tự khóa tài khoản đang sử dụng.');
+        }
+        sheet.getRange(i + 1, 15).setValue('Đã khóa');
+        return { success: true, message: "Đã khóa tài khoản [" + clean + "]; dữ liệu và lịch sử được giữ nguyên." };
       }
     }
     return { success: false, message: "Không tìm thấy nhân viên [" + clean + "] để xóa!" };
@@ -1771,8 +1752,19 @@ function deleteEmployeeData(empIdOrUser, operatorUser) {
   }
 }
 
-function getPayrollSummaryData(monthStr) {
+function getPayrollSummaryDataLegacy_(token, monthStr) {
   try {
+    purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    return {
+      success: false,
+      message: "Nguồn dữ liệu chấm công và bảng lương theo kỳ chưa được cấu hình; không tính lương từ giá trị mặc định.",
+      month: monthStr || "",
+      items: [],
+      commissionItems: [],
+      timesheetDetails: [],
+      timesheetSummary: [],
+      kpis: {}
+    };
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
     if (data.length <= 1) {
@@ -1951,10 +1943,12 @@ function getPayrollSummaryData(monthStr) {
   }
 }
 
-function postPayrollToGeneralLedger(monthStr, operatorUser) {
+function postPayrollToGeneralLedgerLegacy_(token, monthStr) {
   try {
-    if (operatorUser) {
-      const opDetails = getUserStoreDetails(operatorUser);
+    purchaseRequireActor_(token, ['admin', 'superadmin']);
+    return { success: false, message: "Chưa thể hạch toán: nguồn bảng lương theo kỳ chưa được cấu hình." };
+    if (token) {
+      const opDetails = getUserStoreDetails(token);
       if (opDetails && opDetails.role !== "admin" && opDetails.role !== "manager") {
         return { success: false, message: "⚠️ Chỉ có Quản trị viên (Admin) hoặc Quản lý mới có quyền hạch toán sổ cái!" };
       }
@@ -3050,163 +3044,152 @@ function getYesterdayStatsByCat5(ss, today) {
 }
 //=========================================================
 
-function getMovementConfig() {
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(WAREHOUSE_CONFIG);
-    if (!sheet) return { warehouses: [], reasons: [] };
-    const data = sheet.getDataRange().getValues();
-    if (data.length < 2) return { warehouses: [], reasons: [] };
-    const headers = data[0].map(h => String(h).toLowerCase().trim());
-    const idxDept = headers.indexOf('dept'); 
-    const idxWh = headers.indexOf('warehouse');
-    const idxReason = headers.indexOf('reason code');
-    const warehouses = [];
-    const reasons = [];
-    for(let i=1; i<data.length; i++) {
-      const r = data[i];
-      if(r[idxDept]) warehouses.push({ label: r[idxDept-1] || r[idxDept], code: r[idxDept], wh: r[idxWh], site: r[idxWh+1] });
-      if(idxReason > -1 && r[idxReason]) reasons.push({ label: r[idxReason-1], code: r[idxReason] });
+function warehouseConfiguredBranches_() {
+  const sheet = getPurchaseSpreadsheet_().getSheetByName(WAREHOUSE_CONFIG);
+  if (!sheet || sheet.getLastRow() < 2) throw new Error('SCHEMA_MISMATCH: Config_Warehouse chưa có dữ liệu kho.');
+  return sheet.getDataRange().getValues().slice(1).map(function(row) {
+    return {
+      name: String(row[0] || '').trim(),
+      code: String(row[1] || '').trim().toUpperCase(),
+      warehouse: String(row[2] || '').trim(),
+      site: String(row[3] || '').trim()
+    };
+  }).filter(function(branch) { return branch.name && branch.code; });
+}
+
+function warehouseResolveAuthorizedBranch_(actor, requestedCode) {
+  const code = String(requestedCode || '').trim().toUpperCase();
+  if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một mã chi nhánh/kho cụ thể.');
+  if (!purchaseBranchAllowed_(actor, code)) throw new Error('FORBIDDEN: Không có quyền thao tác tại chi nhánh/kho này.');
+  const branch = warehouseConfiguredBranches_().find(function(item) { return item.code === code; });
+  if (!branch) throw new Error('INVALID_BRANCH: Mã chi nhánh không có trong Config_Warehouse.');
+  return branch;
+}
+
+function getMovementConfig(token) {
+  const actor = purchaseRequireActor_(token);
+  const branches = warehouseConfiguredBranches_().filter(function(branch) {
+    return actor.isGlobal || actor.allowedStores.includes(branch.code);
+  });
+  const sheet = getPurchaseSpreadsheet_().getSheetByName(WAREHOUSE_CONFIG);
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(function(value) { return String(value).toLowerCase().trim(); });
+  const idxReason = headers.indexOf('reason code');
+  const reasons = [];
+  if (idxReason >= 0) {
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][idxReason]) reasons.push({ label: data[i][idxReason - 1] || data[i][idxReason], code: data[i][idxReason] });
     }
-    return { warehouses: warehouses, reasons: reasons };
-  } catch(e) { return { warehouses: [], reasons: [] }; }
+  }
+  return {
+    warehouses: branches.map(function(branch) {
+      return { label: branch.name, code: branch.code, wh: branch.warehouse, site: branch.site };
+    }),
+    reasons: reasons
+  };
 }
 
 /* =========================================================
    BACKEND: XỬ LÝ KHO (WAREHOUSE) - UPDATED VENDOR
    ========================================================= */
-function handleWarehouseTransaction(payload) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName("WarehouseLog");
-  
-  if (!sheet) {
-    sheet = ss.insertSheet("WarehouseLog");
-    sheet.appendRow(["Timestamp", "Action Type", "Item Code", "Item Name", "Unit", "Quantity", "User", "Branch", "Partner", "Note", "DeliveryDate", "Status", "Nhà Cung Cấp"]);
-  }
-  else {
-    ensureStoreColumn(sheet, 'Branch');
-  }
-
-  var timestamp = new Date();
-  var user = payload.user || "Admin";
-  // Prefer branch provided by payload, otherwise derive from logged-in user's store
-  var branch = (payload && payload.branch) ? String(payload.branch).trim().toUpperCase() : (getStoreForActiveUser() || "ALL"); 
-  var partner = payload.buyer || "";
-  var note = payload.note || "";
-  var deliveryDate = payload.deliveryDate || "";
-  var status = payload.status || "PENDING"; 
-
-  var newRows = [];
-  
-  if (payload.items && payload.items.length > 0) {
-    payload.items.forEach(function(item) {
-      var qty = Number(item.quantity);
-      // Lấy NCC client gửi lên
-      var vendorName = item.vendor || item.supplier || ""; 
-
-      if (qty > 0) {
-        newRows.push([
-          timestamp,
-          payload.action,
-          item.itemNumber || item.code,
-          item.nameVn || item.name,
-          item.unit,
-          qty,
-          user,
-          branch,
-          partner,
-          note,
-          deliveryDate,
-          status,
-          vendorName // <--- GHI VÀO CỘT M (Cột 13)
-        ]);
-      }
-    });
-
-    if (newRows.length > 0) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
-      return { success: true, message: "Đã lưu giao dịch & NCC!" };
-    }
-  }
-  return { success: false, error: "Không có dữ liệu." };
+function handleWarehouseTransaction(token, payload) {
+  if (!payload) return { success: false, error: 'Dữ liệu rỗng.' };
+  return processWarehouseAction_Dyn(token, {
+    action: payload.action,
+    voucherNumber: payload.voucherNumber,
+    warehouse: payload.branch,
+    date: payload.deliveryDate,
+    partner: payload.buyer,
+    reason: payload.note,
+    status: payload.status,
+    items: payload.items
+  });
 }
 
 /* =========================================================
    API: XỬ LÝ CHỨNG TỪ KHO ĐA NGÀNH HÀNG (GRN / GIN / TRN / RET)
    ========================================================= */
-function processWarehouseAction_Dyn(payload) {
+function processWarehouseAction_Dyn(token, payload) {
   try {
-    if (!payload) return { success: false, error: "Dữ liệu rỗng" };
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) {
-      sheet = ss.insertSheet("WarehouseLog");
-      sheet.appendRow(["Timestamp", "Action Type", "Item Code", "Item Name", "Unit", "Quantity", "User", "Branch", "Partner", "Note", "DeliveryDate", "Status", "Nhà Cung Cấp"]);
+    var actor = purchaseRequireActor_(token);
+    if (!payload || !Array.isArray(payload.items) || !payload.items.length) throw new Error('VALIDATION: Chứng từ phải có ít nhất một dòng hàng.');
+    var vNum = String(payload.voucherNumber || '').trim();
+    var action = String(payload.action || '').trim().toUpperCase();
+    var supportedActions = ['IMPORT', 'EXPORT', 'TRANSFER', 'RETURN', 'ASSEMBLY', 'ADJUSTMENT', 'PNK', 'PXK', 'PCK', 'PRT'];
+    if (!/^[A-Za-z0-9_-]{3,50}$/.test(vNum) || !supportedActions.includes(action)) {
+      throw new Error('VALIDATION: Mã chứng từ hoặc nghiệp vụ kho không hợp lệ.');
+    }
+    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+    if (!sheet || sheet.getLastColumn() < 13) throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa được cấu hình đủ cột.');
+    var transfer = action === 'TRANSFER' || action === 'PCK';
+    var sourceBranch;
+    var destinationBranch;
+    var branch;
+    if (transfer) {
+      sourceBranch = warehouseResolveAuthorizedBranch_(actor, payload.sourceWarehouse);
+      destinationBranch = warehouseResolveAuthorizedBranch_(actor, payload.destinationWarehouse);
+      if (sourceBranch.code === destinationBranch.code) throw new Error('VALIDATION: Kho đi và kho nhận phải khác nhau.');
     } else {
-      ensureStoreColumn(sheet, 'Branch');
+      branch = warehouseResolveAuthorizedBranch_(actor, payload.warehouse || payload.branch || actor.store);
     }
 
     var timestamp = new Date();
-    var user = payload.user || payload.staff || getStoreForActiveUser() || "Admin";
-    var branch = payload.warehouse || payload.branch || getStoreForActiveUser() || "ALL";
-    var partner = payload.partner || payload.buyer || "";
-    var vNum = payload.voucherNumber || "";
-    var note = (vNum ? ("[" + vNum + "] ") : "") + (payload.reason || payload.note || "");
-    var deliveryDate = payload.date || Utilities.formatDate(timestamp, VN_TIMEZONE || "GMT+7", "yyyy-MM-dd");
-    var status = payload.status || "COMPLETED";
-
-    var newRows = [];
-    if (payload.items && payload.items.length > 0) {
+    var partner = String(payload.partner || payload.buyer || '').trim();
+    var date = String(payload.date || payload.deliveryDate || Utilities.formatDate(timestamp, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'));
+    var note = String(payload.reason || payload.note || '');
+    var status = String(payload.status || 'COMPLETED');
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var existingRows = sheet.getDataRange().getValues();
+      if (existingRows.slice(1).some(function(row) { return String(row[9] || '').indexOf('[' + vNum + ']') !== -1; })) {
+        throw new Error('DUPLICATE_VOUCHER: Số chứng từ đã tồn tại trong sổ kho.');
+      }
+      var rows = [];
       payload.items.forEach(function(item) {
-        var qty = Number(item.quantity || item.qty || 0);
-        var price = Number(item.price || 0);
-        var vendorName = item.vendor || item.supplier || partner || "";
-        var itemNote = note + (item.note ? (" | " + item.note) : "") + (price > 0 ? (" | Đơn giá: " + price) : "");
-
-        if (qty > 0) {
-          newRows.push([
-            timestamp,
-            payload.action || "IMPORT",
-            item.code || item.itemNumber || "",
-            item.name || item.nameVn || "",
-            item.unit || "Cái",
-            qty,
-            user,
-            branch,
-            partner,
-            itemNote,
-            deliveryDate,
-            status,
-            vendorName
-          ]);
+        var quantity = Number(item && (item.quantity !== undefined ? item.quantity : item.qty));
+        var code = String(item && (item.code || item.itemNumber) || '').trim();
+        var name = String(item && (item.name || item.nameVn) || '').trim();
+        if (!code || !name || !isFinite(quantity) || quantity === 0 ||
+            (action !== 'ASSEMBLY' && quantity < 0)) {
+          throw new Error('VALIDATION: Dòng hàng thiếu mã/tên hoặc số lượng không hợp lệ.');
+        }
+        var itemNote = '[' + vNum + '] ' + note + (item.note ? ' | ' + String(item.note) : '');
+        var vendor = String(item.vendor || item.supplier || partner || '');
+        if (transfer) {
+          var absoluteQty = Math.abs(quantity);
+          rows.push([timestamp, 'TRANSFER_OUT', code, name, item.unit || 'Cái', absoluteQty, actor.username, sourceBranch.code, partner, itemNote + ' | Đến kho: ' + destinationBranch.code, date, status, vendor]);
+          rows.push([timestamp, 'TRANSFER_IN', code, name, item.unit || 'Cái', absoluteQty, actor.username, destinationBranch.code, partner, itemNote + ' | Từ kho: ' + sourceBranch.code, date, status, vendor]);
+        } else {
+          rows.push([timestamp, action, code, name, item.unit || 'Cái', quantity, actor.username, branch.code, partner, itemNote, date, status, vendor]);
         }
       });
-
-      if (newRows.length > 0) {
-        sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
-        return { success: true, message: "Đã lưu chứng từ kho " + vNum + " thành công!", rowCount: newRows.length };
-      }
+      if (!rows.length) throw new Error('VALIDATION: Không có dòng hàng hợp lệ.');
+      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 13).setValues(rows);
+      return { success: true, message: 'Đã ghi chứng từ kho ' + vNum + '.', rowCount: rows.length };
+    } finally {
+      lock.releaseLock();
     }
-    return { success: false, error: "Không có sản phẩm nào hợp lệ để lưu." };
   } catch (err) {
     Logger.log("processWarehouseAction_Dyn error: " + err.toString());
-    return { success: false, error: err.toString() };
+    return { success: false, error: String(err.message || err) };
   }
 }
 
 /**
  * API: LẤY DANH SÁCH CHỨNG TỪ KHO ĐÃ TẠO (PNK / PXK / PCK / ALL)
  */
-function getWarehouseVouchersList(mode, branchFilter) {
+function getWarehouseVouchersList(token, mode, branchFilter) {
+  var actor = purchaseRequireActor_(token);
   try {
-    var ss = getMasterSpreadsheet() || SpreadsheetApp.getActiveSpreadsheet();
-    if (!ss) return [];
+    var ss = getPurchaseSpreadsheet_();
     var sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) return [];
-    
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
     var data = sheet.getDataRange().getValues();
     if (data.length < 2) return [];
 
+    var requestedBranch = String(branchFilter || 'ALL').trim().toUpperCase();
+    if (requestedBranch !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedBranch);
     var targetMode = (mode || 'ALL').toUpperCase();
     var vouchersMap = {};
 
@@ -3217,52 +3200,50 @@ function getWarehouseVouchersList(mode, branchFilter) {
       if (targetMode !== 'ALL') {
         if (targetMode === 'IMPORT' && rawAction !== 'IMPORT' && rawAction !== 'PNK') continue;
         if (targetMode === 'EXPORT' && rawAction !== 'EXPORT' && rawAction !== 'PXK') continue;
-        if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC') continue;
+        if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC' && rawAction !== 'TRANSFER_OUT' && rawAction !== 'TRANSFER_IN') continue;
         if (targetMode === 'RETURN' && rawAction !== 'RETURN' && rawAction !== 'PRT') continue;
       }
-
       var rowBranch = String(row[7] || '').trim();
-      if (branchFilter && branchFilter !== 'ALL' && rowBranch && rowBranch !== branchFilter) {
-        continue;
-      }
+      if (!purchaseBranchAllowed_(actor, rowBranch)) continue;
+      if (requestedBranch !== 'ALL' && rowBranch.toUpperCase() !== requestedBranch) continue;
 
       var note = String(row[9] || '');
+      var transferDestination = note.match(/\|\s*Đến kho:\s*([^|]+)/i);
+      var transferSource = note.match(/\|\s*Từ kho:\s*([^|]+)/i);
+      var isTransferIn = rawAction === 'TRANSFER_IN';
+      if (isTransferIn && requestedBranch === 'ALL' && transferSource &&
+          purchaseBranchAllowed_(actor, transferSource[1].trim())) continue;
       var vNum = "";
       var m = note.match(/^\[([^\]]+)\]/);
       if (m && m[1]) {
         vNum = m[1].trim();
       } else {
-        vNum = (rawAction === 'EXPORT' ? 'PXK' : (rawAction === 'TRANSFER' ? 'PCK' : 'PNK')) + (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "yyMMdd") : "260001");
+        vNum = (rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'PCK' ? 'PCK' : 'PNK')) + (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "yyMMdd") : "");
       }
 
       var ts = row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm") : "";
       var dateStr = row[10] ? (row[10] instanceof Date ? Utilities.formatDate(row[10], Session.getScriptTimeZone(), "dd/MM/yyyy") : String(row[10])) : (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy") : "");
 
-      var itemPrice = 0;
-      var priceMatch = note.match(/Đơn giá:\s*([0-9.]+)/);
-      if (priceMatch && priceMatch[1]) {
-        itemPrice = parseFloat(priceMatch[1]) || 0;
-      }
-
       var qty = Number(row[5]) || 0;
-      var amount = qty * (itemPrice > 0 ? itemPrice : 100000);
+      var itemPrice = 0;
+      var amount = qty * itemPrice;
 
       if (!vouchersMap[vNum]) {
         vouchersMap[vNum] = {
           voucherNumber: vNum,
           code: vNum,
-          action: rawAction,
-          type: rawAction === 'EXPORT' ? 'PXK' : (rawAction === 'TRANSFER' ? 'PCK' : 'PNK'),
+          action: isTransferIn ? 'TRANSFER' : rawAction,
+          type: rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'TRANSFER' || rawAction === 'PCK' ? 'PCK' : 'PNK'),
           date: dateStr,
           timestamp: ts,
-          partner: String(row[8] || (rawAction === 'EXPORT' ? 'Khách hàng / Đại lý' : 'Khách Kiểm Thử')),
-          warehouse: rowBranch || 'Kho POS',
-          sourceWarehouse: rowBranch || 'Kho POS',
-          destWarehouse: 'Khu vực lưu bãi chính',
+          partner: String(row[8] || ''),
+          warehouse: rowBranch,
+          sourceWarehouse: isTransferIn && transferSource ? transferSource[1].trim() : rowBranch,
+          destWarehouse: isTransferIn ? rowBranch : (transferDestination ? transferDestination[1].trim() : ''),
           reason: note.replace(/^\[[^\]]+\]\s*/, ''),
           status: String(row[11] || 'Đã ghi sổ'),
-          user: String(row[6] || 'Admin'),
-          industryProfile: 'Cơ khí & Chế tạo máy (Discrete)',
+          user: String(row[6] || ''),
+          industryProfile: '',
           items: [],
           itemsCount: 0,
           totalQuantity: 0,
@@ -3291,7 +3272,7 @@ function getWarehouseVouchersList(mode, branchFilter) {
     return list;
   } catch (err) {
     Logger.log("getWarehouseVouchersList error: " + err.toString());
-    return [];
+    throw err;
   }
 }
 
@@ -3467,9 +3448,10 @@ function getLoungeItemIcon_(cat, name) {
 /* =========================================================
    API: LẤY CẤU HÌNH KHO & CÔNG TY CHUẨN (StoreConfigs & Config_Warehouse)
    ========================================================= */
-function getWarehouseMasterData(userStore) {
+function getWarehouseMasterData(token) {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var actor = purchaseRequireActor_(token);
+    var ss = getPurchaseSpreadsheet_();
     var warehouses = [];
     var reasonCodes = [];
     var companyInfo = {
@@ -3482,7 +3464,10 @@ function getWarehouseMasterData(userStore) {
 
     // 1. Đọc Config_Warehouse
     var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
-    if (whSheet && whSheet.getLastRow() > 1) {
+    if (!whSheet || whSheet.getLastRow() < 2) {
+      throw new Error('SCHEMA_MISMATCH: Config_Warehouse chưa có dữ liệu kho.');
+    }
+    if (whSheet.getLastRow() > 1) {
       var whRows = whSheet.getDataRange().getValues();
       for (var i = 1; i < whRows.length; i++) {
         var storeLabel = String(whRows[i][0] || '').trim();
@@ -3492,7 +3477,8 @@ function getWarehouseMasterData(userStore) {
         var reason = String(whRows[i][4] || '').trim();
         var rCode = String(whRows[i][5] || '').trim();
 
-        if (storeLabel && !warehouses.some(function(w) { return w.label === storeLabel; })) {
+        if (storeLabel && (actor.isGlobal || actor.allowedStores.indexOf(dept.toUpperCase()) !== -1) &&
+            !warehouses.some(function(w) { return w.label === storeLabel && w.dept === dept; })) {
           warehouses.push({
             label: storeLabel,
             dept: dept,
@@ -3510,11 +3496,11 @@ function getWarehouseMasterData(userStore) {
       }
     }
 
-    // Luôn đảm bảo có 2 kho tổng
-    if (!warehouses.some(function(w) { return w.warehouse === 'S01_17' && w.label.includes('Kho Tổng'); })) {
+    // Keep legacy central-warehouse entries visible only to global administrators.
+    if (actor.isGlobal && !warehouses.some(function(w) { return w.warehouse === 'S01_17' && w.label.includes('Kho Tổng'); })) {
       warehouses.unshift({ label: 'S01_17 Kho Tổng Miền Bắc (Hà Nội)', dept: 'WH-MB', warehouse: 'S01_17', site: 'HANATBP' });
     }
-    if (!warehouses.some(function(w) { return w.warehouse === 'S02_14' && w.label.includes('Kho Tổng'); })) {
+    if (actor.isGlobal && !warehouses.some(function(w) { return w.warehouse === 'S02_14' && w.label.includes('Kho Tổng'); })) {
       warehouses.splice(1, 0, { label: 'S02_14 Kho Tổng Miền Nam (Phú Mỹ Hưng - HCM)', dept: 'WH-MN', warehouse: 'S02_14', site: 'SGNAPMH' });
     }
 
@@ -3522,15 +3508,13 @@ function getWarehouseMasterData(userStore) {
     var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
     if (cfgSheet && cfgSheet.getLastRow() > 1) {
       var cfgRows = cfgSheet.getDataRange().getValues();
-      var targetStore = String(userStore || '').toLowerCase().trim();
+      var targetStore = String(actor.username || '').toLowerCase().trim();
       var matchedRow = null;
       if (targetStore) {
         matchedRow = cfgRows.slice(1).find(function(r) {
-          return String(r[0] || '').toLowerCase().trim() === targetStore ||
-                 String(r[3] || '').toLowerCase().includes(targetStore);
+          return String(r[0] || '').toLowerCase().trim() === targetStore;
         });
       }
-      if (!matchedRow) matchedRow = cfgRows[1];
       if (matchedRow) {
         companyInfo = {
           companyName: matchedRow[1] || companyInfo.companyName,
@@ -3550,18 +3534,7 @@ function getWarehouseMasterData(userStore) {
     };
   } catch (err) {
     Logger.log("getWarehouseMasterData error: " + err.toString());
-    return {
-      success: false,
-      error: err.toString(),
-      warehouses: [],
-      reasonCodes: [],
-      companyInfo: {
-        companyName: "Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet",
-        address: "Tầng 1-2, Tòa nhà Hanoi Centre, Hoàn Kiếm, Hà Nội",
-        mst: "0311187079",
-        hotline: "(0246) 6673 9661"
-      }
-    };
+    throw err;
   }
 }
 
@@ -3591,68 +3564,77 @@ function getWarehouseMasterData(userStore) {
  *   }
  * @returns {object} - Kết quả { success: boolean, message: string }
  */
-function performStockAdjustment(payload) {
-  const lock = LockService.getScriptLock();
+function performStockAdjustment(token, payload) {
+  return warehouseApplyStockTake_(token, payload);
+}
+
+function warehouseApplyStockTake_(token, payload) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
   try {
-    lock.waitLock(15000); // Lock to prevent race conditions
-    
-    if (!payload || !payload.items || !Array.isArray(payload.items)) {
-      return { success: false, message: "Dữ liệu đầu vào không hợp lệ." };
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    if (!payload || !Array.isArray(payload.items) || !payload.items.length || payload.items.length > 1000) {
+      throw new Error('VALIDATION: Dữ liệu kiểm kê không hợp lệ.');
+    }
+    var branch = warehouseResolveAuthorizedBranch_(actor, payload.branch || actor.store);
+    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+    if (!sheet || sheet.getLastColumn() < 13) {
+      throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa được cấu hình đủ cột.');
     }
 
-    const user = payload.user || "Unknown User";
-    const branch = payload.branch || "";
-    const adjustmentNotePrefix = "KIỂM KÊ KHO";
-    let adjustmentsMade = 0;
-
-    payload.items.forEach(function(item) {
-      const calculatedQty = Number(item.calculatedQty) || 0;
-      const actualQty = Number(item.actualQty); // Allow 0
-      
-      if (isNaN(actualQty)) return; // Skip if actualQty is not a valid number
-
-      const variance = actualQty - calculatedQty;
-
-      // Chỉ tạo giao dịch khi có chênh lệch
-      if (variance !== 0) {
-        const isImport = variance > 0;
-        const adjustmentQty = Math.abs(variance);
-
-        // Tạo một payload nhỏ để gọi lại hàm handleWarehouseTransaction
-        // Điều này đảm bảo mọi giao dịch đều đi qua một logic ghi log duy nhất
-        const transactionPayload = {
-          action: isImport ? 'IMPORT' : 'EXPORT',
-          user: user,
-          branch: branch,
-          // Ghi chú rõ đây là giao dịch kiểm kê
-          buyer: adjustmentNotePrefix, 
-          note: `Điều chỉnh từ ${calculatedQty} về ${actualQty}. Chênh lệch ${variance > 0 ? '+' : ''}${variance}`,
-          status: 'DONE', // Giao dịch kiểm kê luôn hoàn thành ngay lập tức
-          items: [{
-            itemNumber: item.code,
-            name: item.name,
-            unit: item.unit,
-            quantity: adjustmentQty
-          }]
-        };
-
-        // Gọi hàm ghi log kho
-        handleWarehouseTransaction(transactionPayload);
-        adjustmentsMade++;
-      }
+    lock.waitLock(15000);
+    lockAcquired = true;
+    var currentStock = getInventoryForStockTake(token, branch.code);
+    var stockByCode = {};
+    currentStock.forEach(function(entry) {
+      stockByCode[String(entry.code || '').trim().toUpperCase()] = entry;
     });
 
-    if (adjustmentsMade > 0) {
-      return { success: true, message: `Đã thực hiện ${adjustmentsMade} điều chỉnh kiểm kê.` };
-    } else {
-      return { success: true, message: "Không có chênh lệch nào cần điều chỉnh." };
-    }
+    var seen = {};
+    var timestamp = new Date();
+    var voucherNumber = 'STK-' + Utilities.getUuid().replace(/-/g, '').substring(0, 24).toUpperCase();
+    var rows = [];
+    payload.items.forEach(function(item) {
+      var code = String(item && item.code || '').trim().toUpperCase();
+      if (!code || !item || item.actualQty === undefined || item.actualQty === null || item.actualQty === '') {
+        throw new Error('VALIDATION: Mã hàng hoặc số lượng kiểm kê không hợp lệ.');
+      }
+      var actualQty = Number(item.actualQty);
+      if (!isFinite(actualQty) || actualQty < 0 || seen[code]) {
+        throw new Error('VALIDATION: Mã hàng hoặc số lượng kiểm kê không hợp lệ.');
+      }
+      seen[code] = true;
+      var current = stockByCode[code];
+      if (!current) throw new Error('INVALID_ITEM: Mã hàng không có tồn kho tại chi nhánh được chọn.');
 
-  } catch (e) {
-    Logger.log("Lỗi tại performStockAdjustment: " + e.toString());
-    return { success: false, message: "Lỗi Server: " + e.toString() };
+      var systemQty = Number(current.realQty) || 0;
+      var variance = actualQty - systemQty;
+      if (variance === 0) return;
+      var note = '[' + voucherNumber + '] KIỂM KÊ KHO. Điều chỉnh từ ' +
+        systemQty + ' về ' + actualQty + '. Chênh lệch ' + (variance > 0 ? '+' : '') + variance;
+      rows.push([
+        timestamp, variance > 0 ? 'IMPORT' : 'EXPORT', current.code,
+        current.name || '', current.unit || '', Math.abs(variance), actor.username,
+        branch.code, 'KIỂM KÊ KHO', note,
+        Utilities.formatDate(timestamp, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'),
+        'DONE', ''
+      ]);
+    });
+
+    if (rows.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 13).setValues(rows);
+    }
+    return {
+      success: true,
+      message: rows.length ? 'Đã thực hiện ' + rows.length + ' điều chỉnh kiểm kê.' : 'Không có chênh lệch nào cần điều chỉnh.',
+      rowCount: rows.length,
+      voucherNumber: voucherNumber
+    };
+  } catch (error) {
+    Logger.log('warehouseApplyStockTake_ error: ' + String(error && error.message || error));
+    return { success: false, message: String(error && error.message || error) };
   } finally {
-    lock.releaseLock();
+    if (lockAcquired) lock.releaseLock();
   }
 }
 
@@ -3660,151 +3642,78 @@ function performStockAdjustment(payload) {
 /* =========================================================
    TÍNH NĂNG: LƯU KẾT QUẢ KIỂM KÊ (SAVE STOCK TAKE)
    ========================================================= */
-function saveStockTakeResult(payload) {
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(15000); // Lock to prevent race conditions
-    
-    if (!payload || !payload.items || !Array.isArray(payload.items)) {
-      return { success: false, message: "Dữ liệu đầu vào không hợp lệ." };
-    }
-
-    const user = payload.user || "Unknown User";
-    const branch = payload.branch || "";
-    const adjustmentNotePrefix = "KIỂM KÊ KHO";
-    let adjustmentsMade = 0;
-
-    payload.items.forEach(function(item) {
-      // Client gửi lên systemQty (tồn hệ thống) và actualQty (thực tế)
-      const systemQty = Number(item.systemQty) || 0;
-      const actualQty = Number(item.actualQty); // Allow 0
-      
-      if (isNaN(actualQty)) return;
-
-      const variance = actualQty - systemQty;
-
-      // Chỉ tạo giao dịch khi có chênh lệch
-      if (variance !== 0) {
-        const isImport = variance > 0;
-        const adjustmentQty = Math.abs(variance);
-
-        // Tạo một payload nhỏ để gọi lại hàm handleWarehouseTransaction
-        // Điều này đảm bảo mọi giao dịch đều đi qua một logic ghi log duy nhất
-        const transactionPayload = {
-          action: isImport ? 'IMPORT' : 'EXPORT',
-          user: user,
-          branch: branch,
-          // Ghi chú rõ đây là giao dịch kiểm kê
-          buyer: adjustmentNotePrefix, 
-          note: (item.note ? item.note + ". " : "") + `Điều chỉnh từ ${systemQty} về ${actualQty}. Chênh lệch ${variance > 0 ? '+' : ''}${variance}`,
-          status: 'DONE', // Giao dịch kiểm kê luôn hoàn thành ngay lập tức
-          items: [{
-            itemNumber: item.code,
-            name: item.name,
-            unit: item.unit,
-            quantity: adjustmentQty
-          }]
-        };
-
-        // Gọi hàm ghi log kho
-        handleWarehouseTransaction(transactionPayload);
-        adjustmentsMade++;
-      }
-    });
-
-    if (adjustmentsMade > 0) {
-      return { success: true, message: `Đã thực hiện ${adjustmentsMade} điều chỉnh kiểm kê.` };
-    } else {
-      return { success: true, message: "Không có chênh lệch nào cần điều chỉnh." };
-    }
-
-  } catch (e) {
-    Logger.log("Lỗi tại saveStockTakeResult: " + e.toString());
-    return { success: false, message: "Lỗi Server: " + e.toString() };
-  } finally {
-    lock.releaseLock();
-  }
+function saveStockTakeResult(token, payload) {
+  return warehouseApplyStockTake_(token, payload);
 }
 
 /* =========================================================
    BACKEND: LẤY BÁO CÁO TỒN KHO
    ========================================================= */
 
-function getInventoryReport() {
+function getInventoryReport(token, requestUserStore) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    // Giả sử dữ liệu hàng hóa nằm ở sheet "MasterData"
-    const sheet = ss.getSheetByName("MasterData");
-    if (!sheet) return [];
-    
-    // Lấy toàn bộ dữ liệu 1 lần để xử lý nhanh hơn
-    const data = sheet.getDataRange().getValues();
-    const inventoryList = [];
-    
-    // Bỏ qua dòng tiêu đề (index 0), chạy từ dòng 1
+    purchaseRequireActor_(token);
+    var inventory = getSimpleInventoryFromLog(token, requestUserStore);
+    var sheet = getPurchaseSpreadsheet_().getSheetByName("MasterData");
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy MasterData.');
+    var data = sheet.getDataRange().getValues();
+    var suppliers = {};
     for (var i = 1; i < data.length; i++) {
-        var row = data[i];
-        
-        // Kiểm tra nếu không có Mã hàng (cột A - index 0) thì bỏ qua
-        if (!row[0]) continue;
-        
-        // --- LOGIC LẤY TỒN KHO ---
-        // Hiện tại đang để mặc định 100 theo code cũ của bạn
-        // Nếu cần lấy từ cột cụ thể (ví dụ cột H - index 7), bạn mở comment dòng dưới:
-        // var qty = row[7] || 0; 
-        var qty = calculateStockRealtime(row[0], ss); 
-
-        // --- LOGIC LẤY NHÀ CUNG CẤP (MỚI THÊM) ---
-        // GIẢ SỬ Nhà Cung Cấp nằm ở cột L (tức là index 11). 
-        // ⚠️ LƯU Ý: Bạn hãy đếm trong file MasterData xem cột Nhà Cung Cấp là cột thứ mấy (bắt đầu đếm từ 0)
-        // Ví dụ: A=0, B=1, ..., K=10, L=11
-        var supplierName = row[11] || ""; 
-
-        inventoryList.push({
-            code: row[0],       // Mã hàng
-            name: row[1],       // Tên sản phẩm
-            unit: row[3],       // ĐVT (Giả sử cột D)
-            qty: qty,           // Số lượng tồn
-            supplier: supplierName // <--- TRƯỜNG MỚI: Để dùng cho cột cuối cùng khi xuất Excel
-        });
+      var code = String(data[i][0] || '').trim().toUpperCase();
+      if (code) suppliers[code] = String(data[i][11] || '');
     }
-    
-    return inventoryList;
-
+    return inventory.map(function(item) {
+      return {
+        code: item.code,
+        name: item.name,
+        unit: item.unit,
+        qty: item.qty,
+        supplier: suppliers[String(item.code || '').trim().toUpperCase()] || ''
+      };
+    });
   } catch (e) {
     Logger.log("Lỗi tại getInventoryReport: " + e.toString());
-    return [];
+    throw e;
   }
 }
 
-// Hàm phụ trợ: Tính tồn kho Realtime (Giữ nguyên logic test của bạn)
-function calculateStockRealtime(itemCode, ss) {
-    // Logic tính toán tồn kho thực tế nên nằm ở đây
-    // Hiện tại trả về 100 để test giao diện
-    return 100; 
-}
 /* =========================================================
    BACKEND: TIMELINE & STOCK LOGIC
    ========================================================= */
 
 // CẬP NHẬT TRẠNG THÁI ĐƠN HÀNG (TIMELINE STATUS)
-function updateOrderStatus(payload) {
-  // payload: { customer: "Tên Khách", date: "2025-12-19", status: "DELIVERED" | "DONE" }
+function updateOrderStatus(token, payload) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const actor = purchaseRequireActor_(token);
+    if (!payload) throw new Error('VALIDATION: Thiếu dữ liệu cập nhật trạng thái.');
+    const branch = warehouseResolveAuthorizedBranch_(actor, payload.branch);
+    const status = String(payload.status || '').trim().toUpperCase();
+    if (!['DONE', 'DELIVERED', 'COMPLETED'].includes(status)) {
+      throw new Error('VALIDATION: Trạng thái đơn hàng không hợp lệ.');
+    }
+    lock.waitLock(10000);
+    lockAcquired = true;
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) return { success: false, error: "Không tìm thấy sheet Log" };
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
 
     const data = sheet.getDataRange().getValues();
     // Giả sử: Col 8=Partner, Col 10=DeliveryDate, Col 11=Status (Cột Mới - Index 11)
     // Nếu chưa có cột Status, code sẽ tự ghi vào cột L (index 11)
     
     // Convert date từ client về string chuẩn để so sánh
-    const targetDateStr = payload.date; 
+    const targetDateStr = String(payload.date || '').trim();
+    if (!targetDateStr || !String(payload.customer || '').trim()) {
+      throw new Error('VALIDATION: Thiếu khách hàng hoặc ngày giao.');
+    }
 
+    var updatedCount = 0;
     // Duyệt qua log để tìm các dòng khớp Customer & Date -> Update cột Status
     for (let i = 1; i < data.length; i++) {
         const rowPartner = String(data[i][8]);
+        const rowBranch = String(data[i][7] || '').trim().toUpperCase();
         let rowDate = data[i][10];
         
         // Format ngày trong sheet để so sánh
@@ -3812,25 +3721,33 @@ function updateOrderStatus(payload) {
             rowDate = Utilities.formatDate(rowDate, Session.getScriptTimeZone(), "yyyy-MM-dd");
         }
 
-        if (rowPartner === payload.customer && rowDate === targetDateStr) {
+        if (rowBranch === branch.code && rowPartner === payload.customer && rowDate === targetDateStr &&
+            String(data[i][1] || '').trim().toUpperCase() === 'EXPORT') {
             // Ghi trạng thái vào cột 12 (Index 11 - Cột L)
-            sheet.getRange(i + 1, 12).setValue(payload.status);
+            sheet.getRange(i + 1, 12).setValue(status);
+            updatedCount++;
         }
     }
-    return { success: true };
+    if (!updatedCount) return { success: false, error: 'Không tìm thấy đơn hàng phù hợp tại chi nhánh được phép.' };
+    return { success: true, updatedCount: updatedCount };
   } catch (e) {
-    return { success: false, error: e.toString() };
+    Logger.log('updateOrderStatus error: ' + String(e && e.message || e));
+    return { success: false, error: String(e && e.message || e) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
   }
 }
 
 /* =========================================================
    BACKEND: LẤY DỮ LIỆU TIMELINE (RAW DATA)
    ========================================================= */
-function getOrderTimelineData(requestUserStore) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function getOrderTimelineData(token, requestUserStore) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  var ss = getPurchaseSpreadsheet_();
   var sheetLog = ss.getSheetByName("WarehouseLog");
-  
-  if (!sheetLog) return { stock: {}, orders: [] };
+  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
 
   var data = sheetLog.getDataRange().getValues();
   if (data.length < 2) return { stock: {}, orders: [] };
@@ -3847,7 +3764,7 @@ function getOrderTimelineData(requestUserStore) {
     var row = data[i];
     var branch = String(row[IDX_BRANCH] || "").trim();
 
-    if (!requestUserStore || requestUserStore === 'ALL' || branch === requestUserStore) {
+    if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, branch) : branch.toUpperCase() === requestedStore) {
       
       var action = String(row[IDX_ACTION]).toUpperCase().trim();
       var code   = String(row[IDX_CODE]).trim();
@@ -3898,6 +3815,7 @@ function getOrderTimelineData(requestUserStore) {
                id: "ORD_" + i,
                customer: partner,
                date: dateKey,
+               branch: branch.toUpperCase(),
                status: status,
                items: []
              };
@@ -3915,12 +3833,13 @@ function getOrderTimelineData(requestUserStore) {
   
   for (var k in pendingGroups) {
       var pg = pendingGroups[k];
-      var mainKey = pg.customer + "_" + pg.date;
+      var mainKey = pg.customer + "_" + pg.date + "_" + pg.branch;
       if (!tempMap[mainKey]) {
           tempMap[mainKey] = {
               id: pg.id, // ID đại diện
               customer: pg.customer,
               date: pg.date,
+              branch: pg.branch,
               status: pg.status,
               items: []
           };
@@ -3940,52 +3859,15 @@ function getOrderTimelineData(requestUserStore) {
   };
 }
 
-function getDeptListFromConfig() {
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    
-    // --- LẤY DANH SÁCH KHO TỪ SHEET USERS ---
-    const sheet = ss.getSheetByName("Users");
-    
-    if (!sheet) return ["RGSHN"]; // Fallback nếu lỗi
-
-    const data = sheet.getDataRange().getValues();
-    
-    // Cột Store là Cột E (Index 4)
-    // A=0, B=1, C=2, D=3, E=4
-    const STORE_COL_INDEX = 4; 
-
-    const stores = [];
-    
-    // Bỏ dòng tiêu đề (i=1)
-    if (data.length > 1) {
-      for (let i = 1; i < data.length; i++) {
-        const val = String(data[i][STORE_COL_INDEX]).trim();
-        
-        // Logic lọc:
-        // 1. Không rỗng
-        // 2. Không phải "ALL" (vì ALL là quyền Admin xem hết, không phải tên kho cụ thể để nhập hàng)
-        // 3. Chưa có trong danh sách (tránh trùng lặp)
-        if (val && val !== "" && val.toUpperCase() !== "ALL" && !stores.includes(val)) {
-          stores.push(val);
-        }
-      }
-    }
-    
-    // Nếu danh sách rỗng (ví dụ mới chỉ có admin ALL), trả về danh sách mặc định để test
-    if (stores.length === 0) {
-        return ["RGSHN", "RGSTB", "RGSHBT"]; 
-    }
-    
-    // Sắp xếp danh sách kho theo A-Z cho dễ nhìn
-    stores.sort();
-    
-    return stores;
-
-  } catch (e) {
-    Logger.log("Lỗi getDeptListFromConfig: " + e.message);
-    return ["Lỗi dữ liệu"];
-  }
+function getDeptListFromConfig(token) {
+  const actor = purchaseRequireActor_(token);
+  const stores = getStoreListFromConfig_();
+  if (!stores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không tải được Config_Warehouse.');
+  return stores
+    .filter(function(store) {
+      return actor.isGlobal || actor.allowedStores.indexOf(String(store.code || '').toUpperCase()) !== -1;
+    })
+    .map(function(store) { return store.code; });
 }
 
 /**
@@ -3995,7 +3877,7 @@ function getDeptListFromConfig() {
  * Cột C: Warehouse
  * Cột D: Site
  */
-function getStoreListFromConfig() {
+function getStoreListFromConfig_() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName("Config_Warehouse") || ss.getSheetByName(WAREHOUSE_CONFIG);
@@ -4016,11 +3898,13 @@ function getStoreListFromConfig() {
           stores.push({
             name: name,
             code: code,
+            dept: code,
             warehouse: warehouse,
             site: site,
             fullName: name + " (" + code + ")"
           });
         }
+
       }
     }
 
@@ -4028,6 +3912,45 @@ function getStoreListFromConfig() {
   } catch (e) {
     Logger.log("Lỗi getStoreListFromConfig: " + e.message);
     return null;
+  }
+}
+
+function getStoreListFromConfig(token) {
+  const actor = purchaseRequireActor_(token);
+  const stores = getStoreListFromConfig_();
+  if (!stores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không tải được Config_Warehouse.');
+  return stores.filter(function(store) {
+    return actor.isGlobal || actor.allowedStores.indexOf(String(store.code || '').toUpperCase()) !== -1;
+  });
+}
+
+/**
+ * Lấy danh sách Store & Account động từ Config_Warehouse (Cột A: Details Store, Cột B: Dept)
+ * kết hợp với sheet Users (Cột A: Username, Cột E: Store/Dept, Cột C: Role)
+ * phục vụ cho bảng phân quyền & mở khóa module
+ */
+function getStoreAccountsForPermissions(token) {
+  userAccessRequireAdmin_(token);
+  try {
+    const sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    return sheet.getDataRange().getValues().slice(1)
+      .filter(function(row) {
+        const username = String(row[0] || '').trim();
+        const status = String(row[14] || '').trim().toLowerCase();
+        return username && (!status || ['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'].includes(status));
+      })
+      .map(function(row) {
+        return {
+          username: String(row[0]).trim(),
+          name: String(row[7] || row[0]).trim(),
+          role: String(row[2] || '').trim(),
+          dept: String(row[4] || '').trim()
+        };
+      });
+  } catch (e) {
+    Logger.log("Lỗi getStoreAccountsForPermissions: " + e.message);
+    throw e;
   }
 }
 
@@ -4188,19 +4111,32 @@ function recallAndDeleteBill(billId) {
 
 // --- QUẢN LÝ BOM (ĐỊNH MỨC NGUYÊN VẬT LIỆU) ---
 
-function getBOMSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+function getBOMSheet_() {
+  const ss = getPurchaseSpreadsheet_();
   let sheet = ss.getSheetByName("BOM_Config");
   if (!sheet) {
     sheet = ss.insertSheet("BOM_Config");
     sheet.appendRow(["ParentCode", "ChildCode", "Quantity"]); // Header
     sheet.getRange("A1:C1").setFontWeight("bold").setBackground("#d9d2e9");
+  } else {
+    if (sheet.getLastColumn() < 3) throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+    var headers = sheet.getRange(1, 1, 1, 3).getValues()[0];
+    if (headers[0] !== 'ParentCode' || headers[1] !== 'ChildCode' || headers[2] !== 'Quantity') {
+      throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+    }
   }
   return sheet;
 }
 
-function getBOMList() {
-  const sheet = getBOMSheet();
+function getBOMList(token) {
+  purchaseRequireActor_(token);
+  const sheet = getPurchaseSpreadsheet_().getSheetByName("BOM_Config");
+  if (!sheet) return [];
+  if (sheet.getLastColumn() < 3) throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+  var headers = sheet.getRange(1, 1, 1, 3).getValues()[0];
+  if (headers[0] !== 'ParentCode' || headers[1] !== 'ChildCode' || headers[2] !== 'Quantity') {
+    throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+  }
   const data = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
   
@@ -4216,15 +4152,17 @@ function getBOMList() {
   return list;
 }
 
-function saveBOMItem(parent, child, qty) {
-  const sheet = getBOMSheet();
+function saveBOMItem(token, parent, child, qty) {
+  purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+  const sheet = getBOMSheet_();
   // Kiểm tra trùng lặp đơn giản (nếu cần logic phức tạp hơn thì xử lý thêm)
   sheet.appendRow([parent, child, qty]);
-  return getBOMList();
+  return getBOMList(token);
 }
 
-function deleteBOMItem(parent, child) {
-  const sheet = getBOMSheet();
+function deleteBOMItem(token, parent, child) {
+  purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+  const sheet = getBOMSheet_();
   const data = sheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
     if (data[i][0] == parent && data[i][1] == child) {
@@ -4232,7 +4170,7 @@ function deleteBOMItem(parent, child) {
       break;
     }
   }
-  return getBOMList();
+  return getBOMList(token);
 }
 /**
  * TÍNH TỒN KHO VỚI LOGIC CUỐN CHIẾU (ROLLING DEDUCTION)
@@ -4243,9 +4181,13 @@ function deleteBOMItem(parent, child) {
  * 4. Bắt đầu từ tồn kho vật lý, trừ lần lượt (cuốn chiếu) số lượng của các đơn hàng đã sắp xếp.
  * 5. Kết quả cuối cùng là Tồn kho có thể bán (Available to Promise), phản ánh đúng thứ tự ưu tiên.
  */
-function getInventoryOnlyLog(requestUserStore, forStockTake) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  var ss = getPurchaseSpreadsheet_();
   var sheetLog = ss.getSheetByName("WarehouseLog");
+  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   
   // Map chính để tính toán
   var stockMap = {};      // { code: { name, unit, totalImport, totalExportDone } }
@@ -4266,7 +4208,7 @@ function getInventoryOnlyLog(requestUserStore, forStockTake) {
         var rowBranch = String(row[IDX_BRANCH] || "").trim();
         
         // Lọc theo kho người dùng yêu cầu
-        if (!requestUserStore || requestUserStore === 'ALL' || rowBranch === requestUserStore) {
+        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
            var code = String(row[IDX_CODE]).trim();
            if (!code) continue;
 
@@ -4277,7 +4219,7 @@ function getInventoryOnlyLog(requestUserStore, forStockTake) {
            // Khởi tạo mã hàng nếu chưa có
            if (!stockMap[code]) {
              stockMap[code] = {
-               code: code, name: row[IDX_NAME] || "No Name", unit: row[IDX_UNIT] || "Pcs",
+               code: code, name: row[IDX_NAME] || "", unit: row[IDX_UNIT] || "",
                totalImport: 0, totalExportDone: 0
              };
            }
@@ -4366,7 +4308,7 @@ function getInventoryOnlyLog(requestUserStore, forStockTake) {
         // Trường hợp hàng trong đơn chờ không có trong master data (lỗi dữ liệu)
         // Ta vẫn cần tính để biết tổng giữ chỗ
         var newItem = {
-          code: code, name: 'Unknown Item', unit: 'Pcs',
+          code: code, name: '', unit: '',
           totalImport: 0, totalExportDone: 0, realQty: 0, reservedQty: qty
         };
         stockList.push(newItem);
@@ -4398,37 +4340,54 @@ function getInventoryOnlyLog(requestUserStore, forStockTake) {
  * HÀM MỚI: Dùng riêng cho chức năng Kiểm Kê
  * Đảm bảo luôn lấy tồn thực tế (chưa trừ đơn chờ)
  */
-function getInventoryForStockTake(requestUserStore) {
-  return getInventoryOnlyLog(requestUserStore, true);
+function getInventoryForStockTake(token, requestUserStore) {
+  return getInventoryOnlyLog(token, requestUserStore, true);
 }
 
 // Hàm cập nhật trạng thái đơn (Hoàn thành đơn xuất)
-function completeExportTransaction(itemCode, qty, branch) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName("WarehouseLog");
-  var data = sheet.getDataRange().getValues();
-  
-  // Tìm dòng khớp để update
-  for (var i = 1; i < data.length; i++) {
-    var row = data[i];
-    // Tìm dòng EXPORT, chưa DONE, khớp Mã, Khớp Kho, Khớp SL
-    if (String(row[1]) === 'EXPORT' && 
-        String(row[2]) === itemCode && 
-        String(row[7]) === branch &&
-        Number(row[5]) === Number(qty) &&
-        String(row[11] || "").toUpperCase() !== 'DONE'
-       ) {
-         sheet.getRange(i+1, 12).setValue("DONE"); // Cột L
-         return { success: true };
+function completeExportTransaction(token, itemCode, qty, branch) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var authorizedBranch = warehouseResolveAuthorizedBranch_(actor, branch);
+    var code = String(itemCode || '').trim();
+    var quantity = Number(qty);
+    if (!code || !isFinite(quantity) || quantity <= 0) {
+      throw new Error('VALIDATION: Mã hàng hoặc số lượng không hợp lệ.');
     }
+    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+
+    lock.waitLock(10000);
+    lockAcquired = true;
+    var data = sheet.getDataRange().getValues();
+    for (var i = 1; i < data.length; i++) {
+      var row = data[i];
+      var status = String(row[11] || '').trim().toUpperCase();
+      if (String(row[1] || '').trim().toUpperCase() === 'EXPORT' &&
+          String(row[2] || '').trim() === code &&
+          String(row[7] || '').trim().toUpperCase() === authorizedBranch.code &&
+          Number(row[5]) === quantity &&
+          status !== 'DONE' && status !== 'HOÀN THÀNH' && status !== 'COMPLETED') {
+        sheet.getRange(i + 1, 12).setValue('DONE');
+        return { success: true };
+      }
+    }
+    return { success: false, message: 'Không tìm thấy đơn khớp hoặc đã hoàn thành.' };
+  } catch (error) {
+    Logger.log('completeExportTransaction error: ' + String(error && error.message || error));
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
   }
-  return { success: false, message: "Không tìm thấy đơn khớp hoặc đã hoàn thành." };
 }
 
-function getInventoryDataWithBOM(requestUserStore) {
-  // requestUserStore: "ALL", "RGSHN", "RGSTB", ... (Mã kho từ Client)
-  
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function getInventoryDataWithBOM(token, requestUserStore) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  var ss = getPurchaseSpreadsheet_();
   
   // ---------------------------------------------------------
   // 1. LẤY CẤU HÌNH BOM (Không lọc)
@@ -4452,6 +4411,7 @@ function getInventoryDataWithBOM(requestUserStore) {
   // 2. TÍNH TỒN KHO TỪ LOG (QUAN TRỌNG: LỌC THEO MÃ KHO)
   // ---------------------------------------------------------
   var sheetLog = ss.getSheetByName("WarehouseLog");
+  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   var stockMap = {};
 
   if (sheetLog) {
@@ -4471,7 +4431,7 @@ function getInventoryDataWithBOM(requestUserStore) {
         var rowBranch = String(row[IDX_BRANCH] || "").trim(); 
 
         // ==> LOGIC LỌC: So sánh mã kho
-        if (!requestUserStore || requestUserStore === 'ALL' || rowBranch === requestUserStore) {
+        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
            
            var code = String(row[IDX_CODE]).trim();
            var action = String(row[IDX_ACTION]).toUpperCase().trim();
@@ -4513,7 +4473,8 @@ function getInventoryDataWithBOM(requestUserStore) {
          var r = rawOrders[j];
          var orderBranch = String(r[IDX_ORDER_BRANCH] || "").trim();
          
-         if (!requestUserStore || requestUserStore === 'ALL' || orderBranch === requestUserStore) {
+         if ((requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, orderBranch) : orderBranch.toUpperCase() === requestedStore) &&
+             (actor.isGlobal || orderBranch)) {
            var items = [];
            try { items = JSON.parse(r[1]); } catch(e) {} 
            ordersList.push({
@@ -4600,9 +4561,13 @@ function getDiscountConfig() {
   }
 }
 // --- HÀM TÍNH TỒN KHO ĐƠN GIẢN (CHỈ DỰA VÀO NHẬP - XUẤT) ---
-function getSimpleInventoryFromLog(requestUserStore) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function getSimpleInventoryFromLog(token, requestUserStore) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  var ss = getPurchaseSpreadsheet_();
   var sheetLog = ss.getSheetByName("WarehouseLog");
+  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   
   // Map lưu kết quả: { "Mã hàng": { tên, đvt, số_lượng } }
   var stockMap = {};
@@ -4626,7 +4591,7 @@ function getSimpleInventoryFromLog(requestUserStore) {
         
         // 1. Lọc theo Kho (Branch)
         var rowBranch = String(row[IDX_BRANCH] || "").trim(); 
-        if (!requestUserStore || requestUserStore === 'ALL' || rowBranch === requestUserStore) {
+        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
            
            var code = String(row[IDX_CODE]).trim();
            var action = String(row[IDX_ACTION]).toUpperCase().trim();
@@ -4678,15 +4643,20 @@ function getSimpleInventoryFromLog(requestUserStore) {
  * 2. Sắp xếp thứ tự Hamper theo ngày giao (DeliveryDate).
  * 3. Lấy thông tin Nhà Cung Cấp trực tiếp từ cột M trong Log (Cache).
  */
-function getExportDataWithSortingAndVendor() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function getExportDataWithSortingAndVendor(token, requestUserStore) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  var ss = getPurchaseSpreadsheet_();
   var logSheet = ss.getSheetByName("WarehouseLog");
+  if (!logSheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   var masterSheet = ss.getSheetByName("query result"); 
   
   // -----------------------------------------------------------------------
   // BƯỚC 1: XÂY DỰNG BẢN ĐỒ NCC TỪ MASTER DATA (LÀM GỐC)
   // Đảm bảo mọi mã hàng tồn tại trong hệ thống đều có NCC
   // -----------------------------------------------------------------------
+  var masterVendorMap = {};
   var vendorMap = {}; // Map: { "MÃ_HÀNG": "TÊN_NCC" }
   
   if (masterSheet) {
@@ -4700,7 +4670,7 @@ function getExportDataWithSortingAndVendor() {
       var mVen = mData[m][M_VEN_IDX];
       if (mSku && mVen) {
         var key = mSku.toString().trim().toUpperCase();
-        vendorMap[key] = mVen.toString().trim();
+        masterVendorMap[key] = mVen.toString().trim();
       }
     }
   }
@@ -4711,7 +4681,7 @@ function getExportDataWithSortingAndVendor() {
   var hamperMeta = {}; // Lưu thông tin Hamper để sort
   var productMap = {}; // Lưu số lượng chi tiết
 
-  if (logSheet) {
+  {
     var data = logSheet.getDataRange().getValues();
     
     const COL_ACTION   = 1;  // B
@@ -4724,6 +4694,8 @@ function getExportDataWithSortingAndVendor() {
 
     for (var i = 1; i < data.length; i++) {
       var row = data[i];
+      var rowBranch = String(row[7] || '').trim().toUpperCase();
+      if (requestedStore === 'ALL' ? !purchaseBranchAllowed_(actor, rowBranch) : rowBranch !== requestedStore) continue;
       var skuRaw = row[COL_SKU];
       if (!skuRaw) continue;
 
@@ -4735,6 +4707,8 @@ function getExportDataWithSortingAndVendor() {
       var logVendor = row[COL_VENDOR];
       if (logVendor && logVendor.toString().trim() !== "") {
           vendorMap[sku] = logVendor.toString().trim();
+      } else if (masterVendorMap[sku]) {
+          vendorMap[sku] = masterVendorMap[sku];
       }
 
       // --- LOGIC 2: LẤY DỮ LIỆU HAMPER ĐANG TREO ---
@@ -4777,7 +4751,12 @@ function getExportDataWithSortingAndVendor() {
   };
 }
 
-function getWarehouseLogHistory(filterStore, fromDateStr, toDateStr) {
+function getWarehouseLogHistory(token, filterStore, fromDateStr, toDateStr) {
+  var actor = purchaseRequireActor_(token);
+  var requestedBranch = String(filterStore || 'ALL').trim().toUpperCase();
+  if (requestedBranch !== 'ALL' && !purchaseBranchAllowed_(actor, requestedBranch)) {
+    throw new Error('FORBIDDEN: Không có quyền xem chi nhánh/kho này.');
+  }
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName("WarehouseLog");
@@ -4810,8 +4789,7 @@ function getWarehouseLogHistory(filterStore, fromDateStr, toDateStr) {
     if (toDate) toDate.setHours(23, 59, 59, 999);
     
     // Check quyền Admin để trả về flag canEdit
-    var userInfo = getCurrentUserBranchDetails();
-    var isUserAdmin = (userInfo && userInfo.isAdmin === true);
+    var isUserAdmin = actor.isGlobal === true;
 
     var result = [];
 
@@ -4821,7 +4799,10 @@ function getWarehouseLogHistory(filterStore, fromDateStr, toDateStr) {
       
       // 1. Lọc theo Kho (Cột H - Index 7)
       var rowBranch = String(row[7] || "").trim();
-      if (filterStore && filterStore !== 'ALL' && rowBranch !== filterStore) {
+      if (!actor.isGlobal && !purchaseBranchAllowed_(actor, rowBranch)) {
+        continue;
+      }
+      if (requestedBranch !== 'ALL' && rowBranch.toUpperCase() !== requestedBranch) {
         continue;
       }
 
@@ -4980,80 +4961,31 @@ function getWarehouseLogHistoryDiagnostic() {
 /* =========================================================
    SERVER: LẤY KHO THEO USER (FIX LỖI CỘT CONFIG)
    ========================================================= */
-function getCurrentUserBranchDetails() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  // 1. Lấy Email người đang đăng nhập
-  var email = Session.getActiveUser().getEmail().toLowerCase().trim();
-  
-  var userSheet = ss.getSheetByName("Users");
-  var assignedStoreCode = "";
-  var isFound = false;
-  var userRole = "";
-
-  // 2. Tìm User trong sheet Users để lấy Mã Kho (Cột E)
-  if (userSheet) {
-    var data = userSheet.getDataRange().getValues();
-    // Theo ảnh sheet Users: Cột E (Store) = 4, Cột F (Email) = 5
-    const COL_STORE_IDX = 4;
-    const COL_EMAIL_IDX = 5;
-    const COL_ROLE_IDX = 2; // Cột Role
-
-    for (var i = 1; i < data.length; i++) {
-      var sheetEmail = data[i][COL_EMAIL_IDX];
-      if (sheetEmail && sheetEmail.toString().toLowerCase().trim() === email) {
-        // Lấy mã kho và chuẩn hóa (viết hoa, bỏ khoảng trắng)
-        var rawCode = data[i][COL_STORE_IDX];
-        assignedStoreCode = rawCode ? rawCode.toString().trim().toUpperCase() : "";
-        userRole = data[i][COL_ROLE_IDX];
-        isFound = true;
-        break;
-      }
-    }
-  }
-
-  if (!isFound) return { error: "Email " + email + " chưa được khai báo trong sheet Users." };
-  if (!assignedStoreCode) return { error: "User " + email + " chưa được điền Mã Kho tại Cột E." };
-
-  // 3. Tìm thông tin chi tiết trong Config_Warehouse
-  var configSheet = ss.getSheetByName("Config_Warehouse");
-  var targetInfo = null;
-
-  if (configSheet) {
-    var configs = configSheet.getDataRange().getValues();
-    
-    // --- QUAN TRỌNG: CẤU HÌNH CỘT THEO ẢNH CONFIG BẠN GỬI ---
-    // Cột A (Index 0): Tên kho (Details Store) - Ví dụ: Store Syrena
-    // Cột B (Index 1): Mã kho (Dept) - Ví dụ: RGSHN
-    const CFG_NAME_IDX = 0;
-    const CFG_CODE_IDX = 1; 
-
-    for (var j = 1; j < configs.length; j++) {
-      var configCode = configs[j][CFG_CODE_IDX]; // Lấy Cột B
-      
-      if (configCode && configCode.toString().trim().toUpperCase() === assignedStoreCode) {
-        targetInfo = {
-          code: configCode,            // Mã kho (Lấy từ Cột B)
-          name: configs[j][CFG_NAME_IDX], // Tên kho (Lấy từ Cột A)
-          isAdmin: (String(userRole).toLowerCase() === 'admin') // Check role thực tế
-        };
-        break;
-      }
-    }
-  }
-
-  // 4. Trả về kết quả
-  if (targetInfo) {
-      return targetInfo;
-  } else {
-      return { error: "Mã kho '" + assignedStoreCode + "' (gán cho " + email + ") không tìm thấy trong Cột B sheet Config." };
-  }
+function getCurrentUserBranchDetails(token) {
+  const actor = purchaseRequireActor_(token);
+  const branch = warehouseConfiguredBranches_().find(function(item) {
+    return actor.isGlobal || actor.allowedStores.indexOf(item.code) !== -1;
+  });
+  if (!branch) throw new Error('BRANCH_CONFIGURATION: Không có chi nhánh được cấp quyền trong Config_Warehouse.');
+  return {
+    code: branch.code,
+    name: branch.name,
+    warehouse: branch.warehouse,
+    site: branch.site,
+    isAdmin: actor.isGlobal
+  };
 }
 /* =========================================================
    BACKEND: CẬP NHẬT NGÀY GIAO HÀNG
    ========================================================= */
-function updateOrderDeliveryDate(payload) {
+function updateOrderDeliveryDate(token, payload) {
   // payload: { customer: "Tên Khách", oldDate: "yyyy-MM-dd", newDate: "yyyy-MM-dd", storeCode: "MãKho" }
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+  var branch = warehouseResolveAuthorizedBranch_(actor, payload && payload.storeCode);
+  if (!payload || !String(payload.customer || '').trim()) throw new Error('VALIDATION: Thiếu khách hàng của đơn.');
+  purchaseValidateDate_(payload.oldDate, 'Ngày giao cũ');
+  purchaseValidateDate_(payload.newDate, 'Ngày giao mới');
+  var ss = getPurchaseSpreadsheet_();
   var sheet = ss.getSheetByName("WarehouseLog");
   
   if (!sheet) return { success: false, message: "Không tìm thấy dữ liệu kho." };
@@ -5072,7 +5004,7 @@ function updateOrderDeliveryDate(payload) {
     
     // 1. Kiểm tra Kho
     var rowBranch = String(row[IDX_BRANCH] || "").trim();
-    if (payload.storeCode && payload.storeCode !== 'ALL' && rowBranch !== payload.storeCode) {
+    if (rowBranch.toUpperCase() !== branch.code) {
       continue;
     }
 
@@ -5110,9 +5042,12 @@ function updateOrderDeliveryDate(payload) {
 /* ==========================================================================
    TÍNH NĂNG: LỊCH GIAO HAMPER (MỚI)
    ========================================================================== */
-function getHamperSchedule() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('WarehouseLog');
-  if (!sheet) return []; // Trả về mảng rỗng nếu không tìm thấy Sheet
+function getHamperSchedule(token, requestUserStore) {
+  var actor = purchaseRequireActor_(token);
+  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  const sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+  if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
 
   const data = sheet.getDataRange().getValues();
   if (data.length < 2) return []; 
@@ -5134,6 +5069,8 @@ function getHamperSchedule() {
 
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
+    const branch = String(row[7] || '').trim().toUpperCase();
+    if (requestedStore === 'ALL' ? !purchaseBranchAllowed_(actor, branch) : branch !== requestedStore) continue;
     
     // Chuyển về chuỗi và viết hoa để so sánh không phân biệt hoa thường
     const action = String(row[IDX_ACTION] || "").toUpperCase().trim();
@@ -5175,6 +5112,7 @@ function getHamperSchedule() {
         name: row[IDX_NAME],
         qty: row[IDX_QTY],
         partner: row[IDX_PARTNER], // Lấy tên gốc (không viết hoa) để hiển thị đẹp
+        branch: branch,
         status: row[IDX_STATUS] || "PENDING"
       });
     }
@@ -5190,124 +5128,25 @@ function getHamperSchedule() {
    TÍNH NĂNG: XỬ LÝ KIỂM KÊ (LOGIC MỚI - ATOMIC)
    Thay thế cho logic cũ bị chồng chéo giữa Client/Server
    ========================================================= */
-function processStockTake(payload) {
-  const lock = LockService.getScriptLock();
-  try {
-    // 1. Lock toàn bộ script trong 30s để đảm bảo không ai chen ngang khi đang tính toán
-    lock.waitLock(30000); 
-
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    let sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) return { success: false, message: "Lỗi: Không tìm thấy sheet WarehouseLog" };
-
-    const user = payload.user || "Admin";
-    const branch = payload.branch; // Mã kho bắt buộc
-    const items = payload.items || []; // Danh sách: [{ code, actualQty, name, unit }]
-    
-    if (!branch) return { success: false, message: "Thiếu thông tin kho (Branch)" };
-    if (items.length === 0) return { success: false, message: "Danh sách kiểm kê rỗng" };
-
-    // 2. Tự tính toán Tồn kho Hệ thống (System Stock) ngay tại thời điểm này
-    // Logic: Tổng Nhập - Tổng Xuất (Đã DONE) = Tồn thực tế tại kho
-    const currentStockMap = {};
-    const data = sheet.getDataRange().getValues();
-    
-    // Index cột trong WarehouseLog (A=0, B=1...)
-    const IDX_ACTION = 1; // B
-    const IDX_CODE = 2;   // C
-    const IDX_QTY = 5;    // F
-    const IDX_BRANCH = 7; // H
-    const IDX_STATUS = 11;// L
-
-    for (let i = 1; i < data.length; i++) {
-      const row = data[i];
-      // Chỉ tính toán dữ liệu của kho đang kiểm kê
-      if (String(row[IDX_BRANCH] || "").trim() === branch) {
-        const code = String(row[IDX_CODE]).trim();
-        const action = String(row[IDX_ACTION]).toUpperCase().trim();
-        const qty = Number(row[IDX_QTY]) || 0;
-        const status = String(row[IDX_STATUS] || "").toUpperCase().trim();
-
-        if (!currentStockMap[code]) currentStockMap[code] = 0;
-
-        if (action === 'IMPORT' || action === 'RETURN' || action === 'NHẬP') {
-          currentStockMap[code] += qty;
-        } else if (action === 'EXPORT' || action === 'XUẤT') {
-          // Chỉ trừ kho khi đơn hàng đã HOÀN THÀNH (Hàng đã thực sự ra khỏi kho)
-          if (status === 'DONE' || status === 'HOÀN THÀNH') {
-             currentStockMap[code] -= qty;
-          }
-        }
-      }
-    }
-
-    // 3. So sánh Thực tế (Actual) vs Hệ thống (System) và tạo phiếu điều chỉnh
-    const newRows = [];
-    const timestamp = new Date();
-    const batchId = "KK-" + Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "yyyyMMdd-HHmmss");
-    let adjustCount = 0;
-
-    items.forEach(item => {
-      const code = String(item.code || "").trim();
-      if (!code) return;
-
-      const actualQty = Number(item.actualQty); // Số thực tế đếm được
-      if (isNaN(actualQty)) return;
-
-      const systemQty = currentStockMap[code] || 0; // Số hệ thống vừa tính xong
-      const diff = actualQty - systemQty;
-
-      // Chỉ ghi log nếu có chênh lệch
-      if (diff !== 0) {
-        // Diff > 0: Thực tế nhiều hơn -> Cần IMPORT (Thừa)
-        // Diff < 0: Thực tế ít hơn -> Cần EXPORT (Thiếu/Mất)
-        const action = diff > 0 ? "IMPORT" : "EXPORT";
-        const absQty = Math.abs(diff);
-        
-        newRows.push([
-          timestamp,                // A: Time
-          action,                   // B: Action
-          code,                     // C: Code
-          item.name || "",          // D: Name
-          item.unit || "",          // E: Unit
-          absQty,                   // F: Qty
-          user,                     // G: User
-          branch,                   // H: Branch
-          "KIỂM KÊ KHO",            // I: Partner (Đánh dấu nguồn gốc)
-          `Batch: ${batchId}. Sys(${systemQty}) -> Act(${actualQty})`, // J: Note chi tiết
-          "",                       // K: DeliveryDate
-          "DONE",                   // L: Status (Xong ngay lập tức)
-          ""                        // M: Vendor
-        ]);
-        adjustCount++;
-      }
-    });
-
-    // 4. Ghi tất cả điều chỉnh vào Sheet một lần (Batch write)
-    if (newRows.length > 0) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
-    }
-
-    return { 
-      success: true, 
-      message: `Đã hoàn tất kiểm kê. Điều chỉnh ${adjustCount} mã hàng lệch.`,
-      batchId: batchId
-    };
-
-  } catch (e) {
-    Logger.log("Lỗi processStockTake: " + e.toString());
-    return { success: false, message: "Lỗi Server: " + e.toString() };
-  } finally {
-    lock.releaseLock(); // Luôn mở khóa dù thành công hay thất bại
-  }
+function processStockTake(token, payload) {
+  return warehouseApplyStockTake_(token, payload);
 }
 
 /**
  * Lấy dữ liệu thống kê tổng quan cho Dashboard Hub
  */
-function getDashboardStats(storeCode) {
+function getDashboardStats(token, storeCode) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const actor = purchaseRequireActor_(token);
+    const requestedStore = String(storeCode || actor.store || '').trim().toUpperCase();
+    if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+    const branchAllowed = function(value) {
+      const branch = String(value || '').trim().toUpperCase();
+      return requestedStore === 'ALL'
+        ? purchaseBranchAllowed_(actor, branch)
+        : branch === requestedStore;
+    };
+    const ss = getPurchaseSpreadsheet_();
     let productCount = 0;
     const prodSheet = getMasterDataSheet_();
     if (prodSheet) {
@@ -5319,10 +5158,10 @@ function getDashboardStats(storeCode) {
     const invSheet = ss.getSheetByName(INVOICE_SHEET);
     const todayStr = Utilities.formatDate(new Date(), VN_TIMEZONE, "yyyy-MM-dd");
     if (invSheet && invSheet.getLastRow() > 1) {
-      const dates = invSheet.getRange(2, 1, invSheet.getLastRow() - 1, 1).getValues();
-      for (let i = 0; i < dates.length; i++) {
-        if (dates[i][0]) {
-          const dStr = Utilities.formatDate(new Date(dates[i][0]), VN_TIMEZONE, "yyyy-MM-dd");
+      const invoices = invSheet.getDataRange().getValues();
+      for (let i = 1; i < invoices.length; i++) {
+        if (invoices[i][1] && branchAllowed(invoices[i][5])) {
+          const dStr = Utilities.formatDate(new Date(invoices[i][1]), VN_TIMEZONE, "yyyy-MM-dd");
           if (dStr === todayStr) todayInvoices++;
         }
       }
@@ -5332,10 +5171,10 @@ function getDashboardStats(storeCode) {
     let todayWarehouseMoves = 0;
     const whSheet = ss.getSheetByName('WarehouseLogs');
     if (whSheet && whSheet.getLastRow() > 1) {
-      const wDates = whSheet.getRange(2, 1, whSheet.getLastRow() - 1, 1).getValues();
-      for (let i = 0; i < wDates.length; i++) {
-        if (wDates[i][0]) {
-          const dStr = Utilities.formatDate(new Date(wDates[i][0]), VN_TIMEZONE, "yyyy-MM-dd");
+      const moves = whSheet.getDataRange().getValues();
+      for (let i = 1; i < moves.length; i++) {
+        if (moves[i][0] && branchAllowed(moves[i][7])) {
+          const dStr = Utilities.formatDate(new Date(moves[i][0]), VN_TIMEZONE, "yyyy-MM-dd");
           if (dStr === todayStr) todayWarehouseMoves++;
         }
       }
@@ -5346,11 +5185,10 @@ function getDashboardStats(storeCode) {
       productCount: productCount,
       todayInvoices: todayInvoices,
       todayWarehouseMoves: todayWarehouseMoves,
-      store: storeCode || ""
+      store: requestedStore
     };
   } catch (err) {
     Logger.log("getDashboardStats error: " + err);
     return { success: false, error: err.toString(), productCount: 0, todayInvoices: 0, todayWarehouseMoves: 0 };
   }
 }
-

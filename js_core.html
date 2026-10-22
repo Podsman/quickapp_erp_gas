@@ -125,9 +125,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 // 3. Khôi phục giao diện người dùng
                 loadSavedTheme();     // Chế độ Sáng/Tối
                 loadSidebarState();   // Trạng thái Sidebar (Đóng/Mở)
-                if (typeof loadUsersForLogin === 'function') {
-                    loadUsersForLogin();
-                }
 
                 // Hàm khôi phục trạng thái sidebar
                 function loadSidebarState() {
@@ -435,11 +432,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         btnSettings.style.display = 'none';
                     }
 
-                    // 4. Load danh sách User để người dùng chọn
-                    if (typeof loadUsersForLogin === 'function') {
-                        loadUsersForLogin();
-                    }
-
                     // (Tùy chọn) Nếu bạn muốn xóa luôn thông tin trong bộ nhớ để sạch sẽ:
                     // localStorage.removeItem('currentUser');
                     // localStorage.removeItem('currentRole');
@@ -533,59 +525,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const isLight = (savedTheme === 'light' || savedTheme === null);
                     applyTheme(isLight);
                     loadSavedHighContrast();
-                }
-
-
-                function loadUsersForLogin() {
-                    const select = document.getElementById('loginUser');
-                    if (!select) return;
-                    // Hiện trạng thái đang tải
-                    select.innerHTML = '<option value="" disabled selected>🔄 Đang tải danh sách...</option>';
-
-                    if (typeof google === 'undefined' || !google.script || !google.script.run) {
-                        select.innerHTML = '<option value="" disabled selected>-- Chọn tài khoản người dùng --</option>';
-                        SYSTEM_USERS_DATABASE.forEach(item => {
-                            const option = document.createElement('option');
-                            option.value = item.username;
-                            option.text = `${item.username} (${item.role === 'admin' ? '👑 Admin' : '👤 ' + item.store})`;
-                            if (item.username === localStorage.getItem('currentUser')) {
-                                option.selected = true;
-                            }
-                            select.appendChild(option);
-                        });
-                        return;
-                    }
-
-                    google.script.run
-                        .withSuccessHandler(users => {
-                            select.innerHTML = '<option value="" disabled selected>-- Chọn tài khoản --</option>';
-
-                            // Nếu không có user nào -> Thêm Admin mặc định để cứu hộ
-                            if (!users || users.length === 0) {
-                                const op = document.createElement('option');
-                                op.value = "admin";
-                                op.text = "admin (Mặc định - Kiểm tra lại Sheet Users)";
-                                select.appendChild(op);
-                                return;
-                            }
-
-                            // Vẽ danh sách user
-                            users.forEach(u => {
-                                const option = document.createElement('option');
-                                option.value = u;
-                                option.text = u;
-                                // Tự động chọn nếu trùng với user đăng nhập lần trước
-                                if (u === localStorage.getItem('currentUser')) {
-                                    option.selected = true;
-                                }
-                                select.appendChild(option);
-                            });
-                        })
-                        .withFailureHandler(err => {
-                            select.innerHTML = '<option value="" disabled selected>Lỗi tải dữ liệu!</option>';
-                            showToast("Lỗi tải User: " + err.message, "error");
-                        })
-                        .getUsersList();
                 }
 
 

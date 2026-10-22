@@ -8,268 +8,47 @@
     let expiryCameraScannerInstance = null;
 
     // Danh sách kho lấy từ Sheet Cấu hình Config_Warehouse (Details Store | Dept | Warehouse | Site)
-    let expiryWarehouseList = [
-        { code: 'WHHN01', name: 'Kho Tổng Hà Nội', fullName: 'Kho Tổng Hà Nội (WHHN01)', wh: 'W01', site: 'HANWH01' },
-        { code: 'WHHCM01', name: 'Kho Tổng TP.HCM', fullName: 'Kho Tổng TP.HCM (WHHCM01)', wh: 'W02', site: 'HCMWH01' },
-        { code: 'RGSHBT', name: 'Store Hai Bà Trưng', fullName: 'Store Hai Bà Trưng (RGSHBT)', wh: 'S02_11', site: 'SGNAHBT' },
-        { code: 'RGSSYR', name: 'Store Syrena', fullName: 'Store Syrena (RGSSYR)', wh: 'S01_11', site: 'SGNASYR' },
-        { code: 'RGSTHD', name: 'Store Thảo Điền', fullName: 'Store Thảo Điền (RGSTHD)', wh: 'S03_11', site: 'SGNATHD' },
-        { code: 'RGSCRV', name: 'Store Phú Mỹ Hưng', fullName: 'Store Phú Mỹ Hưng (RGSCRV)', wh: 'S04_11', site: 'SGNACRV' },
-        { code: 'RGSSGC', name: 'Store Saigon Centre', fullName: 'Store Saigon Centre (RGSSGC)', wh: 'S05_11', site: 'SGNASGC' },
-        { code: 'RGSVHP', name: 'Store Vincom Landmark 81', fullName: 'Store Vincom Landmark 81 (RGSVHP)', wh: 'S06_11', site: 'SGNAVHP' },
-        { code: 'RGSEST', name: 'Store Estella', fullName: 'Store Estella (RGSEST)', wh: 'S07_11', site: 'SGNAEST' }
-    ];
+    let expiryWarehouseList = [];
 
-    // Bộ dữ liệu mẫu khởi tạo khi chưa có dữ liệu trong LocalStorage
-    const DEFAULT_EXPIRY_BATCHES = [
-        {
-            id: 'BATCH-202610-001',
-            sku: 'F119087',
-            barcode: '8938501190871',
-            name: 'Phô mai Brie de Meaux AOP 200g (Nhập khẩu Pháp)',
-            supplier: 'Classic Fine Foods Vietnam',
-            unit: 'Hộp',
-            category: 'Sữa & Phô mai',
-            branch: 'RGSHBT',
-            lot: 'LOT-202609-FR01',
-            location: 'Kệ Mát A1-02',
-            mfgDate: '2026-08-01',
-            expDate: '2026-11-05', // Cận date ~16 ngày
-            quantity: 18,
-            price: 195000,
-            notes: 'Bảo quản nhiệt độ 2°C - 6°C, bao bì nguyên màng nhôm',
-            lastAuditDate: '2026-10-18',
-            lastAuditBy: 'Thủ kho Tuấn',
-            auditNotes: 'Kiểm đếm đủ 18 hộp, tem phụ rõ ràng'
-        },
-        {
-            id: 'BATCH-202610-002',
-            sku: 'F132065',
-            barcode: '8938501320652',
-            name: 'Sữa tươi thanh trùng Nguyên Chất Đà Lạt Milk 950ml',
-            supplier: 'Công Ty Cổ Phần Sữa Dalatmilk',
-            unit: 'Chai',
-            category: 'Sữa & Phô mai',
-            branch: 'WHHN01',
-            lot: 'LOT-202610-DL05',
-            location: 'Kho Mát M01',
-            mfgDate: '2026-10-05',
-            expDate: '2026-10-18', // Đã hết hạn (-2 ngày)
-            quantity: 6,
-            price: 48000,
-            notes: 'Cần lập phiếu tiêu hủy (Movement CO02)',
-            lastAuditDate: '2026-10-19',
-            lastAuditBy: 'Thủ kho Tuấn',
-            auditNotes: 'Phát hiện 6 chai đã quá date, đã tách riêng'
-        },
-        {
-            id: 'BATCH-202610-003',
-            sku: 'F119088',
-            barcode: '8938501190888',
-            name: 'Xúc xích Iberico Bellota Cebo de Campo 100g cắt lát',
-            supplier: 'Annam Fine Food Co., Ltd',
-            unit: 'Gói',
-            category: 'Thịt nguội & Xúc xích',
-            branch: 'RGSTHD',
-            lot: 'LOT-202607-SP02',
-            location: 'Tủ Mát B2',
-            mfgDate: '2026-06-10',
-            expDate: '2026-11-28', // Cận date ~39 ngày (Warning)
-            quantity: 24,
-            price: 320000,
-            notes: 'Hàng cao cấp Tây Ban Nha, bao bì hút chân không',
-            lastAuditDate: '2026-10-12', // Quá 7 ngày chưa kiểm kê
-            lastAuditBy: 'NV Hương',
-            auditNotes: 'Tồn kho tốt'
-        },
-        {
-            id: 'BATCH-202610-004',
-            sku: 'F105012',
-            barcode: '8938501050129',
-            name: 'Bánh Quy Bơ Truyền Thống La Mère Poulard 200g',
-            supplier: 'Công Ty TNHH Thực Phẩm Plaza',
-            unit: 'Hộp',
-            category: 'Bánh kẹo & Đồ khô',
-            branch: 'WHHN01',
-            lot: 'LOT-202605-LMP8',
-            location: 'Kệ Bánh Kẹo C1',
-            mfgDate: '2026-05-15',
-            expDate: '2027-05-15', // An toàn > 200 ngày
-            quantity: 45,
-            price: 135000,
-            notes: 'Hàng nhập khẩu Pháp, date xa an toàn',
-            lastAuditDate: '2026-10-15',
-            lastAuditBy: 'Thủ kho Nam',
-            auditNotes: 'Nguyên thùng carton'
-        },
-        {
-            id: 'BATCH-202610-005',
-            sku: 'F144021',
-            barcode: '8938501440214',
-            name: 'Rượu Vang Đỏ Château Margaux Premier Grand Cru 750ml',
-            supplier: 'Red Apron Fine Wines & Spirits',
-            unit: 'Chai',
-            category: 'Rượu vang & Đồ uống',
-            branch: 'RGSSYR',
-            lot: 'LOT-2025-VINTAGE-18',
-            location: 'Hầm Rượu VIP-01',
-            mfgDate: '2022-09-01',
-            expDate: '2035-12-31', // Rượu vang bảo quản lâu dài
-            quantity: 12,
-            price: 24500000,
-            notes: 'Nhiệt độ phòng hầm 16°C, độ ẩm 70%',
-            lastAuditDate: '2026-10-10',
-            lastAuditBy: 'Sommelier An',
-            auditNotes: 'Chai nguyên si, tem hải quan đầy đủ'
-        },
-        {
-            id: 'BATCH-202610-006',
-            sku: 'F128033',
-            barcode: '8938501280335',
-            name: 'Sốt Mỳ Ý Barilla Pesto Genovese 190g',
-            supplier: 'Barilla Vietnam Distributions',
-            unit: 'Hũ',
-            category: 'Gia vị & Sốt',
-            branch: 'WHHCM01',
-            lot: 'LOT-202602-IT04',
-            location: 'Kệ Gia Vị A3',
-            mfgDate: '2026-01-20',
-            expDate: '2026-11-15', // Cận date ~26 ngày (Critical)
-            quantity: 30,
-            price: 98000,
-            notes: 'Cần gán tem vàng xả hàng giảm giá 20%',
-            lastAuditDate: '2026-10-05', // Quá hạn kiểm kê (> 15 ngày)
-            lastAuditBy: 'NV Minh',
-            auditNotes: 'Chưa đối soát lại số lượng tuần này'
-        },
-        {
-            id: 'BATCH-202610-007',
-            sku: 'F150009',
-            barcode: '8938501500092',
-            name: 'Sữa chua Hy Lạp Farmers Union Greek Style Yogurt 500g',
-            supplier: 'Công Ty TNHH Good Food',
-            unit: 'Hũ',
-            category: 'Sữa & Phô mai',
-            branch: 'RGSCRV',
-            lot: 'LOT-202609-AU12',
-            location: 'Tủ Mát Sữa C2',
-            mfgDate: '2026-09-01',
-            expDate: '2026-10-25', // Cận date cực ngắn (~5 ngày)
-            quantity: 14,
-            price: 145000,
-            notes: 'Ưu tiên đẩy bán nhanh trong ca trực',
-            lastAuditDate: '2026-10-19',
-            lastAuditBy: 'NV Mai',
-            auditNotes: 'Tồn thực tế 14 hũ, date 25/10'
-        }
-    ];
-
-    // --- KHỞI TẠO VÀ LOAD DỮ LIỆU ---
     function loadExpiryBatches() {
-        try {
-            const raw = localStorage.getItem('quickapp_expiry_batches');
-            if (raw) {
-                expiryBatches = JSON.parse(raw);
-                // Đảm bảo các lô cũ đã lưu trước đó có thông tin nhà cung cấp
-                expiryBatches.forEach((b, idx) => {
-                    if (!b.supplier) {
-                        const fallback = DEFAULT_EXPIRY_BATCHES[idx % DEFAULT_EXPIRY_BATCHES.length]?.supplier || 'Annam Fine Food Co., Ltd';
-                        b.supplier = fallback;
-                    }
-                });
-            } else {
-                expiryBatches = JSON.parse(JSON.stringify(DEFAULT_EXPIRY_BATCHES));
-                saveExpiryBatchesToStorage();
-            }
-        } catch (e) {
-            console.warn('[EXPIRY] Error loading localStorage:', e);
-            expiryBatches = JSON.parse(JSON.stringify(DEFAULT_EXPIRY_BATCHES));
-        }
-        if (typeof populateExpirySupplierDropdown === 'function') {
-            populateExpirySupplierDropdown();
-        }
+        expiryBatches = [];
+        if (typeof populateExpirySupplierDropdown === 'function') populateExpirySupplierDropdown();
     }
 
     function saveExpiryBatchesToStorage() {
-        try {
-            localStorage.setItem('quickapp_expiry_batches', JSON.stringify(expiryBatches));
-        } catch (e) {
-            console.error('[EXPIRY] Error saving localStorage:', e);
-        }
+        showToast('D\\u1eef li\\u1ec7u h\\u1ea1n s\\u1eed d\\u1ee5ng ch\\u01b0a c\\u00f3 API Sheet; kh\\u00f4ng l\\u01b0u c\\u1ee5c b\\u1ed9.', 'error');
+        return false;
     }
 
-    // --- KHỞI TẠO CẤU HÌNH KHO TỪ SHEET CONFIG_WAREHOUSE ---
     window.initExpiryWarehouseConfig = function() {
-        // 1. Kiểm tra cache trong localStorage từ các phiên trước
-        try {
-            const cachedStores = localStorage.getItem('quickapp_warehouse_config') || localStorage.getItem('rpos_sheet_stores');
-            if (cachedStores) {
-                const parsed = JSON.parse(cachedStores);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                    expiryWarehouseList = parsed.map(s => ({
-                        code: s.code || s.dept || '',
-                        name: s.name || s.label || s.code || '',
-                        fullName: s.fullName || s.label || `${s.name || s.code} (${s.code})`,
-                        wh: s.warehouse || s.wh || '',
-                        site: s.site || ''
-                    }));
-                }
-            }
-        } catch (e) {
-            console.warn('[EXPIRY] Lỗi đọc cache kho:', e);
-        }
-
-        // 2. Điền ngay vào 2 dropdown (Bộ lọc header + Modal nhập lô)
+        expiryWarehouseList = [];
         populateExpiryWarehouseDropdowns();
 
-        // 3. Tải trực tiếp từ Google Apps Script kết nối sheet Config_Warehouse
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            try {
-                google.script.run
-                    .withSuccessHandler(function(storeList) {
-                        if (Array.isArray(storeList) && storeList.length > 0) {
-                            expiryWarehouseList = storeList.map(s => ({
-                                code: s.code || s.dept || '',
-                                name: s.name || s.label || s.code || '',
-                                fullName: s.fullName || s.label || `${s.name || s.code} (${s.code})`,
-                                wh: s.warehouse || s.wh || '',
-                                site: s.site || ''
-                            }));
-                            try {
-                                localStorage.setItem('quickapp_warehouse_config', JSON.stringify(expiryWarehouseList));
-                            } catch (e) {}
-                            populateExpiryWarehouseDropdowns();
-                            if (typeof renderExpiryTable === 'function') renderExpiryTable();
-                        }
-                    })
-                    .withFailureHandler(function(err) {
-                        console.warn('[EXPIRY] Lỗi getStoreListFromConfig, thử fallback getMovementConfig:', err);
-                        try {
-                            google.script.run
-                                .withSuccessHandler(function(data) {
-                                    if (data && Array.isArray(data.warehouses) && data.warehouses.length > 0) {
-                                        expiryWarehouseList = data.warehouses.map(w => ({
-                                            code: w.code || w.dept,
-                                            name: w.label || w.name || w.code,
-                                            fullName: w.label || `${w.name || w.code} (${w.code})`,
-                                            wh: w.wh || w.warehouse || '',
-                                            site: w.site || ''
-                                        }));
-                                        try {
-                                            localStorage.setItem('quickapp_warehouse_config', JSON.stringify(expiryWarehouseList));
-                                        } catch (e) {}
-                                        populateExpiryWarehouseDropdowns();
-                                        if (typeof renderExpiryTable === 'function') renderExpiryTable();
-                                    }
-                                })
-                                .getMovementConfig();
-                        } catch (e) {}
-                    })
-                    .getStoreListFromConfig();
-            } catch (err) {
-                console.warn('[EXPIRY] Exception gọi Google Apps Script Config_Warehouse:', err);
-            }
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên Apps Script hợp lệ để tải cấu hình kho.', 'error');
+            return;
         }
+        google.script.run
+            .withSuccessHandler(function(storeList) {
+                if (!Array.isArray(storeList)) {
+                    showToast('Cấu hình kho từ Sheet không hợp lệ.', 'error');
+                    return;
+                }
+                expiryWarehouseList = storeList.map(s => ({
+                    code: s.code || s.dept || '',
+                    name: s.name || s.label || s.code || '',
+                    fullName: s.fullName || s.label || `${s.name || s.code} (${s.code})`,
+                    wh: s.warehouse || s.wh || '',
+                    site: s.site || ''
+                }));
+                populateExpiryWarehouseDropdowns();
+                if (typeof renderExpiryTable === 'function') renderExpiryTable();
+            })
+            .withFailureHandler(function(err) {
+                showToast('Không tải được cấu hình kho: ' + (err.message || err), 'error');
+            })
+            .getStoreListFromConfig(token);
     };
 
     window.populateExpiryWarehouseDropdowns = function() {

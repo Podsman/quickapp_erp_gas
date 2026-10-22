@@ -821,125 +821,69 @@
 ];
 
     let allEmployees = [];
-    let expandedRowIds = new Set(['ADMIN']);
-    let currentPayrollMonth = 'October 2026';
+    let expandedRowIds = new Set();
+    let currentPayrollMonth = new Date().toISOString().slice(0, 7);
     let currentPayrollData = null;
-    let nextEmployeeAutoId = 'NV000018';
+    let configuredEmployeeStores = [];
+    let configuredEmployeeManagers = [];
     let activePayrollTabId = 'payroll_calc';
 
     // 5. CHUẨN HÓA DỮ LIỆU NHÂN SỰ VÀ LƯU TRỮ TRẠNG THÁI (TRÁNH LỖI UNDEFINED)
     function sanitizeAndNormalizeEmployees(list) {
-        if (!Array.isArray(list) || list.length === 0) {
-            return JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        }
-
-        const validItems = list.filter(e => e && typeof e === 'object');
-        if (validItems.length === 0) {
-            return JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        }
-
-        const normalized = validItems.map((e, idx) => {
-            const fallback = DEFAULT_EMPLOYEES[idx] || DEFAULT_EMPLOYEES.find(d => d.empId === (e.empId || e.id)) || {};
-            const empId = (e.empId && e.empId !== 'undefined') ? e.empId : (e.id && e.id !== 'undefined' ? e.id : (fallback.empId || ('NV' + String(idx).padStart(6, '0'))));
-            const fullName = (e.fullName && e.fullName !== 'undefined') ? e.fullName : (e.name && e.name !== 'undefined' ? e.name : (fallback.fullName || e.username || 'Nhân viên'));
-            const username = (e.username && e.username !== 'undefined') ? e.username : (fallback.username || fullName || empId);
-            const role = e.role || fallback.role || 'staff';
-            const department = e.department || fallback.department || 'Quầy Bán Lẻ POS';
-            const title = e.title || fallback.title || 'Nhân viên Bán lẻ';
-            const category = e.category || fallback.category || 'Toàn hệ thống (Đa ngành)';
-            const email = e.email || fallback.email || '';
-            const phone = e.phone || fallback.phone || '';
-            const store = e.store || fallback.store || 'RGSTBP';
-            const allowedStores = e.allowedStores || fallback.allowedStores || 'ALL';
-            const approvalLimit = (e.approvalLimit !== undefined && e.approvalLimit !== null) ? Number(e.approvalLimit) : (fallback.approvalLimit !== undefined ? fallback.approvalLimit : 5000000);
-            const workStatus = e.workStatus || fallback.workStatus || 'Đang làm việc';
-            const accountStatus = e.accountStatus || fallback.accountStatus || 'Đang sử dụng';
-
+        if (!Array.isArray(list)) return [];
+        return list.filter(item => item && typeof item === 'object').map(item => {
+            const { password, ...employee } = item;
             return {
-                ...fallback,
-                ...e,
-                empId,
-                fullName,
-                username,
-                role,
-                department,
-                title,
-                category,
-                email,
-                phone,
-                store,
-                allowedStores,
-                approvalLimit,
-                workStatus,
-                accountStatus
+                ...employee,
+                empId: String(item.empId || item.id || ''),
+                username: String(item.username || ''),
+                fullName: String(item.fullName || item.name || ''),
+                role: String(item.role || ''),
+                store: String(item.store || ''),
+                allowedStores: String(item.allowedStores || ''),
+                accountStatus: String(item.accountStatus || '')
             };
         });
-
-        // Đảm bảo tối thiểu 18 nhân sự theo đúng cấu hình hệ thống
-        if (normalized.length < DEFAULT_EMPLOYEES.length) {
-            DEFAULT_EMPLOYEES.forEach(def => {
-                if (!normalized.some(n => n.empId === def.empId)) {
-                    normalized.push(JSON.parse(JSON.stringify(def)));
-                }
-            });
-        }
-
-        return normalized;
     }
 
     function saveEmployeesState() {
-        try {
-            localStorage.setItem('erp_employees_full_data_v2', JSON.stringify(allEmployees));
-        } catch (e) {
-            console.error("Error saving employees state:", e);
-        }
     }
 
     function loadEmployeesState(forceServer) {
-        if (!forceServer) {
-            const cached = localStorage.getItem('erp_employees_full_data_v2');
-            if (cached) {
-                try {
-                    const parsed = JSON.parse(cached);
-                    allEmployees = sanitizeAndNormalizeEmployees(parsed);
-                } catch (e) {
-                    allEmployees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-                }
-            } else {
-                allEmployees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-            }
-            saveEmployeesState();
-            populateDynamicDropdownsAndCheckboxes();
+        const token = sessionStorage.getItem('purchaseSession');
+        const reloadIcon = document.getElementById('empReloadIcon');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            allEmployees = [];
             updateKpiAndTable();
+            showToast('Cần phiên Apps Script để tải nhân sự từ Sheet Users.', 'error');
+            return;
         }
-
-        // Kết nối Google Apps Script backend thật nếu có
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            const reloadIcon = document.getElementById('empReloadIcon');
-            if (reloadIcon) reloadIcon.classList.add('fa-spin');
-
-            google.script.run
-                .withSuccessHandler(function (res) {
-                    if (reloadIcon) reloadIcon.classList.remove('fa-spin');
-                    if (res && res.success && res.employees && res.employees.length > 0) {
-                        allEmployees = sanitizeAndNormalizeEmployees(res.employees);
-                        nextEmployeeAutoId = res.nextEmpId || 'NV000018';
-                        saveEmployeesState();
-                        populateDynamicDropdownsAndCheckboxes();
-                        updateKpiAndTable();
-                        if (forceServer && typeof showToast === 'function') {
-                            showToast("Đã đồng bộ " + allEmployees.length + " nhân sự chuẩn hóa từ Google Sheet!", "success");
-                        }
-                    }
-                })
-                .withFailureHandler(function (err) {
-                    if (reloadIcon) reloadIcon.classList.remove('fa-spin');
-                    console.warn("GAS getEmployeesFullData error, using mapped data:", err);
-                    populateDynamicDropdownsAndCheckboxes();
+        if (reloadIcon) reloadIcon.classList.add('fa-spin');
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (reloadIcon) reloadIcon.classList.remove('fa-spin');
+                if (!res || !res.success || !Array.isArray(res.employees)) {
+                    allEmployees = [];
                     updateKpiAndTable();
-                })
-                .getEmployeesFullData();
-        }
+                    showToast(res && res.message || 'Không tải được dữ liệu nhân sự.', 'error');
+                    return;
+                }
+                allEmployees = sanitizeAndNormalizeEmployees(res.employees);
+                configuredEmployeeStores = Array.isArray(res.stores) ? res.stores : [];
+                configuredEmployeeManagers = Array.isArray(res.managers) ? res.managers : [];
+                populateDynamicDropdownsAndCheckboxes();
+                updateKpiAndTable();
+                if (forceServer && typeof showToast === 'function') {
+                    showToast("Đã tải " + allEmployees.length + " nhân sự từ Google Sheet.", "success");
+                }
+            })
+            .withFailureHandler(function (error) {
+                if (reloadIcon) reloadIcon.classList.remove('fa-spin');
+                allEmployees = [];
+                updateKpiAndTable();
+                showToast('Không tải được nhân sự: ' + (error.message || error), 'error');
+            })
+            .getEmployeesFullData(token);
     }
 
     // 6. TỰ ĐỘNG SINH DROPDOWN & CHECKBOX KHO / QUẢN LÝ / PHÒNG BAN CHUẨN TỪ DỮ LIỆU CẤU HÌNH
@@ -1501,102 +1445,79 @@
             role: role,
             email: document.getElementById('formEmpEmail')?.value || '',
             phone: document.getElementById('formEmpPhone')?.value || '',
-            department: document.getElementById('formEmpDepartment')?.value || 'Quầy Bán Lẻ POS',
-            title: document.getElementById('formEmpTitle')?.value || 'Nhân viên Thu ngân / Bán lẻ POS',
-            category: document.getElementById('formEmpCategory')?.value || 'Toàn hệ thống (Đa ngành)',
-            manager: document.getElementById('formEmpManager')?.value || 'Hoàng Tuấn Phong',
-            workStatus: document.getElementById('formEmpWorkStatus')?.value || 'Đang làm việc',
-            accountStatus: document.getElementById('formEmpAccountStatus')?.value || 'Đang sử dụng',
+            department: document.getElementById('formEmpDepartment')?.value || '',
+            title: document.getElementById('formEmpTitle')?.value || '',
+            category: document.getElementById('formEmpCategory')?.value || '',
+            manager: document.getElementById('formEmpManager')?.value || '',
+            workStatus: document.getElementById('formEmpWorkStatus')?.value || '',
+            accountStatus: document.getElementById('formEmpAccountStatus')?.value || '',
             address: document.getElementById('formEmpAddress')?.value || '',
             startDate: document.getElementById('formEmpStartDate')?.value || '',
             birthDate: document.getElementById('formEmpBirthDate')?.value || '',
             idCard: document.getElementById('formEmpIdCard')?.value || '',
             gender: gender,
-            ethnicity: document.getElementById('formEmpEthnicity')?.value || 'Kinh',
-            twoFactor: document.getElementById('formEmpTwoFactor')?.value || 'Không',
-            overtimeCalc: document.getElementById('formEmpOvertime')?.value || 'Không',
+            ethnicity: document.getElementById('formEmpEthnicity')?.value || '',
+            twoFactor: document.getElementById('formEmpTwoFactor')?.value || '',
+            overtimeCalc: document.getElementById('formEmpOvertime')?.value || '',
             approvalLimit: Number(document.getElementById('formEmpApprovalLimit')?.value) || 0,
-            store: storeStr,
-            allowedStores: storeStr,
-            baseSalary: Number(document.getElementById('formEmpBaseSalary')?.value) || 12000000,
-            allowance: Number(document.getElementById('formEmpAllowance')?.value) || 1500000,
+            store: primaryStore,
+            allowedStores: allowedStoreStr,
+            baseSalary: document.getElementById('formEmpBaseSalary')?.value || '',
+            allowance: document.getElementById('formEmpAllowance')?.value || '',
             dependents: Number(document.getElementById('formEmpDependents')?.value) || 0,
             bankAccount: document.getElementById('formEmpBankAccount')?.value || '',
-            bankName: document.getElementById('formEmpBankName')?.value || 'Techcombank',
+            bankName: document.getElementById('formEmpBankName')?.value || '',
             taxCode: document.getElementById('formEmpTaxCode')?.value || '',
-            workingDays: 27.0,
+            workingDays: '',
             salesCommission: 0,
             kpiBonus: 0,
             otSalary: 0,
             penalty: 0
         };
 
-        // Update local state
-        const existingIdx = allEmployees.findIndex(e => e.empId === empId);
-        if (existingIdx >= 0) {
-            allEmployees[existingIdx] = Object.assign({}, allEmployees[existingIdx], empData);
-        } else {
-            allEmployees.unshift(empData);
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.', 'error');
+            return;
         }
-
-        localStorage.setItem('erp_employees_full_data_v2', JSON.stringify(allEmployees));
-        updateKpiAndTable();
-        closeEmployeeEditModal();
-
-        if (typeof showToast === 'function') {
-            showToast(`Đã lưu thông tin nhân sự [${fullName}] thành công!`, "success");
-        }
-
-        // Call backend Google Apps Script if connected
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            const operatorUser = window.currentUser || localStorage.getItem('currentUser') || 'ADMIN';
-            google.script.run
-                .withSuccessHandler(function (res) {
-                    if (res && res.success) {
-                        loadEmployeesState(true);
-                    }
-                })
-                .withFailureHandler(function (err) {
-                    console.error("saveEmployeeFullData error:", err);
-                })
-                .saveEmployeeFullData(empData, operatorUser);
-        }
+        const operatorUser = window.currentUser || '';
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không lưu được nhân sự.', 'error');
+                    return;
+                }
+                showToast(res.message, 'success');
+                closeEmployeeEditModal();
+                loadEmployeesState(true);
+            })
+            .withFailureHandler(function (err) {
+                showToast('Không lưu được nhân sự: ' + (err.message || err), 'error');
+            })
+            .saveEmployeeFullData(empData, operatorUser, token);
     }
 
     function deleteEmployeePrompt(empId, fullName) {
-        if (!empId || empId === 'ADMIN') {
-            if (typeof showToast === 'function') {
-                showToast("⚠️ Không thể xóa tài khoản Quản trị viên gốc (ADMIN)!", "error");
-            }
+        if (!empId) return;
+        if (!confirm(`Khóa tài khoản nhân viên [${fullName || empId}] (${empId})? Dữ liệu lịch sử sẽ được giữ nguyên.`)) {
             return;
         }
 
-        if (!confirm(`Bạn có chắc chắn muốn xóa nhân viên [${fullName || empId}] (${empId}) khỏi hệ thống?`)) {
+        const token = sessionStorage.getItem('purchaseSession');
+        const operatorUser = window.currentUser || '';
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên Apps Script hợp lệ; tài khoản chưa bị khóa.', 'error');
             return;
         }
-
-        const operatorUser = window.currentUser || localStorage.getItem('currentUser') || 'ADMIN';
-
-        allEmployees = allEmployees.filter(e => e.empId !== empId);
-        localStorage.setItem('erp_employees_full_data_v2', JSON.stringify(allEmployees));
-        updateKpiAndTable();
-
-        if (typeof showToast === 'function') {
-            showToast(`Đã xóa nhân viên [${empId}] khỏi hệ thống!`, "success");
-        }
-
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run
-                .withSuccessHandler(function (res) {
-                    if (res && res.success) {
-                        loadEmployeesState(true);
-                    }
-                })
-                .withFailureHandler(function (err) {
-                    console.error("deleteEmployeeData error:", err);
-                })
-                .deleteEmployeeData(empId, operatorUser);
-        }
+        google.script.run
+            .withSuccessHandler(function (res) {
+                showToast(res && res.message || 'Không khóa được tài khoản.', res && res.success ? 'success' : 'error');
+                if (res && res.success) loadEmployeesState(true);
+            })
+            .withFailureHandler(function (err) {
+                showToast('Không khóa được tài khoản: ' + (err.message || err), 'error');
+            })
+            .deleteEmployeeData(empId, operatorUser, token);
     }
 
     // 11. XUẤT FILE EXCEL DANH SÁCH NHÂN SỰ
@@ -1695,34 +1616,48 @@
     function changePayrollMonth(delta) {
         const monthEl = document.getElementById('payrollMonthDisplay');
         const subBanner = document.getElementById('payrollSubBanner');
-        currentPayrollMonth = delta > 0 ? 'November 2026' : 'October 2026';
-        if (monthEl) monthEl.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600 mr-1"></i>${currentPayrollMonth}`;
-        if (subBanner) subBanner.innerText = `Kỳ tính lương tháng ${currentPayrollMonth.replace('October', '10/').replace('November', '11/')} • Liên kết hồ sơ nhân sự, hóa đơn bán hàng POS/B2B, bảo hiểm và thuế TNCN`;
+        const parts = currentPayrollMonth.split('-').map(Number);
+        const date = new Date(parts[0], parts[1] - 1 + delta, 1);
+        currentPayrollMonth = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+        const monthLabel = `${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+        if (monthEl) monthEl.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600 mr-1"></i>${monthLabel}`;
+        if (subBanner) subBanner.innerText = `Kỳ tính lương tháng ${monthLabel}`;
         fetchPayrollData();
     }
 
     function fetchPayrollData() {
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run
-                .withSuccessHandler(function (res) {
-                    if (res && res.success && res.items) {
-                        currentPayrollData = res;
-                        renderPayrollUI(res);
-                    } else {
-                        calculateMappedPayrollData();
-                    }
-                })
-                .withFailureHandler(function (err) {
-                    console.warn("GAS getPayrollSummaryData error, using mapped payroll:", err);
-                    calculateMappedPayrollData();
-                })
-                .getPayrollSummaryData(currentPayrollMonth);
-        } else {
-            calculateMappedPayrollData();
+        const [year, month] = currentPayrollMonth.split('-');
+        const monthLabel = `${month}/${year}`;
+        const monthEl = document.getElementById('payrollMonthDisplay');
+        if (monthEl) monthEl.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600 mr-1"></i>${monthLabel}`;
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            currentPayrollData = null;
+            showToast('Cần phiên Apps Script hợp lệ; không thể tải dữ liệu bảng lương.', 'error');
+            return;
         }
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (res && res.success && Array.isArray(res.items)) {
+                    currentPayrollData = res;
+                    renderPayrollUI(res);
+                    return;
+                }
+                currentPayrollData = null;
+                showToast(res && res.message || 'Không tải được dữ liệu bảng lương.', 'error');
+            })
+            .withFailureHandler(function (err) {
+                currentPayrollData = null;
+                showToast('Không tải được bảng lương: ' + (err.message || err), 'error');
+            })
+            .getPayrollSummaryData(token, currentPayrollMonth);
     }
 
     function calculateMappedPayrollData() {
+        currentPayrollData = null;
+        showToast('Không thể tính lương từ dữ liệu ước lượng; cần nguồn chấm công và bảng lương đã cấu hình.', 'error');
+        return;
+
         const standardDays = 26;
 
         let sumThucLinh = 0;

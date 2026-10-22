@@ -19,17 +19,28 @@
                     // Luôn hiển thị trạng thái đang tải trước khi gọi server
                     // Chỉ tải nếu danh sách rỗng
                     if (warehouseList.length === 0 || reasonList.length === 0) {
+                        const token = sessionStorage.getItem('purchaseSession');
+                        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                            showToast('Cần phiên Apps Script hợp lệ để tải cấu hình kho.', 'error');
+                            return;
+                        }
                         const selectReason = document.getElementById('moveDim7');
                         selectReason.innerHTML = '<option>Đang tải dữ liệu...</option>';
                         document.getElementById('moveWarehouse').innerHTML = '<option>Đang tải dữ liệu...</option>';
 
-                        google.script.run.withSuccessHandler(data => {
-                            warehouseList = data.warehouses;
-                            reasonList = data.reasons;
-
-                            renderWarehouseOptions();
-                            renderReasonOptions();
-                        }).getMovementConfig();
+                        google.script.run
+                            .withSuccessHandler(data => {
+                                warehouseList = data.warehouses;
+                                reasonList = data.reasons;
+                                renderWarehouseOptions();
+                                renderReasonOptions();
+                            })
+                            .withFailureHandler(error => {
+                                warehouseList = [];
+                                reasonList = [];
+                                showToast('Không tải được cấu hình kho: ' + (error.message || error), 'error');
+                            })
+                            .getMovementConfig(token);
                     }
                 }
 
@@ -260,6 +271,7 @@
                         const payload = {
                             customer: order.customer,
                             date: order.date, // YYYY-MM-DD
+                            branch: order.branch,
                             status: status
                         };
 
@@ -271,7 +283,7 @@
                             } else {
                                 ui.alert("Lỗi: " + res.error);
                             }
-                        }).updateOrderStatus(payload);
+                        }).updateOrderStatus(sessionStorage.getItem('purchaseSession'), payload);
                     });
                 }
 </script>

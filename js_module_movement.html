@@ -4,24 +4,8 @@
     // MOVEMENT WORKSPACE CONTROLLER
     // ==========================================================================
     let movementTableData = [];
-    let movementWarehouseList = [
-        { code: 'RGSHBT', label: 'Store Hai Bà Trưng (RGSHBT)', wh: 'S02_11', site: 'SGNAHBT' },
-        { code: 'RGSSYR', label: 'Store Syrena (RGSSYR)', wh: 'S01_11', site: 'SGNASYR' },
-        { code: 'RGSTHD', label: 'Store Thảo Điền (RGSTHD)', wh: 'S03_11', site: 'SGNATHD' },
-        { code: 'RGSCRV', label: 'Store Phú Mỹ Hưng (RGSCRV)', wh: 'S04_11', site: 'SGNACRV' },
-        { code: 'RGSSGC', label: 'Store Saigon Centre (RGSSGC)', wh: 'S05_11', site: 'SGNASGC' },
-        { code: 'WHHN01', label: 'Kho Tổng Hà Nội (WHHN01)', wh: 'W01', site: 'HANWH01' },
-        { code: 'WHHCM01', label: 'Kho Tổng TP.HCM (WHHCM01)', wh: 'W02', site: 'HCMWH01' }
-    ];
-    let movementReasonList = [
-        { code: 'CO01', label: 'CO01 - Hàng hư hỏng / Bể vỡ (Damaged)' },
-        { code: 'CO02', label: 'CO02 - Hàng cận date / Hết hạn (Expired)' },
-        { code: 'CO03', label: 'CO03 - Hàng mẫu thử / Tasting (Sample)' },
-        { code: 'CO04', label: 'CO04 - Xuất điều chuyển nội bộ (Internal Transfer)' },
-        { code: 'CO05', label: 'CO05 - Đóng gói Giỏ quà Hamper (Hamper Assembly)' },
-        { code: 'CO06', label: 'CO06 - Xuất sử dụng tại chỗ / Bếp (Internal Use)' },
-        { code: 'NA', label: 'NA - Không xác định (Not Available)' }
-    ];
+    let movementWarehouseList = [];
+    let movementReasonList = [];
     let movementScannerInstance = null;
 
     // --- MỞ WORKSPACE XUẤT MOVEMENT ---
@@ -69,22 +53,30 @@
 
     // --- KHỞI TẠO CẤU HÌNH KHO & LÝ DO ---
     function initMovementConfig() {
-        // Nếu có Google Apps Script backend, load config ngầm
-        if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getMovementConfig === 'function') {
-            google.script.run.withSuccessHandler(data => {
-                if (data && data.warehouses && data.warehouses.length > 0) {
-                    movementWarehouseList = data.warehouses;
-                }
-                if (data && data.reasons && data.reasons.length > 0) {
-                    movementReasonList = data.reasons;
-                }
-                renderMovementWarehouseOptions();
-                renderMovementReasonOptions();
-            }).getMovementConfig();
-        } else {
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            movementWarehouseList = [];
+            movementReasonList = [];
             renderMovementWarehouseOptions();
             renderMovementReasonOptions();
+            showToast('Cần phiên Apps Script để tải cấu hình kho.', 'error');
+            return;
         }
+        google.script.run
+            .withSuccessHandler(data => {
+                movementWarehouseList = data && Array.isArray(data.warehouses) ? data.warehouses : [];
+                movementReasonList = data && Array.isArray(data.reasons) ? data.reasons : [];
+                renderMovementWarehouseOptions();
+                renderMovementReasonOptions();
+            })
+            .withFailureHandler(error => {
+                movementWarehouseList = [];
+                movementReasonList = [];
+                renderMovementWarehouseOptions();
+                renderMovementReasonOptions();
+                showToast('Không tải được cấu hình kho: ' + (error.message || error), 'error');
+            })
+            .getMovementConfig(token);
     }
 
     function renderMovementWarehouseOptions() {
@@ -92,9 +84,9 @@
         if (!select) return;
         select.innerHTML = '';
 
-        movementWarehouseList.forEach((wh, idx) => {
+        movementWarehouseList.forEach(wh => {
             const opt = document.createElement('option');
-            opt.value = idx;
+            opt.value = wh.code;
             opt.text = wh.label || wh.code;
             select.add(opt);
         });
@@ -105,8 +97,7 @@
     window.updateMovementWhPreview = function() {
         const select = document.getElementById('moveWorkWarehouse');
         if (!select) return;
-        const idx = select.value;
-        const wh = movementWarehouseList[idx];
+        const wh = movementWarehouseList.find(item => item.code === select.value);
         if (wh) {
             const codeEl = document.getElementById('moveWorkViewCode');
             const whEl = document.getElementById('moveWorkViewWh');
@@ -377,9 +368,8 @@
 
         const dateVal = document.getElementById('moveWorkDate')?.value || new Date().toISOString().split('T')[0];
         const whSelect = document.getElementById('moveWorkWarehouse');
-        const whIdx = whSelect ? whSelect.value : 0;
-        const whInfo = movementWarehouseList[whIdx] || movementWarehouseList[0];
-        const dim7Code = document.getElementById('moveWorkDim7')?.value || 'CO01';
+        const whInfo = movementWarehouseList.find(item => item.code === (whSelect ? whSelect.value : ''));
+        const dim7Code = document.getElementById('moveWorkDim7')?.value || '';
 
         // Headers chuẩn theo quy định hệ thống Dynamics 365
         const headers = [

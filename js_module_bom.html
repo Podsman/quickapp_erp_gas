@@ -84,7 +84,17 @@
                 }
                 // 3. Hàm tải danh sách
                 function loadBOMList() {
-                    google.script.run.withSuccessHandler(renderBOMList).getBOMList();
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) {
+                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(renderBOMList)
+                        .withFailureHandler(function (err) {
+                            showToast("Không tải được cấu hình BOM: " + err.message, "error");
+                        })
+                        .getBOMList(token);
                 }
                 // --- RENDER DẠNG CÂY (TREE VIEW) ---
 
@@ -176,6 +186,11 @@
                     // UI Loading giả
                     document.getElementById('bomTableBody').insertAdjacentHTML('afterbegin', `<tr class="bg-pink-50"><td colspan="4" class="text-center text-pink-500 p-2"><i class="fa-solid fa-spinner fa-spin"></i> Đang thêm ${c}...</td></tr>`);
 
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) {
+                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        return;
+                    }
                     google.script.run.withSuccessHandler(function (newList) {
                         renderBOMList(newList);
 
@@ -186,8 +201,9 @@
 
                         // Trỏ chuột ngay vào ô Mã Con để nhập tiếp
                         document.getElementById('bomChild').focus();
-
-                    }).saveBOMItem(p, c, q);
+                    }).withFailureHandler(function (err) {
+                        showToast("Không lưu được cấu hình BOM: " + err.message, "error");
+                    }).saveBOMItem(token, p, c, q);
                 }
 
                 // Hàm reset form để nhập Mã Cha mới
@@ -201,7 +217,17 @@
                 // 6. Hàm xóa
                 function removeBOMEntry(p, c) {
                     if (!confirm("Xóa cấu hình này?")) return;
-                    google.script.run.withSuccessHandler(renderBOMList).deleteBOMItem(p, c);
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) {
+                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(renderBOMList)
+                        .withFailureHandler(function (err) {
+                            showToast("Không xóa được cấu hình BOM: " + err.message, "error");
+                        })
+                        .deleteBOMItem(token, p, c);
                 }
                 // --- QUẢN LÝ MODAL XÁC NHẬN (CUSTOM CONFIRM) ---
 
@@ -266,7 +292,7 @@
                         .withFailureHandler(err => {
                             alert("Lỗi tải dữ liệu: " + err.message);
                         })
-                        .getHamperSchedule();
+                        .getHamperSchedule(sessionStorage.getItem('purchaseSession'));
                 }
 
                 // --- BIẾN TOÀN CỤC CHO HAMPER SCHEDULE ---

@@ -193,7 +193,7 @@
                                         }
                                     })
                                     .withFailureHandler(function() {})
-                                    .getUserStoreDetails(u);
+                                    .getUserStoreDetails(sessionStorage.getItem('purchaseSession'));
                             }
                             if (typeof google.script.run.getDashboardStats === 'function') {
                                 google.script.run
@@ -210,7 +210,7 @@
                                         }
                                     })
                                     .withFailureHandler(function () { })
-                                    .getDashboardStats(s);
+                                    .getDashboardStats(sessionStorage.getItem('purchaseSession'), s);
                             }
                         }
                     } catch (e) {
@@ -2782,23 +2782,49 @@ function hubAcceptBoardMeeting() {
                     }
                 }
                 function loadUserManagement() {
+                    const tbody = document.getElementById('userListBody') || document.getElementById('settingsUsersTableBody');
+                    if (!tbody) return;
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        tbody.textContent = 'Cần đăng nhập vào Apps Script để tải tài khoản.';
+                        return;
+                    }
+                    tbody.textContent = 'Đang tải tài khoản...';
                     google.script.run.withSuccessHandler(users => {
-                        const tbody = document.getElementById('userListBody');
                         tbody.innerHTML = '';
-                        users.forEach(u => {
+                        (users || []).forEach(u => {
                             const tr = document.createElement('tr');
-                            tr.innerHTML = `
-                      <td class="p-3 border-b border-gray-700 text-gray-200 font-medium">${u.username}</td>
-                      <td class="p-3 border-b border-gray-700 text-gray-500 font-mono">******</td>
-                      <td class="p-3 border-b border-gray-700"><span class="px-2 py-1 rounded text-xs font-bold ${u.role === 'admin' ? 'bg-purple-900 text-purple-200' : 'bg-blue-900 text-blue-200'}">${u.role}</span></td>
-                      <td class="p-3 border-b border-gray-700 text-center">
-                        <button onclick="editUser('${u.username}','${u.password}','${u.role}')" class="text-blue-400 hover:text-blue-300 mr-3"><i class="fa-solid fa-pen-to-square"></i></button>
-                        <button onclick="deleteUser('${u.username}')" class="text-red-400 hover:text-red-300"><i class="fa-solid fa-trash"></i></button>
-                      </td>
-                    `;
+                            tr.className = 'hover:bg-slate-50 transition border-b border-slate-100';
+                            [u.username, u.fullName || u.username, u.role, u.store, u.status || 'Chưa thiết lập'].forEach(value => {
+                                const td = document.createElement('td');
+                                td.className = 'p-2.5';
+                                td.textContent = value || '--';
+                                tr.appendChild(td);
+                            });
+                            const actionCell = document.createElement('td');
+                            actionCell.className = 'p-2.5 text-center';
+                            const lockButton = document.createElement('button');
+                            lockButton.type = 'button';
+                            lockButton.className = 'text-red-600 font-semibold';
+                            lockButton.textContent = String(u.status || '').toLowerCase() === 'đã khóa' ? 'Đã khóa' : 'Khóa';
+                            const isLocked = lockButton.textContent === 'Đã khóa';
+                            lockButton.textContent = isLocked ? 'Mở khóa' : 'Khóa';
+                            lockButton.addEventListener('click', () => setUserStatus(u, !isLocked));
+                            actionCell.appendChild(lockButton);
+                            const editButton = document.createElement('button');
+                            editButton.type = 'button';
+                            editButton.className = 'ml-2 text-blue-600 font-semibold';
+                            editButton.textContent = 'Sửa';
+                            editButton.addEventListener('click', () => editUser(u.username, '', u.role));
+                            actionCell.appendChild(editButton);
+                            tr.appendChild(actionCell);
                             tbody.appendChild(tr);
                         });
-                    }).getAllUsers();
+                        if (!users || !users.length) tbody.textContent = 'Sheet Users chưa có tài khoản.';
+                    }).withFailureHandler(error => {
+                        tbody.textContent = 'Không tải được danh sách tài khoản.';
+                        showToast('Không tải được tài khoản: ' + (error.message || error), 'error');
+                    }).getAllUsers(token);
                 }
 
                 let isEditingUser = false;
@@ -2828,34 +2854,55 @@ function hubAcceptBoardMeeting() {
                     const u = document.getElementById('mngUser').value;
                     const p = document.getElementById('mngPass').value;
                     const r = document.getElementById('mngRole').value;
-                    if (!u || !p) return showToast("Nhập thiếu thông tin", "error");
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!u || (!isEditingUser && !p) || !token) return showToast("Thiếu tài khoản, mật khẩu hoặc phiên đăng nhập.", "error");
 
                     if (isEditingUser) {
                         google.script.run.withSuccessHandler(res => {
                             showToast(res.message, res.success ? "success" : "error");
                             if (res.success) { loadUserManagement(); resetUserForm(); }
-                        }).updateUser(u, p, r);
+                        }).withFailureHandler(error => showToast('Không cập nhật được tài khoản: ' + (error.message || error), 'error'))
+                          .updateUser(u, p, r, token);
                     } else {
                         google.script.run.withSuccessHandler(res => {
                             showToast(res.message, res.success ? "success" : "error");
-                            if (res.success) { loadUserManagement(); resetUserForm(); loadUsersForLogin(); }
-                        }).addNewUser(currentUser, u, p, r);
+                            if (res.success) { loadUserManagement(); resetUserForm(); }
+                        }).withFailureHandler(error => showToast('Không tạo được tài khoản: ' + (error.message || error), 'error'))
+                          .addNewUser(currentUser, u, p, r, token);
                     }
                 }
 
                 function deleteUser(u) {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
                     if (confirm("Xóa người dùng " + u + "?")) {
                         google.script.run.withSuccessHandler(res => {
                             showToast(res.message, res.success ? "success" : "error");
-                            if (res.success) { loadUserManagement(); loadUsersForLogin(); }
-                        }).deleteUser(u);
+                            if (res.success) { loadUserManagement(); }
+                        }).withFailureHandler(error => showToast('Không khóa được tài khoản: ' + (error.message || error), 'error'))
+                          .deleteUser(u, token);
+                    }
+
+                    function setUserStatus(user, enabled) {
+                        const token = sessionStorage.getItem('purchaseSession');
+                        if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
+                        google.script.run
+                            .withSuccessHandler(result => {
+                                showToast(result.message, result.success ? 'success' : 'error');
+                                if (result.success) loadUserManagement();
+                            })
+                            .withFailureHandler(error => showToast('Không cập nhật được trạng thái: ' + (error.message || error), 'error'))
+                            .updateUser(user.username, '', user.role, token, user.store, enabled);
                     }
                 }
 
                 function actionChangePass() {
                     const oldP = document.getElementById('currentPass').value, newP = document.getElementById('newPass').value;
-                    if (!oldP || !newP) return showToast("Thiếu thông tin", "error");
-                    google.script.run.withSuccessHandler(r => { showToast(r.message, r.success ? "success" : "error"); if (r.success) { document.getElementById('currentPass').value = ""; document.getElementById('newPass').value = ""; } }).changePassword(currentUser, oldP, newP);
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!oldP || !newP || !token) return showToast("Thiếu thông tin hoặc phiên đăng nhập.", "error");
+                    google.script.run.withSuccessHandler(r => { showToast(r.message, r.success ? "success" : "error"); if (r.success) { document.getElementById('currentPass').value = ""; document.getElementById('newPass').value = ""; } })
+                        .withFailureHandler(error => showToast('Không đổi được mật khẩu: ' + (error.message || error), 'error'))
+                        .changePassword(currentUser, oldP, newP, token);
                 }
 
                 // Utils & Existing Logic
