@@ -275,9 +275,11 @@ test('partial and complete receipts reconcile with the warehouse ledger and are 
     assert.equal(first.data.version, approved.version + 1);
 
     const firstLedgerRows = spreadsheet.getSheetByName('WarehouseLog').getLastRow();
+    const firstAuditRows = spreadsheet.getSheetByName('ErpAuditLog').getLastRow();
     const replay = context.purchasePostReceipt(firstRequest, token(context, 'warehouse'));
     assert.equal(replay.success, true);
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), firstLedgerRows);
+    assert.equal(spreadsheet.getSheetByName('ErpAuditLog').getLastRow(), firstAuditRows);
 
     const updatedPo = context.purchaseGetOrders(token(context, 'buyer')).data[0];
     assert.equal(updatedPo.items[0].receivedQuantity, 4);
@@ -291,6 +293,10 @@ test('partial and complete receipts reconcile with the warehouse ledger and are 
         .slice(1).reduce((sum, row) => sum + Number(row[5]), 0);
     assert.equal(receiptQuantity, 10);
     assert.equal(ledgerQuantity, receiptQuantity);
+    const auditActions = spreadsheet.getSheetByName('ErpAuditLog').values.slice(1).map(row => row[5]);
+    assert.equal(auditActions.filter(action => action === 'CREATE_DRAFT').length, 1);
+    assert.equal(auditActions.filter(action => action === 'APPROVE').length, 1);
+    assert.equal(auditActions.filter(action => action === 'RECEIVE').length, 2);
     assert.equal(context.purchasePostReceipt(receiptRequest(updatedPo, 1), token(context, 'warehouse')).code, 'INVALID_STATE');
 });
 
