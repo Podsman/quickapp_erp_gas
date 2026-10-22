@@ -353,6 +353,46 @@
     let currentPoFilterStatus = 'ALL';
     let currentEditingPo = null;
     let currentReceiptData = null;
+    let purchaseOrdersLoadedFromServer = false;
+    let currentPoSaveKey = '';
+    let currentPoSaveFingerprint = '';
+    let currentReceiptSaveKey = '';
+    let currentReceiptSaveFingerprint = '';
+    const purchaseActionKeys = {};
+    let purchaseMutationInProgress = false;
+
+    function isPurchaseBackendMode() {
+        return typeof google !== 'undefined' && google.script && google.script.run;
+    }
+
+    function getPurchaseSessionToken() {
+        try {
+            return sessionStorage.getItem('purchaseSession') || '';
+        } catch (error) {
+            return '';
+        }
+    }
+
+    function purchaseEscapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function createPurchaseIdempotencyKey() {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        const bytes = new Uint8Array(16);
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+            crypto.getRandomValues(bytes);
+            return Array.from(bytes).map(value => value.toString(16).padStart(2, '0')).join('');
+        }
+        return `${Date.now().toString(16)}${Math.random().toString(16).slice(2).padEnd(24, '0')}`.slice(0, 32);
+    }
 
     function initPurchaseState() {
         try {
@@ -363,10 +403,14 @@
         }
 
         try {
-            const savedPos = localStorage.getItem('erp_purchase_orders');
-            purchaseOrdersList = savedPos ? JSON.parse(savedPos) : DEFAULT_PURCHASE_ORDERS;
+            if (!isPurchaseBackendMode()) {
+                const savedPos = localStorage.getItem('erp_purchase_orders');
+                purchaseOrdersList = savedPos ? JSON.parse(savedPos) : DEFAULT_PURCHASE_ORDERS;
+            } else if (!purchaseOrdersLoadedFromServer) {
+                purchaseOrdersList = [];
+            }
         } catch (e) {
-            purchaseOrdersList = DEFAULT_PURCHASE_ORDERS;
+            purchaseOrdersList = isPurchaseBackendMode() ? [] : DEFAULT_PURCHASE_ORDERS;
         }
 
         try {
@@ -382,8 +426,10 @@
     function savePurchaseState() {
         try {
             localStorage.setItem('erp_purchase_vendors', JSON.stringify(vendorsList));
-            localStorage.setItem('erp_purchase_orders', JSON.stringify(purchaseOrdersList));
             localStorage.setItem('erp_purchase_quotes', JSON.stringify(vendorQuotesList));
+            if (!isPurchaseBackendMode()) {
+                localStorage.setItem('erp_purchase_orders', JSON.stringify(purchaseOrdersList));
+            }
         } catch (e) {
             console.warn('Cannot save purchase state to localStorage', e);
         }
@@ -457,6 +503,10 @@
 
         const listView = document.getElementById('purchaseVoucherListView');
         if (!listView) return;
+        const previewNotice = document.getElementById('poPreviewNotice');
+        if (previewNotice) previewNotice.classList.toggle('hidden', isPurchaseBackendMode());
+        const setupButton = document.querySelector('#purchaseVoucherListView button[onclick="setupPurchaseBackend()"]');
+        if (setupButton) setupButton.style.display = isPurchaseBackendMode() ? '' : 'none';
 
         // Đóng các modal khác nếu có
         closePurchaseOrderModal();
@@ -475,6 +525,7 @@
 
         setPoStatusFilter(currentPoFilterStatus);
         listView.style.display = 'block';
+        refreshPurchaseOrdersList();
     }
 
     function closePurchaseVoucherListView() {
@@ -597,31 +648,31 @@
                 case 'DONE':
                     return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center justify-center gap-1"><i class="fa-solid fa-circle-check text-[10px]"></i> Hoàn thành</span>`;
                 default:
-                    return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800">${status}</span>`;
+                    return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800">${purchaseEscapeHtml(status)}</span>`;
             }
         };
 
         tbody.innerHTML = data.map(po => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 text-center">
-                    <input type="checkbox" value="${po.id}" class="po-row-checkbox rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer">
+                    <input type="checkbox" value="${purchaseEscapeHtml(po.id)}" class="po-row-checkbox rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer">
                 </td>
                 <td class="p-3">
                     <button type="button" onclick="openEditPurchaseOrderModal('${po.id}')" class="font-mono font-bold text-emerald-700 hover:text-emerald-900 hover:underline flex items-center gap-1 cursor-pointer">
-                        <i class="fa-solid fa-file-lines text-xs text-slate-400"></i> ${po.orderNumber}
+                        <i class="fa-solid fa-file-lines text-xs text-slate-400"></i> ${purchaseEscapeHtml(po.orderNumber)}
                     </button>
-                    ${po.invNumber ? `<div class="text-[10px] text-purple-700 font-mono mt-0.5"><i class="fa-solid fa-file-invoice mr-0.5"></i> HĐ: ${po.invNumber}</div>` : ''}
+                    ${po.invNumber ? `<div class="text-[10px] text-purple-700 font-mono mt-0.5"><i class="fa-solid fa-file-invoice mr-0.5"></i> HĐ: ${purchaseEscapeHtml(po.invNumber)}</div>` : ''}
                 </td>
                 <td class="p-3 text-xs">
-                    <div class="font-bold text-slate-700">${po.orderDate}</div>
-                    <div class="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5"><i class="fa-solid fa-truck text-[9px] text-emerald-600"></i> Hạn: ${po.deliveryDate}</div>
+                    <div class="font-bold text-slate-700">${purchaseEscapeHtml(po.orderDate)}</div>
+                    <div class="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5"><i class="fa-solid fa-truck text-[9px] text-emerald-600"></i> Hạn: ${purchaseEscapeHtml(po.deliveryDate)}</div>
                 </td>
                 <td class="p-3">
-                    <div class="font-bold text-slate-800">${po.vendorName}</div>
-                    <div class="text-[10px] text-slate-500 font-mono mt-0.5">MST: ${po.vendorTaxId} • ${po.phone}</div>
+                    <div class="font-bold text-slate-800">${purchaseEscapeHtml(po.vendorName)}</div>
+                    <div class="text-[10px] text-slate-500 font-mono mt-0.5">MST: ${purchaseEscapeHtml(po.vendorTaxId)} • ${purchaseEscapeHtml(po.phone)}</div>
                 </td>
                 <td class="p-3 text-xs">
-                    <div class="font-semibold text-slate-700">${po.warehouse}</div>
+                    <div class="font-semibold text-slate-700">${purchaseEscapeHtml(po.warehouse)}</div>
                     <div class="text-[10px] text-slate-500">${(po.items || []).length} mặt hàng</div>
                 </td>
                 <td class="p-3 text-right font-mono font-semibold text-slate-700">
@@ -656,9 +707,10 @@
                         <button type="button" onclick="approvePurchaseOrder('${po.id}')" title="Phê duyệt đơn PO" class="w-7 h-7 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center justify-center transition cursor-pointer">
                             <i class="fa-solid fa-check text-xs"></i>
                         </button>` : ''}
-                        <button type="button" onclick="deletePurchaseOrder('${po.id}')" title="Xóa đơn PO" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 hover:text-rose-700 text-slate-400 flex items-center justify-center transition cursor-pointer">
+                        ${isPurchaseBackendMode() ? '' : `
+                        <button type="button" onclick="deletePurchaseOrder('${po.id}')" title="Xóa PO mẫu" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 hover:text-rose-700 text-slate-400 flex items-center justify-center transition cursor-pointer">
                             <i class="fa-regular fa-trash-can text-xs"></i>
-                        </button>
+                        </button>`}
                     </div>
                 </td>
             </tr>
@@ -673,11 +725,63 @@
         const icon = document.getElementById('poRefreshIcon');
         if (icon) icon.classList.add('fa-spin');
         initPurchaseState();
+        if (isPurchaseBackendMode()) {
+            const token = getPurchaseSessionToken();
+            if (!token) {
+                if (icon) icon.classList.remove('fa-spin');
+                if (typeof showToast === 'function') showToast('Phiên mua hàng hết hạn. Vui lòng đăng xuất và đăng nhập lại.', 'error');
+                return;
+            }
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (icon) icon.classList.remove('fa-spin');
+                    if (!res || !res.success) {
+                        purchaseOrdersLoadedFromServer = false;
+                        if (typeof showToast === 'function') showToast(res?.message || 'Không tải được đơn mua hàng từ máy chủ.', 'error');
+                        return;
+                    }
+                    purchaseOrdersList = Array.isArray(res.data) ? res.data : [];
+                    purchaseOrdersLoadedFromServer = true;
+                    filterPurchaseOrdersTable();
+                })
+                .withFailureHandler(error => {
+                    if (icon) icon.classList.remove('fa-spin');
+                    if (typeof showToast === 'function') showToast('Lỗi tải đơn mua hàng: ' + (error?.message || error), 'error');
+                })
+                .purchaseGetOrders(token);
+            return;
+        }
         setTimeout(() => {
             filterPurchaseOrdersTable();
             if (icon) icon.classList.remove('fa-spin');
-            if (typeof showToast === 'function') showToast('Đã làm mới dữ liệu đơn mua hàng!', 'success');
+            if (typeof showToast === 'function') showToast('[PREVIEW] Đã làm mới dữ liệu mẫu đơn mua hàng.', 'info');
         }, 350);
+    }
+
+    function setupPurchaseBackend() {
+        if (!isPurchaseBackendMode()) {
+            if (typeof showToast === 'function') showToast('Thiết lập dữ liệu chỉ khả dụng trong ứng dụng Apps Script.', 'warning');
+            return;
+        }
+        const token = getPurchaseSessionToken();
+        if (!token) {
+            if (typeof showToast === 'function') showToast('Vui lòng đăng nhập lại trước khi thiết lập dữ liệu.', 'error');
+            return;
+        }
+        if (!confirm('Khởi tạo các bảng dữ liệu dùng chung cho PO, phiếu nhập, nhật ký và WarehouseLog nếu chưa tồn tại? Dữ liệu hiện có sẽ không bị xóa.')) return;
+        google.script.run
+            .withSuccessHandler(res => {
+                if (!res || !res.success) {
+                    if (typeof showToast === 'function') showToast(res?.message || 'Không thể thiết lập cấu trúc dữ liệu.', 'error');
+                    return;
+                }
+                if (typeof showToast === 'function') showToast(res.message, 'success');
+                refreshPurchaseOrdersList();
+            })
+            .withFailureHandler(error => {
+                if (typeof showToast === 'function') showToast('Lỗi thiết lập dữ liệu: ' + (error?.message || error), 'error');
+            })
+            .setupPurchaseBackend(token);
     }
 
     // --- 4. PURCHASE ORDER MODAL / VOUCHER EDITOR ---
@@ -745,6 +849,10 @@
         const po = purchaseOrdersList.find(p => p.id === poId || p.orderNumber === poId);
         if (!po) {
             if (typeof showToast === 'function') showToast('Không tìm thấy đơn mua hàng ' + poId, 'error');
+            return;
+        }
+        if (isPurchaseBackendMode() && po.status !== 'PENDING') {
+            if (typeof showToast === 'function') showToast('Chỉ đơn PO đang chờ duyệt mới được chỉnh sửa.', 'warning');
             return;
         }
 
@@ -1128,7 +1236,7 @@
             const debitAcc = row.querySelector('.item-debit-acc')?.value || '1561';
             const creditAcc = row.querySelector('.item-credit-acc')?.value || '331';
 
-            if (code && qty > 0) {
+            if (code || name || qty || price) {
                 const base = qty * price;
                 const disc = base * (discPct / 100);
                 const afterDisc = base - disc;
@@ -1165,7 +1273,7 @@
         }
 
         const poData = {
-            id: currentEditingPo?.id || orderNumber,
+            id: currentEditingPo?.id || (isPurchaseBackendMode() ? '' : orderNumber),
             orderNumber: orderNumber,
             orderDate: orderDate,
             deliveryDate: deliveryDate,
@@ -1198,6 +1306,64 @@
             grandTotal: grandTotal
         };
 
+        if (isPurchaseBackendMode()) {
+            if (purchaseMutationInProgress) return;
+            const token = getPurchaseSessionToken();
+            if (!token) {
+                if (typeof showToast === 'function') showToast('Phiên mua hàng hết hạn. Vui lòng đăng nhập lại.', 'error');
+                return;
+            }
+            const request = {
+                order: poData,
+                expectedVersion: currentEditingPo ? currentEditingPo.version : null
+            };
+            const fingerprint = JSON.stringify(request);
+            if (!currentPoSaveKey || currentPoSaveFingerprint !== fingerprint) {
+                currentPoSaveKey = createPurchaseIdempotencyKey();
+                currentPoSaveFingerprint = fingerprint;
+            }
+            request.idempotencyKey = currentPoSaveKey;
+            purchaseMutationInProgress = true;
+            const saveButton = document.querySelector('#purchaseOrderModal button[onclick="savePurchaseOrder()"]');
+            if (saveButton) {
+                saveButton.disabled = true;
+                saveButton.dataset.originalText = saveButton.innerHTML;
+                saveButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
+            }
+            google.script.run
+                .withSuccessHandler(res => {
+                    purchaseMutationInProgress = false;
+                    if (saveButton) {
+                        saveButton.disabled = false;
+                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
+                    }
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast(res?.message || 'Máy chủ từ chối lưu đơn mua hàng.', 'error');
+                        return;
+                    }
+                    const savedOrder = res.data;
+                    const existingIndex = purchaseOrdersList.findIndex(item => item.id === savedOrder.id);
+                    if (existingIndex >= 0) purchaseOrdersList[existingIndex] = savedOrder;
+                    else purchaseOrdersList.unshift(savedOrder);
+                    purchaseOrdersLoadedFromServer = true;
+                    currentPoSaveKey = '';
+                    currentPoSaveFingerprint = '';
+                    filterPurchaseOrdersTable();
+                    closePurchaseOrderModal();
+                    if (typeof showToast === 'function') showToast(res.message, 'success');
+                })
+                .withFailureHandler(error => {
+                    purchaseMutationInProgress = false;
+                    if (saveButton) {
+                        saveButton.disabled = false;
+                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
+                    }
+                    if (typeof showToast === 'function') showToast('Lỗi lưu đơn mua hàng: ' + (error?.message || error), 'error');
+                })
+                .purchaseSaveOrder(request, token);
+            return;
+        }
+
         const existingIdx = purchaseOrdersList.findIndex(p => p.id === poData.id);
         if (existingIdx >= 0) {
             purchaseOrdersList[existingIdx] = poData;
@@ -1210,7 +1376,7 @@
         closePurchaseOrderModal();
 
         if (typeof showToast === 'function') {
-            showToast(`Đã lưu thành công đơn mua hàng ${poData.orderNumber}!`, 'success');
+            showToast(`[PREVIEW] Đơn PO ${poData.orderNumber} chỉ được lưu trên trình duyệt.`, 'info');
         }
     }
 
@@ -1218,17 +1384,57 @@
         const po = purchaseOrdersList.find(p => p.id === poId);
         if (!po) return;
 
+        if (isPurchaseBackendMode()) {
+            if (purchaseMutationInProgress) return;
+            const token = getPurchaseSessionToken();
+            if (!token) {
+                if (typeof showToast === 'function') showToast('Phiên mua hàng hết hạn. Vui lòng đăng nhập lại.', 'error');
+                return;
+            }
+            const fingerprint = `${po.id}:${po.version}`;
+            if (!purchaseActionKeys[fingerprint]) purchaseActionKeys[fingerprint] = createPurchaseIdempotencyKey();
+            purchaseMutationInProgress = true;
+            google.script.run
+                .withSuccessHandler(res => {
+                    purchaseMutationInProgress = false;
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast(res?.message || 'Máy chủ từ chối phê duyệt đơn mua hàng.', 'error');
+                        return;
+                    }
+                    const updated = res.data;
+                    const index = purchaseOrdersList.findIndex(item => item.id === updated.id);
+                    if (index >= 0) purchaseOrdersList[index] = updated;
+                    delete purchaseActionKeys[fingerprint];
+                    filterPurchaseOrdersTable();
+                    if (typeof showToast === 'function') showToast(res.message, 'success');
+                })
+                .withFailureHandler(error => {
+                    purchaseMutationInProgress = false;
+                    if (typeof showToast === 'function') showToast('Lỗi phê duyệt đơn mua hàng: ' + (error?.message || error), 'error');
+                })
+                .purchaseApproveOrder({
+                    poId: po.id,
+                    expectedVersion: po.version,
+                    idempotencyKey: purchaseActionKeys[fingerprint]
+                }, token);
+            return;
+        }
+
         po.status = 'APPROVED';
         po.statusText = 'Đã duyệt';
         savePurchaseState();
         filterPurchaseOrdersTable();
 
         if (typeof showToast === 'function') {
-            showToast(`Đã phê duyệt đơn mua hàng ${po.orderNumber}! Sẵn sàng lập phiếu nhập kho.`, 'success');
+            showToast(`[PREVIEW] Đơn PO ${po.orderNumber} đã được đổi trạng thái trong dữ liệu mẫu trên trình duyệt.`, 'info');
         }
     }
 
     function deletePurchaseOrder(poId) {
+        if (isPurchaseBackendMode()) {
+            if (typeof showToast === 'function') showToast('Xóa đơn PO chưa được hỗ trợ ở chế độ dùng dữ liệu máy chủ.', 'warning');
+            return;
+        }
         if (!confirm(`Bạn có chắc chắn muốn xóa đơn mua hàng ${poId}?`)) return;
 
         purchaseOrdersList = purchaseOrdersList.filter(p => p.id !== poId);
@@ -1236,12 +1442,16 @@
         filterPurchaseOrdersTable();
 
         if (typeof showToast === 'function') {
-            showToast(`Đã xóa đơn mua hàng ${poId}!`, 'info');
+            showToast(`[PREVIEW] Đã xóa PO mẫu ${poId} trên trình duyệt.`, 'info');
         }
     }
 
     // --- 5. TẠO PHIẾU NHẬP KHO TỪ ĐƠN MUA HÀNG (KẾ THỪA MISA FLOW) ---
     function createReceiptFromCurrentPo() {
+        if (isPurchaseBackendMode()) {
+            if (typeof showToast === 'function') showToast('Hãy lưu đơn mua hàng, phê duyệt PO rồi mới tạo phiếu nhập kho.', 'warning');
+            return;
+        }
         if (!currentEditingPo) {
             savePurchaseOrder();
         }
@@ -1253,6 +1463,10 @@
         const po = purchaseOrdersList.find(p => p.id === poId || p.orderNumber === poId);
         if (!po) {
             if (typeof showToast === 'function') showToast('Không tìm thấy đơn PO ' + poId, 'error');
+            return;
+        }
+        if (isPurchaseBackendMode() && po.status !== 'APPROVED') {
+            if (typeof showToast === 'function') showToast('Chỉ đơn PO đã duyệt mới được nhập kho.', 'warning');
             return;
         }
 
@@ -1450,20 +1664,37 @@
     // --- 8. PHIẾU NHẬP KHO MUA HÀNG (MẪU 01 - VT THÔNG TƯ 200/2014/TT-BTC) ---
     function openPurchaseReceiptModal(sourcePoId) {
         initPurchaseState();
+        if (isPurchaseBackendMode() && !purchaseOrdersLoadedFromServer) {
+            if (typeof showToast === 'function') showToast('Hãy tải danh sách PO từ máy chủ trước khi lập phiếu nhập.', 'warning');
+            return;
+        }
 
         const poSelect = document.getElementById('receiptPoSelect');
         if (poSelect) {
-            poSelect.innerHTML = `<option value="">-- Lập phiếu nhập độc lập --</option>` +
-                purchaseOrdersList.map(p => `<option value="${p.id}" ${p.id === sourcePoId ? 'selected' : ''}>${p.orderNumber} - ${p.vendorName} (${formatVND(p.grandTotal)})</option>`).join('');
+            const availableOrders = isPurchaseBackendMode()
+                ? purchaseOrdersList.filter(po => po.status === 'APPROVED')
+                : purchaseOrdersList;
+            poSelect.innerHTML = `<option value="">${isPurchaseBackendMode() ? '-- Chọn PO đã duyệt --' : '-- Lập phiếu nhập độc lập --'}</option>` +
+                availableOrders.map(p => `<option value="${p.id}" ${p.id === sourcePoId ? 'selected' : ''}>${p.orderNumber} - ${p.vendorName} (${formatVND(p.grandTotal)})</option>`).join('');
         }
 
         const today = new Date().toISOString().split('T')[0];
         document.getElementById('receiptDateInput').value = today;
+        if (isPurchaseBackendMode()) {
+            document.getElementById('receiptNumberInput').value = 'Tự sinh khi ghi sổ';
+            document.getElementById('receiptNumberBadge').innerText = 'Tự sinh khi ghi sổ';
+        }
+        const addItemButton = document.getElementById('btnAddReceiptItemRow');
+        if (addItemButton) addItemButton.style.display = isPurchaseBackendMode() ? 'none' : '';
 
         if (sourcePoId) {
             poSelect.value = sourcePoId;
             loadReceiptDataFromPo();
         } else {
+            if (isPurchaseBackendMode()) {
+                if (typeof showToast === 'function') showToast('Không có PO đã duyệt để nhập kho.', 'warning');
+                return;
+            }
             // Khởi tạo phiếu độc lập
             document.getElementById('receiptVendorName').value = '';
             document.getElementById('receiptDeliverer').value = '';
@@ -1487,6 +1718,10 @@
 
         const po = purchaseOrdersList.find(p => p.id === poId);
         if (!po) return;
+        if (isPurchaseBackendMode() && po.status !== 'APPROVED') {
+            if (typeof showToast === 'function') showToast('Chỉ đơn PO đã duyệt mới được nhập kho.', 'warning');
+            return;
+        }
 
         document.getElementById('receiptVendorName').value = po.vendorName || '';
         document.getElementById('receiptDeliverer').value = po.contactPerson || 'Tài xế giao hàng NCC';
@@ -1497,19 +1732,24 @@
         tbody.innerHTML = '';
 
         let grandTotal = 0;
-        (po.items || []).forEach((item, idx) => {
-            const lineTotal = item.quantity * item.unitPrice;
+        const remainingItems = (po.items || []).filter(item =>
+            Number(item.quantity) - (Number(item.receivedQuantity) || 0) > 0
+        );
+        remainingItems.forEach((item, idx) => {
+            const remainingQuantity = Math.max(0, Number(item.quantity) - (Number(item.receivedQuantity) || 0));
+            const lineTotal = remainingQuantity * item.unitPrice;
             grandTotal += lineTotal;
             const tr = document.createElement('tr');
             tr.className = 'hover:bg-slate-50 transition border-b border-slate-100 receipt-item-row';
+            if (item.lineId) tr.dataset.poLineId = item.lineId;
             tr.innerHTML = `
                 <td class="p-2.5 text-center text-slate-400 font-mono">${idx + 1}</td>
-                <td class="p-2.5 font-mono font-bold text-slate-800">${item.code}</td>
-                <td class="p-2.5 font-medium text-slate-800">${item.name}</td>
-                <td class="p-2.5 text-center font-bold text-slate-600">${item.unit}</td>
-                <td class="p-2.5 text-right font-mono font-bold text-slate-600">${item.quantity}</td>
+                <td class="p-2.5 font-mono font-bold text-slate-800">${purchaseEscapeHtml(item.code)}</td>
+                <td class="p-2.5 font-medium text-slate-800">${purchaseEscapeHtml(item.name)}</td>
+                <td class="p-2.5 text-center font-bold text-slate-600">${purchaseEscapeHtml(item.unit)}</td>
+                <td class="p-2.5 text-right font-mono font-bold text-slate-600">${remainingQuantity}</td>
                 <td class="p-2.5 text-right">
-                    <input type="number" min="0" step="any" value="${item.quantity}" oninput="recalculateReceiptGrandTotal()" class="w-24 p-1.5 border border-orange-400 rounded text-xs text-right font-mono font-bold text-orange-900 bg-orange-50/50 receipt-actual-qty">
+                    <input type="number" min="0" step="any" value="${remainingQuantity}" oninput="recalculateReceiptGrandTotal()" class="w-24 p-1.5 border border-orange-400 rounded text-xs text-right font-mono font-bold text-orange-900 bg-orange-50/50 receipt-actual-qty">
                 </td>
                 <td class="p-2.5 text-right font-mono text-slate-700 receipt-unit-price" data-price="${item.unitPrice}">${formatVND(item.unitPrice)}</td>
                 <td class="p-2.5 text-right font-mono font-black text-orange-800 receipt-line-total">${formatVND(lineTotal)}</td>
@@ -1524,7 +1764,7 @@
             tbody.appendChild(tr);
         });
 
-        document.getElementById('receiptRowCount').innerText = `Tổng số: ${po.items.length} mặt hàng`;
+        document.getElementById('receiptRowCount').innerText = `Tổng số: ${remainingItems.length} mặt hàng còn phải nhập`;
         document.getElementById('receiptGrandTotal').innerText = formatVND(grandTotal);
     }
 
@@ -1580,6 +1820,79 @@
         const poId = document.getElementById('receiptPoSelect')?.value;
         const receiptNumber = document.getElementById('receiptNumberInput')?.value || 'PNK-MH-260001';
 
+        if (isPurchaseBackendMode()) {
+            if (purchaseMutationInProgress) return;
+            const token = getPurchaseSessionToken();
+            const po = purchaseOrdersList.find(item => item.id === poId);
+            if (!token) {
+                if (typeof showToast === 'function') showToast('Phiên mua hàng hết hạn. Vui lòng đăng nhập lại.', 'error');
+                return;
+            }
+            if (!poId || !po || po.status !== 'APPROVED') {
+                if (typeof showToast === 'function') showToast('Phiếu nhập chỉ được ghi sổ từ đơn PO đã duyệt.', 'error');
+                return;
+            }
+            const lines = [];
+            document.querySelectorAll('#receiptItemsTableBody tr').forEach(row => {
+                const lineId = row.dataset.poLineId || '';
+                const input = row.querySelector('.receipt-actual-qty');
+                const quantity = Number(input?.value);
+                if (lineId && (quantity > 0 || !Number.isFinite(quantity))) lines.push({ lineId, quantity });
+            });
+            const request = {
+                poId: poId,
+                warehouse: document.getElementById('receiptWarehouseSelect')?.value || '',
+                receiptDate: document.getElementById('receiptDateInput')?.value || '',
+                deliverer: document.getElementById('receiptDeliverer')?.value.trim() || '',
+                lines: lines
+            };
+            const fingerprint = JSON.stringify(request);
+            if (!currentReceiptSaveKey || currentReceiptSaveFingerprint !== fingerprint) {
+                currentReceiptSaveKey = createPurchaseIdempotencyKey();
+                currentReceiptSaveFingerprint = fingerprint;
+            }
+            request.idempotencyKey = currentReceiptSaveKey;
+            purchaseMutationInProgress = true;
+            const saveButton = document.querySelector('#purchaseReceiptModal button[onclick="savePurchaseReceipt()"]');
+            if (saveButton) {
+                saveButton.disabled = true;
+                saveButton.dataset.originalText = saveButton.innerHTML;
+                saveButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang ghi sổ...';
+            }
+            google.script.run
+                .withSuccessHandler(res => {
+                    purchaseMutationInProgress = false;
+                    if (saveButton) {
+                        saveButton.disabled = false;
+                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
+                    }
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast(res?.message || 'Máy chủ từ chối ghi sổ phiếu nhập.', 'error');
+                        return;
+                    }
+                    const receiptId = res.data?.receiptId || receiptNumber;
+                    const receiptNumberInput = document.getElementById('receiptNumberInput');
+                    if (receiptNumberInput) receiptNumberInput.value = receiptId;
+                    const receiptNumberBadge = document.getElementById('receiptNumberBadge');
+                    if (receiptNumberBadge) receiptNumberBadge.innerText = receiptId;
+                    currentReceiptSaveKey = '';
+                    currentReceiptSaveFingerprint = '';
+                    closePurchaseReceiptModal();
+                    refreshPurchaseOrdersList();
+                    if (typeof showToast === 'function') showToast(res.message, 'success');
+                })
+                .withFailureHandler(error => {
+                    purchaseMutationInProgress = false;
+                    if (saveButton) {
+                        saveButton.disabled = false;
+                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
+                    }
+                    if (typeof showToast === 'function') showToast('Lỗi ghi sổ phiếu nhập: ' + (error?.message || error), 'error');
+                })
+                .purchasePostReceipt(request, token);
+            return;
+        }
+
         // Cập nhật trạng thái PO thành RECEIVED nếu có liên kết PO
         if (poId) {
             const po = purchaseOrdersList.find(p => p.id === poId);
@@ -1594,7 +1907,7 @@
 
         closePurchaseReceiptModal();
         if (typeof showToast === 'function') {
-            showToast(`Đã ghi sổ Phiếu nhập kho ${receiptNumber} Mẫu 01-VT Thông tư 200/133 thành công!`, 'success');
+            showToast(`[PREVIEW] Phiếu nhập kho ${receiptNumber} chỉ cập nhật dữ liệu mẫu trên trình duyệt.`, 'info');
         }
     }
 
@@ -1826,9 +2139,9 @@
                         <div style="font-size: 12px;">Mã số thuế: 0303822188 | Hotline: 1900 636 449</div>
                     </div>
                     <div style="text-align: right; font-size: 12px;">
-                        <div style="font-weight: bold; font-size: 13px;">Số Đơn PO: ${po.orderNumber}</div>
-                        <div>Ngày lập: ${po.orderDate}</div>
-                        <div>Hạn giao: ${po.deliveryDate}</div>
+                        <div style="font-weight: bold; font-size: 13px;">Số Đơn PO: ${purchaseEscapeHtml(po.orderNumber)}</div>
+                        <div>Ngày lập: ${purchaseEscapeHtml(po.orderDate)}</div>
+                        <div>Hạn giao: ${purchaseEscapeHtml(po.deliveryDate)}</div>
                     </div>
                 </div>
 
@@ -1842,19 +2155,19 @@
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px; font-size: 12px;">
                     <div style="border: 1px solid #ccc; padding: 10px; border-radius: 4px;">
                         <div style="font-weight: bold; text-transform: uppercase; margin-bottom: 5px;">BÊN BÁN (NHÀ CUNG CẤP):</div>
-                        <div><strong>Đơn vị:</strong> ${po.vendorName}</div>
-                        <div><strong>Mã số thuế:</strong> ${po.vendorTaxId}</div>
-                        <div><strong>Địa chỉ:</strong> ${po.vendorAddress}</div>
-                        <div><strong>Người liên hệ:</strong> ${po.contactPerson} - ĐT: ${po.phone}</div>
-                        <div><strong>Tài khoản:</strong> ${po.bankAccount}</div>
+                        <div><strong>Đơn vị:</strong> ${purchaseEscapeHtml(po.vendorName)}</div>
+                        <div><strong>Mã số thuế:</strong> ${purchaseEscapeHtml(po.vendorTaxId)}</div>
+                        <div><strong>Địa chỉ:</strong> ${purchaseEscapeHtml(po.vendorAddress)}</div>
+                        <div><strong>Người liên hệ:</strong> ${purchaseEscapeHtml(po.contactPerson)} - ĐT: ${purchaseEscapeHtml(po.phone)}</div>
+                        <div><strong>Tài khoản:</strong> ${purchaseEscapeHtml(po.bankAccount)}</div>
                     </div>
                     <div style="border: 1px solid #ccc; padding: 10px; border-radius: 4px;">
                         <div style="font-weight: bold; text-transform: uppercase; margin-bottom: 5px;">BÊN MUA &amp; ĐỊA ĐIỂM GIAO:</div>
-                        <div><strong>Kho nhận hàng:</strong> ${po.warehouse}</div>
-                        <div><strong>Điều khoản thanh toán:</strong> ${po.paymentTerm}</div>
-                        <div><strong>Nhân viên phụ trách:</strong> ${po.buyerStaff}</div>
+                        <div><strong>Kho nhận hàng:</strong> ${purchaseEscapeHtml(po.warehouse)}</div>
+                        <div><strong>Điều khoản thanh toán:</strong> ${purchaseEscapeHtml(po.paymentTerm)}</div>
+                        <div><strong>Nhân viên phụ trách:</strong> ${purchaseEscapeHtml(po.buyerStaff)}</div>
                         <div><strong>Hóa đơn GTGT:</strong> HĐĐT theo Nghị định 123/2020/NĐ-CP</div>
-                        <div><strong>Ghi chú đơn hàng:</strong> ${po.note}</div>
+                        <div><strong>Ghi chú đơn hàng:</strong> ${purchaseEscapeHtml(po.note)}</div>
                     </div>
                 </div>
 
@@ -1877,9 +2190,9 @@
                         ${(po.items || []).map((it, idx) => `
                             <tr>
                                 <td style="border: 1px solid #000; padding: 6px; text-align: center;">${idx + 1}</td>
-                                <td style="border: 1px solid #000; padding: 6px; font-family: monospace; text-align: center;">${it.code}</td>
-                                <td style="border: 1px solid #000; padding: 6px;">${it.name}</td>
-                                <td style="border: 1px solid #000; padding: 6px; text-align: center;">${it.unit}</td>
+                                <td style="border: 1px solid #000; padding: 6px; font-family: monospace; text-align: center;">${purchaseEscapeHtml(it.code)}</td>
+                                <td style="border: 1px solid #000; padding: 6px;">${purchaseEscapeHtml(it.name)}</td>
+                                <td style="border: 1px solid #000; padding: 6px; text-align: center;">${purchaseEscapeHtml(it.unit)}</td>
                                 <td style="border: 1px solid #000; padding: 6px; text-align: right; font-weight: bold;">${it.quantity}</td>
                                 <td style="border: 1px solid #000; padding: 6px; text-align: right;">${formatVND(it.unitPrice)}</td>
                                 <td style="border: 1px solid #000; padding: 6px; text-align: right;">${it.discountPercent}%</td>
@@ -1918,13 +2231,13 @@
                         <div style="font-weight: bold;">ĐẠI DIỆN BÊN BÁN</div>
                         <div style="font-style: italic; font-size: 11px;">(Ký, ghi rõ họ tên &amp; đóng dấu)</div>
                         <div style="height: 70px;"></div>
-                        <div style="font-weight: bold;">${po.contactPerson || 'Đại diện NCC'}</div>
+                        <div style="font-weight: bold;">${purchaseEscapeHtml(po.contactPerson || 'Đại diện NCC')}</div>
                     </div>
                     <div>
                         <div style="font-weight: bold;">NGƯỜI LẬP ĐƠN (BUYER)</div>
                         <div style="font-style: italic; font-size: 11px;">(Ký và ghi rõ họ tên)</div>
                         <div style="height: 70px;"></div>
-                        <div style="font-weight: bold;">${po.buyerStaff || 'admin'}</div>
+                        <div style="font-weight: bold;">${purchaseEscapeHtml(po.buyerStaff || 'admin')}</div>
                     </div>
                     <div>
                         <div style="font-weight: bold;">GIÁM ĐỐC / TRƯỞNG PHÒNG THU MUA</div>
@@ -1962,11 +2275,11 @@
             return `
                 <tr>
                     <td style="border: 1px solid #000; padding: 6px; text-align: center;">${idx + 1}</td>
-                    <td style="border: 1px solid #000; padding: 6px;">${name}</td>
-                    <td style="border: 1px solid #000; padding: 6px; font-family: monospace; text-align: center;">${code}</td>
-                    <td style="border: 1px solid #000; padding: 6px; text-align: center;">${unit}</td>
-                    <td style="border: 1px solid #000; padding: 6px; text-align: right;">${docQty}</td>
-                    <td style="border: 1px solid #000; padding: 6px; text-align: right; font-weight: bold;">${actualQty}</td>
+                    <td style="border: 1px solid #000; padding: 6px;">${purchaseEscapeHtml(name)}</td>
+                    <td style="border: 1px solid #000; padding: 6px; font-family: monospace; text-align: center;">${purchaseEscapeHtml(code)}</td>
+                    <td style="border: 1px solid #000; padding: 6px; text-align: center;">${purchaseEscapeHtml(unit)}</td>
+                    <td style="border: 1px solid #000; padding: 6px; text-align: right;">${purchaseEscapeHtml(docQty)}</td>
+                    <td style="border: 1px solid #000; padding: 6px; text-align: right; font-weight: bold;">${purchaseEscapeHtml(actualQty)}</td>
                     <td style="border: 1px solid #000; padding: 6px; text-align: right;">${formatVND(price)}</td>
                     <td style="border: 1px solid #000; padding: 6px; text-align: right; font-weight: bold;">${formatVND(lineTotal)}</td>
                 </tr>
@@ -1997,17 +2310,17 @@
                 <!-- Tiêu Đề Phiếu Nhập Kho -->
                 <div style="text-align: center; margin: 15px 0;">
                     <h1 style="font-size: 20px; font-weight: bold; text-transform: uppercase; margin: 0;">PHIẾU NHẬP KHO MUA HÀNG</h1>
-                    <div style="font-size: 12px; margin-top: 4px;">Ngày lập: ${receiptDate}</div>
-                    <div style="font-size: 12px; font-weight: bold; margin-top: 2px;">Số phiếu: ${receiptNumber} ${poId ? `• Kèm theo đơn PO: ${poId}` : ''}</div>
+                    <div style="font-size: 12px; margin-top: 4px;">Ngày lập: ${purchaseEscapeHtml(receiptDate)}</div>
+                    <div style="font-size: 12px; font-weight: bold; margin-top: 2px;">Số phiếu: ${purchaseEscapeHtml(receiptNumber)} ${poId ? `• Kèm theo đơn PO: ${purchaseEscapeHtml(poId)}` : ''}</div>
                     <div style="font-size: 12px; margin-top: 2px;">Nợ TK: <strong>1561, 1331</strong> | Có TK: <strong>331</strong></div>
                 </div>
 
                 <!-- Thông Tin Nhập Hàng -->
                 <div style="font-size: 12px; margin-bottom: 15px; space-y: 4px;">
-                    <div>- Họ và tên người giao hàng: <strong>${deliverer}</strong></div>
-                    <div>- Nhà cung cấp / Đơn vị bán: <strong>${vendorName}</strong></div>
-                    <div>- Theo lệnh mua hàng số: <strong>${poId || 'Nhập mua trực tiếp'}</strong></div>
-                    <div>- Nhập tại kho: <strong>${warehouse}</strong></div>
+                    <div>- Họ và tên người giao hàng: <strong>${purchaseEscapeHtml(deliverer)}</strong></div>
+                    <div>- Nhà cung cấp / Đơn vị bán: <strong>${purchaseEscapeHtml(vendorName)}</strong></div>
+                    <div>- Theo lệnh mua hàng số: <strong>${purchaseEscapeHtml(poId || 'Nhập mua trực tiếp')}</strong></div>
+                    <div>- Nhập tại kho: <strong>${purchaseEscapeHtml(warehouse)}</strong></div>
                 </div>
 
                 <!-- Bảng Kê Vật Tư Hàng Hóa -->
@@ -2112,6 +2425,7 @@
     window.exportPurchaseOrdersExcel = exportPurchaseOrdersExcel;
     window.toggleSelectAllPo = toggleSelectAllPo;
     window.refreshPurchaseOrdersList = refreshPurchaseOrdersList;
+    window.setupPurchaseBackend = setupPurchaseBackend;
 
     // Vendor Directory exports
     window.openVendorDirectoryModal = openVendorDirectoryModal;

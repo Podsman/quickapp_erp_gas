@@ -1,7 +1,7 @@
 # Shared ERP Purchase Backend Design
 
 **Date:** 2026-10-22
-**Status:** Design approved; implementation pending user review of this document
+**Status:** Approved for the isolated purchase-workflow implementation
 
 ## Goal
 

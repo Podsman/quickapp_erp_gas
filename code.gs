@@ -998,8 +998,11 @@ function getUserStoreDetails(username) {
 }
 
 function loginUser(username, password) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = SpreadsheetApp.getActiveSpreadsheet() ||
+    (typeof getMasterSpreadsheet === "function" ? getMasterSpreadsheet() : null);
+  if (!ss) return { success: false, message: "Không truy cập được bảng dữ liệu người dùng." };
   const sheet = ss.getSheetByName("Users");
+  if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
   const data = sheet.getDataRange().getValues();
 
   for (let i = 1; i < data.length; i++) {
@@ -1008,12 +1011,21 @@ function loginUser(username, password) {
       const userRole = data[i][2] || "staff";
       const storeCode = data[i][4] ? String(data[i][4]).trim().toUpperCase() : "ALL";
       const storeName = resolveStoreName(storeCode, data[i][0]);
+      var purchaseSession = "";
+      try {
+        purchaseSession = createPurchaseSession_(String(data[i][0]));
+      } catch (sessionError) {
+        Logger.log("Unable to create purchase session: " + String(sessionError && sessionError.message || sessionError));
+        return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
+      }
+      if (!purchaseSession) return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
       return { 
         success: true, 
         username: String(data[i][0]), 
         role: userRole,
         store: storeCode,
-        storeName: storeName
+        storeName: storeName,
+        purchaseSession: purchaseSession
       };
     }
   }
