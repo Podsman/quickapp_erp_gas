@@ -1,0 +1,748 @@
+const RETAIL_POS_SCHEMA_VERSION_ = 1;
+const RETAIL_POS_ALLOWED_ROLES_ = [
+  'admin', 'superadmin', 'manager', 'storemanager', 'store_manager',
+  'cashier', 'pos', 'retail', 'staff', 'employee'
+];
+const RETAIL_POS_SHEETS_ = {
+  branches: {
+    name: 'RetailPOSBranches',
+    headers: ['Branch', 'Warehouse', 'PriceRegion', 'Enabled', 'AllowedRegisters']
+  },
+  sales: {
+    name: 'RetailPOSSales',
+    headers: [
+      'SchemaVersion', 'SaleId', 'BusinessDate', 'Timestamp', 'Branch', 'Warehouse',
+      'Register', 'Cashier', 'CustomerName', 'Status', 'Subtotal', 'Discount',
+      'Tax', 'GrandTotal', 'PaymentStatus', 'PaymentMethod', 'IdempotencyKey',
+      'RequestHash', 'VatRequestJson', 'VatRequestStatus', 'RecoveryMessage'
+    ]
+  },
+  lines: {
+    name: 'RetailPOSSaleLines',
+    headers: [
+      'SchemaVersion', 'SaleId', 'LineId', 'Sku', 'Name', 'Unit', 'Quantity',
+      'UnitPrice', 'LineDiscount', 'BillDiscount', 'TaxRuleId', 'TaxRate',
+      'TaxableAmount', 'VatAmount', 'GrossAmount'
+    ]
+  },
+  payments: {
+    name: 'RetailPOSPayments',
+    headers: [
+      'SchemaVersion', 'PaymentId', 'SaleId', 'Method', 'AmountDue',
+      'AmountReceived', 'Change', 'Status', 'RecordedBy', 'RecordedAt', 'Reference'
+    ]
+  },
+  taxRates: {
+    name: 'RetailPOSTaxRates',
+    headers: [
+      'SchemaVersion', 'RuleId', 'Sku', 'RatePercent', 'EffectiveFrom',
+      'EffectiveToExclusive', 'TaxCategory', 'LegalBasis', 'Active',
+      'CreatedBy', 'CreatedAt'
+    ]
+  },
+  audit: {
+    name: 'ErpAuditLog',
+    headers: [
+      'SchemaVersion', 'EventId', 'Timestamp', 'Actor', 'Branch', 'Action',
+      'EntityType', 'EntityId', 'Summary'
+    ]
+  },
+  warehouse: {
+    name: 'WarehouseLog',
+    headers: [
+      'Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity',
+      'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp'
+    ]
+  }
+};
+
+function retailPosResult_(success, code, message, data) {
+  var result = { success: success, code: code, message: message };
+  if (success && data !== undefined) result.data = data;
+  return result;
+}
+
+function retailPosFailureDetails_(code, message, data) {
+  return { success: false, code: code, message: message, data: data };
+}
+
+function retailPosActor_(token, adminOnly) {
+  var resolved = getPurchaseActor_(token, adminOnly
+    ? ['admin', 'superadmin']
+    : RETAIL_POS_ALLOWED_ROLES_);
+  if (resolved.error) throw resolved.error;
+  return resolved.actor;
+}
+
+function retailPosGetSpreadsheet_() {
+  return getPurchaseSpreadsheet_();
+}
+
+function retailPosEnsureSheet_(spreadsheet, key, createMissing) {
+  var definition = RETAIL_POS_SHEETS_[key];
+  var sheet = spreadsheet.getSheetByName(definition.name);
+  if (!sheet && createMissing) {
+    sheet = spreadsheet.insertSheet(definition.name);
+    sheet.appendRow(definition.headers);
+  }
+  if (!sheet) throw new Error('SCHEMA_MISMATCH:' + definition.name + ' chưa được khởi tạo.');
+  if (sheet.getLastRow() === 0) {
+    if (!createMissing) throw new Error('SCHEMA_MISMATCH:' + definition.name + ' thiếu tiêu đề.');
+    sheet.appendRow(definition.headers);
+  }
+  if (sheet.getLastColumn() < definition.headers.length) {
+    throw new Error('SCHEMA_MISMATCH:' + definition.name + ' thiếu cột bắt buộc.');
+  }
+  var actual = sheet.getRange(1, 1, 1, definition.headers.length).getValues()[0];
+  for (var i = 0; i < definition.headers.length; i++) {
+    if (String(actual[i] || '').trim() !== definition.headers[i]) {
+      throw new Error('SCHEMA_MISMATCH:' + definition.name + ' có tiêu đề không khớp tại cột ' + (i + 1) + '.');
+    }
+  }
+  return sheet;
+}
+
+function setupRetailPosSheets(token) {
+  try {
+    retailPosActor_(token, true);
+    var spreadsheet = retailPosGetSpreadsheet_();
+    Object.keys(RETAIL_POS_SHEETS_).forEach(function(key) {
+      retailPosEnsureSheet_(spreadsheet, key, true);
+    });
+    return retailPosResult_(true, 'OK', 'Đã kiểm tra cấu trúc dữ liệu POS.');
+  } catch (error) {
+    if (error && error.success === false) return error;
+    console.error('setupRetailPosSheets failed: ' + String(error && error.message || error));
+    return retailPosResult_(false, 'SETUP_FAILED', String(error && error.message || error));
+  }
+}
+
+function saveRetailPosBranchConfig(payload, token) {
+  var lock;
+  try {
+    var actor = retailPosActor_(token, true);
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu chi nhánh không hợp lệ.');
+    var branch = String(payload.branch || '').trim().toUpperCase();
+    var warehouse = String(payload.warehouse || '').trim().toUpperCase();
+    var priceRegion = String(payload.priceRegion || '').trim().toUpperCase();
+    var registers = Array.isArray(payload.registers)
+      ? payload.registers.map(function(value) { return String(value || '').trim(); }).filter(Boolean)
+      : [];
+    if (!/^[A-Z0-9_-]{2,30}$/.test(branch) || !warehouse ||
+        !['HN', 'HCM'].includes(priceRegion) || !registers.length ||
+        registers.length > 50 || registers.some(function(value) { return value.length > 80; })) {
+      throw new Error('INVALID_BRANCH_CONFIGURATION: Cần mã chi nhánh, kho, vùng giá HN/HCM và ít nhất một quầy POS.');
+    }
+    var uniqueRegisters = {};
+    registers.forEach(function(value) { uniqueRegisters[value.toLowerCase()] = value; });
+    registers = Object.keys(uniqueRegisters).map(function(key) { return uniqueRegisters[key]; });
+
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var sheet = retailPosEnsureSheet_(spreadsheet, 'branches', false);
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    var rows = sheet.getDataRange().getValues();
+    var matches = [];
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim().toUpperCase() === branch) matches.push(i + 1);
+    }
+    if (matches.length > 1) throw new Error('BRANCH_CONFIGURATION: Có nhiều cấu hình trùng chi nhánh; cần đối soát trước khi lưu.');
+    var config = [branch, warehouse, priceRegion, payload.enabled !== false, registers.join(',')];
+    if (matches.length === 1) {
+      sheet.getRange(matches[0], 1, 1, config.length).setValues([config]);
+    } else {
+      sheet.appendRow(config);
+    }
+    var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
+    audit.appendRow([
+      RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), new Date(), actor.username, branch,
+      'POS_BRANCH_CONFIGURED', 'RetailPOSBranch', branch, 'POS branch, warehouse, price region and registers configured'
+    ]);
+    return retailPosResult_(true, 'OK', 'Đã lưu cấu hình chi nhánh POS.');
+  } catch (error) {
+    if (error && error.success === false) return error;
+    var raw = String(error && error.message || error);
+    var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'BRANCH_CONFIG_FAILED';
+    console.error('saveRetailPosBranchConfig failed: ' + raw);
+    return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể lưu cấu hình chi nhánh POS.');
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (releaseError) {
+        console.error('Unable to release branch configuration lock: ' + String(releaseError && releaseError.message || releaseError));
+      }
+    }
+  }
+}
+
+function retailPosNormalizeDate_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, 'Asia/Bangkok', 'yyyy-MM-dd');
+  }
+  var text = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+}
+
+function retailPosGetBranchConfig_(branch, sheet) {
+  var data = sheet.getDataRange().getValues();
+  var matches = [];
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0] || '').trim().toUpperCase() === branch) matches.push(data[i]);
+  }
+  if (matches.length !== 1) throw new Error('BRANCH_CONFIGURATION: Chi nhánh POS chưa được cấu hình duy nhất.');
+  var row = matches[0];
+  var enabled = String(row[3]).trim().toLowerCase();
+  if (!['true', '1', 'yes', 'active', 'enabled', 'đang sử dụng'].includes(enabled)) {
+    throw new Error('BRANCH_DISABLED: Chi nhánh POS chưa được kích hoạt.');
+  }
+  var region = String(row[2] || '').trim().toUpperCase();
+  if (!['HN', 'HCM'].includes(region) || !String(row[1] || '').trim()) {
+    throw new Error('BRANCH_CONFIGURATION: Thiếu kho hoặc vùng giá HN/HCM.');
+  }
+  var registers = String(row[4] || '').split(/[,;|]/).map(function(value) {
+    return value.trim().toLowerCase();
+  }).filter(Boolean);
+  if (!registers.length) throw new Error('BRANCH_CONFIGURATION: Chưa cấu hình quầy POS được phép.');
+  return { warehouse: String(row[1]).trim(), priceRegion: region, registers: registers };
+}
+
+function retailPosValidateRegister_(register, branchConfig) {
+  if (!register || register.length > 80 || branchConfig.registers.indexOf(register.toLowerCase()) === -1) {
+    throw new Error('REGISTER_FORBIDDEN: Quầy POS không được cấu hình cho chi nhánh này.');
+  }
+}
+
+function retailPosFindProduct_(sku, branchConfig) {
+  var sheet = typeof getMasterDataSheet_ === 'function'
+    ? getMasterDataSheet_()
+    : retailPosGetSpreadsheet_().getSheetByName('MasterData');
+  if (!sheet || sheet.getLastRow() < 2) throw new Error('PRODUCT_CATALOG_UNAVAILABLE: Không truy cập được danh mục hàng hóa.');
+  var values = sheet.getDataRange().getValues();
+  var headers = values[0].map(function(value) { return String(value || '').trim(); });
+  var lower = headers.map(function(value) { return value.toLowerCase(); });
+  var codeIdx = lower.findIndex(function(value) {
+    return ['product id', 'item number', 'item code', 'mã hàng', 'mã sp', 'sku', 'code'].includes(value);
+  });
+  var nameIdx = lower.findIndex(function(value) {
+    return value.includes('product name') || value.includes('item name') ||
+      value.includes('tên hàng') || value.includes('tên sp');
+  });
+  var unitIdx = lower.findIndex(function(value) {
+    return value === 'unit' || value.includes('inventory unit') || value.includes('đvt');
+  });
+  var statusIdx = lower.findIndex(function(value) {
+    return value.includes('purchasing status') || value === 'status';
+  });
+  var priceIdx = lower.findIndex(function(value) {
+    var hasRegion = branchConfig.priceRegion === 'HN'
+      ? (value.includes('hanoi') || value.includes('hn'))
+      : (value.includes('hcm') || value.includes('saigon') || value.includes('hồ chí minh'));
+    return hasRegion &&
+      value.includes('price') && !value.includes('exclude') &&
+      !value.includes('currency') && !value.includes('unit');
+  });
+  if (codeIdx < 0 || nameIdx < 0 || unitIdx < 0 || priceIdx < 0) {
+    throw new Error('PRODUCT_SCHEMA: Danh mục thiếu mã hàng, tên, đơn vị hoặc cột giá ' + branchConfig.priceRegion + '.');
+  }
+  var matches = [];
+  for (var i = 1; i < values.length; i++) {
+    var productCode = String(values[i][codeIdx] || '').trim().replace(/^MS\s+D365\s+FO\s+/i, '').toUpperCase();
+    if (productCode !== sku) continue;
+    var status = statusIdx < 0 ? '' : String(values[i][statusIdx] || '').trim().toLowerCase();
+    if (['discontinued', 'canceled', 'cancelled', 'ngừng kinh doanh', 'đã hủy'].includes(status)) continue;
+    matches.push(values[i]);
+  }
+  if (matches.length !== 1) throw new Error('PRODUCT_NOT_FOUND: Mã hàng không tồn tại hoặc bị trùng: ' + sku);
+  var priceValue = matches[0][priceIdx];
+  var price = typeof priceValue === 'number' ? priceValue : Number(String(priceValue || '').trim().replace(/[^\d.-]/g, ''));
+  if (!isFinite(price) || price < 0 || Math.floor(price) !== price) {
+    throw new Error('PRODUCT_PRICE: Giá bán chưa hợp lệ cho mã hàng ' + sku + '.');
+  }
+  var name = String(matches[0][nameIdx] || '').trim();
+  var unit = String(matches[0][unitIdx] || '').trim();
+  if (!name || !unit || price === 0) throw new Error('PRODUCT_CONFIGURATION: Thiếu tên, đơn vị hoặc giá bán cho mã hàng ' + sku + '.');
+  return { sku: sku, name: name, unit: unit, price: price };
+}
+
+function retailPosFindTaxRule_(sku, businessDate, sheet) {
+  var rows = sheet.getDataRange().getValues();
+  var matches = [];
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row[2] || '').trim().toUpperCase() !== sku) continue;
+    var active = String(row[8]).trim().toLowerCase();
+    if (!['true', '1', 'yes', 'active', 'enabled'].includes(active)) continue;
+    var from = retailPosNormalizeDate_(row[4]);
+    var to = row[5] ? retailPosNormalizeDate_(row[5]) : '';
+    if (!from || (row[5] && !to)) throw new Error('TAX_CONFIGURATION: Ngày hiệu lực không hợp lệ cho ' + sku + '.');
+    if (from <= businessDate && (!to || businessDate < to)) matches.push(row);
+  }
+  if (matches.length !== 1) {
+    throw new Error(matches.length
+      ? 'TAX_OVERLAP: Có nhiều mức thuế hiệu lực cho mã hàng ' + sku + '.'
+      : 'TAX_RATE_MISSING: Chưa có mức thuế hiệu lực cho mã hàng ' + sku + ' tại ngày bán.');
+  }
+  var rate = Number(matches[0][3]);
+  if (!isFinite(rate) || rate < 0 || rate > 100) throw new Error('TAX_CONFIGURATION: Thuế suất không hợp lệ cho ' + sku + '.');
+  return {
+    id: String(matches[0][1]),
+    rate: rate / 100
+  };
+}
+
+function retailPosQuantity_(value) {
+  var number = Number(value);
+  if (!isFinite(number) || number <= 0 || Math.round(number * 1000) !== number * 1000) {
+    throw new Error('INVALID_QUANTITY: Số lượng phải lớn hơn 0 và tối đa 3 chữ số thập phân.');
+  }
+  return number;
+}
+
+function retailPosCalculateLines_(items, billDiscount, businessDate, branchConfig, taxSheet, actor) {
+  if (!Array.isArray(items) || items.length < 1 || items.length > 100) {
+    throw new Error('INVALID_LINES: Đơn hàng phải có từ 1 đến 100 dòng hàng.');
+  }
+  var mayDiscount = ['admin', 'superadmin', 'manager', 'storemanager', 'store_manager'].includes(actor.role);
+  var lines = [];
+  var subtotal = 0;
+  var lineDiscountTotal = 0;
+  items.forEach(function(input) {
+    var sku = String(input && input.sku || '').trim().toUpperCase();
+    if (!sku || sku.length > 80) throw new Error('INVALID_SKU: Mã hàng không hợp lệ.');
+    var product = retailPosFindProduct_(sku, branchConfig);
+    var quantity = retailPosQuantity_(input.quantity);
+    var grossBeforeDiscount = Math.round(product.price * quantity);
+    var discount = Number(input.discountAmount || 0);
+    if (!isFinite(discount) || discount < 0 || Math.floor(discount) !== discount || discount > grossBeforeDiscount) {
+      throw new Error('INVALID_DISCOUNT: Chiết khấu dòng không hợp lệ.');
+    }
+    if (discount > 0 && !mayDiscount) throw new Error('FORBIDDEN_DISCOUNT: Vai trò hiện tại không được áp dụng chiết khấu.');
+    var taxRule = retailPosFindTaxRule_(sku, businessDate, taxSheet);
+    lines.push({
+      sku: sku,
+      name: product.name,
+      unit: product.unit,
+      quantity: quantity,
+      unitPrice: product.price,
+      lineDiscount: discount,
+      netBeforeBillDiscount: grossBeforeDiscount - discount,
+      billDiscount: 0,
+      taxRuleId: taxRule.id,
+      taxRate: taxRule.rate
+    });
+    subtotal += grossBeforeDiscount;
+    lineDiscountTotal += discount;
+  });
+  var maxBillDiscount = subtotal - lineDiscountTotal;
+  billDiscount = Number(billDiscount || 0);
+  if (!isFinite(billDiscount) || billDiscount < 0 || Math.floor(billDiscount) !== billDiscount || billDiscount > maxBillDiscount) {
+    throw new Error('INVALID_DISCOUNT: Chiết khấu hóa đơn không hợp lệ.');
+  }
+  if (billDiscount > 0 && !mayDiscount) throw new Error('FORBIDDEN_DISCOUNT: Vai trò hiện tại không được áp dụng chiết khấu.');
+  var taxableBase = maxBillDiscount;
+  var allocatedDiscount = 0;
+  var tax = 0;
+  lines.forEach(function(line, index) {
+    var allocated = taxableBase && billDiscount
+      ? (index === lines.length - 1
+        ? billDiscount - allocatedDiscount
+        : Math.round(billDiscount * line.netBeforeBillDiscount / taxableBase))
+      : 0;
+    allocatedDiscount += allocated;
+    line.billDiscount = allocated;
+    line.taxableAmount = line.netBeforeBillDiscount - allocated;
+    line.vatAmount = Math.round(line.taxableAmount * line.taxRate);
+    line.grossAmount = line.taxableAmount + line.vatAmount;
+    tax += line.vatAmount;
+  });
+  return {
+    lines: lines,
+    subtotal: subtotal,
+    discount: lineDiscountTotal + billDiscount,
+    lineDiscounts: lineDiscountTotal,
+    billDiscount: billDiscount,
+    tax: tax,
+    total: lines.reduce(function(sum, line) { return sum + line.grossAmount; }, 0)
+  };
+}
+
+function retailPosAvailableStock_(warehouse, sku, sheet) {
+  if (sheet.getLastRow() < 2) return 0;
+  var rows = sheet.getDataRange().getValues();
+  var stock = 0;
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row[2] || '').trim().toUpperCase() !== sku ||
+        String(row[7] || '').trim().toUpperCase() !== warehouse.toUpperCase()) continue;
+    var action = String(row[1] || '').trim().toUpperCase();
+    var status = String(row[11] || '').trim().toUpperCase();
+    var quantity = Number(row[5]);
+    if (!isFinite(quantity) || quantity < 0) continue;
+    if (['IMPORT', 'RETURN', 'NHẬP'].includes(action)) stock += quantity;
+    if (['EXPORT', 'XUẤT'].includes(action) && ['DONE', 'HOÀN THÀNH'].includes(status)) stock -= quantity;
+  }
+  return stock;
+}
+
+function retailPosNormalizeVatRequest_(request) {
+  if (request === null || request === undefined) return null;
+  if (typeof request !== 'object' || Array.isArray(request)) {
+    throw new Error('INVALID_VAT_REQUEST: Thông tin yêu cầu hóa đơn không hợp lệ.');
+  }
+  var normalized = {
+    buyerType: String(request.buyerType || 'INDIVIDUAL').trim().toUpperCase(),
+    email: String(request.email || '').trim().substring(0, 254),
+    taxCode: String(request.taxCode || '').trim().substring(0, 30),
+    idCard: String(request.idCard || '').trim().substring(0, 30),
+    buyerName: String(request.buyerName || '').trim().substring(0, 200),
+    companyName: String(request.companyName || '').trim().substring(0, 200),
+    address: String(request.address || '').trim().substring(0, 500),
+    phone: String(request.phone || '').trim().substring(0, 30),
+    note: String(request.note || '').trim().substring(0, 500)
+  };
+  if (!['BUSINESS', 'INDIVIDUAL'].includes(normalized.buyerType) ||
+      (normalized.buyerType === 'BUSINESS' && (!normalized.taxCode || !normalized.companyName || !normalized.address)) ||
+      (normalized.buyerType === 'INDIVIDUAL' && !normalized.buyerName && !normalized.companyName) ||
+      (normalized.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized.email))) {
+    throw new Error('INVALID_VAT_REQUEST: Thiếu hoặc sai thông tin người mua yêu cầu hóa đơn.');
+  }
+  if (normalized.buyerType === 'BUSINESS') normalized.idCard = '';
+  return normalized;
+}
+
+function retailPosFindIdempotentSale_(salesSheet, actor, branch, key) {
+  var values = salesSheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    var row = values[i];
+    if (String(row[16] || '') === key && String(row[4] || '').toUpperCase() === branch &&
+        String(row[7] || '').toLowerCase() === actor.username.toLowerCase()) {
+      return { row: row, rowNumber: i + 1 };
+    }
+  }
+  return null;
+}
+
+function retailPosSerializeRequest_(payload, branch) {
+  return JSON.stringify({
+    branch: branch,
+    register: String(payload.register || '').trim(),
+    customerName: String(payload.customerName || '').trim(),
+    items: payload.items,
+    billDiscount: payload.billDiscount || 0,
+    payment: payload.payment,
+    vatRequest: payload.vatRequest || null
+  });
+}
+
+function retailPosBuildQuote_(payload, actor, spreadsheet) {
+  var branch = String(payload.branch || actor.store || '').trim().toUpperCase();
+  if (!branch || !(actor.isGlobal || actor.allowedStores.indexOf(branch) !== -1)) {
+    throw new Error('BRANCH_FORBIDDEN: Không được phép bán tại chi nhánh này.');
+  }
+  var branchSheet = retailPosEnsureSheet_(spreadsheet, 'branches', false);
+  var branchConfig = retailPosGetBranchConfig_(branch, branchSheet);
+  retailPosValidateRegister_(String(payload.register || '').trim(), branchConfig);
+  var businessDate = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+  var taxSheet = retailPosEnsureSheet_(spreadsheet, 'taxRates', false);
+  var warehouseSheet = retailPosEnsureSheet_(spreadsheet, 'warehouse', false);
+  var totals = retailPosCalculateLines_(
+    payload.items,
+    payload.billDiscount,
+    businessDate,
+    branchConfig,
+    taxSheet,
+    actor
+  );
+  var quantitiesBySku = {};
+  totals.lines.forEach(function(line) {
+    quantitiesBySku[line.sku] = (quantitiesBySku[line.sku] || 0) + line.quantity;
+  });
+  Object.keys(quantitiesBySku).forEach(function(sku) {
+    if (quantitiesBySku[sku] > retailPosAvailableStock_(branchConfig.warehouse, sku, warehouseSheet)) {
+      throw new Error('INSUFFICIENT_STOCK: Tồn khả dụng không đủ cho mã hàng ' + sku + '.');
+    }
+  });
+  return {
+    branch: branch,
+    businessDate: businessDate,
+    totals: totals
+  };
+}
+
+function quoteRetailPosSale(payload, token) {
+  var lock;
+  try {
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu giỏ hàng không hợp lệ.');
+    var actor = retailPosActor_(token, false);
+    var spreadsheet = retailPosGetSpreadsheet_();
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    actor = retailPosActor_(token, false);
+    var quote = retailPosBuildQuote_(payload, actor, spreadsheet);
+    return retailPosResult_(true, 'OK', 'Đã tính báo giá POS từ dữ liệu máy chủ.', {
+      branch: quote.branch,
+      businessDate: quote.businessDate,
+      subtotal: quote.totals.subtotal,
+      discount: quote.totals.discount,
+      lineDiscounts: quote.totals.lineDiscounts,
+      billDiscount: quote.totals.billDiscount,
+      tax: quote.totals.tax,
+      total: quote.totals.total,
+      lines: quote.totals.lines.map(function(line) {
+        return {
+          sku: line.sku, name: line.name, unit: line.unit, quantity: line.quantity,
+          unitPrice: line.unitPrice, discount: line.lineDiscount + line.billDiscount,
+          taxRate: line.taxRate, vat: line.vatAmount, total: line.grossAmount
+        };
+      })
+    });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    var raw = String(error && error.message || error);
+    var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'POS_QUOTE_FAILED';
+    console.error('quoteRetailPosSale failed: ' + raw);
+    return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể tính báo giá POS lúc này.');
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (releaseError) {
+        console.error('Unable to release POS quote lock: ' + String(releaseError && releaseError.message || releaseError));
+      }
+    }
+  }
+}
+
+function submitRetailPosSale(payload, token) {
+  var lock;
+  try {
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu thanh toán không hợp lệ.');
+    var actor = retailPosActor_(token, false);
+    var branch = String(payload.branch || actor.store || '').trim().toUpperCase();
+    var isAllowed = actor.isGlobal || actor.allowedStores.indexOf(branch) !== -1;
+    if (!branch || !isAllowed) throw new Error('BRANCH_FORBIDDEN: Không được phép bán tại chi nhánh này.');
+    var key = String(payload.idempotencyKey || '').trim();
+    if (key.length < 8 || key.length > 128) throw new Error('INVALID_IDEMPOTENCY_KEY: Mã gửi lặp không hợp lệ.');
+    var register = String(payload.register || '').trim();
+    if (!register || register.length > 80) throw new Error('INVALID_REGISTER: Quầy POS không hợp lệ.');
+    var payment = payload.payment || {};
+    var method = String(payment.method || '').trim().toUpperCase();
+    if (!['CASH', 'BANK_TRANSFER', 'CARD', 'DEPOSIT'].includes(method)) {
+      throw new Error('INVALID_PAYMENT_METHOD: Phương thức thanh toán không được hỗ trợ.');
+    }
+
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var salesSheet = retailPosEnsureSheet_(spreadsheet, 'sales', false);
+    var branchSheet = retailPosEnsureSheet_(spreadsheet, 'branches', false);
+    var vatRequest = retailPosNormalizeVatRequest_(payload.vatRequest);
+    var requestForHash = Object.assign({}, payload, { vatRequest: vatRequest });
+    var requestHash = purchaseHash_(retailPosSerializeRequest_(requestForHash, branch));
+    var lockService = LockService.getScriptLock();
+    lock = lockService;
+    lock.waitLock(10000);
+    actor = retailPosActor_(token, false);
+    if (!(actor.isGlobal || actor.allowedStores.indexOf(branch) !== -1)) {
+      throw new Error('BRANCH_FORBIDDEN: Không được phép bán tại chi nhánh này.');
+    }
+    var branchConfig = retailPosGetBranchConfig_(branch, branchSheet);
+    retailPosValidateRegister_(register, branchConfig);
+
+    var existing = retailPosFindIdempotentSale_(salesSheet, actor, branch, key);
+    if (existing) {
+      if (String(existing.row[17]) !== requestHash) {
+        return retailPosResult_(false, 'IDEMPOTENCY_CONFLICT', 'Mã gửi lặp đã được dùng cho nội dung khác.');
+      }
+      if (String(existing.row[9]) !== 'COMPLETED') {
+        return retailPosResult_(false, 'RECONCILIATION_REQUIRED', 'Giao dịch đã bắt đầu nhưng chưa hoàn tất; cần đối soát trước khi thử lại.');
+      }
+      return retailPosResult_(true, 'OK', 'Giao dịch đã được ghi nhận trước đó.', {
+        saleId: existing.row[1],
+        businessDate: existing.row[2],
+        subtotal: existing.row[10],
+        discount: existing.row[11],
+        tax: existing.row[12],
+        total: existing.row[13],
+        paymentMethod: existing.row[15],
+        replayed: true
+      });
+    }
+
+    var now = new Date();
+    var businessDate = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM-dd');
+    var taxSheet = retailPosEnsureSheet_(spreadsheet, 'taxRates', false);
+    var warehouseSheet = retailPosEnsureSheet_(spreadsheet, 'warehouse', false);
+    var totals = retailPosCalculateLines_(
+      payload.items,
+      payload.billDiscount,
+      businessDate,
+      branchConfig,
+      taxSheet,
+      actor
+    );
+    var quantitiesBySku = {};
+    totals.lines.forEach(function(line) {
+      quantitiesBySku[line.sku] = (quantitiesBySku[line.sku] || 0) + line.quantity;
+    });
+    Object.keys(quantitiesBySku).forEach(function(sku) {
+      var available = retailPosAvailableStock_(branchConfig.warehouse, sku, warehouseSheet);
+      if (quantitiesBySku[sku] > available) {
+        throw new Error('INSUFFICIENT_STOCK: Tồn khả dụng không đủ cho mã hàng ' + sku + '.');
+      }
+    });
+
+    var amountReceived = method === 'CASH' ? Number(payment.amountReceived) : totals.total;
+    if (!isFinite(amountReceived) || Math.floor(amountReceived) !== amountReceived) {
+      throw new Error('PAYMENT_AMOUNT: Số tiền nhận phải là số nguyên VND.');
+    }
+    if (amountReceived < totals.total) {
+      return retailPosFailureDetails_(
+        'PAYMENT_AMOUNT',
+        'Tiền khách đưa chưa đủ; số tiền cần thu là ' + totals.total.toLocaleString('vi-VN') + ' VND.',
+        { requiredAmount: totals.total }
+      );
+    }
+    var change = amountReceived - totals.total;
+    var saleId = 'POS-' + branch + '-' + Utilities.formatDate(now, 'Asia/Bangkok', 'yyyyMMdd-HHmmss') +
+      '-' + Utilities.getUuid().replace(/-/g, '').substring(0, 8).toUpperCase();
+    var status = method === 'CASH' ? 'CASHIER_CONFIRMED' : 'CASHIER_ATTESTED';
+    var saleRow = [
+      RETAIL_POS_SCHEMA_VERSION_, saleId, businessDate, now, branch, branchConfig.warehouse,
+      register, actor.username, String(payload.customerName || 'Khách lẻ').trim().substring(0, 200),
+      'POSTING', totals.subtotal, totals.discount, totals.tax, totals.total, status, method,
+      key, requestHash, vatRequest ? JSON.stringify(vatRequest) : '',
+      vatRequest ? 'PENDING_PROVIDER' : 'NOT_REQUESTED', ''
+    ];
+    salesSheet.appendRow(saleRow);
+    var saleRowNumber = salesSheet.getLastRow();
+
+    try {
+      var lineRows = totals.lines.map(function(line, index) {
+        return [
+          RETAIL_POS_SCHEMA_VERSION_, saleId, String(index + 1), line.sku, line.name,
+          line.unit, line.quantity, line.unitPrice, line.lineDiscount, line.billDiscount,
+          line.taxRuleId, line.taxRate, line.taxableAmount, line.vatAmount, line.grossAmount
+        ];
+      });
+      var linesSheet = retailPosEnsureSheet_(spreadsheet, 'lines', false);
+      linesSheet.getRange(linesSheet.getLastRow() + 1, 1, lineRows.length, lineRows[0].length).setValues(lineRows);
+      var paymentsSheet = retailPosEnsureSheet_(spreadsheet, 'payments', false);
+      paymentsSheet.appendRow([
+        RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), saleId, method, totals.total,
+        amountReceived, change, status, actor.username, now, String(payment.reference || '').substring(0, 100)
+      ]);
+      var warehouseRows = totals.lines.map(function(line) {
+        return [
+          now, 'EXPORT', line.sku, line.name, line.unit, line.quantity, actor.username,
+          branchConfig.warehouse, saleId, 'Retail POS sale ' + saleId, businessDate,
+          'DONE', ''
+        ];
+      });
+      warehouseSheet.getRange(warehouseSheet.getLastRow() + 1, 1, warehouseRows.length, warehouseRows[0].length)
+        .setValues(warehouseRows);
+      var auditSheet = retailPosEnsureSheet_(spreadsheet, 'audit', false);
+      auditSheet.appendRow([
+        RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), now, actor.username, branch,
+        'POS_SALE_COMPLETED', 'RetailPOSSale', saleId,
+        'POS sale ' + saleId + ' lines=' + lineRows.length + ' total=' + totals.total
+      ]);
+      salesSheet.getRange(saleRowNumber, 10).setValue('COMPLETED');
+      salesSheet.getRange(saleRowNumber, 21).setValue('');
+    } catch (writeError) {
+      try {
+        salesSheet.getRange(saleRowNumber, 10).setValue('RECONCILIATION_REQUIRED');
+        salesSheet.getRange(saleRowNumber, 21).setValue(String(writeError && writeError.message || writeError).substring(0, 500));
+      } catch (stateError) {
+        console.error('Unable to mark POS sale for reconciliation: ' + String(stateError && stateError.message || stateError));
+      }
+      console.error('POS sale write failed: ' + String(writeError && writeError.message || writeError));
+      return retailPosResult_(false, 'RECONCILIATION_REQUIRED', 'Giao dịch đã bắt đầu ghi nhưng chưa hoàn tất. Vui lòng đối soát, không tạo giao dịch mới.');
+    }
+
+    return retailPosResult_(true, 'OK', 'Đã ghi nhận giao dịch POS.', {
+      saleId: saleId,
+      businessDate: businessDate,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      tax: totals.tax,
+      total: totals.total,
+      paymentMethod: method,
+      change: change,
+      lines: totals.lines.map(function(line) {
+        return {
+          sku: line.sku, name: line.name, unit: line.unit, quantity: line.quantity,
+          unitPrice: line.unitPrice, discount: line.lineDiscount + line.billDiscount,
+          taxRate: line.taxRate, vat: line.vatAmount, total: line.grossAmount
+        };
+      }),
+      vatRequestStatus: vatRequest ? 'PENDING_PROVIDER' : 'NOT_REQUESTED',
+      replayed: false
+    });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    var raw = String(error && error.message || error);
+    var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'POS_TRANSACTION_FAILED';
+    console.error('submitRetailPosSale failed: ' + raw);
+    return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể ghi nhận giao dịch POS lúc này.');
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (releaseError) {
+        console.error('Unable to release POS lock: ' + String(releaseError && releaseError.message || releaseError));
+      }
+    }
+  }
+}
+
+function saveRetailPosTaxRate(payload, token) {
+  var lock;
+  try {
+    var actor = retailPosActor_(token, true);
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu thuế không hợp lệ.');
+    var sku = String(payload.sku || '').trim().toUpperCase();
+    var rate = Number(payload.ratePercent);
+    var from = retailPosNormalizeDate_(payload.effectiveFrom);
+    var to = payload.effectiveToExclusive ? retailPosNormalizeDate_(payload.effectiveToExclusive) : '';
+    var category = String(payload.taxCategory || '').trim();
+    var legalBasis = String(payload.legalBasis || '').trim();
+    if (!sku || sku.length > 80 || !isFinite(rate) || rate < 0 || rate > 100 ||
+        !from || (payload.effectiveToExclusive && !to) || (to && to <= from) ||
+        !category || category.length > 100 || !legalBasis || legalBasis.length > 300) {
+      throw new Error('INVALID_TAX_RULE: Mã hàng, thuế suất, hiệu lực, nhóm thuế và căn cứ pháp lý là bắt buộc.');
+    }
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var sheet = retailPosEnsureSheet_(spreadsheet, 'taxRates', false);
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    var values = sheet.getDataRange().getValues();
+    for (var i = 1; i < values.length; i++) {
+      var row = values[i];
+      if (String(row[2] || '').trim().toUpperCase() !== sku ||
+          !['true', '1', 'yes', 'active', 'enabled'].includes(String(row[8]).trim().toLowerCase())) continue;
+      var existingFrom = retailPosNormalizeDate_(row[4]);
+      var existingTo = row[5] ? retailPosNormalizeDate_(row[5]) : '';
+      var overlaps = (!to || !existingFrom || existingFrom < to) &&
+        (!existingTo || existingTo > from);
+      if (overlaps) throw new Error('TAX_OVERLAP: Khoảng hiệu lực bị trùng với quy tắc đang hoạt động cho mã hàng này.');
+    }
+    var now = new Date();
+    var ruleId = 'TAX-' + Utilities.getUuid().replace(/-/g, '').toUpperCase();
+    sheet.appendRow([
+      RETAIL_POS_SCHEMA_VERSION_, ruleId, sku, rate, from, to, category, legalBasis,
+      true, actor.username, now
+    ]);
+    var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
+    audit.appendRow([
+      RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), now, actor.username, actor.store,
+      'POS_TAX_RATE_CREATED', 'RetailPOSTaxRate', ruleId, 'Tax rate configured for ' + sku
+    ]);
+    return retailPosResult_(true, 'OK', 'Đã thêm quy tắc thuế có hiệu lực.', { ruleId: ruleId });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    var raw = String(error && error.message || error);
+    var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'TAX_CONFIG_FAILED';
+    console.error('saveRetailPosTaxRate failed: ' + raw);
+    return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể lưu cấu hình thuế.');
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (releaseError) {
+        console.error('Unable to release tax configuration lock: ' + String(releaseError && releaseError.message || releaseError));
+      }
+    }
+  }
+}

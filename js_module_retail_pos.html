@@ -22,6 +22,16 @@
     let cachedRposStoreKey = '';
     let cachedCatCounts = null;
 
+    function rposIsAppsScriptMode() {
+        return typeof google !== 'undefined' && google.script && google.script.run;
+    }
+
+    function rposRejectUnsupportedBackendAction(message) {
+        if (!rposIsAppsScriptMode()) return false;
+        if (typeof showToast === 'function') showToast(message, 'warning');
+        return true;
+    }
+
 
     // Customer state matching user screenshot
     let rposCustomer = {
@@ -370,16 +380,22 @@
 
     // Initialize Retail POS workspace
     function initRetailPosWorkspace() {
-        const admin = isRposAdminUser();
+        const admin = isRposAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+        const layer = document.getElementById('retailPosLayer');
+
+        // BẢO VỆ PHÂN QUYỀN: User bị khóa hoàn toàn Retail POS, chỉ Admin mới được phép truy cập
+        if (!admin) {
+            if (layer) layer.style.display = 'none';
+            if (typeof openDashboardHub === 'function') openDashboardHub();
+            if (typeof showToast === 'function') {
+                showToast("🔒 Màn hình Bán lẻ Retail POS đã bị khóa đối với tài khoản của bạn. Chỉ Quản trị viên (Admin) mới có quyền truy cập!", "error");
+            }
+            return;
+        }
 
         // Apply Admin Full Rights CSS state to Container (hides all lock badges when admin)
-        const layer = document.getElementById('retailPosLayer');
         if (layer) {
-            if (admin) {
-                layer.classList.add('rpos-is-admin');
-            } else {
-                layer.classList.remove('rpos-is-admin');
-            }
+            layer.classList.add('rpos-is-admin');
         }
 
         // Update Header UI & Dropdown UI according to active logged-in account
@@ -521,16 +537,7 @@
             rposCart = [];
         }
 
-        try {
-            const savedVat = localStorage.getItem(`rpos_vat_request_${rposCurrentStore}`);
-            if (savedVat) {
-                rposCurrentVatInvoiceData = JSON.parse(savedVat);
-            } else {
-                rposCurrentVatInvoiceData = null;
-            }
-        } catch(e) {
-            rposCurrentVatInvoiceData = null;
-        }
+        rposCurrentVatInvoiceData = null;
         if (typeof window.rposUpdateVatTileBadge === 'function') {
             window.rposUpdateVatTileBadge();
         }
@@ -1737,7 +1744,7 @@
                 'recall_bill': 'GỌI LẠI HÓA ĐƠN',
                 'draft_bill': 'IN PHIẾU TẠM TÍNH',
                 'split_bill': 'TÁCH HÓA ĐƠN',
-                'vat_invoice': 'XUẤT HÓA ĐƠN VAT',
+                'vat_invoice': 'NHẬP YÊU CẦU HĐĐT',
                 'discount_line_pct': 'GIẢM GIÁ DÒNG %',
                 'discount_line_amt': 'GIẢM TIỀN DÒNG',
                 'discount_total_pct': 'GIẢM GIÁ TỔNG %',
@@ -2339,13 +2346,99 @@
     };
     window.rposSaveBankConfigQuick = window.rposSaveQuickBankConfig;
 
+    function rposBuildCheckoutRequest() {
+        const totals = rposCalculateCurrentOrderTotals();
+        return {
+            branch: rposCurrentStore,
+            register: rposRegisterId || 'Quầy 01',
+            customerName: rposCustomer && rposCustomer.name ? rposCustomer.name : 'Khách lẻ',
+            items: rposCart.map(item => {
+                const price = item.originalPrice !== undefined && item.originalPrice !== null
+                    ? item.originalPrice
+                    : item.price;
+                const gross = Math.round(Number(item.qty) * Number(price));
+                let discountAmount = 0;
+                if (item.lineDiscountPercent > 0) {
+                    discountAmount = Math.round(gross * item.lineDiscountPercent / 100);
+                } else if (item.lineDiscountAmount > 0) {
+                    discountAmount = Math.min(gross, Math.round(item.lineDiscountAmount));
+                }
+                return {
+                    sku: item.sku || item.code || item.id,
+                    quantity: item.qty,
+                    discountAmount: discountAmount
+                };
+            }),
+            billDiscount: Math.max(0, Math.round(totals.billLevelDiscountAmt || 0))
+        };
+    }
+
     window.rposProcessPayment = function(payType) {
         if (!rposCart || rposCart.length === 0) {
             if (typeof showToast === 'function') showToast('Giỏ hàng trống! Vui lòng chọn sản phẩm trước.', 'error');
             return;
         }
 
-        const totals = rposCalculateCurrentOrderTotals();
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (typeof showToast === 'function') showToast('Thanh toán chỉ khả dụng khi kết nối backend POS; dữ liệu xem trước không được ghi nhận.', 'warning');
+            return;
+        }
+        const sessionToken = sessionStorage.getItem('purchaseSession');
+        if (!sessionToken) {
+            if (typeof showToast === 'function') showToast('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.', 'error');
+            return;
+        }
+        const request = rposBuildCheckoutRequest();
+        const submittedCart = JSON.stringify(rposCart);
+        const paymentButtons = Array.from(document.querySelectorAll('.rpos-big-pay-btn, .rpos-quick-icon-btn'));
+        paymentButtons.forEach(button => { button.disabled = true; });
+        const finishQuote = () => paymentButtons.forEach(button => { button.disabled = false; });
+        google.script.run
+            .withSuccessHandler(result => {
+                finishQuote();
+                if (!result || !result.success || !result.data) {
+                    if (typeof showToast === 'function') {
+                        showToast(result && result.message ? result.message : 'Không thể xác minh giá, thuế và tồn kho từ máy chủ.', 'error');
+                    }
+                    return;
+                }
+                if (JSON.stringify(rposCart) !== submittedCart) {
+                    if (typeof showToast === 'function') showToast('Giỏ hàng đã thay đổi trong lúc xác minh. Vui lòng xác nhận thanh toán lại.', 'warning');
+                    return;
+                }
+                const quote = result.data;
+                (quote.lines || []).forEach((line, index) => {
+                    const item = rposCart[index];
+                    if (!item || (item.sku || item.code || item.id) !== line.sku) return;
+                    item.title = line.name;
+                    item.price = line.unitPrice;
+                    item.originalPrice = line.unitPrice;
+                    item.unit = line.unit;
+                    item.taxRate = line.taxRate;
+                });
+                renderRposLines();
+                const totals = {
+                    grossSubtotal: quote.subtotal,
+                    totalLineDiscounts: quote.lineDiscounts,
+                    billLevelDiscountAmt: quote.billDiscount,
+                    totalDiscounts: quote.discount,
+                    totalTax: quote.tax,
+                    due: quote.total
+                };
+                rposCurrentOrderTotals = totals;
+                rposContinuePayment(payType, totals);
+            })
+            .withFailureHandler(error => {
+                finishQuote();
+                if (typeof showToast === 'function') {
+                    showToast(error && error.message ? error.message : 'Không thể kết nối backend POS để xác minh đơn hàng.', 'error');
+                }
+            })
+            .quoteRetailPosSale(request, sessionToken);
+    };
+
+    function rposContinuePayment(payType, totals) {
+        if (!rposCart || rposCart.length === 0) return;
         rposCurrentOrderTotals = totals;
         const due = totals.due;
 
@@ -2394,8 +2487,8 @@
 
         if (payType === 'BANK_TRANSFER') {
             const bankCfg = window.getRposBankConfig();
-            const invId = `INV-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
-            const memo = `POS ${rposCurrentStore} ${invId.slice(-6)}`;
+            const paymentRef = `POS-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
+            const memo = `POS ${rposCurrentStore} ${paymentRef.slice(-6)}`;
             const qrUrl = `https://img.vietqr.io/image/${bankCfg.bankBin}-${bankCfg.bankAccount}-compact2.png?amount=${due}&addInfo=${encodeURIComponent(memo)}&accountName=${encodeURIComponent(bankCfg.accountHolder)}`;
 
             // Cập nhật tổng tiền và thông tin nhận tiền trong modal chuyển khoản
@@ -2414,7 +2507,7 @@
             if (bankAccEl) bankAccEl.innerText = bankCfg.bankAccount;
             if (bankHolderEl) bankHolderEl.innerText = bankCfg.accountHolder;
             if (bankMemoEl) bankMemoEl.innerText = memo;
-            if (invBadgeEl) invBadgeEl.innerText = invId;
+            if (invBadgeEl) invBadgeEl.innerText = paymentRef;
             if (qrImgEl) qrImgEl.src = qrUrl;
 
             // Đồng bộ sang form cấu hình nhanh
@@ -2438,10 +2531,9 @@
 
         // Direct payments (CARD, DEPOSIT)
         const now = new Date();
-        const invId = `INV-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
         const dateStr = now.toLocaleDateString('vi-VN') + ' ' + now.toLocaleTimeString('vi-VN');
         const orderData = {
-            invoiceId: invId,
+            invoiceId: '',
             date: dateStr,
             store: rposCurrentStore,
             register: rposRegisterId || 'Quầy 01',
@@ -2592,11 +2684,10 @@
 
         const change = Math.max(0, cashGiven - due);
         const now = new Date();
-        const invId = `INV-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
         const dateStr = now.toLocaleDateString('vi-VN') + ' ' + now.toLocaleTimeString('vi-VN');
 
         const orderData = {
-            invoiceId: invId,
+            invoiceId: '',
             date: dateStr,
             store: rposCurrentStore,
             register: rposRegisterId || 'Quầy 01',
@@ -2614,7 +2705,7 @@
             note: rposCurrentOrderNote || ''
         };
 
-        closeRposModal('rposCashPaymentModal');
+        orderData.paymentModalId = 'rposCashPaymentModal';
         rposSaveTransactionAndReceipt(orderData);
     };
 
@@ -2623,12 +2714,11 @@
         const due = totals.due;
         const bankCfg = window.getRposBankConfig();
         const now = new Date();
-        const invId = `INV-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
         const dateStr = now.toLocaleDateString('vi-VN') + ' ' + now.toLocaleTimeString('vi-VN');
-        const memo = `POS ${rposCurrentStore} ${invId.slice(-6)}`;
+        const memo = `POS ${rposCurrentStore} ${Date.now().toString().slice(-6)}`;
 
         const orderData = {
-            invoiceId: invId,
+            invoiceId: '',
             date: dateStr,
             store: rposCurrentStore,
             register: rposRegisterId || 'Quầy 01',
@@ -2648,77 +2738,137 @@
             note: rposCurrentOrderNote || ''
         };
 
-        closeRposModal('rposBankTransferModal');
+        orderData.paymentModalId = 'rposBankTransferModal';
         rposSaveTransactionAndReceipt(orderData);
     };
 
     function rposSaveTransactionAndReceipt(orderData) {
-        try {
-            const storeKey = `rpos_trans_${rposCurrentStore}`;
-            const existing = JSON.parse(localStorage.getItem(storeKey) || '[]');
-            existing.unshift(orderData);
-            localStorage.setItem(storeKey, JSON.stringify(existing));
-
-            // Quản lý lưu trữ & truyền hóa đơn VAT theo quy định NĐ 123/2020/NĐ-CP & TT 78/2021/TT-BTC
-            if (orderData.vatInvoice) {
-                if (orderData.vatInvoice.issueTiming === 'INSTANT_POS') {
-                    // Xuất hóa đơn tại POS - Ký số & truyền dữ liệu ngay lên Cổng CQT
-                    const issuedKey = `rpos_issued_vat_${rposCurrentStore}`;
-                    const existingIssued = JSON.parse(localStorage.getItem(issuedKey) || '[]');
-                    existingIssued.unshift({
-                        ...orderData.vatInvoice,
-                        orderInvoiceId: orderData.invoiceId,
-                        orderTotal: orderData.total,
-                        status: 'ISSUED_INSTANT_CQT',
-                        issuedAt: new Date().toISOString()
-                    });
-                    localStorage.setItem(issuedKey, JSON.stringify(existingIssued));
-
-                    const curSeq = parseInt(localStorage.getItem(`rpos_vat_seq_${rposCurrentStore}`) || '128', 10);
-                    localStorage.setItem(`rpos_vat_seq_${rposCurrentStore}`, curSeq + 1);
-                } else {
-                    // Mặc định khách lẻ, xuất trong ngày hoặc xuất trong tháng -> Gom hàng đợi sẵn sàng gửi cổng
-                    const queueKey = `rpos_vat_pending_queue_${rposCurrentStore}`;
-                    const pendingQueue = JSON.parse(localStorage.getItem(queueKey) || '[]');
-                    pendingQueue.unshift({
-                        ...orderData.vatInvoice,
-                        orderInvoiceId: orderData.invoiceId,
-                        orderTotal: orderData.total,
-                        status: 'READY_TO_TRANSMIT',
-                        queuedAt: new Date().toISOString()
-                    });
-                    localStorage.setItem(queueKey, JSON.stringify(pendingQueue));
-                }
-            }
-        } catch(e) {}
-
-        // Reset dữ liệu VAT của đơn hàng vừa hoàn tất
-        rposCurrentVatInvoiceData = null;
-        try { localStorage.removeItem(`rpos_vat_request_${rposCurrentStore}`); } catch(e) {}
-        if (typeof window.rposUpdateVatTileBadge === 'function') window.rposUpdateVatTileBadge();
-
-        rposRenderK80ThermalBill(orderData);
-
-        const receiptModal = document.getElementById('rposReceiptModal');
-        if (receiptModal) receiptModal.style.display = 'flex';
-
-        rposCart = [];
-        rposSelectedLineIndex = -1;
-        rposBillDiscount = null;
-        rposAppliedVoucher = null;
-        rposVipDiscount = null;
-        rposSpecialDiscount = null;
-        rposCurrentOrderNote = '';
-        saveCurrentCart();
-        renderRposLines();
-
-        if (typeof showToast === 'function') {
-            showToast(`Đã thanh toán thành công hóa đơn ${orderData.invoiceId}!`, 'success');
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (typeof showToast === 'function') showToast('Không có kết nối backend POS. Giỏ hàng được giữ lại; không tạo giao dịch giả lập.', 'error');
+            return;
+        }
+        const sessionToken = sessionStorage.getItem('purchaseSession');
+        if (!sessionToken) {
+            if (typeof showToast === 'function') showToast('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại; giỏ hàng được giữ lại.', 'error');
+            return;
         }
 
-        setTimeout(() => {
-            window.rposPrintK80Direct();
-        }, 300);
+        const submittedCart = JSON.stringify(rposCart);
+        const request = rposBuildCheckoutRequest();
+        request.payment = {
+            method: orderData.payType,
+            amountReceived: orderData.payType === 'CASH' ? Math.round(orderData.cashGiven || 0) : undefined,
+            reference: orderData.memo || ''
+        };
+        request.vatRequest = orderData.vatInvoice ? {
+                buyerType: orderData.vatInvoice.buyerType === 'BUSINESS' ? 'BUSINESS' : 'INDIVIDUAL',
+                email: orderData.vatInvoice.email,
+                taxCode: orderData.vatInvoice.taxCode,
+                buyerName: orderData.vatInvoice.buyerName,
+                companyName: orderData.vatInvoice.companyName,
+                address: orderData.vatInvoice.address,
+                phone: orderData.vatInvoice.phone,
+                idCard: orderData.vatInvoice.idCard,
+                note: orderData.vatInvoice.note
+            } : null;
+        const requestFingerprint = JSON.stringify(request);
+        const keyName = `rpos_checkout_${rposCurrentStore}`;
+        let pending;
+        try {
+            pending = JSON.parse(sessionStorage.getItem(keyName) || 'null');
+        } catch (error) {
+            pending = null;
+        }
+        if (!pending || pending.fingerprint !== requestFingerprint) {
+            const key = window.crypto && typeof window.crypto.randomUUID === 'function'
+                ? window.crypto.randomUUID()
+                : `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            pending = { fingerprint: requestFingerprint, key: key };
+            sessionStorage.setItem(keyName, JSON.stringify(pending));
+        }
+        request.idempotencyKey = pending.key;
+
+        const submitButtons = ['rposConfirmCashPayBtn', 'rposCashConfirmBtn', 'rposConfirmBankTransferBtn'];
+        submitButtons.forEach(id => {
+            const button = document.getElementById(id);
+            if (button) button.disabled = true;
+        });
+        const finish = () => submitButtons.forEach(id => {
+            const button = document.getElementById(id);
+            if (button) button.disabled = false;
+        });
+        const handleFailure = (message, details) => {
+            finish();
+            if (details && Number.isFinite(Number(details.requiredAmount))) {
+                const requiredAmount = Number(details.requiredAmount);
+                rposCurrentOrderTotals = Object.assign({}, rposCurrentOrderTotals || {}, { due: requiredAmount });
+                const dueEl = document.getElementById('rposCashDueAmount') || document.getElementById('rposCashDueVal');
+                if (dueEl) dueEl.innerText = formatRposCurrency(requiredAmount);
+                rposUpdateCashChange(rposCurrentCashGiven, requiredAmount);
+            }
+            if (typeof showToast === 'function') showToast(message || 'Không thể ghi nhận giao dịch. Giỏ hàng được giữ lại.', 'error');
+        };
+        const success = result => {
+            finish();
+            if (!result || !result.success || !result.data) {
+                handleFailure(
+                    result && result.message ? result.message : 'Backend không xác nhận giao dịch; giỏ hàng được giữ lại.',
+                    result && result.data
+                );
+                return;
+            }
+            const data = result.data;
+            orderData.invoiceId = data.saleId;
+            orderData.date = data.businessDate;
+            orderData.subtotal = data.subtotal;
+            orderData.discount = data.discount;
+            orderData.tax = data.tax;
+            orderData.total = data.total;
+            orderData.change = data.change;
+            orderData.items = (data.lines || []).map(line => ({
+                sku: line.sku,
+                title: line.name,
+                qty: line.quantity,
+                price: line.unitPrice,
+                unit: line.unit,
+                lineDiscountComputed: line.discount,
+                allocatedBillDisc: 0,
+                finalGrossTotal: line.total,
+                finalTaxAmount: line.vat,
+                taxRate: line.taxRate
+            }));
+            if (orderData.paymentModalId) closeRposModal(orderData.paymentModalId);
+            if (JSON.stringify(rposCart) === submittedCart) {
+                rposCart = [];
+                rposSelectedLineIndex = -1;
+                rposBillDiscount = null;
+                rposAppliedVoucher = null;
+                rposVipDiscount = null;
+                rposSpecialDiscount = null;
+                rposCurrentOrderNote = '';
+                saveCurrentCart();
+                renderRposLines();
+            }
+            sessionStorage.removeItem(keyName);
+            rposCurrentVatInvoiceData = null;
+            if (typeof window.rposUpdateVatTileBadge === 'function') window.rposUpdateVatTileBadge();
+            rposRenderK80ThermalBill(orderData);
+
+            const receiptModal = document.getElementById('rposReceiptModal');
+            if (receiptModal) receiptModal.style.display = 'flex';
+            if (typeof showToast === 'function') {
+                const invoiceMessage = data.vatRequestStatus === 'PENDING_PROVIDER'
+                    ? ' Yêu cầu HĐĐT đang chờ cấu hình/kết quả nhà cung cấp.'
+                    : '';
+                showToast(`Đã ghi nhận giao dịch ${data.saleId}.${invoiceMessage}`, 'success');
+            }
+            setTimeout(() => window.rposPrintK80Direct(), 300);
+        };
+
+        google.script.run
+            .withSuccessHandler(success)
+            .withFailureHandler(error => handleFailure(error && error.message))
+            .submitRetailPosSale(request, sessionToken);
     }
 
     window.rposRenderK80ThermalBill = function(orderData) {
@@ -2772,12 +2922,12 @@
 
                 <!-- 2. Title & Metadata -->
                 <div style="text-align: center; margin-bottom: 6px;">
-                    <div style="font-size: 14px; font-weight: 900; text-transform: uppercase;">HÓA ĐƠN BÁN LẺ</div>
-                    <div style="font-size: 9.5px; font-style: italic; color: #444;">(Kiêm phiếu xuất kho & giao nhận)</div>
+                    <div style="font-size: 14px; font-weight: 900; text-transform: uppercase;">PHIẾU BÁN HÀNG</div>
+                    <div style="font-size: 9.5px; font-style: italic; color: #444;">(Không thay thế hóa đơn điện tử)</div>
                 </div>
 
                 <div style="font-size: 10px; line-height: 1.4; margin-bottom: 6px;">
-                    <div><b>Số HĐ:</b> <span style="font-family: monospace; font-weight: 700;">${orderData.invoiceId}</span></div>
+                    <div><b>Mã giao dịch:</b> <span style="font-family: monospace; font-weight: 700;">${orderData.invoiceId}</span></div>
                     <div><b>Ngày giờ:</b> ${orderData.date}</div>
                     <div><b>Thu ngân:</b> ${orderData.cashier} • <b>Quầy:</b> ${orderData.register}</div>
                     <div><b>Khách hàng:</b> ${(orderData.customer && orderData.customer.name) ? orderData.customer.name : 'Khách lẻ'} (${(orderData.customer && orderData.customer.id) ? orderData.customer.id : 'GC'})</div>
@@ -2849,22 +2999,18 @@
                 ${orderData.vatInvoice ? `
                 <div style="border: 1px dashed #0284c7; background: #f0f9ff; padding: 6px 8px; border-radius: 4px; margin-bottom: 6px; font-size: 10px; line-height: 1.4;">
                     <div style="text-align: center; font-weight: 800; color: #0369a1; text-transform: uppercase; margin-bottom: 4px; font-size: 10.5px;">
-                        THÔNG TIN HÓA ĐƠN VAT (NĐ 123/TT 78)
+                        YÊU CẦU HÓA ĐƠN ĐIỆN TỬ
                     </div>
                     <div style="display: flex; justify-content: space-between; font-size: 9.5px; color: #0284c7; font-weight: 700; margin-bottom: 2px;">
-                        <span>Chế độ xuất:</span>
-                        <span>${orderData.vatInvoice.issueTimingLabel || orderData.vatInvoice.issueTiming}</span>
+                        <span>Trạng thái:</span>
+                        <span>Chưa phát hành - chờ nhà cung cấp</span>
                     </div>
                     ${orderData.vatInvoice.companyName ? `<div><b>Đơn vị:</b> ${orderData.vatInvoice.companyName}</div>` : ''}
                     ${orderData.vatInvoice.taxCode ? `<div><b>Mã số thuế:</b> <span style="font-family: monospace; font-weight: 700;">${orderData.vatInvoice.taxCode}</span></div>` : ''}
                     ${orderData.vatInvoice.buyerName ? `<div><b>Người mua:</b> ${orderData.vatInvoice.buyerName}</div>` : ''}
                     ${orderData.vatInvoice.address ? `<div><b>Địa chỉ:</b> ${orderData.vatInvoice.address}</div>` : ''}
-                    ${orderData.vatInvoice.phone ? `<div><b>SĐT:</b> ${orderData.vatInvoice.phone}</div>` : ''}
-                    ${orderData.vatInvoice.idCard ? `<div><b>CCCD/CMT:</b> ${orderData.vatInvoice.idCard}</div>` : ''}
-                    ${orderData.vatInvoice.email ? `<div><b>Email nhận HĐ:</b> ${orderData.vatInvoice.email}</div>` : ''}
-                    ${orderData.vatInvoice.note ? `<div><b>Ghi chú HĐ:</b> ${orderData.vatInvoice.note}</div>` : ''}
                     <div style="font-size: 8.5px; color: #0369a1; font-style: italic; margin-top: 3px; border-top: 0.5px dotted #bae6fd; padding-top: 2px; text-align: center;">
-                        *Phiếu mua hàng kèm thông tin xuất HĐĐT chuẩn NĐ 123/2020/NĐ-CP & TT 78/2021/TT-BTC
+                        Đây là phiếu bán hàng, không phải hóa đơn điện tử.
                     </div>
                 </div>` : ''}
 
@@ -2874,12 +3020,12 @@
                         ${generateSimpleQrSvg(orderData.invoiceId)}
                     </div>
                     <div style="font-size: 9px; font-family: monospace; letter-spacing: 0.5px; margin-top: 2px;">*${orderData.invoiceId}*</div>
-                    <div style="font-size: 8.5px; color: #64748b;">Quét mã QR để tra cứu hóa đơn điện tử</div>
+                    <div style="font-size: 8.5px; color: #64748b;">Mã QR chứa mã giao dịch POS</div>
                 </div>
 
                 <!-- 7. Footer -->
                 <div style="text-align: center; font-size: 9px; color: #475569; border-top: 1px dashed #000; padding-top: 5px; line-height: 1.35;">
-                    <div>Giá đã bao gồm thuế GTGT theo quy định</div>
+                    <div>Thuế GTGT tính theo cấu hình áp dụng tại thời điểm giao dịch</div>
                     <div style="font-weight: 700; margin-top: 1px;">CẢM ƠN QUÝ KHÁCH VÀ HẸN GẶP LẠI!</div>
                     <div>Hotline CSKH: 1900 6364 88</div>
                 </div>
@@ -2894,7 +3040,7 @@
         const billContainer = document.getElementById('rposK80BillContainer');
         const billHtml = billContainer ? billContainer.innerHTML : '';
         if (!billHtml) {
-            if (typeof showToast === 'function') showToast('Không tìm thấy nội dung hóa đơn để in!', 'warning');
+            if (typeof showToast === 'function') showToast('Không tìm thấy nội dung phiếu bán hàng để in!', 'warning');
             return;
         }
 
@@ -2909,7 +3055,7 @@
                     <html>
                     <head>
                         <meta charset="utf-8">
-                        <title>Hóa đơn bán lẻ K80</title>
+                        <title>Phiếu bán hàng K80</title>
                         <style>
                             @page {
                                 size: 80mm auto;
@@ -3048,7 +3194,7 @@
     };
 
     // ==========================================================================
-    // MODULE 1: ERP RETAIL POS - BUSINESS OPERATIONS & E-INVOICE VAT (NĐ 123/TT 78)
+    // MODULE 1: RETAIL POS BUSINESS OPERATIONS AND E-INVOICE REQUEST DETAILS
     // ==========================================================================
 
     let rposCurrentOrderNote = '';
@@ -3133,7 +3279,7 @@
         if (badge) {
             if (rposCurrentVatInvoiceData) {
                 badge.style.display = 'inline-block';
-                badge.innerText = 'ĐÃ LƯU VAT';
+                badge.innerText = 'YÊU CẦU HĐĐT';
                 if (tile) tile.style.borderColor = '#10b981';
             } else {
                 badge.style.display = 'none';
@@ -3264,14 +3410,9 @@
             if (phoneInp) phoneInp.value = rposCurrentVatInvoiceData.phone || '';
             if (idCardInp) idCardInp.value = rposCurrentVatInvoiceData.idCard || '';
             if (noteInp) noteInp.value = rposCurrentVatInvoiceData.note || '';
-
-            const timingRadio = document.querySelector(`input[name="rposVatIssueTiming"][value="${rposCurrentVatInvoiceData.issueTiming || 'RETAIL_DEFAULT'}"]`);
-            if (timingRadio) timingRadio.checked = true;
         } else {
-            // Mặc định Doanh nghiệp và Xuất khách lẻ chuẩn luật
+            // Default buyer details without implying an invoice issue schedule.
             window.toggleRposBuyerType('BUSINESS');
-            const timingDefault = document.querySelector('input[name="rposVatIssueTiming"][value="RETAIL_DEFAULT"]');
-            if (timingDefault) timingDefault.checked = true;
 
             if (rposCustomer && rposCustomer.id !== 'GC') {
                 const buyerInp = document.getElementById('rposVatBuyerName');
@@ -3345,7 +3486,6 @@
         const phoneInp = document.getElementById('rposVatPhone');
         const idCardInp = document.getElementById('rposVatIdCard');
         const noteInp = document.getElementById('rposVatNote');
-        const timingVal = (document.querySelector('input[name="rposVatIssueTiming"]:checked') || {}).value || 'RETAIL_DEFAULT';
 
         const email = (mailInp ? mailInp.value : '').trim();
         const taxCode = (taxInp ? taxInp.value : '').trim();
@@ -3387,25 +3527,7 @@
             return;
         }
 
-        const TIMING_LABELS = {
-            'RETAIL_DEFAULT': 'Mặc định: Xuất Khách lẻ (Chuẩn luật NĐ 123)',
-            'INSTANT_POS': 'Xuất hóa đơn tại POS (Xuất ngay lên Cổng CQT)',
-            'SAME_DAY': 'Xuất trong ngày (Cuối ngày truyền CQT)',
-            'SAME_MONTH': 'Xuất trong tháng (Bảng kê tổng hợp cuối tháng)'
-        };
-
-        const totals = rposCalculateCurrentOrderTotals();
-        const storeSuffix = rposCurrentStore.slice(-2).toUpperCase();
-        const series = `1M26T${storeSuffix}`;
-        const lastSeq = parseInt(localStorage.getItem(`rpos_vat_seq_${rposCurrentStore}`) || '128', 10);
-        const invNumStr = String(lastSeq).padStart(8, '0');
-        const cqtCode = `M2-26-0108923456-${invNumStr}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
         rposCurrentVatInvoiceData = {
-            id: `VAT-REQ-${Date.now()}`,
-            series: series,
-            number: invNumStr,
-            cqtCode: cqtCode,
             buyerType: buyerType,
             email: email,
             taxCode: taxCode,
@@ -3414,220 +3536,34 @@
             address: address,
             phone: phone,
             idCard: idCard,
-            note: note,
-            issueTiming: timingVal,
-            issueTimingLabel: TIMING_LABELS[timingVal] || timingVal,
-            itemsCount: rposCart.length,
-            totalTax: totals.totalTax,
-            totalAmount: totals.due,
-            store: rposCurrentStore,
-            createdAt: new Date().toISOString()
+            note: note
         };
-
-        try {
-            localStorage.setItem(`rpos_vat_request_${rposCurrentStore}`, JSON.stringify(rposCurrentVatInvoiceData));
-        } catch (e) {}
 
         window.rposUpdateVatTileBadge();
 
-        if (typeof window.rposRecordAuditLog === 'function') {
-            window.rposRecordAuditLog('save_vat_info', `Lưu thông tin HĐ VAT (${buyerType}): ${companyName || buyerName || taxCode} - Chế độ: ${TIMING_LABELS[timingVal]}`);
-        }
-
         if (typeof showToast === 'function') {
-            showToast(`✅ Đã lưu thông tin xuất HĐ VAT cho đơn hàng! (${TIMING_LABELS[timingVal]})`, 'success');
+            showToast('Đã lưu thông tin người mua cho yêu cầu HĐĐT. Hóa đơn chưa được phát hành và chỉ được xác nhận sau khi nhà cung cấp phản hồi.', 'info');
         }
 
         window.closeRposModal('rposVatInvoiceModal');
     };
 
     window.rposSignAndIssueVatInvoice = function() {
-        window.rposSaveVatInvoiceInfo();
+        if (typeof showToast === 'function') {
+            showToast('Chưa kết nối nhà cung cấp HĐĐT; không thể ký số hoặc phát hành hóa đơn tại POS.', 'warning');
+        }
     };
 
     window.rposPrintVatReceiptA4 = function() {
-        const invNum = document.getElementById('rposVatInvoiceNumber') ? document.getElementById('rposVatInvoiceNumber').innerText : '00000128';
-        const series = document.getElementById('rposVatSeries') ? document.getElementById('rposVatSeries').innerText : '1M26TRG';
-        const cqtCode = document.getElementById('rposVatTaxAuthorityCode') ? document.getElementById('rposVatTaxAuthorityCode').innerText : 'M2-26-XXXX';
-        const comp = document.getElementById('rposVatCompanyName') ? document.getElementById('rposVatCompanyName').value : 'Doanh nghiệp';
-        const total = document.getElementById('rposVatGrandTotal') ? document.getElementById('rposVatGrandTotal').innerText : '0 đ';
-
-        const printWin = window.open('', '_blank', 'width=800,height=900');
-        if (!printWin) {
-            window.print();
-            return;
+        if (typeof showToast === 'function') {
+            showToast('Chỉ có thể in HĐĐT sau khi được nhà cung cấp phát hành và xác nhận.', 'warning');
         }
-
-        const vatStyle = [
-            '<style>',
-            'body { font-family: \'Times New Roman\', serif; padding: 30px; font-size: 13px; line-height: 1.4; color: #000; }',
-            '.header { text-align: center; margin-bottom: 20px; }',
-            '.title { font-size: 18px; font-weight: bold; text-transform: uppercase; margin: 10px 0; color: #831843; }',
-            '.sub-header { display: flex; justify-content: space-between; margin-bottom: 15px; font-size: 12px; }',
-            'table { width: 100%; border-collapse: collapse; margin: 15px 0; }',
-            'th, td { border: 1px solid #333; padding: 6px 8px; }',
-            'th { background: #f1f5f9; text-align: center; }',
-            '.text-right { text-align: right; }',
-            '.text-center { text-align: center; }',
-            '.footer-sign { display: flex; justify-content: space-between; margin-top: 30px; text-align: center; }',
-            '.qr-box { margin-top: 15px; display: flex; align-items: center; gap: 15px; border: 1px dashed #666; padding: 10px; }',
-            '</style>'
-        ].join('\n');
-
-        printWin.document.write(`
-            <html>
-            <head>
-                <title>Hóa đơn điện tử VAT - ${series} - Số ${invNum}</title>
-                ${vatStyle}
-            </head>
-            <body>
-                <div class="header">
-                    <div style="font-size: 11px; text-transform: uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-                    <div style="font-size: 10px; font-style: italic;">Độc lập - Tự do - Hạnh phúc</div>
-                    <div class="title">HÓA ĐƠN GIÁ TRỊ GIA TĂNG (MÁY TÍNH TIỀN)</div>
-                    <div style="font-size: 11px;">(Bản thể hiện của Hóa đơn điện tử khởi tạo từ máy tính tiền theo NĐ 123/2020/NĐ-CP & TT 78/2021/TT-BTC)</div>
-                </div>
-                <div class="sub-header">
-                    <div><b>Ký hiệu:</b> ${series} • <b>Số:</b> ${invNum}</div>
-                    <div><b>Ngày lập:</b> ${new Date().toLocaleDateString('vi-VN')}</div>
-                </div>
-                <div><b>Đơn vị bán:</b> CÔNG TY TNHH THƯƠNG MẠI & BÁN LẺ THỰC PHẨM CAO CẤP</div>
-                <div><b>MST người bán:</b> 0108923456</div>
-                <div><b>Cửa hàng xuất:</b> ${rposCurrentStore} - Tòa nhà Hanoi Centre</div>
-                <hr style="margin: 10px 0; border: 0.5px solid #ccc;">
-                <div><b>Đơn vị mua:</b> ${comp}</div>
-                <div><b>Mã số thuế:</b> ${(document.getElementById('rposVatTaxCode') || {}).value || 'Khách cá nhân'}</div>
-                <div><b>Địa chỉ:</b> ${(document.getElementById('rposVatCompanyAddress') || {}).value || ''}</div>
-                <div><b>Hình thức thanh toán:</b> TM/CK</div>
-                
-                <table>
-                    <thead>
-                        <tr>
-                            <th>STT</th>
-                            <th>Tên hàng hóa, dịch vụ</th>
-                            <th>ĐVT</th>
-                            <th>SL</th>
-                            <th>Đơn giá</th>
-                            <th>Thuế suất</th>
-                            <th>Thành tiền</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rposCart.map((i, idx) => `
-                            <tr>
-                                <td class="text-center">${idx + 1}</td>
-                                <td>${i.title}</td>
-                                <td class="text-center">${i.unit || 'PCS'}</td>
-                                <td class="text-center">${i.qty}</td>
-                                <td class="text-right">${formatRposCurrency(i.price)}</td>
-                                <td class="text-center">8%</td>
-                                <td class="text-right">${formatRposCurrency(i.qty * i.price)}</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-                <div class="text-right" style="font-size: 14px; font-weight: bold;">
-                    TỔNG CỘNG THANH TOÁN: ${total}
-                </div>
-                <div style="font-style: italic; margin-top: 5px;">
-                    ${document.getElementById('rposVatWordsAmount') ? document.getElementById('rposVatWordsAmount').innerText : ''}
-                </div>
-                <div class="qr-box">
-                    <div style="font-family: monospace; font-size: 10px;">
-                        <div><b>Mã của Cơ quan Thuế (CQT):</b> ${cqtCode}</div>
-                        <div>Tra cứu trực tuyến tại Cổng HĐĐT Tổng cục Thuế: <u>https://hoadondientu.gdt.gov.vn</u></div>
-                    </div>
-                </div>
-                <div class="footer-sign">
-                    <div><b>Người mua hàng</b><br><br><br>Đã xác nhận</div>
-                    <div><b>Người bán hàng</b><br><br><br><b>ĐÃ KÝ ĐIỆN TỬ HỢP LỆ</b><br><span style="font-size:10px; color:#555;">(Hệ thống POS ERP)</span></div>
-                </div>
-            </body>
-            </html>
-        `);
-        printWin.document.close();
-        printWin.focus();
-        setTimeout(() => printWin.print(), 500);
     };
 
     window.rposDownloadVatXml = function() {
-        const invNum = document.getElementById('rposVatInvoiceNumber') ? document.getElementById('rposVatInvoiceNumber').innerText : '00000128';
-        const series = document.getElementById('rposVatSeries') ? document.getElementById('rposVatSeries').innerText : '1M26TRG';
-        const cqtCode = document.getElementById('rposVatTaxAuthorityCode') ? document.getElementById('rposVatTaxAuthorityCode').innerText : 'M2-26-XXXX';
-
-        const xmlHeader = '<' + '?xml version="1.0" encoding="UTF-8"?' + '>';
-        const xmlContent = `${xmlHeader}
-<HDon xmlns="http://hoadondientu.gdt.gov.vn/2021/TT78">
-    <DLHDon Id="INV_${series}_${invNum}">
-        <TTChung>
-            <PBan>2.0.0</PBan>
-            <THDon>Hóa đơn giá trị gia tăng (Khởi tạo từ máy tính tiền)</THDon>
-            <KHMSHDon>1</KHMSHDon>
-            <KHHDon>${series}</KHHDon>
-            <SHDon>${invNum}</SHDon>
-            <NLap>${new Date().toISOString().slice(0, 10)}</NLap>
-            <DVTTe>VND</DVTTe>
-            <TGia>1</TGia>
-            <HTTToan>TM/CK</HTTToan>
-            <MCQTCap>${cqtCode}</MCQTCap>
-        </TTChung>
-        <NDHDon>
-            <NBan>
-                <Ten>CÔNG TY TNHH THƯƠNG MẠI & BÁN LẺ THỰC PHẨM CAO CẤP</Ten>
-                <MST>0108923456</MST>
-                <DChi>Tầng 1, Tòa nhà Hanoi Centre, Quận Hoàn Kiếm, TP. Hà Nội</DChi>
-                <SDThoai>024 3939 1234</SDThoai>
-            </NBan>
-            <NMua>
-                <Ten>${(document.getElementById('rposVatCompanyName') || {}).value || 'Khách lẻ'}</Ten>
-                <MST>${(document.getElementById('rposVatTaxCode') || {}).value || ''}</MST>
-                <DChi>${(document.getElementById('rposVatCompanyAddress') || {}).value || ''}</DChi>
-                <DCTDT>${(document.getElementById('rposVatEmail') || {}).value || ''}</DCTDT>
-            </NMua>
-            <DSHHDVu>
-                ${rposCart.map((i, idx) => `
-                <HHDVu>
-                    <STT>${idx + 1}</STT>
-                    <MHHDVu>${i.sku}</MHHDVu>
-                    <THHDVu>${i.title}</THHDVu>
-                    <DVTinh>${i.unit || 'PCS'}</DVTinh>
-                    <SLuong>${i.qty}</SLuong>
-                    <DGia>${i.price}</DGia>
-                    <TLCKhau>0</TLCKhau>
-                    <STCKhau>0</STCKhau>
-                    <ThTien>${i.qty * i.price}</ThTien>
-                    <TSuat>8%</TSuat>
-                </HHDVu>
-                `).join('')}
-            </DSHHDVu>
-            <THTThue>
-                <LTSuat>
-                    <TSuat>8%</TSuat>
-                    <ThTien>${document.getElementById('rposVatSubtotalNoTax') ? document.getElementById('rposVatSubtotalNoTax').innerText : ''}</ThTien>
-                    <TThue>${document.getElementById('rposVatTotalTax') ? document.getElementById('rposVatTotalTax').innerText : ''}</TThue>
-                </LTSuat>
-            </THTThue>
-            <TTToan>
-                <TgTTTBSo>${document.getElementById('rposVatGrandTotal') ? document.getElementById('rposVatGrandTotal').innerText : ''}</TgTTTBSo>
-                <TgTTTBChu>${document.getElementById('rposVatWordsAmount') ? document.getElementById('rposVatWordsAmount').innerText : ''}</TgTTTBChu>
-            </TTToan>
-        </NDHDon>
-    </DLHDon>
-    <DSCKS>
-        <NBanSign>SIGNED_BY_HSM_TOKEN_OK</NBanSign>
-    </DSCKS>
-</HDon>`;
-
-        const blob = new Blob([xmlContent], { type: 'application/xml' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `HDDT_${series}_${invNum}.xml`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        if (typeof showToast === 'function') showToast(`Đã tải file dữ liệu XML HĐĐT số ${invNum}`, 'success');
+        if (typeof showToast === 'function') {
+            showToast('Không thể tạo XML HĐĐT giả lập. Cần phản hồi phát hành từ nhà cung cấp.', 'warning');
+        }
     };
 
     // --- 2. ORDER NOTE HANDLERS ---
@@ -3748,6 +3684,7 @@
 
     // --- 4. SALES RETURN & RESTOCK HANDLERS ---
     window.rposOpenReturnGoodsModal = function() {
+        if (rposRejectUnsupportedBackendAction('Nghiệp vụ trả hàng/hoàn tiền chưa được nối backend; không ghi nhận giao dịch trả cục bộ.')) return;
         const modal = document.getElementById('rposReturnGoodsModal');
         const searchIn = document.getElementById('rposReturnInvoiceSearch');
         if (searchIn) searchIn.value = '';
@@ -3803,6 +3740,7 @@
     }
 
     window.rposLookupOriginalInvoice = function() {
+        if (rposRejectUnsupportedBackendAction('Tra cứu hóa đơn trả hàng cần API backend; không dùng hóa đơn mẫu.')) return;
         const inp = document.getElementById('rposReturnInvoiceSearch');
         if (!inp || !inp.value.trim()) {
             if (typeof showToast === 'function') showToast('Vui lòng nhập mã hóa đơn cần tra cứu!', 'warning');
@@ -3857,6 +3795,7 @@
     };
 
     window.rposConfirmReturnGoods = function() {
+        if (rposRejectUnsupportedBackendAction('Nghiệp vụ trả hàng/hoàn tiền chưa được nối backend; không ghi nhận giao dịch trả cục bộ.')) return;
         if (!rposCurrentReturnOrder || !rposCurrentReturnOrder.items) return;
         let returnItems = [];
         let totalRefund = 0;
@@ -4029,6 +3968,7 @@
     };
 
     window.rposConfirmSplitBill = function() {
+        if (rposRejectUnsupportedBackendAction('Tách bill chưa được nối lưu trữ backend; không tạo đơn tạm giữ cục bộ trong chế độ giao dịch.')) return;
         if (rposSplitBill2.length === 0) {
             if (typeof showToast === 'function') showToast('Vui lòng chuyển ít nhất 1 món sang Bill 2 trước khi tách!', 'warning');
             return;
@@ -4105,6 +4045,7 @@
     };
 
     window.rposConfirmMergeBill = function() {
+        if (rposRejectUnsupportedBackendAction('Gộp bill cần truy vấn đơn hàng từ backend; không sử dụng dữ liệu mẫu/cục bộ.')) return;
         const checkboxes = document.querySelectorAll('.rpos-merge-checkbox:checked');
         if (checkboxes.length === 0) {
             if (typeof showToast === 'function') showToast('Vui lòng chọn ít nhất 1 đơn hàng tạm để gộp!', 'warning');
@@ -5107,6 +5048,7 @@
     };
 
     window.rposConfirmStockAdjustment = function() {
+        if (rposRejectUnsupportedBackendAction('Điều chỉnh tồn kho chưa được nối backend kho; không ghi nhận thay đổi cục bộ.')) return;
         if (!rposQuickStockTargetItem) return;
         const input = document.getElementById('rposQuickStockQtyInput');
         const reasonSelect = document.getElementById('rposQuickStockReason');
@@ -5224,6 +5166,7 @@
     };
 
     window.rposConfirmEditPrice = function() {
+        if (rposRejectUnsupportedBackendAction('Điều chỉnh giá POS cần cấu hình giá bán được phân quyền trên backend.')) return;
         if (rposSelectedLineIndex < 0 || !rposCart[rposSelectedLineIndex]) return;
         const item = rposCart[rposSelectedLineIndex];
         const grossInput = document.getElementById('rposEditPriceGrossInput');
@@ -5557,6 +5500,7 @@
     let rposCurrentHistoryTab = 'ALL';
 
     window.rposViewOrderHistory = function() {
+        if (rposRejectUnsupportedBackendAction('Lịch sử POS chưa được nối API đọc giao dịch; dữ liệu mẫu không được hiển thị như dữ liệu thật.')) return;
         window.openRposModal('rposOrderHistoryModal');
         rposRenderOrderHistoryList();
     };
@@ -5633,6 +5577,7 @@
     }
 
     window.rposRecallHeldOrder = function(orderId) {
+        if (rposRejectUnsupportedBackendAction('Khôi phục đơn tạm giữ chưa được nối backend; không thể khôi phục từ dữ liệu cục bộ.')) return;
         const order = rposOrderHistoryData.find(o => o.id === orderId);
         if (!order || !order.lines) {
             if (typeof showToast === 'function') showToast('Không tìm thấy dữ liệu mặt hàng của đơn tạm hoãn này!', 'warning');
@@ -5650,6 +5595,7 @@
     };
 
     window.rposReprintHistoryInvoice = function(invoiceId) {
+        if (rposRejectUnsupportedBackendAction('Tra cứu/in lại hóa đơn cần API backend; không dùng lịch sử mẫu.')) return;
         window.closeRposModal('rposOrderHistoryModal');
         const modal = document.getElementById('rposReceiptModal');
         if (modal) modal.style.display = 'flex';
@@ -5787,6 +5733,7 @@
     };
 
     window.rposConfirmCashRefund = function() {
+        if (rposRejectUnsupportedBackendAction('Hoàn tiền chưa được nối backend và sổ quỹ; không ghi nhận phiếu chi cục bộ.')) return;
         const amtInput = document.getElementById('rposRefundCashAmount');
         const recipientInput = document.getElementById('rposRefundRecipientName');
         const reasonInput = document.getElementById('rposRefundReason');
@@ -5809,6 +5756,7 @@
     };
 
     window.rposPrintCashVoucher = function() {
+        if (rposRejectUnsupportedBackendAction('Phiếu chi hoàn tiền chưa được nối backend; không thể in chứng từ mẫu như giao dịch thật.')) return;
         if (typeof showToast === 'function') {
             showToast('🖨️ Đang in Phiếu Chi (Mẫu 02 - TT / TT 200) ra máy in văn phòng A5...', 'info');
         }
@@ -5816,6 +5764,7 @@
 
     // --- 4. BÁO CÁO KẾT CA Z-REPORT & BẢNG KÊ HÓA ĐƠN MTT MẪU 01-1/GTGT ---
     window.rposOpenDailyReportModal = function() {
+        if (rposRejectUnsupportedBackendAction('Báo cáo kết ca chưa được nối dữ liệu bán hàng thật.')) return;
         window.openRposModal('rposDailyReportModal');
         rposRenderZReportData();
     };
@@ -5866,18 +5815,21 @@
     }
 
     window.rposPrintZReportK80 = function() {
+        if (rposRejectUnsupportedBackendAction('Báo cáo kết ca chưa được nối dữ liệu bán hàng thật.')) return;
         if (typeof showToast === 'function') {
             showToast('🖨️ Đang in Báo Cáo Kết Ca Z-Report chuẩn hóa đơn nhiệt K80...', 'info');
         }
     };
 
     window.rposExportTaxReport011Excel = function() {
+        if (rposRejectUnsupportedBackendAction('Bảng kê thuế cần dữ liệu hóa đơn đã phát hành từ backend/provider.')) return;
         if (typeof showToast === 'function') {
             showToast('📊 Đang trích xuất Bảng kê Mẫu 01-1/GTGT (Nghị định 123 & TT 78) sang tệp bảng tính Excel/XML CQT...', 'success');
         }
     };
 
     window.rposCloseShiftZReport = function() {
+        if (rposRejectUnsupportedBackendAction('Kết ca chưa được nối sổ thanh toán và đối soát; không thể chốt số liệu mẫu.')) return;
         if (!confirm('Xác nhận kết ca bán hàng hiện tại và chốt số liệu doanh thu / két tiền vào sổ sách kế toán ERP?')) return;
         rposRecordAuditLog('close_shift_z_report', 'Chốt ca làm việc và in Z-Report tổng kết ca');
         window.closeRposModal('rposDailyReportModal');
@@ -6049,6 +6001,7 @@
     };
 
     window.rposHoldCurrentOrder = function() {
+        if (rposRejectUnsupportedBackendAction('Đơn tạm giữ chưa được nối backend; chỉ có thể giữ giỏ hiện tại trên thiết bị.')) return;
         if (!rposCart || rposCart.length === 0) {
             if (typeof showToast === 'function') showToast('Giỏ hàng đang trống, không có dữ liệu để tạm lưu!', 'warning');
             return;
@@ -6090,6 +6043,7 @@
     };
 
     window.rposOpenHeldOrdersModal = function() {
+        if (rposRejectUnsupportedBackendAction('Danh sách đơn tạm giữ chưa được nối backend; không hiển thị dữ liệu mẫu.')) return;
         const heldOrders = rposOrderHistoryData.filter(o => o.status === 'HOLD');
         const listEl = document.getElementById('rposHeldOrdersList');
         const storeCodeEl = document.getElementById('rposHeldStoreCode');
@@ -6128,6 +6082,7 @@
     };
 
     window.rposRefreshOnlineOrders = function() {
+        if (rposRejectUnsupportedBackendAction('Đồng bộ đơn sàn/online chưa được tích hợp backend.')) return;
         if (typeof showToast === 'function') {
             showToast('🔄 Đang quét đơn đặt hàng mới từ Grab, ShopeeFood, Hotline...', 'info');
         }
@@ -6140,6 +6095,7 @@
     };
 
     window.rposExportSalesLedgerExcel = function() {
+        if (rposRejectUnsupportedBackendAction('Sổ bán hàng cần API báo cáo từ backend; không xuất dữ liệu mẫu.')) return;
         if (typeof showToast === 'function') {
             showToast('📊 Đang xuất Sổ Nhật ký Bán hàng (Mẫu S03a-DN) ra file Excel...', 'info');
         }
