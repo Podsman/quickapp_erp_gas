@@ -85,6 +85,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.onload = () => {
                     // 1. Khôi phục phiên làm việc
                     checkSession();
+                    if (typeof loadLoginUserOptions === 'function') {
+                        loadLoginUserOptions();
+                    }
 
                     // 2. Tải dữ liệu hàng hóa
                     if (typeof loadDataWithCache === 'function') {
@@ -252,7 +255,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     // Lấy user từ biến toàn cục hoặc localStorage
                     const userToLoad = currentUser || localStorage.getItem('currentUser');
 
-                    if (!userToLoad) return;
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!userToLoad || !token || typeof google === 'undefined' || !google.script || !google.script.run) return;
 
                     google.script.run.withSuccessHandler(cfg => {
                         if (cfg) {
@@ -288,6 +292,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 if (document.getElementById('cfgAccountHolder') && cfg.accountHolder) document.getElementById('cfgAccountHolder').value = cfg.accountHolder;
                             }
                         }
+                    }).withFailureHandler(error => {
+                        console.error('Không tải được cấu hình cửa hàng:', error);
+                        showToast('Không tải được cấu hình cửa hàng: ' + (error.message || error), 'error');
                     }).getStoreConfig(userToLoad);
                 }
 
@@ -418,6 +425,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     // 1. Reset biến người dùng về null
                     currentUser = null;
                     currentRole = null;
+                    sessionStorage.removeItem('purchaseSession');
 
 
                     // 2. Bắt buộc hiện màn hình Login
@@ -556,106 +564,234 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.updatePosEmptyState = updatePosEmptyState;
 
                 // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
+                const PRODUCT_CACHE_DATABASE = 'quickapp-product-cache';
+                const PRODUCT_CACHE_STORE = 'products';
+                const PRODUCT_CACHE_KEY = 'all';
+
+                function openProductCacheDatabase() {
+                    return new Promise((resolve, reject) => {
+                        if (!window.indexedDB) {
+                            reject(new Error('Trình duyệt không hỗ trợ IndexedDB.'));
+                            return;
+                        }
+                        const request = window.indexedDB.open(PRODUCT_CACHE_DATABASE, 1);
+                        request.onupgradeneeded = () => {
+                            const database = request.result;
+                            if (!database.objectStoreNames.contains(PRODUCT_CACHE_STORE)) {
+                                database.createObjectStore(PRODUCT_CACHE_STORE, { keyPath: 'key' });
+                            }
+                        };
+                        request.onsuccess = () => resolve(request.result);
+                        request.onerror = () => reject(request.error || new Error('Không mở được IndexedDB.'));
+                    });
+                }
+
+                function readProductCacheFromIndexedDB() {
+                    return openProductCacheDatabase().then(database => new Promise((resolve, reject) => {
+                        const transaction = database.transaction(PRODUCT_CACHE_STORE, 'readonly');
+                        const request = transaction.objectStore(PRODUCT_CACHE_STORE).get(PRODUCT_CACHE_KEY);
+                        request.onsuccess = () => {
+                            const entry = request.result;
+                            resolve(entry && Array.isArray(entry.products) ? entry.products : null);
+                        };
+                        request.onerror = () => reject(request.error || new Error('Không đọc được cache IndexedDB.'));
+                        transaction.oncomplete = () => database.close();
+                        transaction.onerror = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Lỗi giao dịch đọc cache IndexedDB.'));
+                        };
+                        transaction.onabort = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Giao dịch đọc cache IndexedDB bị hủy.'));
+                        };
+                    }));
+                }
+
+                function writeProductCacheToIndexedDB(products) {
+                    return openProductCacheDatabase().then(database => new Promise((resolve, reject) => {
+                        const transaction = database.transaction(PRODUCT_CACHE_STORE, 'readwrite');
+                        transaction.objectStore(PRODUCT_CACHE_STORE).put({
+                            key: PRODUCT_CACHE_KEY,
+                            updatedAt: Date.now(),
+                            products: products
+                        });
+                        transaction.oncomplete = () => {
+                            database.close();
+                            resolve();
+                        };
+                        transaction.onerror = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Không ghi được cache IndexedDB.'));
+                        };
+                        transaction.onabort = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Giao dịch ghi cache IndexedDB bị hủy.'));
+                        };
+                    }));
+                }
+
+                function clearProductCacheFromIndexedDB() {
+                    return openProductCacheDatabase().then(database => new Promise((resolve, reject) => {
+                        const transaction = database.transaction(PRODUCT_CACHE_STORE, 'readwrite');
+                        transaction.objectStore(PRODUCT_CACHE_STORE).delete(PRODUCT_CACHE_KEY);
+                        transaction.oncomplete = () => {
+                            database.close();
+                            resolve();
+                        };
+                        transaction.onerror = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Không xóa được cache IndexedDB.'));
+                        };
+                        transaction.onabort = () => {
+                            database.close();
+                            reject(transaction.error || new Error('Giao dịch xóa cache IndexedDB bị hủy.'));
+                        };
+                    }));
+                }
+                window.clearProductCacheFromIndexedDB = clearProductCacheFromIndexedDB;
+
+                function normalizeProductCacheRecords(products) {
+                    products.forEach(p => {
+                        if (!p.cat2 && p.c2) p.cat2 = p.c2;
+                        if (!p.cat3 && p.c3) p.cat3 = p.c3;
+                        if (!p.cat5 && p.c5) p.cat5 = p.c5;
+                        if (!p.brand && p.br) p.brand = p.br;
+                        if (!p.status && p.st) p.status = p.st;
+                        if (!p.origin && p.or) p.origin = p.or;
+                    });
+                    return products;
+                }
+
+                // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
                 function loadDataWithCache() {
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
                     const barcodeInput = document.getElementById('barcodeInput');
 
-                    // Reset biến toàn cục
-                    productCache = [];
-                    isDataReady = false;
-
-                    // 1. Cập nhật giao diện lúc đang tải
-                    updatePosEmptyState(false);
-                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-cloud-arrow-down fa-bounce text-yellow-500"></i> Đang đồng bộ dữ liệu từ Server...`;
-
-                    if (progressBar) {
-                        progressBar.style.width = "30%";
-                        if (dataStatusLayer) dataStatusLayer.style.display = 'block';
+                    // 1. STALE-WHILE-REVALIDATE: Nạp ngay từ LocalStorage để POS/Scanner hoạt động tức thì
+                    let saved = null;
+                    try {
+                        saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                    } catch (error) {
+                        console.warn('Không đọc được cache LocalStorage cũ:', error);
+                    }
+                    if (saved) {
+                        try {
+                            const parsed = JSON.parse(saved);
+                            if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+                                const normalized = normalizeProductCacheRecords(parsed);
+                                productCache = normalized;
+                                localProductCache = normalized;
+                                window.productCache = normalized;
+                                window.localProductCache = normalized;
+                                isDataReady = true;
+                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã - Đang đồng bộ ngầm...)`;
+                            }
+                        } catch (error) {
+                            console.warn('Cache LocalStorage cũ không hợp lệ:', error);
+                        }
                     }
 
-                    // 2. GỌI SERVER
+                    let serverCacheLoaded = false;
+                    let serverFetchFinished = false;
+                    readProductCacheFromIndexedDB().then(cached => {
+                        if (!serverCacheLoaded && Array.isArray(cached)) {
+                            const normalized = normalizeProductCacheRecords(cached);
+                            productCache = normalized;
+                            localProductCache = normalized;
+                            window.productCache = normalized;
+                            window.localProductCache = normalized;
+                            isDataReady = true;
+                            updatePosEmptyState(true);
+                            if (statusText) {
+                                statusText.innerHTML = serverFetchFinished
+                                    ? `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${normalized.length} mã).`
+                                    : `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã - Đang đồng bộ ngầm...)`;
+                            }
+                        }
+                    }).catch(error => {
+                        console.warn('Không đọc được cache IndexedDB:', error);
+                    });
+
+                    // Chống gọi trùng lặp song song
+                    if (window._isFetchingProductCache) {
+                        console.log("getAllDataForCache đang chạy ngầm, bỏ qua yêu cầu trùng lặp.");
+                        return;
+                    }
+                    window._isFetchingProductCache = true;
+
+                    // Cập nhật thanh tiến trình
+                    if (progressBar) {
+                        progressBar.style.width = "40%";
+                        if (dataStatusLayer && !isDataReady) dataStatusLayer.style.display = 'block';
+                    }
+
+                    // 2. GỌI SERVER (APPS SCRIPT)
                     if (typeof google !== 'undefined' && google.script && google.script.run) {
                         google.script.run
                             .withSuccessHandler((data) => {
-                                if (!data || !Array.isArray(data) || data.length === 0) {
-                                    console.warn("Server trả về 0 sản phẩm, thử khôi phục từ localStorage");
-                                    const saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
-                                    if (saved) {
-                                        try {
-                                            const parsed = JSON.parse(saved);
-                                            if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-                                                productCache = parsed;
-                                                localProductCache = parsed;
-                                                window.productCache = parsed;
-                                                window.localProductCache = parsed;
-                                                isDataReady = true;
-                                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
-                                                updatePosEmptyState(true);
-                                                return;
-                                            }
-                                        } catch(e) {}
-                                    }
-                                    productCache = [];
-                                    localProductCache = [];
-                                    window.productCache = [];
-                                    window.localProductCache = [];
-                                } else {
-                                    productCache = data;
-                                    localProductCache = data;
-                                    window.productCache = data;
-                                    window.localProductCache = data;
-                                    try {
-                                        localStorage.setItem('localProductCache', JSON.stringify(data.slice(0, 10000)));
-                                    } catch(e) {}
+                                window._isFetchingProductCache = false;
+                                serverFetchFinished = true;
+                                if (!Array.isArray(data)) {
+                                    const error = new Error('Phản hồi danh mục sản phẩm không hợp lệ.');
+                                    console.error('Lỗi getAllDataForCache:', error);
+                                    if (statusText) statusText.innerText = error.message;
+                                    if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                    return;
                                 }
 
+                                serverCacheLoaded = true;
+                                const normalized = normalizeProductCacheRecords(data);
+                                productCache = normalized;
+                                localProductCache = normalized;
+                                window.productCache = normalized;
+                                window.localProductCache = normalized;
                                 isDataReady = true;
 
-                                // 3. Cập nhật giao diện khi tải xong
-                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
-
+                                // 3. Cập nhật giao diện khi hoàn tất
+                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Đã tải ${normalized.length} mã; đang lưu cache...`;
                                 if (progressBar) progressBar.style.width = "100%";
 
                                 if (dataStatusLayer) {
                                     setTimeout(() => {
                                         if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                                    }, 500);
+                                    }, 400);
                                 }
 
                                 updatePosEmptyState(true);
                                 if (barcodeInput) {
                                     barcodeInput.focus();
                                 }
+
+                                writeProductCacheToIndexedDB(normalized).then(() => {
+                                    if (statusText && productCache === normalized) {
+                                        statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${normalized.length} mã).`;
+                                    }
+                                }).catch(error => {
+                                    console.error('Không lưu được cache IndexedDB:', error);
+                                    if (statusText && productCache === normalized) {
+                                        statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Đã tải ${normalized.length} mã; không lưu được cache ngoại tuyến.`;
+                                    }
+                                });
                             })
                             .withFailureHandler((err) => {
+                                window._isFetchingProductCache = false;
+                                serverFetchFinished = true;
                                 console.error("Lỗi getAllDataForCache:", err);
-                                const saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
-                                if (saved) {
-                                    try {
-                                        const parsed = JSON.parse(saved);
-                                        if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-                                            productCache = parsed;
-                                            localProductCache = parsed;
-                                            window.productCache = parsed;
-                                            window.localProductCache = parsed;
-                                            isDataReady = true;
-                                            if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
-                                            updatePosEmptyState(true);
-                                            return;
-                                        }
-                                    } catch(e) {}
-                                }
-                                if (statusText) {
-                                    statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
-                                    statusText.style.color = "#ef4444";
+                                if (isDataReady && productCache.length > 0) {
+                                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                } else {
+                                    if (statusText) {
+                                        statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
+                                        statusText.style.color = "#ef4444";
+                                    }
                                 }
                                 if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                                updatePosEmptyState(false);
                             })
                             .getAllDataForCache();
                     } else {
+                        window._isFetchingProductCache = false;
                         // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
                         productCache = [
                             { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },

@@ -167,6 +167,24 @@ test('user administration requires an admin session and never returns password f
     ]);
 });
 
+test('login dropdown exposes active usernames only and warehouse lookup uses the configured spreadsheet', () => {
+    const { context, spreadsheet } = createHarness();
+    spreadsheet.addUser('disabled', 'staff', 'RGSTBP', 'RGSTBP', 'StrongDisabledPass!2026');
+    spreadsheet.getSheetByName('Users').rows[3][14] = 'Đã khóa';
+
+    const options = context.getLoginUserOptions();
+    assert.deepEqual(Array.from(options), ['administrator', 'worker']);
+    assert.ok(options.every(option => typeof option === 'string'));
+
+    context.SpreadsheetApp.getActiveSpreadsheet = () => null;
+    context.getMasterSpreadsheet = () => spreadsheet;
+    assert.deepEqual(
+        Array.from(context.getStoreListFromConfig_(), store => store.code),
+        ['RGSTBP', 'RGSHN']
+    );
+    assert.equal(context.resolveStoreName('RGSTBP', 'worker'), 'Branch One');
+});
+
 test('module permissions are persisted by username in the permission sheet', () => {
     const { context, spreadsheet } = createHarness();
     const adminToken = context.createPurchaseSession_('administrator');

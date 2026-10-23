@@ -2570,6 +2570,56 @@ function hubAcceptBoardMeeting() {
                 }
 
                 // --- 2. LOGIN & LOGOUT (TÍCH HỢP CHUYỂN HƯỚNG VÀO DASHBOARD HUB) ---
+function loadLoginUserOptions() {
+                    const select = document.getElementById('loginUser');
+                    const status = document.getElementById('loginUserStatus');
+                    if (!select) return;
+
+                    select.disabled = true;
+                    select.replaceChildren(new Option('Đang tải danh sách tài khoản...', ''));
+                    if (status) status.textContent = 'Đang tải danh sách tài khoản.';
+
+                    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                        const message = 'Danh sách tài khoản chỉ khả dụng khi mở ứng dụng Apps Script.';
+                        select.replaceChildren(new Option(message, ''));
+                        if (status) status.textContent = message;
+                        return;
+                    }
+
+                    google.script.run
+                        .withSuccessHandler(usernames => {
+                            if (!Array.isArray(usernames) || usernames.some(username => typeof username !== 'string')) {
+                                const message = 'Máy chủ trả về danh sách tài khoản không hợp lệ.';
+                                select.replaceChildren(new Option(message, ''));
+                                if (status) status.textContent = message;
+                                console.error(message);
+                                return;
+                            }
+
+                            const options = usernames
+                                .map(username => username.trim())
+                                .filter(Boolean);
+                            select.replaceChildren(new Option('Chọn tài khoản', ''));
+                            options.forEach(username => select.add(new Option(username, username)));
+                            select.disabled = options.length === 0;
+                            if (status) {
+                                status.textContent = options.length
+                                    ? `Đã tải ${options.length} tài khoản đang hoạt động.`
+                                    : 'Sheet Users không có tài khoản đang hoạt động.';
+                            }
+                            if (!options.length) {
+                                select.replaceChildren(new Option('Không có tài khoản đang hoạt động', ''));
+                            }
+                        })
+                        .withFailureHandler(error => {
+                            const message = 'Không tải được danh sách tài khoản: ' + (error.message || error);
+                            select.replaceChildren(new Option('Không tải được danh sách tài khoản', ''));
+                            if (status) status.textContent = message;
+                            console.error(message, error);
+                        })
+                        .getLoginUserOptions();
+                }
+
                 function doLogin() {
                     const u = loginUserSelect.value;
                     const p = document.getElementById('loginPass').value;

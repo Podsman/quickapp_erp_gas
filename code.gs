@@ -565,6 +565,7 @@ function getAllDataForCache() {
     // 11. MAP DỮ LIỆU
     return rows.map(r => {
       const val = (i) => (i > -1 && r[i] !== undefined) ? r[i] : "";
+      if (statusIdx > -1 && String(val(statusIdx)).trim().toLowerCase() === 'cancel') return null;
       
       const num = (i) => {
         let v = val(i);
@@ -1059,7 +1060,7 @@ function resolveStoreName(storeCode, username) {
   
   // 1. Tra cứu trong Config_Warehouse (Cột A: Tên store, Cột B: Mã store)
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const configSheet = ss.getSheetByName("Config_Warehouse") || ss.getSheetByName(WAREHOUSE_CONFIG);
     if (configSheet) {
       const configs = configSheet.getDataRange().getValues();
@@ -1077,7 +1078,7 @@ function resolveStoreName(storeCode, username) {
 
   // 2. Tra cứu trong StoreConfigs nếu có cấu hình riêng theo username
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const scSheet = ss.getSheetByName(CONFIG_SHEET);
     if (scSheet && username) {
       const scData = scSheet.getDataRange().getValues();
@@ -1146,6 +1147,24 @@ function getUserStoreDetails(token) {
     Logger.log("getUserStoreDetails error: " + e);
   }
   return null;
+}
+
+function getLoginUserOptions() {
+  const sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+  if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+  const accountCount = sheet.getLastRow() - 1;
+  if (accountCount < 1) return [];
+
+  const usernames = sheet.getRange(2, 1, accountCount, 1).getValues();
+  const statuses = sheet.getRange(2, 15, accountCount, 1).getValues();
+  const activeStatuses = ['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'];
+  const options = [];
+  for (let i = 0; i < accountCount; i++) {
+    const username = String(usernames[i][0] || '').trim();
+    const status = String(statuses[i][0] || '').trim().toLowerCase();
+    if (username && (!status || activeStatuses.includes(status))) options.push(username);
+  }
+  return options;
 }
 
 function loginUser(username, password) {
@@ -3886,7 +3905,7 @@ function getDeptListFromConfig(token) {
  */
 function getStoreListFromConfig_() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName("Config_Warehouse") || ss.getSheetByName(WAREHOUSE_CONFIG);
     if (!sheet) return null;
 
