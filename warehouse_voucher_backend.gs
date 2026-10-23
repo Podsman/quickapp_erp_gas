@@ -1,0 +1,1524 @@
+const WAREHOUSE_VOUCHER_SCHEMA_VERSION_ = 1;
+const WAREHOUSE_VOUCHER_LEDGER_COLUMNS_ = ['VoucherId', 'OperationId', 'LedgerLineId'];
+const WAREHOUSE_VOUCHER_SHEETS_ = {
+  vouchers: {
+    name: 'WarehouseVouchers',
+    headers: [
+      'SchemaVersion', 'Id', 'VoucherNumber', 'Type', 'SourceBranch', 'DestinationBranch',
+      'VoucherDate', 'Partner', 'Reason', 'Status', 'Version', 'CreatedBy', 'CreatedAt',
+      'UpdatedBy', 'UpdatedAt', 'SubmittedBy', 'SubmittedAt', 'ApprovedBy', 'ApprovedAt',
+      'ReturnedBy', 'ReturnedAt', 'ReturnReason', 'CancelledBy', 'CancelledAt',
+      'ReversedFromVoucherId', 'CurrentPostingOperationId', 'RecoveryError'
+    ]
+  },
+  lines: {
+    name: 'WarehouseVoucherLines',
+    headers: [
+      'SchemaVersion', 'VoucherId', 'Version', 'LineId', 'Code', 'Name', 'Unit',
+      'Quantity', 'Price', 'Note', 'LedgerAction', 'SnapshotQty', 'ActualQty', 'Variance'
+    ]
+  },
+  operations: {
+    name: 'WarehouseVoucherOperations',
+    headers: [
+      'SchemaVersion', 'OperationId', 'Actor', 'IdempotencyKey', 'OperationType',
+      'RequestHash', 'VoucherId', 'ExpectedLedgerLineIds', 'State', 'ResultJson',
+      'CreatedAt', 'CompletedAt', 'Error'
+    ]
+  },
+  audit: {
+    name: 'WarehouseVoucherAudit',
+    headers: [
+      'SchemaVersion', 'EventId', 'VoucherId', 'Actor', 'Branch', 'Action',
+      'FromStatus', 'ToStatus', 'Timestamp', 'Reason', 'DetailJson'
+    ]
+  }
+};
+
+function warehouseVoucherEnsureSheets_(createMissing) {
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var keys = Object.keys(WAREHOUSE_VOUCHER_SHEETS_);
+  var result = {};
+  var foundCount = 0;
+
+  keys.forEach(function(key) {
+    var definition = WAREHOUSE_VOUCHER_SHEETS_[key];
+    var sheet = spreadsheet.getSheetByName(definition.name);
+    if (sheet) foundCount++;
+    if (!sheet && createMissing) sheet = spreadsheet.insertSheet(definition.name);
+    if (!sheet) return;
+    if (sheet.getLastRow() === 0 && createMissing) {
+      sheet.getRange(1, 1, 1, definition.headers.length).setValues([definition.headers]);
+      sheet.setFrozenRows(1);
+    } else if (sheet.getLastRow() === 0) {
+      throw new Error('SCHEMA_NOT_INITIALIZED:' + definition.name + ' chưa có tiêu đề.');
+    } else {
+      if (sheet.getLastColumn() < definition.headers.length) {
+        throw new Error('SCHEMA_MISMATCH:' + definition.name + ' thiếu cột bắt buộc.');
+      }
+      var headers = sheet.getRange(1, 1, 1, definition.headers.length).getValues()[0];
+      for (var i = 0; i < definition.headers.length; i++) {
+        if (String(headers[i] || '').trim() !== definition.headers[i]) {
+          throw new Error('SCHEMA_MISMATCH:' + definition.name + ' cột ' + (i + 1) + ' không khớp.');
+        }
+      }
+    }
+    result[key] = sheet;
+  });
+
+  if (!createMissing && foundCount === 0) return null;
+  if (!createMissing && foundCount !== keys.length) {
+    throw new Error('SCHEMA_NOT_INITIALIZED: Cấu trúc chứng từ kho chưa được khởi tạo đầy đủ.');
+  }
+  if (createMissing) {
+    keys.forEach(function(key) {
+      if (!result[key]) {
+        var definition = WAREHOUSE_VOUCHER_SHEETS_[key];
+        var sheet = spreadsheet.getSheetByName(definition.name);
+        if (sheet.getLastRow() === 0) {
+          sheet.getRange(1, 1, 1, definition.headers.length).setValues([definition.headers]);
+          sheet.setFrozenRows(1);
+        }
+        result[key] = sheet;
+      }
+    });
+  }
+  return result;
+}
+
+function warehouseVoucherEnsureLedgerMetadata_() {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+  var baseHeaders = PURCHASE_SHEETS_.warehouse.headers;
+  if (!sheet || sheet.getLastRow() === 0 || sheet.getLastColumn() < baseHeaders.length) {
+    throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa có schema nền hợp lệ.');
+  }
+  var current = sheet.getRange(1, 1, 1, baseHeaders.length).getValues()[0];
+  for (var i = 0; i < baseHeaders.length; i++) {
+    if (String(current[i] || '').trim() !== baseHeaders[i]) {
+      throw new Error('SCHEMA_MISMATCH: WarehouseLog cột ' + (i + 1) + ' không khớp.');
+    }
+  }
+  var lastColumn = sheet.getLastColumn();
+  if (lastColumn === baseHeaders.length) {
+    sheet.getRange(1, baseHeaders.length + 1, 1, WAREHOUSE_VOUCHER_LEDGER_COLUMNS_.length)
+      .setValues([WAREHOUSE_VOUCHER_LEDGER_COLUMNS_]);
+    return;
+  }
+  warehouseVoucherValidateLedgerMetadata_();
+}
+
+function warehouseVoucherValidateLedgerMetadata_() {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+  var baseHeaders = PURCHASE_SHEETS_.warehouse.headers;
+  if (!sheet || sheet.getLastRow() === 0 || sheet.getLastColumn() < baseHeaders.length) {
+    throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa có schema nền hợp lệ.');
+  }
+  var current = sheet.getRange(1, 1, 1, baseHeaders.length).getValues()[0];
+  for (var i = 0; i < baseHeaders.length; i++) {
+    if (String(current[i] || '').trim() !== baseHeaders[i]) {
+      throw new Error('SCHEMA_MISMATCH: WarehouseLog cột ' + (i + 1) + ' không khớp.');
+    }
+  }
+  var lastColumn = sheet.getLastColumn();
+  if (lastColumn === baseHeaders.length) {
+    throw new Error('SCHEMA_NOT_INITIALIZED: Admin cần chạy setup chứng từ kho để thêm cột metadata.');
+  }
+  if (lastColumn !== baseHeaders.length + WAREHOUSE_VOUCHER_LEDGER_COLUMNS_.length) {
+    throw new Error('SCHEMA_MISMATCH: WarehouseLog có các cột mở rộng chưa được nhận diện.');
+  }
+  var metadata = sheet.getRange(1, baseHeaders.length + 1, 1, WAREHOUSE_VOUCHER_LEDGER_COLUMNS_.length).getValues()[0];
+  for (var j = 0; j < WAREHOUSE_VOUCHER_LEDGER_COLUMNS_.length; j++) {
+    if (String(metadata[j] || '').trim() !== WAREHOUSE_VOUCHER_LEDGER_COLUMNS_[j]) {
+      throw new Error('SCHEMA_MISMATCH: Metadata WarehouseLog không khớp.');
+    }
+  }
+}
+
+function setupWarehouseVoucherBackend(token) {
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
+    if (!actor.isGlobal) {
+      return purchaseResult_(false, 'FORBIDDEN', 'Chỉ quản trị viên toàn hệ thống mới được khởi tạo cấu trúc chứng từ kho.');
+    }
+    warehouseVoucherEnsureSheets_(true);
+    warehouseVoucherEnsureLedgerMetadata_();
+    return purchaseResult_(true, 'OK', 'Đã khởi tạo cấu trúc chứng từ kho.');
+  } catch (error) {
+    return warehouseVoucherErrorResult_(error, 'SETUP_FAILED');
+  }
+}
+
+function warehouseVoucherRequiredSheets_() {
+  var sheets = warehouseVoucherEnsureSheets_(false);
+  if (!sheets) throw new Error('SCHEMA_NOT_INITIALIZED: Admin cần chạy setupWarehouseVoucherBackend trước khi dùng vòng đời chứng từ kho.');
+  warehouseVoucherValidateLedgerMetadata_();
+  return sheets;
+}
+
+function warehouseVoucherRows_(sheet, key) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  var headers = WAREHOUSE_VOUCHER_SHEETS_[key].headers;
+  var values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  return values.map(function(row, index) {
+    var record = { _row: index + 2 };
+    headers.forEach(function(header, column) { record[header] = row[column]; });
+    return record;
+  });
+}
+
+function warehouseVoucherAppendRecord_(sheet, key, record) {
+  var row = WAREHOUSE_VOUCHER_SHEETS_[key].headers.map(function(header) {
+    return record[header] === undefined ? '' : record[header];
+  });
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  return sheet.getLastRow();
+}
+
+function warehouseVoucherWriteRecord_(sheet, key, record) {
+  var row = WAREHOUSE_VOUCHER_SHEETS_[key].headers.map(function(header) {
+    return record[header] === undefined ? '' : record[header];
+  });
+  sheet.getRange(record._row, 1, 1, row.length).setValues([row]);
+}
+
+function warehouseVoucherLineRecords_(sheets, voucherId, version) {
+  var rows = warehouseVoucherRows_(sheets.lines, 'lines').filter(function(line) {
+    return String(line.VoucherId) === String(voucherId);
+  });
+  var targetVersion = version;
+  if (targetVersion === undefined || targetVersion === null) {
+    targetVersion = rows.reduce(function(maximum, line) {
+      return Math.max(maximum, Number(line.Version) || 0);
+    }, 0);
+  }
+  return rows.filter(function(line) {
+    return Number(line.Version) === Number(targetVersion);
+  }).map(function(line) {
+    return {
+      lineId: String(line.LineId),
+      code: String(line.Code),
+      name: String(line.Name),
+      unit: String(line.Unit),
+      quantity: Number(line.Quantity) || 0,
+      price: Number(line.Price) || 0,
+      note: String(line.Note || ''),
+      ledgerAction: String(line.LedgerAction || ''),
+      snapshotQty: line.SnapshotQty === '' ? null : Number(line.SnapshotQty),
+      actualQty: line.ActualQty === '' ? null : Number(line.ActualQty),
+      variance: line.Variance === '' ? null : Number(line.Variance)
+    };
+  });
+}
+
+function warehouseVoucherMaxLineVersion_(sheets, voucherId) {
+  return warehouseVoucherRows_(sheets.lines, 'lines').reduce(function(maximum, line) {
+    return String(line.VoucherId) === String(voucherId)
+      ? Math.max(maximum, Number(line.Version) || 0)
+      : maximum;
+  }, 0);
+}
+
+function warehouseVoucherApplyStockTakeCounts_(lines, items) {
+  if (!Array.isArray(items) || !items.length) throw new Error('VALIDATION: Chưa nhập số đếm nào.');
+  var lineById = {};
+  lines.forEach(function(line) { lineById[line.lineId] = line; });
+  var seen = {};
+  items.forEach(function(item) {
+    var lineId = String(item && item.lineId || '');
+    var actualQty = Number(item && item.actualQty);
+    var line = lineById[lineId];
+    if (!line || seen[lineId] || !isFinite(actualQty) || actualQty < 0) {
+      throw new Error('VALIDATION: Dòng kiểm kê không hợp lệ hoặc bị lặp.');
+    }
+    seen[lineId] = true;
+    line.actualQty = actualQty;
+    line.variance = actualQty - Number(line.snapshotQty);
+    line.quantity = Math.abs(line.variance);
+    line.ledgerAction = line.variance >= 0 ? 'IMPORT' : 'EXPORT';
+    line.note = String(item.note || '');
+  });
+  return seen;
+}
+
+function warehouseVoucherLineRow_(voucherId, version, line) {
+  return [
+    WAREHOUSE_VOUCHER_SCHEMA_VERSION_, voucherId, version, line.lineId, line.code,
+    line.name, line.unit, line.quantity, line.price, line.note, line.ledgerAction,
+    line.snapshotQty === null || line.snapshotQty === undefined ? '' : line.snapshotQty,
+    line.actualQty === null || line.actualQty === undefined ? '' : line.actualQty,
+    line.variance === null || line.variance === undefined ? '' : line.variance
+  ];
+}
+
+function warehouseVoucherWriteLines_(sheets, voucherId, version, lines) {
+  if (!lines.length) return;
+  var rows = lines.map(function(line) { return warehouseVoucherLineRow_(voucherId, version, line); });
+  sheets.lines.getRange(sheets.lines.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+}
+
+function warehouseVoucherType_(action) {
+  var normalized = String(action || '').trim().toUpperCase();
+  var types = {
+    IMPORT: 'IMPORT', PNK: 'IMPORT',
+    EXPORT: 'EXPORT', PXK: 'EXPORT',
+    RETURN: 'RETURN', PRT: 'RETURN',
+    TRANSFER: 'TRANSFER', PCK: 'TRANSFER',
+    ADJUSTMENT: 'ADJUSTMENT'
+  };
+  return types[normalized] || '';
+}
+
+function warehouseVoucherIsSensitive_(voucher) {
+  return !!voucher.ReversedFromVoucherId ||
+    ['TRANSFER', 'ADJUSTMENT', 'STOCKTAKE'].includes(String(voucher.Type || '').toUpperCase());
+}
+
+function warehouseVoucherIsManager_(actor) {
+  return ['admin', 'superadmin', 'manager'].includes(String(actor.role || '').toLowerCase());
+}
+
+function warehouseVoucherRequireBranchAccess_(actor, voucher) {
+  if (String(voucher.Type).toUpperCase() === 'TRANSFER') {
+    warehouseResolveAuthorizedBranch_(actor, voucher.SourceBranch);
+    warehouseResolveAuthorizedBranch_(actor, voucher.DestinationBranch);
+  } else {
+    warehouseResolveAuthorizedBranch_(actor, voucher.SourceBranch);
+  }
+}
+
+function warehouseVoucherNormalizeLines_(type, items) {
+  if (!Array.isArray(items) || items.length < 1 || items.length > 1000) {
+    throw new Error('VALIDATION: Chứng từ phải có từ 1 đến 1000 dòng hàng.');
+  }
+  var seen = {};
+  return items.map(function(item) {
+    var code = String(item && (item.code || item.itemNumber) || '').trim();
+    var name = String(item && (item.name || item.nameVn) || '').trim();
+    var unit = String(item && item.unit || '').trim();
+    var note = String(item && item.note || '').trim();
+    var price = item && item.price !== undefined ? Number(item.price) : 0;
+    var quantity;
+    var ledgerAction = type;
+    if (!code || !name || !isFinite(price) || price < 0) {
+      throw new Error('VALIDATION: Dòng hàng thiếu mã/tên hoặc đơn giá không hợp lệ.');
+    }
+    var duplicateKey = code.toUpperCase();
+    if (seen[duplicateKey]) throw new Error('VALIDATION: Mã hàng bị lặp trong chứng từ.');
+    seen[duplicateKey] = true;
+    if (type === 'ADJUSTMENT') {
+      var delta = Number(item.delta !== undefined ? item.delta : item.quantity);
+      if (!isFinite(delta) || delta === 0) throw new Error('VALIDATION: Chênh lệch điều chỉnh phải là số hữu hạn khác 0.');
+      quantity = Math.abs(delta);
+      ledgerAction = delta > 0 ? 'IMPORT' : 'EXPORT';
+    } else {
+      quantity = Number(item.quantity !== undefined ? item.quantity : item.qty);
+      if (!isFinite(quantity) || quantity <= 0) {
+        throw new Error('VALIDATION: Số lượng phải là số hữu hạn lớn hơn 0.');
+      }
+    }
+    return {
+      lineId: Utilities.getUuid(),
+      code: code,
+      name: name,
+      unit: unit || 'Cái',
+      quantity: quantity,
+      price: price,
+      note: note,
+      ledgerAction: ledgerAction,
+      snapshotQty: null,
+      actualQty: null,
+      variance: null
+    };
+  });
+}
+
+function warehouseVoucherNormalizePayload_(actor, payload) {
+  if (!payload || typeof payload !== 'object') throw new Error('VALIDATION: Thiếu dữ liệu chứng từ.');
+  var type = warehouseVoucherType_(payload.action || payload.type);
+  if (!type) throw new Error('VALIDATION: Loại chứng từ kho không được hỗ trợ.');
+  var source = warehouseResolveAuthorizedBranch_(
+    actor,
+    payload.sourceWarehouse || payload.warehouse || payload.branch || actor.store
+  );
+  var destination = null;
+  if (type === 'TRANSFER') {
+    destination = warehouseResolveAuthorizedBranch_(actor, payload.destinationWarehouse);
+    if (source.code === destination.code) throw new Error('VALIDATION: Kho đi và kho nhận phải khác nhau.');
+  }
+  var voucherNumber = String(payload.voucherNumber || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,50}$/.test(voucherNumber)) {
+    throw new Error('VALIDATION: Mã chứng từ không hợp lệ.');
+  }
+  var voucherDate = String(payload.date || payload.voucherDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(voucherDate) || isNaN(new Date(voucherDate).getTime())) {
+    throw new Error('VALIDATION: Ngày chứng từ không hợp lệ.');
+  }
+  return {
+    voucherNumber: voucherNumber,
+    type: type,
+    sourceBranch: source.code,
+    destinationBranch: destination ? destination.code : '',
+    voucherDate: voucherDate,
+    partner: String(payload.partner || payload.buyer || '').trim(),
+    reason: String(payload.reason || payload.note || '').trim(),
+    lines: warehouseVoucherNormalizeLines_(type, payload.items)
+  };
+}
+
+function warehouseVoucherPayloadHash_(id, expectedVersion, normalized) {
+  return purchaseHash_(JSON.stringify({
+    id: String(id || ''),
+    expectedVersion: expectedVersion,
+    voucher: {
+      voucherNumber: normalized.voucherNumber,
+      type: normalized.type,
+      sourceBranch: normalized.sourceBranch,
+      destinationBranch: normalized.destinationBranch,
+      voucherDate: normalized.voucherDate,
+      partner: normalized.partner,
+      reason: normalized.reason,
+      lines: normalized.lines.map(function(line) {
+        return {
+          code: line.code,
+          name: line.name,
+          unit: line.unit,
+          quantity: line.quantity,
+          price: line.price,
+          note: line.note,
+          ledgerAction: line.ledgerAction
+        };
+      })
+    }
+  }));
+}
+
+function warehouseVoucherHeaderMatchesNormalized_(record, normalized) {
+  return String(record.VoucherNumber) === normalized.voucherNumber &&
+    String(record.Type) === normalized.type &&
+    String(record.SourceBranch) === normalized.sourceBranch &&
+    String(record.DestinationBranch) === normalized.destinationBranch &&
+    String(record.VoucherDate) === normalized.voucherDate &&
+    String(record.Partner || '') === normalized.partner &&
+    String(record.Reason || '') === normalized.reason;
+}
+
+function warehouseVoucherLinesMatchNormalized_(sheets, recordId, version, normalized) {
+  var lines = warehouseVoucherLineRecords_(sheets, recordId, version);
+  if (lines.length !== normalized.lines.length) return false;
+  return normalized.lines.every(function(expected, index) {
+    var actual = lines[index];
+    return actual && actual.code === expected.code &&
+      actual.name === expected.name &&
+      actual.unit === expected.unit &&
+      Number(actual.quantity) === Number(expected.quantity) &&
+      Number(actual.price) === Number(expected.price) &&
+      String(actual.note || '') === String(expected.note || '') &&
+      String(actual.ledgerAction || '') === String(expected.ledgerAction || '');
+  });
+}
+
+function warehouseVoucherEnsureDraftAudit_(sheets, actor, record, action, fromStatus) {
+  var exists = warehouseVoucherRows_(sheets.audit, 'audit').some(function(entry) {
+    return String(entry.VoucherId) === String(record.Id) &&
+      String(entry.Action) === action &&
+      String(entry.Actor) === actor.username &&
+      (action === 'CREATE_DRAFT' ||
+        String(entry.DetailJson || '').indexOf('"version":' + Number(record.Version)) !== -1);
+  });
+  if (!exists) {
+    warehouseVoucherAudit_(sheets, actor, record, action, fromStatus || '', 'DRAFT', '', {
+      version: Number(record.Version),
+      recovered: true
+    });
+  }
+}
+
+function warehouseVoucherOperationKey_(key) {
+  var value = String(key || '').trim();
+  if (!/^[a-f0-9-]{32,64}$/i.test(value)) {
+    throw new Error('IDEMPOTENCY_REQUIRED: Thiếu mã chống gửi trùng hợp lệ.');
+  }
+  return value;
+}
+
+function warehouseVoucherBeginOperation_(sheets, actor, key, type, requestHash, voucherId) {
+  var rows = warehouseVoucherRows_(sheets.operations, 'operations');
+  var existing = rows.find(function(row) {
+    return String(row.Actor) === actor.username && String(row.IdempotencyKey) === key;
+  });
+  if (existing) {
+    if (String(existing.OperationType) !== type || String(existing.RequestHash) !== requestHash) {
+      throw new Error('IDEMPOTENCY_CONFLICT: Mã chống gửi trùng đã được dùng cho yêu cầu khác.');
+    }
+    return { record: existing, duplicate: true };
+  }
+  var operation = {
+    SchemaVersion: WAREHOUSE_VOUCHER_SCHEMA_VERSION_,
+    OperationId: Utilities.getUuid(),
+    Actor: actor.username,
+    IdempotencyKey: key,
+    OperationType: type,
+    RequestHash: requestHash,
+    VoucherId: voucherId || '',
+    ExpectedLedgerLineIds: '',
+    State: 'PROCESSING',
+    ResultJson: '',
+    CreatedAt: new Date(),
+    CompletedAt: '',
+    Error: ''
+  };
+  operation._row = warehouseVoucherAppendRecord_(sheets.operations, 'operations', operation);
+  return { record: operation, duplicate: false };
+}
+
+function warehouseVoucherCompleteOperation_(sheets, operation, result) {
+  operation.State = 'COMPLETED';
+  operation.ResultJson = JSON.stringify(result);
+  operation.CompletedAt = new Date();
+  operation.Error = '';
+  warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation);
+}
+
+function warehouseVoucherFinishOperation_(sheets, operation, result) {
+  warehouseVoucherCompleteOperation_(sheets, operation, result);
+  return result;
+}
+
+function warehouseVoucherSetOperationState_(sheets, operation, state, message) {
+  operation.State = state;
+  operation.Error = String(message || '').slice(0, 500);
+  warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation);
+}
+
+function warehouseVoucherReplayResult_(operation) {
+  if (String(operation.State) === 'COMPLETED' && operation.ResultJson) {
+    return JSON.parse(String(operation.ResultJson));
+  }
+  return null;
+}
+
+function warehouseVoucherAudit_(sheets, actor, voucher, action, fromStatus, toStatus, reason, detail) {
+  var branch = String(voucher.SourceBranch || '');
+  warehouseVoucherAppendRecord_(sheets.audit, 'audit', {
+    SchemaVersion: WAREHOUSE_VOUCHER_SCHEMA_VERSION_,
+    EventId: Utilities.getUuid(),
+    VoucherId: String(voucher.Id),
+    Actor: actor.username,
+    Branch: branch,
+    Action: action,
+    FromStatus: fromStatus || '',
+    ToStatus: toStatus || '',
+    Timestamp: new Date(),
+    Reason: String(reason || ''),
+    DetailJson: JSON.stringify(detail || {})
+  });
+}
+
+function warehouseVoucherRecordToObject_(record, sheets) {
+  var lines = warehouseVoucherLineRecords_(sheets, record.Id);
+  var totalQuantity = lines.reduce(function(total, line) { return total + Number(line.quantity || 0); }, 0);
+  var amount = lines.reduce(function(total, line) {
+    return total + Number(line.quantity || 0) * Number(line.price || 0);
+  }, 0);
+  var typeMap = { IMPORT: 'PNK', EXPORT: 'PXK', TRANSFER: 'PCK', RETURN: 'PRT', ADJUSTMENT: 'DC', STOCKTAKE: 'STK' };
+  return {
+    id: String(record.Id),
+    voucherNumber: String(record.VoucherNumber),
+    code: String(record.VoucherNumber),
+    action: String(record.Type),
+    type: typeMap[record.Type] || String(record.Type),
+    date: record.VoucherDate,
+    postingDate: record.VoucherDate,
+    partner: String(record.Partner || ''),
+    warehouse: String(record.SourceBranch || ''),
+    sourceWarehouse: String(record.SourceBranch || ''),
+    destWarehouse: String(record.DestinationBranch || ''),
+    reason: String(record.Reason || ''),
+    status: String(record.Status || ''),
+    workflowStatus: String(record.Status || ''),
+    version: Number(record.Version),
+    createdBy: String(record.CreatedBy || ''),
+    approvedBy: String(record.ApprovedBy || ''),
+    reversedFromVoucherId: String(record.ReversedFromVoucherId || ''),
+    recoveryError: String(record.RecoveryError || ''),
+    readOnlyLegacy: false,
+    items: lines,
+    itemsCount: lines.length,
+    totalQuantity: totalQuantity,
+    grandTotal: amount
+  };
+}
+
+function warehouseVoucherFind_(sheets, voucherId) {
+  return warehouseVoucherRows_(sheets.vouchers, 'vouchers').find(function(record) {
+    return String(record.Id) === String(voucherId);
+  }) || null;
+}
+
+function warehouseVoucherGetById(token, voucherId) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var sheets = warehouseVoucherRequiredSheets_();
+    var record = warehouseVoucherFind_(sheets, voucherId);
+    if (!record) return purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy chứng từ kho.');
+    warehouseVoucherRequireBranchAccess_(actor, record);
+    return purchaseResult_(true, 'OK', 'Đã tải chứng từ kho.', warehouseVoucherRecordToObject_(record, sheets));
+  } catch (error) {
+    return warehouseVoucherErrorResult_(error, 'READ_FAILED');
+  }
+}
+
+function warehouseVoucherHasNumber_(sheets, voucherNumber, exceptId) {
+  if (warehouseVoucherRows_(sheets.vouchers, 'vouchers').some(function(record) {
+    return String(record.VoucherNumber).toLowerCase() === voucherNumber.toLowerCase() &&
+      String(record.Id) !== String(exceptId || '');
+  })) return true;
+  var log = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+  if (!log || log.getLastRow() < 2) return false;
+  return log.getDataRange().getValues().slice(1).some(function(row) {
+    return String(row[9] || '').indexOf('[' + voucherNumber + ']') !== -1;
+  });
+}
+
+function warehouseVoucherCreateRecord_(sheets, actor, normalized, recordId, version, status) {
+  var now = new Date();
+  var record = {
+    SchemaVersion: WAREHOUSE_VOUCHER_SCHEMA_VERSION_,
+    Id: recordId,
+    VoucherNumber: normalized.voucherNumber,
+    Type: normalized.type,
+    SourceBranch: normalized.sourceBranch,
+    DestinationBranch: normalized.destinationBranch,
+    VoucherDate: normalized.voucherDate,
+    Partner: normalized.partner,
+    Reason: normalized.reason,
+    Status: status || 'DRAFT',
+    Version: version || 1,
+    CreatedBy: actor.username,
+    CreatedAt: now,
+    UpdatedBy: actor.username,
+    UpdatedAt: now,
+    SubmittedBy: '',
+    SubmittedAt: '',
+    ApprovedBy: '',
+    ApprovedAt: '',
+    ReturnedBy: '',
+    ReturnedAt: '',
+    ReturnReason: '',
+    CancelledBy: '',
+    CancelledAt: '',
+    ReversedFromVoucherId: '',
+    CurrentPostingOperationId: '',
+    RecoveryError: ''
+  };
+  record._row = warehouseVoucherAppendRecord_(sheets.vouchers, 'vouchers', record);
+  warehouseVoucherWriteLines_(sheets, recordId, record.Version, normalized.lines);
+  warehouseVoucherAudit_(sheets, actor, record, 'CREATE_DRAFT', '', record.Status, '', { type: record.Type });
+  return record;
+}
+
+function warehouseSaveVoucher(token, request) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  var sheets = null;
+  var operation = null;
+  var mutationStarted = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var key = warehouseVoucherOperationKey_(request && request.idempotencyKey);
+    var payload = request && (request.voucher || request);
+    if (!payload) throw new Error('VALIDATION: Thiếu dữ liệu chứng từ.');
+    var existingId = String(request && request.id || payload.id || '');
+    var expectedVersion = request.expectedVersion !== undefined ? request.expectedVersion : payload.expectedVersion;
+    var normalized = warehouseVoucherNormalizePayload_(actor, payload);
+    sheets = warehouseVoucherRequiredSheets_();
+    var requestHash = warehouseVoucherPayloadHash_(existingId, expectedVersion, normalized);
+    lock.waitLock(10000);
+    acquired = true;
+    operation = warehouseVoucherBeginOperation_(sheets, actor, key, 'SAVE_DRAFT', requestHash, existingId);
+    if (operation.duplicate) {
+      var replay = warehouseVoucherReplayResult_(operation.record);
+      if (replay) return replay;
+      var interruptedId = String(operation.record.VoucherId || existingId || '');
+      var interrupted = interruptedId ? warehouseVoucherFind_(sheets, interruptedId) : null;
+      if (interrupted && String(interrupted.Status) === 'DRAFT' &&
+          warehouseVoucherHeaderMatchesNormalized_(interrupted, normalized)) {
+        warehouseVoucherRequireBranchAccess_(actor, interrupted);
+        if (warehouseVoucherLinesMatchNormalized_(sheets, interrupted.Id, interrupted.Version, normalized)) {
+          warehouseVoucherEnsureDraftAudit_(sheets, actor, interrupted,
+            existingId ? 'UPDATE_DRAFT' : 'CREATE_DRAFT', existingId ? 'RETURNED' : '');
+          var recoveredDraft = purchaseResult_(true, 'OK', 'Đã phục hồi bản nháp chứng từ kho.', warehouseVoucherRecordToObject_(interrupted, sheets));
+          return warehouseVoucherFinishOperation_(sheets, operation.record, recoveredDraft);
+        }
+        if (!existingId || Number(interrupted.Version) === Number(expectedVersion) + 1) {
+          operation.duplicate = false;
+          mutationStarted = true;
+          interrupted.Version = Math.max(
+            Number(interrupted.Version) || 0,
+            warehouseVoucherMaxLineVersion_(sheets, interrupted.Id)
+          ) + 1;
+          interrupted.Partner = normalized.partner;
+          interrupted.Reason = normalized.reason;
+          interrupted.VoucherDate = normalized.voucherDate;
+          interrupted.Status = 'DRAFT';
+          interrupted.UpdatedBy = actor.username;
+          interrupted.UpdatedAt = new Date();
+          interrupted.ReturnReason = '';
+          warehouseVoucherWriteLines_(sheets, interrupted.Id, interrupted.Version, normalized.lines);
+          warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', interrupted);
+          warehouseVoucherEnsureDraftAudit_(sheets, actor, interrupted,
+            existingId ? 'UPDATE_DRAFT' : 'CREATE_DRAFT', existingId ? 'RETURNED' : '');
+          var repairedDraft = purchaseResult_(true, 'OK', 'Đã phục hồi bản nháp chứng từ kho.', warehouseVoucherRecordToObject_(interrupted, sheets));
+          return warehouseVoucherFinishOperation_(sheets, operation.record, repairedDraft);
+        }
+      } else if (existingId && interrupted &&
+          ['DRAFT', 'RETURNED'].includes(String(interrupted.Status)) &&
+          Number(interrupted.Version) === Number(expectedVersion)) {
+        operation.duplicate = false;
+      } else if (!interrupted) {
+        operation.duplicate = false;
+      } else {
+        return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Lưu nháp đang dở dang; cần quản trị viên đối soát trước khi tiếp tục.');
+      }
+    }
+    var record;
+    var oldStatus = '';
+    if (existingId) {
+      record = warehouseVoucherFind_(sheets, existingId);
+      if (!record) return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy bản nháp cần cập nhật.'));
+      warehouseVoucherRequireBranchAccess_(actor, record);
+      if (!['DRAFT', 'RETURNED'].includes(String(record.Status))) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chỉ bản nháp hoặc phiếu được trả lại mới được sửa.'));
+      }
+      if (record.ReversedFromVoucherId) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Không chỉnh sửa nội dung phiếu đảo; hãy hủy và tạo lại phiếu đảo nếu cần.'));
+      }
+      if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập hoặc quản lý có quyền mới được sửa phiếu.'));
+      }
+      if (Number(expectedVersion) !== Number(record.Version)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'VERSION_CONFLICT', 'Chứng từ đã được cập nhật. Hãy tải lại trước khi sửa.'));
+      }
+      if (normalized.voucherNumber !== String(record.VoucherNumber) ||
+          normalized.type !== String(record.Type) ||
+          normalized.sourceBranch !== String(record.SourceBranch) ||
+          normalized.destinationBranch !== String(record.DestinationBranch)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'IMMUTABLE_HEADER', 'Không được đổi số phiếu, loại phiếu hoặc kho sau khi tạo.'));
+      }
+      if (warehouseVoucherHasNumber_(sheets, normalized.voucherNumber, existingId)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'DUPLICATE_VOUCHER', 'Số chứng từ đã tồn tại.'));
+      }
+      oldStatus = String(record.Status);
+      mutationStarted = true;
+      record.Version = Number(record.Version) + 1;
+      record.Version = Math.max(
+        Number(record.Version) || 0,
+        warehouseVoucherMaxLineVersion_(sheets, record.Id) + 1
+      );
+      record.Partner = normalized.partner;
+      record.Reason = normalized.reason;
+      record.VoucherDate = normalized.voucherDate;
+      record.Status = 'DRAFT';
+      record.UpdatedBy = actor.username;
+      record.UpdatedAt = new Date();
+      record.ReturnReason = '';
+      warehouseVoucherWriteLines_(sheets, record.Id, record.Version, normalized.lines);
+      warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+      warehouseVoucherAudit_(sheets, actor, record, 'UPDATE_DRAFT', oldStatus, record.Status, '', { version: record.Version });
+    } else {
+      if (warehouseVoucherHasNumber_(sheets, normalized.voucherNumber, '')) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'DUPLICATE_VOUCHER', 'Số chứng từ đã tồn tại.'));
+      }
+      mutationStarted = true;
+      var recordId = String(operation.record.VoucherId || Utilities.getUuid());
+      operation.record.VoucherId = recordId;
+      operation.record.ExpectedLedgerLineIds = JSON.stringify(normalized.lines.map(function(line) { return line.lineId; }));
+      warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation.record);
+      record = warehouseVoucherCreateRecord_(sheets, actor, normalized, recordId, 1, 'DRAFT');
+      operation.record.VoucherId = record.Id;
+    }
+    var result = purchaseResult_(true, 'OK', 'Đã lưu bản nháp chứng từ kho.', warehouseVoucherRecordToObject_(record, sheets));
+    return warehouseVoucherFinishOperation_(sheets, operation.record, result);
+  } catch (error) {
+    if (operation && !operation.duplicate && sheets) {
+      try {
+        if (mutationStarted) warehouseVoucherSetOperationState_(sheets, operation.record, 'RECOVERY_REQUIRED', error.message || error);
+        else warehouseVoucherCompleteOperation_(sheets, operation.record, warehouseVoucherErrorResult_(error, 'SAVE_FAILED'));
+      } catch (stateError) {
+        Logger.log('warehouseSaveVoucher recovery marker failed: ' + String(stateError && stateError.message || stateError));
+      }
+    }
+    if (mutationStarted) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Lưu chứng từ bị gián đoạn; hãy thử lại cùng yêu cầu để đối soát.');
+    return warehouseVoucherErrorResult_(error, 'SAVE_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherStartStockTake(token, request) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  var sheets = null;
+  var operation = null;
+  var mutationStarted = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var key = warehouseVoucherOperationKey_(request && request.idempotencyKey);
+    var branch = warehouseResolveAuthorizedBranch_(actor, request && request.branch || actor.store);
+    var date = String(request && request.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date).getTime())) {
+      throw new Error('VALIDATION: Ngày kiểm kê không hợp lệ.');
+    }
+    sheets = warehouseVoucherRequiredSheets_();
+    var requestHash = purchaseHash_(JSON.stringify({ branch: branch.code, date: date }));
+    lock.waitLock(15000);
+    acquired = true;
+    operation = warehouseVoucherBeginOperation_(sheets, actor, key, 'START_STOCKTAKE', requestHash, '');
+    if (operation.duplicate) {
+      var replay = warehouseVoucherReplayResult_(operation.record);
+      if (replay) return replay;
+      var interruptedId = String(operation.record.VoucherId || '');
+      var interrupted = interruptedId ? warehouseVoucherFind_(sheets, interruptedId) : null;
+      var expectedLineIds = [];
+      try {
+        expectedLineIds = JSON.parse(String(operation.record.ExpectedLedgerLineIds || '[]'));
+      } catch (parseError) {
+        expectedLineIds = [];
+      }
+      var interruptedLines = interrupted
+        ? warehouseVoucherLineRecords_(sheets, interrupted.Id, interrupted.Version)
+        : [];
+      var actualLineIds = interruptedLines.map(function(line) { return line.lineId; });
+      if (interrupted && String(interrupted.Type) === 'STOCKTAKE' &&
+          String(interrupted.CreatedBy) === actor.username &&
+          expectedLineIds.length && expectedLineIds.length === actualLineIds.length &&
+          expectedLineIds.every(function(lineId) { return actualLineIds.indexOf(String(lineId)) !== -1; })) {
+        var recoveredSnapshot = purchaseResult_(true, 'OK', 'Đã phục hồi snapshot kiểm kê đã tạo.', warehouseVoucherRecordToObject_(interrupted, sheets));
+        return warehouseVoucherFinishOperation_(sheets, operation.record, recoveredSnapshot);
+      }
+      return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Tạo snapshot kiểm kê đang dở dang; cần đối soát.');
+    }
+    var stock = getInventoryForStockTake(token, branch.code);
+    if (!Array.isArray(stock) || !stock.length || stock.length > 1000) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'VALIDATION', 'Kho không có mặt hàng để kiểm hoặc vượt giới hạn 1000 dòng.'));
+    }
+    var seen = {};
+    var lines = stock.map(function(item) {
+      var code = String(item.code || '').trim();
+      var snapshot = Number(item.realQty);
+      if (!code || !isFinite(snapshot) || seen[code.toUpperCase()]) {
+        throw new Error('SCHEMA_MISMATCH: Dữ liệu tồn kho có mã trùng hoặc số lượng không hợp lệ.');
+      }
+      seen[code.toUpperCase()] = true;
+      return {
+        lineId: Utilities.getUuid(),
+        code: code,
+        name: String(item.name || ''),
+        unit: String(item.unit || ''),
+        quantity: 0,
+        price: 0,
+        note: '',
+        ledgerAction: '',
+        snapshotQty: snapshot,
+        actualQty: null,
+        variance: null
+      };
+    });
+    var normalized = {
+      voucherNumber: 'STK-' + Utilities.getUuid().replace(/-/g, '').substring(0, 20).toUpperCase(),
+      type: 'STOCKTAKE',
+      sourceBranch: branch.code,
+      destinationBranch: '',
+      voucherDate: date,
+      partner: '',
+      reason: 'Kiểm kê kho',
+      lines: lines
+    };
+    mutationStarted = true;
+    var recordId = Utilities.getUuid();
+    operation.record.VoucherId = recordId;
+    operation.record.ExpectedLedgerLineIds = JSON.stringify(lines.map(function(line) { return line.lineId; }));
+    warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation.record);
+    var record = warehouseVoucherCreateRecord_(sheets, actor, normalized, recordId, 1, 'DRAFT');
+    operation.record.VoucherId = record.Id;
+    var result = purchaseResult_(true, 'OK', 'Đã chụp snapshot tồn kho và tạo phiếu kiểm kê.', warehouseVoucherRecordToObject_(record, sheets));
+    return warehouseVoucherFinishOperation_(sheets, operation.record, result);
+  } catch (error) {
+    if (operation && !operation.duplicate && sheets) {
+      try {
+        if (mutationStarted) warehouseVoucherSetOperationState_(sheets, operation.record, 'RECOVERY_REQUIRED', error.message || error);
+        else warehouseVoucherCompleteOperation_(sheets, operation.record, warehouseVoucherErrorResult_(error, 'STOCKTAKE_FAILED'));
+      } catch (stateError) {
+        Logger.log('warehouseVoucherStartStockTake recovery marker failed: ' + String(stateError && stateError.message || stateError));
+      }
+    }
+    if (mutationStarted) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Tạo snapshot bị gián đoạn; hãy thử lại cùng yêu cầu để đối soát.');
+    return warehouseVoucherErrorResult_(error, 'STOCKTAKE_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherSubmitStockTake(token, request) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  var sheets = null;
+  var operation = null;
+  var mutationStarted = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var key = warehouseVoucherOperationKey_(request && request.idempotencyKey);
+    var voucherId = String(request && request.voucherId || '');
+    var items = request && request.items;
+    if (!voucherId || !Array.isArray(items) || !items.length) {
+      throw new Error('VALIDATION: Thiếu mã phiếu hoặc số đếm kiểm kê.');
+    }
+    var requestHash = purchaseHash_(JSON.stringify({
+      voucherId: voucherId,
+      expectedVersion: request.expectedVersion,
+      items: items
+    }));
+    sheets = warehouseVoucherRequiredSheets_();
+    lock.waitLock(10000);
+    acquired = true;
+    operation = warehouseVoucherBeginOperation_(sheets, actor, key, 'SUBMIT_STOCKTAKE', requestHash, voucherId);
+    if (operation.duplicate) {
+      var replay = warehouseVoucherReplayResult_(operation.record);
+      if (replay) return replay;
+      var interrupted = warehouseVoucherFind_(sheets, voucherId);
+      if (interrupted && String(interrupted.Type) === 'STOCKTAKE' &&
+          ['DRAFT', 'RETURNED'].includes(String(interrupted.Status)) &&
+          String(interrupted.CreatedBy) === actor.username &&
+          Number(request.expectedVersion) === Number(interrupted.Version)) {
+        operation.duplicate = false;
+      } else if (interrupted && String(interrupted.Type) === 'STOCKTAKE' &&
+          String(interrupted.Status) === 'PENDING_APPROVAL' &&
+          String(interrupted.SubmittedBy) === actor.username) {
+        operation.duplicate = false;
+        var baseLines = warehouseVoucherLineRecords_(sheets, voucherId, Number(request.expectedVersion));
+        if (!baseLines.length) {
+          return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Không tìm thấy snapshot gốc để phục hồi phiếu kiểm kê.');
+        }
+        var repairedLines = warehouseVoucherApplyStockTakeCounts_(baseLines, items);
+        var latestLines = warehouseVoucherLineRecords_(sheets, voucherId, Number(interrupted.Version));
+        var linesMatch = latestLines.length === repairedLines.length && repairedLines.every(function(line) {
+          var latest = latestLines.find(function(candidate) { return candidate.lineId === line.lineId; });
+          return latest && Number(latest.actualQty) === Number(line.actualQty) &&
+            Number(latest.variance) === Number(line.variance) &&
+            Number(latest.quantity) === Number(line.quantity) &&
+            String(latest.note || '') === String(line.note || '');
+        });
+        if (!linesMatch) {
+          interrupted.Version = Math.max(
+            Number(interrupted.Version) || 0,
+            warehouseVoucherMaxLineVersion_(sheets, voucherId)
+          ) + 1;
+          interrupted.UpdatedBy = actor.username;
+          interrupted.UpdatedAt = new Date();
+          warehouseVoucherWriteLines_(sheets, voucherId, interrupted.Version, repairedLines);
+          warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', interrupted);
+        }
+        var auditExists = warehouseVoucherRows_(sheets.audit, 'audit').some(function(entry) {
+          return String(entry.VoucherId) === voucherId &&
+            String(entry.Action) === 'SUBMIT_STOCKTAKE' &&
+            String(entry.ToStatus) === 'PENDING_APPROVAL' &&
+            String(entry.Actor) === actor.username;
+        });
+        if (!auditExists) {
+          warehouseVoucherAudit_(sheets, actor, interrupted, 'SUBMIT_STOCKTAKE', 'DRAFT', 'PENDING_APPROVAL', '', {
+            countedLines: items.length,
+            recovered: true
+          });
+        }
+        var recoveredSubmission = purchaseResult_(true, 'OK', 'Đã phục hồi phiếu kiểm kê đang chờ duyệt.', warehouseVoucherRecordToObject_(interrupted, sheets));
+        return warehouseVoucherFinishOperation_(sheets, operation.record, recoveredSubmission);
+      } else {
+        return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Gửi kiểm kê đang dở dang; cần đối soát.');
+      }
+    }
+    var record = warehouseVoucherFind_(sheets, voucherId);
+    if (!record) return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy phiếu kiểm kê.'));
+    warehouseVoucherRequireBranchAccess_(actor, record);
+    if (String(record.Type) !== 'STOCKTAKE' || !['DRAFT', 'RETURNED'].includes(String(record.Status))) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Phiếu kiểm kê không ở trạng thái có thể gửi duyệt.'));
+    }
+    if (String(record.CreatedBy) !== actor.username) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập mới được gửi phiếu kiểm kê.'));
+    }
+    if (Number(request.expectedVersion) !== Number(record.Version)) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'VERSION_CONFLICT', 'Phiếu kiểm kê đã được cập nhật. Hãy tải lại dữ liệu.'));
+    }
+    var lines = warehouseVoucherLineRecords_(sheets, record.Id, record.Version);
+    var seen = warehouseVoucherApplyStockTakeCounts_(lines, items);
+    var oldStatus = String(record.Status);
+    mutationStarted = true;
+    record.Version = Math.max(
+      Number(record.Version) || 0,
+      warehouseVoucherMaxLineVersion_(sheets, record.Id)
+    ) + 1;
+    record.Status = 'PENDING_APPROVAL';
+    record.SubmittedBy = actor.username;
+    record.SubmittedAt = new Date();
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    warehouseVoucherWriteLines_(sheets, record.Id, record.Version, lines);
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherAudit_(sheets, actor, record, 'SUBMIT_STOCKTAKE', oldStatus, record.Status, '', {
+      countedLines: Object.keys(seen).length
+    });
+    var result = purchaseResult_(true, 'OK', 'Phiếu kiểm kê đã được gửi chờ duyệt.', warehouseVoucherRecordToObject_(record, sheets));
+    return warehouseVoucherFinishOperation_(sheets, operation.record, result);
+  } catch (error) {
+    if (operation && !operation.duplicate && sheets) {
+      try {
+        if (mutationStarted) warehouseVoucherSetOperationState_(sheets, operation.record, 'RECOVERY_REQUIRED', error.message || error);
+        else warehouseVoucherCompleteOperation_(sheets, operation.record, warehouseVoucherErrorResult_(error, 'STOCKTAKE_FAILED'));
+      } catch (stateError) {
+        Logger.log('warehouseVoucherSubmitStockTake recovery marker failed: ' + String(stateError && stateError.message || stateError));
+      }
+    }
+    if (mutationStarted) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Gửi kiểm kê bị gián đoạn; hãy thử lại cùng yêu cầu để đối soát.');
+    return warehouseVoucherErrorResult_(error, 'STOCKTAKE_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherTransition(token, request) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  var sheets = null;
+  var operation = null;
+  var mutationStarted = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var key = warehouseVoucherOperationKey_(request && request.idempotencyKey);
+    var voucherId = String(request && request.voucherId || '');
+    var action = String(request && request.action || '').trim().toUpperCase();
+    var reason = String(request && request.reason || '').trim();
+    if (!voucherId || !['POST', 'SUBMIT', 'APPROVE', 'RETURN', 'CANCEL'].includes(action)) {
+      throw new Error('VALIDATION: Thao tác hoặc mã chứng từ không hợp lệ.');
+    }
+    if (action === 'RETURN' && !reason) throw new Error('VALIDATION: Cần nhập lý do trả lại phiếu.');
+    var requestHash = purchaseHash_(JSON.stringify({
+      voucherId: voucherId, action: action, expectedVersion: request.expectedVersion, reason: reason
+    }));
+    sheets = warehouseVoucherRequiredSheets_();
+    lock.waitLock(10000);
+    acquired = true;
+    operation = warehouseVoucherBeginOperation_(sheets, actor, key, action, requestHash, voucherId);
+    if (operation.duplicate) {
+      var replay = warehouseVoucherReplayResult_(operation.record);
+      if (replay) return replay;
+      if (['PROCESSING', 'RECOVERY_REQUIRED'].includes(String(operation.record.State)) &&
+          ['POST', 'APPROVE'].includes(String(operation.record.OperationType))) {
+        return warehouseVoucherResumePosting_(sheets, actor, operation.record);
+      }
+      if (['PROCESSING', 'RECOVERY_REQUIRED'].includes(String(operation.record.State)) &&
+          ['SUBMIT', 'RETURN', 'CANCEL'].includes(String(operation.record.OperationType))) {
+        var current = warehouseVoucherFind_(sheets, voucherId);
+        var expectedStatus = action === 'SUBMIT' ? 'PENDING_APPROVAL' : (action === 'RETURN' ? 'RETURNED' : 'CANCELLED');
+        if (current && String(current.Status) === expectedStatus) {
+          var completedResult = purchaseResult_(true, 'OK', 'Đã cập nhật trạng thái chứng từ kho.', warehouseVoucherRecordToObject_(current, sheets));
+          warehouseVoucherCompleteOperation_(sheets, operation.record, completedResult);
+          return completedResult;
+        }
+      }
+      return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Thao tác chứng từ đang dở dang; cần đối soát.');
+    }
+    var record = warehouseVoucherFind_(sheets, voucherId);
+    if (!record) return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy chứng từ kho.'));
+    warehouseVoucherRequireBranchAccess_(actor, record);
+    if (Number(request.expectedVersion) !== Number(record.Version)) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'VERSION_CONFLICT', 'Chứng từ đã được cập nhật. Hãy tải lại trước khi tiếp tục.'));
+    }
+    if (action === 'SUBMIT') {
+      if (!warehouseVoucherIsSensitive_(record) || !['DRAFT', 'RETURNED'].includes(String(record.Status))) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chỉ phiếu nhạy cảm ở trạng thái nháp/trả lại mới gửi duyệt được.'));
+      }
+      if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập hoặc quản lý có quyền mới được gửi duyệt.'));
+      }
+      var priorStatus = String(record.Status);
+      mutationStarted = true;
+      record.Status = 'PENDING_APPROVAL';
+      record.Version = Number(record.Version) + 1;
+      record.SubmittedBy = actor.username;
+      record.SubmittedAt = new Date();
+      record.UpdatedBy = actor.username;
+      record.UpdatedAt = new Date();
+      warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+      warehouseVoucherAudit_(sheets, actor, record, 'SUBMIT', priorStatus, record.Status, '', {});
+      return warehouseVoucherFinishTransition_(sheets, operation.record, record);
+    }
+    if (action === 'CANCEL') {
+      if (!['DRAFT', 'PENDING_APPROVAL', 'RETURNED'].includes(String(record.Status))) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ đã ghi tồn không thể hủy.'));
+      }
+      if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập hoặc quản lý có quyền mới được hủy.'));
+      }
+      var cancelledFrom = String(record.Status);
+      mutationStarted = true;
+      record.Status = 'CANCELLED';
+      record.Version = Number(record.Version) + 1;
+      record.CancelledBy = actor.username;
+      record.CancelledAt = new Date();
+      record.UpdatedBy = actor.username;
+      record.UpdatedAt = new Date();
+      warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+      warehouseVoucherAudit_(sheets, actor, record, 'CANCEL', cancelledFrom, record.Status, reason, {});
+      return warehouseVoucherFinishTransition_(sheets, operation.record, record);
+    }
+    if (action === 'RETURN') {
+      purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+      if (String(record.Status) !== 'PENDING_APPROVAL' || !warehouseVoucherIsSensitive_(record)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ không chờ duyệt.'));
+      }
+      if (String(record.CreatedBy) === actor.username) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'SEGREGATION_OF_DUTIES', 'Người lập không được trả lại hoặc duyệt phiếu của mình.'));
+      }
+      var returnFrom = String(record.Status);
+      mutationStarted = true;
+      record.Status = 'RETURNED';
+      record.Version = Number(record.Version) + 1;
+      record.ReturnedBy = actor.username;
+      record.ReturnedAt = new Date();
+      record.ReturnReason = reason;
+      record.UpdatedBy = actor.username;
+      record.UpdatedAt = new Date();
+      warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+      warehouseVoucherAudit_(sheets, actor, record, 'RETURN', returnFrom, record.Status, reason, {});
+      return warehouseVoucherFinishTransition_(sheets, operation.record, record);
+    }
+    if (action === 'APPROVE') {
+      purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+      if (String(record.Status) !== 'PENDING_APPROVAL' || !warehouseVoucherIsSensitive_(record)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ không ở trạng thái chờ duyệt.'));
+      }
+      if (String(record.CreatedBy) === actor.username) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'SEGREGATION_OF_DUTIES', 'Người lập không được tự duyệt phiếu của mình.'));
+      }
+    } else if (action === 'POST') {
+      if (warehouseVoucherIsSensitive_(record) || String(record.Status) !== 'DRAFT') {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ này không được ghi trực tiếp hoặc không còn là bản nháp.'));
+      }
+      if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
+        return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập hoặc quản lý có quyền mới được ghi chứng từ.'));
+      }
+    }
+    operation.record.VoucherId = record.Id;
+    mutationStarted = true;
+    return warehouseVoucherPost_(sheets, actor, record, operation.record, action);
+  } catch (error) {
+    if (operation && !operation.duplicate && sheets) {
+      try {
+        if (mutationStarted) warehouseVoucherSetOperationState_(sheets, operation.record, 'RECOVERY_REQUIRED', error.message || error);
+        else warehouseVoucherCompleteOperation_(sheets, operation.record, warehouseVoucherErrorResult_(error, 'TRANSITION_FAILED'));
+      } catch (stateError) {
+        Logger.log('warehouseVoucherTransition recovery marker failed: ' + String(stateError && stateError.message || stateError));
+      }
+    }
+    if (mutationStarted) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Cập nhật chứng từ bị gián đoạn; hãy thử lại cùng yêu cầu để đối soát.');
+    return warehouseVoucherErrorResult_(error, 'TRANSITION_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherFinishTransition_(sheets, operation, record) {
+  var result = purchaseResult_(true, 'OK', 'Đã cập nhật trạng thái chứng từ kho.', warehouseVoucherRecordToObject_(record, sheets));
+  warehouseVoucherCompleteOperation_(sheets, operation, result);
+  return result;
+}
+
+function warehouseVoucherBuildLedgerRows_(actor, record, operation, lines) {
+  var timestamp = new Date();
+  var rows = [];
+  var expected = [];
+  var date = String(record.VoucherDate || '');
+  var postingActor = String(operation.Actor || actor.username);
+  var transfer = String(record.Type) === 'TRANSFER';
+  lines.forEach(function(line) {
+    var qty = String(record.Type) === 'STOCKTAKE'
+      ? Number(line.variance)
+      : Number(line.quantity);
+    if (String(record.Type) === 'STOCKTAKE') {
+      if (line.actualQty === null || line.actualQty === undefined || !isFinite(qty) || qty === 0) return;
+    }
+    var note = '[' + record.VoucherNumber + '] ' + String(record.Reason || '');
+    if (record.ReversedFromVoucherId) note += ' | Đảo chứng từ: ' + String(record.ReversedFromVoucherId);
+    if (line.note) note += ' | ' + String(line.note);
+    var vendor = String(record.Partner || '');
+    if (transfer) {
+      var source = record.SourceBranch;
+      var destination = record.DestinationBranch;
+      var outId = String(line.lineId) + ':OUT';
+      var inId = String(line.lineId) + ':IN';
+      expected.push(outId, inId);
+      rows.push([
+        timestamp, 'TRANSFER_OUT', line.code, line.name, line.unit, Math.abs(qty),
+        postingActor, source, record.Partner, note + ' | Đến kho: ' + destination,
+        date, 'DONE', vendor, record.Id, operation.OperationId, outId
+      ]);
+      rows.push([
+        timestamp, 'TRANSFER_IN', line.code, line.name, line.unit, Math.abs(qty),
+        postingActor, destination, record.Partner, note + ' | Từ kho: ' + source,
+        date, 'DONE', vendor, record.Id, operation.OperationId, inId
+      ]);
+    } else {
+      var action = String(line.ledgerAction || record.Type).toUpperCase();
+      if (record.ReversedFromVoucherId) {
+        if (action === 'IMPORT' || action === 'RETURN') action = 'EXPORT';
+        else if (action === 'EXPORT') action = 'IMPORT';
+      }
+      if (String(record.Type) === 'STOCKTAKE') action = qty > 0 ? 'IMPORT' : 'EXPORT';
+      var lineId = String(line.lineId);
+      expected.push(lineId);
+      rows.push([
+        timestamp, action, line.code, line.name, line.unit, Math.abs(qty),
+        postingActor, record.SourceBranch, record.Partner || '', note, date, 'DONE',
+        vendor, record.Id, operation.OperationId, lineId
+      ]);
+    }
+  });
+  return { rows: rows, expected: expected };
+}
+
+function warehouseVoucherPost_(sheets, actor, record, operation, action) {
+  var fromStatus = String(record.Status);
+  var now = new Date();
+  var lines = warehouseVoucherLineRecords_(sheets, record.Id);
+  var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
+  operation.ExpectedLedgerLineIds = JSON.stringify(posting.expected);
+  operation.VoucherId = record.Id;
+  warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation);
+  if (action === 'APPROVE') {
+    record.ApprovedBy = actor.username;
+    record.ApprovedAt = now;
+  }
+  record.Status = 'POSTING';
+  record.Version = Number(record.Version) + 1;
+  record.CurrentPostingOperationId = operation.OperationId;
+  record.UpdatedBy = actor.username;
+  record.UpdatedAt = now;
+  record.RecoveryError = '';
+  warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+  warehouseVoucherAudit_(sheets, actor, record, action, fromStatus, 'POSTING', '', {
+    expectedLedgerLineIds: posting.expected
+  });
+  try {
+    warehouseVoucherAppendMissingLedgerRows_(sheets, operation, posting);
+    record.Status = 'POSTED';
+    record.Version = Number(record.Version) + 1;
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    record.RecoveryError = '';
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherAudit_(sheets, actor, record, action === 'APPROVE' ? 'APPROVE_AND_POST' : 'POST',
+      'POSTING', 'POSTED', '', { rowCount: posting.rows.length });
+    var result = purchaseResult_(true, 'OK', 'Đã ghi sổ chứng từ kho ' + record.VoucherNumber + '.', warehouseVoucherRecordToObject_(record, sheets));
+    warehouseVoucherCompleteOperation_(sheets, operation, result);
+    return result;
+  } catch (error) {
+    record.Status = 'RECOVERY_REQUIRED';
+    record.Version = Number(record.Version) + 1;
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    record.RecoveryError = String(error && error.message || error).slice(0, 500);
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherAudit_(sheets, actor, record, 'POST_RECOVERY_REQUIRED', 'POSTING', record.Status, record.RecoveryError, {});
+    warehouseVoucherSetOperationState_(sheets, operation, 'RECOVERY_REQUIRED', record.RecoveryError);
+    return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Chưa thể xác nhận ghi sổ. Không gửi lại bằng mã khác; hãy dùng thao tác phục hồi.', {
+      voucherId: record.Id, voucherNumber: record.VoucherNumber, status: record.Status
+    });
+  }
+}
+
+function warehouseVoucherAppendMissingLedgerRows_(sheets, operation, posting) {
+  var log = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+  if (!log || log.getLastColumn() < PURCHASE_SHEETS_.warehouse.headers.length + WAREHOUSE_VOUCHER_LEDGER_COLUMNS_.length) {
+    throw new Error('SCHEMA_MISMATCH: WarehouseLog thiếu metadata idempotency.');
+  }
+  var existingRows = log.getLastRow() > 1 ? log.getDataRange().getValues().slice(1) : [];
+  var existingByLineId = {};
+  existingRows.forEach(function(row) {
+    var lineId = String(row[15] || '');
+    if (!lineId) return;
+    if (existingByLineId[lineId]) throw new Error('LEDGER_CONFLICT: ID dòng ledger bị trùng.');
+    existingByLineId[lineId] = row;
+  });
+  var expected = JSON.parse(String(operation.ExpectedLedgerLineIds || '[]'));
+  if (expected.length !== posting.expected.length ||
+      expected.some(function(id, index) { return id !== posting.expected[index]; })) {
+    throw new Error('LEDGER_CONFLICT: Danh sách dòng cần ghi không khớp với ý định đã lưu.');
+  }
+  var missingRows = [];
+  var expectedByLineId = {};
+  posting.rows.forEach(function(row) { expectedByLineId[String(row[15])] = row; });
+  posting.rows.forEach(function(row) {
+    var lineId = String(row[15]);
+    var existing = existingByLineId[lineId];
+    if (existing) {
+      if (String(existing[13]) !== String(operation.VoucherId) ||
+          String(existing[14]) !== String(operation.OperationId)) {
+        throw new Error('LEDGER_CONFLICT: Dòng ledger đã tồn tại nhưng không thuộc thao tác này.');
+      }
+      var expectedRow = expectedByLineId[lineId];
+      for (var column = 1; column < 16; column++) {
+        if (column === 0) continue;
+        if (String(existing[column] || '') !== String(expectedRow[column] || '')) {
+          throw new Error('LEDGER_CONFLICT: Dòng ledger hiện có khác với nội dung đã định ghi.');
+        }
+      }
+      return;
+    }
+    missingRows.push(row);
+  });
+  if (missingRows.length) {
+    log.getRange(log.getLastRow() + 1, 1, missingRows.length, missingRows[0].length).setValues(missingRows);
+  }
+  var verifiedRows = log.getLastRow() > 1 ? log.getDataRange().getValues().slice(1) : [];
+  var verified = {};
+  verifiedRows.forEach(function(row) {
+    if (String(row[14] || '') === String(operation.OperationId)) verified[String(row[15] || '')] = row;
+  });
+  if (Object.keys(verified).length !== expected.length ||
+      expected.some(function(id) { return !verified[id]; })) {
+    throw new Error('LEDGER_INCOMPLETE: Chưa ghi đủ các dòng ledger kỳ vọng.');
+  }
+}
+
+function warehouseVoucherResumePosting_(sheets, actor, operation) {
+  var record = warehouseVoucherFind_(sheets, operation.VoucherId);
+  if (!record) return purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy chứng từ cần phục hồi.');
+  warehouseVoucherRequireBranchAccess_(actor, record);
+  if (!warehouseVoucherIsManager_(actor)) {
+    return purchaseResult_(false, 'FORBIDDEN', 'Chỉ quản lý có quyền tại kho mới được phục hồi ghi sổ.');
+  }
+  if (!['DRAFT', 'PENDING_APPROVAL', 'RECOVERY_REQUIRED', 'POSTING'].includes(String(record.Status))) {
+    return purchaseResult_(false, 'INVALID_STATE', 'Chứng từ không cần phục hồi.');
+  }
+  if (!operation.ExpectedLedgerLineIds) {
+    return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Thiếu ý định dòng ledger; cần kiểm tra thủ công.');
+  }
+  var sourceOperation = String(operation.OperationType);
+  var action = sourceOperation === 'APPROVE' ? 'APPROVE' : 'POST';
+  if (String(record.Status) !== 'POSTING') {
+    if (action === 'APPROVE') {
+      record.ApprovedBy = String(operation.Actor);
+      if (!record.ApprovedAt) record.ApprovedAt = new Date();
+    }
+    record.Status = 'POSTING';
+    record.Version = Number(record.Version) + 1;
+    record.RecoveryError = '';
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+  }
+  var lines = warehouseVoucherLineRecords_(sheets, record.Id);
+  var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
+  try {
+    warehouseVoucherAppendMissingLedgerRows_(sheets, operation, posting);
+    record.Status = 'POSTED';
+    record.Version = Number(record.Version) + 1;
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    record.RecoveryError = '';
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherAudit_(sheets, actor, record, 'RECOVER_POST', 'POSTING', 'POSTED', '', {
+      operationId: operation.OperationId
+    });
+    var result = purchaseResult_(true, 'OK', 'Đã phục hồi và đối soát chứng từ kho.', warehouseVoucherRecordToObject_(record, sheets));
+    warehouseVoucherCompleteOperation_(sheets, operation, result);
+    return result;
+  } catch (error) {
+    record.Status = 'RECOVERY_REQUIRED';
+    record.Version = Number(record.Version) + 1;
+    record.RecoveryError = String(error && error.message || error).slice(0, 500);
+    record.UpdatedBy = actor.username;
+    record.UpdatedAt = new Date();
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherSetOperationState_(sheets, operation, 'RECOVERY_REQUIRED', record.RecoveryError);
+    return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Phục hồi chưa hoàn tất; cần kiểm tra sổ ledger.', {
+      voucherId: record.Id, voucherNumber: record.VoucherNumber, status: record.Status
+    });
+  }
+}
+
+function warehouseVoucherRecover(token, voucherId) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    var sheets = warehouseVoucherRequiredSheets_();
+    lock.waitLock(10000);
+    acquired = true;
+    var record = warehouseVoucherFind_(sheets, voucherId);
+    if (!record) return purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy chứng từ cần phục hồi.');
+    warehouseVoucherRequireBranchAccess_(actor, record);
+    if (String(record.Status) !== 'RECOVERY_REQUIRED') {
+      return purchaseResult_(false, 'INVALID_STATE', 'Chứng từ không ở trạng thái cần phục hồi.');
+    }
+    var operation = warehouseVoucherRows_(sheets.operations, 'operations').filter(function(row) {
+      return String(row.VoucherId) === String(record.Id) &&
+        ['POST', 'APPROVE'].includes(String(row.OperationType)) &&
+        ['RECOVERY_REQUIRED', 'PROCESSING'].includes(String(row.State));
+    }).pop();
+    if (!operation) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Không tìm thấy ý định ghi cần đối soát.');
+    return warehouseVoucherResumePosting_(sheets, actor, operation);
+  } catch (error) {
+    return warehouseVoucherErrorResult_(error, 'RECOVERY_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherCreateReversal(token, request) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  var sheets = null;
+  var operation = null;
+  var mutationStarted = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var key = warehouseVoucherOperationKey_(request && request.idempotencyKey);
+    var originalId = String(request && request.voucherId || '');
+    var requestHash = purchaseHash_(JSON.stringify({ originalId: originalId }));
+    sheets = warehouseVoucherRequiredSheets_();
+    lock.waitLock(10000);
+    acquired = true;
+    operation = warehouseVoucherBeginOperation_(sheets, actor, key, 'CREATE_REVERSAL', requestHash, '');
+    if (operation.duplicate) {
+      var replay = warehouseVoucherReplayResult_(operation.record);
+      if (replay) return replay;
+      var interruptedId = String(operation.record.VoucherId || '');
+      var interrupted = interruptedId ? warehouseVoucherFind_(sheets, interruptedId) : null;
+      var expectedLineIds = [];
+      try {
+        expectedLineIds = JSON.parse(String(operation.record.ExpectedLedgerLineIds || '[]'));
+      } catch (parseError) {
+        expectedLineIds = [];
+      }
+      var actualLineIds = interrupted
+        ? warehouseVoucherLineRecords_(sheets, interrupted.Id, interrupted.Version).map(function(line) { return line.lineId; })
+        : [];
+      if (interrupted && String(interrupted.ReversedFromVoucherId) === originalId &&
+          String(interrupted.Status) === 'DRAFT' && expectedLineIds.length === actualLineIds.length &&
+          expectedLineIds.every(function(lineId) { return actualLineIds.indexOf(String(lineId)) !== -1; })) {
+        warehouseVoucherRequireBranchAccess_(actor, interrupted);
+        var recoveredReversal = purchaseResult_(true, 'OK', 'Đã phục hồi bản nháp chứng từ đảo.', warehouseVoucherRecordToObject_(interrupted, sheets));
+        return warehouseVoucherFinishOperation_(sheets, operation.record, recoveredReversal);
+      }
+      return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Tạo chứng từ đảo đang dở dang; cần đối soát.');
+    }
+    var original = warehouseVoucherFind_(sheets, originalId);
+    if (!original || String(original.Status) !== 'POSTED') {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chỉ chứng từ đã ghi sổ mới được đảo.'));
+    }
+    warehouseVoucherRequireBranchAccess_(actor, original);
+    if (warehouseVoucherRows_(sheets.vouchers, 'vouchers').some(function(record) {
+      return String(record.ReversedFromVoucherId) === String(original.Id) && String(record.Status) !== 'CANCELLED';
+    })) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'DUPLICATE_REVERSAL', 'Chứng từ gốc đã có phiếu đảo.'));
+    }
+    var originalLines = warehouseVoucherLineRecords_(sheets, original.Id);
+    if (!originalLines.length) return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'SCHEMA_MISMATCH', 'Không tìm thấy dòng chứng từ gốc.'));
+    var reversalLines = originalLines.filter(function(line) {
+      return String(original.Type) !== 'STOCKTAKE' || Number(line.variance || 0) !== 0;
+    }).map(function(line) {
+      return {
+        lineId: Utilities.getUuid(),
+        code: line.code,
+        name: line.name,
+        unit: line.unit,
+        quantity: line.quantity,
+        price: line.price,
+        note: line.note,
+        ledgerAction: String(line.ledgerAction || original.Type).toUpperCase(),
+        snapshotQty: null,
+        actualQty: null,
+        variance: null
+      };
+    });
+    if (!reversalLines.length) {
+      return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ gốc không tạo phát sinh tồn để đảo.'));
+    }
+    var normalized = {
+      voucherNumber: 'REV-' + Utilities.getUuid().replace(/-/g, '').substring(0, 20).toUpperCase(),
+      type: String(original.Type) === 'STOCKTAKE' ? 'ADJUSTMENT' : String(original.Type),
+      sourceBranch: String(original.Type) === 'TRANSFER' ? String(original.DestinationBranch) : String(original.SourceBranch),
+      destinationBranch: String(original.Type) === 'TRANSFER' ? String(original.SourceBranch) : '',
+      voucherDate: Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'),
+      partner: String(original.Partner || ''),
+      reason: 'Đảo chứng từ ' + String(original.VoucherNumber),
+      lines: reversalLines
+    };
+    mutationStarted = true;
+    var recordId = Utilities.getUuid();
+    operation.record.VoucherId = recordId;
+    operation.record.ExpectedLedgerLineIds = JSON.stringify(reversalLines.map(function(line) { return line.lineId; }));
+    warehouseVoucherWriteRecord_(sheets.operations, 'operations', operation.record);
+    var record = warehouseVoucherCreateRecord_(sheets, actor, normalized, recordId, 1, 'DRAFT');
+    record.ReversedFromVoucherId = original.Id;
+    warehouseVoucherWriteRecord_(sheets.vouchers, 'vouchers', record);
+    warehouseVoucherAudit_(sheets, actor, record, 'CREATE_REVERSAL', '', 'DRAFT', '', {
+      originalVoucherId: original.Id
+    });
+    operation.record.VoucherId = record.Id;
+    var result = purchaseResult_(true, 'OK', 'Đã tạo bản nháp chứng từ đảo; cần gửi duyệt trước khi ghi tồn.', warehouseVoucherRecordToObject_(record, sheets));
+    return warehouseVoucherFinishOperation_(sheets, operation.record, result);
+  } catch (error) {
+    if (operation && !operation.duplicate && sheets) {
+      try {
+        if (mutationStarted) warehouseVoucherSetOperationState_(sheets, operation.record, 'RECOVERY_REQUIRED', error.message || error);
+        else warehouseVoucherCompleteOperation_(sheets, operation.record, warehouseVoucherErrorResult_(error, 'REVERSAL_FAILED'));
+      } catch (stateError) {
+        Logger.log('warehouseVoucherCreateReversal recovery marker failed: ' + String(stateError && stateError.message || stateError));
+      }
+    }
+    if (mutationStarted) return purchaseResult_(false, 'RECOVERY_REQUIRED', 'Tạo phiếu đảo bị gián đoạn; hãy thử lại cùng yêu cầu để đối soát.');
+    return warehouseVoucherErrorResult_(error, 'REVERSAL_FAILED');
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function warehouseVoucherListForActor_(actor, mode, branchFilter) {
+  var sheets = warehouseVoucherEnsureSheets_(false);
+  if (!sheets) return [];
+  warehouseVoucherValidateLedgerMetadata_();
+  var modeValue = String(mode || 'ALL').trim().toUpperCase();
+  if (modeValue === 'PNK') modeValue = 'IMPORT';
+  if (modeValue === 'PXK') modeValue = 'EXPORT';
+  if (modeValue === 'PCK' || modeValue === 'PDC') modeValue = 'TRANSFER';
+  if (modeValue === 'PRT') modeValue = 'RETURN';
+  var branch = String(branchFilter || 'ALL').trim().toUpperCase();
+  if (branch !== 'ALL') warehouseResolveAuthorizedBranch_(actor, branch);
+  return warehouseVoucherRows_(sheets.vouchers, 'vouchers').filter(function(record) {
+    if (!purchaseBranchAllowed_(actor, record.SourceBranch)) return false;
+    if (String(record.Type).toUpperCase() === 'TRANSFER' &&
+        !purchaseBranchAllowed_(actor, record.DestinationBranch)) return false;
+    warehouseVoucherRequireBranchAccess_(actor, record);
+    if (branch !== 'ALL' && String(record.SourceBranch).toUpperCase() !== branch &&
+        String(record.DestinationBranch).toUpperCase() !== branch) return false;
+    var type = String(record.Type || '').toUpperCase();
+    if (modeValue === 'IMPORT' && type !== 'IMPORT') return false;
+    if (modeValue === 'EXPORT' && type !== 'EXPORT') return false;
+    if (modeValue === 'TRANSFER' && type !== 'TRANSFER') return false;
+    if (modeValue === 'RETURN' && type !== 'RETURN') return false;
+    if (modeValue === 'ADJUSTMENT' && type !== 'ADJUSTMENT') return false;
+    if (modeValue === 'STOCKTAKE' && type !== 'STOCKTAKE') return false;
+    return true;
+  }).map(function(record) {
+    return warehouseVoucherRecordToObject_(record, sheets);
+  });
+}
+
+function warehouseVoucherErrorResult_(error, fallbackCode) {
+  if (error && error.success === false) return error;
+  var message = String(error && error.message || error || 'Lỗi không xác định.');
+  var match = message.match(/^([A-Z_]+):\s*(.*)$/);
+  return purchaseResult_(false, match ? match[1] : fallbackCode, match ? match[2] : message);
+}

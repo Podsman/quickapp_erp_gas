@@ -228,7 +228,9 @@ function setupPurchaseBackend(token) {
     var actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
     if (!actor.isGlobal) return purchaseResult_(false, 'FORBIDDEN', 'Chỉ quản trị viên toàn hệ thống mới được khởi tạo cấu trúc dữ liệu.');
     purchaseEnsureSheets_(true);
-    return purchaseResult_(true, 'OK', 'Đã xác thực cấu trúc dữ liệu mua hàng và kho.');
+    warehouseVoucherEnsureSheets_(true);
+    warehouseVoucherEnsureLedgerMetadata_();
+    return purchaseResult_(true, 'OK', 'Đã xác thực cấu trúc dữ liệu mua hàng và vòng đời chứng từ kho.');
   } catch (error) {
     if (error && error.success === false) return error;
     var message = String(error && error.message || error);

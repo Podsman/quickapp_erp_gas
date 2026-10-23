@@ -1,0 +1,472 @@
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+class MockRange {
+    constructor(sheet, row, column, numRows = 1, numColumns = 1) {
+        this.sheet = sheet;
+        this.row = row;
+        this.column = column;
+        this.numRows = numRows;
+        this.numColumns = numColumns;
+    }
+
+    getValues() {
+        return Array.from({ length: this.numRows }, (_, rowOffset) =>
+            Array.from({ length: this.numColumns }, (_, columnOffset) =>
+                this.sheet.values[this.row - 1 + rowOffset]?.[this.column - 1 + columnOffset] ?? ''
+            )
+        );
+    }
+
+    setValues(values) {
+        let rowsToWrite = values.length;
+        const failAfterRows = this.sheet.failAfterRowsOnNextWrite;
+        this.sheet.failAfterRowsOnNextWrite = null;
+        if (failAfterRows !== null) rowsToWrite = Math.min(rowsToWrite, failAfterRows);
+        values.slice(0, rowsToWrite).forEach((row, rowOffset) => {
+            const targetRow = this.row - 1 + rowOffset;
+            if (!this.sheet.values[targetRow]) this.sheet.values[targetRow] = [];
+            row.forEach((value, columnOffset) => {
+                this.sheet.values[targetRow][this.column - 1 + columnOffset] = value;
+            });
+        });
+        if (failAfterRows !== null) throw new Error('Injected partial sheet write failure');
+        if (this.sheet.failNextWrite) {
+            this.sheet.failNextWrite = false;
+            throw new Error('Injected sheet write failure');
+        }
+    }
+
+    setValue(value) { this.setValues([[value]]); }
+}
+
+class MockSheet {
+    constructor(name) {
+        this.name = name;
+        this.values = [];
+        this.failNextWrite = false;
+        this.failAfterRowsOnNextWrite = null;
+    }
+
+    getName() { return this.name; }
+    getLastRow() { return this.values.length; }
+    getLastColumn() { return Math.max(0, ...this.values.map(row => row.length)); }
+    getRange(row, column, numRows, numColumns) {
+        return new MockRange(this, row, column, numRows, numColumns);
+    }
+    getDataRange() {
+        return new MockRange(this, 1, 1, this.getLastRow(), this.getLastColumn());
+    }
+    appendRow(row) { this.values.push(row.slice()); }
+    setFrozenRows() {}
+}
+
+class MockSpreadsheet {
+    constructor() {
+        this.sheets = new Map();
+        const users = this.insertSheet('Users');
+        users.appendRow(Array.from({ length: 37 }, (_, index) => `Column${index}`));
+        this.addUser('warehouse', 'warehouse', 'S01', 'active', 'S01');
+        this.addUser('manager-a', 'manager', 'S01', 'active', 'S01,S02');
+        this.addUser('manager-b', 'manager', 'S01', 'active', 'S01,S02');
+        this.addUser('other-branch', 'manager', 'S02', 'active', 'S02');
+        this.addUser('admin', 'admin', '', 'active', 'ALL');
+    }
+
+    addUser(username, role, store, status, allowedStores) {
+        const row = Array(37).fill('');
+        row[0] = username;
+        row[2] = role;
+        row[4] = store;
+        row[14] = status;
+        row[36] = allowedStores;
+        this.getSheetByName('Users').appendRow(row);
+    }
+
+    getSheetByName(name) { return this.sheets.get(name) || null; }
+    insertSheet(name) {
+        const sheet = new MockSheet(name);
+        this.sheets.set(name, sheet);
+        return sheet;
+    }
+}
+
+function createHarness() {
+    const spreadsheet = new MockSpreadsheet();
+    const cache = new Map();
+    let uuid = 0;
+    const context = {
+        console,
+        Date,
+        Math,
+        JSON,
+        String,
+        Number,
+        Array,
+        Object,
+        RegExp,
+        isFinite,
+        VN_TIMEZONE: 'GMT+7',
+        Utilities: {
+            DigestAlgorithm: { SHA_256: 'SHA_256' },
+            Charset: { UTF_8: 'UTF-8' },
+            computeDigest(_algorithm, value) {
+                return Array.from(crypto.createHash('sha256').update(String(value)).digest());
+            },
+            base64EncodeWebSafe(bytes) {
+                return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+            },
+            getUuid() {
+                uuid++;
+                return `00000000-0000-4000-8000-${String(uuid).padStart(12, '0')}`;
+            },
+            formatDate(date, _timezone, format) {
+                if (format === 'yyyy-MM-dd') {
+                    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+                }
+                return date.toISOString();
+            }
+        },
+        CacheService: {
+            getScriptCache() {
+                return {
+                    put(key, value) { cache.set(key, value); },
+                    get(key) { return cache.get(key) || null; },
+                    remove(key) { cache.delete(key); }
+                };
+            }
+        },
+        LockService: {
+            getScriptLock() { return { waitLock() {}, releaseLock() {} }; }
+        },
+        SpreadsheetApp: {
+            getActiveSpreadsheet() { return spreadsheet; }
+        }
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'warehouse_voucher_backend.gs'), 'utf8'), context);
+    context.warehouseResolveAuthorizedBranch_ = (actor, requestedCode) => {
+        const code = String(requestedCode || '').trim().toUpperCase();
+        if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: A specific branch is required.');
+        if (!context.purchaseBranchAllowed_(actor, code)) throw new Error('FORBIDDEN: Branch access denied.');
+        if (!['S01', 'S02'].includes(code)) throw new Error('INVALID_BRANCH: Unknown branch.');
+        return { code, name: code };
+    };
+    context.getInventoryForStockTake = (_token, branch) => {
+        const log = spreadsheet.getSheetByName('WarehouseLog');
+        const stock = {};
+        if (!log || log.getLastRow() < 2) return [];
+        log.getDataRange().getValues().slice(1).forEach(row => {
+            if (String(row[7]).toUpperCase() !== String(branch).toUpperCase()) return;
+            const code = String(row[2] || '');
+            if (!code) return;
+            if (!stock[code]) stock[code] = { code, name: String(row[3]), unit: String(row[4]), realQty: 0 };
+            const action = String(row[1]).toUpperCase();
+            const quantity = Number(row[5]) || 0;
+            const status = String(row[11]).toUpperCase();
+            if (['IMPORT', 'RETURN', 'TRANSFER_IN'].includes(action)) stock[code].realQty += quantity;
+            if (['EXPORT', 'TRANSFER_OUT'].includes(action) &&
+                ['DONE', 'COMPLETED', 'HOÀN THÀNH', 'POSTED'].includes(status)) stock[code].realQty -= quantity;
+        });
+        return Object.values(stock);
+    };
+    return { context, spreadsheet };
+}
+
+function session(context, username) {
+    return context.createPurchaseSession_(username);
+}
+
+function newKey() { return crypto.randomUUID(); }
+
+function voucherPayload(overrides = {}) {
+    return {
+        action: 'IMPORT',
+        voucherNumber: 'PNK-TEST-001',
+        date: '2026-10-23',
+        warehouse: 'S01',
+        partner: 'Supplier',
+        reason: 'Restock',
+        items: [{ code: 'ITEM-1', name: 'Item One', unit: 'PCS', quantity: 10, price: 2 }],
+        ...overrides
+    };
+}
+
+function saveDraft(context, username, voucher, key = newKey(), expectedVersion) {
+    return context.warehouseSaveVoucher(session(context, username), {
+        voucher,
+        idempotencyKey: key,
+        expectedVersion
+    });
+}
+
+function transition(context, username, voucher, action, key = newKey(), reason = '') {
+    return context.warehouseVoucherTransition(session(context, username), {
+        voucherId: voucher.id,
+        expectedVersion: voucher.version,
+        action,
+        reason,
+        idempotencyKey: key
+    });
+}
+
+function setup(context) {
+    return context.setupPurchaseBackend(session(context, 'admin'));
+}
+
+test('warehouse setup adds versioned tables and append-only ledger metadata', () => {
+    const { context, spreadsheet } = createHarness();
+    assert.equal(setup(context).success, true);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVouchers').values[0][0], 'SchemaVersion');
+    assert.equal(spreadsheet.getSheetByName('WarehouseVoucherLines').values[0][1], 'VoucherId');
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').values[0][13], 'VoucherId');
+    assert.equal(context.setupPurchaseBackend(session(context, 'warehouse')).code, 'FORBIDDEN');
+});
+
+test('ordinary voucher reads do not initialize warehouse metadata implicitly', () => {
+    const { context, spreadsheet } = createHarness();
+    context.purchaseEnsureSheets_(true);
+    context.warehouseVoucherEnsureSheets_(true);
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastColumn(), 13);
+    const actor = context.purchaseRequireActor_(session(context, 'warehouse'));
+    assert.throws(
+        () => context.warehouseVoucherListForActor_(actor, 'ALL', 'ALL'),
+        /SCHEMA_NOT_INITIALIZED/
+    );
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastColumn(), 13);
+});
+
+test('normal voucher saves as a draft, posts once, and rejects idempotency conflicts', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const payload = voucherPayload();
+    const key = newKey();
+    const draft = saveDraft(context, 'warehouse', payload, key);
+    assert.equal(draft.success, true);
+    assert.equal(draft.data.status, 'DRAFT');
+
+    const replay = saveDraft(context, 'warehouse', payload, key);
+    assert.equal(replay.success, true);
+    assert.equal(replay.data.id, draft.data.id);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVouchers').getLastRow(), 2);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVoucherLines').getLastRow(), 2);
+
+    const changedPayload = voucherPayload({ reason: 'Changed reason' });
+    assert.equal(saveDraft(context, 'warehouse', changedPayload, key).code, 'IDEMPOTENCY_CONFLICT');
+    const postKey = newKey();
+    const posted = transition(context, 'warehouse', draft.data, 'POST', postKey);
+    assert.equal(posted.success, true);
+    assert.equal(posted.data.status, 'POSTED');
+    const log = spreadsheet.getSheetByName('WarehouseLog');
+    assert.equal(log.getLastRow(), 2);
+    assert.equal(log.values[1][1], 'IMPORT');
+    assert.equal(log.values[1][11], 'DONE');
+    assert.equal(log.values[1][13], draft.data.id);
+    assert.equal(transition(context, 'warehouse', draft.data, 'POST', postKey).success, true);
+    assert.equal(log.getLastRow(), 2);
+});
+
+test('interrupted draft line writes recover on the same idempotency key', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const payload = voucherPayload({
+        voucherNumber: 'PNK-PARTIAL-001',
+        items: [
+            { code: 'ITEM-1', name: 'Item One', unit: 'PCS', quantity: 10, price: 2 },
+            { code: 'ITEM-2', name: 'Item Two', unit: 'PCS', quantity: 4, price: 5 }
+        ]
+    });
+    const key = newKey();
+    spreadsheet.getSheetByName('WarehouseVoucherLines').failAfterRowsOnNextWrite = 1;
+    const interrupted = saveDraft(context, 'warehouse', payload, key);
+    assert.equal(interrupted.code, 'RECOVERY_REQUIRED');
+
+    const recovered = saveDraft(context, 'warehouse', payload, key);
+    assert.equal(recovered.success, true);
+    assert.equal(recovered.data.items.length, 2);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVoucherLines').getLastRow(), 4);
+    assert.equal(spreadsheet.getSheetByName('WarehouseVoucherAudit').getLastRow(), 2);
+});
+
+test('transfer needs both branch scopes, another manager, and balanced ledger pairs', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const payload = voucherPayload({
+        action: 'TRANSFER',
+        voucherNumber: 'PCK-TEST-001',
+        sourceWarehouse: 'S01',
+        warehouse: 'S01',
+        destinationWarehouse: 'S02'
+    });
+    const draft = saveDraft(context, 'manager-a', payload).data;
+    const submitted = transition(context, 'manager-a', draft, 'SUBMIT');
+    assert.equal(submitted.data.status, 'PENDING_APPROVAL');
+    assert.equal(transition(context, 'manager-a', submitted.data, 'APPROVE').code, 'SEGREGATION_OF_DUTIES');
+
+    const hidden = context.warehouseVoucherGetById(session(context, 'other-branch'), draft.id);
+    assert.equal(hidden.code, 'FORBIDDEN');
+    const approved = transition(context, 'manager-b', submitted.data, 'APPROVE');
+    assert.equal(approved.success, true);
+    assert.equal(approved.data.status, 'POSTED');
+    const rows = spreadsheet.getSheetByName('WarehouseLog').values.slice(1);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map(row => row[1]), ['TRANSFER_OUT', 'TRANSFER_IN']);
+    assert.deepEqual(rows.map(row => row[7]), ['S01', 'S02']);
+    assert.equal(rows[0][14], rows[1][14]);
+    assert.equal(rows[0][15], `${approved.data.items[0].lineId}:OUT`);
+    assert.equal(rows[1][15], `${approved.data.items[0].lineId}:IN`);
+});
+
+test('returned draft can be edited and resubmitted with a fresh version', () => {
+    const { context } = createHarness();
+    setup(context);
+    const payload = voucherPayload({
+        action: 'ADJUSTMENT',
+        voucherNumber: 'ADJ-TEST-001',
+        items: [{ code: 'ITEM-1', name: 'Item One', unit: 'PCS', delta: 2 }]
+    });
+    const draft = saveDraft(context, 'manager-a', payload).data;
+    const pending = transition(context, 'manager-a', draft, 'SUBMIT').data;
+    const returned = transition(context, 'manager-b', pending, 'RETURN', newKey(), 'Cần bổ sung biên bản kiểm đếm.');
+    assert.equal(returned.data.status, 'RETURNED');
+
+    const edited = saveDraft(context, 'manager-a', {
+        ...payload,
+        id: returned.data.id,
+        reason: 'Adjusted after review'
+    }, newKey(), returned.data.version);
+    assert.equal(edited.success, true);
+    assert.equal(edited.data.status, 'DRAFT');
+    assert.ok(edited.data.version > returned.data.version);
+    assert.equal(transition(context, 'manager-a', edited.data, 'SUBMIT').data.status, 'PENDING_APPROVAL');
+});
+
+test('stocktake applies variance to live stock after its snapshot', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const openingDraft = saveDraft(context, 'warehouse', voucherPayload()).data;
+    assert.equal(transition(context, 'warehouse', openingDraft, 'POST').success, true);
+
+    const startKey = newKey();
+    const started = context.warehouseVoucherStartStockTake(session(context, 'warehouse'), {
+        branch: 'S01',
+        date: '2026-10-23',
+        idempotencyKey: startKey
+    });
+    assert.equal(started.success, true);
+    assert.equal(started.data.items[0].snapshotQty, 10);
+    const replay = context.warehouseVoucherStartStockTake(session(context, 'warehouse'), {
+        branch: 'S01',
+        date: '2026-10-23',
+        idempotencyKey: startKey
+    });
+    assert.equal(replay.data.id, started.data.id);
+
+    const concurrentDraft = saveDraft(context, 'warehouse', voucherPayload({
+        voucherNumber: 'PNK-TEST-002',
+        items: [{ code: 'ITEM-1', name: 'Item One', unit: 'PCS', quantity: 5, price: 2 }]
+    })).data;
+    assert.equal(transition(context, 'warehouse', concurrentDraft, 'POST').success, true);
+
+    const submitRequest = {
+        voucherId: started.data.id,
+        expectedVersion: started.data.version,
+        items: [{ lineId: started.data.items[0].lineId, actualQty: 8 }],
+        idempotencyKey: newKey()
+    };
+    spreadsheet.getSheetByName('WarehouseVoucherLines').failAfterRowsOnNextWrite = 1;
+    const interruptedSubmit = context.warehouseVoucherSubmitStockTake(session(context, 'warehouse'), submitRequest);
+    assert.equal(interruptedSubmit.code, 'RECOVERY_REQUIRED');
+    const submitted = context.warehouseVoucherSubmitStockTake(session(context, 'warehouse'), submitRequest);
+    assert.equal(submitted.success, true);
+    assert.equal(submitted.data.status, 'PENDING_APPROVAL');
+    const approved = transition(context, 'manager-b', submitted.data, 'APPROVE');
+    assert.equal(approved.success, true);
+    assert.equal(approved.data.status, 'POSTED');
+    assert.equal(context.getInventoryForStockTake(session(context, 'warehouse'), 'S01')[0].realQty, 13);
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), 4);
+});
+
+test('a stocktake with no variance is approved and audited without a ledger entry', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const openingDraft = saveDraft(context, 'warehouse', voucherPayload()).data;
+    assert.equal(transition(context, 'warehouse', openingDraft, 'POST').success, true);
+    const started = context.warehouseVoucherStartStockTake(session(context, 'warehouse'), {
+        branch: 'S01',
+        date: '2026-10-23',
+        idempotencyKey: newKey()
+    });
+    const submitted = context.warehouseVoucherSubmitStockTake(session(context, 'warehouse'), {
+        voucherId: started.data.id,
+        expectedVersion: started.data.version,
+        items: [{ lineId: started.data.items[0].lineId, actualQty: 10 }],
+        idempotencyKey: newKey()
+    });
+    const approved = transition(context, 'manager-b', submitted.data, 'APPROVE');
+    assert.equal(approved.success, true);
+    assert.equal(approved.data.status, 'POSTED');
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), 2);
+    const audit = spreadsheet.getSheetByName('WarehouseVoucherAudit').getDataRange().getValues();
+    assert.ok(audit.some(row => row[2] === approved.data.id && row[7] === 'POSTED'));
+});
+
+test('partial transfer posting is recovered without duplicating either ledger leg', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'TRANSFER',
+        voucherNumber: 'PCK-RECOVER-001',
+        warehouse: 'S01',
+        sourceWarehouse: 'S01',
+        destinationWarehouse: 'S02'
+    })).data;
+    const pending = transition(context, 'manager-a', draft, 'SUBMIT').data;
+    spreadsheet.getSheetByName('WarehouseLog').failAfterRowsOnNextWrite = 1;
+    const failed = transition(context, 'manager-b', pending, 'APPROVE');
+    assert.equal(failed.code, 'RECOVERY_REQUIRED');
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), 2);
+
+    const recovered = context.warehouseVoucherRecover(session(context, 'manager-b'), draft.id);
+    assert.equal(recovered.success, true);
+    assert.equal(recovered.data.status, 'POSTED');
+    const rows = spreadsheet.getSheetByName('WarehouseLog').values.slice(1);
+    assert.equal(rows.length, 2);
+    assert.equal(new Set(rows.map(row => row[15])).size, 2);
+    assert.equal(rows.filter(row => row[1] === 'TRANSFER_OUT').length, 1);
+    assert.equal(rows.filter(row => row[1] === 'TRANSFER_IN').length, 1);
+});
+
+test('posted voucher is immutable and correction is a linked reversal', () => {
+    const { context, spreadsheet } = createHarness();
+    setup(context);
+    const draft = saveDraft(context, 'warehouse', voucherPayload()).data;
+    const posted = transition(context, 'warehouse', draft, 'POST').data;
+    const edit = saveDraft(context, 'warehouse', {
+        ...voucherPayload(),
+        id: posted.id,
+        voucherNumber: posted.voucherNumber
+    }, newKey(), posted.version);
+    assert.equal(edit.code, 'INVALID_STATE');
+
+    const reversal = context.warehouseVoucherCreateReversal(session(context, 'manager-a'), {
+        voucherId: posted.id,
+        idempotencyKey: newKey()
+    });
+    assert.equal(reversal.success, true);
+    assert.equal(reversal.data.reversedFromVoucherId, posted.id);
+    const submitted = transition(context, 'manager-a', reversal.data, 'SUBMIT');
+    assert.equal(submitted.data.status, 'PENDING_APPROVAL');
+    const reversed = transition(context, 'manager-b', submitted.data, 'APPROVE');
+    assert.equal(reversed.success, true);
+    assert.equal(reversed.data.status, 'POSTED');
+    const rows = spreadsheet.getSheetByName('WarehouseLog').values.slice(1);
+    assert.deepEqual(rows.map(row => row[1]), ['IMPORT', 'EXPORT']);
+    assert.equal(rows[0][5], rows[1][5]);
+    assert.equal(rows[1][9].includes(posted.voucherNumber), true);
+});

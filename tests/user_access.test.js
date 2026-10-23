@@ -222,7 +222,7 @@ test('employee access is restricted to assigned branches and generated IDs use S
     assert.equal(spreadsheet.getSheetByName('Users').rows.at(-1)[1].startsWith('pbkdf2-sha256$'), true);
 });
 
-test('warehouse transfers require a session and write balanced entries for both configured branches', () => {
+test('legacy warehouse transfer APIs require the voucher workflow', () => {
     const { context, spreadsheet } = createHarness();
     const warehouseLog = spreadsheet.insertSheet('WarehouseLog');
     warehouseLog.appendRow(['Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity', 'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Supplier']);
@@ -235,26 +235,15 @@ test('warehouse transfers require a session and write balanced entries for both 
     };
     assert.equal(context.processWarehouseAction_Dyn('', payload).success, false);
     const result = context.processWarehouseAction_Dyn(context.createPurchaseSession_('administrator'), payload);
-    assert.equal(result.success, true);
-    assert.equal(warehouseLog.getLastRow(), 3);
-    assert.equal(warehouseLog.rows[1][1], 'TRANSFER_OUT');
-    assert.equal(warehouseLog.rows[1][7], 'RGSTBP');
-    assert.equal(warehouseLog.rows[2][1], 'TRANSFER_IN');
-    assert.equal(warehouseLog.rows[2][7], 'RGSHN');
-    assert.equal(context.processWarehouseAction_Dyn(context.createPurchaseSession_('administrator'), payload).success, false);
-
-    const adminToken = context.createPurchaseSession_('administrator');
-    const allBranches = context.getWarehouseVouchersList(adminToken, 'TRANSFER', 'ALL');
-    assert.equal(allBranches.length, 1);
-    assert.equal(allBranches[0].itemsCount, 1);
-
-    spreadsheet.addUser('destinationStaff', 'staff', 'RGSHN', 'RGSHN', 'StrongDestinationPass!2026');
-    const destinationToken = context.createPurchaseSession_('destinationStaff');
-    const destinationVouchers = context.getWarehouseVouchersList(destinationToken, 'TRANSFER', 'RGSHN');
-    assert.equal(destinationVouchers.length, 1);
-    assert.equal(destinationVouchers[0].sourceWarehouse, 'RGSTBP');
-    assert.equal(destinationVouchers[0].destWarehouse, 'RGSHN');
-    assert.equal(destinationVouchers[0].totalQuantity, 2);
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'WORKFLOW_REQUIRED');
+    assert.equal(warehouseLog.getLastRow(), 1);
+    const legacyTransaction = context.handleWarehouseTransaction(
+        context.createPurchaseSession_('administrator'),
+        { action: 'TRANSFER', branch: 'RGSTBP', items: payload.items }
+    );
+    assert.equal(legacyTransaction.success, false);
+    assert.equal(legacyTransaction.code, 'WORKFLOW_REQUIRED');
 });
 
 test('inventory reads require a session and constrain ALL to the actor branch scope', () => {
@@ -308,7 +297,7 @@ test('legacy warehouse reads require a session and stay within assigned branches
     assert.throws(() => context.getSimpleInventoryFromLog(token, 'RGSHN'));
 });
 
-test('stock counts require manager access, derive system quantity server-side, and ignore client identity', () => {
+test('legacy stock-count APIs require the voucher workflow and do not append adjustments', () => {
     const { context, spreadsheet } = createHarness();
     spreadsheet.addUser('branchManager', 'manager', 'RGSTBP', 'RGSTBP', 'StrongManagerPass!2026');
     const warehouseLog = spreadsheet.insertSheet('WarehouseLog');
@@ -331,6 +320,7 @@ test('stock counts require manager access, derive system quantity server-side, a
         items: [{ code: 'SKU-1', systemQty: 500, actualQty: 2 }]
     });
     assert.equal(wrongBranch.success, false);
+    assert.equal(wrongBranch.code, 'WORKFLOW_REQUIRED');
     assert.equal(warehouseLog.getLastRow(), 2);
 
     const result = context.saveStockTakeResult(managerToken, {
@@ -338,17 +328,13 @@ test('stock counts require manager access, derive system quantity server-side, a
         branch: 'RGSTBP',
         items: [{ code: 'SKU-1', systemQty: 500, actualQty: 2 }]
     });
-    assert.equal(result.success, true);
-    assert.equal(warehouseLog.getLastRow(), 3);
-    assert.equal(warehouseLog.rows[2][1], 'EXPORT');
-    assert.equal(warehouseLog.rows[2][5], 3);
-    assert.equal(warehouseLog.rows[2][6], 'branchManager');
-    assert.equal(warehouseLog.rows[2][7], 'RGSTBP');
-    assert.equal(warehouseLog.rows[2][11], 'DONE');
-    assert.equal(context.saveStockTakeResult('', {
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'WORKFLOW_REQUIRED');
+    assert.equal(warehouseLog.getLastRow(), 2);
+    assert.throws(() => context.saveStockTakeResult('', {
         branch: 'RGSTBP',
         items: [{ code: 'SKU-1', actualQty: 0 }]
-    }).success, false);
+    }));
 });
 
 test('export completion and BOM management enforce server session and branch/role access', () => {

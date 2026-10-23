@@ -3112,6 +3112,10 @@ function handleWarehouseTransaction(token, payload) {
 function processWarehouseAction_Dyn(token, payload) {
   try {
     var actor = purchaseRequireActor_(token);
+    var requestedAction = String(payload && payload.action || '').trim().toUpperCase();
+    if (requestedAction !== 'ASSEMBLY') {
+      return purchaseResult_(false, 'WORKFLOW_REQUIRED', 'Nghiệp vụ kho cần sử dụng vòng đời chứng từ mới.');
+    }
     if (!payload || !Array.isArray(payload.items) || !payload.items.length) throw new Error('VALIDATION: Chứng từ phải có ít nhất một dòng hàng.');
     var vNum = String(payload.voucherNumber || '').trim();
     var action = String(payload.action || '').trim().toUpperCase();
@@ -3186,7 +3190,6 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
     var sheet = ss.getSheetByName("WarehouseLog");
     if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
     var data = sheet.getDataRange().getValues();
-    if (data.length < 2) return [];
 
     var requestedBranch = String(branchFilter || 'ALL').trim().toUpperCase();
     if (requestedBranch !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedBranch);
@@ -3195,6 +3198,7 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
 
     for (var i = data.length - 1; i >= 1; i--) {
       var row = data[i];
+      if (String(row[13] || '').trim()) continue;
       var rawAction = String(row[1] || '').trim().toUpperCase();
       
       if (targetMode !== 'ALL') {
@@ -3269,7 +3273,7 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
     for (var key in vouchersMap) {
       list.push(vouchersMap[key]);
     }
-    return list;
+    return warehouseVoucherListForActor_(actor, targetMode, requestedBranch).concat(list);
   } catch (err) {
     Logger.log("getWarehouseVouchersList error: " + err.toString());
     throw err;
@@ -3565,7 +3569,8 @@ function getWarehouseMasterData(token) {
  * @returns {object} - Kết quả { success: boolean, message: string }
  */
 function performStockAdjustment(token, payload) {
-  return warehouseApplyStockTake_(token, payload);
+  purchaseRequireActor_(token);
+  return purchaseResult_(false, 'WORKFLOW_REQUIRED', 'Kiểm kê cần được tạo thành phiếu, chụp snapshot và gửi duyệt.');
 }
 
 function warehouseApplyStockTake_(token, payload) {
@@ -3643,7 +3648,8 @@ function warehouseApplyStockTake_(token, payload) {
    TÍNH NĂNG: LƯU KẾT QUẢ KIỂM KÊ (SAVE STOCK TAKE)
    ========================================================= */
 function saveStockTakeResult(token, payload) {
-  return warehouseApplyStockTake_(token, payload);
+  purchaseRequireActor_(token);
+  return purchaseResult_(false, 'WORKFLOW_REQUIRED', 'Kiểm kê cần được tạo thành phiếu, chụp snapshot và gửi duyệt.');
 }
 
 /* =========================================================
@@ -3712,6 +3718,7 @@ function updateOrderStatus(token, payload) {
     var updatedCount = 0;
     // Duyệt qua log để tìm các dòng khớp Customer & Date -> Update cột Status
     for (let i = 1; i < data.length; i++) {
+        if (String(data[i][13] || '').trim()) continue;
         const rowPartner = String(data[i][8]);
         const rowBranch = String(data[i][7] || '').trim().toUpperCase();
         let rowDate = data[i][10];
@@ -3778,10 +3785,10 @@ function getOrderTimelineData(token, requestUserStore) {
       // Tồn = Tổng Nhập - Tổng Xuất (Chỉ trừ những đơn đã DONE)
       if (!stockMap[code]) stockMap[code] = { qty: 0, name: name };
 
-      if (action === 'IMPORT' || action === 'RETURN') {
+      if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
         stockMap[code].qty += qty;
       } 
-      else if (action === 'EXPORT') {
+      else if (action === 'EXPORT' || action === 'TRANSFER_OUT') {
         if (status === 'DONE' || status === 'COMPLETED') {
            stockMap[code].qty -= qty; // Trừ kho thật
         } else {
@@ -4225,12 +4232,12 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
            }
 
            // --- Tính Tồn Kho Vật Lý ---
-           if (action === 'IMPORT' || action === 'RETURN' || action === 'NHẬP') {
+           if (action === 'IMPORT' || action === 'RETURN' || action === 'NHẬP' || action === 'TRANSFER_IN') {
               stockMap[code].totalImport += qty;
            } 
-           else if (action === 'EXPORT' || action === 'XUẤT') {
+           else if (action === 'EXPORT' || action === 'XUẤT' || action === 'TRANSFER_OUT') {
               // Nếu đã DONE -> Trừ vào tồn vật lý
-              if (status === 'DONE' || status === 'HOÀN THÀNH') {
+              if (status === 'DONE' || status === 'HOÀN THÀNH' || status === 'COMPLETED' || status === 'POSTED') {
                   stockMap[code].totalExportDone += qty;
               } 
               // Nếu PENDING -> Gom vào danh sách chờ xử lý
@@ -4364,6 +4371,7 @@ function completeExportTransaction(token, itemCode, qty, branch) {
     var data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       var row = data[i];
+      if (String(row[13] || '').trim()) continue;
       var status = String(row[11] || '').trim().toUpperCase();
       if (String(row[1] || '').trim().toUpperCase() === 'EXPORT' &&
           String(row[2] || '').trim() === code &&
@@ -4446,9 +4454,9 @@ function getInventoryDataWithBOM(token, requestUserStore) {
                  qty: 0
                };
              }
-             if (action === 'IMPORT' || action === 'RETURN') {
+             if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
                 stockMap[code].qty += qty;
-             } else if (action === 'EXPORT') {
+             } else if (action === 'EXPORT' || action === 'TRANSFER_OUT') {
                 stockMap[code].qty -= qty;
              }
            }
@@ -4585,6 +4593,7 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
       const IDX_UNIT   = 4; // Cột E: Unit
       const IDX_QTY    = 5; // Cột F: Quantity
       const IDX_BRANCH = 7; // Cột H: Branch (Mã Kho)
+      const IDX_STATUS = 11;
 
       for (var i = 1; i < logData.length; i++) {
         var row = logData[i];
@@ -4596,6 +4605,7 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
            var code = String(row[IDX_CODE]).trim();
            var action = String(row[IDX_ACTION]).toUpperCase().trim();
            var qty = Number(row[IDX_QTY]) || 0;
+           var status = String(row[IDX_STATUS] || '').toUpperCase().trim();
 
            if (code) {
              // Khởi tạo nếu chưa có trong danh sách
@@ -4609,10 +4619,13 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
              }
 
              // 2. Tính toán cộng trừ
-             if (action === 'IMPORT' || action === 'RETURN') {
+             if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
                 stockMap[code].qty += qty; // Nhập kho -> Cộng
              } else if (action === 'EXPORT') {
                 stockMap[code].qty -= qty; // Xuất kho -> Trừ
+             } else if (action === 'TRANSFER_OUT' &&
+                        (status === 'DONE' || status === 'COMPLETED' || status === 'HOÀN THÀNH' || status === 'POSTED')) {
+                stockMap[code].qty -= qty; // Chuyển kho chỉ ghi tồn sau khi hoàn tất
              }
            }
         }
@@ -5001,6 +5014,7 @@ function updateOrderDeliveryDate(token, payload) {
 
   for (var i = 1; i < data.length; i++) {
     var row = data[i];
+    if (String(row[13] || '').trim()) continue;
     
     // 1. Kiểm tra Kho
     var rowBranch = String(row[IDX_BRANCH] || "").trim();
@@ -5129,7 +5143,8 @@ function getHamperSchedule(token, requestUserStore) {
    Thay thế cho logic cũ bị chồng chéo giữa Client/Server
    ========================================================= */
 function processStockTake(token, payload) {
-  return warehouseApplyStockTake_(token, payload);
+  purchaseRequireActor_(token);
+  return purchaseResult_(false, 'WORKFLOW_REQUIRED', 'Kiểm kê cần được tạo thành phiếu, chụp snapshot và gửi duyệt.');
 }
 
 /**
