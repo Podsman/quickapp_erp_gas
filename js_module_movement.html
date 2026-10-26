@@ -55,11 +55,19 @@
     function initMovementConfig() {
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            movementWarehouseList = [];
-            movementReasonList = [];
+            movementWarehouseList = Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) && window.MASTER_CONFIG_WAREHOUSE_STORES.length > 0
+                ? window.MASTER_CONFIG_WAREHOUSE_STORES.map(s => ({ label: s.fullName || s.name || s.code, code: s.code || s.dept, wh: s.warehouse || s.wh || '', site: s.site || '' }))
+                : [
+                    { label: 'Store Hanoi Centre (RGSHN)', code: 'RGSHN', wh: 'S01_17', site: 'HAN' },
+                    { label: 'Store Hai Bà Trưng (RGSHBT)', code: 'RGSHBT', wh: 'S02_14', site: 'HCM' }
+                ];
+            movementReasonList = [
+                { code: 'NA', label: 'Not Available (NA)' },
+                { code: 'CO01', label: 'Damaged / Hư hỏng (CO01)' },
+                { code: 'CO02', label: 'Expired / Hết hạn (CO02)' }
+            ];
             renderMovementWarehouseOptions();
             renderMovementReasonOptions();
-            showToast('Cần phiên Apps Script để tải cấu hình kho.', 'error');
             return;
         }
         google.script.run
@@ -105,6 +113,17 @@
             if (codeEl) codeEl.value = wh.code || '';
             if (whEl) whEl.value = wh.wh || '';
             if (siteEl) siteEl.value = wh.site || '';
+
+            // Tự động đồng bộ bảng giá chi nhánh tương ứng nếu kho có site/code
+            const locSelect = document.getElementById('movementLocationSelect');
+            if (locSelect) {
+                const isHCM = (wh.site && wh.site.toUpperCase().includes('HCM')) || (wh.code && (wh.code.toUpperCase().includes('HBT') || wh.code.toUpperCase().includes('HCM')));
+                const targetLoc = isHCM ? 'HCM' : 'HN';
+                if (locSelect.value !== targetLoc) {
+                    locSelect.value = targetLoc;
+                    updateMovementPricesByLocation();
+                }
+            }
         }
     };
 
@@ -167,6 +186,16 @@
         return [];
     }
 
+    // --- HÀM KIỂM TRA ĐƠN VỊ TÍNH HÀNG CÂN (GR, KG, GRAM, KILOGRAM) KẾ THỪA POS ---
+    function isMovementWeightUnit(unit) {
+        if (!unit) return false;
+        const u = String(unit).trim().toLowerCase().replace(/\.+$/, '');
+        return u === 'kg' || u === 'kilogram' || u === 'kilo' || u === 'kgs' ||
+               u === 'g' || u === 'gr' || u === 'gram' || u === 'grams' ||
+               u === 'lang' || u === 'lạng';
+    }
+    window.isMovementWeightUnit = isMovementWeightUnit;
+
     function processMovementAddCode(code) {
         const q = String(code).trim().toLowerCase();
         const pool = getMovementProductsPool();
@@ -203,9 +232,15 @@
         }
 
         if (match) {
-            addMovementProductToTable(match, 1);
-            if (typeof showToast === 'function') {
-                showToast(`Đã thêm vào phiếu Movement: ${match.v || match.e || match.i}`, 'success');
+            const unit = match.u || match.unit;
+            // Nếu đơn vị tính là hàng cân (gr, kg, gram, kilogram) -> Hiển thị màn hình nhập số lượng như view_pos
+            if (isMovementWeightUnit(unit)) {
+                openMovementWeightQtyModal(match);
+            } else {
+                addMovementProductToTable(match, 1);
+                if (typeof showToast === 'function') {
+                    showToast(`Đã thêm vào phiếu Movement: ${match.v || match.e || match.i}`, 'success');
+                }
             }
         } else {
             if (typeof showToast === 'function') {
@@ -214,32 +249,423 @@
         }
     }
 
+    // --- HÀM TÍNH TOÁN ĐƠN GIÁ MOVEMENT THEO VÙNG (HÀ NỘI / TP.HCM) ---
+    function resolveMovementProductPrice(prod, loc) {
+        if (!prod) return 0;
+        const cleanNum = (val) => {
+            if (typeof val === 'number') return val;
+            if (!val) return 0;
+            const str = String(val).replace(/,/g, '').trim();
+            return parseFloat(str) || 0;
+        };
+        const pHN = cleanNum(prod.pHN || prod.priceHN);
+        const wHN = cleanNum(prod.wHN);
+        const pHCM = cleanNum(prod.pHCM || prod.priceHCM);
+        const wHCM = cleanNum(prod.wHCM);
+        
+        let val1 = (loc === 'HCM') ? wHCM : wHN;
+        let val2 = (loc === 'HCM') ? pHCM : pHN;
+        
+        if (val1 > 0 && val2 > 0) return Math.max(val1, val2);
+        if (val2 > 0) return val2;
+        if (val1 > 0) return val1;
+        
+        // Fallback sang vùng còn lại nếu vùng hiện tại chưa cấu hình giá
+        let fbVal1 = (loc === 'HCM') ? wHN : wHCM;
+        let fbVal2 = (loc === 'HCM') ? pHN : pHCM;
+        if (fbVal1 > 0 && fbVal2 > 0) return Math.max(fbVal1, fbVal2);
+        if (fbVal2 > 0) return fbVal2;
+        if (fbVal1 > 0) return fbVal1;
+
+        return cleanNum(prod.price) || 0;
+    }
+    window.resolveMovementProductPrice = resolveMovementProductPrice;
+
+    // THÊM SẢN PHẨM: Hiển thị dòng trên cùng, KHÔNG cộng dồn số lượng
     function addMovementProductToTable(prod, qty) {
         const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
-        const price = (loc === 'HCM') ? (parseFloat(prod.pHCM) || parseFloat(prod.pHN) || 0) : (parseFloat(prod.pHN) || parseFloat(prod.pHCM) || 0);
+        const price = resolveMovementProductPrice(prod, loc);
+        const cleanQty = parseFloat(qty) || 1;
 
-        // Kiểm tra nếu sản phẩm đã tồn tại trong bảng thì cộng dồn số lượng
-        const existing = movementTableData.find(item => item.sku === (prod.i || prod.id) || item.barcode === (prod.b || prod.barcode));
-        if (existing) {
-            existing.quantity = Math.round((existing.quantity + qty) * 1000) / 1000;
-        } else {
-            // Thêm mới lên TRÊN CÙNG (Index 0)
-            const newLine = {
-                sku: prod.i || prod.id || 'SKU-' + Date.now(),
-                barcode: prod.b || prod.barcode || '',
-                name: prod.v || prod.e || prod.name || 'Sản phẩm Annam Gourmet',
-                unit: prod.u || prod.unit || 'Cái',
-                category: prod.c2 || prod.cat2 || 'Hàng Tiêu Dùng',
-                stock: prod.stock != null ? prod.stock : Math.floor(Math.random() * 50 + 5),
-                quantity: qty || 1,
-                price: price,
-                note: ''
-            };
-            movementTableData.unshift(newLine);
-        }
+        // Thêm mới lên TRÊN CÙNG (Index 0), không cộng dồn số lượng
+        const newLine = {
+            id: 'MOVE-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+            rawProduct: prod,
+            sku: prod.i || prod.id || 'SKU-' + Date.now(),
+            barcode: prod.b || prod.barcode || '',
+            name: prod.v || prod.e || prod.name || 'Sản phẩm Annam Gourmet',
+            unit: prod.u || prod.unit || 'Cái',
+            category: prod.c2 || prod.cat2 || prod.category || 'Hàng Tiêu Dùng',
+            cat2: prod.cat2 || prod.c2 || '',
+            cat3: prod.cat3 || prod.c3 || '',
+            cat5: prod.cat5 || prod.c5 || '',
+            brand: prod.br || prod.brand || '',
+            origin: prod.or || prod.origin || '',
+            stock: prod.stock != null ? prod.stock : Math.floor(Math.random() * 50 + 5),
+            quantity: cleanQty,
+            price: price,
+            note: ''
+        };
+        movementTableData.unshift(newLine);
 
         renderMovementTable();
     }
+
+    // --- CONTROLLER MÀN HÌNH NHẬP KHỐI LƯỢNG / SỐ LƯỢNG (WEIGHT QTY MODAL) ---
+    let moveActiveWeightProduct = null;
+    let moveIsWeightInputFresh = true;
+
+    window.openMovementWeightQtyModal = function(product, defaultQty) {
+        if (!product) return;
+        moveActiveWeightProduct = product;
+        moveIsWeightInputFresh = true;
+
+        const modal = document.getElementById('movementWeightQtyModal');
+        if (!modal) {
+            const customQty = prompt(`Nhập số lượng / trọng lượng cho [${product.v || product.name || product.i}] (${product.u || product.unit || 'Kg'}):`, "1");
+            if (customQty !== null) {
+                const parsed = parseFloat(customQty);
+                if (!isNaN(parsed) && parsed > 0) {
+                    addMovementProductToTable(product, parsed);
+                }
+            }
+            return;
+        }
+
+        const unit = String(product.u || product.unit || 'Kg').trim();
+        const isGram = (unit.toLowerCase() === 'g' || unit.toLowerCase() === 'gr' || unit.toLowerCase() === 'gram' || unit.toLowerCase() === 'grams');
+
+        // Cập nhật thông tin sản phẩm trên modal
+        const nameEl = document.getElementById('moveWeightModalProdName');
+        if (nameEl) nameEl.innerText = product.v || product.e || product.name || 'Sản phẩm';
+
+        const skuEl = document.getElementById('moveWeightModalProdCode');
+        if (skuEl) skuEl.innerText = `SKU: ${product.i || product.id || '-'}`;
+
+        const bcEl = document.getElementById('moveWeightModalBarcode');
+        if (bcEl) bcEl.innerText = `Barcode: ${product.b || product.barcode || '-'}`;
+
+        const badgeEl = document.getElementById('moveWeightModalUnitBadge');
+        if (badgeEl) badgeEl.innerText = unit.toUpperCase();
+
+        const suffixEl = document.getElementById('moveWeightModalUnitSuffix');
+        if (suffixEl) suffixEl.innerText = unit.toUpperCase();
+
+        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const price = resolveMovementProductPrice(product, loc);
+
+        const priceEl = document.getElementById('moveWeightModalUnitPrice');
+        if (priceEl) priceEl.innerText = `${formatCurrency(price)} / ${unit}`;
+
+        // Tạo nhanh các phím chọn khối lượng
+        const presetsContainer = document.getElementById('moveWeightPresetsContainer');
+        if (presetsContainer) {
+            if (isGram) {
+                presetsContainer.innerHTML = `
+                    <button type="button" onclick="moveSetWeightPreset(50)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">50g</button>
+                    <button type="button" onclick="moveSetWeightPreset(100)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">100g</button>
+                    <button type="button" onclick="moveSetWeightPreset(200)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">200g</button>
+                    <button type="button" onclick="moveSetWeightPreset(250)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">250g</button>
+                    <button type="button" onclick="moveSetWeightPreset(300)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">300g</button>
+                    <button type="button" onclick="moveSetWeightPreset(500)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">500g</button>
+                    <button type="button" onclick="moveAdjustWeightDelta(50)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+50g</button>
+                    <button type="button" onclick="moveAdjustWeightDelta(100)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+100g</button>
+                `;
+            } else {
+                presetsContainer.innerHTML = `
+                    <button type="button" onclick="moveSetWeightPreset(0.25)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.25 kg</button>
+                    <button type="button" onclick="moveSetWeightPreset(0.5)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.5 kg</button>
+                    <button type="button" onclick="moveSetWeightPreset(0.75)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">0.75 kg</button>
+                    <button type="button" onclick="moveSetWeightPreset(1)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">1.0 kg</button>
+                    <button type="button" onclick="moveSetWeightPreset(1.5)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">1.5 kg</button>
+                    <button type="button" onclick="moveSetWeightPreset(2)" class="py-1.5 px-2 text-xs font-bold bg-white hover:bg-emerald-50 hover:border-emerald-300 border border-slate-200 rounded-lg text-slate-700 transition cursor-pointer">2.0 kg</button>
+                    <button type="button" onclick="moveAdjustWeightDelta(0.1)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+0.1</button>
+                    <button type="button" onclick="moveAdjustWeightDelta(0.5)" class="py-1.5 px-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-800 transition cursor-pointer">+0.5</button>
+                `;
+            }
+        }
+
+        // Điền giá trị khởi tạo
+        const input = document.getElementById('moveWeightQtyInput');
+        if (input) {
+            if (defaultQty && !isNaN(defaultQty) && Number(defaultQty) > 0) {
+                input.value = defaultQty;
+            } else {
+                input.value = isGram ? '100' : '1';
+            }
+            updateMovementWeightModalLiveTotal();
+        }
+
+        modal.style.display = 'flex';
+        modal.classList.remove('hidden');
+
+        setTimeout(() => {
+            if (input) {
+                input.focus();
+                input.select();
+            }
+        }, 100);
+    };
+
+    window.closeMovementWeightQtyModal = function() {
+        const modal = document.getElementById('movementWeightQtyModal');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.classList.add('hidden');
+        }
+        moveActiveWeightProduct = null;
+        const bInput = document.getElementById('movementBarcodeInput');
+        if (bInput) {
+            bInput.value = '';
+            bInput.focus();
+        }
+    };
+
+    window.updateMovementWeightModalLiveTotal = function() {
+        if (!moveActiveWeightProduct) return;
+        const input = document.getElementById('moveWeightQtyInput');
+        const totalEl = document.getElementById('moveWeightModalLineTotal');
+        const qty = parseFloat(input ? input.value : 0) || 0;
+
+        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const price = resolveMovementProductPrice(moveActiveWeightProduct, loc);
+
+        const total = Math.round(qty * price);
+        if (totalEl) totalEl.innerText = formatCurrency(total);
+    };
+
+    window.moveSetWeightPreset = function(qty) {
+        const input = document.getElementById('moveWeightQtyInput');
+        if (input) {
+            input.value = qty;
+            moveIsWeightInputFresh = false;
+            updateMovementWeightModalLiveTotal();
+        }
+    };
+
+    window.moveAdjustWeightDelta = function(delta) {
+        const input = document.getElementById('moveWeightQtyInput');
+        if (!input) return;
+        let cur = parseFloat(input.value) || 0;
+        cur = Math.round((cur + delta) * 1000) / 1000;
+        if (cur <= 0) cur = delta;
+        input.value = cur;
+        moveIsWeightInputFresh = false;
+        updateMovementWeightModalLiveTotal();
+    };
+
+    window.moveWeightNumpadClick = function(key) {
+        const input = document.getElementById('moveWeightQtyInput');
+        if (!input) return;
+
+        if (key === 'C') {
+            input.value = '';
+            moveIsWeightInputFresh = false;
+        } else if (key === '.') {
+            if (moveIsWeightInputFresh) {
+                input.value = '0.';
+                moveIsWeightInputFresh = false;
+            } else if (!input.value.includes('.')) {
+                input.value = (input.value || '0') + '.';
+            }
+        } else {
+            if (moveIsWeightInputFresh) {
+                input.value = key;
+                moveIsWeightInputFresh = false;
+            } else {
+                input.value = (input.value || '') + key;
+            }
+        }
+        updateMovementWeightModalLiveTotal();
+    };
+
+    window.confirmMovementWeightQty = function() {
+        if (!moveActiveWeightProduct) return closeMovementWeightQtyModal();
+        const input = document.getElementById('moveWeightQtyInput');
+        const qty = parseFloat(input ? input.value : 0);
+
+        if (isNaN(qty) || qty <= 0) {
+            if (typeof showToast === 'function') showToast("Vui lòng nhập khối lượng / số lượng lớn hơn 0!", "warning");
+            if (input) {
+                input.focus();
+                input.select();
+            }
+            return;
+        }
+
+        const prod = moveActiveWeightProduct;
+        const unit = prod.u || prod.unit || 'Kg';
+        closeMovementWeightQtyModal();
+
+        // Thêm vào bảng movement (dòng mới trên cùng, không cộng dồn)
+        addMovementProductToTable(prod, qty);
+        if (typeof showToast === 'function') {
+            showToast(`✅ Đã thêm: ${prod.v || prod.e || prod.i} (${qty} ${unit})`, 'success');
+        }
+    };
+
+    // --- CONTROLLER LƯU SỔ KIỂM THỰC (FOODSAFETYLOG) ---
+    window.openMovementSaveSafetyLogModal = function() {
+        if (!movementTableData || movementTableData.length === 0) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Bảng Movement đang trống! Vui lòng quét hoặc nhập mã hàng trước khi lưu sổ.", "warning");
+            } else {
+                alert("Bảng Movement đang trống! Vui lòng quét hoặc nhập mã hàng trước khi lưu sổ.");
+            }
+            return;
+        }
+
+        const modal = document.getElementById('movementSaveSafetyLogModal');
+        if (!modal) return;
+
+        // 1. Điền danh sách kho vào dropdown
+        const storeSelect = document.getElementById('moveSafetyStoreSelect');
+        if (storeSelect) {
+            storeSelect.innerHTML = '';
+            const storeList = movementWarehouseList.map(w => ({ name: w.label || w.code, dept: w.code }));
+
+            // Kho đang chọn ở sidebar
+            const activeWhCode = document.getElementById('moveWorkViewCode')?.value || '';
+
+            storeList.forEach(st => {
+                const opt = document.createElement('option');
+                opt.value = st.dept;
+                opt.text = `${st.name} (${st.dept})`;
+                if (st.dept === activeWhCode) {
+                    opt.selected = true;
+                }
+                storeSelect.add(opt);
+            });
+        }
+
+        // 2. Điền ngày mặc định (Hôm nay YYYY-MM-DD)
+        const dateInput = document.getElementById('moveSafetyDateInput');
+        if (dateInput) {
+            const sidebarDate = document.getElementById('moveWorkDate')?.value;
+            dateInput.value = sidebarDate || new Date().toISOString().split('T')[0];
+        }
+
+        // 3. Giờ lưu: mặc định giờ hiện tại
+        const timeInput = document.getElementById('moveSafetyTimeInput');
+        if (timeInput) {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            timeInput.value = `${hh}:${mm}`;
+        }
+
+        // 4. Cập nhật tóm lược
+        const itemCountEl = document.getElementById('moveSafetyItemCount');
+        const totalQtyEl = document.getElementById('moveSafetyTotalQty');
+        let totalQ = 0;
+        movementTableData.forEach(it => { totalQ += (parseFloat(it.quantity) || 0); });
+        totalQ = Math.round(totalQ * 1000) / 1000;
+
+        if (itemCountEl) itemCountEl.innerText = `${movementTableData.length} dòng hàng`;
+        if (totalQtyEl) totalQtyEl.innerText = `${totalQ}`;
+
+        modal.style.display = 'flex';
+        modal.classList.remove('hidden');
+    };
+
+    window.closeMovementSaveSafetyLogModal = function() {
+        const modal = document.getElementById('movementSaveSafetyLogModal');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.classList.add('hidden');
+        }
+    };
+
+    window.confirmMovementSaveSafetyLog = function() {
+        if (!movementTableData || movementTableData.length === 0) {
+            if (typeof showToast === 'function') showToast("Bảng Movement đang trống!", "warning");
+            closeMovementSaveSafetyLogModal();
+            return;
+        }
+
+        const storeSelect = document.getElementById('moveSafetyStoreSelect');
+        const selectedStore = storeSelect ? storeSelect.value : (document.getElementById('moveWorkViewCode')?.value || '');
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || !selectedStore) {
+            showToast('Cần phiên đăng nhập hợp lệ và một kho được cấp quyền.', 'error');
+            return;
+        }
+
+        const dateInput = document.getElementById('moveSafetyDateInput');
+        const selectedDate = dateInput ? dateInput.value : new Date().toISOString().split('T')[0];
+
+        const timeInput = document.getElementById('moveSafetyTimeInput');
+        let selectedTime = timeInput ? timeInput.value.trim() : '';
+        if (!selectedTime) {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            selectedTime = `${hh}:${mm}`;
+        }
+
+        const btn = document.getElementById('btnConfirmMovementSaveSafety');
+        const btnText = document.getElementById('btnConfirmMovementSaveSafetyText');
+        if (btn) btn.disabled = true;
+        if (btnText) btnText.innerText = "Đang lưu vào Sheet FoodSafetyLog...";
+
+        // Chuẩn bị dữ liệu gửi lên backend
+        const itemsToSave = movementTableData.map(item => ({
+            code: item.sku || item.barcode,
+            itemNumber: item.sku,
+            name: item.name,
+            unit: item.unit || 'PCS',
+            quantity: parseFloat(item.quantity) || 1,
+            cat2: item.cat2 || item.category || '',
+            cat3: item.cat3 || '',
+            cat5: item.cat5 || '',
+            brand: item.brand || '',
+            origin: item.origin || '',
+            store: selectedStore,
+            date: selectedDate,
+            time: selectedTime
+        }));
+
+        const logOptions = {
+            store: selectedStore,
+            date: selectedDate,
+            time: selectedTime
+        };
+
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (btn) btn.disabled = false;
+                    if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
+                    closeMovementSaveSafetyLogModal();
+
+                    if (res && res.success) {
+                        const count = res.count || itemsToSave.length;
+                        if (typeof showToast === 'function') {
+                            showToast(`✅ Đã lưu thành công ${count} dòng hàng vào Sheet FoodSafetyLog (Kho: ${selectedStore})!`, 'success');
+                        } else {
+                            alert(`Đã lưu thành công ${count} dòng hàng vào Sheet FoodSafetyLog!`);
+                        }
+                        if (typeof recordSystemLog === 'function') {
+                            recordSystemLog('SAVE_FOOD_SAFETY_LOG', `Lưu ${count} SKU vào FoodSafetyLog (Kho: ${selectedStore}, Ngày: ${selectedDate}, Giờ: ${selectedTime}).`);
+                        }
+                    } else {
+                        const errMsg = (res && res.message) ? res.message : 'Không rõ lỗi';
+                        if (typeof showToast === 'function') showToast(`Lỗi khi lưu FoodSafetyLog: ${errMsg}`, 'error');
+                    }
+                })
+                .withFailureHandler(err => {
+                    if (btn) btn.disabled = false;
+                    if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
+                    console.error("Save FoodSafetyLog error:", err);
+                    if (typeof showToast === 'function') showToast("Lỗi kết nối server: " + (err.message || err), 'error');
+                })
+                .saveItemsToFoodSafetyLog(token, itemsToSave, logOptions);
+        } else {
+            if (btn) btn.disabled = false;
+            if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
+            showToast('Không có kết nối Apps Script; dữ liệu chưa được lưu.', 'error');
+        }
+    };
 
     // --- RENDER BẢNG VÀ TÍNH TỔNG ---
     function renderMovementTable() {
@@ -288,7 +714,12 @@
                             onchange="updateMovementLineQty(${index}, this.value)"
                             class="w-20 text-center font-black text-rose-600 bg-rose-50/50 border border-rose-200 rounded-lg py-1 px-1 text-xs outline-none focus:bg-white focus:border-rose-500">
                     </td>
-                    <td class="text-right py-2 px-2 font-mono text-slate-600">${formatCurrency(item.price)}</td>
+                    <td class="text-right py-2 px-2 font-mono">
+                        <input type="number" step="any" min="0" value="${item.price || 0}"
+                            onchange="updateMovementLinePrice(${index}, this.value)"
+                            class="w-24 text-right font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg py-1 px-1.5 text-xs outline-none focus:bg-white focus:border-emerald-600 font-mono transition"
+                            title="Đơn giá (chỉnh sửa trực tiếp)">
+                    </td>
                     <td class="text-right py-2 px-2 font-mono font-black text-emerald-800">${formatCurrency(lineTotal)}</td>
                     <td class="py-2 px-2">
                         <input type="text" value="${escapeHtml(item.note || '')}" placeholder="Lý do xuất..."
@@ -331,6 +762,19 @@
         renderMovementTable();
     };
 
+    window.updateMovementLinePrice = function(index, newPrice) {
+        if (!movementTableData[index]) return;
+        const parsed = parseFloat(newPrice);
+        if (isNaN(parsed) || parsed < 0) {
+            if (typeof showToast === 'function') showToast("Đơn giá phải lớn hơn hoặc bằng 0!", "warning");
+            renderMovementTable();
+            return;
+        }
+        movementTableData[index].price = parsed;
+        movementTableData[index].isManualPrice = true;
+        renderMovementTable();
+    };
+
     window.updateMovementLineNote = function(index, newNote) {
         if (!movementTableData[index]) return;
         movementTableData[index].note = newNote;
@@ -352,7 +796,36 @@
     };
 
     window.updateMovementPricesByLocation = function() {
+        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        try { localStorage.setItem('currentLocation', loc); } catch(e) {}
+
+        const pool = getMovementProductsPool();
+        let count = 0;
+
+        movementTableData.forEach(item => {
+            let prod = item.rawProduct;
+            if (!prod && pool && pool.length > 0) {
+                const sku = String(item.sku || '').trim().toLowerCase();
+                const bar = String(item.barcode || '').trim().toLowerCase();
+                prod = pool.find(p => 
+                    (p.i && String(p.i).trim().toLowerCase() === sku) || 
+                    (p.b && String(p.b).trim().toLowerCase() === bar)
+                );
+                if (prod) item.rawProduct = prod;
+            }
+
+            if (prod) {
+                item.price = resolveMovementProductPrice(prod, loc);
+                delete item.isManualPrice;
+                count++;
+            }
+        });
+
         renderMovementTable();
+        if (typeof showToast === 'function') {
+            const locName = loc === 'HCM' ? 'Giá TP.HCM' : 'Giá Hà Nội';
+            showToast(`Đã cập nhật bảng giá: ${locName} (${count} sản phẩm)`, 'success');
+        }
     };
 
     // --- HÀM XUẤT FILE CSV CHUẨN DYNAMICS 365 (THAY CHO NÚT IN BÁO GIÁ) ---

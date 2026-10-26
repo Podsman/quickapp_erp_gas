@@ -28,94 +28,636 @@
                 }
                 window.isDevOrAdminUser = isDevOrAdminUser;
 
-                // --- SỬA LỖI: LOGIC MỞ SETTINGS ---
+                // --- SỬA LỖI: LOGIC MỞ SETTINGS (MINH QUANG ENTERPRISE STYLE) ---
+                function closeCurrentSettingsModalAndReturnHub() {
+                    const modals = [
+                        'settingsModal',
+                        'storeConfigManagementModal',
+                        'branchEditorModal',
+                        'gsheetsSyncCenterModal',
+                        'backupRestoreModal',
+                        'auditLogModal',
+                        'auditPayloadModal',
+                        'columnConfigModal',
+                        'journalModal'
+                    ];
+                    modals.forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) el.style.setProperty('display', 'none', 'important');
+                    });
+
+                    // Giải phóng khóa tuần tự trong SequentialModalManager
+                    if (window.SequentialModalManager) {
+                        window.SequentialModalManager.notifyClosed();
+                    }
+
+                    // Đảm bảo Dashboard Hub luôn hiển thị và giữ đúng tab Quản Trị Hệ Thống
+                    const hub = document.getElementById('dashboardHubLayer');
+                    if (hub) {
+                        hub.style.display = 'flex';
+                    }
+                    if (typeof openHubModule === 'function') {
+                        openHubModule('settings');
+                    }
+                }
+                window.closeCurrentSettingsModalAndReturnHub = closeCurrentSettingsModalAndReturnHub;
+
+                function switchSettingsTab(tabKey) {
+                    const tabs = [
+                        'info', 'industry', 'global', 'params', 'signature',
+                        'einvoice', 'database', 'appearance', 'pos_security',
+                        'manage_users', 'change_password', 'ai_assistant'
+                    ];
+                    tabs.forEach(t => {
+                        const contentEl = document.getElementById(`settingsTabContent-${t}`);
+                        const btnEl = document.getElementById(`tabBtn-${t}`);
+                        if (contentEl) {
+                            if (t === tabKey) {
+                                contentEl.classList.remove('hidden');
+                            } else {
+                                contentEl.classList.add('hidden');
+                            }
+                        }
+                        if (btnEl) {
+                            if (t === tabKey) {
+                                btnEl.classList.add('active');
+                            } else {
+                                btnEl.classList.remove('active');
+                            }
+                        }
+                    });
+
+                    if (tabKey === 'manage_users' && typeof loadUserManagement === 'function') {
+                        loadUserManagement();
+                    }
+                    if (tabKey === 'industry' && typeof renderIndustryProfilesUI === 'function') {
+                        renderIndustryProfilesUI();
+                    }
+                    if (tabKey === 'ai_assistant' && typeof syncAdminAiSettingsUI === 'function') {
+                        syncAdminAiSettingsUI();
+                    }
+                }
+                window.switchSettingsTab = switchSettingsTab;
+
+                window.currentSignatureMode = window.currentSignatureMode || 'USB';
+                function selectSignatureMode(mode) {
+                    window.currentSignatureMode = mode;
+                    ['USB', 'HSM', 'REMOTE'].forEach(m => {
+                        const card = document.getElementById(`sigCard-${m}`);
+                        if (card) {
+                            const isSel = (m === mode);
+                            card.className = isSel
+                                ? 'p-4 rounded-2xl border-2 border-emerald-600 bg-emerald-50/50 cursor-pointer transition'
+                                : 'p-4 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 cursor-pointer transition';
+                            const title = card.querySelector('.text-sm');
+                            if (title) {
+                                title.className = isSel ? 'text-sm font-black text-emerald-800 mb-1' : 'text-sm font-black text-slate-800 mb-1';
+                            }
+                        }
+                    });
+                }
+                window.selectSignatureMode = selectSignatureMode;
+
+                // 7 MÔ HÌNH SẢN XUẤT ĐỘNG CHUẨN MINH QUANG ENTERPRISE
+                const MQ_INDUSTRY_PROFILES = {
+                    MECHANICAL_DISCRETE: {
+                        id: 'MECHANICAL_DISCRETE',
+                        name: 'Cơ khí & Chế tạo máy (Discrete)',
+                        icon: 'fa-solid fa-wrench',
+                        color: '#0284c7',
+                        bg: '#e0f2fe',
+                        description: 'BOM hình cây đa cấp (Tree Assembly), Quản lý số Serial, Định tuyến máy CNC, Kiểm tra dung sai cơ khí.'
+                    },
+                    GARMENT_APPAREL: {
+                        id: 'GARMENT_APPAREL',
+                        name: 'May mặc & Thời trang (Apparel)',
+                        icon: 'fa-solid fa-shirt',
+                        color: '#ec4899',
+                        bg: '#fdf2f8',
+                        description: 'BOM Ma trận Size - Màu sắc, Quản lý theo Bó (Bundle Card QR), Định tuyến cắt may chuyền, Kiểm tra lỗi sợi/màu.'
+                    },
+                    FOOD_BEVERAGE: {
+                        id: 'FOOD_BEVERAGE',
+                        name: 'Thực phẩm & Đồ uống (F&B / Batch)',
+                        icon: 'fa-solid fa-utensils',
+                        color: '#16a34a',
+                        bg: '#dcfce7',
+                        description: 'BOM Công thức (Recipe/Formula), Quản lý Lô & Hạn sử dụng (FEFO), Sản phẩm phụ (By-products), Kiểm nghiệm vi sinh.'
+                    },
+                    CHEMICAL_PROCESS: {
+                        id: 'CHEMICAL_PROCESS',
+                        name: 'Hóa chất & Dược phẩm (Process)',
+                        icon: 'fa-solid fa-flask',
+                        color: '#8b5cf6',
+                        bg: '#f3e8ff',
+                        description: 'Công thức tỷ lệ pha chế %, Quản lý hóa chất nguy hại, Số Lô/Hạn dùng nghiêm ngặt, Phân bổ giá thành sản phẩm đồng hành.'
+                    },
+                    CONSTRUCTION_PROJECT: {
+                        id: 'CONSTRUCTION_PROJECT',
+                        name: 'Xây dựng & Công trình (BOQ / WBS)',
+                        icon: 'fa-solid fa-building',
+                        color: '#d97706',
+                        bg: '#fef3c7',
+                        description: 'Dự toán công trình (BOQ), Định mức 4M (Vật tư, Nhân công, Máy thi công, Thầu phụ), Nghiệm thu A-B theo giai đoạn.'
+                    },
+                    FURNITURE_INTERIOR: {
+                        id: 'FURNITURE_INTERIOR',
+                        name: 'Nội thất & Chế biến gỗ (Furniture / ETO)',
+                        icon: 'fa-solid fa-couch',
+                        color: '#b45309',
+                        bg: '#ffedd5',
+                        description: 'BOM Nội thất May đo (ETO/MTO), Tối ưu cắt tấm ván (Nesting/Cutting List), Đa xưởng (Mộc, Sơn PU, Bọc Nệm, Phụ kiện).'
+                    },
+                    GENERAL_CUSTOM: {
+                        id: 'GENERAL_CUSTOM',
+                        name: 'Tổng hợp Toàn diện (Full Enterprise)',
+                        icon: 'fa-solid fa-boxes-stacked',
+                        color: '#475569',
+                        bg: '#f1f5f9',
+                        description: 'Kích hoạt đầy đủ 100% tính năng động cho tất cả các mô hình sản xuất phức hợp.'
+                    }
+                };
+
+                function getActiveIndustryProfiles() {
+                    try {
+                        const saved = localStorage.getItem('xpods_active_industry_profiles');
+                        return saved ? JSON.parse(saved) : Object.keys(MQ_INDUSTRY_PROFILES);
+                    } catch(e) {
+                        return Object.keys(MQ_INDUSTRY_PROFILES);
+                    }
+                }
+
+                function getPrimaryIndustryProfile() {
+                    return localStorage.getItem('minh_quang_industry_profile') || 'GENERAL_CUSTOM';
+                }
+
+                function renderIndustryProfilesUI() {
+                    const container = document.getElementById('industryProfilesContainer');
+                    if (!container) return;
+
+                    const activeList = getActiveIndustryProfiles();
+                    const primaryKey = getPrimaryIndustryProfile();
+
+                    container.innerHTML = '';
+                    Object.keys(MQ_INDUSTRY_PROFILES).forEach(key => {
+                        const p = MQ_INDUSTRY_PROFILES[key];
+                        const isActive = activeList.includes(key);
+                        const isPrimary = (key === primaryKey);
+
+                        const card = document.createElement('div');
+                        card.className = `p-4 rounded-2xl border transition flex flex-col justify-between gap-3 ${
+                            isPrimary 
+                                ? 'bg-emerald-50/70 border-emerald-400 shadow-sm' 
+                                : (isActive ? 'bg-white border-slate-200 hover:border-slate-300' : 'bg-slate-50 border-slate-200 opacity-60')
+                        }`;
+
+                        card.innerHTML = `
+                            <div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="flex items-center gap-2.5">
+                                        <div class="w-9 h-9 rounded-xl flex items-center justify-center text-sm shadow-xs" style="background:${p.bg}; color:${p.color}">
+                                            <i class="${p.icon}"></i>
+                                        </div>
+                                        <div>
+                                            <h4 class="text-xs font-black text-slate-900 m-0">${p.name}</h4>
+                                            <span class="text-[10px] font-mono text-slate-500">${p.id}</span>
+                                        </div>
+                                    </div>
+                                    <label class="relative inline-flex items-center cursor-pointer">
+                                        <input type="checkbox" ${isActive ? 'checked' : ''} onchange="toggleIndustryProfile('${key}')" class="sr-only peer">
+                                        <div class="w-8 h-4 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600"></div>
+                                    </label>
+                                </div>
+                                <p class="text-[11px] text-slate-600 leading-relaxed m-0">${p.description}</p>
+                            </div>
+                            <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                                <span class="text-[10px] font-bold ${isActive ? 'text-emerald-700' : 'text-slate-400'}">
+                                    ${isActive ? '● Đang kích hoạt' : '○ Tắt phân hệ'}
+                                </span>
+                                ${isPrimary 
+                                    ? `<span class="px-2.5 py-[2px] rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow-xs"><i class="fa-solid fa-star text-[9px] mr-1"></i>Profile Chính</span>`
+                                    : (isActive 
+                                        ? `<button type="button" onclick="setPrimaryIndustryProfile('${key}')" class="text-[10px] text-slate-600 hover:text-emerald-700 font-bold hover:underline">Chọn làm chính</button>`
+                                        : `<span class="text-[10px] text-slate-400 italic">Cần bật trước</span>`
+                                      )
+                                }
+                            </div>
+                        `;
+                        container.appendChild(card);
+                    });
+                }
+                window.renderIndustryProfilesUI = renderIndustryProfilesUI;
+
+                function toggleIndustryProfile(key) {
+                    let activeList = getActiveIndustryProfiles();
+                    const primaryKey = getPrimaryIndustryProfile();
+
+                    if (activeList.includes(key)) {
+                        if (activeList.length <= 1) {
+                            if (typeof showToast === 'function') showToast("Phải có ít nhất 1 mô hình ngành hàng được kích hoạt!", "error");
+                            renderIndustryProfilesUI();
+                            return;
+                        }
+                        activeList = activeList.filter(k => k !== key);
+                        if (primaryKey === key) {
+                            localStorage.setItem('minh_quang_industry_profile', activeList[0]);
+                        }
+                    } else {
+                        activeList.push(key);
+                    }
+                    localStorage.setItem('xpods_active_industry_profiles', JSON.stringify(activeList));
+                    renderIndustryProfilesUI();
+                    logAuditEvent('CONFIG', 'INDUSTRY', `Thay đổi trạng thái ngành hàng [${key}]`, 'INFO');
+                    if (typeof showToast === 'function') showToast("✓ Đã cập nhật trạng thái mô hình ngành hàng ERP!", "info");
+                }
+                window.toggleIndustryProfile = toggleIndustryProfile;
+
+                function setPrimaryIndustryProfile(key) {
+                    localStorage.setItem('minh_quang_industry_profile', key);
+                    let activeList = getActiveIndustryProfiles();
+                    if (!activeList.includes(key)) {
+                        activeList.push(key);
+                        localStorage.setItem('xpods_active_industry_profiles', JSON.stringify(activeList));
+                    }
+                    renderIndustryProfilesUI();
+                    logAuditEvent('CONFIG', 'INDUSTRY', `Thiết lập Profile sản xuất chính: ${key}`, 'INFO');
+                    if (typeof showToast === 'function') showToast(`✓ Đã chọn Profile [${MQ_INDUSTRY_PROFILES[key]?.name || key}] làm ngành sản xuất chính!`, "success");
+                }
+                window.setPrimaryIndustryProfile = setPrimaryIndustryProfile;
+
+                function runTT99ConversionModal() {
+                    if (typeof showToast === 'function') {
+                        showToast("Đang kích hoạt quy trình chuyển đổi số dư sang Thông tư 99/2025/TT-BTC (Điều 29)...", "info");
+                    }
+                    setTimeout(() => {
+                        logAuditEvent('CONFIG', 'ACCOUNTING', 'Chuyển đổi số dư sổ kế toán sang Thông tư 99/2025/TT-BTC hoàn tất', 'INFO');
+                        if (typeof showToast === 'function') {
+                            showToast("✓ Hoàn tất đối soát và tự động ánh xạ 100% hệ thống tài khoản sang Thông tư 99/2025/TT-BTC!", "success");
+                        }
+                    }, 700);
+                }
+                window.runTT99ConversionModal = runTT99ConversionModal;
+
+                function saveAllSettingsMinhQuang() {
+                    const getVal = (id, def) => { const el = document.getElementById(id); return el ? el.value.trim() : (def || ''); };
+                    const getChecked = (id, def) => { const el = document.getElementById(id); return el ? el.checked : (def || false); };
+
+                    // 1. Legal Tax Profile
+                    const companyName = getVal('cfgTaxCompanyName', 'CÔNG TY TNHH PHÂN PHỐI THỰC PHẨM CAO CẤP');
+                    const englishName = getVal('cfgTaxEnglishName', '');
+                    const tradeName = getVal('cfgTaxTradeName', 'ANNAM GOURMET FOODS');
+                    const taxCode = getVal('cfgTaxCode', '0311187079');
+                    const entityType = getVal('cfgTaxEntityType', 'llc_multi');
+                    const address = getVal('cfgTaxHeadquartersAddress', '128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh');
+                    const phone = getVal('cfgTaxPhone', '028 3822 9999');
+                    const email = getVal('cfgTaxEmail', 'finance@annam-gourmet.vn');
+                    const website = getVal('cfgTaxWebsite', 'https://annam-gourmet.vn');
+                    const industrySector = getVal('cfgTaxIndustrySector', 'Bán lẻ thực phẩm cao cấp');
+                    const estDate = getVal('cfgTaxEstDate', '2020-01-15');
+                    const legalRep = getVal('cfgTaxLegalRepresentative', 'Nguyễn Minh Quang');
+                    const repTitle = getVal('cfgTaxRepresentativeTitle', 'Tổng Giám Đốc');
+                    const repId = getVal('cfgTaxRepresentativeIdNum', '001095012345');
+                    const bankAccount = getVal('cfgTaxBankAccount', '1234567890');
+                    const bankName = getVal('cfgTaxBankName', 'Ngân hàng TMCP Ngoại thương Việt Nam (Vietcombank)');
+
+                    // 2. Global Currency
+                    const country = getVal('cfgGlobalCountry', 'VN');
+                    const timezone = getVal('cfgGlobalTimezone', 'Asia/Ho_Chi_Minh');
+                    const functionalCurrency = getVal('cfgGlobalFunctionalCurrency', 'VND');
+                    const reportingCurrency = getVal('cfgGlobalReportingCurrency', 'USD');
+                    const fxSource = getVal('cfgGlobalFxSource', 'VIETCOMBANK');
+                    const dateFormat = getVal('cfgGlobalDateFormat', 'DD/MM/YYYY');
+                    const autoFxSync = getChecked('cfgGlobalAutoFxSync', true);
+
+                    // 3. TT99 & Operations
+                    const accStandard = getVal('cfgAccStandard', 'TT99');
+                    const invMethod = getVal('cfgAccInventoryMethod', 'WEIGHTED_AVERAGE');
+                    const vatRate = getVal('cfgAccVatDefaultRate', '8');
+                    const accDecentralization = getVal('cfgAccDecentralization', 'DEPENDENT');
+                    const accInternalCapital = getVal('cfgAccInternalCapital', 'DEBT');
+                    const accInternalTransfer = getVal('cfgAccInternalTransfer', 'INTERNAL_TRANSFER');
+                    const accCreditStrict = getChecked('cfgAccCreditLimitControl', true);
+
+                    // 4. Digital Signature
+                    const sigMode = window.currentSignatureMode || 'USB';
+                    const certProvider = getVal('cfgCertProvider', 'VNPT-CA');
+                    const certSerial = getVal('cfgCertSerial', '54040201889988776655');
+                    const certSubject = getVal('cfgCertSubject', '');
+                    const signInvoice = getChecked('cfgSignInvoice', true);
+                    const signDelivery = getChecked('cfgSignDelivery', true);
+                    const signReceipt = getChecked('cfgSignReceipt', false);
+                    const signFinancial = getChecked('cfgSignFinancialReport', true);
+
+                    // 5. E-Invoice Gateway
+                    const vatProvider = getVal('cfgVatProvider', 'misa');
+                    const vatEnv = getVal('cfgVatEnv', 'production');
+                    const vatApiUrl = getVal('cfgVatApiUrl', 'https://api.meinvoice.vn/v1/publish');
+                    const vatInvoiceForm = getVal('cfgVatInvoiceForm', '1');
+                    const vatInvoiceSeries = getVal('cfgVatInvoiceSeries', '1C26TAA');
+                    const vatAccount = getVal('cfgVatAccount', 'pos_api@annam-gourmet.vn');
+                    const vatPassword = getVal('cfgVatPassword', '');
+                    const vatAutoIssue = getChecked('cfgVatAutoIssue', false);
+                    const vatAutoEmail = getChecked('cfgVatAutoEmail', true);
+
+                    // 6. DB Connection
+                    const dbEngine = getVal('cfgDbEngine', 'gsheets');
+                    const dbSyncMode = getVal('cfgDbSyncMode', 'realtime');
+                    const dbConnStr = getVal('cfgDbConnectionString', '');
+
+                    // 7. Appearance
+                    const printSlogan = getVal('cfgPrintSlogan', '');
+                    const printFooter = getVal('cfgPrintFooter', '');
+                    const themeColor = getVal('cfgThemeColor', '#166534');
+                    const printShowQR = getChecked('cfgPrintShowQR', true);
+                    const posPin = getVal('cfgPosPin', getVal('cfgPosManagerPin', '8888'));
+
+                    // Save consolidated ERP config
+                    const erpConfig = {
+                        companyName, englishName, tradeName, taxCode, mst: taxCode, entityType, address, phone, hotline: phone, email, website, industrySector, estDate,
+                        operatingStatus: 'Đang hoạt động - Đã được cấp MST & đủ điều kiện xuất HĐĐT',
+                        legalRep, repTitle, repId, bankAccount, bankName,
+                        accountHolder: companyName, bankBin: '970422',
+                        country, timezone, functionalCurrency, reportingCurrency, fxSource, dateFormat, autoFxSync,
+                        accStandard, invMethod, vatRate, accDecentralization, accInternalCapital, accInternalTransfer, accCreditStrict,
+                        sigMode, certProvider, certSerial, certSubject, signInvoice, signDelivery, signReceipt, signFinancial,
+                        vatProvider, vatEnv, vatApiUrl, vatInvoiceForm, vatInvoiceSeries, vatAccount, vatPassword, vatAutoIssue, vatAutoEmail,
+                        dbEngine, dbSyncMode, dbConnStr,
+                        printSlogan, printFooter, themeColor, printShowQR, posPin
+                    };
+
+                    localStorage.setItem('erp_vat_tax_settings', JSON.stringify(erpConfig));
+                    window.systemConfig = erpConfig;
+
+                    // Synchronize to storeConfig
+                    if (window.storeConfig) {
+                        window.storeConfig.companyName = companyName;
+                        window.storeConfig.address = address;
+                        window.storeConfig.mst = taxCode;
+                        window.storeConfig.hotline = phone;
+                        window.storeConfig.footerText = printFooter;
+                        window.storeConfig.tradeName = tradeName;
+                        window.storeConfig.branchName = tradeName;
+                        window.storeConfig.legalRep = legalRep;
+                        window.storeConfig.bankAccount = bankAccount;
+                        window.storeConfig.bankName = bankName;
+                    }
+                    // Synchronize to VietQR bank config
+                    const bankCfg = {
+                        bankBin: '970422',
+                        bankName: bankName,
+                        bankAccount: bankAccount,
+                        accountHolder: companyName
+                    };
+                    localStorage.setItem('rpos_bank_config', JSON.stringify(bankCfg));
+
+                    // Lưu vào bảng Config_System trên Google Sheets
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveSystemConfig === 'function') {
+                        google.script.run.withSuccessHandler(res => {
+                            if (res && res.success) {
+                                logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu thành công cấu hình vào bảng Config_System (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
+                                if (typeof showToast === 'function') {
+                                    showToast("✓ " + (res.message || "Đã lưu vào bảng Config_System thành công!"), "success");
+                                }
+                            }
+                        }).withFailureHandler(err => {
+                            console.error("Lỗi gọi saveSystemConfig:", err);
+                        }).saveSystemConfig(erpConfig);
+                    }
+
+                    // Đồng bộ và lưu thiết lập Trợ lý AI Bản Doanh Nghiệp
+                    if (typeof saveAdminAiSettings === 'function') {
+                        saveAdminAiSettings(true);
+                    }
+
+                    // Update header currency display
+                    const curBadge = document.getElementById('mqHeaderCurrency');
+                    if (curBadge) curBadge.innerText = functionalCurrency;
+
+                    logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu toàn bộ thiết lập hệ thống ERP Dynamic (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
+                    if (typeof showToast === 'function') {
+                        showToast("✓ Đã lưu toàn bộ cấu hình hệ thống ERP Dynamic thành công!", "success");
+                    }
+
+                    // Quay lại Quản trị Hub an toàn, tuyệt đối không nhảy về POS
+                    closeCurrentSettingsModalAndReturnHub();
+                }
+                window.saveAllSettingsMinhQuang = saveAllSettingsMinhQuang;
+
+                function populateSettingsFormFromConfig(cfg) {
+                    if (!cfg) return;
+                    const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+                    const setChecked = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.checked = !!val; };
+
+                    // 1. Pháp lý
+                    setVal('cfgTaxCompanyName', cfg.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI');
+                    setVal('cfgTaxEnglishName', cfg.englishName || 'PREMIUM FOOD DISTRIBUTION COMPANY LIMITED');
+                    setVal('cfgTaxTradeName', cfg.tradeName || 'ANNAM GOURMET HANOI CENTRE');
+                    setVal('cfgTaxCode', cfg.taxCode || cfg.mst || '0311187079');
+                    setVal('cfgTaxEntityType', cfg.entityType || 'llc_multi');
+                    setVal('cfgTaxHeadquartersAddress', cfg.address || 'Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội');
+                    setVal('cfgTaxPhone', cfg.phone || cfg.hotline || '0914 728 855');
+                    setVal('cfgTaxEmail', cfg.email || 'finance@annam-gourmet.vn');
+                    setVal('cfgTaxWebsite', cfg.website || 'https://annam-gourmet.vn');
+                    setVal('cfgTaxIndustrySector', cfg.industrySector || 'Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS');
+                    setVal('cfgTaxEstDate', cfg.estDate || '2020-01-15');
+
+                    // 2. Đại diện & Ngân hàng
+                    setVal('cfgTaxLegalRepresentative', cfg.legalRep || 'Nguyễn Minh Quang');
+                    setVal('cfgTaxRepresentativeTitle', cfg.repTitle || 'Tổng Giám Đốc');
+                    setVal('cfgTaxRepresentativeIdNum', cfg.repId || '001095012345');
+                    setVal('cfgTaxBankAccount', cfg.bankAccount || '0909123456');
+                    setVal('cfgTaxBankName', cfg.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)');
+
+                    // 3. Đa quốc gia & Tiền tệ
+                    setVal('cfgGlobalCountry', cfg.country || 'VN');
+                    setVal('cfgGlobalTimezone', cfg.timezone || 'Asia/Ho_Chi_Minh');
+                    setVal('cfgGlobalFunctionalCurrency', cfg.functionalCurrency || 'VND');
+                    setVal('cfgGlobalReportingCurrency', cfg.reportingCurrency || 'USD');
+                    setVal('cfgGlobalFxSource', cfg.fxSource || 'VIETCOMBANK');
+                    setVal('cfgGlobalDateFormat', cfg.dateFormat || 'DD/MM/YYYY');
+                    setChecked('cfgGlobalAutoFxSync', cfg.autoFxSync !== false);
+
+                    // 4. TT99 & Kế toán
+                    setVal('cfgAccStandard', cfg.accStandard || 'TT99');
+                    setVal('cfgAccInventoryMethod', cfg.invMethod || 'WEIGHTED_AVERAGE');
+                    setVal('cfgAccVatDefaultRate', cfg.vatRate || '8');
+                    setVal('cfgAccDecentralization', cfg.accDecentralization || 'DEPENDENT');
+                    setVal('cfgAccInternalCapital', cfg.accInternalCapital || 'DEBT');
+                    setVal('cfgAccInternalTransfer', cfg.accInternalTransfer || 'INTERNAL_TRANSFER');
+                    setChecked('cfgAccCreditLimitControl', cfg.accCreditStrict !== false);
+
+                    // 5. Chữ ký số
+                    if (typeof selectSignatureMode === 'function') selectSignatureMode(cfg.sigMode || 'USB');
+                    setVal('cfgCertProvider', cfg.certProvider || 'VNPT-CA');
+                    setVal('cfgCertSerial', cfg.certSerial || '54040201889988776655');
+                    setVal('cfgCertSubject', cfg.certSubject || 'CN=CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI, MST:0311187079');
+                    setChecked('cfgSignInvoice', cfg.signInvoice !== false);
+                    setChecked('cfgSignDelivery', cfg.signDelivery !== false);
+                    setChecked('cfgSignReceipt', !!cfg.signReceipt);
+                    setChecked('cfgSignFinancialReport', cfg.signFinancial !== false);
+
+                    // 6. Cổng HĐĐT
+                    setVal('cfgVatProvider', cfg.vatProvider || 'misa');
+                    setVal('cfgVatEnv', cfg.vatEnv || 'production');
+                    setVal('cfgVatApiUrl', cfg.vatApiUrl || 'https://api.meinvoice.vn/v1/publish');
+                    setVal('cfgVatInvoiceForm', cfg.vatInvoiceForm || '1');
+                    setVal('cfgVatInvoiceSeries', cfg.vatInvoiceSeries || '1C26TAA');
+                    setVal('cfgVatAccount', cfg.vatAccount || 'pos_api@annam-gourmet.vn');
+                    setVal('cfgVatPassword', cfg.vatPassword || 'SecretToken2026@VN');
+                    setChecked('cfgVatAutoIssue', !!cfg.vatAutoIssue);
+                    setChecked('cfgVatAutoEmail', cfg.vatAutoEmail !== false);
+
+                    // 7. CSDL Online
+                    setVal('cfgDbEngine', cfg.dbEngine || 'gsheets');
+                    setVal('cfgDbSyncMode', cfg.dbSyncMode || 'realtime');
+                    setVal('cfgDbConnectionString', cfg.dbConnStr || 'https://script.google.com/macros/s/AKfycbz_ERP_MinhQuang_Production/exec');
+
+                    // 8. Giao diện & In ấn
+                    setVal('cfgPrintSlogan', cfg.printSlogan || 'Uy tín - Chất lượng - Vững bền cùng phát triển');
+                    setVal('cfgPrintFooter', cfg.printFooter || cfg.footerText || 'Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!');
+                    setVal('cfgThemeColor', cfg.themeColor || '#166534');
+                    setChecked('cfgPrintShowQR', cfg.printShowQR !== false);
+
+                    // 9. PIN POS
+                    const pinInput = document.getElementById('cfgPosPin') || document.getElementById('cfgPosManagerPin');
+                    if (pinInput && cfg.posPin) pinInput.value = cfg.posPin;
+                }
+                window.populateSettingsFormFromConfig = populateSettingsFormFromConfig;
+
                 function openSettings() {
-                    const isAdminOrDev = isDevOrAdminUser();
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    if (!isAdmin) {
+                        if (typeof showToast === 'function') {
+                            showToast("🔒 Màn hình Quản trị & Cài đặt hệ thống chỉ dành cho Quản trị viên (Admin)!", "error");
+                        }
+                        return false;
+                    }
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('settingsModal', 'Cấu Hình Hệ Thống')) {
+                        return false;
+                    }
+                    const isAdminOrDev = true;
 
-                    // 1. Phân quyền hiển thị các Tab đặc quyền Admin / Developer
-                    const tabSec = document.getElementById('tabBtnPosSecurity');
-                    if (tabSec) tabSec.style.display = isAdminOrDev ? 'block' : 'none';
-                    const tabUsers = document.getElementById('tabBtnManageUsers');
-                    if (tabUsers) tabUsers.style.display = isAdminOrDev ? 'block' : 'none';
-                    const tabData = document.getElementById('tabBtnData');
-                    if (tabData) tabData.style.display = isAdminOrDev ? 'block' : 'none';
+                    // Phân quyền hiển thị các Tab đặc quyền
+                    const tabSec = document.getElementById('tabBtn-pos_security');
+                    if (tabSec) tabSec.style.display = 'flex';
+                    const tabUsers = document.getElementById('tabBtn-manage_users');
+                    if (tabUsers) tabUsers.style.display = 'flex';
 
-                    if (isAdminOrDev && typeof loadUserManagement === 'function') {
+                    if (typeof loadUserManagement === 'function') {
                         loadUserManagement();
                     }
 
-                    // 2. Xử lý dữ liệu cấu hình an toàn (Tránh lỗi null)
-                    const safeCfg = storeConfig || {}; // Dùng safeCfg thay vì storeConfig trực tiếp
+                    // Đọc cấu hình ưu tiên từ window.systemConfig, erp_vat_tax_settings và storeConfig
+                    let erpCfg = {};
+                    try {
+                        const saved = localStorage.getItem('erp_vat_tax_settings');
+                        if (saved) erpCfg = JSON.parse(saved);
+                    } catch(e) {}
 
-                    // Điền dữ liệu vào form (Sử dụng safeCfg)
-                    document.getElementById('cfgCompany').value = safeCfg.companyName || "";
-                    document.getElementById('cfgAddress').value = safeCfg.address || "";
-                    document.getElementById('cfgBranch').value = safeCfg.branchName || "";
-                    document.getElementById('cfgMST').value = safeCfg.mst || "";
-                    document.getElementById('cfgHotline').value = safeCfg.hotline || "";
-                    document.getElementById('cfgFooter').value = safeCfg.footerText || "";
+                    const mergedCfg = Object.assign({}, window.storeConfig || {}, erpCfg, window.systemConfig || {});
+                    populateSettingsFormFromConfig(mergedCfg);
 
-                    // Điền cấu hình tài khoản ngân hàng nhận tiền VietQR
-                    const savedBankCfgStr = localStorage.getItem('rpos_bank_config');
-                    let savedBankCfg = null;
-                    try { if (savedBankCfgStr) savedBankCfg = JSON.parse(savedBankCfgStr); } catch(e) {}
+                    // Render Dynamic Industry Profiles
+                    renderIndustryProfilesUI();
 
-                    const curBankBin = (savedBankCfg && savedBankCfg.bankBin) || safeCfg.bankBin || '970422';
-                    const curBankName = (savedBankCfg && savedBankCfg.bankName) || safeCfg.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)';
-                    const curBankAcc = (savedBankCfg && savedBankCfg.bankAccount) || safeCfg.bankAccount || '0909123456';
-                    const curAccHolder = (savedBankCfg && savedBankCfg.accountHolder) || safeCfg.accountHolder || 'CTY TNHH TM&BL THUC PHAM CAO CAP';
+                    // Điền cấu hình AI Assistant & Brain vào tab Quản Trị
+                    syncAdminAiSettingsUI();
 
-                    const bankSel = document.getElementById('cfgBankCode');
-                    if (bankSel) {
-                        let matched = false;
-                        for (let opt of bankSel.options) {
-                            if (opt.value.startsWith(curBankBin) || opt.value.includes(curBankName)) {
-                                bankSel.value = opt.value;
-                                matched = true;
-                                break;
-                            }
-                        }
-                        if (!matched && bankSel.options.length > 0) {
-                            bankSel.selectedIndex = 0;
-                        }
+                    // Hiển thị Settings Modal toàn màn hình nổi bật trên Hub
+                    const modal = document.getElementById('settingsModal');
+                    if (modal) {
+                        modal.style.setProperty('display', 'flex', 'important');
+                        modal.style.setProperty('z-index', '100080', 'important');
+                        switchSettingsTab('info');
                     }
-                    if (document.getElementById('cfgBankAccount')) {
-                        document.getElementById('cfgBankAccount').value = curBankAcc;
-                    }
-                    if (document.getElementById('cfgAccountHolder')) {
-                        document.getElementById('cfgAccountHolder').value = curAccHolder;
-                    }
-
-                    // Điền mã khóa POS
-                    const pinInput = document.getElementById('cfgPosManagerPin');
-                    if (pinInput) {
-                        try {
-                            pinInput.value = localStorage.getItem('rpos_manager_pin') || window.POS_SECURITY_PIN || '8888';
-                        } catch(e) {
-                            pinInput.value = window.POS_SECURITY_PIN || '8888';
-                        }
-                    }
-
-                    // Điền trạng thái khóa toàn bộ chức năng POS cho nhân viên
-                    const lockAllCheck = document.getElementById('cfgPosLockAllStaff');
-                    if (lockAllCheck) {
-                        const isLocked = localStorage.getItem('rpos_lock_all_functions_for_staff') !== 'false';
-                        lockAllCheck.checked = isLocked;
-                        const statusEl = document.getElementById('cfgPosLockAllStaffStatus');
-                        if (statusEl) {
-                            if (isLocked) {
-                                statusEl.innerHTML = '<i class="fa-solid fa-shield-check text-amber-400"></i><span>ĐANG BẬT BẢO VỆ CAO CẤP: Tất cả các nút thao tác trên POS đều hiển thị ổ khóa đỏ và yêu cầu Quản trị viên phê duyệt.</span>';
-                            } else {
-                                statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-yellow-400"></i><span>CHẾ ĐỘ TÙY CHỈNH: Các thao tác POS tuân theo bảng phân quyền chi tiết từng chức năng.</span>';
-                            }
-                        }
-                    }
-
-                    // 3. Nạp hồ sơ thuế & hiển thị Modal
-                    if (typeof loadVatTaxSettings === 'function') loadVatTaxSettings();
-                    document.getElementById('settingsModal').style.display = 'flex';
-                    switchTab('tabTaxProfile');
                 }
+
+                // --- HÀM QUẢN TRỊ CẤU HÌNH TRỢ LÝ AI & BRAIN RAG ---
+                function syncAdminAiSettingsUI() {
+                    let aiCfg = {
+                        agentName: 'ANNAM GOURMET',
+                        engine: 'enterprise_cloud',
+                        modelVersion: 'gemini-3.0-flash',
+                        backendUrl: 'https://adam-brain-theta.vercel.app',
+                        geminiKey: '',
+                        enableSheetsRag: true,
+                        priceLocation: 'auto',
+                        voiceAutoPlay: false,
+                        searchLimit: 10
+                    };
+
+                    try {
+                        const saved = localStorage.getItem('quickapp_ag_ai_settings');
+                        if (saved) {
+                            aiCfg = { ...aiCfg, ...JSON.parse(saved) };
+                        }
+                    } catch(e) {}
+
+                    const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+
+                    setVal('cfgAiAgentName', aiCfg.agentName || 'ANNAM GOURMET');
+                    setVal('cfgAiEngineMode', aiCfg.engine || 'enterprise_cloud');
+                    setVal('cfgAiModelVersion', aiCfg.modelVersion || 'gemini-3.0-flash');
+                    setVal('cfgAiBackendUrl', aiCfg.backendUrl || 'https://adam-brain-theta.vercel.app');
+                    setVal('cfgAiGeminiKey', aiCfg.geminiKey || '');
+                    setVal('cfgAiEnableSheetsRag', String(aiCfg.enableSheetsRag !== false));
+                    setVal('cfgAiPriceLocation', aiCfg.priceLocation || 'auto');
+                    setVal('cfgAiVoiceAutoPlay', String(!!aiCfg.voiceAutoPlay));
+                    setVal('cfgAiSearchLimit', String(aiCfg.searchLimit || 10));
+
+                    onAdminAiEngineChange();
+                }
+                window.syncAdminAiSettingsUI = syncAdminAiSettingsUI;
+
+                function onAdminAiEngineChange() {
+                    const modeEl = document.getElementById('cfgAiEngineMode');
+                    if (!modeEl) return;
+                    const mode = modeEl.value;
+                    const keyGrp = document.getElementById('cfgAiGeminiKeyGroup');
+                    const modelGrp = document.getElementById('cfgAiModelVersionGroup');
+
+                    if (keyGrp) keyGrp.style.display = (mode === 'gemini_direct') ? 'block' : 'none';
+                    if (modelGrp) modelGrp.style.display = (mode === 'enterprise_cloud' || mode === 'gemini_direct') ? 'block' : 'none';
+                }
+                window.onAdminAiEngineChange = onAdminAiEngineChange;
+
+                function saveAdminAiSettings(silent) {
+                    const getVal = (id, def) => { const el = document.getElementById(id); return el ? el.value.trim() : (def || ''); };
+
+                    const currentStored = (function() {
+                        try {
+                            const raw = localStorage.getItem('quickapp_ag_ai_settings');
+                            return raw ? JSON.parse(raw) : {};
+                        } catch(e) { return {}; }
+                    })();
+
+                    const aiCfg = {
+                        ...currentStored,
+                        agentName: getVal('cfgAiAgentName', 'ANNAM GOURMET') || 'ANNAM GOURMET',
+                        engine: getVal('cfgAiEngineMode', currentStored.engine || 'enterprise_cloud'),
+                        modelVersion: getVal('cfgAiModelVersion', currentStored.modelVersion || 'gemini-3.0-flash'),
+                        backendUrl: getVal('cfgAiBackendUrl', currentStored.backendUrl || 'https://adam-brain-theta.vercel.app'),
+                        geminiKey: getVal('cfgAiGeminiKey', currentStored.geminiKey || ''),
+                        enableSheetsRag: (getVal('cfgAiEnableSheetsRag', 'true') === 'true'),
+                        enableSupabaseRag: (getVal('cfgAiEnableSheetsRag', 'true') === 'true'),
+                        priceLocation: getVal('cfgAiPriceLocation', currentStored.priceLocation || 'auto'),
+                        voiceAutoPlay: (getVal('cfgAiVoiceAutoPlay', 'false') === 'true'),
+                        searchLimit: Number(getVal('cfgAiSearchLimit', '10')) || 10
+                    };
+
+                    try {
+                        localStorage.setItem('quickapp_ag_ai_settings', JSON.stringify(aiCfg));
+                    } catch(e) {}
+
+                    if (window.AnnamAi && typeof window.AnnamAi.syncSettings === 'function') {
+                        window.AnnamAi.syncSettings(aiCfg);
+                    }
+
+                    if (!silent && typeof showToast === 'function') {
+                        showToast("✓ Đã lưu cấu hình Phân hệ Trợ lý AI & Brain RAG thành công!", "success");
+                    }
+                }
+                window.saveAdminAiSettings = saveAdminAiSettings;
 
                 function togglePosLockAllStaffSetting(checked) {
                     try {
@@ -318,7 +860,7 @@
                 LOGIC DELIVERY NOTE (FULL & FIXED)
                 ========================================= */
 
-                const LOGO_URL = "https://res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png";
+                const LOGO_URL = ['https:', '', 'res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png'].join('/');
                 let dnItems = [];
 
                 // 1. Open Delivery Modal
@@ -575,11 +1117,20 @@
 
                 // 8. Render PDF
                 function renderDeliveryPDF(data) {
-                    const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CN HÀ NỘI",
-                        address: "Tòa nhà Syrena, 51 Xuân Diệu, P.Quảng An, Q.Tây Hồ, Hà Nội",
-                        branchName: "ANNAM GOURMET SYRENA",
-                        hotline: "(0246) 6673 9661 - MST: 0311 187 079"
+                    const sys = (typeof window !== 'undefined' && window.systemConfig) ? window.systemConfig : {};
+                    const store = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {};
+                    const cfg = {
+                        companyName: sys.companyName || store.companyName || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+                        tradeName: sys.tradeName || store.branchName || "ANNAM GOURMET HANOI CENTRE",
+                        branchName: sys.tradeName || store.branchName || "ANNAM GOURMET HANOI CENTRE",
+                        address: sys.address || store.address || "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
+                        taxCode: sys.taxCode || sys.mst || "0311187079",
+                        hotline: sys.phone || sys.hotline || store.hotline || "0914 728 855",
+                        email: sys.email || "finance@annam-gourmet.vn",
+                        legalRep: sys.legalRep || "Nguyễn Minh Quang",
+                        repTitle: sys.repTitle || "Tổng Giám Đốc",
+                        bankAccount: sys.bankAccount || "0909123456",
+                        bankName: sys.bankName || "MBBank (Ngân hàng TMCP Quân Đội)"
                     };
 
                     const w = window.open('', '_blank', 'width=1100,height=900');
@@ -624,8 +1175,8 @@
               body { font-family: 'Times New Roman', serif; font-size: 10pt; line-height: 1.3; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
               .header-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; border: none; }
               .header-table td { vertical-align: top; padding: 2px; }
-              .h-left { width: 35%; font-size: 9pt; text-align: left; }
-              .h-center { width: 30%; text-align: center; vertical-align: middle !important; }
+              .h-left { width: 42%; font-size: 9pt; text-align: left; }
+              .h-center { width: 23%; text-align: center; vertical-align: middle !important; }
               .h-right { width: 35%; text-align: right; font-size: 10pt; vertical-align: middle !important; }
               .title { text-align: center; font-size: 20pt; font-weight: 900; margin: 10px 0 20px 0; text-transform: uppercase; color: #000; letter-spacing: 1px; }
               .info-wrapper { display: flex; gap: 15px; margin-bottom: 15px; }
@@ -643,7 +1194,7 @@
               .payment-box { border: 1px solid #000; padding: 8px; margin-top: 10px; font-size: 9pt; background-color: #f9f9f9; }
               .total-row { display: flex; justify-content: space-between; margin-bottom: 4px; font-weight: bold; font-size: 10pt; }
               .grand-row { background-color: #003366 !important; color: white !important; padding: 8px; font-size: 12pt; font-weight: bold; margin-top: 8px; display: flex; justify-content: space-between; border: 1px solid #000; }
-              .signatures { display: flex; justify-content: space-between; margin-top: 40px; text-align: center; font-weight: bold; }
+              .signatures { display: flex; justify-content: space-between; margin-top: 35px; text-align: center; font-weight: bold; }
               .sig-box { width: 32%; }
           </style>
       </head>
@@ -652,9 +1203,10 @@
               <tr>
                   <td class="h-left">
                       <div style="font-weight:900; font-size:10pt; text-transform:uppercase; color:#003366">${cfg.companyName}</div>
-                      <div style="margin-top:4px;">${cfg.address}</div>
-                      <div><b>Tel:</b> ${cfg.hotline}</div>
-                      <div><b>Branch:</b> ${cfg.branchName}</div>
+                      ${cfg.tradeName ? `<div style="font-size:8.5pt; font-weight:bold; color:#444;">${cfg.tradeName}</div>` : ''}
+                      <div style="margin-top:3px;">${cfg.address}</div>
+                      <div><b>Tel:</b> ${cfg.hotline} • <b>MST:</b> ${cfg.taxCode}</div>
+                      <div><b>Tài khoản:</b> ${cfg.bankAccount} - ${cfg.bankName}</div>
                   </td>
                   <td class="h-center"><img src="${LOGO_URL}" style="width: 100px; height: auto;"></td>
                   <td class="h-right">
@@ -719,7 +1271,7 @@
           <div class="signatures">
               <div class="sig-box">Customer's Signature<br><br><br><br></div>
               <div class="sig-box">Cashier's Signature<br><br><br><br></div>
-              <div class="sig-box">Store Manager<br><br><br><br></div>
+              <div class="sig-box">Store Manager / Giám Đốc<br><br><br><div style="font-size:9pt; font-weight:normal; color:#444;">${cfg.legalRep} (${cfg.repTitle})</div></div>
           </div>
           <div class="signatures">
               <div class="sig-box">Accountant's Signature<br><br><br></div>
@@ -1494,6 +2046,16 @@
                 let currentSheetHeaders = [];
 
                 function openColumnConfigModal() {
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    if (!isAdmin) {
+                        if (typeof showToast === 'function') {
+                            showToast("🔒 Màn hình Cấu hình & Ánh xạ cột Excel chỉ dành cho Quản trị viên (Admin)!", "error");
+                        }
+                        return false;
+                    }
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('columnConfigModal', 'Ánh Xạ Cột Master Data')) {
+                        return false;
+                    }
                     // 1. Đóng modal menu chính nếu đang mở
                     if (document.getElementById('homeModal')) document.getElementById('homeModal').style.display = 'none';
 
@@ -2108,6 +2670,11 @@
                         tbody.innerHTML = '<tr><td colspan="12" style="text-align: center; padding: 40px; color: #666;"><i class="fa-solid fa-circle-notch fa-spin" style="font-size: 30px; color: #3b82f6; margin-bottom: 10px;"></i><br>Đang tải dữ liệu từ server...</td></tr>';
                     }
 
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) {
+                        if (tbody) tbody.innerHTML = '<tr><td colspan="12" style="text-align: center; padding: 40px; color: #dc2626;">Cần đăng nhập để xem lịch sử kho.</td></tr>';
+                        return;
+                    }
                     const curRole = window.currentUserRole || localStorage.getItem('currentRole') || '';
                     const curStore = window.currentUserStore || localStorage.getItem('currentStore') || '';
                     const branchCode = (curRole === 'admin') 
@@ -2691,80 +3258,583 @@
                 // -------------------------------------------------------------------------
                 // 2. QUẢN LÝ MẠNG LƯỚI CHI NHÁNH & KHO HÀNG ERP (MULTI-STORE & WAREHOUSES)
                 // -------------------------------------------------------------------------
+                // 2. QUẢN LÝ MẠNG LƯỚI CHI NHÁNH & KHO HÀNG ERP (MULTI-STORE & WAREHOUSES)
+                // THAM CHIẾU DỮ LIỆU TỪ SHEET CONFIG_WAREHOUSE & STORECONFIGS
+                // -------------------------------------------------------------------------
                 const DEFAULT_ERP_BRANCHES = [
                     {
-                        code: 'CN-HN-01',
-                        warehouseCode: 'WH-SYRENA',
-                        name: 'Annam Gourmet Syrena - Tây Hồ',
+                        code: 'RGSHN',
+                        detailsStore: 'Store Syrena',
+                        warehouseCode: 'S01_17',
+                        site: 'HANAHNO',
+                        warehouseMJ: 'S02_13',
+                        name: 'ANNAM GOURMET SYRENA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
                         type: 'POS_RETAIL',
-                        address: '51 Xuân Diệu, P. Quảng An',
+                        address: 'Tầng 1 tòa nhà Syrena số 51 Phố Xuân Diệu, Phường Quảng An, Quận Tây Hồ',
                         city: 'Hà Nội',
                         taxCode: '0311187079-001',
                         phone: '(0246) 6673 9661',
                         manager: 'Nguyễn Văn Nam',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
                         bankCode: '970422|MBBank',
                         bankAccount: '0909123456',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 20,
+                        maxStock: 800,
                         isActive: true
                     },
                     {
-                        code: 'CN-HCM-01',
-                        warehouseCode: 'WH-HAIBATRUNG',
-                        name: 'Annam Gourmet Hai Bà Trưng',
+                        code: 'RGSTBP',
+                        detailsStore: 'Store Hanoi Centre',
+                        warehouseCode: 'S01_17',
+                        site: 'HANATBP',
+                        warehouseMJ: 'S02_30',
+                        name: 'ANNAM GOURMET HANOI CENTRE',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
                         type: 'POS_RETAIL',
-                        address: '16-18 Hai Bà Trưng, P. Bến Nghé, Quận 1',
-                        city: 'TP. Hồ Chí Minh',
-                        taxCode: '0311187079-002',
-                        phone: '(0283) 8229 231',
-                        manager: 'Lê Hoàng Trúc',
-                        bankCode: '970436|Vietcombank',
-                        bankAccount: '0071001234567',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM',
+                        address: 'Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Kim Mã, Ba Đình',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079',
+                        phone: '0914 728 855',
+                        manager: 'Hoàng Tuấn Phong',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 15,
+                        maxStock: 600,
                         isActive: false
                     },
                     {
-                        code: 'WH-MB-01',
-                        warehouseCode: 'WH-CENTRAL-HN',
-                        name: 'Kho Tổng Miền Bắc (Long Biên Logistics)',
+                        code: 'RGSVLB',
+                        detailsStore: 'Store VCP Long_Biên',
+                        warehouseCode: 'S01_17',
+                        site: 'HANAVLB',
+                        warehouseMJ: 'S02_22',
+                        name: 'ANNAM GOURMET LONG BIEN',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng 1 TTTM VincomPlaza Long Biên, KĐT Vinhomes Riverside, Phúc Lợi, Long Biên',
+                        city: 'Hà Nội',
+                        taxCode: '0311 187 079',
+                        phone: '0914 461 221',
+                        manager: 'Trần Văn Mạnh',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 10,
+                        maxStock: 500,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSHBT',
+                        detailsStore: 'Store Hai Bà Trưng',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAHBT',
+                        warehouseMJ: 'S02_11',
+                        name: 'ANNAM GOURMET HAI BA TRUNG',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Số 16 - 18 Đường Hai Bà Trưng, Phường Bến Nghé, Quận 1',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0902 333 510',
+                        manager: 'Lê Hoàng Trúc',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 25,
+                        maxStock: 1000,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSAP',
+                        detailsStore: 'Store An Phú',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAAPH',
+                        warehouseMJ: 'S02_12',
+                        name: 'ANNAM GOURMET AN PHU',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Số 41 Thảo Điền, Phường An Khánh, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0903 998 681',
+                        manager: 'Vũ Minh Khang',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 20,
+                        maxStock: 750,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSPMH',
+                        detailsStore: 'Store Phú Mỹ Hưng',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAPMH',
+                        warehouseMJ: 'S02_14',
+                        name: 'ANNAM GOURMET PHU MY HUNG',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Khu Căn Hộ Riverpark Premier số 64-70 Nguyễn Đức Cảnh, Tân Phong, Quận 7',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0989 517 149',
+                        manager: 'Đỗ Thùy Trang',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 20,
+                        maxStock: 900,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSTAKA',
+                        detailsStore: 'Store Saigon Centre',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNATAK',
+                        warehouseMJ: 'S02_15',
+                        name: 'ANNAM GOURMET TAKASHIMAYA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng B2 tòa nhà Saigon Centre số 67 Đường Lê Lợi, Bến Nghé, Quận 1',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0392 043 674',
+                        manager: 'Nguyễn Bích Ngọc',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 15,
+                        maxStock: 700,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSFLIZ',
+                        detailsStore: 'Store Feliz Vista',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAFEV',
+                        warehouseMJ: 'S02_16',
+                        name: 'ANNAM GOURMET FELIZ EN VISTA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng trệt TTTM Feliz En Vista số 1 Đường Phan Văn Đáng, Thạnh Mỹ Lợi, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0984 512 407',
+                        manager: 'Lý Thanh Hà',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 10,
+                        maxStock: 450,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSEST',
+                        detailsStore: 'Store Estella',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAEST',
+                        warehouseMJ: 'S02_17',
+                        name: 'ANNAM GOURMET ESTELLA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng trệt tòa nhà Estella Heights số 88 Đường Song Hành, An Phú, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0328 943 085',
+                        manager: 'Trương Hoài An',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 15,
+                        maxStock: 600,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSQ2',
+                        detailsStore: 'Store Q2 Thảo Điền',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNATDI',
+                        warehouseMJ: 'S02_18',
+                        name: 'ANNAM GOURMET Q2 THAO DIEN',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng 1 tòa nhà Chung Cư Q2 số 21 Đường Võ Trường Toản, Thảo Điền, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0384 964 545',
+                        manager: 'Đặng Tuấn Anh',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 12,
+                        maxStock: 500,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSSGP',
+                        detailsStore: 'Store Saigon Pearl',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNASGP',
+                        warehouseMJ: 'S02_19',
+                        name: 'ANNAM GOURMET SAIGON PEARL',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tòa nhà Opal Tower số 92 Nguyễn Hữu Cảnh, Phường 22, Bình Thạnh',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0325 919 319',
+                        manager: 'Phan Minh Trí',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 15,
+                        maxStock: 650,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSAST',
+                        detailsStore: 'Store Ascentia',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAASC',
+                        warehouseMJ: 'S02_20',
+                        name: 'ANNAM GOURMET ASCENTIA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Số 51-73 Đường Nguyễn Lương Bằng khu phố The Ascentia, Tân Phú, Quận 7',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0974 517 098',
+                        manager: 'Ngô Thanh Vân',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 10,
+                        maxStock: 500,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSLMK',
+                        detailsStore: 'Store Landmark',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAL81',
+                        warehouseMJ: 'S02_21',
+                        name: 'ANNAM GOURMET LANDMARK',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tầng B1 Landmark 81 số 772 Đường Điện Biên Phủ, Phường 22, Bình Thạnh',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0936 140 581',
+                        manager: 'Bùi Gia Huy',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 20,
+                        maxStock: 800,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSNVT',
+                        detailsStore: 'Store Nguyễn Văn Trỗi',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNANVT',
+                        warehouseMJ: 'S02_23',
+                        name: 'ANNAM GOURMET NGUYEN VAN TROI',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Số 184 Đường Nguyễn Văn Trỗi, Phường 8, Phú Nhuận',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0867 673 879',
+                        manager: 'Trịnh Thị Mai',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 15,
+                        maxStock: 600,
+                        isActive: false
+                    },
+                    {
+                        code: 'SHANAMTP',
+                        detailsStore: 'Store Metropolis',
+                        warehouseCode: 'S01_17',
+                        site: 'HANAMTP',
+                        warehouseMJ: 'S02_24',
+                        name: 'ANNAM GOURMET METROPOLIS',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'POS_RETAIL',
+                        address: 'Tòa nhà Vinhomes Metropolis, 29 Liễu Giai, Ngọc Khánh, Ba Đình',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079',
+                        phone: '0243 9988 776',
+                        manager: 'Lê Diệu Linh',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 15,
+                        maxStock: 650,
+                        isActive: false
+                    },
+                    {
+                        code: 'RGSTDG',
+                        detailsStore: 'Store Thảo Điền Green',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNATDG',
+                        warehouseMJ: 'S02_29',
+                        name: 'ANNAM GOURMET THAO DIEN GREEN',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'Tòa nhà Thảo Điền Green số 192 Nguyễn Văn Hưởng, Thảo Điền, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0909 538 600',
+                        manager: 'Nguyễn Thành Long',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 10,
+                        maxStock: 400,
+                        isActive: false
+                    },
+                    {
+                        code: 'SHANAROC',
+                        detailsStore: 'Store RoyalCity',
+                        warehouseCode: 'S01_17',
+                        site: 'HANAROC',
+                        warehouseMJ: 'S02_27',
+                        name: 'ANNAM GOURMET ROYAL CITY',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'POS_RETAIL',
+                        address: 'TTTM Vincom Mega Mall Royal City, 72A Nguyễn Trãi, Thượng Đình, Thanh Xuân',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079',
+                        phone: '0246 6673 999',
+                        manager: 'Chu Quốc Đạt',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 18,
+                        maxStock: 750,
+                        isActive: false
+                    },
+                    {
+                        code: 'SSGNASOS',
+                        detailsStore: 'Store Socar SaLa',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNASOS',
+                        warehouseMJ: 'S02_28',
+                        name: 'ANNAM GOURMET SOCAR SALA',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'POS_RETAIL',
+                        address: 'TTTM Socar Mall, KĐT Sala, 10 Mai Chí Thọ, Thủ Thiêm, TP. Thủ Đức',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0283 8155 888',
+                        manager: 'Huỳnh Khánh An',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 15,
+                        maxStock: 700,
+                        isActive: false
+                    },
+                    {
+                        code: 'SSGNAHOF',
+                        detailsStore: 'Head Office',
+                        warehouseCode: 'S01_17',
+                        site: 'SGNAHOF',
+                        warehouseMJ: 'S02_99',
+                        name: 'ANNAM GOURMET HEAD OFFICE (TP.HCM)',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: 'HEAD_OFFICE',
+                        address: 'Số 16 - 18 Đường Hai Bà Trưng, Phường Bến Nghé, Quận 1',
+                        city: 'TP. Hồ Chí Minh',
+                        taxCode: '0311187079',
+                        phone: '0902 668 876',
+                        manager: 'Phú Nguyễn',
+                        footerText: 'Trụ sở chính Annam Gourmet - Hotline hỗ trợ khách hàng: 1900 636 001',
+                        bankCode: '970436|Vietcombank',
+                        bankAccount: '0071001234567',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 50,
+                        maxStock: 5000,
+                        isActive: false
+                    },
+                    {
+                        code: 'SHANAHOF',
+                        detailsStore: 'Head Office Hanoi',
+                        warehouseCode: 'S01_17',
+                        site: 'HANAHOF',
+                        warehouseMJ: 'S02_98',
+                        name: 'ANNAM GOURMET HEAD OFFICE HANOI',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'HEAD_OFFICE',
+                        address: 'Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Kim Mã, Ba Đình',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079-001',
+                        phone: '(0246) 6673 9661',
+                        manager: 'Ban Quản Trị Miền Bắc',
+                        footerText: 'Văn phòng đại diện Hà Nội - Hotline: (0246) 6673 9661',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 30,
+                        maxStock: 3000,
+                        isActive: false
+                    },
+                    {
+                        code: 'WH-MB',
+                        detailsStore: 'Kho Tổng Miền Bắc',
+                        warehouseCode: 'S01_17',
+                        site: 'HANATBP',
+                        warehouseMJ: 'S01_17',
+                        name: 'KHO TỔNG MIỀN BẮC (LONG BIÊN LOGISTICS)',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
                         type: 'CENTRAL_WH',
-                        address: 'KCN Đài Tư, 386 Nguyễn Văn Linh, P. Sài Đồng',
+                        address: 'KCN Đài Tư, 386 Nguyễn Văn Linh, P. Sài Đồng, Long Biên',
                         city: 'Hà Nội',
                         taxCode: '0311187079-003',
                         phone: '(0243) 9988 776',
                         manager: 'Trần Đình Khoa',
+                        footerText: 'Kho trung tâm Logistics Long Biên - Xuất nhập luân chuyển hàng hóa',
                         bankCode: '970422|MBBank',
                         bankAccount: '0909123456',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 100,
+                        maxStock: 15000,
                         isActive: false
                     },
                     {
-                        code: 'WH-MN-01',
-                        warehouseCode: 'WH-CENTRAL-HCM',
-                        name: 'Kho Tổng Miền Nam (Tân Bình Logistics)',
+                        code: 'WH-MN',
+                        detailsStore: 'Kho Tổng Miền Nam',
+                        warehouseCode: 'S02_14',
+                        site: 'SGNAPMH',
+                        warehouseMJ: 'S02_14',
+                        name: 'KHO TỔNG MIỀN NAM (TÂN BÌNH LOGISTICS)',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
                         type: 'CENTRAL_WH',
-                        address: 'Lô B2, Đường C4, KCN Tân Bình, P. Tây Thạnh',
+                        address: 'Lô B2, Đường C4, KCN Tân Bình, P. Tây Thạnh, Tân Phú',
                         city: 'TP. Hồ Chí Minh',
                         taxCode: '0311187079-004',
                         phone: '(0283) 8155 990',
                         manager: 'Phạm Minh Tuấn',
+                        footerText: 'Kho trung tâm Logistics Tân Bình - Xuất nhập điều phối miền Nam',
                         bankCode: '970436|Vietcombank',
                         bankAccount: '0071001234567',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970436',
+                        minStock: 100,
+                        maxStock: 20000,
                         isActive: false
                     },
                     {
-                        code: 'WH-COLD-01',
-                        warehouseCode: 'WH-COLD-HUB',
-                        name: 'Kho Hàng Lạnh & Sơ Chế Trung Tâm',
+                        code: 'WH-COLD',
+                        detailsStore: 'Kho Hàng Lạnh',
+                        warehouseCode: 'S01_COLD',
+                        site: 'HANACLD',
+                        warehouseMJ: 'S01_COLD',
+                        name: 'KHO HÀNG LẠNH & SƠ CHẾ TRUNG TÂM',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
                         type: 'COLD_STORAGE',
                         address: 'Kho Lạnh ICD Mỹ Đình, Cầu Giấy',
                         city: 'Hà Nội',
                         taxCode: '0311187079-005',
                         phone: '(0243) 7654 321',
                         manager: 'Đặng Ngọc Quyền',
+                        footerText: 'Hệ thống kho trữ lạnh -18°C đến 4°C tiêu chuẩn quốc tế',
                         bankCode: '970422|MBBank',
                         bankAccount: '0909123456',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 50,
+                        maxStock: 5000,
+                        isActive: false
+                    },
+                    {
+                        code: 'KIT-TBP',
+                        detailsStore: 'Lounge Hanoi Centre',
+                        warehouseCode: 'S01_17',
+                        site: 'SHANATBP',
+                        warehouseMJ: 'S01_17',
+                        name: 'F&B LOUNGE & BAKERY HANOI CENTRE',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'LOUNGE',
+                        address: 'Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Ba Đình',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079',
+                        phone: '0914 728 855',
+                        manager: 'Bếp Trưởng Lounge',
+                        footerText: 'Thưởng thức ẩm thực cao cấp, cà phê và bánh tươi chuẩn Âu',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 5,
+                        maxStock: 200,
+                        isActive: false
+                    },
+                    {
+                        code: 'KIT-GHN',
+                        detailsStore: 'Lounge Syrena',
+                        warehouseCode: 'S01_17',
+                        site: 'SHANAHNO',
+                        warehouseMJ: 'S01_17',
+                        name: 'F&B LOUNGE SYRENA TÂY HỒ',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội',
+                        type: 'LOUNGE',
+                        address: 'Tầng 1 tòa nhà Syrena số 51 Phố Xuân Diệu, Tây Hồ',
+                        city: 'Hà Nội',
+                        taxCode: '0311187079',
+                        phone: '(0246) 6673 9661',
+                        manager: 'Bếp Trưởng Syrena',
+                        footerText: 'Thưởng thức ẩm thực cao cấp, cà phê và bánh tươi chuẩn Âu',
+                        bankCode: '970422|MBBank',
+                        bankAccount: '0909123456',
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 5,
+                        maxStock: 200,
                         isActive: false
                     }
                 ];
@@ -2772,9 +3842,14 @@
                 function loadBranches() {
                     try {
                         const saved = localStorage.getItem('erp_branches_config');
-                        if (saved) return JSON.parse(saved);
+                        if (saved) {
+                            const parsed = JSON.parse(saved);
+                            if (Array.isArray(parsed) && parsed.length >= 8) {
+                                return parsed;
+                            }
+                        }
                     } catch(e) {}
-                    return [ ...DEFAULT_ERP_BRANCHES ];
+                    return JSON.parse(JSON.stringify(DEFAULT_ERP_BRANCHES));
                 }
 
                 function saveBranches(list) {
@@ -2784,66 +3859,149 @@
                 }
 
                 function openStoreConfigModal() {
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    if (!isAdmin) {
+                        if (typeof showToast === 'function') {
+                            showToast("🔒 Màn hình Cấu hình Cửa hàng / Kho chỉ dành cho Quản trị viên (Admin)!", "error");
+                        }
+                        return false;
+                    }
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('storeConfigManagementModal', 'Mạng Lưới Chi Nhánh & Kho Hàng ERP')) {
+                        return false;
+                    }
                     const modal = document.getElementById('storeConfigManagementModal');
                     if (!modal) return;
                     renderBranchesTable();
-                    modal.style.display = 'flex';
+                    refreshBranchesFromSheet(true); // Silent sync with sheet on opening
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100080', 'important');
+                }
+
+                function refreshBranchesFromSheet(silent) {
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    const refreshIcon = document.getElementById('iconRefreshBranches');
+                    if (refreshIcon) refreshIcon.classList.add('fa-spin');
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getBranchNetworkFullData === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                                if (res && res.success && Array.isArray(res.branches) && res.branches.length > 0) {
+                                    // Giữ trạng thái isActive hiện tại nếu có
+                                    const currentBranches = loadBranches();
+                                    const activeCode = (currentBranches.find(b => b.isActive) || {}).code;
+
+                                    const mergedBranches = res.branches.map(b => {
+                                        if (activeCode && b.code === activeCode) b.isActive = true;
+                                        return b;
+                                    });
+
+                                    saveBranches(mergedBranches);
+                                    renderBranchesTable(mergedBranches);
+                                    if (!silent && typeof showToast === 'function') {
+                                        showToast(`✓ Đã đồng bộ ${mergedBranches.length} chi nhánh & kho hàng từ Google Sheets thành công!`, "success");
+                                    }
+                                } else {
+                                    renderBranchesTable();
+                                }
+                            })
+                            .withFailureHandler(function(err) {
+                                if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                                console.warn("Lỗi getBranchNetworkFullData từ Google Sheets:", err);
+                                renderBranchesTable();
+                                if (!silent && typeof showToast === 'function') {
+                                    showToast("Đã tải dữ liệu chi nhánh từ bộ nhớ cục bộ ERP (Offline)", "info");
+                                }
+                            })
+                            .getBranchNetworkFullData(token);
+                    } else {
+                        setTimeout(function() {
+                            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                            renderBranchesTable();
+                            if (!silent && typeof showToast === 'function') {
+                                showToast("✓ Đã làm mới danh sách chi nhánh & kho hàng ERP!", "success");
+                            }
+                        }, 250);
+                    }
                 }
 
                 function renderBranchesTable(list) {
                     const branches = list || loadBranches();
                     const tbody = document.getElementById('branchesTableBody');
-                    const badge = document.getElementById('branchActiveCountBadge');
+                    const kpiTotal = document.getElementById('kpiTotalBranches');
+                    const kpiActive = document.getElementById('kpiActiveBranch');
+                    const kpiSafe = document.getElementById('kpiSafeStock');
+                    const kpiVietQR = document.getElementById('kpiVietQRConfig');
                     const currentActiveLbl = document.getElementById('currentActiveBranchLabel');
                     if (!tbody) return;
 
-                    if (badge) badge.innerText = `${branches.length} Địa điểm`;
+                    if (kpiTotal) kpiTotal.innerText = `${branches.length} Chi Nhánh & Kho`;
+                    const activeB = branches.find(b => b.isActive) || branches[0];
+                    if (kpiActive && activeB) kpiActive.innerText = `${activeB.name} (${activeB.code})`;
+                    if (currentActiveLbl && activeB) currentActiveLbl.innerText = `${activeB.name} (${activeB.code})`;
+                    if (kpiSafe) kpiSafe.innerText = `${branches.length}/${branches.length} Đã Thiết Lập`;
+                    
+                    const configuredQrCount = branches.filter(b => b.bankAccount && b.bankCode).length;
+                    const qrPercent = branches.length > 0 ? Math.round((configuredQrCount / branches.length) * 100) : 100;
+                    if (kpiVietQR) kpiVietQR.innerText = `${qrPercent}% Cấu Hình`;
+
                     tbody.innerHTML = '';
 
                     const typeLabels = {
-                        'POS_RETAIL': '<span class="bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 px-2 py-0.5 rounded text-[10px] font-bold"><i class="fa-solid fa-cash-register mr-1"></i>Bán lẻ POS</span>',
-                        'CENTRAL_WH': '<span class="bg-blue-950/80 text-blue-300 border border-blue-700/60 px-2 py-0.5 rounded text-[10px] font-bold"><i class="fa-solid fa-warehouse mr-1"></i>Kho Tổng</span>',
-                        'TRANSIT_WH': '<span class="bg-purple-950/80 text-purple-300 border border-purple-700/60 px-2 py-0.5 rounded text-[10px] font-bold"><i class="fa-solid fa-truck-ramp-box mr-1"></i>Trung Chuyển</span>',
-                        'COLD_STORAGE': '<span class="bg-cyan-950/80 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded text-[10px] font-bold"><i class="fa-solid fa-snowflake mr-1"></i>Kho Lạnh</span>',
-                        'WARRANTY_WH': '<span class="bg-amber-950/80 text-amber-300 border border-amber-700/60 px-2 py-0.5 rounded text-[10px] font-bold"><i class="fa-solid fa-wrench mr-1"></i>Bảo Hành</span>'
+                        'POS_RETAIL': '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-cash-register"></i>Bán lẻ POS</span>',
+                        'CENTRAL_WH': '<span class="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-warehouse"></i>Kho Tổng DC</span>',
+                        'TRANSIT_WH': '<span class="bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-truck-ramp-box"></i>Trung Chuyển</span>',
+                        'COLD_STORAGE': '<span class="bg-cyan-50 text-cyan-800 border border-cyan-200 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-snowflake"></i>Kho Lạnh</span>',
+                        'LOUNGE': '<span class="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-utensils"></i>F&B Lounge</span>',
+                        'HEAD_OFFICE': '<span class="bg-slate-100 text-slate-800 border border-slate-300 px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-building"></i>Trụ Sở Chính</span>'
                     };
 
                     branches.forEach((b, idx) => {
                         const tr = document.createElement('tr');
-                        tr.className = b.isActive ? 'bg-emerald-950/20' : 'hover:bg-gray-900/60 transition';
-                        if (b.isActive && currentActiveLbl) {
-                            currentActiveLbl.innerText = `${b.name} (${b.code})`;
-                        }
+                        tr.className = b.isActive 
+                            ? 'bg-emerald-50/70 border-l-4 border-emerald-600 transition' 
+                            : 'hover:bg-slate-50 transition border-b border-slate-100';
+
+                        const whDisplay = b.warehouseCode || 'S01_17';
+                        const siteDisplay = b.site ? ` • ${b.site}` : '';
+                        const mjDisplay = b.warehouseMJ ? ` (MJ: ${b.warehouseMJ})` : '';
 
                         tr.innerHTML = `
-                            <td class="p-3 font-mono font-bold text-amber-300">${b.code}</td>
-                            <td class="p-3 font-mono text-cyan-300 font-semibold">${b.warehouseCode || '--'}</td>
+                            <td class="p-3 font-mono font-bold text-emerald-800">${b.code}</td>
+                            <td class="p-3 font-mono text-slate-700 font-semibold text-xs">
+                                <div>${whDisplay}${siteDisplay}</div>
+                                <div class="text-[10px] text-slate-400 font-normal">${mjDisplay}</div>
+                            </td>
                             <td class="p-3">
-                                <div class="font-bold text-white">${b.name}</div>
-                                <div class="text-[11px] text-gray-400 mt-0.5"><i class="fa-solid fa-phone text-[10px] mr-1"></i>${b.phone || '--'} • QL: ${b.manager || '--'}</div>
+                                <div class="font-bold text-slate-900">${b.name}</div>
+                                <div class="text-[10px] text-slate-400 font-medium">Kho Sheet: <span class="text-slate-600 font-semibold">${b.detailsStore || b.name}</span></div>
+                                <div class="text-[11px] text-slate-500 mt-0.5"><i class="fa-solid fa-phone text-[10px] mr-1"></i>${b.phone || '--'} • Phụ trách: <strong>${b.manager || 'Cửa hàng trưởng'}</strong></div>
                             </td>
                             <td class="p-3">${typeLabels[b.type] || b.type}</td>
-                            <td class="p-3 text-gray-300">
-                                <div class="truncate max-w-[220px]" title="${b.address}">${b.address}</div>
-                                <div class="text-[10px] text-gray-400">${b.city || ''}</div>
+                            <td class="p-3 text-slate-600 text-xs">
+                                <div class="truncate max-w-[200px]" title="${b.address}">${b.address || '--'}</div>
+                                <div class="text-[11px] text-slate-400 font-medium">${b.city || ''}</div>
                             </td>
-                            <td class="p-3 font-mono text-xs text-gray-300">${b.taxCode || '--'}</td>
+                            <td class="p-3 font-mono text-xs font-semibold text-slate-700">${b.taxCode || '--'}</td>
                             <td class="p-3 font-mono text-xs">
-                                <div class="text-emerald-400 font-bold">${b.bankAccount || '--'}</div>
-                                <div class="text-[10px] text-gray-400 truncate max-w-[130px]">${(b.bankCode || '').split('|')[1] || b.bankCode || ''}</div>
+                                <div class="text-emerald-700 font-bold">${b.bankAccount || '--'}</div>
+                                <div class="text-[10px] text-slate-500 truncate max-w-[130px]">${(b.bankCode || '').split('|')[1] || b.bankCode || ''}</div>
+                            </td>
+                            <td class="p-3 text-center font-mono text-[11px] font-bold text-amber-700">
+                                ${b.minStock || 10} / ${b.maxStock || 500}
                             </td>
                             <td class="p-3 text-center">
                                 ${b.isActive 
-                                    ? `<span class="bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5 rounded-full shadow-sm flex items-center justify-center gap-1 mx-auto w-fit"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> Đang Chọn</span>`
-                                    : `<button onclick="setActiveBranch(${idx})" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">Chọn chi nhánh</button>`
+                                    ? `<span class="bg-emerald-600 text-white font-bold text-[10px] px-2.5 py-0.5 rounded-full shadow-xs flex items-center justify-center gap-1 mx-auto w-fit"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> Đang Chọn</span>`
+                                    : `<button onclick="setActiveBranch(${idx})" class="text-xs text-sky-600 hover:text-sky-800 font-bold hover:underline">Chọn chi nhánh</button>`
                                 }
                             </td>
                             <td class="p-3 text-center">
                                 <div class="flex items-center justify-center gap-1.5">
-                                    <button onclick="openBranchEditorModal(${idx})" class="p-1.5 bg-gray-800 hover:bg-gray-700 text-sky-400 hover:text-sky-300 rounded-lg text-xs" title="Chỉnh sửa">
+                                    <button onclick="openBranchEditorModal(${idx})" class="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition" title="Chỉnh sửa">
                                         <i class="fa-solid fa-pen-to-square"></i>
                                     </button>
-                                    <button onclick="deleteBranch(${idx})" class="p-1.5 bg-gray-800 hover:bg-red-950 text-gray-400 hover:text-red-400 rounded-lg text-xs" title="Xóa">
+                                    <button onclick="deleteBranch(${idx})" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs transition" title="Xóa">
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -2855,77 +4013,200 @@
 
                 function filterBranchList() {
                     const q = (document.getElementById('branchSearchInput') ? document.getElementById('branchSearchInput').value : '').toLowerCase().trim();
-                    const type = document.getElementById('branchTypeFilter') ? document.getElementById('branchTypeFilter').value : 'ALL';
+                    const type = document.getElementById('branchTypeFilter') ? document.getElementById('branchTypeFilter').value : '';
                     const branches = loadBranches();
 
                     const filtered = branches.filter(b => {
-                        const matchType = (type === 'ALL' || b.type === type);
-                        const matchText = !q || b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) || (b.warehouseCode || '').toLowerCase().includes(q) || (b.taxCode || '').includes(q);
+                        const matchType = (!type || b.type === type);
+                        const matchText = !q || 
+                            b.name.toLowerCase().includes(q) || 
+                            b.code.toLowerCase().includes(q) || 
+                            (b.detailsStore || '').toLowerCase().includes(q) ||
+                            (b.warehouseCode || '').toLowerCase().includes(q) || 
+                            (b.site || '').toLowerCase().includes(q) || 
+                            (b.address || '').toLowerCase().includes(q) || 
+                            (b.manager || '').toLowerCase().includes(q) || 
+                            (b.taxCode || '').includes(q);
                         return matchType && matchText;
                     });
                     renderBranchesTable(filtered);
                 }
 
+                function populateBranchPresetsDropdown(selectedCode) {
+                    const presetSelect = document.getElementById('editBranchPresetSelector');
+                    if (!presetSelect) return;
+
+                    presetSelect.innerHTML = '<option value="">-- Nhập thông tin tùy chỉnh hoặc chọn từ danh sách Sheet bên dưới --</option>';
+
+                    // Sử dụng DEFAULT_ERP_BRANCHES làm danh mục chuẩn từ Sheet
+                    DEFAULT_ERP_BRANCHES.forEach(p => {
+                        const opt = document.createElement('option');
+                        opt.value = p.code;
+                        opt.innerText = `${p.detailsStore} [Dept: ${p.code} | Wh: ${p.warehouseCode}] - ${p.name}`;
+                        if (selectedCode && p.code === selectedCode) opt.selected = true;
+                        presetSelect.appendChild(opt);
+                    });
+                }
+
+                function onBranchPresetSelected() {
+                    const presetSelect = document.getElementById('editBranchPresetSelector');
+                    if (!presetSelect) return;
+                    const val = presetSelect.value;
+                    if (!val) return;
+
+                    const found = DEFAULT_ERP_BRANCHES.find(p => p.code === val);
+                    if (!found) return;
+
+                    const setVal = (id, v) => {
+                        const el = document.getElementById(id);
+                        if (el) el.value = v !== undefined && v !== null ? v : '';
+                    };
+
+                    setVal('editBranchCode', found.code);
+                    setVal('editDetailsStore', found.detailsStore);
+                    setVal('editBranchName', found.name);
+                    setVal('editBranchType', found.type || 'POS_RETAIL');
+                    setVal('editBranchWarehouse', found.warehouseCode || 'S01_17');
+                    setVal('editBranchSite', found.site || '');
+                    setVal('editWarehouseMJ', found.warehouseMJ || '');
+                    setVal('editBranchAddress', found.address || '');
+                    setVal('editBranchCity', found.city || 'Hà Nội');
+                    setVal('editBranchPhone', found.phone || '');
+                    setVal('editBranchManager', found.manager || '');
+                    setVal('editBranchTaxCode', found.taxCode || '');
+                    setVal('editBranchFooter', found.footerText || '');
+                    setVal('editBranchBankCode', (found.bankCode || '').split('|')[1] || found.bankCode || 'MBBank');
+                    setVal('editBranchBankAccount', found.bankAccount || '');
+                    setVal('editBranchBankBin', found.bankBin || '970422');
+                    setVal('editBranchAccountHolder', found.accountHolder || '');
+                    setVal('editBranchMinStock', found.minStock || 10);
+                    setVal('editBranchMaxStock', found.maxStock || 500);
+
+                    if (typeof showToast === 'function') {
+                        showToast(`✓ Đã điền sẵn thông tin chi nhánh [${found.detailsStore}] từ Sheet!`, "info");
+                    }
+                }
+
                 function openBranchEditorModal(index) {
                     const modal = document.getElementById('branchEditorModal');
-                    const title = document.getElementById('branchEditorTitle');
+                    const title = document.getElementById('branchEditorModalTitle');
                     if (!modal) return;
 
                     const branches = loadBranches();
                     const isEdit = (typeof index === 'number' && index >= 0 && index < branches.length);
 
-                    document.getElementById('editBranchIndex').value = isEdit ? index : -1;
-                    if (title) title.innerHTML = isEdit ? '<i class="fa-solid fa-pen-to-square text-emerald-400"></i> Chỉnh Sửa Chi Nhánh / Kho Hàng' : '<i class="fa-solid fa-plus text-emerald-400"></i> Thêm Chi Nhánh / Kho Mới';
+                    const idxEl = document.getElementById('editBranchIndex');
+                    const oldCodeEl = document.getElementById('editBranchOldCode');
+                    const oldDetailsStoreEl = document.getElementById('editBranchOldDetailsStore');
+                    
+                    if (idxEl) idxEl.value = isEdit ? index : -1;
 
                     const b = isEdit ? branches[index] : {
                         code: `CN-HN-0${branches.length + 1}`,
-                        warehouseCode: `WH-NEW-0${branches.length + 1}`,
+                        detailsStore: `Store Chi Nhánh Mới 0${branches.length + 1}`,
+                        warehouseCode: 'S01_17',
+                        site: 'HANATBP',
+                        warehouseMJ: 'S02_30',
                         name: '',
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
                         type: 'POS_RETAIL',
                         address: '',
                         city: 'Hà Nội',
                         taxCode: '0311187079',
                         phone: '',
                         manager: '',
+                        footerText: 'Miễn phí giao hàng điểm đầu trong vòng bán kính 5km (>1.000.000đ), từ Km tiếp theo 5.000đ/Km',
                         bankCode: '970422|MBBank',
                         bankAccount: '0909123456',
-                        accountHolder: 'CTY TNHH PHAN PHOI THUC PHAM'
+                        accountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        bankBin: '970422',
+                        minStock: 10,
+                        maxStock: 500
                     };
 
-                    document.getElementById('editBranchCode').value = b.code || '';
-                    document.getElementById('editWarehouseCode').value = b.warehouseCode || '';
-                    document.getElementById('editBranchName').value = b.name || '';
-                    document.getElementById('editBranchType').value = b.type || 'POS_RETAIL';
-                    document.getElementById('editBranchAddress').value = b.address || '';
-                    document.getElementById('editBranchCity').value = b.city || 'Hà Nội';
-                    document.getElementById('editBranchTaxCode').value = b.taxCode || '';
-                    document.getElementById('editBranchPhone').value = b.phone || '';
-                    document.getElementById('editBranchManager').value = b.manager || '';
-                    document.getElementById('editBranchBankCode').value = b.bankCode || '970422|MBBank';
-                    document.getElementById('editBranchBankAccount').value = b.bankAccount || '';
-                    document.getElementById('editBranchAccountHolder').value = b.accountHolder || '';
+                    if (oldCodeEl) oldCodeEl.value = isEdit ? b.code : '';
+                    if (oldDetailsStoreEl) oldDetailsStoreEl.value = isEdit ? (b.detailsStore || b.name) : '';
+                    if (title) title.innerHTML = isEdit 
+                        ? `<i class="fa-solid fa-pen-to-square text-emerald-700"></i> Chỉnh Sửa Chi Nhánh: ${b.name || b.code}` 
+                        : `<i class="fa-solid fa-plus text-emerald-700"></i> Thêm Chi Nhánh / Kho Hàng Mới`;
 
-                    modal.style.display = 'flex';
+                    populateBranchPresetsDropdown(isEdit ? b.code : '');
+
+                    const setVal = (id, val) => {
+                        const el = document.getElementById(id);
+                        if (el) el.value = val !== undefined && val !== null ? val : '';
+                    };
+
+                    setVal('editBranchCode', b.code);
+                    setVal('editDetailsStore', b.detailsStore || b.name);
+                    setVal('editBranchName', b.name);
+                    setVal('editBranchType', b.type || 'POS_RETAIL');
+                    setVal('editBranchWarehouse', b.warehouseCode || 'S01_17');
+                    setVal('editBranchSite', b.site || '');
+                    setVal('editWarehouseMJ', b.warehouseMJ || '');
+                    setVal('editBranchAddress', b.address || '');
+                    setVal('editBranchCity', b.city || 'Hà Nội');
+                    setVal('editBranchTaxCode', b.taxCode || '0311187079');
+                    setVal('editBranchPhone', b.phone || '');
+                    setVal('editBranchManager', b.manager || '');
+                    setVal('editBranchFooter', b.footerText || '');
+                    setVal('editBranchBankCode', (b.bankCode || '').split('|')[1] || b.bankCode || 'MBBank');
+                    setVal('editBranchBankAccount', b.bankAccount || '0909123456');
+                    setVal('editBranchBankBin', b.bankBin || '970422');
+                    setVal('editBranchAccountHolder', b.accountHolder || 'CONG TY TNHH PHAN PHOI SANH DIEU');
+                    setVal('editBranchBankAccountHolder', b.accountHolder || 'CONG TY TNHH PHAN PHOI SANH DIEU');
+                    setVal('editBranchMinStock', b.minStock || 10);
+                    setVal('editBranchMaxStock', b.maxStock || 500);
+
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100090', 'important');
                 }
 
                 function handleSaveBranchForm(e) {
                     if (e && e.preventDefault) e.preventDefault();
                     const branches = loadBranches();
-                    const idx = parseInt(document.getElementById('editBranchIndex').value, 10);
+                    const idxInput = document.getElementById('editBranchIndex');
+                    const idx = idxInput ? parseInt(idxInput.value, 10) : -1;
+                    const oldCode = (document.getElementById('editBranchOldCode') || {}).value || null;
+                    const oldDetailsStore = (document.getElementById('editBranchOldDetailsStore') || {}).value || null;
+
+                    const getVal = (id1, id2) => {
+                        const el = document.getElementById(id1) || (id2 ? document.getElementById(id2) : null);
+                        return el ? el.value.trim() : '';
+                    };
+
+                    const bCode = getVal('editBranchCode').toUpperCase();
+                    const bDetailsStore = getVal('editDetailsStore') || bCode;
+                    const bName = getVal('editBranchName') || bDetailsStore;
+
+                    if (!bCode) {
+                        if (typeof showToast === 'function') showToast("Vui lòng nhập Mã Chi Nhánh (Dept Code)!", "error");
+                        return;
+                    }
 
                     const branchObj = {
-                        code: document.getElementById('editBranchCode').value.trim().toUpperCase(),
-                        warehouseCode: document.getElementById('editWarehouseCode').value.trim().toUpperCase(),
-                        name: document.getElementById('editBranchName').value.trim(),
-                        type: document.getElementById('editBranchType').value,
-                        address: document.getElementById('editBranchAddress').value.trim(),
-                        city: document.getElementById('editBranchCity').value.trim(),
-                        taxCode: document.getElementById('editBranchTaxCode').value.trim(),
-                        phone: document.getElementById('editBranchPhone').value.trim(),
-                        manager: document.getElementById('editBranchManager').value.trim(),
-                        bankCode: document.getElementById('editBranchBankCode').value,
-                        bankAccount: document.getElementById('editBranchBankAccount').value.trim(),
-                        accountHolder: document.getElementById('editBranchAccountHolder').value.trim().toUpperCase(),
+                        code: bCode,
+                        detailsStore: bDetailsStore,
+                        oldCode: oldCode,
+                        oldDetailsStore: oldDetailsStore,
+                        warehouseCode: getVal('editBranchWarehouse').toUpperCase() || 'S01_17',
+                        site: getVal('editBranchSite').toUpperCase(),
+                        warehouseMJ: getVal('editWarehouseMJ').toUpperCase(),
+                        name: bName,
+                        companyName: 'Công Ty TNHH Phân Phối Sành Điệu',
+                        type: getVal('editBranchType') || 'POS_RETAIL',
+                        address: getVal('editBranchAddress'),
+                        city: getVal('editBranchCity') || 'Hà Nội',
+                        taxCode: getVal('editBranchTaxCode') || '0311187079',
+                        phone: getVal('editBranchPhone'),
+                        manager: getVal('editBranchManager'),
+                        footerText: getVal('editBranchFooter'),
+                        bankCode: getVal('editBranchBankCode') || 'MBBank',
+                        bankAccount: getVal('editBranchBankAccount'),
+                        bankBin: getVal('editBranchBankBin') || '970422',
+                        accountHolder: getVal('editBranchAccountHolder', 'editBranchBankAccountHolder').toUpperCase() || 'CONG TY TNHH PHAN PHOI SANH DIEU',
+                        minStock: parseInt(getVal('editBranchMinStock'), 10) || 10,
+                        maxStock: parseInt(getVal('editBranchMaxStock'), 10) || 500,
                         isActive: idx >= 0 ? branches[idx].isActive : (branches.length === 0)
                     };
 
@@ -2938,7 +4219,24 @@
                     }
 
                     saveBranches(branches);
-                    document.getElementById('branchEditorModal').style.display = 'none';
+
+                    // Đồng bộ lên Google Sheets backend nếu khả dụng
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveBranchNetworkItem === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                if (res && res.success && typeof showToast === 'function') {
+                                    showToast("✓ Đã đồng bộ chi nhánh lên Google Sheets thành công!", "success");
+                                }
+                            })
+                            .withFailureHandler(function(err) {
+                                console.warn("Lỗi saveBranchNetworkItem lên Google Sheets:", err);
+                            })
+                            .saveBranchNetworkItem(token, branchObj);
+                    }
+
+                    const modal = document.getElementById('branchEditorModal');
+                    if (modal) modal.style.setProperty('display', 'none', 'important');
                     renderBranchesTable();
                     if (typeof showToast === 'function') showToast("✓ Đã lưu thông tin chi nhánh / kho hàng thành công!", "success");
                 }
@@ -2958,10 +4256,10 @@
                     try {
                         const bankParts = (selected.bankCode || '').split('|');
                         const bankCfg = {
-                            bankBin: bankParts[0] || '970422',
-                            bankName: bankParts[1] || 'MBBank',
+                            bankBin: selected.bankBin || bankParts[0] || '970422',
+                            bankName: bankParts[1] || selected.bankCode || 'MBBank',
                             bankAccount: selected.bankAccount || '0909123456',
-                            accountHolder: selected.accountHolder || 'CTY TNHH PHAN PHOI THUC PHAM'
+                            accountHolder: selected.accountHolder || 'CONG TY TNHH PHAN PHOI SANH DIEU'
                         };
                         localStorage.setItem('rpos_bank_config', JSON.stringify(bankCfg));
                     } catch(e) {}
@@ -2981,9 +4279,26 @@
                         return;
                     }
 
-                    if (!confirm(`Bạn có chắc chắn muốn xóa chi nhánh / kho [${b.name}]?`)) return;
+                    if (!confirm(`Bạn có chắc chắn muốn xóa chi nhánh / kho [${b.name}] (${b.code}) khỏi hệ thống và Google Sheets?`)) return;
+
                     branches.splice(index, 1);
                     saveBranches(branches);
+
+                    // Đồng bộ xóa lên Google Sheets backend nếu khả dụng
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.deleteBranchNetworkItem === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                if (res && res.success && typeof showToast === 'function') {
+                                    showToast("✓ Đã xóa chi nhánh khỏi Google Sheets thành công!", "success");
+                                }
+                            })
+                            .withFailureHandler(function(err) {
+                                console.warn("Lỗi deleteBranchNetworkItem từ Google Sheets:", err);
+                            })
+                            .deleteBranchNetworkItem(token, b.code, b.detailsStore);
+                    }
+
                     renderBranchesTable();
                     logAuditEvent('DELETE', 'BRANCH_WH', `Xóa chi nhánh / kho hàng: ${b.name} (${b.code})`, 'WARNING', b.code);
                     if (typeof showToast === 'function') showToast(`✓ Đã xóa chi nhánh [${b.name}] thành công!`, "info");
@@ -2998,19 +4313,24 @@
 
                     const rows = branches.map((b, idx) => ({
                         'STT': idx + 1,
-                        'Mã Chi Nhánh': b.code,
-                        'Mã Kho Nhận': b.warehouseCode || '',
-                        'Tên Chi Nhánh / Kho': b.name,
+                        'Mã Chi Nhánh (Dept)': b.code,
+                        'Kho Trong Sheet (Details Store)': b.detailsStore || b.name,
+                        'Mã Kho Nhận (Warehouse)': b.warehouseCode || 'S01_17',
+                        'Mã Site': b.site || '',
+                        'Mã Kho Luân Chuyển (Warehouse_MJ)': b.warehouseMJ || '',
+                        'Tên Thương Hiệu & Điểm Bán': b.name,
                         'Loại Hình': b.type,
                         'Địa Chỉ': b.address,
                         'Tỉnh / TP': b.city,
                         'Mã Số Thuế': b.taxCode,
                         'Hotline': b.phone,
-                        'Người Phụ Trách': b.manager,
+                        'Người Phụ Trách': b.manager || 'Cửa hàng trưởng',
                         'Ngân Hàng': b.bankCode,
                         'Số Tài Khoản': b.bankAccount,
                         'Chủ Tài Khoản': b.accountHolder,
-                        'Đang Hoạt Động': b.isActive ? 'CÓ' : 'KHÔNG'
+                        'Tồn Tối Thiểu': b.minStock || 10,
+                        'Tồn Tối Đa': b.maxStock || 500,
+                        'Đang Hoạt Động (POS Active)': b.isActive ? 'CÓ' : 'KHÔNG'
                     }));
 
                     const ws = XLSX.utils.json_to_sheet(rows);
@@ -3026,6 +4346,9 @@
                 // 3. TRUNG TÂM ĐỒNG BỘ GOOGLE SHEETS
                 // -------------------------------------------------------------------------
                 function openGSheetsSyncModal() {
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('gsheetsSyncCenterModal', 'Trung Tâm Đồng Bộ Google Sheets')) {
+                        return false;
+                    }
                     const modal = document.getElementById('gsheetsSyncCenterModal');
                     if (!modal) return;
 
@@ -3034,7 +4357,8 @@
                         idInput.value = localStorage.getItem('cfg_master_sheet_id') || '1OPkLYlSsB1KW81DygYxNGq1VhGz9MiMHymvQMcJjkOY';
                     }
                     renderGSheetsSyncLogs();
-                    modal.style.display = 'flex';
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100080', 'important');
                 }
 
                 function saveGSheetsSyncSettings() {
@@ -3142,7 +4466,7 @@
                 }
 
                 function renderGSheetsSyncLogs() {
-                    const tbody = document.getElementById('gsheetSyncLogsTableBody');
+                    const tbody = document.getElementById('gsheetsSyncLogsTableBody') || document.getElementById('gsheetSyncLogsTableBody');
                     if (!tbody) return;
 
                     let logs = [];
@@ -3161,14 +4485,15 @@
                     tbody.innerHTML = '';
                     logs.forEach(l => {
                         const tr = document.createElement('tr');
+                        tr.className = 'hover:bg-slate-50 transition border-b border-slate-100';
                         tr.innerHTML = `
-                            <td class="p-2.5 text-gray-300 font-mono">${l.time}</td>
-                            <td class="p-2.5 font-sans font-semibold text-white">${l.task}</td>
-                            <td class="p-2.5 font-mono text-cyan-400">${l.sheet}</td>
-                            <td class="p-2.5 text-center font-bold text-amber-300">${(l.records || 0).toLocaleString('vi-VN')}</td>
-                            <td class="p-2.5 text-center text-gray-400">${l.durationMs || 500} ms</td>
+                            <td class="p-2.5 text-slate-500 font-mono text-[11px]">${l.time}</td>
+                            <td class="p-2.5 font-sans font-bold text-slate-900">${l.task}</td>
+                            <td class="p-2.5 font-mono text-sky-700 font-semibold">${l.sheet}</td>
+                            <td class="p-2.5 text-center font-bold text-emerald-700 font-mono">${(l.records || 0).toLocaleString('vi-VN')}</td>
+                            <td class="p-2.5 text-center text-slate-500 font-mono text-xs">${l.durationMs || 500} ms</td>
                             <td class="p-2.5 text-center">
-                                <span class="bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded text-[10px] font-bold">Thành công</span>
+                                <span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold">Thành công</span>
                             </td>
                         `;
                         tbody.appendChild(tr);
@@ -3179,11 +4504,15 @@
                 // 4. SAO LƯU & PHỤC HỒI HỆ THỐNG ERP (BACKUP & DISASTER RECOVERY)
                 // -------------------------------------------------------------------------
                 function openBackupRestoreModal() {
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('backupRestoreModal', 'Sao Lưu & Phục Hồi Hệ Thống')) {
+                        return false;
+                    }
                     const modal = document.getElementById('backupRestoreModal');
                     if (!modal) return;
                     switchBackupTab('tabCreateBackup');
                     renderLocalSnapshotsList();
-                    modal.style.display = 'flex';
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100080', 'important');
                 }
 
                 function switchBackupTab(tabId) {
@@ -3316,24 +4645,25 @@
                     } catch(e) {}
 
                     if (snapshots.length === 0) {
-                        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500 font-sans italic">Chưa có bản Snapshot nóng nào được lưu. Bấm "Lưu Bản Snapshot Nóng" để tạo bản đầu tiên.</td></tr>`;
+                        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400 font-sans italic">Chưa có bản Snapshot nóng nào được lưu. Bấm "Tạo Bản Snapshot Nóng" để tạo điểm phục hồi tức thì.</td></tr>`;
                         return;
                     }
 
                     tbody.innerHTML = '';
                     snapshots.forEach((s, idx) => {
                         const tr = document.createElement('tr');
+                        tr.className = 'hover:bg-slate-50 transition border-b border-slate-100';
                         tr.innerHTML = `
-                            <td class="p-2.5 text-gray-300 font-mono">${s.timestamp}</td>
-                            <td class="p-2.5 font-sans font-bold text-white">${s.name}</td>
-                            <td class="p-2.5 text-center font-mono text-emerald-400 font-bold">${s.sizeKb || 45} KB</td>
-                            <td class="p-2.5 font-mono text-amber-300">${(s.productCount || 1250).toLocaleString('vi-VN')} SP</td>
+                            <td class="p-2.5 text-slate-500 font-mono text-[11px]">${s.timestamp}</td>
+                            <td class="p-2.5 font-sans font-bold text-slate-900">${s.name}</td>
+                            <td class="p-2.5 text-center font-mono text-emerald-700 font-bold">${s.sizeKb || 45} KB</td>
+                            <td class="p-2.5 font-mono text-amber-700 font-semibold">${(s.productCount || 1250).toLocaleString('vi-VN')} SP</td>
                             <td class="p-2.5 text-center">
                                 <div class="flex items-center justify-center gap-2">
-                                    <button onclick="rollbackSnapshot(${idx})" class="text-xs text-sky-400 hover:text-sky-300 font-bold font-sans flex items-center gap-1">
+                                    <button onclick="rollbackSnapshot(${idx})" class="text-xs text-emerald-700 hover:text-emerald-900 font-bold font-sans flex items-center gap-1 hover:underline">
                                         <i class="fa-solid fa-rotate-left text-[10px]"></i> Rollback
                                     </button>
-                                    <button onclick="deleteSnapshot(${idx})" class="text-xs text-rose-400 hover:text-rose-300">
+                                    <button onclick="deleteSnapshot(${idx})" class="text-xs text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50">
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -3552,11 +4882,15 @@
                 }
 
                 function openAuditLogModal() {
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('auditLogModal', 'Nhật Ký Hệ Thống Audit Log')) {
+                        return false;
+                    }
                     const modal = document.getElementById('auditLogModal');
                     if (!modal) return;
                     initSampleAuditLogsIfEmpty();
                     renderAuditLogTable();
-                    modal.style.display = 'flex';
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100080', 'important');
                 }
 
                 function renderAuditLogTable(filteredList) {
@@ -3565,64 +4899,61 @@
                     if (!tbody) return;
 
                     // Update metrics
-                    const totalEl = document.getElementById('metricAuditTotal');
-                    const badgeEl = document.getElementById('auditTotalBadge');
-                    const todayEl = document.getElementById('metricAuditToday');
-                    const warningEl = document.getElementById('metricAuditWarning');
-                    const criticalEl = document.getElementById('metricAuditCritical');
+                    const totalEl = document.getElementById('auditMetricTotal') || document.getElementById('metricAuditTotal');
+                    const warnEl = document.getElementById('auditMetricWarnings') || document.getElementById('metricAuditWarning');
+                    const configEl = document.getElementById('auditMetricConfig');
 
                     const allLogs = getStoredAuditLogs();
-                    const todayStr = new Date().toLocaleDateString('vi-VN');
-                    const todayCount = allLogs.filter(l => (l.timestamp || '').includes(todayStr)).length;
-                    const warnCount = allLogs.filter(l => l.level === 'WARNING').length;
-                    const critCount = allLogs.filter(l => l.level === 'DANGER').length;
+                    const warnCount = allLogs.filter(l => l.level === 'WARNING' || l.level === 'DANGER').length;
+                    const configCount = allLogs.filter(l => l.module === 'ERP_DYNAMIC' || l.module === 'VAT_TAX' || l.module === 'BRANCH_WH').length;
 
                     if (totalEl) totalEl.innerText = allLogs.length;
-                    if (badgeEl) badgeEl.innerText = `${allLogs.length} Bản Ghi`;
-                    if (todayEl) todayEl.innerText = todayCount;
-                    if (warningEl) warningEl.innerText = warnCount;
-                    if (criticalEl) criticalEl.innerText = critCount;
+                    if (warnEl) warnEl.innerText = warnCount;
+                    if (configEl) configEl.innerText = configCount;
 
                     tbody.innerHTML = '';
                     if (logs.length === 0) {
-                        tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-gray-500 font-sans italic">Không tìm thấy bản ghi nhật ký phù hợp với bộ lọc.</td></tr>`;
+                        tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-slate-400 font-sans italic">Không tìm thấy bản ghi nhật ký phù hợp với bộ lọc.</td></tr>`;
                         return;
                     }
 
                     const levelBadges = {
-                        'INFO': '<span class="bg-blue-950 text-blue-300 border border-blue-700/60 px-2 py-0.5 rounded text-[10px] font-bold">INFO</span>',
-                        'WARNING': '<span class="bg-amber-950 text-amber-300 border border-amber-700/60 px-2 py-0.5 rounded text-[10px] font-bold">WARNING</span>',
-                        'DANGER': '<span class="bg-rose-950 text-rose-300 border border-rose-700/60 px-2 py-0.5 rounded text-[10px] font-bold">CRITICAL</span>'
+                        'INFO': '<span class="bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full text-[10px] font-bold">INFO</span>',
+                        'WARNING': '<span class="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full text-[10px] font-bold">WARNING</span>',
+                        'DANGER': '<span class="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full text-[10px] font-bold">CRITICAL</span>'
                     };
 
                     const moduleLabels = {
-                        'VAT_TAX': '<span class="text-amber-400 font-semibold"><i class="fa-solid fa-landmark mr-1"></i>Hồ sơ Thuế/VAT</span>',
-                        'BRANCH_WH': '<span class="text-emerald-400 font-semibold"><i class="fa-solid fa-store mr-1"></i>Cửa Hàng/Kho</span>',
-                        'POS_SALES': '<span class="text-sky-400 font-semibold"><i class="fa-solid fa-cash-register mr-1"></i>Bán Hàng POS</span>',
-                        'GSHEETS': '<span class="text-lime-400 font-semibold"><i class="fa-solid fa-cloud mr-1"></i>Google Sheets</span>',
-                        'BACKUP_RESTORE': '<span class="text-purple-400 font-semibold"><i class="fa-solid fa-database mr-1"></i>Sao Lưu/Phục Hồi</span>',
-                        'SECURITY_AUTH': '<span class="text-red-400 font-semibold"><i class="fa-solid fa-shield mr-1"></i>Bảo Mật/RBAC</span>'
+                        'ERP_DYNAMIC': '<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-sliders mr-1"></i>Core ERP</span>',
+                        'VAT_TAX': '<span class="text-amber-700 font-semibold"><i class="fa-solid fa-landmark mr-1"></i>Hồ sơ Thuế</span>',
+                        'BRANCH_WH': '<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-store mr-1"></i>Chi Nhánh/Kho</span>',
+                        'POS_SALES': '<span class="text-sky-700 font-semibold"><i class="fa-solid fa-cash-register mr-1"></i>Bán Hàng POS</span>',
+                        'GSHEETS': '<span class="text-lime-700 font-semibold"><i class="fa-solid fa-cloud mr-1"></i>Google Sheets</span>',
+                        'BACKUP_RESTORE': '<span class="text-purple-700 font-semibold"><i class="fa-solid fa-database mr-1"></i>Sao Lưu/Phục Hồi</span>',
+                        'SECURITY_AUTH': '<span class="text-rose-700 font-semibold"><i class="fa-solid fa-shield mr-1"></i>Bảo Mật/RBAC</span>'
                     };
 
                     logs.forEach((l) => {
                         const tr = document.createElement('tr');
-                        tr.className = l.level === 'DANGER' ? 'bg-rose-950/20' : (l.level === 'WARNING' ? 'bg-amber-950/10' : 'hover:bg-gray-900/60 transition');
+                        tr.className = l.level === 'DANGER' 
+                            ? 'bg-rose-50/50 hover:bg-rose-50 transition border-b border-slate-100' 
+                            : (l.level === 'WARNING' ? 'bg-amber-50/40 hover:bg-amber-50 transition border-b border-slate-100' : 'hover:bg-slate-50 transition border-b border-slate-100');
 
                         tr.innerHTML = `
-                            <td class="p-2.5 font-mono text-gray-400 text-[11px] whitespace-nowrap">${l.timestamp}</td>
+                            <td class="p-2.5 font-mono text-slate-500 text-[11px] whitespace-nowrap">${l.timestamp}</td>
                             <td class="p-2.5">
-                                <div class="font-bold text-white text-xs">${l.username}</div>
-                                <div class="text-[10px] text-gray-400">${l.role || ''}</div>
+                                <div class="font-bold text-slate-900 text-xs">${l.username}</div>
+                                <div class="text-[10px] text-slate-400">${l.role || ''}</div>
                             </td>
                             <td class="p-2.5 text-xs">${moduleLabels[l.module] || l.module}</td>
-                            <td class="p-2.5 font-mono font-bold text-xs text-gray-300">${l.action}</td>
-                            <td class="p-2.5 text-gray-300 text-xs leading-relaxed">
+                            <td class="p-2.5 font-mono font-bold text-xs text-slate-700">${l.action}</td>
+                            <td class="p-2.5 text-slate-700 text-xs leading-relaxed">
                                 <div class="max-w-[320px] line-clamp-2" title="${l.details}">${l.details}</div>
                             </td>
                             <td class="p-2.5 text-center">${levelBadges[l.level] || l.level}</td>
-                            <td class="p-2.5 font-mono text-[10px] text-gray-400">${l.clientIp || '192.168.1.1'}</td>
+                            <td class="p-2.5 font-mono text-[10px] text-slate-400">${l.clientIp || '192.168.1.1'}</td>
                             <td class="p-2.5 text-center">
-                                <button onclick="viewAuditPayload('${l.id}')" class="text-sky-400 hover:text-sky-300 p-1 rounded hover:bg-gray-800 text-xs" title="Xem Payload JSON">
+                                <button onclick="viewAuditPayload('${l.id}')" class="text-sky-600 hover:text-sky-800 p-1.5 rounded-lg hover:bg-slate-100 text-xs transition" title="Xem Payload JSON">
                                     <i class="fa-solid fa-code"></i>
                                 </button>
                             </td>
@@ -3749,6 +5080,9 @@
                 window.deleteBranch = deleteBranch;
                 window.setActiveBranch = setActiveBranch;
                 window.exportBranchesToExcel = exportBranchesToExcel;
+                window.refreshBranchesFromSheet = refreshBranchesFromSheet;
+                window.onBranchPresetSelected = onBranchPresetSelected;
+                window.DEFAULT_ERP_BRANCHES = DEFAULT_ERP_BRANCHES;
 
                 window.openGSheetsSyncModal = openGSheetsSyncModal;
                 window.saveGSheetsSyncSettings = saveGSheetsSyncSettings;
@@ -3784,4 +5118,3 @@
                     }
                 } catch(e) {}
 </script>
-

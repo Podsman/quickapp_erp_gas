@@ -60,6 +60,95 @@ function purchaseResult_(success, code, message, data) {
   return result;
 }
 
+function purchaseGetVendorMasterData() {
+  try {
+    var pSheet = typeof partnersEnsureSheet_ === 'function' ? partnersEnsureSheet_(false) : null;
+    if (pSheet && pSheet.getLastRow() > 1) {
+      var pLastRow = pSheet.getLastRow();
+      var pLastCol = pSheet.getLastColumn();
+      var pHeaders = pSheet.getRange(1, 1, 1, pLastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
+      var cIdx = pHeaders.indexOf('PartnerCode');
+      var nIdx = pHeaders.indexOf('PartnerName');
+      var tIdx = pHeaders.indexOf('PartnerType');
+      var sIdx = pHeaders.indexOf('Status');
+      if (cIdx !== -1 && nIdx !== -1) {
+        var pRows = pSheet.getRange(2, 1, pLastRow - 1, pLastCol).getValues();
+        var pVendors = [];
+        var pSeen = Object.create(null);
+        for (var pI = 0; pI < pRows.length; pI++) {
+          var pR = pRows[pI];
+          var pCode = String(pR[cIdx] || '').trim();
+          var pName = String(pR[nIdx] || '').trim();
+          var pType = tIdx !== -1 ? String(pR[tIdx] || 'NCC').toUpperCase().trim() : 'NCC';
+          var pStatus = sIdx !== -1 ? String(pR[sIdx] || 'ACTIVE').toUpperCase().trim() : 'ACTIVE';
+          if ((pType === 'NCC' || pType === 'CA_HAI') && pStatus === 'ACTIVE' && pCode && pName) {
+            var normKey = pCode.toLowerCase();
+            if (!pSeen[normKey]) {
+              pSeen[normKey] = true;
+              pVendors.push({ code: pCode, name: pName });
+            }
+          }
+        }
+        if (pVendors.length > 0) {
+          return purchaseResult_(true, 'OK', 'Đã tải danh sách nhà cung cấp từ CSDL Đối tác (Partners).', pVendors);
+        }
+      }
+    }
+
+    var spreadsheet = typeof getMasterSpreadsheet === 'function' ? getMasterSpreadsheet() : null;
+    var sheet = spreadsheet && spreadsheet.getSheetByName('Query result');
+    if (!sheet && typeof getMasterDataSheet_ === 'function') sheet = getMasterDataSheet_();
+    if (!sheet) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+
+    var lastColumn = sheet.getLastColumn();
+    if (lastColumn < 1) throw new Error('Sheet Query result không có hàng tiêu đề.');
+    var headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) {
+      return String(value == null ? '' : value).trim().toLowerCase().replace(/\s+/g, ' ');
+    });
+    var codeColumn = headers.findIndex(function(header) {
+      return ['vendor id', 'vendor code', 'supplier id', 'supplier code'].indexOf(header) !== -1;
+    }) + 1;
+    var nameColumn = headers.findIndex(function(header) {
+      return ['vendor name', 'supplier name'].indexOf(header) !== -1;
+    }) + 1;
+
+    if (codeColumn === 0 && lastColumn >= 38) codeColumn = 38;
+    if (nameColumn === 0 && lastColumn >= 39) nameColumn = 39;
+    if (codeColumn === 0 || nameColumn === 0) {
+      throw new Error('Không tìm thấy cột Vendor ID/Vendor Name (hoặc cột AL/AM) trong Query result.');
+    }
+
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return purchaseResult_(true, 'OK', 'Chưa có nhà cung cấp trong Master Data.', []);
+    var rowCount = lastRow - 1;
+    var codes = sheet.getRange(2, codeColumn, rowCount, 1).getValues();
+    var names = sheet.getRange(2, nameColumn, rowCount, 1).getValues();
+    var seen = Object.create(null);
+    var vendors = [];
+
+    for (var rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      var code = String(codes[rowIndex][0] == null ? '' : codes[rowIndex][0]).trim();
+      var name = String(names[rowIndex][0] == null ? '' : names[rowIndex][0]).trim();
+      var normalizedCode = code.toLowerCase();
+      var normalizedName = name.toLowerCase();
+      if (!code || !name ||
+          ['undefined', 'null'].indexOf(normalizedCode) !== -1 ||
+          ['undefined', 'null'].indexOf(normalizedName) !== -1 ||
+          seen[normalizedCode]) continue;
+      seen[normalizedCode] = true;
+      vendors.push({ code: code, name: name });
+    }
+
+    return purchaseResult_(true, 'OK', 'Đã tải danh sách nhà cung cấp từ Master Data.', vendors);
+  } catch (error) {
+    return purchaseResult_(
+      false,
+      'MASTER_VENDOR_READ_FAILED',
+      String(error && error.message || error)
+    );
+  }
+}
+
 function purchaseHash_(value) {
   var digest = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256,
@@ -326,7 +415,20 @@ function purchaseBranchAllowed_(actor, branch) {
 function purchaseGetOrders(token) {
   try {
     var actor = purchaseRequireActor_(token, null);
-    var sheets = purchaseEnsureSheets_(false);
+    var sheets;
+    try {
+      sheets = purchaseEnsureSheets_(false);
+    } catch (schemaErr) {
+      if (String(schemaErr && schemaErr.message || schemaErr).indexOf('SCHEMA_NOT_INITIALIZED') === 0) {
+        if (actor.isGlobal) {
+          sheets = purchaseEnsureSheets_(true);
+        } else {
+          return purchaseResult_(true, 'OK', 'Chưa có dữ liệu đơn mua hàng.', []);
+        }
+      } else {
+        throw schemaErr;
+      }
+    }
     var orders = purchaseTableRows_(sheets.orders);
     var visible = orders.filter(function(row) {
       return actor.isGlobal || purchaseBranchAllowed_(actor, row.Branch);
@@ -355,21 +457,16 @@ function purchaseValidateDate_(value, fieldName) {
 }
 
 function purchaseKnownWarehouses_() {
-  var names = [
-    'S01_17 Kho Tổng Miền Bắc', 'S02_14 Kho Tổng Miền Nam',
-    'Store Hanoi Centre', 'Store Syrena', 'Store Phú Mỹ Hưng',
-    'Store Thảo Điền Green', 'Kho POS'
-  ];
+  var names = [];
   var warehouseSheetName = typeof WAREHOUSE_CONFIG !== 'undefined' ? WAREHOUSE_CONFIG : 'Config_Warehouse';
   var sheet = getPurchaseSpreadsheet_().getSheetByName(warehouseSheetName);
-  if (sheet && sheet.getLastRow() > 1) {
-    var rows = sheet.getDataRange().getValues();
-    for (var i = 1; i < rows.length; i++) {
-      [rows[i][0], rows[i][2]].forEach(function(value) {
-        var text = String(value || '').trim();
-        if (text && !names.includes(text)) names.push(text);
-      });
-    }
+  if (!sheet || sheet.getLastRow() < 2) return names;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    [rows[i][0], rows[i][1], rows[i][2]].forEach(function(value) {
+      var text = String(value || '').trim();
+      if (text && names.indexOf(text) === -1) names.push(text);
+    });
   }
   return names;
 }
@@ -515,7 +612,16 @@ function purchaseSaveOrder(payload, token) {
     if (!/^[a-f0-9-]{32,64}$/i.test(idempotencyKey)) {
       return purchaseResult_(false, 'IDEMPOTENCY_REQUIRED', 'Thiếu mã chống gửi trùng hợp lệ.');
     }
-    var sheets = purchaseEnsureSheets_(false);
+    var sheets;
+    try {
+      sheets = purchaseEnsureSheets_(false);
+    } catch (schemaErr) {
+      if (String(schemaErr && schemaErr.message || schemaErr).indexOf('SCHEMA_NOT_INITIALIZED') === 0) {
+        sheets = purchaseEnsureSheets_(true);
+      } else {
+        throw schemaErr;
+      }
+    }
     var incoming = purchaseNormalizeOrder_(payload.order, actor);
     var requestHash = purchaseHash_(JSON.stringify(incoming));
     lock.waitLock(10000);
@@ -618,7 +724,16 @@ function purchaseApproveOrder(request, token) {
       return purchaseResult_(false, 'VALIDATION', 'Thiếu mã PO hoặc mã chống gửi trùng.');
     }
     var requestHash = purchaseHash_(poId);
-    var sheets = purchaseEnsureSheets_(false);
+    var sheets;
+    try {
+      sheets = purchaseEnsureSheets_(false);
+    } catch (schemaErr) {
+      if (String(schemaErr && schemaErr.message || schemaErr).indexOf('SCHEMA_NOT_INITIALIZED') === 0) {
+        sheets = purchaseEnsureSheets_(true);
+      } else {
+        throw schemaErr;
+      }
+    }
     lock.waitLock(10000);
     var rows = purchaseTableRows_(sheets.orders);
     var order = rows.find(function(row) { return String(row.Id) === poId; });
@@ -680,7 +795,16 @@ function purchasePostReceipt(request, token) {
       poId: poId, receiptDate: receiptDate, warehouse: warehouse,
       deliverer: deliverer, lines: quantities
     }));
-    var sheets = purchaseEnsureSheets_(false);
+    var sheets;
+    try {
+      sheets = purchaseEnsureSheets_(false);
+    } catch (schemaErr) {
+      if (String(schemaErr && schemaErr.message || schemaErr).indexOf('SCHEMA_NOT_INITIALIZED') === 0) {
+        sheets = purchaseEnsureSheets_(true);
+      } else {
+        throw schemaErr;
+      }
+    }
     lock.waitLock(10000);
     var receiptRows = purchaseTableRows_(sheets.receipts);
     var duplicate = receiptRows.find(function(row) { return String(row.IdempotencyKey) === idempotencyKey; });

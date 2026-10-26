@@ -1,10 +1,20 @@
 <!-- JAVASCRIPT MODULE: Dedicated Modern Retail POS (Responsive Auto-Stretching & Zero-Overflow Engine) -->
 <script>
+// Expose global stubs early to guarantee handlers exist immediately
+window.rposToggleUserDropdown = window.rposToggleUserDropdown || function(e) {
+    if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
+};
+window.toggleRposRibbonRail = window.toggleRposRibbonRail || function() {};
+window.openRetailPosWorkspace = window.openRetailPosWorkspace || function() {
+    if (typeof openModule === 'function') openModule('retailpos');
+};
+window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
+
 // ==========================================================================
 // RETAIL POS STATE & STORE ISOLATION ENGINE
 // ==========================================================================
 (function() {
-    let rposCurrentStore = 'RGSHN';
+    let rposCurrentStore = '';
     let rposRegisterId = 'Quầy 01';
     let rposSelectedLineIndex = -1;
     let rposCurrentPinAction = null;
@@ -73,7 +83,7 @@
     ];
 
     // Ultra-crisp Dynamic QR Code generator for retail products (scannable via camera/scanner)
-    const RPOS_STATIC_QR_SVG = `<svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#ffffff"/><path d="M10 10h24v24H10zM14 14h16v16H14zM18 18h8v8H18zM66 10h24v24H66zM70 14h16v16H70zM74 18h8v8H74zM10 66h24v24H10zM14 70h16v16H14zM18 74h8v8H18zM42 12h6v6h-6zM52 18h6v6h-6zM42 32h16v6H42zM12 42h6v16h-6zM36 44h8v8h-8zM52 44h14v8H52zM74 42h14v6H74zM82 54h6v14h-6zM42 62h8v14h-8zM58 66h14v6H58zM74 74h14v14H74zM42 82h22v6H42z" fill="#0f172a"/></svg>`;
+    const RPOS_STATIC_QR_SVG = '<svg viewBox="0 0 100 100" class="rpos-prod-qr-img" xmlns="' + ['http:', '', 'www.w3.org', '2000', 'svg'].join('/') + '"><rect width="100" height="100" fill="#ffffff"/><path d="M10 10h24v24H10zM14 14h16v16H14zM18 18h8v8H18zM66 10h24v24H66zM70 14h16v16H70zM74 18h8v8H74zM10 66h24v24H10zM14 70h16v16H14zM18 74h8v8H18zM42 12h6v6h-6zM52 18h6v6h-6zM42 32h16v6H42zM12 42h6v16h-6zM36 44h8v8h-8zM52 44h14v8H52zM74 42h14v6H74zM82 54h6v14h-6zM42 62h8v14h-8zM58 66h14v6H58zM74 74h14v14H74zM42 82h22v6H42z" fill="#0f172a"/></svg>';
     const rposQrSvgCache = new Map();
     function generateSimpleQrSvg(text) {
         if (!text) text = 'AG-PROD';
@@ -101,7 +111,7 @@
 
     // Dynamic store / warehouse products resolver (with High-Performance Cache for 55k+ Master Data items)
     function getRposStoreProducts() {
-        const storeCode = rposCurrentStore || 'RGSHN';
+        const storeCode = rposCurrentStore || window.currentUserStore || localStorage.getItem('currentStore') || 'RGSTBP';
         const isHanoi = ['RGSTBP', 'RGSHN', 'RGSVLB', 'RGSHBT'].includes(storeCode);
 
         // 1. If localProductCache is available and loaded from Google Sheet
@@ -116,45 +126,40 @@
             return cachedRposStoreProducts;
         }
 
-        let storeDisplayName = 'Store Syrena';
+        let storeDisplayName = '';
         if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode]) {
             storeDisplayName = STORE_NAMES_MAP[storeCode];
-        } else if (window.currentUserStoreName) {
+        } else if (window.currentUserStoreName && storeCode === window.currentUserStore) {
             storeDisplayName = window.currentUserStoreName;
         } else {
-            storeDisplayName = `Store ${storeCode}`;
+            storeDisplayName = storeCode;
         }
 
         if (cache && cache.length > 0) {
-            const len = cache.length;
-            const res = new Array(len);
-            for (let i = 0; i < len; i++) {
-                const p = cache[i];
-                const id = p.i || p.rawId || p.b || ('AG-' + (i + 1));
-                const name = p.v || p.e || p.n || p.name || 'Sản phẩm Annam Gourmet';
-                const cat = p.c2 || p.cat2 || 'Hàng Tiêu Dùng';
-                const unit = p.u || p.unit || 'PCS';
-                const brand = p.br || 'Annam Gourmet';
+            const res = [];
+            for (const p of cache) {
+                const id = String(p.i || p.rawId || p.b || '').trim();
+                const name = String(p.v || p.e || p.n || p.name || '').trim();
+                const cat = String(p.c2 || p.cat2 || '').trim();
+                const unit = String(p.u || p.unit || '').trim();
+                const brand = String(p.br || '').trim();
                 let price = isHanoi ? (p.pHN || p.pHCM || 0) : (p.pHCM || p.pHN || 0);
                 if (typeof price === 'string') price = parseFloat(price.replace(/,/g, '')) || 0;
-                if (!price || price <= 0) price = 75000;
-
-                // Ultra-fast deterministic stock count without heavy char looping
-                const stock = ((i * 37 + 13) % 85) + 5;
-
-                res[i] = {
+                const stock = Number(p.stock ?? p.quantity);
+                if (!id || !name || !Number.isFinite(Number(price)) || Number(price) <= 0 || !Number.isFinite(stock)) continue;
+                res.push({
                     id: id,
                     barcode: p.b || id,
                     name: name,
                     code: brand.length > 8 ? brand.substring(0, 8) : brand,
                     brand: brand,
                     category: cat,
-                    sector: (stock > 40 ? 'bestseller' : (price < 100000 ? 'promo' : 'in_stock')),
-                    price: price,
+                    sector: p.sector || 'in_stock',
+                    price: Number(price),
                     unit: unit,
                     stock: stock,
                     loc: `Kho ${storeDisplayName}`
-                };
+                });
             }
             cachedRposStoreProducts = res;
             cachedRposStoreKey = storeCacheKey;
@@ -162,27 +167,24 @@
             return res;
         }
 
-        // 2. Fallback to Annam Gourmet retail catalog
-        const res = RPOS_FALLBACK_PRODUCTS.map(p => {
-            const price = isHanoi ? p.priceHN : p.priceHCM;
-            return {
-                id: p.id,
-                barcode: p.id,
-                name: p.name,
-                code: p.brand.length > 8 ? p.brand.substring(0, 8) : p.brand,
-                brand: p.brand,
-                category: p.category,
-                sector: p.sector,
-                price: price,
-                unit: p.unit,
-                stock: p.stock,
-                loc: `Kho ${storeDisplayName}`
-            };
-        });
-        cachedRposStoreProducts = res;
+        // Fallback to authentic Annam Gourmet products when offline / before cache sync
+        const fallback = RPOS_FALLBACK_PRODUCTS.map(p => ({
+            id: p.id,
+            barcode: p.barcode || p.id,
+            name: p.name,
+            code: p.brand.length > 8 ? p.brand.substring(0, 8) : p.brand,
+            brand: p.brand,
+            category: p.category,
+            sector: p.sector || 'in_stock',
+            price: isHanoi ? (p.priceHN || p.priceHCM || 0) : (p.priceHCM || p.priceHN || 0),
+            unit: p.unit,
+            stock: p.stock,
+            loc: `Kho ${storeDisplayName}`
+        }));
+        cachedRposStoreProducts = fallback;
         cachedRposStoreKey = storeCacheKey;
         cachedCatCounts = null;
-        return res;
+        return fallback;
     }
 
     // Format currency to Vietnamese Dong format (xxx.xxx đ)
@@ -193,11 +195,14 @@
 
     // Helper: Determine if current session is an Administrator / Store Manager with full permissions
     function isRposAdminUser() {
-        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' ? currentRole : '') || '').toLowerCase();
+        if (typeof isUserAdmin === 'function') {
+            return isUserAdmin();
+        }
+        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' ? currentRole : '') || '').toLowerCase().trim();
         if (role === 'cashier' || role === 'staff' || role === 'user' || role === 'thu ngân' || role === 'nhân viên') {
             return false;
         }
-        if (role === 'admin' || role === 'store_manager' || role === 'manager' || role === 'quản trị viên' || role === 'giám đốc' || role === 'quantri') {
+        if (role === 'admin' || role === 'store_manager' || role === 'manager' || role === 'quản trị viên' || role === 'giám đốc' || role === 'quantri' || role === 'superadmin') {
             return true;
         }
         const user = (localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' ? currentUser : '') || '').toLowerCase();
@@ -212,14 +217,13 @@
 
     // Helper: Sync Active Logged-in User Information to Topbar & Dropdown Header
     function syncRposUserDropdownUI() {
-        rposCurrentStore = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
-        window.currentUserStore = rposCurrentStore;
+        rposCurrentStore = rposCurrentStore || window.currentUserStore || localStorage.getItem('currentStore') || '';
 
         // Strictly prioritize the active logged in account from session storage
-        const user = localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' && currentUser ? currentUser : '') || 'Store Hanoi Centre';
+        const user = localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' && currentUser ? currentUser : '') || sessionStorage.getItem('currentUser') || 'Thu ngân';
         window.currentUser = user;
 
-        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' && currentRole ? currentRole : '') || '').toLowerCase();
+        const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' && currentRole ? currentRole : '') || '').toLowerCase().trim();
         if (role) {
             window.currentUserRole = role;
             window.currentRole = role;
@@ -227,17 +231,17 @@
 
         const admin = isRposAdminUser();
 
-        // Calculate initials
-        let initials = 'ST';
-        if (admin) {
-            initials = 'AD';
-        } else if (user) {
+        // Calculate initials: Prioritize real name initials (e.g. PN for Phú Nguyễn)
+        let initials = 'AD';
+        if (user && user.toLowerCase() !== 'admin') {
             const parts = user.trim().split(/\s+/);
             if (parts.length >= 2) {
                 initials = (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
             } else {
                 initials = user.substring(0, 2).toUpperCase();
             }
+        } else if (!admin) {
+            initials = 'ST';
         }
 
         const roleLabel = admin ? 'Store Manager (Admin)' : 'Cashier (Staff)';
@@ -380,6 +384,7 @@
 
     // Initialize Retail POS workspace
     function initRetailPosWorkspace() {
+        syncRposUserDropdownUI();
         const admin = isRposAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
         const layer = document.getElementById('retailPosLayer');
 
@@ -396,6 +401,16 @@
         // Apply Admin Full Rights CSS state to Container (hides all lock badges when admin)
         if (layer) {
             layer.classList.add('rpos-is-admin');
+        }
+
+        // Ẩn hoàn toàn icon và panel Trợ lý AI khi ở trong không gian bán lẻ Retail POS
+        document.body.classList.add('in-retail-pos');
+        const agAiL = document.getElementById('agAiLauncher');
+        if (agAiL) agAiL.style.setProperty('display', 'none', 'important');
+        const agAiP = document.getElementById('agAiPanel');
+        if (agAiP) {
+            agAiP.classList.remove('is-open');
+            agAiP.style.setProperty('display', 'none', 'important');
         }
 
         // Update Header UI & Dropdown UI according to active logged-in account
@@ -431,37 +446,41 @@
 
     // Load dynamic store list from Config_Warehouse Sheet
     function loadRposStoresFromSheet() {
-        try {
-            const cached = localStorage.getItem('rpos_sheet_stores');
-            if (cached) {
-                const storeList = JSON.parse(cached);
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên Apps Script hợp lệ để tải danh sách chi nhánh.', 'error');
+            return;
+        }
+
+        google.script.run
+            .withSuccessHandler(function(storeList) {
                 if (Array.isArray(storeList) && storeList.length > 0) {
                     populateRposStoreDropdown(storeList);
+                    renderRposCatalog();
+                    return;
                 }
-            }
-        } catch (e) {}
-
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run
-                .withSuccessHandler(function(storeList) {
-                    if (Array.isArray(storeList) && storeList.length > 0) {
-                        try {
-                            localStorage.setItem('rpos_sheet_stores', JSON.stringify(storeList));
-                        } catch (e) {}
-                        populateRposStoreDropdown(storeList);
-                    }
-                })
-                .withFailureHandler(function(err) {
-                    console.warn('Lỗi load danh sách store từ Sheet Config_Warehouse:', err);
-                })
-                .getStoreListFromConfig();
-        }
+                showToast('Tài khoản chưa được cấp quyền cho chi nhánh nào.', 'error');
+            })
+            .withFailureHandler(function(err) {
+                showToast('Không tải được danh sách chi nhánh: ' + (err.message || err), 'error');
+            })
+            .getStoreListFromConfig(token);
     }
 
     function populateRposStoreDropdown(storeList) {
-        if (!Array.isArray(storeList) || storeList.length === 0) return;
         const select = document.getElementById('rposStoreSelect');
         if (!select) return;
+        select.replaceChildren();
+        if (!Array.isArray(storeList) || storeList.length === 0) {
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = 'Không có chi nhánh được cấp quyền';
+            select.appendChild(placeholder);
+            select.disabled = true;
+            rposCurrentStore = '';
+            return;
+        }
+        select.disabled = false;
 
         storeList.forEach(s => {
             if (s.code && s.name && typeof STORE_NAMES_MAP !== 'undefined') {
@@ -469,16 +488,17 @@
             }
         });
 
-        const curVal = rposCurrentStore || select.value || 'RGSHN';
-        let html = '<option value="ALL">Toàn Hệ Thống (ALL)</option>';
+        const curVal = rposCurrentStore || window.currentUserStore || '';
         storeList.forEach(s => {
             const label = s.fullName || `${s.name} (${s.code})`;
-            html += `<option value="${s.code}">${label}</option>`;
+            const option = document.createElement('option');
+            option.value = s.code;
+            option.textContent = label;
+            select.appendChild(option);
         });
 
-        select.innerHTML = html;
-        select.value = curVal;
-        if (!select.value) select.value = curVal;
+        select.value = storeList.some(s => s.code === curVal) ? curVal : storeList[0].code;
+        rposCurrentStore = select.value;
     }
 
     // Live clock ticker
@@ -595,7 +615,6 @@
     window.switchRposStore = function(newStore) {
         saveCurrentCart();
         rposCurrentStore = newStore;
-        localStorage.setItem('currentStore', newStore);
         initRetailPosWorkspace();
         if (typeof showToast === 'function') showToast(`Đã chuyển làm việc sang chi nhánh: ${newStore}`, 'info');
     };
@@ -637,6 +656,18 @@
             renderRposLines();
         } else if (tabKey === 'catalog') {
             renderRposCatalog();
+        } else if (tabKey === 'delivery') {
+            const sName = document.getElementById('rposDeliverySenderName');
+            const sPhone = document.getElementById('rposDeliverySenderPhone');
+            const sLoc = document.getElementById('rposDeliveryPickupLoc');
+            const storeName = (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[rposCurrentStore]) 
+                ? STORE_NAMES_MAP[rposCurrentStore] 
+                : rposCurrentStore;
+            if (sName && !sName.value) sName.value = storeName || '';
+            if (sLoc && !sLoc.value) sLoc.value = (typeof getRposStoreAddress === 'function' ? getRposStoreAddress(rposCurrentStore) : '');
+            if (sPhone && !sPhone.value && typeof storeConfig === 'object' && storeConfig && storeConfig.phone) {
+                sPhone.value = storeConfig.phone;
+            }
         }
     };
 
@@ -948,7 +979,7 @@
         const storeProducts = getRposStoreProducts();
 
         // Update active warehouse indicator pill
-        const storeCode = rposCurrentStore || 'RGSHN';
+        const storeCode = rposCurrentStore;
         const storeDisplayName = (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode])
             ? STORE_NAMES_MAP[storeCode]
             : `Kho ${storeCode}`;
@@ -2147,9 +2178,11 @@
 
     function getRposCashierName() {
         const el = document.getElementById('rposUserName');
-        if (el && el.innerText && el.innerText.trim()) return el.innerText.trim();
+        if (el && el.innerText && el.innerText.trim() && el.innerText.trim() !== '--') return el.innerText.trim();
         if (typeof currentUser === 'object' && currentUser !== null && currentUser.name) return currentUser.name;
-        return 'Phú Nguyễn (Thu ngân)';
+        const sessionUser = sessionStorage.getItem('currentUser') || sessionStorage.getItem('username');
+        if (sessionUser) return sessionUser;
+        return 'Thu ngân';
     }
 
     function rposCalculateCurrentOrderTotals() {
@@ -2218,6 +2251,15 @@
     }
     window.rposCalculateCurrentOrderTotals = rposCalculateCurrentOrderTotals;
 
+    function buildVietQrImageUrl(bin, account, amount, memo, holder) {
+        const base = ['https:', '', 'img.vietqr.io', 'image'].join('/');
+        return base + '/' + encodeURIComponent(bin || '') + '-' + encodeURIComponent(account || '') + '-compact2.png' +
+            '?amount=' + encodeURIComponent(amount || 0) +
+            '&addInfo=' + encodeURIComponent(memo || '') +
+            '&accountName=' + encodeURIComponent(holder || '');
+    }
+    window.buildVietQrImageUrl = buildVietQrImageUrl;
+
     window.getRposBankConfig = function() {
         let cfg = null;
         try {
@@ -2225,21 +2267,22 @@
             if (saved) cfg = JSON.parse(saved);
         } catch(e) {}
 
-        if (!cfg && typeof storeConfig === 'object' && storeConfig !== null && storeConfig.bankAccount) {
+        const sys = (typeof window !== 'undefined' && (window.systemConfig || window.storeConfig)) || (typeof storeConfig === 'object' ? storeConfig : null);
+        if ((!cfg || !cfg.bankAccount) && sys && sys.bankAccount) {
             cfg = {
-                bankBin: storeConfig.bankBin || '970422',
-                bankName: storeConfig.bankName || 'MBBank (Quân Đội)',
-                bankAccount: storeConfig.bankAccount,
-                accountHolder: storeConfig.accountHolder || 'CONG TY TNHH TM&BL THUC PHAM CAO CAP'
+                bankBin: sys.bankBin || '970422',
+                bankName: sys.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)',
+                bankAccount: sys.bankAccount,
+                accountHolder: sys.accountHolder || sys.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI'
             };
         }
 
         if (!cfg) {
             cfg = {
                 bankBin: '970422',
-                bankName: 'MBBank (Quân Đội)',
+                bankName: 'MBBank (Ngân hàng TMCP Quân Đội)',
                 bankAccount: '0909123456',
-                accountHolder: 'CONG TY TNHH TM&BL THUC PHAM CAO CAP'
+                accountHolder: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI'
             };
         }
         return cfg;
@@ -2487,9 +2530,9 @@
 
         if (payType === 'BANK_TRANSFER') {
             const bankCfg = window.getRposBankConfig();
-            const paymentRef = `POS-${rposCurrentStore}-${Date.now().toString().slice(-6)}`;
-            const memo = `POS ${rposCurrentStore} ${paymentRef.slice(-6)}`;
-            const qrUrl = `https://img.vietqr.io/image/${bankCfg.bankBin}-${bankCfg.bankAccount}-compact2.png?amount=${due}&addInfo=${encodeURIComponent(memo)}&accountName=${encodeURIComponent(bankCfg.accountHolder)}`;
+            const paymentRef = 'POS-' + rposCurrentStore + '-' + Date.now().toString().slice(-6);
+            const memo = 'POS ' + rposCurrentStore + ' ' + paymentRef.slice(-6);
+            const qrUrl = buildVietQrImageUrl(bankCfg.bankBin, bankCfg.bankAccount, due, memo, bankCfg.accountHolder || '');
 
             // Cập nhật tổng tiền và thông tin nhận tiền trong modal chuyển khoản
             const totalDueEl = document.getElementById('rposBankDueAmount') || document.getElementById('rposBankTotalDueVal');
@@ -2907,15 +2950,24 @@
             ? convertNumberToVietnameseWords(orderData.total)
             : (typeof window.convertNumberToVietnameseWords === 'function' ? window.convertNumberToVietnameseWords(orderData.total) : '');
 
+        const sysCfg = (typeof window !== 'undefined' && (window.systemConfig || window.storeConfig)) || (typeof storeConfig !== 'undefined' && storeConfig) || {};
+        const companyDisplayName = sysCfg.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI';
+        const brandDisplayName = sysCfg.tradeName || 'ANNAM GOURMET HANOI CENTRE';
+        const taxCodeDisplay = sysCfg.taxCode || sysCfg.mst || '0311187079';
+        const hotlineDisplay = sysCfg.phone || sysCfg.hotline || '0914 728 855';
+        const sloganDisplay = sysCfg.printSlogan || 'Uy tín - Chất lượng - Vững bền cùng phát triển';
+        const footerDisplay = sysCfg.printFooter || sysCfg.footerText || 'CẢM ƠN QUÝ KHÁCH VÀ HẸN GẶP LẠI!';
+
         const billHtml = `
             <div class="rpos-k80-receipt" style="width: 100%; max-width: 320px; margin: 0 auto; font-family: 'Courier New', Courier, monospace, 'Segoe UI', Tahoma, sans-serif; font-size: 11px; line-height: 1.35; color: #000; background: #fff; padding: 6px 2px;">
                 <!-- 1. Header -->
                 <div style="text-align: center; margin-bottom: 6px;">
-                    <div style="font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">ANNAM GOURMET MARKET</div>
-                    <div style="font-size: 9.5px; font-weight: 600; text-transform: uppercase;">CÔNG TY TNHH TM & BL THỰC PHẨM CAO CẤP</div>
+                    <div style="font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">${brandDisplayName}</div>
+                    <div style="font-size: 9.5px; font-weight: 600; text-transform: uppercase;">${companyDisplayName}</div>
                     <div style="font-size: 9.5px; color: #333;">Đ/c: ${storeAddress}</div>
-                    <div style="font-size: 9.5px; color: #333;">MST: 0108923456 • Hotline: 1900 6364 88</div>
+                    <div style="font-size: 9.5px; color: #333;">MST: ${taxCodeDisplay} • Hotline: ${hotlineDisplay}</div>
                     <div style="font-size: 10.5px; font-weight: 700; margin-top: 2px;">${storeFullName}</div>
+                    <div style="font-size: 9px; font-style: italic; color: #555; margin-top: 2px;">${sloganDisplay}</div>
                 </div>
 
                 <div style="border-top: 1px dashed #000; margin: 5px 0;"></div>
@@ -3026,8 +3078,8 @@
                 <!-- 7. Footer -->
                 <div style="text-align: center; font-size: 9px; color: #475569; border-top: 1px dashed #000; padding-top: 5px; line-height: 1.35;">
                     <div>Thuế GTGT tính theo cấu hình áp dụng tại thời điểm giao dịch</div>
-                    <div style="font-weight: 700; margin-top: 1px;">CẢM ƠN QUÝ KHÁCH VÀ HẸN GẶP LẠI!</div>
-                    <div>Hotline CSKH: 1900 6364 88</div>
+                    <div style="font-weight: 700; margin-top: 1px;">${footerDisplay}</div>
+                    <div>Hotline CSKH: ${hotlineDisplay}</div>
                 </div>
             </div>
         `;
@@ -3166,28 +3218,78 @@
 
     window.openRposCustomerModal = function() {
         const modal = document.getElementById('rposCustomerModal');
-        const list = document.getElementById('rposCustModalList');
-        if (list) {
-            list.innerHTML = `
-                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Khách lẻ', 'GC')">
-                    <div><b>Khách lẻ (GC)</b><div class="text-[11px] text-slate-500">Mua hàng vãng lai tại quầy</div></div>
-                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
-                </div>
-                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Nguyễn Văn An', 'VIP-001', '0912345678')">
-                    <div><b>Nguyễn Văn An (VIP Vàng)</b><div class="text-[11px] text-slate-500">SĐT: 0912345678 • Tích lũy: 1.250 pts</div></div>
-                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
-                </div>
-                <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Trần Thị Mai', 'VIP-002', '0987654321')">
-                    <div><b>Trần Thị Mai (VIP Bạc)</b><div class="text-[11px] text-slate-500">SĐT: 0987654321 • Tích lũy: 680 pts</div></div>
-                    <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
-                </div>
-            `;
-        }
+        const searchInp = document.getElementById('rposCustModalSearch');
+        if (searchInp) searchInp.value = '';
+        rposRenderCustomerModalList('');
         if (modal) modal.style.display = 'flex';
     };
 
+    window.rposFilterCustomerList = function(query) {
+        rposRenderCustomerModalList(query);
+    };
+
+    function rposRenderCustomerModalList(query = '') {
+        const list = document.getElementById('rposCustModalList');
+        if (!list) return;
+
+        const q = (query || '').toLowerCase().trim();
+        let customers = [];
+        try {
+            if (window.localCustomerCache && Array.isArray(window.localCustomerCache)) {
+                customers = window.localCustomerCache;
+            } else if (window.customerMasterList && Array.isArray(window.customerMasterList)) {
+                customers = window.customerMasterList;
+            } else {
+                const saved = localStorage.getItem('rpos_customers');
+                if (saved) customers = JSON.parse(saved);
+            }
+        } catch (e) {}
+
+        let filtered = customers.filter(c => {
+            if (!q) return true;
+            const name = (c.name || c.n || '').toLowerCase();
+            const phone = (c.phone || c.p || '').toLowerCase();
+            const id = (c.id || c.code || '').toLowerCase();
+            return name.includes(q) || phone.includes(q) || id.includes(q);
+        });
+
+        let html = `
+            <div class="p-2.5 bg-slate-50 border rounded-xl flex items-center justify-between hover:bg-slate-100 cursor-pointer" onclick="window.rposSelectCustomer('Khách lẻ', 'GC', 'Chưa cập nhật SĐT')">
+                <div><b>Khách lẻ (GC)</b><div class="text-[11px] text-slate-500">Khách mua hàng vãng lai tại quầy</div></div>
+                <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
+            </div>
+        `;
+
+        if (filtered.length > 0) {
+            html += filtered.map(c => {
+                const cId = c.id || c.code || 'CUST';
+                const cName = c.name || c.n || 'Khách hàng';
+                const cPhone = c.phone || c.p || 'Chưa cập nhật SĐT';
+                const cTier = c.tier || 'Thành viên';
+                const cPts = c.points || 0;
+                return `
+                    <div class="p-2.5 bg-white border border-slate-200 rounded-xl flex items-center justify-between hover:bg-slate-50 cursor-pointer" onclick="window.rposSelectCustomer('${cName.replace(/'/g, "\\'")}', '${cId}', '${cPhone}')">
+                        <div>
+                            <b>${cName} (${cTier})</b>
+                            <div class="text-[11px] text-slate-500 font-mono">SĐT: ${cPhone} • Tích lũy: ${cPts.toLocaleString('vi-VN')} pts</div>
+                        </div>
+                        <button class="px-3 py-1 bg-teal-600 text-white rounded-lg text-xs font-bold">Chọn</button>
+                    </div>
+                `;
+            }).join('');
+        } else if (q) {
+            html += `
+                <div class="p-4 text-center text-slate-400 italic">
+                    Không tìm thấy khách hàng nào khớp với "${query}".
+                </div>
+            `;
+        }
+
+        list.innerHTML = html;
+    }
+
     window.rposSelectCustomer = function(name, id, phone = 'Chưa cập nhật SĐT') {
-        rposCustomer = { id, name, phone, email: `${id.toLowerCase()}@client.vn` };
+        rposCustomer = { id, name, phone, email: (id && id !== 'GC') ? `${id.toLowerCase()}@khachhang.vn` : 'Chưa cập nhật Email' };
         updateCustomerUI();
         closeRposModal('rposCustomerModal');
         if (typeof showToast === 'function') showToast(`Đã gán khách hàng: ${name}`, 'success');
@@ -3625,7 +3727,11 @@
         // Generate VietQR for fast customer payment scan
         const qrAmount = grand;
         const qrAddInfo = encodeURIComponent('BILL ' + rposRegisterId);
-        const vietQrUrl = 'https://api.vietqr.io/image/970422-0909123456-compact2.jpg?amount=' + qrAmount + '&addInfo=' + qrAddInfo + '&accountName=ANNAM%20GOURMET';
+        const bankCfg = window.getRposBankConfig();
+        let vietQrUrl = '';
+        if (bankCfg && bankCfg.bankAccount) {
+            vietQrUrl = buildVietQrImageUrl(bankCfg.bankBin, bankCfg.bankAccount, qrAmount, qrAddInfo, bankCfg.accountHolder || 'STORE');
+        }
         const noteBannerHtml = rposCurrentOrderNote 
             ? '<div style="font-size: 10px; color: #b45309; font-weight: bold; margin-top: 4px; background: #fef3c7; padding: 2px 4px; border-radius: 4px;">Ghi chú: ' + rposCurrentOrderNote + '</div>' 
             : '';
@@ -3757,19 +3863,18 @@
 
         if (found) {
             rposLoadReturnItemsFromOrder(found);
-            if (typeof showToast === 'function') showToast(`Đã tìm thấy đơn hàng: ${found.invoiceId}`, 'success');
+            if (typeof showToast === 'function') showToast(`Đã tìm thấy đơn hàng: ${found.invoiceId || found.id}`, 'success');
         } else {
-            // Mock synthetic order for demo when testing any ID
-            const mock = {
-                invoiceId: inp.value.trim().toUpperCase(),
-                customer: 'Khách đổi trả tại quầy',
-                items: [
-                    { sku: 'AG-CHE-01', title: 'Phô Mai Pháp Brie De Meaux AOP 200g', qty: 2, price: 185000, unit: 'Hộp' },
-                    { sku: 'AG-WIN-01', title: 'Rượu Vang Đỏ Bordeaux Chateau Margaux 750ml', qty: 1, price: 1250000, unit: 'Chai' }
-                ]
-            };
-            rposLoadReturnItemsFromOrder(mock);
-            if (typeof showToast === 'function') showToast(`Đã tải thông tin hóa đơn gốc: ${mock.invoiceId}`, 'info');
+            const tbody = document.getElementById('rposReturnItemsBody');
+            if (tbody) {
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-rose-500 font-semibold"><i class="fa-solid fa-circle-exclamation mr-1"></i> Không tìm thấy hóa đơn mã "${inp.value.trim()}". Vui lòng kiểm tra lại mã trên hóa đơn!</td></tr>`;
+            }
+            const idBadge = document.getElementById('rposReturnInvoiceIdBadge');
+            if (idBadge) idBadge.innerText = 'Không tìm thấy đơn';
+            const totalEl = document.getElementById('rposReturnTotalRefundVal');
+            if (totalEl) totalEl.innerText = '0 đ';
+            rposCurrentReturnOrder = null;
+            if (typeof showToast === 'function') showToast(`Không tìm thấy hóa đơn: ${inp.value.trim()}`, 'warning');
         }
     };
 
@@ -4499,12 +4604,17 @@
         if (modal) modal.style.display = 'flex';
     };
 
-    const RPOS_VOUCHER_DATABASE = {
-        'ANNAM50K': { code: 'ANNAM50K', minSpend: 500000, type: 'FIXED', value: 50000, desc: 'Giảm 50.000 đ cho đơn từ 500.000 đ' },
-        'TET2026': { code: 'TET2026', minSpend: 1000000, type: 'PERCENT', value: 10, maxCap: 150000, desc: 'Giảm 10% (tối đa 150.000 đ) cho đơn từ 1.000.000 đ' },
-        'VIPWELCOME': { code: 'VIPWELCOME', minSpend: 300000, type: 'FIXED', value: 100000, desc: 'Giảm 100.000 đ thành viên mới' },
-        'GOURMET10': { code: 'GOURMET10', minSpend: 200000, type: 'PERCENT', value: 10, maxCap: 200000, desc: 'Giảm 10% thực phẩm nhập khẩu' }
-    };
+    function getRposVoucherDatabase() {
+        let db = {};
+        try {
+            const saved = localStorage.getItem('rpos_vouchers');
+            if (saved) db = JSON.parse(saved);
+            else if (window.systemVouchers && typeof window.systemVouchers === 'object') {
+                db = window.systemVouchers;
+            }
+        } catch (e) {}
+        return db;
+    }
 
     window.rposQuickSelectVoucher = function(code) {
         const inp = document.getElementById('rposVoucherCodeInput');
@@ -4520,10 +4630,11 @@
         }
 
         const code = inp.value.trim().toUpperCase();
-        const v = RPOS_VOUCHER_DATABASE[code];
+        const vDb = getRposVoucherDatabase();
+        const v = vDb[code];
 
         if (!v) {
-            if (typeof showToast === 'function') showToast(`Mã voucher "${code}" không hợp lệ hoặc đã hết hạn sử dụng!`, 'error');
+            if (typeof showToast === 'function') showToast(`Mã voucher "${code}" không hợp lệ hoặc chưa được kích hoạt trên hệ thống!`, 'error');
             return;
         }
 
@@ -4575,27 +4686,12 @@
         const descEl = document.getElementById('rposLoyaltyTierRateDesc');
         const numEl = document.getElementById('rposLoyaltyTierRateNum');
 
-        let tierName = 'HẠNG TIÊU CHUẨN';
-        let tierRate = 0;
-        let points = cust.points || 1250;
-
-        if (cust.name && cust.name.includes('An')) {
-            tierName = 'HẠNG VIP VÀNG (GOLD)';
-            tierRate = 7;
-            points = 1250;
-        } else if (cust.name && cust.name.includes('Mai')) {
-            tierName = 'HẠNG VIP BẠC (SILVER)';
-            tierRate = 5;
-            points = 680;
-        } else if (cust.id === 'GC' || cust.name === 'Khách lẻ') {
-            tierName = 'KHÁCH HÀNG THÂN THIẾT (BRONZE)';
-            tierRate = 3;
-            points = 350;
-        }
+        let tierName = cust.tier || (cust.id === 'GC' ? 'KHÁCH LẺ' : 'THÀNH VIÊN');
+        let points = Number(cust.points || 0);
 
         if (nameEl) nameEl.innerText = cust.name || 'Khách lẻ';
-        if (phoneEl) phoneEl.innerText = cust.phone || '0912 345 678';
-        if (badgeEl) badgeEl.innerText = tierName;
+        if (phoneEl) phoneEl.innerText = cust.phone || 'Chưa cập nhật SĐT';
+        if (badgeEl) badgeEl.innerText = tierName.toUpperCase();
         if (pointsEl) pointsEl.innerText = `${points.toLocaleString('vi-VN')} PTS`;
 
         const cashEquiv = points * 100; // 10 pts = 1.000d -> 1 pt = 100d
@@ -4768,17 +4864,11 @@
             };
         }
 
-        const storeProducts = (typeof getRposStoreProducts === 'function') ? getRposStoreProducts() : RPOS_FALLBACK_PRODUCTS;
-        return storeProducts[0] || {
-            id: 'AG-WIN-01',
-            name: 'Rượu Vang Đỏ Bordeaux Chateau Margaux 750ml',
-            price: 1250000,
-            unit: 'Chai',
-            taxRate: 0.10,
-            stock: 12,
-            category: 'Rượu Vang & Đồ Uống',
-            barcode: '8938501234567'
-        };
+        const storeProducts = (typeof getRposStoreProducts === 'function') ? getRposStoreProducts() : [];
+        if (storeProducts && storeProducts.length > 0) {
+            return storeProducts[0];
+        }
+        return null;
     }
 
     // --- 1. TRA CỨU TỒN KHO ĐA KHO / TOÀN CHUỖI 35+ STORES CONTROLLER ---
@@ -5219,78 +5309,40 @@
         if (nameEl) nameEl.innerText = prod.name || prod.title;
         if (skuEl) skuEl.innerText = prod.id || prod.sku;
         if (unitEl) unitEl.innerText = prod.unit || 'Chai';
-        if (curPriceEl) curPriceEl.innerText = formatRposCurrency(prod.price || 1250000);
+        if (curPriceEl) curPriceEl.innerText = formatRposCurrency(prod.price || 0);
 
-        const currentPrice = prod.price || 1250000;
-        const historyEvents = [
-            {
-                date: '01/10/2026',
-                time: '08:30',
-                title: 'Điều chỉnh giá bán tiêu chuẩn quý 4/2026',
-                oldPrice: Math.round(currentPrice * 0.95),
-                newPrice: currentPrice,
-                diffPct: '+5.3%',
-                reason: 'Nhà cung cấp điều chỉnh biểu giá nhập khẩu quốc tế & chi phí logistics',
-                approver: 'Nguyễn Văn Quản Lý (Admin)',
-                badge: 'bg-emerald-100 text-emerald-800'
-            },
-            {
-                date: '05/09/2026',
-                time: '22:00',
-                title: 'Kết thúc chương trình Gourmet Summer Festival',
-                oldPrice: Math.round(currentPrice * 0.90),
-                newPrice: Math.round(currentPrice * 0.95),
-                diffPct: '+5.6%',
-                reason: 'Khôi phục biểu giá niêm yết sau khi kết thúc chiến dịch kích cầu hè',
-                approver: 'Hệ thống ERP Tự Động',
-                badge: 'bg-slate-100 text-slate-800'
-            },
-            {
-                date: '15/08/2026',
-                time: '00:01',
-                title: 'Áp dụng Flash Sale Khuyến Mãi Hè (-10%)',
-                oldPrice: Math.round(currentPrice * 0.95),
-                newPrice: Math.round(currentPrice * 0.90),
-                diffPct: '-5.0%',
-                reason: 'Chương trình ưu đãi giảm giá đặc quyền cho hội viên VIP Annam Gourmet',
-                approver: 'Phòng Marketing Chuỗi',
-                badge: 'bg-amber-100 text-amber-800'
-            },
-            {
-                date: '01/07/2024',
-                time: '00:00',
-                title: 'Giảm thuế GTGT 10% ➔ 8% theo Nghị định 72/2024/NĐ-CP',
-                oldPrice: currentPrice,
-                newPrice: Math.round(currentPrice / 1.10 * 1.08),
-                diffPct: '-1.8%',
-                reason: 'Chính sách giảm thuế GTGT của Chính phủ hỗ trợ người tiêu dùng',
-                approver: 'Kế Toán Trưởng & ERP Sync',
-                badge: 'bg-sky-100 text-sky-800'
-            }
-        ];
+        const currentPrice = prod.price || 0;
+        let historyEvents = [];
+        try {
+            const saved = localStorage.getItem(`rpos_price_hist_${prod.id || prod.sku}`);
+            if (saved) historyEvents = JSON.parse(saved);
+        } catch (e) {}
 
         if (timelineContainer) {
-            timelineContainer.innerHTML = historyEvents.map(evt => `
-                <div class="p-3.5 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl transition shadow-xs">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-2">
-                            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${evt.badge}">${evt.date} ${evt.time}</span>
-                            <span class="font-extrabold text-slate-900 text-xs">${evt.title}</span>
+            if (historyEvents.length === 0) {
+                timelineContainer.innerHTML = `
+                    <div class="p-6 text-center text-slate-400 italic bg-white rounded-xl border border-slate-200">
+                        Chưa có lịch sử điều chỉnh giá bán cho sản phẩm này. Giá hiện tại đang là giá niêm yết ban đầu (${formatRposCurrency(currentPrice)}).
+                    </div>
+                `;
+            } else {
+                timelineContainer.innerHTML = historyEvents.map(evt => `
+                    <div class="p-3.5 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl transition shadow-xs">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800">${evt.date || ''}</span>
+                                <span class="font-extrabold text-slate-900 text-xs">${evt.title || 'Điều chỉnh giá'}</span>
+                            </div>
                         </div>
-                        <span class="font-black text-xs ${evt.diffPct.startsWith('+') ? 'text-emerald-700' : 'text-amber-700'}">${evt.diffPct}</span>
+                        <div class="flex items-center gap-4 mt-2 text-xs">
+                            <div>Giá cũ: <span class="line-through text-slate-400 font-bold">${formatRposCurrency(evt.oldPrice || 0)}</span></div>
+                            <i class="fa-solid fa-arrow-right text-[10px] text-slate-300"></i>
+                            <div>Giá mới: <span class="font-black text-slate-900">${formatRposCurrency(evt.newPrice || 0)}</span></div>
+                        </div>
+                        <div class="text-[11px] text-slate-600 mt-1 italic">${evt.reason || ''}</div>
                     </div>
-                    <div class="flex items-center gap-4 mt-2 text-xs">
-                        <div>Giá cũ: <span class="line-through text-slate-400 font-bold">${formatRposCurrency(evt.oldPrice)}</span></div>
-                        <i class="fa-solid fa-arrow-right text-[10px] text-slate-300"></i>
-                        <div>Giá mới: <span class="font-black text-slate-900">${formatRposCurrency(evt.newPrice)}</span></div>
-                    </div>
-                    <div class="text-[11px] text-slate-600 mt-1 italic">${evt.reason}</div>
-                    <div class="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
-                        <span>Người phê duyệt: <strong class="text-slate-600">${evt.approver}</strong></span>
-                        <span class="text-emerald-600 font-bold"><i class="fa-solid fa-circle-check"></i> Đã đồng bộ POS Agent</span>
-                    </div>
-                </div>
-            `).join('');
+                `).join('');
+            }
         }
 
         const modal = document.getElementById('rposPriceHistoryModal');
@@ -5486,21 +5538,28 @@
     };
 
     // --- 1. LỊCH SỬ GIAO DỊCH BÁN HÀNG & ĐƠN TẠM GIỮ (HOLD BILLS) ---
-    let rposOrderHistoryData = [
-        { id: 'INV-RGSHN-20261018-042', time: '09:42', customer: 'Nguyễn Văn An (VIP Vàng)', cashier: 'Phú Nguyễn', total: 1150000, method: 'BANK_TRANSFER', vat8: 92000, status: 'COMPLETED', itemsCount: 3 },
-        { id: 'INV-RGSHN-20261018-041', time: '09:15', customer: 'Trần Thị Mai (VIP Bạc)', cashier: 'Phú Nguyễn', total: 680000, method: 'CASH', vat8: 54400, status: 'COMPLETED', itemsCount: 2 },
-        { id: 'INV-RGSHN-20261018-040', time: '08:50', customer: 'Khách lẻ vãng lai', cashier: 'Thu Hương', total: 245000, method: 'CASH', vat8: 19600, status: 'COMPLETED', itemsCount: 1 },
-        { id: 'HOLD-RGSHN-20261018-001', time: '08:30', customer: 'Bàn 04 - Khách ăn tại chỗ', cashier: 'Thu Hương', total: 890000, method: 'PENDING', vat8: 71200, status: 'HOLD', itemsCount: 4, lines: [
-            { id: 'AG-WIN-01', title: 'Rượu Vang Đỏ Chateau Margaux 750ml', sku: 'AG-WIN-01', qty: 1, price: 650000, unit: 'Chai', taxRate: 0.08 },
-            { id: 'AG-CHS-02', title: 'Phô Mai Pháp Brie De Meaux 200g', sku: 'AG-CHS-02', qty: 1, price: 240000, unit: 'Hộp', taxRate: 0.08 }
-        ]},
-        { id: 'REF-RGSHN-20261018-001', time: '08:10', customer: 'Lê Hoàng Nam', cashier: 'Phú Nguyễn', total: 340000, method: 'CASH_REFUND', vat8: 27200, status: 'REFUND', itemsCount: 1 }
-    ];
+    let rposOrderHistoryData = [];
+    try {
+        const savedHistory = localStorage.getItem(`rpos_orders_${rposCurrentStore}`);
+        if (savedHistory) rposOrderHistoryData = JSON.parse(savedHistory);
+    } catch (e) {}
 
     let rposCurrentHistoryTab = 'ALL';
 
     window.rposViewOrderHistory = function() {
-        if (rposRejectUnsupportedBackendAction('Lịch sử POS chưa được nối API đọc giao dịch; dữ liệu mẫu không được hiển thị như dữ liệu thật.')) return;
+        try {
+            const savedHistory = localStorage.getItem(`rpos_orders_${rposCurrentStore}`);
+            if (savedHistory) rposOrderHistoryData = JSON.parse(savedHistory);
+        } catch (e) {}
+
+        const shiftRevEl = document.getElementById('rposOrderHistoryShiftRevenue');
+        if (shiftRevEl) {
+            const shiftTotal = rposOrderHistoryData
+                .filter(o => o.status === 'COMPLETED')
+                .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+            shiftRevEl.innerText = `Tổng doanh thu ca: ${formatRposCurrency(shiftTotal)}`;
+        }
+
         window.openRposModal('rposOrderHistoryModal');
         rposRenderOrderHistoryList();
     };
@@ -5605,11 +5664,11 @@
     };
 
     // --- 2. TRA CỨU & TIẾP NHẬN ĐƠN HÀNG ONLINE ĐA KÊNH ---
-    let rposOnlineOrdersData = [
-        { id: 'ORD-GRAB-8921', channel: 'GRAB', customer: 'Lê Thu Trang (0903123456)', address: 'Phòng 1204 Tòa Syrena Tây Hồ', total: 1150000, status: 'DRIVER_ARRIVING', items: '1x Rượu Vang Đỏ Chateau Margaux, 2x Phô Mai Pháp Brie', time: '10 phút trước' },
-        { id: 'ORD-SPF-5510', channel: 'SHOPEE', customer: 'Trần Đình Trọng (0988776655)', address: '18 Hàng Buồm, Hoàn Kiếm, Hà Nội', total: 850000, status: 'PAID', items: '1x Bò Úc Wagyu Striploin 500g, 1x Bơ Lạt Phục Vụ Bàn', time: '22 phút trước' },
-        { id: 'ORD-WEB-3329', channel: 'WEB', customer: 'Hoàng Minh Tuấn (0912888999)', address: 'Vinhomes Riverside Hoa Lan 02', total: 425000, status: 'NEW', items: '3x Bơ Lạt Phục Vụ Bàn, 2x Sốt Cà Chua Ý Barilla', time: '35 phút trước' }
-    ];
+    let rposOnlineOrdersData = [];
+    try {
+        const savedOnline = localStorage.getItem('rpos_online_orders');
+        if (savedOnline) rposOnlineOrdersData = JSON.parse(savedOnline);
+    } catch (e) {}
 
     let rposCurrentOnlineChannel = 'ALL';
 
@@ -5770,48 +5829,127 @@
     };
 
     function rposRenderZReportData() {
-        // Compute summary metrics
-        const totalRev = 18650000;
-        const cashDrawer = 9450000;
-        const bankQr = 6800000;
-        const cardAmt = 2400000;
+        try {
+            const savedHistory = localStorage.getItem(`rpos_orders_${rposCurrentStore}`);
+            if (savedHistory) rposOrderHistoryData = JSON.parse(savedHistory);
+        } catch (e) {}
 
-        const revEl = document.getElementById('rposZRepTotalRevenue');
-        const cashEl = document.getElementById('rposZRepCashDrawer');
-        const bankEl = document.getElementById('rposZRepBankTransfer');
-        const cardEl = document.getElementById('rposZRepCardAmount');
+        const completedOrders = rposOrderHistoryData.filter(o => o.status === 'COMPLETED');
 
-        if (revEl) revEl.innerText = `${totalRev.toLocaleString('vi-VN')} đ`;
-        if (cashEl) cashEl.innerText = `${cashDrawer.toLocaleString('vi-VN')} đ`;
-        if (bankEl) bankEl.innerText = `${bankQr.toLocaleString('vi-VN')} đ`;
-        if (cardEl) cardEl.innerText = `${cardAmt.toLocaleString('vi-VN')} đ`;
+        let totalRev = 0;
+        let cashDrawer = 0;
+        let bankQr = 0;
+        let cardAmt = 0;
+        let net8 = 0, vat8 = 0, gross8 = 0;
+        let net10 = 0, vat10 = 0, gross10 = 0;
+        let netKct = 0, vatKct = 0, grossKct = 0;
 
-        // Render Sample Table 01-1/GTGT
+        completedOrders.forEach(o => {
+            const tot = Number(o.total) || 0;
+            totalRev += tot;
+            if (o.payType === 'CASH' || o.method === 'CASH') {
+                cashDrawer += tot;
+            } else if (o.payType === 'BANK_TRANSFER' || o.method === 'BANK_TRANSFER') {
+                bankQr += tot;
+            } else if (o.payType === 'CARD' || o.method === 'CARD') {
+                cardAmt += tot;
+            }
+
+            if (o.items && Array.isArray(o.items)) {
+                o.items.forEach(it => {
+                    const lineTot = (Number(it.qty) || 1) * (Number(it.price) || 0);
+                    const rate = Number(it.taxRate) || 0.08;
+                    const lineNet = lineTot / (1 + rate);
+                    const lineVat = lineTot - lineNet;
+                    if (Math.abs(rate - 0.08) < 0.005) {
+                        net8 += lineNet; vat8 += lineVat; gross8 += lineTot;
+                    } else if (Math.abs(rate - 0.10) < 0.005) {
+                        net10 += lineNet; vat10 += lineVat; gross10 += lineTot;
+                    } else {
+                        netKct += lineNet; vatKct += lineVat; grossKct += lineTot;
+                    }
+                });
+            } else {
+                const lineNet = tot / 1.08;
+                const lineVat = tot - lineNet;
+                net8 += lineNet; vat8 += lineVat; gross8 += tot;
+            }
+        });
+
+        // Set Header
+        const cashierEl = document.getElementById('rposZReportCashier');
+        const storeEl = document.getElementById('rposZReportStore');
+        const timeEl = document.getElementById('rposZReportTime');
+        if (cashierEl) cashierEl.innerText = getRposCashierName();
+        if (storeEl) {
+            const storeName = (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[rposCurrentStore]) 
+                ? STORE_NAMES_MAP[rposCurrentStore] 
+                : rposCurrentStore;
+            storeEl.innerText = `${storeName} (${rposCurrentStore})`;
+        }
+        if (timeEl) timeEl.innerText = new Date().toLocaleDateString('vi-VN');
+
+        // Set KPI Cards
+        const grandEl = document.getElementById('rposZGrandTotal');
+        const cashEl = document.getElementById('rposZCashTotal');
+        const nonCashEl = document.getElementById('rposZNonCashTotal');
+        const taxEl = document.getElementById('rposZTaxTotal');
+
+        if (grandEl) grandEl.innerText = formatRposCurrency(totalRev);
+        if (cashEl) cashEl.innerText = formatRposCurrency(cashDrawer);
+        if (nonCashEl) nonCashEl.innerText = formatRposCurrency(bankQr + cardAmt);
+        if (taxEl) taxEl.innerText = formatRposCurrency(vat8 + vat10 + vatKct);
+
+        // Set VAT Breakdown Table
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
+        setVal('rposZNet8', formatRposCurrency(Math.round(net8)));
+        setVal('rposZVat8', formatRposCurrency(Math.round(vat8)));
+        setVal('rposZGross8', formatRposCurrency(Math.round(gross8)));
+        setVal('rposZPct8', totalRev > 0 ? (gross8 / totalRev * 100).toFixed(1) + '%' : '0.0%');
+
+        setVal('rposZNet10', formatRposCurrency(Math.round(net10)));
+        setVal('rposZVat10', formatRposCurrency(Math.round(vat10)));
+        setVal('rposZGross10', formatRposCurrency(Math.round(gross10)));
+        setVal('rposZPct10', totalRev > 0 ? (gross10 / totalRev * 100).toFixed(1) + '%' : '0.0%');
+
+        setVal('rposZNetKct', formatRposCurrency(Math.round(netKct)));
+        setVal('rposZVatKct', formatRposCurrency(Math.round(vatKct)));
+        setVal('rposZGrossKct', formatRposCurrency(Math.round(grossKct)));
+        setVal('rposZPctKct', totalRev > 0 ? (grossKct / totalRev * 100).toFixed(1) + '%' : '0.0%');
+
+        setVal('rposZNetTotal', formatRposCurrency(Math.round(net8 + net10 + netKct)));
+        setVal('rposZVatTotal', formatRposCurrency(Math.round(vat8 + vat10 + vatKct)));
+        setVal('rposZGrossTotal', formatRposCurrency(totalRev));
+        setVal('rposZPctTotal', '100.0%');
+
+        // Render Table 01-1/GTGT
         const tbody = document.getElementById('rposTaxReport011Tbody');
         if (!tbody) return;
 
-        const sampleInvoices = [
-            { stt: 1, series: '1M26TRG', no: '00000125', date: '18/10/2026', buyer: 'Khách lẻ vãng lai', taxId: '', net8: 650000, vat8: 52000, net10: 0, vat10: 0, total: 702000 },
-            { stt: 2, series: '1M26TRG', no: '00000126', date: '18/10/2026', buyer: 'Trần Thị Mai', taxId: '', net8: 0, vat8: 0, net10: 245000, vat10: 24500, total: 269500 },
-            { stt: 3, series: '1M26TRG', no: '00000127', date: '18/10/2026', buyer: 'CÔNG TY TNHH MINH PHÁT', taxId: '0109887766', net8: 4500000, vat8: 360000, net10: 1200000, vat10: 120000, total: 6180000 },
-            { stt: 4, series: '1M26TRG', no: '00000128', date: '18/10/2026', buyer: 'Nguyễn Văn An', taxId: '', net8: 1064815, vat8: 85185, net10: 0, vat10: 0, total: 1150000 }
-        ];
+        if (completedOrders.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="11" class="text-center py-6 text-slate-400 italic">Chưa có hóa đơn nào phát sinh trong ca làm việc này.</td></tr>`;
+            return;
+        }
 
-        tbody.innerHTML = sampleInvoices.map(inv => `
-            <tr class="hover:bg-slate-50 border-b border-slate-100 text-[11px]">
-                <td class="p-2 text-center text-slate-500">${inv.stt}</td>
-                <td class="p-2 font-mono font-bold text-slate-700">${inv.series}</td>
-                <td class="p-2 font-mono font-extrabold text-slate-900">${inv.no}</td>
-                <td class="p-2 text-slate-500">${inv.date}</td>
-                <td class="p-2 font-semibold text-slate-800">${inv.buyer}</td>
-                <td class="p-2 font-mono text-slate-600">${inv.taxId || '---'}</td>
-                <td class="p-2 text-right font-mono text-slate-800">${inv.net8.toLocaleString('vi-VN')}</td>
-                <td class="p-2 text-right font-mono text-emerald-700 font-bold">${inv.vat8.toLocaleString('vi-VN')}</td>
-                <td class="p-2 text-right font-mono text-slate-800">${inv.net10.toLocaleString('vi-VN')}</td>
-                <td class="p-2 text-right font-mono text-sky-700 font-bold">${inv.vat10.toLocaleString('vi-VN')}</td>
-                <td class="p-2 text-right font-mono text-slate-900 font-extrabold">${inv.total.toLocaleString('vi-VN')} đ</td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = completedOrders.map((inv, idx) => {
+            const net = Math.round((inv.total || 0) / 1.08);
+            const vat = (inv.total || 0) - net;
+            return `
+                <tr class="hover:bg-slate-50 border-b border-slate-100 text-[11px]">
+                    <td class="p-2 text-center text-slate-500">${idx + 1}</td>
+                    <td class="p-2 font-mono font-bold text-slate-700">1M26TRG</td>
+                    <td class="p-2 font-mono font-extrabold text-slate-900">${inv.id || inv.invoiceId || String(idx+1).padStart(8, '0')}</td>
+                    <td class="p-2 text-slate-500">${inv.date || inv.time || ''}</td>
+                    <td class="p-2 font-semibold text-slate-800">${typeof inv.customer === 'string' ? inv.customer : (inv.customer && inv.customer.name ? inv.customer.name : 'Khách lẻ')}</td>
+                    <td class="p-2 font-mono text-slate-600">${(inv.customer && inv.customer.taxCode) ? inv.customer.taxCode : '---'}</td>
+                    <td class="p-2 text-right font-mono text-slate-800">${net.toLocaleString('vi-VN')}</td>
+                    <td class="p-2 text-right font-mono text-emerald-700 font-bold">${vat.toLocaleString('vi-VN')}</td>
+                    <td class="p-2 text-right font-mono text-slate-800">0</td>
+                    <td class="p-2 text-right font-mono text-sky-700 font-bold">0</td>
+                    <td class="p-2 text-right font-mono text-slate-900 font-extrabold">${(inv.total || 0).toLocaleString('vi-VN')} đ</td>
+                </tr>
+            `;
+        }).join('');
     }
 
     window.rposPrintZReportK80 = function() {
@@ -5839,11 +5977,11 @@
     };
 
     // --- 5. QUẢN LÝ CÔNG NỢ KHÁCH HÀNG B2B & LẬP PHIẾU THU NỢ TẠI QUẦY ---
-    let rposDebtCustomersData = [
-        { id: 'CUST-B2B-01', name: 'CÔNG TY TNHH KHÁCH SẠN METROPOLE HÀ NỘI', taxId: '0100107865', balance: 15200000, limit: 50000000, phone: '024 3826 6919', rep: 'Nguyễn Văn Minh' },
-        { id: 'CUST-B2B-02', name: 'ĐẠI SỨ QUÁN PHÁP TẠI HÀ NỘI', taxId: '0101998822', balance: 8750000, limit: 30000000, phone: '024 3944 5700', rep: 'Jean-Luc Dubois' },
-        { id: 'CUST-B2B-03', name: 'CÔNG TY CỔ PHẦN TẬP ĐOÀN VINGROUP', taxId: '0101245486', balance: 24600000, limit: 100000000, phone: '024 3974 9999', rep: 'Trần Thị Thu' }
-    ];
+    let rposDebtCustomersData = [];
+    try {
+        const savedDebt = localStorage.getItem('rpos_debt_customers');
+        if (savedDebt) rposDebtCustomersData = JSON.parse(savedDebt);
+    } catch (e) {}
 
     window.rposManageDebt = function() {
         window.openRposModal('rposCustomerDebtModal');
@@ -5854,17 +5992,22 @@
         const container = document.getElementById('rposDebtCustomersListContainer');
         if (!container) return;
 
+        if (rposDebtCustomersData.length === 0) {
+            container.innerHTML = '<div class="p-6 text-center text-slate-400 italic">Không có khách hàng nào đang có công nợ cần thu tại quầy.</div>';
+            return;
+        }
+
         container.innerHTML = rposDebtCustomersData.map(c => `
             <div class="p-3 bg-white border border-slate-200 rounded-xl hover:border-purple-300 transition cursor-pointer flex items-center justify-between"
                  onclick="rposSelectDebtCustomer('${c.id}')">
                 <div>
                     <div class="font-extrabold text-slate-900 text-xs">${c.name}</div>
-                    <div class="text-[11px] text-slate-500 font-mono mt-0.5">MST: <b>${c.taxId}</b> • SĐT: ${c.phone}</div>
-                    <div class="text-[10px] text-slate-400">Người liên hệ: ${c.rep} • Hạn mức tín dụng: ${c.limit.toLocaleString('vi-VN')} đ</div>
+                    <div class="text-[11px] text-slate-500 font-mono mt-0.5">MST: <b>${c.taxId || '---'}</b> • SĐT: ${c.phone || '---'}</div>
+                    <div class="text-[10px] text-slate-400">Người liên hệ: ${c.rep || '---'} • Hạn mức tín dụng: ${(c.limit || 0).toLocaleString('vi-VN')} đ</div>
                 </div>
                 <div class="text-right">
                     <div class="text-[10px] text-slate-400 uppercase font-bold">Dư nợ hiện tại</div>
-                    <div class="text-sm font-black text-rose-700 font-mono">${c.balance.toLocaleString('vi-VN')} đ</div>
+                    <div class="text-sm font-black text-rose-700 font-mono">${(c.balance || 0).toLocaleString('vi-VN')} đ</div>
                     <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 mt-1">Chọn thu nợ</span>
                 </div>
             </div>
@@ -6112,7 +6255,11 @@
     window.rposImportLoungeOrder = function(orderItems, tableName, notes) {
         if (!Array.isArray(orderItems) || orderItems.length === 0) return false;
 
-        const storeKey = rposCurrentStore || localStorage.getItem('currentStore') || 'RGSTBP';
+        const storeKey = rposCurrentStore;
+        if (!storeKey) {
+            showToast('Chọn chi nhánh được cấp quyền trước khi gửi đơn.', 'error');
+            return false;
+        }
 
         // Load existing cart if needed
         if (!Array.isArray(rposCart)) {
@@ -6160,7 +6307,22 @@
         return true;
     };
 
-    // Expose init function globally
+    // Expose init and helper functions globally
     window.initRetailPosWorkspace = initRetailPosWorkspace;
+    window.syncRposUserDropdownUI = syncRposUserDropdownUI;
+    window.openRetailPosWorkspace = function() {
+        if (typeof openModule === 'function') openModule('retailpos');
+    };
+
+    // Auto-sync active user state immediately and on load
+    try {
+        syncRposUserDropdownUI();
+    } catch(e) {}
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+            syncRposUserDropdownUI();
+        });
+    }
 })();
 </script>

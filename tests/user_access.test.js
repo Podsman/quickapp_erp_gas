@@ -99,10 +99,22 @@ function createHarness() {
             DigestAlgorithm: { SHA_256: 'SHA_256' },
             Charset: { UTF_8: 'UTF-8' },
             computeDigest(_algorithm, value) {
-                return Array.from(crypto.createHash('sha256').update(String(value)).digest());
+                const buf = Array.isArray(value) ? Buffer.from(value) : Buffer.from(String(value), 'utf8');
+                return Array.from(crypto.createHash('sha256').update(buf).digest()).map(b => (b > 127 ? b - 256 : b));
             },
-            computeHmacSha256Signature(value, key) {
-                return Array.from(crypto.createHmac('sha256', key).update(Buffer.from(value)).digest());
+            computeHmacSha256Signature(value, key, charset) {
+                if (Array.isArray(value) && (typeof key === 'string' || charset !== undefined)) {
+                    throw new Error('Exception: Tham số (number[],String,Utilities.Charset) không khớp với chữ ký của phương thức dành cho Utilities.computeHmacSha256Signature.');
+                }
+                if (Array.isArray(value) && value.some(b => b < -128 || b > 127)) {
+                    throw new Error('Exception: Cannot convert unsigned byte > 127 to Java Byte.');
+                }
+                if (Array.isArray(key) && key.some(b => b < -128 || b > 127)) {
+                    throw new Error('Exception: Cannot convert unsigned key byte > 127 to Java Byte.');
+                }
+                const keyBuf = Array.isArray(key) ? Buffer.from(key) : Buffer.from(String(key), 'utf8');
+                const valBuf = Array.isArray(value) ? Buffer.from(value) : Buffer.from(String(value), 'utf8');
+                return Array.from(crypto.createHmac('sha256', keyBuf).update(valBuf).digest()).map(b => (b > 127 ? b - 256 : b));
             },
             base64EncodeWebSafe(bytes) {
                 return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');

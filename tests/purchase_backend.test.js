@@ -68,6 +68,10 @@ class MockSpreadsheet {
         this.sheets = new Map();
         const users = this.insertSheet('Users');
         users.appendRow(Array.from({ length: 37 }, (_, index) => `Column${index}`));
+        const warehouses = this.insertSheet('Config_Warehouse');
+        warehouses.appendRow(['Store Name', 'Dept', 'Warehouse', 'Site']);
+        warehouses.appendRow(['Hanoi Centre', 'RGSTBP', 'S01_17 Kho Tổng Miền Bắc', 'HAN']);
+        warehouses.appendRow(['HCM Store', 'RGSHN', 'S02_14 Kho Tổng Miền Nam', 'HCM']);
         this.addUser('buyer', 'buyer', 'RGSTBP', 'active', 'RGSTBP');
         this.addUser('approver', 'manager', 'RGSTBP', 'active', 'RGSTBP');
         this.addUser('warehouse', 'warehouse', 'RGSTBP', 'active', 'RGSTBP');

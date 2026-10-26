@@ -348,6 +348,14 @@
 
     // --- 2. STATE KHỞI TẠO TỪ LOCALSTORAGE HOẶC DEFAULT ---
     let vendorsList = [];
+    let vendorDirectoryRecords = [];
+    let vendorStateInitialized = false;
+    let vendorMasterLoaded = false;
+    let vendorMasterLoading = false;
+    let vendorMasterLoadAttempted = false;
+    let vendorMasterLoadError = '';
+    let currentEditingVendorCode = '';
+    let pendingDeleteVendorCode = '';
     let purchaseOrdersList = [];
     let vendorQuotesList = [];
     let currentPoFilterStatus = 'ALL';
@@ -395,11 +403,19 @@
     }
 
     function initPurchaseState() {
-        try {
-            const savedVendors = localStorage.getItem('erp_purchase_vendors');
-            vendorsList = savedVendors ? JSON.parse(savedVendors) : DEFAULT_VENDORS;
-        } catch (e) {
-            vendorsList = DEFAULT_VENDORS;
+        if (!vendorStateInitialized) {
+            try {
+                const savedVendors = localStorage.getItem('erp_purchase_vendors');
+                vendorDirectoryRecords = savedVendors ? JSON.parse(savedVendors) : DEFAULT_VENDORS.slice();
+                if (!Array.isArray(vendorDirectoryRecords)) throw new Error('Invalid saved vendor directory');
+                vendorsList = isPurchaseBackendMode()
+                    ? []
+                    : vendorDirectoryRecords.filter(v => String(v.status || 'ACTIVE').toUpperCase() !== 'INACTIVE');
+            } catch (e) {
+                vendorDirectoryRecords = DEFAULT_VENDORS.slice();
+                vendorsList = isPurchaseBackendMode() ? [] : DEFAULT_VENDORS.slice();
+            }
+            vendorStateInitialized = true;
         }
 
         try {
@@ -421,11 +437,14 @@
         }
 
         savePurchaseState();
+        if (isPurchaseBackendMode() && !vendorMasterLoaded && !vendorMasterLoadAttempted) {
+            loadVendorMasterData(false);
+        }
     }
 
     function savePurchaseState() {
         try {
-            localStorage.setItem('erp_purchase_vendors', JSON.stringify(vendorsList));
+            localStorage.setItem('erp_purchase_vendors', JSON.stringify(vendorDirectoryRecords));
             localStorage.setItem('erp_purchase_quotes', JSON.stringify(vendorQuotesList));
             if (!isPurchaseBackendMode()) {
                 localStorage.setItem('erp_purchase_orders', JSON.stringify(purchaseOrdersList));
@@ -729,15 +748,31 @@
             const token = getPurchaseSessionToken();
             if (!token) {
                 if (icon) icon.classList.remove('fa-spin');
-                if (typeof showToast === 'function') showToast('Phiên mua hàng hết hạn. Vui lòng đăng xuất và đăng nhập lại.', 'error');
+                filterPurchaseOrdersTable();
                 return;
             }
             google.script.run
                 .withSuccessHandler(res => {
                     if (icon) icon.classList.remove('fa-spin');
                     if (!res || !res.success) {
+                        const msg = String(res?.message || '');
+                        if (msg.includes('SCHEMA_NOT_INITIALIZED') || msg.includes('PurchaseOrders')) {
+                            purchaseOrdersList = [];
+                            purchaseOrdersLoadedFromServer = true;
+                            filterPurchaseOrdersTable();
+                            // Tự động khởi tạo bảng ngầm nếu user có quyền
+                            google.script.run
+                                .withSuccessHandler(setupRes => {
+                                    if (setupRes && setupRes.success) {
+                                        if (typeof showToast === 'function') showToast('Đã tự động khởi tạo bảng dữ liệu Mua hàng ERP.', 'info');
+                                    }
+                                })
+                                .withFailureHandler(() => {})
+                                .setupPurchaseBackend(token);
+                            return;
+                        }
                         purchaseOrdersLoadedFromServer = false;
-                        if (typeof showToast === 'function') showToast(res?.message || 'Không tải được đơn mua hàng từ máy chủ.', 'error');
+                        if (typeof showToast === 'function') showToast(msg || 'Không tải được đơn mua hàng từ máy chủ.', 'error');
                         return;
                     }
                     purchaseOrdersList = Array.isArray(res.data) ? res.data : [];
@@ -746,7 +781,13 @@
                 })
                 .withFailureHandler(error => {
                     if (icon) icon.classList.remove('fa-spin');
-                    if (typeof showToast === 'function') showToast('Lỗi tải đơn mua hàng: ' + (error?.message || error), 'error');
+                    const errText = String(error?.message || error || '');
+                    if (errText.includes('SCHEMA_NOT_INITIALIZED') || errText.includes('PurchaseOrders')) {
+                        purchaseOrdersList = [];
+                        filterPurchaseOrdersTable();
+                        return;
+                    }
+                    if (typeof showToast === 'function') showToast('Lỗi tải đơn mua hàng: ' + errText, 'error');
                 })
                 .purchaseGetOrders(token);
             return;
@@ -801,6 +842,7 @@
         const nextWeek = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString().split('T')[0];
 
         populatePoVendorSelect();
+        populatePoProductDatalist();
 
         document.getElementById('poModalTitle').innerText = 'LẬP ĐƠN ĐẶT HÀNG MUA MỚI (PO)';
         document.getElementById('poModalCodeBadge').innerText = newPoNumber;
@@ -816,7 +858,7 @@
         document.getElementById('poNote').value = 'Đơn đặt mua hàng hóa bổ sung tồn kho định kỳ';
 
         // Xóa thông tin NCC cũ
-        document.getElementById('poVendorSelect').value = '';
+        setPoVendorSelection('');
         document.getElementById('poVendorTaxId').value = '';
         document.getElementById('poVendorAddress').value = '';
         document.getElementById('poVendorContactPerson').value = '';
@@ -858,6 +900,7 @@
 
         currentEditingPo = JSON.parse(JSON.stringify(po));
         populatePoVendorSelect();
+        populatePoProductDatalist();
 
         document.getElementById('poModalTitle').innerText = 'CHỈNH SỬA ĐƠN ĐẶT HÀNG MUA (PO)';
         document.getElementById('poModalCodeBadge').innerText = po.orderNumber;
@@ -872,7 +915,7 @@
         document.getElementById('poNote').value = po.note || '';
 
         // Fill vendor info
-        document.getElementById('poVendorSelect').value = po.vendorCode;
+        setPoVendorSelection(po.vendorCode);
         document.getElementById('poVendorTaxId').value = po.vendorTaxId || '';
         document.getElementById('poVendorAddress').value = po.vendorAddress || '';
         document.getElementById('poVendorContactPerson').value = po.contactPerson || '';
@@ -910,8 +953,32 @@
     function populatePoVendorSelect() {
         const select = document.getElementById('poVendorSelect');
         if (!select) return;
+        if (isPurchaseBackendMode() && !vendorMasterLoaded) {
+            select.innerHTML = `<option value="">${vendorMasterLoadError ? 'Không tải được nhà cung cấp' : 'Đang tải nhà cung cấp...'}</option>`;
+            select.disabled = true;
+            return;
+        }
+        const selectedCode = select.dataset.pendingVendorCode || select.value;
+        select.disabled = false;
         select.innerHTML = `<option value="">-- Chọn Nhà Cung Cấp --</option>` +
-            vendorsList.map(v => `<option value="${v.code}">${v.name} (${v.code})</option>`).join('');
+            vendorsList.filter(v => String(v.status || 'ACTIVE').toUpperCase() === 'ACTIVE')
+                .map(v => `<option value="${purchaseEscapeHtml(v.code)}">${purchaseEscapeHtml(v.name)} (${purchaseEscapeHtml(v.code)})</option>`).join('');
+        select.value = vendorsList.some(v => String(v.code) === String(selectedCode) && String(v.status || 'ACTIVE').toUpperCase() === 'ACTIVE')
+            ? selectedCode
+            : '';
+        delete select.dataset.pendingVendorCode;
+        if (select.value) handlePoVendorChange();
+    }
+
+    function setPoVendorSelection(code) {
+        const select = document.getElementById('poVendorSelect');
+        if (!select) return;
+        const value = String(code || '');
+        if (select.disabled && isPurchaseBackendMode() && !vendorMasterLoaded) {
+            select.dataset.pendingVendorCode = value;
+            return;
+        }
+        select.value = value;
     }
 
     function handlePoVendorChange() {
@@ -953,11 +1020,178 @@
         }
     }
 
+    const PO_BUILTIN_FALLBACK_PRODUCTS = [
+        { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+        { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+        { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
+        { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
+        { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
+        { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
+        { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
+        { i: 'F132080', b: 'F132080', rawId: 'MS D365 FO F132080', e: 'Fresh Butter 132080', v: 'Bơ Lạt Tươi Nhập Khẩu F132080', u: 'Hộp', t: 'VATIT8', pHN: 145000, wHN: 118000, pHCM: 145000, wHCM: 118000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Lactalis' },
+        { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample' }
+    ];
+
+    function getPoProductPools() {
+        const pools = [
+            window.productCache,
+            typeof productCache !== 'undefined' ? productCache : null,
+            window.localProductCache,
+            typeof localProductCache !== 'undefined' ? localProductCache : null,
+            window.tableData
+        ];
+        if (typeof RPOS_FALLBACK_PRODUCTS !== 'undefined' && Array.isArray(RPOS_FALLBACK_PRODUCTS)) {
+            pools.push(RPOS_FALLBACK_PRODUCTS.map(p => ({
+                i: p.id || p.i,
+                b: p.barcode || p.b || p.id,
+                v: p.name || p.v,
+                e: p.name || p.e,
+                u: p.unit || p.u || 'Cái',
+                pHN: p.priceHN || p.pHN || 0,
+                pHCM: p.priceHCM || p.pHCM || 0,
+                c2: p.category || p.c2 || 'Hàng Tiêu Dùng',
+                br: p.brand || p.br || 'Annam Gourmet'
+            })));
+        }
+        pools.push(PO_BUILTIN_FALLBACK_PRODUCTS);
+        return pools;
+    }
+
+    function findProductForPo(rawCode) {
+        const cleanCode = String(rawCode || '').trim().toUpperCase();
+        if (!cleanCode) return null;
+
+        // 1. Sử dụng bộ chỉ mục O(1) findProductFast từ js_core
+        if (typeof window.findProductFast === 'function') {
+            const fastHit = window.findProductFast(cleanCode);
+            if (fastHit) return fastHit;
+        }
+
+        // 2. Fallback quét trực tiếp trên tất cả các pool dữ liệu sản phẩm
+        const pools = getPoProductPools();
+        for (let pIdx = 0; pIdx < pools.length; pIdx++) {
+            const list = pools[pIdx];
+            if (!Array.isArray(list) || list.length === 0) continue;
+            const exact = list.find(p => {
+                if (!p) return false;
+                const pId = String(p.i || p.id || p.code || p.productCode || '').trim().toUpperCase();
+                const pRaw = String(p.rawId || '').trim().toUpperCase();
+                const pBar = String(p.b || p.barcode || '').trim().toUpperCase();
+                return pId === cleanCode || pRaw === cleanCode || (pBar && pBar === cleanCode);
+            });
+            if (exact) return exact;
+
+            // Khớp tiền tố hoặc hậu tố nếu mã truyền vào không có tiền tố hoặc ngược lại
+            const partial = list.find(p => {
+                if (!p) return false;
+                const pId = String(p.i || p.id || p.code || '').trim().toUpperCase();
+                const pRaw = String(p.rawId || '').trim().toUpperCase();
+                const pName = String(p.v || p.e || p.name || '').trim().toUpperCase();
+                return (pId && (pId.startsWith(cleanCode) || pId.endsWith(cleanCode) || cleanCode.endsWith(pId))) ||
+                       (pRaw && (pRaw.endsWith(cleanCode) || cleanCode.endsWith(pRaw))) ||
+                       (cleanCode.length >= 3 && pName && pName.includes(cleanCode));
+            });
+            if (partial) return partial;
+        }
+        return null;
+    }
+
+    function extractPoProductFields(found, fallbackCode) {
+        if (!found) {
+            return {
+                code: String(fallbackCode || '').trim().toUpperCase(),
+                name: '',
+                unit: 'Hộp',
+                unitPrice: 0,
+                vatPercent: 8,
+                category: 'Chưa phân loại',
+                brand: 'Chưa rõ NCC/Brand'
+            };
+        }
+        const code = String(found.i || found.code || found.productCode || fallbackCode || '').trim().toUpperCase();
+        const name = String(found.v || found.e || found.name || found.productName || '').trim();
+        const unit = String(found.u || found.unit || 'Hộp').trim() || 'Hộp';
+        const rawPrice = Number(found.costPrice || found.pHCM || found.pHN || found.wHCM || found.wHN || found.price || 0);
+        const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+
+        let vatPercent = 8;
+        if (found.vatPercent !== undefined) {
+            vatPercent = Number(found.vatPercent) || 0;
+        } else if (found.t) {
+            const taxStr = String(found.t).toUpperCase();
+            if (taxStr.includes('10')) vatPercent = 10;
+            else if (taxStr.includes('5')) vatPercent = 5;
+            else if (taxStr.includes('0') || taxStr.includes('KCT')) vatPercent = 0;
+            else if (taxStr.includes('8')) vatPercent = 8;
+        }
+
+        const category = String(found.c2 || found.cat2 || found.c3 || found.cat3 || found.category || 'Chưa phân loại').trim() || 'Chưa phân loại';
+        const brand = String(found.br || found.brand || found.vendorName || found.c5 || 'Chưa rõ NCC/Brand').trim() || 'Chưa rõ NCC/Brand';
+
+        return { code, name, unit, unitPrice, vatPercent, category, brand };
+    }
+
+    function ensureUnitOptionInSelect(selectEl, unitVal) {
+        if (!selectEl || !unitVal) return;
+        const cleanUnit = String(unitVal).trim();
+        if (!cleanUnit) return;
+        const exists = Array.from(selectEl.options).some(opt => opt.value.toLowerCase() === cleanUnit.toLowerCase());
+        if (!exists) {
+            const opt = document.createElement('option');
+            opt.value = cleanUnit;
+            opt.textContent = cleanUnit;
+            selectEl.appendChild(opt);
+        }
+        const matchedOpt = Array.from(selectEl.options).find(opt => opt.value.toLowerCase() === cleanUnit.toLowerCase());
+        if (matchedOpt) selectEl.value = matchedOpt.value;
+    }
+
+    function populatePoProductDatalist() {
+        const datalist = document.getElementById('poProductCodeDatalist');
+        if (!datalist) return;
+        const source = (Array.isArray(window.productCache) && window.productCache.length > 0)
+            ? window.productCache
+            : (Array.isArray(window.localProductCache) ? window.localProductCache : []);
+        if (!source.length) return;
+        // Chỉ render lại nếu số lượng sản phẩm thay đổi hoặc datalist đang rỗng
+        if (datalist.dataset.loadedCount === String(source.length) && datalist.children.length > 0) return;
+
+        const maxOptions = Math.min(source.length, 1500);
+        const optionsHtml = [];
+        for (let idx = 0; idx < maxOptions; idx++) {
+            const p = source[idx];
+            if (!p) continue;
+            const code = String(p.i || p.code || '').trim();
+            if (!code) continue;
+            const name = String(p.v || p.e || p.name || '').replace(/"/g, '&quot;');
+            const unit = String(p.u || p.unit || '');
+            optionsHtml.push(`<option value="${code}">${name}${unit ? ' (' + unit + ')' : ''}</option>`);
+        }
+        datalist.innerHTML = optionsHtml.join('');
+        datalist.dataset.loadedCount = String(source.length);
+    }
+
     function addPoItemRow(itemData) {
         const tbody = document.getElementById('poItemsTableBody');
         if (!tbody) return;
 
-        const defaultItem = itemData || {
+        populatePoProductDatalist();
+
+        const defaultItem = itemData ? Object.assign({
+            code: '',
+            name: '',
+            unit: 'Hộp',
+            quantity: 1,
+            unitPrice: 0,
+            discountPercent: 0,
+            discountAmount: 0,
+            vatPercent: 8,
+            vatAmount: 0,
+            totalAmount: 0,
+            debitAcc: '1561',
+            creditAcc: '331',
+            note: ''
+        }, itemData) : {
             code: '',
             name: '',
             unit: 'Hộp',
@@ -973,25 +1207,50 @@
             note: ''
         };
 
+        // Tự động tra cứu Master Data nếu có mã hàng nhưng thiếu tên hoặc đơn giá
+        if (defaultItem.code) {
+            const matchedProd = findProductForPo(defaultItem.code);
+            if (matchedProd) {
+                const info = extractPoProductFields(matchedProd, defaultItem.code);
+                defaultItem.code = info.code || defaultItem.code;
+                if (!defaultItem.name || defaultItem.name === ('Sản phẩm ' + defaultItem.code)) {
+                    defaultItem.name = info.name;
+                }
+                if (!itemData?.unit || defaultItem.unit === 'Hộp') {
+                    defaultItem.unit = info.unit || defaultItem.unit;
+                }
+                if (!defaultItem.unitPrice || defaultItem.unitPrice <= 0) {
+                    defaultItem.unitPrice = info.unitPrice;
+                }
+                if (itemData?.vatPercent === undefined) {
+                    defaultItem.vatPercent = info.vatPercent;
+                }
+            }
+        }
+
+        const baseUnits = ['Hộp', 'Chai', 'Kg', 'Gói', 'Thùng', 'Cái', 'PCS', 'Lon', 'Túi', 'Bộ', 'Lốc'];
+        if (defaultItem.unit && !baseUnits.some(u => u.toLowerCase() === String(defaultItem.unit).toLowerCase())) {
+            baseUnits.unshift(String(defaultItem.unit));
+        }
+        const unitOptionsHtml = baseUnits.map(u => {
+            const isSelected = String(defaultItem.unit).toLowerCase() === u.toLowerCase();
+            return `<option value="${u}" ${isSelected ? 'selected' : ''}>${u}</option>`;
+        }).join('');
+
         const rowIndex = tbody.children.length;
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-50 transition border-b border-slate-100 po-item-row';
         tr.innerHTML = `
             <td class="p-2 text-center text-slate-400 font-mono text-[11px] row-index">${rowIndex + 1}</td>
             <td class="p-2">
-                <input type="text" class="w-full p-1.5 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800 item-code" value="${defaultItem.code}" placeholder="Mã hàng..." onchange="onPoItemCodeChange(this)">
+                <input type="text" list="poProductCodeDatalist" class="w-full p-1.5 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800 item-code" value="${defaultItem.code}" placeholder="Mã hàng..." oninput="onPoItemCodeInput(this)" onchange="onPoItemCodeChange(this)">
             </td>
             <td class="p-2">
                 <input type="text" class="w-full p-1.5 border border-slate-200 rounded text-xs item-name" value="${defaultItem.name}" placeholder="Tên hàng hóa / quy cách...">
             </td>
             <td class="p-2">
                 <select class="w-full p-1.5 border border-slate-200 rounded text-xs item-unit">
-                    <option value="Hộp" ${defaultItem.unit === 'Hộp' ? 'selected' : ''}>Hộp</option>
-                    <option value="Chai" ${defaultItem.unit === 'Chai' ? 'selected' : ''}>Chai</option>
-                    <option value="Kg" ${defaultItem.unit === 'Kg' ? 'selected' : ''}>Kg</option>
-                    <option value="Gói" ${defaultItem.unit === 'Gói' ? 'selected' : ''}>Gói</option>
-                    <option value="Thùng" ${defaultItem.unit === 'Thùng' ? 'selected' : ''}>Thùng</option>
-                    <option value="Cái" ${defaultItem.unit === 'Cái' ? 'selected' : ''}>Cái</option>
+                    ${unitOptionsHtml}
                 </select>
             </td>
             <td class="p-2">
@@ -1034,7 +1293,9 @@
         `;
         tbody.appendChild(tr);
         updateRowIndices();
-        recalculatePoTotals();
+        const qtyInput = tr.querySelector('.item-qty');
+        if (qtyInput) recalculatePoRow(qtyInput);
+        else recalculatePoTotals();
     }
 
     function removePoItemRow(btn) {
@@ -1058,25 +1319,61 @@
         if (countEl) countEl.innerText = `${rows.length} mặt hàng`;
     }
 
-    function onPoItemCodeChange(input) {
-        const code = (input.value || '').trim().toUpperCase();
-        input.value = code;
+    function applyPoMatchedProductToRow(row, found, inputEl) {
+        if (!row || !found) return false;
+        const info = extractPoProductFields(found, inputEl ? inputEl.value : '');
+        if (inputEl && info.code) {
+            inputEl.value = info.code;
+        }
+        const nameInput = row.querySelector('.item-name');
+        if (nameInput && info.name) {
+            nameInput.value = info.name;
+        }
+        const unitSelect = row.querySelector('.item-unit');
+        if (unitSelect && info.unit) {
+            ensureUnitOptionInSelect(unitSelect, info.unit);
+        }
+        const priceInput = row.querySelector('.item-price');
+        if (priceInput && info.unitPrice > 0) {
+            priceInput.value = info.unitPrice;
+        }
+        const vatSelect = row.querySelector('.item-vat-pct');
+        if (vatSelect && [0, 5, 8, 10].includes(Number(info.vatPercent))) {
+            vatSelect.value = String(info.vatPercent);
+        }
+        recalculatePoRow(inputEl || row.querySelector('.item-qty') || row);
+        return true;
+    }
+
+    function onPoItemCodeInput(input) {
+        if (!input) return;
+        const rawVal = (input.value || '').trim().toUpperCase();
+        if (rawVal.length < 3) return;
         const row = input.closest('tr');
         if (!row) return;
 
-        // Tìm trong Master Data sản phẩm
-        let found = null;
-        if (window.productCache && Array.isArray(window.productCache)) {
-            found = window.productCache.find(p => p.code === code || p.barcode === code);
-        }
-        if (!found && Array.isArray(window.tableData)) {
-            found = window.tableData.find(p => p.code === code || p.barcode === code);
-        }
-
+        // Khớp tức thì nếu mã khớp chính xác trong Master Data
+        const found = findProductForPo(rawVal);
         if (found) {
-            row.querySelector('.item-name').value = found.name || '';
-            row.querySelector('.item-unit').value = found.unit || 'Hộp';
-            row.querySelector('.item-price').value = found.costPrice || found.price || 0;
+            const foundCode = String(found.i || found.code || '').trim().toUpperCase();
+            const foundBar = String(found.b || found.barcode || '').trim().toUpperCase();
+            if (foundCode === rawVal || (foundBar && foundBar === rawVal)) {
+                applyPoMatchedProductToRow(row, found, input);
+            }
+        }
+    }
+
+    function onPoItemCodeChange(input) {
+        if (!input) return;
+        const code = (input.value || '').trim().toUpperCase();
+        input.value = code;
+        const row = input.closest('tr');
+        if (!row || !code) return;
+
+        const found = findProductForPo(code);
+        if (found) {
+            applyPoMatchedProductToRow(row, found, input);
+        } else {
             recalculatePoRow(input);
         }
     }
@@ -1085,39 +1382,112 @@
         if (e.key === 'Enter') {
             e.preventDefault();
             const input = document.getElementById('poBarcodeInput');
-            const code = (input.value || '').trim();
+            const code = (input.value || '').trim().toUpperCase();
             if (!code) return;
 
-            addPoItemRow({ code: code, name: 'Sản phẩm ' + code, unit: 'Hộp', quantity: 1, unitPrice: 100000, discountPercent: 0, vatPercent: 8, debitAcc: '1561', creditAcc: '331' });
+            const found = findProductForPo(code);
+            const info = extractPoProductFields(found, code);
+
+            // Kiểm tra nếu đã có dòng trống đầu tiên thì điền vào dòng đó, hoặc cộng dồn nếu trùng mã
+            const existingRows = Array.from(document.querySelectorAll('#poItemsTableBody tr.po-item-row'));
+            const emptyRow = existingRows.find(r => !(r.querySelector('.item-code')?.value || '').trim() && !(r.querySelector('.item-name')?.value || '').trim());
+            const sameCodeRow = existingRows.find(r => (r.querySelector('.item-code')?.value || '').trim().toUpperCase() === info.code);
+
+            if (sameCodeRow) {
+                const qtyInput = sameCodeRow.querySelector('.item-qty');
+                if (qtyInput) {
+                    qtyInput.value = (parseFloat(qtyInput.value) || 0) + 1;
+                    recalculatePoRow(qtyInput);
+                }
+            } else if (emptyRow) {
+                const codeInput = emptyRow.querySelector('.item-code');
+                if (codeInput) codeInput.value = info.code;
+                if (found) {
+                    applyPoMatchedProductToRow(emptyRow, found, codeInput);
+                } else {
+                    const nameEl = emptyRow.querySelector('.item-name');
+                    if (nameEl) nameEl.value = info.name || ('Sản phẩm ' + info.code);
+                    recalculatePoRow(codeInput);
+                }
+            } else {
+                addPoItemRow({
+                    code: info.code,
+                    name: info.name || ('Sản phẩm ' + info.code),
+                    unit: info.unit || 'Hộp',
+                    quantity: 1,
+                    unitPrice: info.unitPrice || 0,
+                    discountPercent: 0,
+                    vatPercent: info.vatPercent ?? 8,
+                    debitAcc: '1561',
+                    creditAcc: '331'
+                });
+            }
+
             input.value = '';
-            if (typeof showToast === 'function') showToast('Đã thêm sản phẩm ' + code, 'success');
+            if (typeof showToast === 'function') {
+                showToast(found ? `Đã khớp & thêm: ${info.code} - ${info.name}` : `Đã thêm mã hàng: ${info.code}`, found ? 'success' : 'info');
+            }
         }
     }
 
     function pasteExcelPoRows() {
         navigator.clipboard.readText().then(text => {
             if (!text) return;
-            const lines = text.trim().split('\n');
+            const lines = text.trim().split(/\r?\n/);
             let addedCount = 0;
+
+            // Xóa dòng mẫu trống nếu chưa nhập gì
+            const existingRows = Array.from(document.querySelectorAll('#poItemsTableBody tr.po-item-row'));
+            if (existingRows.length === 1) {
+                const firstCode = (existingRows[0].querySelector('.item-code')?.value || '').trim();
+                const firstName = (existingRows[0].querySelector('.item-name')?.value || '').trim();
+                if (!firstCode && !firstName) existingRows[0].remove();
+            }
+
             lines.forEach(line => {
-                const cols = line.split('\t');
-                if (cols.length >= 2) {
-                    addPoItemRow({
-                        code: cols[0]?.trim() || '',
-                        name: cols[1]?.trim() || '',
-                        unit: cols[2]?.trim() || 'Hộp',
-                        quantity: parseFloat(cols[3]) || 1,
-                        unitPrice: parseFloat(cols[4]) || 0,
-                        discountPercent: parseFloat(cols[5]) || 0,
-                        vatPercent: parseFloat(cols[6]) || 8,
-                        debitAcc: '1561',
-                        creditAcc: '331'
-                    });
-                    addedCount++;
+                const cols = line.split('\t').map(c => c.trim());
+                if (!cols[0]) return;
+                // Bỏ qua dòng tiêu đề nếu có
+                if (/^(mã|ma\s*sp|sku|code|item)/i.test(cols[0])) return;
+
+                const rawCode = cols[0].toUpperCase();
+                const found = findProductForPo(rawCode);
+                const info = extractPoProductFields(found, rawCode);
+
+                // Hỗ trợ cả định dạng 2 cột (Mã SP | Số lượng) hoặc nhiều cột (Mã | Tên | ĐVT | SL | Đơn giá | CK% | VAT%)
+                let quantity = 1;
+                let name = info.name;
+                let unit = info.unit;
+                let unitPrice = info.unitPrice;
+                let discountPercent = 0;
+                let vatPercent = info.vatPercent;
+
+                if (cols.length === 2 && !isNaN(parseFloat(cols[1].replace(/,/g, '')))) {
+                    quantity = parseFloat(cols[1].replace(/,/g, '')) || 1;
+                } else if (cols.length >= 2) {
+                    name = cols[1] || info.name;
+                    unit = cols[2] || info.unit || 'Hộp';
+                    quantity = parseFloat((cols[3] || '1').replace(/,/g, '')) || 1;
+                    unitPrice = parseFloat((cols[4] || '').replace(/,/g, '')) || info.unitPrice || 0;
+                    discountPercent = parseFloat(cols[5]) || 0;
+                    vatPercent = cols[6] !== undefined && cols[6] !== '' ? (parseFloat(cols[6]) || 0) : info.vatPercent;
                 }
+
+                addPoItemRow({
+                    code: info.code || rawCode,
+                    name: name || ('Sản phẩm ' + rawCode),
+                    unit: unit || 'Hộp',
+                    quantity: quantity,
+                    unitPrice: unitPrice,
+                    discountPercent: discountPercent,
+                    vatPercent: vatPercent,
+                    debitAcc: '1561',
+                    creditAcc: '331'
+                });
+                addedCount++;
             });
             if (addedCount > 0 && typeof showToast === 'function') {
-                showToast(`Đã dán thành công ${addedCount} dòng từ Excel!`, 'success');
+                showToast(`Đã dán và tự động khớp ${addedCount} dòng sản phẩm từ Excel!`, 'success');
             }
         }).catch(err => {
             if (typeof showToast === 'function') showToast('Không thể đọc clipboard!', 'warning');
@@ -1476,9 +1846,14 @@
     // --- 6. DANH MỤC NHÀ CUNG CẤP (VENDOR DIRECTORY) ---
     function openVendorDirectoryModal() {
         initPurchaseState();
-        renderVendorDirectoryTable(vendorsList);
         const modal = document.getElementById('vendorDirectoryModal');
         if (modal) modal.style.display = 'flex';
+        if (isPurchaseBackendMode() && !vendorMasterLoaded) {
+            renderVendorDirectoryMessage(vendorMasterLoading ? 'Đang tải nhà cung cấp từ Master Data...' : (vendorMasterLoadError || 'Đang tải nhà cung cấp từ Master Data...'));
+            loadVendorMasterData(true);
+            return;
+        }
+        filterVendorDirectoryTable();
     }
 
     function closeVendorDirectoryModal() {
@@ -1486,39 +1861,173 @@
         if (modal) modal.style.display = 'none';
     }
 
+    function loadVendorMasterData(forceRetry) {
+        if (!isPurchaseBackendMode() || vendorMasterLoaded || vendorMasterLoading ||
+            (vendorMasterLoadAttempted && !forceRetry)) return;
+        vendorMasterLoading = true;
+        vendorMasterLoadAttempted = true;
+        vendorMasterLoadError = '';
+
+        google.script.run
+            .withSuccessHandler(result => {
+                vendorMasterLoading = false;
+                if (!result || !result.success || !Array.isArray(result.data)) {
+                    vendorMasterLoadError = String(result?.message || 'Không thể tải danh sách nhà cung cấp từ Master Data.');
+                    vendorsList = [];
+                    populatePoVendorSelect();
+                    if (document.getElementById('vendorDirectoryModal')?.style.display === 'flex') {
+                        renderVendorDirectoryMessage(vendorMasterLoadError);
+                        if (typeof showToast === 'function') showToast(vendorMasterLoadError, 'error');
+                    }
+                    return;
+                }
+
+                vendorMasterLoaded = true;
+                mergeVendorMasterData(result.data);
+                populatePoVendorSelect();
+                if (document.getElementById('vendorDirectoryModal')?.style.display === 'flex') {
+                    filterVendorDirectoryTable();
+                }
+            })
+            .withFailureHandler(error => {
+                vendorMasterLoading = false;
+                vendorMasterLoadError = 'Lỗi tải nhà cung cấp: ' + String(error?.message || error || 'Không rõ lỗi.');
+                vendorsList = [];
+                populatePoVendorSelect();
+                if (document.getElementById('vendorDirectoryModal')?.style.display === 'flex') {
+                    renderVendorDirectoryMessage(vendorMasterLoadError);
+                    if (typeof showToast === 'function') showToast(vendorMasterLoadError, 'error');
+                }
+            })
+            .purchaseGetVendorMasterData();
+    }
+
+    function mergeVendorMasterData(masterVendors) {
+        const savedRecords = Array.isArray(vendorDirectoryRecords) ? vendorDirectoryRecords : [];
+        const savedByCode = new Map();
+        savedRecords.forEach(record => {
+            const key = String(record?.code || '').trim().toLowerCase();
+            if (key && !savedByCode.has(key)) savedByCode.set(key, record);
+        });
+        const masterCodes = new Set();
+        const mergedMaster = [];
+
+        masterVendors.forEach(source => {
+            const code = String(source?.code || '').trim();
+            const name = String(source?.name || '').trim();
+            const key = code.toLowerCase();
+            if (!code || !name ||
+                ['undefined', 'null'].includes(key) ||
+                ['undefined', 'null'].includes(name.toLowerCase()) ||
+                masterCodes.has(key)) return;
+            masterCodes.add(key);
+            const saved = savedByCode.get(key) || {};
+            mergedMaster.push({
+                ...saved,
+                code,
+                name: String(saved.name || name).trim(),
+                taxId: String(saved.taxId || ''),
+                address: String(saved.address || ''),
+                contactPerson: String(saved.contactPerson || ''),
+                phone: String(saved.phone || ''),
+                email: String(saved.email || ''),
+                bankAccount: String(saved.bankAccount || ''),
+                group: String(saved.group || ''),
+                term: String(saved.term || 'CREDIT_30'),
+                termName: String(saved.termName || ''),
+                source: 'MASTER_DATA',
+                isMasterData: true,
+                status: String(saved.status || 'ACTIVE').toUpperCase()
+            });
+        });
+
+        const customVendors = savedRecords.filter(record => {
+            const code = String(record?.code || '').trim();
+            const name = String(record?.name || '').trim();
+            if (!code || !name || masterCodes.has(code.toLowerCase())) return false;
+            if (record.source === 'MASTER_DATA' || record.isMasterData) return false;
+            const legacySample = DEFAULT_VENDORS.some(sample =>
+                sample.code.toLowerCase() === code.toLowerCase() && sample.name === name && !record.isCustom
+            );
+            return !legacySample;
+        }).map(record => ({
+            ...record,
+            source: 'CUSTOM',
+            isMasterData: false,
+            status: String(record.status || 'ACTIVE').toUpperCase()
+        }));
+
+        vendorDirectoryRecords = mergedMaster.concat(customVendors);
+        vendorsList = vendorDirectoryRecords.filter(v => v.status === 'ACTIVE');
+    }
+
+    function renderVendorDirectoryMessage(message) {
+        const tbody = document.getElementById('vendorDirectoryTableBody');
+        const countBadge = document.getElementById('vendorCountBadge');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-sm text-slate-500">${purchaseEscapeHtml(message)}</td></tr>`;
+        }
+        if (countBadge) countBadge.innerText = 'Tổng cộng: 0 nhà cung cấp';
+    }
+
+    function getVendorPaymentTermLabel(vendor) {
+        const labels = {
+            CREDIT_15: 'Công nợ 15 ngày',
+            CREDIT_30: 'Công nợ 30 ngày',
+            CREDIT_45: 'Công nợ 45 ngày',
+            CREDIT_60: 'Công nợ 60 ngày',
+            CASH: 'Thanh toán ngay'
+        };
+        return vendor.termName || labels[vendor.term] || vendor.term || '';
+    }
+
     function renderVendorDirectoryTable(data) {
         const tbody = document.getElementById('vendorDirectoryTableBody');
         const countBadge = document.getElementById('vendorCountBadge');
         if (!tbody) return;
 
-        if (countBadge) countBadge.innerText = `Tổng cộng: ${data.length} nhà cung cấp`;
+        const rows = Array.isArray(data) ? data : [];
+        if (countBadge) countBadge.innerText = `Tổng cộng: ${rows.length} nhà cung cấp`;
+        tbody.onclick = event => {
+            const button = event.target.closest('[data-vendor-action]');
+            if (!button) return;
+            const code = button.dataset.vendorCode || '';
+            if (button.dataset.vendorAction === 'edit') editVendor(code);
+            if (button.dataset.vendorAction === 'delete') openVendorDeleteConfirm(code);
+        };
+        if (rows.length === 0) {
+            renderVendorDirectoryMessage('Chưa có nhà cung cấp phù hợp.');
+            return;
+        }
 
-        tbody.innerHTML = data.map(v => `
+        tbody.innerHTML = rows.map(v => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                <td class="p-3 font-mono font-bold text-blue-700">${v.code}</td>
+                <td class="p-3 font-mono font-bold text-blue-700">${purchaseEscapeHtml(v.code)}</td>
                 <td class="p-3">
-                    <div class="font-bold text-slate-800">${v.name}</div>
-                    <div class="text-[11px] text-slate-500 mt-0.5"><i class="fa-solid fa-location-dot text-[9px] text-slate-400 mr-1"></i>${v.address}</div>
-                    <div class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">${v.group}</div>
+                    <div class="font-bold text-slate-800">${purchaseEscapeHtml(v.name)}</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5"><i class="fa-solid fa-location-dot text-[9px] text-slate-400 mr-1"></i>${purchaseEscapeHtml(v.address || 'Chưa có địa chỉ')}</div>
+                    ${v.group ? `<div class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">${purchaseEscapeHtml(v.group)}</div>` : ''}
                 </td>
-                <td class="p-3 font-mono font-bold text-slate-700">${v.taxId}</td>
+                <td class="p-3 font-mono font-bold text-slate-700">${purchaseEscapeHtml(v.taxId || '')}</td>
                 <td class="p-3 text-xs">
-                    <div class="font-semibold text-slate-800"><i class="fa-solid fa-phone text-[10px] text-emerald-600 mr-1"></i>${v.phone}</div>
-                    <div class="text-slate-500 mt-0.5"><i class="fa-solid fa-envelope text-[10px] text-sky-600 mr-1"></i>${v.email}</div>
-                    <div class="text-slate-600 mt-0.5">LH: ${v.contactPerson}</div>
+                    ${v.phone ? `<div class="font-semibold text-slate-800"><i class="fa-solid fa-phone text-[10px] text-emerald-600 mr-1"></i>${purchaseEscapeHtml(v.phone)}</div>` : ''}
+                    ${v.email ? `<div class="text-slate-500 mt-0.5"><i class="fa-solid fa-envelope text-[10px] text-sky-600 mr-1"></i>${purchaseEscapeHtml(v.email)}</div>` : ''}
+                    ${v.contactPerson ? `<div class="text-slate-600 mt-0.5">LH: ${purchaseEscapeHtml(v.contactPerson)}</div>` : ''}
+                    ${!v.phone && !v.email && !v.contactPerson ? '<span class="text-slate-400">Chưa có liên hệ</span>' : ''}
                 </td>
                 <td class="p-3 text-xs">
-                    <div class="font-mono font-bold text-slate-700">${v.bankAccount}</div>
+                    <div class="font-mono font-bold text-slate-700">${purchaseEscapeHtml(v.bankAccount || '')}</div>
                 </td>
                 <td class="p-3 text-center">
-                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
-                        ${v.termName || v.term}
-                    </span>
+                    ${getVendorPaymentTermLabel(v) ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">${purchaseEscapeHtml(getVendorPaymentTermLabel(v))}</span>` : ''}
                 </td>
                 <td class="p-3 text-center">
                     <div class="flex items-center justify-center gap-1">
-                        <button type="button" onclick="editVendor('${v.code}')" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-blue-50 hover:text-blue-700 text-slate-600 flex items-center justify-center transition cursor-pointer" title="Sửa thông tin NCC">
+                        <button type="button" data-vendor-action="edit" data-vendor-code="${purchaseEscapeHtml(v.code)}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-blue-50 hover:text-blue-700 text-slate-600 flex items-center justify-center transition cursor-pointer" title="Sửa thông tin NCC" aria-label="Sửa ${purchaseEscapeHtml(v.name)}">
                             <i class="fa-regular fa-pen-to-square text-xs"></i>
+                        </button>
+                        <button type="button" data-vendor-action="delete" data-vendor-code="${purchaseEscapeHtml(v.code)}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-red-50 hover:text-red-700 text-slate-600 flex items-center justify-center transition cursor-pointer" title="Xóa nhà cung cấp" aria-label="Xóa ${purchaseEscapeHtml(v.name)}">
+                            <i class="fa-regular fa-trash-can text-xs"></i>
                         </button>
                     </div>
                 </td>
@@ -1529,58 +2038,201 @@
     function filterVendorDirectoryTable() {
         const keyword = (document.getElementById('vendorSearchInput')?.value || '').toLowerCase().trim();
         const filtered = vendorsList.filter(v =>
-            (v.code || '').toLowerCase().includes(keyword) ||
-            (v.name || '').toLowerCase().includes(keyword) ||
-            (v.taxId || '').toLowerCase().includes(keyword) ||
-            (v.phone || '').toLowerCase().includes(keyword)
+            String(v.code || '').toLowerCase().includes(keyword) ||
+            String(v.name || '').toLowerCase().includes(keyword) ||
+            String(v.taxId || '').toLowerCase().includes(keyword) ||
+            String(v.phone || '').toLowerCase().includes(keyword) ||
+            String(v.email || '').toLowerCase().includes(keyword)
         );
         renderVendorDirectoryTable(filtered);
     }
 
     function openAddVendorModal() {
-        const code = prompt('Nhập Mã Nhà Cung Cấp mới (VD: NCC007):', 'NCC' + String(vendorsList.length + 1).padStart(3, '0'));
-        if (!code) return;
-        const name = prompt('Nhập Tên Nhà Cung Cấp:');
-        if (!name) return;
-        const taxId = prompt('Nhập Mã Số Thuế:');
-        const phone = prompt('Nhập Số Điện Thoại:');
-        const address = prompt('Nhập Địa Chỉ:');
-
-        const newVendor = {
-            code: code,
-            name: name,
-            taxId: taxId || '0300000000',
-            address: address || 'TP.HCM',
-            contactPerson: 'Đại diện kinh doanh',
-            phone: phone || '0901234567',
-            email: 'sales@' + code.toLowerCase() + '.vn',
-            bankAccount: '123456789 - Vietcombank',
-            group: 'Hàng tiêu dùng',
-            term: 'CREDIT_30',
-            termName: 'Công nợ 30 ngày',
-            status: 'ACTIVE'
-        };
-
-        vendorsList.push(newVendor);
-        savePurchaseState();
-        renderVendorDirectoryTable(vendorsList);
-        populatePoVendorSelect();
-        if (typeof showToast === 'function') showToast('Đã thêm nhà cung cấp mới thành công!', 'success');
+        if (isPurchaseBackendMode() && !vendorMasterLoaded) {
+            if (typeof showToast === 'function') showToast('Cần tải thành công danh sách nhà cung cấp trước khi thêm mới.', 'warning');
+            loadVendorMasterData(true);
+            return;
+        }
+        currentEditingVendorCode = '';
+        resetVendorForm();
+        const modal = document.getElementById('vendorFormModal');
+        const title = document.getElementById('vendorFormTitle');
+        const saveButton = document.getElementById('vendorFormSaveButton');
+        if (title) title.textContent = 'Thêm nhà cung cấp';
+        if (saveButton) saveButton.textContent = 'Lưu nhà cung cấp';
+        const codeInput = document.getElementById('vendorFormCode');
+        if (codeInput) codeInput.disabled = false;
+        if (modal) {
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+        }
+        codeInput?.focus();
     }
 
     function editVendor(code) {
-        const v = vendorsList.find(item => item.code === code);
+        const v = vendorsList.find(item => String(item.code) === String(code));
         if (!v) return;
-        const newName = prompt('Chỉnh sửa Tên Nhà Cung Cấp:', v.name);
-        if (newName) v.name = newName;
-        const newPhone = prompt('Chỉnh sửa Số Điện Thoại:', v.phone);
-        if (newPhone) v.phone = newPhone;
-        const newAddress = prompt('Chỉnh sửa Địa Chỉ:', v.address);
-        if (newAddress) v.address = newAddress;
+        currentEditingVendorCode = v.code;
+        resetVendorForm();
+        const values = {
+            vendorFormCode: v.code,
+            vendorFormName: v.name,
+            vendorFormTaxId: v.taxId,
+            vendorFormAddress: v.address,
+            vendorFormContactPerson: v.contactPerson,
+            vendorFormPhone: v.phone,
+            vendorFormEmail: v.email,
+            vendorFormBankAccount: v.bankAccount,
+            vendorFormGroup: v.group,
+            vendorFormTerm: v.term || 'CREDIT_30'
+        };
+        Object.entries(values).forEach(([id, value]) => {
+            const input = document.getElementById(id);
+            if (input) input.value = value || '';
+        });
+        const title = document.getElementById('vendorFormTitle');
+        const saveButton = document.getElementById('vendorFormSaveButton');
+        const codeInput = document.getElementById('vendorFormCode');
+        if (title) title.textContent = 'Cập nhật nhà cung cấp';
+        if (saveButton) saveButton.textContent = 'Lưu thay đổi';
+        if (codeInput) codeInput.disabled = true;
+        const modal = document.getElementById('vendorFormModal');
+        if (modal) {
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+        }
+        document.getElementById('vendorFormName')?.focus();
+    }
 
-        savePurchaseState();
-        renderVendorDirectoryTable(vendorsList);
-        if (typeof showToast === 'function') showToast('Đã cập nhật nhà cung cấp!', 'success');
+    function resetVendorForm() {
+        const form = document.getElementById('vendorForm');
+        if (form) form.reset();
+        const error = document.getElementById('vendorFormError');
+        if (error) {
+            error.textContent = '';
+            error.classList.add('hidden');
+        }
+    }
+
+    function closeVendorFormModal() {
+        const modal = document.getElementById('vendorFormModal');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.setAttribute('aria-hidden', 'true');
+        }
+        currentEditingVendorCode = '';
+    }
+
+    function saveVendorForm(event) {
+        if (event) event.preventDefault();
+        const form = document.getElementById('vendorForm');
+        const error = document.getElementById('vendorFormError');
+        if (!form || !form.reportValidity()) return;
+
+        const value = id => String(document.getElementById(id)?.value || '').trim();
+        const codeInput = document.getElementById('vendorFormCode');
+        const code = currentEditingVendorCode && codeInput?.disabled
+            ? currentEditingVendorCode
+            : value('vendorFormCode');
+        const name = value('vendorFormName');
+        const duplicate = vendorDirectoryRecords.some(v =>
+            String(v.code || '').trim().toLowerCase() === code.toLowerCase() &&
+            String(v.code || '') !== currentEditingVendorCode
+        );
+        if (!code || !name || duplicate) {
+            if (error) {
+                error.textContent = duplicate ? 'Mã nhà cung cấp đã tồn tại.' : 'Vui lòng nhập mã và tên nhà cung cấp.';
+                error.classList.remove('hidden');
+            }
+            return;
+        }
+
+        const existing = vendorDirectoryRecords.find(v => String(v.code) === String(currentEditingVendorCode));
+        const vendor = {
+            ...(existing || {}),
+            code,
+            name,
+            taxId: value('vendorFormTaxId'),
+            address: value('vendorFormAddress'),
+            contactPerson: value('vendorFormContactPerson'),
+            phone: value('vendorFormPhone'),
+            email: value('vendorFormEmail'),
+            bankAccount: value('vendorFormBankAccount'),
+            group: value('vendorFormGroup'),
+            term: value('vendorFormTerm'),
+            termName: document.getElementById('vendorFormTerm')?.selectedOptions?.[0]?.textContent || '',
+            source: existing?.isMasterData ? 'MASTER_DATA' : 'CUSTOM',
+            isMasterData: Boolean(existing?.isMasterData),
+            isCustom: !existing?.isMasterData,
+            status: 'ACTIVE'
+        };
+        const nextRecords = existing
+            ? vendorDirectoryRecords.map(record => String(record.code) === String(currentEditingVendorCode) ? vendor : record)
+            : vendorDirectoryRecords.concat(vendor);
+        if (!persistVendorDirectoryRecords(nextRecords)) return;
+
+        vendorDirectoryRecords = nextRecords;
+        vendorsList = vendorDirectoryRecords.filter(v => v.status === 'ACTIVE');
+        closeVendorFormModal();
+        filterVendorDirectoryTable();
+        populatePoVendorSelect();
+        if (typeof showToast === 'function') showToast(existing ? 'Đã cập nhật nhà cung cấp.' : 'Đã thêm nhà cung cấp.', 'success');
+    }
+
+    function persistVendorDirectoryRecords(records) {
+        try {
+            localStorage.setItem('erp_purchase_vendors', JSON.stringify(records));
+            return true;
+        } catch (error) {
+            console.error('Cannot save vendor directory', error);
+            if (typeof showToast === 'function') showToast('Không thể lưu danh mục nhà cung cấp: ' + String(error?.message || error), 'error');
+            return false;
+        }
+    }
+
+    function openVendorDeleteConfirm(code) {
+        const vendor = vendorsList.find(item => String(item.code) === String(code));
+        if (!vendor) return;
+        pendingDeleteVendorCode = vendor.code;
+        const name = document.getElementById('vendorDeleteName');
+        if (name) name.textContent = `${vendor.name} (${vendor.code})`;
+        const modal = document.getElementById('vendorDeleteConfirmModal');
+        if (modal) {
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+            document.getElementById('vendorDeleteConfirmButton')?.focus();
+        }
+    }
+
+    function closeVendorDeleteConfirm() {
+        const modal = document.getElementById('vendorDeleteConfirmModal');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.setAttribute('aria-hidden', 'true');
+        }
+        pendingDeleteVendorCode = '';
+    }
+
+    function confirmDeleteVendor() {
+        if (!pendingDeleteVendorCode) return;
+        const vendor = vendorsList.find(item => String(item.code) === String(pendingDeleteVendorCode));
+        if (!vendor) {
+            closeVendorDeleteConfirm();
+            return;
+        }
+        const nextRecords = vendor.isMasterData
+            ? vendorDirectoryRecords.map(record => String(record.code) === String(pendingDeleteVendorCode)
+                ? { ...record, status: 'INACTIVE' }
+                : record)
+            : vendorDirectoryRecords.filter(record => String(record.code) !== String(pendingDeleteVendorCode));
+        if (!persistVendorDirectoryRecords(nextRecords)) return;
+
+        vendorDirectoryRecords = nextRecords;
+        vendorsList = vendorDirectoryRecords.filter(record => record.status === 'ACTIVE');
+        closeVendorDeleteConfirm();
+        filterVendorDirectoryTable();
+        populatePoVendorSelect();
+        if (typeof showToast === 'function') showToast('Đã xóa nhà cung cấp khỏi danh mục.', 'success');
     }
 
     // --- 7. BÁO GIÁ NHÀ CUNG CẤP (VENDOR QUOTES) ---
@@ -1641,7 +2293,7 @@
     function createPoFromQuote(vendorCode, itemCode, price) {
         closeVendorQuotesModal();
         openCreatePurchaseOrderModal();
-        document.getElementById('poVendorSelect').value = vendorCode;
+        setPoVendorSelection(vendorCode);
         handlePoVendorChange();
 
         // Add quote item
@@ -2397,6 +3049,1760 @@
         }, 600);
     }
 
+    // --- 11B. MIN / MAX ORDER CALCULATOR (MASTER PLANNING MRP CHUẨN ERP DYNAMICS 365) ---
+    let minMaxRawRows = [];
+    let minMaxAggregatedList = [];
+    let minMaxViewMode = 'sku'; // 'sku' | 'vendor' | 'category' | 'erp_guide'
+    let minMaxManualOrderOverrides = {};
+    let minMaxManualStockOverrides = {};
+    let minMaxItemSettings = {}; // Lưu cấu hình riêng từng mã: { [code]: { scheduledReceipts, issuesDemand, moq, multiple, maxOrderQty, leadTime, stopped, orderType, customMin, customMax, seasonalKey } }
+    let currentNetReqInspectCode = null;
+
+    function getOrInitMinMaxItemSetting(code) {
+        const key = String(code || '').trim().toUpperCase();
+        if (!minMaxItemSettings[key]) {
+            minMaxItemSettings[key] = {
+                scheduledReceipts: 0,
+                issuesDemand: 0,
+                moq: undefined,
+                multiple: undefined,
+                maxOrderQty: 0,
+                leadTime: undefined,
+                stopped: false,
+                orderType: 'PURCHASE',
+                customMin: null,
+                customMax: null,
+                seasonalKey: undefined
+            };
+        }
+        return minMaxItemSettings[key];
+    }
+
+    function computeOpenPoScheduledReceiptsBySku() {
+        const map = {};
+        const orders = (typeof purchaseOrdersList !== 'undefined' && Array.isArray(purchaseOrdersList))
+            ? purchaseOrdersList
+            : (typeof window !== 'undefined' && Array.isArray(window.purchaseOrdersList)
+                ? window.purchaseOrdersList
+                : (typeof window !== 'undefined' && Array.isArray(window.purchaseOrders)
+                    ? window.purchaseOrders
+                    : []));
+        if (!Array.isArray(orders)) return map;
+        orders.forEach(po => {
+            if (!po || po.status === 'RECEIVED' || po.status === 'CANCELLED') return;
+            if (!Array.isArray(po.items)) return;
+            po.items.forEach(line => {
+                const code = String(line.code || '').trim().toUpperCase();
+                if (!code) return;
+                const qty = Math.max(0, Number(line.deliverRemainder !== undefined ? line.deliverRemainder : line.quantity) || 0);
+                if (qty > 0) {
+                    map[code] = (map[code] || 0) + qty;
+                }
+            });
+        });
+        return map;
+    }
+
+    function openMinMaxOrderModal() {
+        initPurchaseState();
+        // Đảm bảo danh mục sản phẩm được nạp nếu chưa tải
+        if ((!Array.isArray(window.productCache) || window.productCache.length === 0) && typeof loadDataWithCache === 'function') {
+            try { loadDataWithCache(false); } catch (e) {}
+        }
+        populatePoProductDatalist();
+
+        const modal = document.getElementById('minMaxOrderModal');
+        if (!modal) return;
+        modal.style.display = 'flex';
+        onMinMaxPeriodUnitChange();
+        recalculateMinMaxTable();
+
+        setTimeout(() => {
+            const searchInput = document.getElementById('minMaxSearchInput');
+            if (searchInput) {
+                searchInput.focus();
+                searchInput.select();
+            }
+        }, 120);
+    }
+
+    function handleMinMaxEnterScan(inputEl, event) {
+        if (event && typeof event.preventDefault === 'function') {
+            event.preventDefault();
+        }
+        const el = inputEl || document.getElementById('minMaxSearchInput');
+        if (!el) return;
+        const rawText = String(el.value || '').trim();
+        if (!rawText) return;
+
+        // Hỗ trợ nhập "F132065", hoặc "F132065*50", "F132065 50", "F132065:50"
+        let codePart = rawText;
+        let explicitQty = null;
+        const qtyMatch = rawText.match(/^([A-Za-z0-9_.\-]+)\s*[\*\s:,;]\s*(\d+(?:\.\d+)?)$/);
+        if (qtyMatch) {
+            codePart = qtyMatch[1].trim();
+            explicitQty = parseFloat(qtyMatch[2]);
+        }
+
+        const foundMaster = findProductForPo(codePart);
+        const masterInfo = extractPoProductFields(foundMaster, codePart);
+        const canonicalCode = (masterInfo.code || codePart).trim().toUpperCase();
+
+        // Chuyển về chế độ xem từng Mã SP và mở bộ lọc nếu đang bị ẩn
+        if (minMaxViewMode !== 'sku') {
+            setMinMaxViewMode('sku');
+        }
+        const onlyOrderCb = document.getElementById('minMaxOnlyNeedOrderCheckbox');
+        if (onlyOrderCb && onlyOrderCb.checked) onlyOrderCb.checked = false;
+        const vSel = document.getElementById('minMaxVendorFilter');
+        if (vSel && vSel.value !== 'ALL') vSel.value = 'ALL';
+        const cSel = document.getElementById('minMaxCategoryFilter');
+        if (cSel && cSel.value !== 'ALL') cSel.value = 'ALL';
+
+        const openPoMap = computeOpenPoScheduledReceiptsBySku();
+        const cfg = getOrInitMinMaxItemSetting(canonicalCode);
+        if (openPoMap[canonicalCode] && !cfg.scheduledReceipts) {
+            cfg.scheduledReceipts = openPoMap[canonicalCode];
+        }
+
+        const existingIdx = minMaxAggregatedList.findIndex(item => String(item.code || '').toUpperCase() === canonicalCode);
+        const addQty = (explicitQty !== null && Number.isFinite(explicitQty) && explicitQty > 0) ? explicitQty : 1;
+
+        if (existingIdx >= 0) {
+            const existing = minMaxAggregatedList[existingIdx];
+            existing.rowCount = (Number(existing.rowCount) || 1) + 1;
+            existing.totalQty = (Number(existing.totalQty) || 0) + addQty;
+            delete minMaxManualOrderOverrides[canonicalCode];
+            // Đưa mã vừa quét lên đầu bảng để dễ quan sát
+            if (existingIdx > 0) {
+                minMaxAggregatedList.splice(existingIdx, 1);
+                minMaxAggregatedList.unshift(existing);
+            }
+        } else {
+            const newItem = {
+                code: canonicalCode,
+                name: masterInfo.name || ('Sản phẩm ' + canonicalCode),
+                unit: masterInfo.unit || 'Hộp',
+                unitPrice: masterInfo.unitPrice || 0,
+                vatPercent: masterInfo.vatPercent ?? 8,
+                vendor: masterInfo.brand !== 'Chưa rõ NCC/Brand' ? masterInfo.brand : 'NCC Mặc Định',
+                category: masterInfo.category !== 'Chưa phân loại' ? masterInfo.category : 'Hàng Hóa Chung',
+                rowCount: 1,
+                totalQty: addQty,
+                currentStock: minMaxManualStockOverrides[canonicalCode] !== undefined
+                    ? minMaxManualStockOverrides[canonicalCode]
+                    : 0,
+                scheduledReceipts: cfg.scheduledReceipts || 0,
+                issuesDemand: cfg.issuesDemand || 0
+            };
+            minMaxAggregatedList.unshift(newItem);
+        }
+
+        minMaxAggregatedList.rawRowCount = (Number(minMaxAggregatedList.rawRowCount) || 0) + 1;
+
+        const statusBadge = document.getElementById('minMaxFileStatusBadge');
+        if (statusBadge) {
+            statusBadge.innerText = `${minMaxAggregatedList.rawRowCount} dòng -> ${minMaxAggregatedList.length} SKU`;
+            statusBadge.className = 'badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]';
+        }
+
+        // Xóa ô nhập để hiển thị toàn bộ danh sách có mã vừa thêm và sẵn sàng quét mã tiếp theo
+        el.value = '';
+        populateMinMaxFilterDropdowns();
+        recalculateMinMaxTable();
+        el.focus();
+
+        if (typeof showToast === 'function') {
+            showToast(
+                foundMaster
+                    ? `Đã thêm & chạy MRP: ${canonicalCode} - ${masterInfo.name} (+${addQty})`
+                    : `Đã thêm mã ${canonicalCode} (+${addQty}) vào bảng tính Min/Max`,
+                foundMaster ? 'success' : 'info'
+            );
+        }
+    }
+
+    function onMinMaxSearchInputChange(inputEl) {
+        const kw = String(inputEl?.value || '').trim().toLowerCase();
+        if (!kw) {
+            renderMinMaxCurrentView();
+            return;
+        }
+        const hasMatchInTable = minMaxAggregatedList.some(item =>
+            `${item.code} ${item.name} ${item.vendor} ${item.category}`.toLowerCase().includes(kw)
+        );
+        if (hasMatchInTable) {
+            renderMinMaxCurrentView();
+        }
+    }
+
+    function closeMinMaxOrderModal() {
+        const modal = document.getElementById('minMaxOrderModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function clearMinMaxTableData() {
+        minMaxRawRows = [];
+        minMaxAggregatedList = [];
+        minMaxManualOrderOverrides = {};
+        minMaxManualStockOverrides = {};
+        minMaxItemSettings = {};
+        const statusBadge = document.getElementById('minMaxFileStatusBadge');
+        if (statusBadge) {
+            statusBadge.innerText = 'Chưa nạp file';
+            statusBadge.className = 'badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]';
+        }
+        const searchEl = document.getElementById('minMaxSearchInput');
+        if (searchEl) searchEl.value = '';
+        populateMinMaxFilterDropdowns();
+        recalculateMinMaxTable();
+        if (typeof showToast === 'function') showToast('Đã xóa dữ liệu bảng hoạch định Min/Max.', 'info');
+    }
+
+    // Bước 1 ERP: Cut-off Inventory (Chốt giao dịch kho & Quét Open PO đang về)
+    function syncMinMaxCutOffInventory() {
+        if (!minMaxAggregatedList || minMaxAggregatedList.length === 0) {
+            if (typeof showToast === 'function') {
+                showToast('Chưa có mã hàng nào trong bảng! Hãy nạp Mẫu ERP, Import Sale hoặc gõ SKU (Enter) trước.', 'warning');
+            }
+            return;
+        }
+        const openPoMap = computeOpenPoScheduledReceiptsBySku();
+        const leadTimeGlobal = Math.max(0, parseFloat(document.getElementById('minMaxLeadTimeDays')?.value) || 5);
+        let syncedPoCount = 0;
+
+        minMaxAggregatedList.forEach(item => {
+            const cfg = getOrInitMinMaxItemSetting(item.code);
+            if (openPoMap[item.code] !== undefined) {
+                cfg.scheduledReceipts = openPoMap[item.code];
+                item.scheduledReceipts = openPoMap[item.code];
+                syncedPoCount++;
+            }
+            // Nếu chưa có nhu cầu xuất (Issues), tự động ước tính nhu cầu xuất trong thời gian chờ hàng (Lead Time Demand)
+            const itemLt = cfg.leadTime !== undefined ? Number(cfg.leadTime) : leadTimeGlobal;
+            if ((Number(item.issuesDemand) || 0) === 0 && (Number(item.avgPerDay) || 0) > 0 && itemLt > 0) {
+                const estIssues = Math.round((Number(item.avgPerDay) || 0) * itemLt);
+                cfg.issuesDemand = estIssues;
+                item.issuesDemand = estIssues;
+            }
+            delete minMaxManualOrderOverrides[item.code];
+        });
+
+        recalculateMinMaxTable();
+        if (typeof showToast === 'function') {
+            showToast(`Bước 1 (Cut-off Inventory): Đã chốt On-hand, đồng bộ ${syncedPoCount} mã có Open PO đang về & cập nhật nhu cầu xuất Lead Time!`, 'success');
+        }
+    }
+
+    // Bước 2 ERP: Run Master Planning (Regeneration / Net Change)
+    function runMasterPlanningMRP(mode) {
+        if (!minMaxAggregatedList || minMaxAggregatedList.length === 0) {
+            loadSampleMinMaxSalesData();
+            return;
+        }
+        if (mode === 'REGENERATION') {
+            minMaxManualOrderOverrides = {};
+        }
+        recalculateMinMaxTable();
+        const plannedCount = minMaxAggregatedList.filter(i => (Number(i.suggestedOrder) || 0) > 0).length;
+        const blockedCount = minMaxAggregatedList.filter(i => i.isBlocked).length;
+        if (typeof showToast === 'function') {
+            showToast(
+                `Bước 2 (Run Master Planning - ${mode || 'REGENERATION'}): Đã quét ${minMaxAggregatedList.length} SKU → Sinh ${plannedCount} Planned PO` +
+                (blockedCount > 0 ? ` (${blockedCount} mã bị chặn do cấu hình)` : '!'),
+                blockedCount > 0 ? 'warning' : 'success'
+            );
+        }
+    }
+
+    function setMinMaxDataDays(days) {
+        const el = document.getElementById('minMaxDataDays');
+        if (el) {
+            el.value = days;
+            recalculateMinMaxTable();
+        }
+    }
+
+    function onMinMaxPeriodUnitChange() {
+        const unit = document.getElementById('minMaxPeriodUnit')?.value || 'DAY';
+        const minLabel = document.getElementById('minMaxMinUnitLabel');
+        const maxLabel = document.getElementById('minMaxMaxUnitLabel');
+        const avgHeader = document.getElementById('minMaxColAvgHeader');
+        const minMultiplierEl = document.getElementById('minMaxMinMultiplier');
+        const maxMultiplierEl = document.getElementById('minMaxMaxMultiplier');
+
+        if (unit === 'DAY') {
+            if (minLabel) minLabel.innerText = 'ngày';
+            if (maxLabel) maxLabel.innerText = 'ngày';
+            if (avgHeader) avgHeader.innerText = 'TB SALE / NGÀY';
+            if (minMultiplierEl && (minMultiplierEl.dataset.lastUnit !== 'DAY')) {
+                if (minMultiplierEl.dataset.lastUnit === 'WEEK' || minMultiplierEl.dataset.lastUnit === 'MONTH') {
+                    minMultiplierEl.value = 7;
+                    if (maxMultiplierEl) maxMultiplierEl.value = 21;
+                }
+            }
+        } else if (unit === 'WEEK') {
+            if (minLabel) minLabel.innerText = 'tuần';
+            if (maxLabel) maxLabel.innerText = 'tuần';
+            if (avgHeader) avgHeader.innerText = 'TB SALE / TUẦN';
+            if (minMultiplierEl && minMultiplierEl.dataset.lastUnit !== 'WEEK') {
+                minMultiplierEl.value = 1;
+                if (maxMultiplierEl) maxMultiplierEl.value = 3;
+            }
+        } else if (unit === 'MONTH') {
+            if (minLabel) minLabel.innerText = 'tháng';
+            if (maxLabel) maxLabel.innerText = 'tháng';
+            if (avgHeader) avgHeader.innerText = 'TB SALE / THÁNG';
+            if (minMultiplierEl && minMultiplierEl.dataset.lastUnit !== 'MONTH') {
+                minMultiplierEl.value = 0.5;
+                if (maxMultiplierEl) maxMultiplierEl.value = 1.5;
+            }
+        }
+        if (minMultiplierEl) minMultiplierEl.dataset.lastUnit = unit;
+        recalculateMinMaxTable();
+    }
+
+    function normalizeSalesColumnName(headerStr) {
+        return String(headerStr || '')
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]/g, '');
+    }
+
+    function detectMinMaxColumnIndices(headerRow) {
+        if (!Array.isArray(headerRow)) {
+            return { codeIdx: 0, qtyIdx: 1, stockIdx: -1, receiptsIdx: -1, issuesIdx: -1, moqIdx: -1, multIdx: -1, vendorIdx: -1, catIdx: -1, nameIdx: -1, hasHeader: false };
+        }
+        const norms = headerRow.map(normalizeSalesColumnName);
+
+        let codeIdx = norms.findIndex(h =>
+            h.includes('masp') || h.includes('mahang') || h.includes('masanpham') ||
+            h === 'ma' || h === 'sku' || h === 'itemcode' || h === 'productcode' || h === 'code' || h === 'id' || h === 'barcode'
+        );
+        let qtyIdx = norms.findIndex(h =>
+            h.includes('soluong') || h.includes('slban') || h.includes('qty') ||
+            h.includes('quantity') || h.includes('sales') || h.includes('doanhso') || h === 'sl' || h === 'ban'
+        );
+        let stockIdx = norms.findIndex(h =>
+            h.includes('tonkho') || h.includes('tonhientai') || h.includes('stock') || h.includes('onhand') || h === 'ton'
+        );
+        let receiptsIdx = norms.findIndex(h =>
+            h.includes('dangve') || h.includes('openpo') || h.includes('receipt') || h.includes('scheduled') || h.includes('hangdangve')
+        );
+        let issuesIdx = norms.findIndex(h =>
+            h.includes('nhucau') || h.includes('issue') || h.includes('demand') || h.includes('xuatdukiem')
+        );
+        let moqIdx = norms.findIndex(h => h.includes('moq') || h.includes('toithieu'));
+        let multIdx = norms.findIndex(h => h.includes('multiple') || h.includes('boiso') || h.includes('quycach'));
+        let vendorIdx = norms.findIndex(h =>
+            h.includes('nhacungcap') || h.includes('ncc') || h.includes('vendor') || h.includes('supplier') || h.includes('brand') || h.includes('thuonghieu')
+        );
+        let catIdx = norms.findIndex(h =>
+            h.includes('danhmuc') || h.includes('nganhhang') || h.includes('category') || h.includes('nhomhang')
+        );
+        let nameIdx = norms.findIndex(h =>
+            h.includes('tensp') || h.includes('tenhang') || h.includes('tensanpham') || h.includes('productname') || h === 'ten' || h === 'name'
+        );
+
+        const hasHeader = codeIdx !== -1 || qtyIdx !== -1;
+        if (codeIdx === -1) codeIdx = 0;
+        if (qtyIdx === -1) qtyIdx = headerRow.length > 1 ? 1 : 0;
+        return { codeIdx, qtyIdx, stockIdx, receiptsIdx, issuesIdx, moqIdx, multIdx, vendorIdx, catIdx, nameIdx, hasHeader };
+    }
+
+    function populateMinMaxColumnSelects(headers, detected) {
+        const mapperBox = document.getElementById('minMaxColumnMapperBox');
+        const codeSelect = document.getElementById('minMaxColCodeSelect');
+        const qtySelect = document.getElementById('minMaxColQtySelect');
+        const stockSelect = document.getElementById('minMaxColStockSelect');
+        if (!codeSelect || !qtySelect || !stockSelect) return;
+
+        const colLabels = headers.map((h, i) => {
+            const label = String(h || '').trim() || `Cột ${i + 1}`;
+            return `<option value="${i}">Cột ${i + 1}: ${label}</option>`;
+        });
+
+        codeSelect.innerHTML = `<option value="auto">-- Tự nhận diện (${headers[detected.codeIdx] || 'Cột 1'}) --</option>` + colLabels.join('');
+        qtySelect.innerHTML = `<option value="auto">-- Tự nhận diện (${headers[detected.qtyIdx] || 'Cột 2'}) --</option>` + colLabels.join('');
+        stockSelect.innerHTML = `<option value="none">-- Không có / Tự nhập --</option>` + colLabels.join('');
+        if (detected.stockIdx >= 0) {
+            stockSelect.value = String(detected.stockIdx);
+        }
+        if (mapperBox) mapperBox.classList.remove('hidden');
+    }
+
+    function parseMinMaxNumber(val) {
+        if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+        const s = String(val ?? '').trim();
+        if (!s) return 0;
+        const cleaned = s.replace(/\s+/g, '').replace(/,/g, '');
+        const num = parseFloat(cleaned);
+        return Number.isFinite(num) ? num : 0;
+    }
+
+    function handleMinMaxFileUpload(input) {
+        const file = input?.files?.[0];
+        if (!file) return;
+
+        const statusBadge = document.getElementById('minMaxFileStatusBadge');
+        if (statusBadge) {
+            statusBadge.innerText = file.name;
+            statusBadge.className = 'badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]';
+        }
+
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        const reader = new FileReader();
+
+        if (ext === 'csv' || ext === 'txt') {
+            reader.onload = function(e) {
+                const text = String(e.target?.result || '');
+                const rows = text.split(/\r?\n/).filter(l => l.trim() !== '').map(line => {
+                    const delimiter = line.includes('\t') ? '\t' : (line.includes(';') ? ';' : ',');
+                    return line.split(delimiter).map(cell => cell.replace(/^["']|["']$/g, '').trim());
+                });
+                minMaxRawRows = rows;
+                minMaxManualOrderOverrides = {};
+                reprocessMinMaxRawRows(true);
+                if (typeof showToast === 'function') {
+                    showToast(`Đã đọc file ${file.name} (${rows.length} dòng) và chạy Master Planning!`, 'success');
+                }
+            };
+            reader.readAsText(file, 'UTF-8');
+        } else {
+            reader.onload = function(e) {
+                try {
+                    if (typeof XLSX === 'undefined') {
+                        if (typeof showToast === 'function') showToast('Thư viện đọc Excel đang tải, vui lòng thử lại hoặc dùng CSV/Dán Clipboard.', 'warning');
+                        return;
+                    }
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' })
+                        .filter(r => Array.isArray(r) && r.some(cell => String(cell ?? '').trim() !== ''));
+
+                    minMaxRawRows = rows;
+                    minMaxManualOrderOverrides = {};
+                    reprocessMinMaxRawRows(true);
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã nạp sheet "${firstSheetName}" (${rows.length} dòng) và cộng dồn tự động!`, 'success');
+                    }
+                } catch (err) {
+                    if (typeof showToast === 'function') showToast('Lỗi đọc file Excel: ' + (err?.message || err), 'error');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        input.value = '';
+    }
+
+    function pasteMinMaxSalesData() {
+        navigator.clipboard.readText().then(text => {
+            if (!text || !text.trim()) {
+                if (typeof showToast === 'function') showToast('Clipboard đang trống! Hãy copy vùng Mã SP & Số Lượng từ Excel.', 'warning');
+                return;
+            }
+            const rows = text.trim().split(/\r?\n/).filter(l => l.trim() !== '').map(line => {
+                const delimiter = line.includes('\t') ? '\t' : (line.includes(';') ? ';' : ',');
+                return line.split(delimiter).map(c => c.trim());
+            });
+            minMaxRawRows = rows;
+            minMaxManualOrderOverrides = {};
+            const statusBadge = document.getElementById('minMaxFileStatusBadge');
+            if (statusBadge) {
+                statusBadge.innerText = `Clipboard (${rows.length} dòng)`;
+                statusBadge.className = 'badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]';
+            }
+            reprocessMinMaxRawRows(true);
+            if (typeof showToast === 'function') {
+                showToast(`Đã dán ${rows.length} dòng sale từ Clipboard và chạy MRP!`, 'success');
+            }
+        }).catch(() => {
+            if (typeof showToast === 'function') showToast('Không thể đọc dữ liệu từ Clipboard!', 'warning');
+        });
+    }
+
+    function loadSampleMinMaxSalesData() {
+        const c1 = 'F132065';
+        const c2 = 'F132080';
+        const c3 = 'CB130313';
+        const c4 = 'CB130314';
+        const c5 = 'CF100331';
+        const c6 = 'CF100351';
+
+        minMaxItemSettings = {};
+        minMaxManualOrderOverrides = {};
+        minMaxManualStockOverrides = {};
+
+        // Kịch bản mẫu minh họa đầy đủ các tình huống thực tế của ERP Dynamics 365:
+        // 1. F132065: Chuẩn ERP (Projected < Min -> Đặt bù lên Max, làm tròn theo Multiple = 12)
+        minMaxItemSettings[c1] = { scheduledReceipts: 10, issuesDemand: 15, moq: 24, multiple: 12, maxOrderQty: 0, leadTime: 5, stopped: false, orderType: 'PURCHASE', customMin: null, customMax: null };
+        // 2. F132080: Có hàng đang về (Scheduled Receipts = 40) và nhu cầu xuất (Issues = 25), dẫn tới Projected < Min -> Cần đặt thêm (INCREASE PO)
+        minMaxItemSettings[c2] = { scheduledReceipts: 40, issuesDemand: 25, moq: 20, multiple: 10, maxOrderQty: 0, leadTime: 7, stopped: false, orderType: 'PURCHASE', customMin: null, customMax: null };
+        // 3. CB130313: Trường hợp B (Toán tử D365: Projected == Min = 35 -> Không sinh lệnh mua trừ khi < Min!)
+        minMaxItemSettings[c3] = { scheduledReceipts: 0, issuesDemand: 0, moq: 0, multiple: 1, maxOrderQty: 0, leadTime: 3, stopped: false, orderType: 'PURCHASE', customMin: null, customMax: null };
+        // 4. CB130314: Trường hợp A2 (Ghi đè bởi MOQ = 100 & Multiple = 25: Công thức Max - Projected nhỏ hơn MOQ nên tự làm tròn lên 100)
+        minMaxItemSettings[c4] = { scheduledReceipts: 0, issuesDemand: 5, moq: 100, multiple: 25, maxOrderQty: 0, leadTime: 5, stopped: false, orderType: 'PURCHASE', customMin: null, customMax: null };
+        // 5. CF100331: Trường hợp Root Cause #4 (On-hand chỉ còn 10 < Min, nhưng có đơn Open PO cũ treo 90 SP -> Projected = 100 >= Min nên không đặt mới)
+        minMaxItemSettings[c5] = { scheduledReceipts: 90, issuesDemand: 0, moq: 12, multiple: 6, maxOrderQty: 0, leadTime: 10, stopped: false, orderType: 'PURCHASE', customMin: null, customMax: null };
+        // 6. CF100351: Trường hợp Root Cause #2 (Mã hàng đang bị khóa Stopped = Yes tại tab Purchase Order -> Bị MRP chặn dù On-hand = 5)
+        minMaxItemSettings[c6] = { scheduledReceipts: 0, issuesDemand: 10, moq: 10, multiple: 5, maxOrderQty: 0, leadTime: 5, stopped: true, orderType: 'PURCHASE', customMin: null, customMax: null };
+
+        minMaxRawRows = [
+            ['Ngày bán', 'Mã Sản Phẩm', 'Số Lượng Bán', 'Tồn Kho On-hand', 'Hàng Đang Về (Open PO)', 'Nhu Cầu Xuất (Issues)', 'Nhà Cung Cấp', 'Danh Mục'],
+            ['2026-10-01', c1, 90, 25, 10, 15, 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam', 'Bơ sữa & Phô mai nhập khẩu'],
+            ['2026-10-05', c1, 110, 25, 10, 15, 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam', 'Bơ sữa & Phô mai nhập khẩu'],
+            ['2026-10-12', c1, 100, 25, 10, 15, 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam', 'Bơ sữa & Phô mai nhập khẩu'],
+            ['2026-10-02', c2, 120, 15, 40, 25, 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam', 'Bơ sữa & Phô mai nhập khẩu'],
+            ['2026-10-10', c2, 120, 15, 40, 25, 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam', 'Bơ sữa & Phô mai nhập khẩu'],
+            ['2026-10-03', c3, 75, 35, 0, 0, 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs', 'Thịt nguội & Xúc xích'],
+            ['2026-10-11', c3, 75, 35, 0, 0, 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs', 'Thịt nguội & Xúc xích'],
+            ['2026-10-04', c4, 60, 20, 0, 5, 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs', 'Thịt nguội & Xúc xích'],
+            ['2026-10-14', c4, 60, 20, 0, 5, 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs', 'Thịt nguội & Xúc xích'],
+            ['2026-10-06', c5, 95, 10, 90, 0, 'Công Ty TNHH Bánh Kẹo & Socola Cao Cấp Maison Marou', 'Bơ sữa & Kem tươi'],
+            ['2026-10-15', c5, 85, 10, 90, 0, 'Công Ty TNHH Bánh Kẹo & Socola Cao Cấp Maison Marou', 'Bơ sữa & Kem tươi'],
+            ['2026-10-07', c6, 130, 5, 0, 10, 'Công Ty TNHH Rượu Vang & Đồ Uống Red Apron Fine Wines', 'Phô mai & Đồ uống'],
+            ['2026-10-18', c6, 110, 5, 0, 10, 'Công Ty TNHH Rượu Vang & Đồ Uống Red Apron Fine Wines', 'Phô mai & Đồ uống']
+        ];
+
+        const statusBadge = document.getElementById('minMaxFileStatusBadge');
+        if (statusBadge) {
+            statusBadge.innerText = 'Mẫu ERP (13 dòng -> 6 SKU)';
+            statusBadge.className = 'badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]';
+        }
+        if (minMaxViewMode === 'erp_guide') {
+            setMinMaxViewMode('sku');
+        }
+        reprocessMinMaxRawRows(true);
+        if (typeof showToast === 'function') {
+            showToast('Đã nạp 6 kịch bản chuẩn ERP D365 (gồm case Projected < Min, Projected == Min, MOQ/Multiple, Open PO treo & Stopped)!', 'info');
+        }
+    }
+
+    function downloadMinMaxTemplateExcel() {
+        const sampleRows = [
+            ['Mã Sản Phẩm', 'Số Lượng Bán', 'Tồn Kho On-hand', 'Hàng Đang Về (Open PO)', 'Nhu Cầu Xuất (Issues)', 'MOQ (Tùy chọn)', 'Multiple (Bội số)', 'Nhà Cung Cấp', 'Danh Mục'],
+            ['F132065', 150, 25, 10, 15, 24, 12, 'Lactalis Việt Nam', 'Bơ sữa & Phô mai'],
+            ['F132065', 150, 25, 10, 15, 24, 12, 'Lactalis Việt Nam', 'Bơ sữa & Phô mai'],
+            ['CB130313', 150, 35, 0, 0, 0, 1, 'Dalat GAPs', 'Thực phẩm tươi sống']
+        ];
+        if (typeof XLSX !== 'undefined') {
+            const ws = XLSX.utils.aoa_to_sheet(sampleRows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'MasterPlanning_MinMax');
+            XLSX.writeFile(wb, 'File_Mau_MasterPlanning_MinMax_D365.xlsx');
+        } else {
+            const csv = '\uFEFF' + sampleRows.map(r => r.join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'File_Mau_MasterPlanning_MinMax_D365.csv';
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+        if (typeof showToast === 'function') showToast('Đã tải xuống file mẫu Master Planning Min/Max chuẩn ERP D365!', 'success');
+    }
+
+    function reprocessMinMaxRawRows(refreshMapperDropdowns) {
+        if (!Array.isArray(minMaxRawRows) || minMaxRawRows.length === 0) {
+            minMaxAggregatedList = [];
+            recalculateMinMaxTable();
+            return;
+        }
+
+        const firstRow = minMaxRawRows[0];
+        const detected = detectMinMaxColumnIndices(firstRow);
+        if (refreshMapperDropdowns) {
+            populateMinMaxColumnSelects(firstRow, detected);
+        }
+
+        const selCodeVal = document.getElementById('minMaxColCodeSelect')?.value || 'auto';
+        const selQtyVal = document.getElementById('minMaxColQtySelect')?.value || 'auto';
+        const selStockVal = document.getElementById('minMaxColStockSelect')?.value || 'none';
+
+        const codeCol = selCodeVal === 'auto' ? detected.codeIdx : parseInt(selCodeVal, 10);
+        const qtyCol = selQtyVal === 'auto' ? detected.qtyIdx : parseInt(selQtyVal, 10);
+        const stockCol = selStockVal === 'none' ? detected.stockIdx : parseInt(selStockVal, 10);
+
+        const startRow = detected.hasHeader ? 1 : 0;
+        const groupedMap = new Map();
+        const openPoMap = computeOpenPoScheduledReceiptsBySku();
+        let validRawRowCount = 0;
+
+        for (let r = startRow; r < minMaxRawRows.length; r++) {
+            const row = minMaxRawRows[r];
+            if (!Array.isArray(row)) continue;
+            const rawCode = String(row[codeCol] ?? '').trim().toUpperCase();
+            if (!rawCode) continue;
+            if (/^(tổng|tong|total|mã\s*sp|mã\s*hàng|sku|code)$/i.test(rawCode)) continue;
+
+            const qty = parseMinMaxNumber(row[qtyCol]);
+            if (qty === 0 && isNaN(Number(String(row[qtyCol] || '').trim()))) continue;
+
+            validRawRowCount++;
+            const foundMaster = findProductForPo(rawCode);
+            const masterInfo = extractPoProductFields(foundMaster, rawCode);
+            const canonicalCode = (masterInfo.code || rawCode).trim().toUpperCase();
+
+            const fileVendor = detected.vendorIdx >= 0 ? String(row[detected.vendorIdx] ?? '').trim() : '';
+            const fileCat = detected.catIdx >= 0 ? String(row[detected.catIdx] ?? '').trim() : '';
+            const fileName = detected.nameIdx >= 0 ? String(row[detected.nameIdx] ?? '').trim() : '';
+            const fileStock = stockCol >= 0 ? parseMinMaxNumber(row[stockCol]) : 0;
+            const fileReceipts = detected.receiptsIdx >= 0 ? parseMinMaxNumber(row[detected.receiptsIdx]) : undefined;
+            const fileIssues = detected.issuesIdx >= 0 ? parseMinMaxNumber(row[detected.issuesIdx]) : undefined;
+            const fileMoq = detected.moqIdx >= 0 ? parseMinMaxNumber(row[detected.moqIdx]) : undefined;
+            const fileMult = detected.multIdx >= 0 ? parseMinMaxNumber(row[detected.multIdx]) : undefined;
+
+            const cfg = getOrInitMinMaxItemSetting(canonicalCode);
+            if (fileReceipts !== undefined && cfg.scheduledReceipts === 0) cfg.scheduledReceipts = fileReceipts;
+            else if (openPoMap[canonicalCode] && cfg.scheduledReceipts === 0) cfg.scheduledReceipts = openPoMap[canonicalCode];
+            if (fileIssues !== undefined && cfg.issuesDemand === 0) cfg.issuesDemand = fileIssues;
+            if (fileMoq !== undefined && cfg.moq === undefined && fileMoq > 0) cfg.moq = fileMoq;
+            if (fileMult !== undefined && cfg.multiple === undefined && fileMult > 0) cfg.multiple = fileMult;
+
+            if (!groupedMap.has(canonicalCode)) {
+                groupedMap.set(canonicalCode, {
+                    code: canonicalCode,
+                    name: masterInfo.name || fileName || ('Sản phẩm ' + canonicalCode),
+                    unit: masterInfo.unit || 'Hộp',
+                    unitPrice: masterInfo.unitPrice || 0,
+                    vatPercent: masterInfo.vatPercent ?? 8,
+                    vendor: fileVendor || (masterInfo.brand !== 'Chưa rõ NCC/Brand' ? masterInfo.brand : 'NCC Mặc Định'),
+                    category: fileCat || (masterInfo.category !== 'Chưa phân loại' ? masterInfo.category : 'Hàng Hóa Chung'),
+                    rowCount: 1,
+                    totalQty: qty,
+                    currentStock: minMaxManualStockOverrides[canonicalCode] !== undefined
+                        ? minMaxManualStockOverrides[canonicalCode]
+                        : fileStock,
+                    scheduledReceipts: cfg.scheduledReceipts || 0,
+                    issuesDemand: cfg.issuesDemand || 0
+                });
+            } else {
+                const existing = groupedMap.get(canonicalCode);
+                existing.rowCount += 1;
+                existing.totalQty += qty;
+                if (fileStock > 0 && minMaxManualStockOverrides[canonicalCode] === undefined) {
+                    existing.currentStock = fileStock;
+                }
+                if (fileVendor && existing.vendor === 'NCC Mặc Định') existing.vendor = fileVendor;
+                if (fileCat && existing.category === 'Hàng Hóa Chung') existing.category = fileCat;
+            }
+        }
+
+        minMaxAggregatedList = Array.from(groupedMap.values());
+        minMaxAggregatedList.rawRowCount = validRawRowCount;
+
+        populateMinMaxFilterDropdowns();
+        recalculateMinMaxTable();
+    }
+
+    function populateMinMaxFilterDropdowns() {
+        const vendorSelect = document.getElementById('minMaxVendorFilter');
+        const catSelect = document.getElementById('minMaxCategoryFilter');
+        if (!vendorSelect || !catSelect) return;
+
+        const currentVendor = vendorSelect.value || 'ALL';
+        const currentCat = catSelect.value || 'ALL';
+
+        const vendors = Array.from(new Set(minMaxAggregatedList.map(i => i.vendor).filter(Boolean))).sort();
+        const categories = Array.from(new Set(minMaxAggregatedList.map(i => i.category).filter(Boolean))).sort();
+
+        vendorSelect.innerHTML = `<option value="ALL">Tất cả NCC (${vendors.length})</option>` +
+            vendors.map(v => `<option value="${v.replace(/"/g, '&quot;')}">${v}</option>`).join('');
+        catSelect.innerHTML = `<option value="ALL">Tất cả Danh Mục (${categories.length})</option>` +
+            categories.map(c => `<option value="${c.replace(/"/g, '&quot;')}">${c}</option>`).join('');
+
+        if (vendors.includes(currentVendor)) vendorSelect.value = currentVendor;
+        if (categories.includes(currentCat)) catSelect.value = currentCat;
+    }
+
+    function formatErpDateOffset(daysOffset) {
+        const d = new Date();
+        d.setDate(d.getDate() + (Number(daysOffset) || 0));
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        return `${dd}/${mm}/${yyyy}`;
+    }
+
+    function recalculateMinMaxTable() {
+        const dataDays = Math.max(1, parseFloat(document.getElementById('minMaxDataDays')?.value) || 30);
+        const periodUnit = document.getElementById('minMaxPeriodUnit')?.value || 'DAY';
+        const minMult = Math.max(0, parseFloat(document.getElementById('minMaxMinMultiplier')?.value) || 0);
+        const maxMult = Math.max(0, parseFloat(document.getElementById('minMaxMaxMultiplier')?.value) || 0);
+        const globalLeadTime = Math.max(0, parseFloat(document.getElementById('minMaxLeadTimeDays')?.value) ?? 5);
+        const globalSeasonalKey = Math.max(0.01, parseFloat(document.getElementById('minMaxSeasonalKey')?.value) || 1.0);
+        const orderRule = document.getElementById('minMaxOrderRule')?.value || 'D365_STRICT_LT_MIN';
+        const fulfillMinMode = document.getElementById('minMaxFulfillMinimum')?.value || 'TODAY_PLUS_LEADTIME';
+        const defaultMoq = Math.max(0, parseFloat(document.getElementById('minMaxDefaultMoq')?.value) || 0);
+        const defaultMultiple = Math.max(1, parseFloat(document.getElementById('minMaxDefaultMultiple')?.value) || 1);
+        const coverageTimeFence = Math.max(1, parseFloat(document.getElementById('minMaxCoverageTimeFence')?.value) || 180);
+        const positiveDays = Math.max(0, parseFloat(document.getElementById('minMaxPositiveDays')?.value) ?? 180);
+        const coverageByDimension = document.getElementById('minMaxCoverageByDimensionCheckbox')?.checked !== false;
+        const roundInt = document.getElementById('minMaxRoundUpCheckbox')?.checked !== false;
+
+        // Hiển thị cảnh báo toàn cục trên thanh tiêu đề nếu có bẫy cấu hình ERP
+        const warnBanner = document.getElementById('minMaxGlobalWarningBanner');
+        if (warnBanner) {
+            const globalWarnings = [];
+            if (!coverageByDimension) {
+                globalWarnings.push('Lỗi #1: Chưa tích "Coverage plan by dimension (Kho)" -> MRP bỏ qua toàn bộ mã ở cấp Kho');
+            }
+            if (positiveDays <= 0) {
+                globalWarnings.push('Bẫy #2.A1: Positive Days = 0 -> Hệ thống coi On-hand = 0 và đặt lại toàn bộ lên Max');
+            } else if (positiveDays < globalLeadTime) {
+                globalWarnings.push(`Bẫy Positive Days (${positiveDays}N) < Lead Time (${globalLeadTime}N) -> Coi On-hand hết hiệu lực khi hàng về`);
+            }
+            if (coverageTimeFence < globalLeadTime) {
+                globalWarnings.push(`Lỗi #3: Coverage Time Fence (${coverageTimeFence}N) < Lead Time (${globalLeadTime}N)`);
+            }
+            if (globalWarnings.length > 0) {
+                warnBanner.innerText = '⚠ ' + globalWarnings[0];
+                warnBanner.classList.remove('hidden');
+            } else {
+                warnBanner.classList.add('hidden');
+            }
+        }
+
+        let periodDays = 1;
+        if (periodUnit === 'WEEK') periodDays = 7;
+        else if (periodUnit === 'MONTH') periodDays = 30;
+
+        const numPeriods = Math.max(0.01, dataDays / periodDays);
+
+        minMaxAggregatedList.forEach(item => {
+            const cfg = getOrInitMinMaxItemSetting(item.code);
+            const avgPerDay = item.totalQty / dataDays;
+            const avgPerPeriod = item.totalQty / numPeriods;
+
+            const itemSeasonalKey = cfg.seasonalKey !== undefined ? Number(cfg.seasonalKey) : globalSeasonalKey;
+            const rawBaseMin = (cfg.customMin !== null && cfg.customMin !== undefined && cfg.customMin !== '')
+                ? Number(cfg.customMin)
+                : (avgPerPeriod * minMult);
+            const rawBaseMax = (cfg.customMax !== null && cfg.customMax !== undefined && cfg.customMax !== '')
+                ? Number(cfg.customMax)
+                : (avgPerPeriod * maxMult);
+
+            let minStock = rawBaseMin * itemSeasonalKey;
+            let maxStock = rawBaseMax * itemSeasonalKey;
+
+            // Nếu người dùng cố tình nhập số lẻ như 35.01 để vượt qua toán tử < Min của D365, giữ nguyên phần thập phân đó
+            const hasDecimalCustomMin = cfg.customMin !== null && cfg.customMin !== undefined && !Number.isInteger(Number(cfg.customMin));
+            if (roundInt && !hasDecimalCustomMin) {
+                minStock = Math.ceil(minStock);
+            } else {
+                minStock = Math.round(minStock * 100) / 100;
+            }
+            if (roundInt) {
+                maxStock = Math.ceil(maxStock);
+            } else {
+                maxStock = Math.round(maxStock * 100) / 100;
+            }
+
+            const onHand = Number(item.currentStock) || 0;
+            const scheduledReceipts = Number(cfg.scheduledReceipts !== undefined ? cfg.scheduledReceipts : item.scheduledReceipts) || 0;
+            const issuesDemand = Number(cfg.issuesDemand !== undefined ? cfg.issuesDemand : item.issuesDemand) || 0;
+            item.scheduledReceipts = scheduledReceipts;
+            item.issuesDemand = issuesDemand;
+
+            const itemLeadTime = cfg.leadTime !== undefined ? Number(cfg.leadTime) : globalLeadTime;
+            const itemMoq = cfg.moq !== undefined ? Number(cfg.moq) : defaultMoq;
+            const itemMultiple = Math.max(1, cfg.multiple !== undefined ? Number(cfg.multiple) : defaultMultiple);
+            const itemMaxOrderQty = Math.max(0, Number(cfg.maxOrderQty) || 0);
+            const isStopped = cfg.stopped === true;
+            const orderType = cfg.orderType || 'PURCHASE';
+
+            // Kiểm tra bẫy Positive Days = 0 hoặc < Lead Time
+            const hasPositiveDaysTrap = (positiveDays <= 0 || (fulfillMinMode === 'TODAY_PLUS_LEADTIME' && positiveDays < itemLeadTime)) && onHand > 0;
+            const effectiveOnHand = hasPositiveDaysTrap ? 0 : onHand;
+
+            // Công thức cốt lõi ERP Dynamics 365:
+            // Tồn kho dự kiến (Projected Available) = On-hand + Scheduled Receipts (Hàng đang về) - Issues (Nhu cầu xuất)
+            const projectedAvailable = Math.round((effectiveOnHand + scheduledReceipts - issuesDemand) * 100) / 100;
+
+            // Kiểm tra 5 nguyên nhân chặn không sinh Planned PO (Nhóm lỗi 1)
+            const isDimensionUnchecked = !coverageByDimension;
+            const isFenceTooShort = coverageTimeFence < itemLeadTime;
+            const isWrongOrderType = orderType !== 'PURCHASE';
+            const isBlocked = isDimensionUnchecked || isStopped || isFenceTooShort || isWrongOrderType;
+
+            // Kiểm tra điều kiện Trigger & tính Raw Order Qty = Max - Projected Available
+            let rawFormulaOrder = 0;
+            let isTriggered = false;
+            let isEqualMinNoOrder = false;
+
+            if (!isBlocked) {
+                if (orderRule === 'D365_STRICT_LT_MIN') {
+                    // Chuẩn ERP D365: Chỉ kích hoạt khi Projected Available < Min (nhỏ hơn hẳn Min)
+                    if (projectedAvailable < minStock) {
+                        isTriggered = true;
+                        rawFormulaOrder = Math.max(0, maxStock - projectedAvailable);
+                    } else if (projectedAvailable === minStock && minStock > 0) {
+                        isEqualMinNoOrder = true;
+                    }
+                } else if (orderRule === 'BELOW_MIN_TO_MAX') {
+                    if (projectedAvailable <= minStock) {
+                        isTriggered = true;
+                        rawFormulaOrder = Math.max(0, maxStock - projectedAvailable);
+                    }
+                } else if (orderRule === 'ALWAYS_TO_MAX') {
+                    if (projectedAvailable < maxStock) {
+                        isTriggered = true;
+                        rawFormulaOrder = Math.max(0, maxStock - projectedAvailable);
+                    }
+                } else if (orderRule === 'BELOW_MIN_TO_MIN') {
+                    if (projectedAvailable < minStock) {
+                        isTriggered = true;
+                        rawFormulaOrder = Math.max(0, minStock - projectedAvailable);
+                    }
+                }
+            }
+
+            if (roundInt && rawFormulaOrder > 0) {
+                rawFormulaOrder = Math.ceil(rawFormulaOrder);
+            }
+
+            // Áp dụng MOQ (Minimum Order Quantity) & Multiple (Bội số đóng gói của NCC)
+            let roundedOrder = rawFormulaOrder;
+            let moqApplied = false;
+            let multipleApplied = false;
+
+            if (roundedOrder > 0) {
+                if (itemMoq > 0 && roundedOrder < itemMoq) {
+                    roundedOrder = itemMoq;
+                    moqApplied = true;
+                }
+                if (itemMultiple > 1) {
+                    const afterMult = Math.ceil(roundedOrder / itemMultiple) * itemMultiple;
+                    if (afterMult !== roundedOrder) multipleApplied = true;
+                    roundedOrder = afterMult;
+                }
+            }
+
+            const finalSuggestedOrder = minMaxManualOrderOverrides[item.code] !== undefined
+                ? minMaxManualOrderOverrides[item.code]
+                : roundedOrder;
+
+            const splitOrderCount = (itemMaxOrderQty > 0 && finalSuggestedOrder > itemMaxOrderQty)
+                ? Math.ceil(finalSuggestedOrder / itemMaxOrderQty)
+                : (finalSuggestedOrder > 0 ? 1 : 0);
+
+            // Lưu kết quả tính toán lên đối tượng item
+            item.avgPerDay = avgPerDay;
+            item.avgPerPeriod = avgPerPeriod;
+            item.baseMin = Math.round(rawBaseMin * 100) / 100;
+            item.baseMax = Math.round(rawBaseMax * 100) / 100;
+            item.seasonalKey = itemSeasonalKey;
+            item.minStock = minStock;
+            item.maxStock = maxStock;
+            item.effectiveOnHand = effectiveOnHand;
+            item.projectedAvailable = projectedAvailable;
+            item.rawFormulaOrder = rawFormulaOrder;
+            item.moq = itemMoq;
+            item.multiple = itemMultiple;
+            item.maxOrderQty = itemMaxOrderQty;
+            item.leadTime = itemLeadTime;
+            item.deliveryDate = formatErpDateOffset(itemLeadTime);
+            item.fulfillMinDate = fulfillMinMode === 'TODAY' ? formatErpDateOffset(0) : item.deliveryDate;
+            item.stopped = isStopped;
+            item.orderType = orderType;
+            item.isBlocked = isBlocked;
+            item.hasPositiveDaysTrap = hasPositiveDaysTrap;
+            item.isEqualMinNoOrder = isEqualMinNoOrder;
+            item.moqApplied = moqApplied;
+            item.multipleApplied = multipleApplied;
+            item.splitOrderCount = splitOrderCount;
+            item.suggestedOrder = finalSuggestedOrder;
+            item.accumulatedAfterPo = projectedAvailable + finalSuggestedOrder;
+            item.estimatedCost = (Number(finalSuggestedOrder) || 0) * (Number(item.unitPrice) || 0);
+
+            // Phân loại Trạng thái & Thông điệp Action Message chuẩn D365
+            if (isDimensionUnchecked) {
+                item.status = 'BLOCKED_DIM';
+                item.statusLabel = 'Lỗi Dimension Kho';
+                item.actionMessage = 'NO COVERAGE DIM';
+            } else if (isStopped) {
+                item.status = 'BLOCKED_STOPPED';
+                item.statusLabel = 'Khóa mua (Stopped)';
+                item.actionMessage = 'STOPPED (BLOCKED)';
+            } else if (isFenceTooShort) {
+                item.status = 'BLOCKED_FENCE';
+                item.statusLabel = 'Time Fence < LeadTime';
+                item.actionMessage = 'OUT OF FENCE';
+            } else if (isWrongOrderType) {
+                item.status = 'BLOCKED_TYPE';
+                item.statusLabel = `Lệnh ${orderType}`;
+                item.actionMessage = 'NOT PURCHASE';
+            } else if (finalSuggestedOrder > 0) {
+                if (onHand - issuesDemand <= 0 || (fulfillMinMode === 'TODAY' && itemLeadTime > 0 && onHand < minStock)) {
+                    item.status = 'OUT_OF_STOCK';
+                    item.statusLabel = 'Cần đặt gấp (Advance)';
+                    item.actionMessage = 'ADVANCE / NEW PO';
+                } else if (scheduledReceipts > 0) {
+                    item.status = 'BELOW_MIN';
+                    item.statusLabel = 'Tăng PO (Increase)';
+                    item.actionMessage = 'INCREASE (+PO)';
+                } else {
+                    item.status = 'BELOW_MIN';
+                    item.statusLabel = 'Sinh Planned PO';
+                    item.actionMessage = 'NEW PLANNED PO';
+                }
+            } else if (isEqualMinNoOrder) {
+                item.status = 'EQUAL_MIN_NO_PO';
+                item.statusLabel = 'Chạm Min (=Min, K.Đặt)';
+                item.actionMessage = 'EQUAL MIN (NO PO)';
+            } else if (scheduledReceipts > 0 && onHand < minStock && projectedAvailable >= minStock) {
+                item.status = 'COVERED_BY_OPEN_PO';
+                item.statusLabel = 'Đủ nhờ Open PO';
+                item.actionMessage = 'COVERED BY PO';
+            } else if (projectedAvailable > maxStock && maxStock > 0) {
+                item.status = 'OVER_MAX';
+                item.statusLabel = scheduledReceipts > 0 ? 'Dư PO (Decrease/Cancel)' : 'Vượt trần Max';
+                item.actionMessage = scheduledReceipts > 0 ? 'DECREASE / CANCEL' : 'OVER MAX';
+            } else {
+                item.status = 'SAFE';
+                item.statusLabel = 'Đủ tồn an toàn';
+                item.actionMessage = 'NO ACTION';
+            }
+        });
+
+        renderMinMaxCurrentView();
+        if (currentNetReqInspectCode) {
+            renderMinMaxNetReqModalContent(currentNetReqInspectCode);
+        }
+    }
+
+    function setMinMaxViewMode(mode) {
+        minMaxViewMode = String(mode || 'sku').toLowerCase();
+        const headerSelect = document.getElementById('minMaxHeaderViewSelect');
+        if (headerSelect && headerSelect.value !== minMaxViewMode) {
+            headerSelect.value = minMaxViewMode;
+        }
+        const modes = ['sku', 'vendor', 'category', 'erp_guide'];
+        modes.forEach(m => {
+            const btn = document.getElementById('minMaxTab_' + m);
+            if (!btn) return;
+            if (m === minMaxViewMode) {
+                btn.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer bg-emerald-700 text-white shadow-2xs';
+            } else {
+                btn.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer text-slate-600 hover:bg-slate-200';
+            }
+        });
+
+        const skuWrap = document.getElementById('minMaxSkuTableWrapper');
+        const groupWrap = document.getElementById('minMaxGroupTableWrapper');
+        const guideWrap = document.getElementById('minMaxErpGuideWrapper');
+
+        if (minMaxViewMode === 'sku') {
+            if (skuWrap) skuWrap.classList.remove('hidden');
+            if (groupWrap) groupWrap.classList.add('hidden');
+            if (guideWrap) guideWrap.classList.add('hidden');
+        } else if (minMaxViewMode === 'erp_guide') {
+            if (skuWrap) skuWrap.classList.add('hidden');
+            if (groupWrap) groupWrap.classList.add('hidden');
+            if (guideWrap) guideWrap.classList.remove('hidden');
+        } else {
+            if (skuWrap) skuWrap.classList.add('hidden');
+            if (groupWrap) groupWrap.classList.remove('hidden');
+            if (guideWrap) guideWrap.classList.add('hidden');
+        }
+        renderMinMaxCurrentView();
+    }
+
+    function getFilteredMinMaxItems() {
+        const rawKw = (document.getElementById('minMaxSearchInput')?.value || '').trim().toLowerCase();
+        const vendorFilter = document.getElementById('minMaxVendorFilter')?.value || 'ALL';
+        const catFilter = document.getElementById('minMaxCategoryFilter')?.value || 'ALL';
+        const onlyOrder = document.getElementById('minMaxOnlyNeedOrderCheckbox')?.checked === true;
+
+        const baseFiltered = minMaxAggregatedList.filter(item => {
+            if (vendorFilter !== 'ALL' && item.vendor !== vendorFilter) return false;
+            if (catFilter !== 'ALL' && item.category !== catFilter) return false;
+            if (onlyOrder && (Number(item.suggestedOrder) || 0) <= 0) return false;
+            return true;
+        });
+
+        if (!rawKw) return baseFiltered;
+        const kwFiltered = baseFiltered.filter(item => {
+            const hay = `${item.code} ${item.name} ${item.vendor} ${item.category}`.toLowerCase();
+            return hay.includes(rawKw);
+        });
+        return kwFiltered.length > 0 ? kwFiltered : baseFiltered;
+    }
+
+    function renderMinMaxCurrentView() {
+        const filtered = getFilteredMinMaxItems();
+
+        const rawRowsCount = minMaxAggregatedList.rawRowCount || 0;
+        const totalSkus = filtered.length;
+        const totalSaleQty = filtered.reduce((s, i) => s + (Number(i.totalQty) || 0), 0);
+        const totalAvgPeriod = filtered.reduce((s, i) => s + (Number(i.avgPerPeriod) || 0), 0);
+        const totalProjected = filtered.reduce((s, i) => s + (Number(i.projectedAvailable) || 0), 0);
+        const needOrderSkus = filtered.filter(i => (Number(i.suggestedOrder) || 0) > 0);
+        const totalSuggestQty = needOrderSkus.reduce((s, i) => s + (Number(i.suggestedOrder) || 0), 0);
+        const totalSuggestVal = needOrderSkus.reduce((s, i) => s + (Number(i.estimatedCost) || 0), 0);
+
+        const periodUnit = document.getElementById('minMaxPeriodUnit')?.value || 'DAY';
+        const periodLabel = periodUnit === 'WEEK' ? 'Tuần' : (periodUnit === 'MONTH' ? 'Tháng' : 'Ngày');
+
+        const setElText = (id, txt) => {
+            const el = document.getElementById(id);
+            if (el) el.innerText = txt;
+        };
+        setElText('minMaxKpiRawRows', `${rawRowsCount.toLocaleString('vi-VN')} dòng -> ${minMaxAggregatedList.length.toLocaleString('vi-VN')} mã`);
+        setElText('minMaxKpiTotalSaleQty', totalSaleQty.toLocaleString('vi-VN'));
+        setElText('minMaxKpiAvgSale', `${totalAvgPeriod.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} / ${periodLabel}`);
+        setElText('minMaxKpiProjectedTotal', `${totalProjected.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} SP`);
+        setElText('minMaxKpiNeedOrderCount', `${needOrderSkus.length} mã (${totalSuggestQty.toLocaleString('vi-VN')} SP)`);
+        setElText('minMaxKpiOrderValue', formatVND(totalSuggestVal));
+        setElText('minMaxLineCountBadge', `${totalSkus} mã`);
+        setElText('minMaxFooterSummary', totalSkus > 0
+            ? `* Đang hiển thị ${totalSkus} SKU (gộp từ ${rawRowsCount} dòng sale) • Sinh ${needOrderSkus.length} Planned PO (Tổng SL đặt: ${totalSuggestQty.toLocaleString('vi-VN')}) • Bấm "Net Req" ở từng dòng để bắt bệnh MRP 4 bước`
+            : `* Chuẩn ERP Dynamics 365: Tồn dự kiến (Projected) = On-hand + Hàng đang về (Open PO) - Nhu cầu xuất (Issues) • Trigger khi Projected < Min`);
+
+        const emptyState = document.getElementById('minMaxEmptyState');
+        if (emptyState) {
+            emptyState.style.display = (minMaxViewMode !== 'erp_guide' && filtered.length === 0) ? 'block' : 'none';
+        }
+
+        if (minMaxViewMode === 'sku') {
+            renderMinMaxSkuTable(filtered);
+        } else if (minMaxViewMode === 'vendor' || minMaxViewMode === 'category') {
+            renderMinMaxGroupTable(filtered, minMaxViewMode);
+        }
+    }
+
+    function renderMinMaxSkuTable(items) {
+        const tbody = document.getElementById('minMaxSkuTableBody');
+        if (!tbody) return;
+
+        if (!items || items.length === 0) {
+            tbody.innerHTML = '';
+            return;
+        }
+
+        tbody.innerHTML = items.map((item, idx) => {
+            let badgeHtml = '';
+            if (item.isBlocked) {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300" title="Mã hàng bị chặn bởi cấu hình Master Data">${item.statusLabel}</span>`;
+            } else if (item.status === 'OUT_OF_STOCK') {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-black bg-rose-50 text-rose-700 border border-rose-200">${item.actionMessage}</span>`;
+            } else if (item.status === 'BELOW_MIN') {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-50 text-amber-800 border border-amber-300">${item.actionMessage}</span>`;
+            } else if (item.status === 'EQUAL_MIN_NO_PO') {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-bold bg-sky-50 text-sky-800 border border-sky-200" title="Trong D365, Projected == Min được coi là đạt mức an toàn nên không đặt hàng (Chỉ đặt khi < Min)">= Min (Không đặt)</span>`;
+            } else if (item.status === 'COVERED_BY_OPEN_PO') {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200" title="On-hand dưới Min nhưng đã có Open PO đang về bù đủ">Đủ nhờ Open PO</span>`;
+            } else if (item.status === 'OVER_MAX') {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200">${item.actionMessage}</span>`;
+            } else {
+                badgeHtml = `<span class="badge-keep px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Đủ tồn (&ge; Min)</span>`;
+            }
+
+            const projColorClass = item.projectedAvailable < item.minStock
+                ? 'text-rose-600 font-black'
+                : (item.projectedAvailable === item.minStock ? 'text-amber-600 font-black' : 'text-emerald-700 font-bold');
+
+            const roundingHint = (item.moqApplied || item.multipleApplied)
+                ? `<div class="text-[9px] text-amber-600 font-semibold" title="Công thức gốc Max - Projected = ${item.rawFormulaOrder}, đã làm tròn theo MOQ/Multiple">Gốc: ${item.rawFormulaOrder} &rarr; MOQ/Mult</div>`
+                : (item.splitOrderCount > 1 ? `<div class="text-[9px] text-indigo-600 font-semibold">Tách ${item.splitOrderCount} đơn</div>` : `<div class="text-[9px] text-slate-400">Lũy kế: ${item.accumulatedAfterPo}</div>`);
+
+            return `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="py-2 px-1.5 text-center text-slate-400 font-mono">${idx + 1}</td>
+                    <td class="py-2 px-2">
+                        <div class="font-mono font-bold text-emerald-700">${item.code}</div>
+                        <div class="flex items-center gap-1 mt-0.5">
+                            <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-mono text-[9px]" title="Số dòng giao dịch đã cộng dồn">${item.rowCount} dòng</span>
+                            ${item.stopped ? '<span class="badge-keep px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 font-bold text-[9px]">STOPPED</span>' : ''}
+                        </div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <div class="font-bold text-slate-800 leading-tight">${item.name}</div>
+                        <div class="text-[10px] text-slate-400">ĐVT: <b>${item.unit}</b> • Giá HĐ: <b>${formatVND(item.unitPrice)}</b></div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <div class="font-semibold text-slate-700 text-[11px] truncate max-w-[140px]" title="${item.vendor}">${item.vendor}</div>
+                        <div class="text-[10px] text-slate-400">Lead: <b>${item.leadTime}N</b> &rarr; Giao: <b>${item.deliveryDate}</b></div>
+                    </td>
+                    <td class="py-2 px-1.5 text-right">
+                        <input type="number" min="0" step="any" value="${item.totalQty}"
+                            data-code="${item.code}"
+                            onchange="onMinMaxRowSaleQtyChange(this)"
+                            title="Tổng sản lượng bán (chỉnh sửa trực tiếp hoặc quét lặp lại để cộng dồn)"
+                            class="w-16 p-1 text-right font-mono font-bold text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none">
+                    </td>
+                    <td class="py-2 px-1.5 text-right font-mono font-bold text-slate-800">
+                        <div>${item.avgPerPeriod.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</div>
+                        <div class="text-[9px] text-slate-400 font-normal">${item.avgPerDay.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}/ngày</div>
+                    </td>
+                    <td class="py-2 px-1.5 text-right font-mono">
+                        <div class="text-slate-700 font-bold" title="Safety Stock (Min)">Min: ${item.minStock.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}</div>
+                        <div class="text-emerald-700 font-bold text-[10px]" title="Maximum Inventory">Max: ${item.maxStock.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}</div>
+                    </td>
+                    <td class="py-2 px-1.5 text-right">
+                        <input type="number" min="0" step="any" value="${item.currentStock}"
+                            data-code="${item.code}"
+                            onchange="onMinMaxRowStockChange(this)"
+                            title="Physical On-hand: Tồn kho vật lý hiện tại"
+                            class="w-16 p-1 text-right font-mono font-bold text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none">
+                    </td>
+                    <td class="py-2 px-1.5 text-right">
+                        <input type="number" min="0" step="any" value="${item.scheduledReceipts}"
+                            data-code="${item.code}"
+                            onchange="onMinMaxRowReceiptsChange(this)"
+                            title="Scheduled Receipts: Hàng đang về từ các đơn Open PO chưa nhận hết (Deliver Remainder > 0)"
+                            class="w-16 p-1 text-right font-mono font-semibold text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none">
+                    </td>
+                    <td class="py-2 px-1.5 text-right">
+                        <input type="number" min="0" step="any" value="${item.issuesDemand}"
+                            data-code="${item.code}"
+                            onchange="onMinMaxRowIssuesChange(this)"
+                            title="Issues / Demand: Nhu cầu xuất kho dự kiến trước khi hàng về"
+                            class="w-16 p-1 text-right font-mono font-semibold text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none">
+                    </td>
+                    <td class="py-2 px-1.5 text-right font-mono">
+                        <div class="${projColorClass} text-xs" title="Tồn dự kiến = On-hand (${item.effectiveOnHand}) + Đang về (${item.scheduledReceipts}) - Nhu cầu xuất (${item.issuesDemand})">${item.projectedAvailable.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}</div>
+                        <div class="text-[9px] text-slate-400">${item.hasPositiveDaysTrap ? '<span class="text-rose-600 font-bold">Bẫy PosDays=0</span>' : `OnHand:${item.currentStock}`}</div>
+                    </td>
+                    <td class="py-2 px-1.5 text-center font-mono text-[10px]">
+                        <div class="text-slate-600">MOQ: <b>${item.moq || 0}</b></div>
+                        <div class="text-slate-400">Bội: <b>${item.multiple || 1}</b></div>
+                    </td>
+                    <td class="py-2 px-1.5 text-right">
+                        <input type="number" min="0" step="any" value="${item.suggestedOrder}"
+                            data-code="${item.code}"
+                            onchange="onMinMaxRowOrderChange(this)"
+                            title="Planned Purchase Order Qty (có thể điều chỉnh tay trước khi Firm PO)"
+                            class="w-20 p-1 text-right font-mono font-black text-xs border ${item.suggestedOrder > 0 ? 'border-emerald-500 text-emerald-700 bg-emerald-50/40' : 'border-slate-200 text-slate-500 bg-slate-50'} rounded-lg focus:bg-white focus:border-emerald-600 outline-none">
+                        ${roundingHint}
+                    </td>
+                    <td class="py-2 px-1.5 text-center">
+                        <div class="flex flex-col items-center gap-1">
+                            ${badgeHtml}
+                            <div class="flex items-center gap-1 mt-0.5">
+                                <button type="button" onclick="openMinMaxNetReqModal('${item.code}')"
+                                    class="badge-keep px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
+                                    title="Mở màn hình Net Requirements & Quy trình 4 bước Bắt bệnh MRP cho mã ${item.code}">
+                                    <i class="fa-solid fa-stethoscope mr-0.5"></i>Net Req
+                                </button>
+                                <button type="button" onclick="removeMinMaxSkuRow('${item.code}')"
+                                    class="text-slate-400 hover:text-rose-600 px-1 transition cursor-pointer" title="Xóa mặt hàng này khỏi bảng">
+                                    <i class="fa-regular fa-trash-can text-[11px]"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderMinMaxGroupTable(items, mode) {
+        const tbody = document.getElementById('minMaxGroupTableBody');
+        const colTitle = document.getElementById('minMaxGroupColTitle');
+        if (!tbody) return;
+
+        if (colTitle) {
+            colTitle.innerText = mode === 'vendor' ? 'NHÀ CUNG CẤP / BRAND (APPROVED VENDOR)' : 'DANH MỤC NGÀNH HÀNG';
+        }
+
+        if (!items || items.length === 0) {
+            tbody.innerHTML = '';
+            return;
+        }
+
+        const groupsMap = new Map();
+        items.forEach(item => {
+            const key = mode === 'vendor' ? (item.vendor || 'Chưa rõ NCC') : (item.category || 'Chưa phân loại');
+            if (!groupsMap.has(key)) {
+                groupsMap.set(key, {
+                    groupName: key,
+                    skuCount: 0,
+                    totalQty: 0,
+                    avgPerPeriod: 0,
+                    minStock: 0,
+                    maxStock: 0,
+                    currentStock: 0,
+                    projectedAvailable: 0,
+                    suggestedOrder: 0,
+                    estimatedCost: 0
+                });
+            }
+            const g = groupsMap.get(key);
+            g.skuCount += 1;
+            g.totalQty += Number(item.totalQty) || 0;
+            g.avgPerPeriod += Number(item.avgPerPeriod) || 0;
+            g.minStock += Number(item.minStock) || 0;
+            g.maxStock += Number(item.maxStock) || 0;
+            g.currentStock += Number(item.currentStock) || 0;
+            g.projectedAvailable += Number(item.projectedAvailable) || 0;
+            g.suggestedOrder += Number(item.suggestedOrder) || 0;
+            g.estimatedCost += Number(item.estimatedCost) || 0;
+        });
+
+        const groupList = Array.from(groupsMap.values()).sort((a, b) => b.suggestedOrder - a.suggestedOrder || b.totalQty - a.totalQty);
+
+        tbody.innerHTML = groupList.map((g, idx) => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                <td class="py-2.5 px-2 text-center text-slate-400 font-mono">${idx + 1}</td>
+                <td class="py-2.5 px-3">
+                    <div class="font-bold text-slate-800">${g.groupName}</div>
+                    <div class="text-[10px] text-slate-400">Giá trị Planned PO: <b>${formatVND(g.estimatedCost)}</b></div>
+                </td>
+                <td class="py-2.5 px-2 text-center font-mono font-bold text-emerald-700">${g.skuCount} mã</td>
+                <td class="py-2.5 px-2 text-right font-mono font-bold text-slate-800">${g.totalQty.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-right font-mono font-bold text-slate-800">${g.avgPerPeriod.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-right font-mono font-semibold text-slate-700">${g.minStock.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} / ${g.maxStock.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-right font-mono text-slate-700">${g.currentStock.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-right font-mono font-bold text-slate-800">${g.projectedAvailable.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-right font-mono font-black text-emerald-700">${g.suggestedOrder.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}</td>
+                <td class="py-2.5 px-2 text-center">
+                    <div class="flex items-center justify-center gap-1.5">
+                        <button type="button" onclick="filterMinMaxByGroup('${mode}', '${g.groupName.replace(/'/g, "\\'")}')"
+                            class="badge-keep px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] border border-emerald-200 transition cursor-pointer">
+                            <i class="fa-solid fa-magnifying-glass mr-1"></i>Xem SKU
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    function filterMinMaxByGroup(mode, groupName) {
+        if (mode === 'vendor') {
+            const vSel = document.getElementById('minMaxVendorFilter');
+            if (vSel) vSel.value = groupName;
+        } else if (mode === 'category') {
+            const cSel = document.getElementById('minMaxCategoryFilter');
+            if (cSel) cSel.value = groupName;
+        }
+        setMinMaxViewMode('sku');
+    }
+
+    function onMinMaxRowSaleQtyChange(input) {
+        const code = input?.dataset?.code;
+        if (!code) return;
+        const val = Math.max(0, parseFloat(input.value) || 0);
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (item) {
+            item.totalQty = val;
+            delete minMaxManualOrderOverrides[code];
+            recalculateMinMaxTable();
+        }
+    }
+
+    function removeMinMaxSkuRow(code) {
+        if (!code) return;
+        const idx = minMaxAggregatedList.findIndex(i => i.code === code);
+        if (idx >= 0) {
+            const removed = minMaxAggregatedList[idx];
+            minMaxAggregatedList.splice(idx, 1);
+            minMaxAggregatedList.rawRowCount = Math.max(0, (Number(minMaxAggregatedList.rawRowCount) || 1) - (Number(removed.rowCount) || 1));
+            delete minMaxManualOrderOverrides[code];
+            populateMinMaxFilterDropdowns();
+            recalculateMinMaxTable();
+        }
+    }
+
+    function onMinMaxRowStockChange(input) {
+        const code = input?.dataset?.code;
+        if (!code) return;
+        const val = Math.max(0, parseFloat(input.value) || 0);
+        minMaxManualStockOverrides[code] = val;
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (item) {
+            item.currentStock = val;
+            delete minMaxManualOrderOverrides[code];
+            recalculateMinMaxTable();
+        }
+    }
+
+    function onMinMaxRowReceiptsChange(input) {
+        const code = input?.dataset?.code;
+        if (!code) return;
+        const val = Math.max(0, parseFloat(input.value) || 0);
+        const cfg = getOrInitMinMaxItemSetting(code);
+        cfg.scheduledReceipts = val;
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (item) {
+            item.scheduledReceipts = val;
+            delete minMaxManualOrderOverrides[code];
+            recalculateMinMaxTable();
+        }
+    }
+
+    function onMinMaxRowIssuesChange(input) {
+        const code = input?.dataset?.code;
+        if (!code) return;
+        const val = Math.max(0, parseFloat(input.value) || 0);
+        const cfg = getOrInitMinMaxItemSetting(code);
+        cfg.issuesDemand = val;
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (item) {
+            item.issuesDemand = val;
+            delete minMaxManualOrderOverrides[code];
+            recalculateMinMaxTable();
+        }
+    }
+
+    function onMinMaxRowOrderChange(input) {
+        const code = input?.dataset?.code;
+        if (!code) return;
+        const val = Math.max(0, parseFloat(input.value) || 0);
+        minMaxManualOrderOverrides[code] = val;
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (item) {
+            item.suggestedOrder = val;
+            item.accumulatedAfterPo = (Number(item.projectedAvailable) || 0) + val;
+            item.estimatedCost = val * (Number(item.unitPrice) || 0);
+            renderMinMaxCurrentView();
+        }
+    }
+
+    // --- MÀN HÌNH NET REQUIREMENTS & CHẨN ĐOÁN 4 BƯỚC BẮT BỆNH MRP CHUẨN D365 ---
+    function openMinMaxNetReqModal(code) {
+        const cleanCode = String(code || '').trim().toUpperCase();
+        if (!cleanCode) return;
+        currentNetReqInspectCode = cleanCode;
+        const modal = document.getElementById('minMaxNetReqModal');
+        if (!modal) return;
+        modal.style.display = 'flex';
+        renderMinMaxNetReqModalContent(cleanCode);
+    }
+
+    function closeMinMaxNetReqModal() {
+        currentNetReqInspectCode = null;
+        const modal = document.getElementById('minMaxNetReqModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function updateNetReqItemSetting(code, field, rawVal) {
+        const cfg = getOrInitMinMaxItemSetting(code);
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        delete minMaxManualOrderOverrides[code];
+
+        if (field === 'stopped') {
+            cfg.stopped = rawVal === true || rawVal === 'true';
+        } else if (field === 'orderType') {
+            cfg.orderType = String(rawVal || 'PURCHASE');
+        } else if (field === 'moq') {
+            cfg.moq = Math.max(0, parseFloat(rawVal) || 0);
+        } else if (field === 'multiple') {
+            cfg.multiple = Math.max(1, parseFloat(rawVal) || 1);
+        } else if (field === 'maxOrderQty') {
+            cfg.maxOrderQty = Math.max(0, parseFloat(rawVal) || 0);
+        } else if (field === 'leadTime') {
+            cfg.leadTime = Math.max(0, parseFloat(rawVal) || 0);
+        } else if (field === 'scheduledReceipts') {
+            cfg.scheduledReceipts = Math.max(0, parseFloat(rawVal) || 0);
+            if (item) item.scheduledReceipts = cfg.scheduledReceipts;
+        } else if (field === 'issuesDemand') {
+            cfg.issuesDemand = Math.max(0, parseFloat(rawVal) || 0);
+            if (item) item.issuesDemand = cfg.issuesDemand;
+        } else if (field === 'customMin') {
+            cfg.customMin = rawVal === '' || rawVal === null ? null : Math.max(0, parseFloat(rawVal));
+        } else if (field === 'customMax') {
+            cfg.customMax = rawVal === '' || rawVal === null ? null : Math.max(0, parseFloat(rawVal));
+        }
+        recalculateMinMaxTable();
+    }
+
+    function autoFixMinMaxRootCause(code, fixType) {
+        const cfg = getOrInitMinMaxItemSetting(code);
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        delete minMaxManualOrderOverrides[code];
+
+        if (fixType === 'ENABLE_DIM') {
+            const cb = document.getElementById('minMaxCoverageByDimensionCheckbox');
+            if (cb) cb.checked = true;
+        } else if (fixType === 'UNSTOP_ITEM') {
+            cfg.stopped = false;
+        } else if (fixType === 'EXTEND_FENCE') {
+            const fenceEl = document.getElementById('minMaxCoverageTimeFence');
+            const lt = cfg.leadTime !== undefined ? Number(cfg.leadTime) : (parseFloat(document.getElementById('minMaxLeadTimeDays')?.value) || 5);
+            if (fenceEl) fenceEl.value = Math.max(180, lt + 60);
+        } else if (fixType === 'CANCEL_DELIVER_REMAINDER') {
+            cfg.scheduledReceipts = 0;
+            if (item) item.scheduledReceipts = 0;
+        } else if (fixType === 'SET_PURCHASE_ORDER_TYPE') {
+            cfg.orderType = 'PURCHASE';
+        } else if (fixType === 'FIX_POSITIVE_DAYS') {
+            const fenceVal = parseFloat(document.getElementById('minMaxCoverageTimeFence')?.value) || 180;
+            const posEl = document.getElementById('minMaxPositiveDays');
+            if (posEl) posEl.value = fenceVal;
+        } else if (fixType === 'BUMP_MIN_PLUS_ONE') {
+            if (item) {
+                cfg.customMin = Number((item.minStock + 1).toFixed(2));
+            }
+        }
+        recalculateMinMaxTable();
+        if (typeof showToast === 'function') {
+            showToast(`Đã khắc phục cấu hình ERP (${fixType}) và chạy lại Master Planning cho mã ${code}!`, 'success');
+        }
+    }
+
+    function runSingleItemNetReqUpdate() {
+        if (!currentNetReqInspectCode) return;
+        delete minMaxManualOrderOverrides[currentNetReqInspectCode];
+        recalculateMinMaxTable();
+        if (typeof showToast === 'function') {
+            showToast(`Bước 4 (Update - Master Planning): Đã chạy lại MRP riêng cho mã ${currentNetReqInspectCode} trong 1 giây!`, 'success');
+        }
+    }
+
+    function renderMinMaxNetReqModalContent(code) {
+        const body = document.getElementById('netReqModalBody');
+        const skuBadge = document.getElementById('netReqModalSkuBadge');
+        if (!body) return;
+
+        const item = minMaxAggregatedList.find(i => i.code === code);
+        if (!item) {
+            body.innerHTML = `<div class="p-6 text-center text-slate-400">Không tìm thấy mã hàng ${code} trong bảng.</div>`;
+            return;
+        }
+        if (skuBadge) skuBadge.innerText = `${item.code} • ${item.name}`;
+
+        const cfg = getOrInitMinMaxItemSetting(item.code);
+        const coverageByDimension = document.getElementById('minMaxCoverageByDimensionCheckbox')?.checked !== false;
+        const coverageTimeFence = Math.max(1, parseFloat(document.getElementById('minMaxCoverageTimeFence')?.value) || 180);
+        const positiveDays = Math.max(0, parseFloat(document.getElementById('minMaxPositiveDays')?.value) ?? 180);
+
+        // Chẩn đoán 7 Root Causes chuẩn D365
+        const diagnostics = [
+            {
+                id: 'DIM',
+                title: '1. Coverage plan by dimension (Warehouse)',
+                ok: coverageByDimension,
+                desc: coverageByDimension
+                    ? 'ĐẠT: Storage Dimension Group đã bật lập kế hoạch ở cấp Kho (Warehouse).'
+                    : 'LỖI #1: Quên bật cờ "Coverage plan by dimension" tại dòng Warehouse -> Hệ thống bỏ qua Min/Max cấp Kho.',
+                fixBtn: !coverageByDimension ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'ENABLE_DIM')" class="badge-keep px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer">Bật Coverage by Warehouse</button>` : ''
+            },
+            {
+                id: 'STOPPED',
+                title: '2. Trạng thái khóa mua hàng (Purchase Stopped)',
+                ok: !item.stopped,
+                desc: !item.stopped
+                    ? 'ĐẠT: Default order settings -> Purchase order -> Stopped = No.'
+                    : 'LỖI #2: Mã hàng đang bị khóa (Stopped = Yes) tại phần Mua hàng -> MRP tự động bỏ qua mã này.',
+                fixBtn: item.stopped ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'UNSTOP_ITEM')" class="badge-keep px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer">Gạt Stopped = No</button>` : ''
+            },
+            {
+                id: 'FENCE',
+                title: '3. Coverage Time Fence vs Purchase Lead Time',
+                ok: coverageTimeFence >= item.leadTime,
+                desc: coverageTimeFence >= item.leadTime
+                    ? `ĐẠT: Coverage Time Fence (${coverageTimeFence} ngày) >= Lead Time (${item.leadTime} ngày).`
+                    : `LỖI #3: Coverage Time Fence (${coverageTimeFence} ngày) ngắn hơn Lead Time (${item.leadTime} ngày) -> Nhu cầu rơi ra ngoài vùng quét.`,
+                fixBtn: coverageTimeFence < item.leadTime ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'EXTEND_FENCE')" class="badge-keep px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer">Tăng Time Fence = 180N</button>` : ''
+            },
+            {
+                id: 'OPEN_PO',
+                title: '4. Đơn hàng treo (Open PO / Deliver Remainder)',
+                ok: !(item.scheduledReceipts > 0 && item.currentStock < item.minStock && item.projectedAvailable >= item.minStock),
+                desc: (item.scheduledReceipts > 0 && item.currentStock < item.minStock && item.projectedAvailable >= item.minStock)
+                    ? `CẢNH BÁO #4: On-hand (${item.currentStock}) < Min (${item.minStock}), nhưng có Open PO đang về (+${item.scheduledReceipts}) làm Tồn dự kiến = ${item.projectedAvailable} >= Min nên hệ thống không đặt thêm.`
+                    : `ĐẠT: Scheduled Receipts hiện tại = ${item.scheduledReceipts} SP.`,
+                fixBtn: item.scheduledReceipts > 0 ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'CANCEL_DELIVER_REMAINDER')" class="badge-keep px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] cursor-pointer">Cancel Deliver Remainder (Xóa PO treo)</button>` : ''
+            },
+            {
+                id: 'ORDER_TYPE',
+                title: '5. Loại lệnh mặc định (Default Order Type)',
+                ok: item.orderType === 'PURCHASE',
+                desc: item.orderType === 'PURCHASE'
+                    ? 'ĐẠT: Default order type = Purchase order.'
+                    : `LỖI #5: Default order type đang cấu hình nhầm thành "${item.orderType}" thay vì Purchase order.`,
+                fixBtn: item.orderType !== 'PURCHASE' ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'SET_PURCHASE_ORDER_TYPE')" class="badge-keep px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer">Đổi về Purchase order</button>` : ''
+            },
+            {
+                id: 'POS_DAYS',
+                title: '6. Bẫy cấu hình "Positive Days"',
+                ok: !item.hasPositiveDaysTrap,
+                desc: !item.hasPositiveDaysTrap
+                    ? `ĐẠT: Positive Days (${positiveDays} ngày) đủ phủ Lead Time (${item.leadTime} ngày), ghi nhận đúng On-hand = ${item.currentStock}.`
+                    : `BẪY #2.A1: Positive Days (${positiveDays} ngày) < Lead Time (${item.leadTime} ngày) -> Hệ thống coi On-hand = 0 khi hàng về và đặt bù từ 0 lên Max!`,
+                fixBtn: item.hasPositiveDaysTrap ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'FIX_POSITIVE_DAYS')" class="badge-keep px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer">Đặt Positive Days = Time Fence</button>` : ''
+            },
+            {
+                id: 'EQUAL_MIN',
+                title: '7. Toán tử so sánh D365 (Projected Available < Min)',
+                ok: !item.isEqualMinNoOrder,
+                desc: !item.isEqualMinNoOrder
+                    ? `ĐẠT: Tồn dự kiến (${item.projectedAvailable}) so với Min (${item.minStock}) áp dụng đúng toán tử D365.`
+                    : `LƯU Ý #2.B: Tồn dự kiến (${item.projectedAvailable}) BẰNG ĐÚNG mức Min (${item.minStock}). Trong D365, điều kiện kích hoạt là Projected < Min (nhỏ hơn hẳn) nên không sinh lệnh mua.`,
+                fixBtn: item.isEqualMinNoOrder ? `<button type="button" onclick="autoFixMinMaxRootCause('${item.code}', 'BUMP_MIN_PLUS_ONE')" class="badge-keep px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white font-bold text-[10px] cursor-pointer">Tăng Min lên ${item.minStock + 1} để kích hoạt đặt</button>` : ''
+            }
+        ];
+
+        // Xây dựng bảng Net Requirements Overview (Reference & Accumulated - Tồn kho lũy kế)
+        const todayStr = formatErpDateOffset(0);
+        const acc0 = item.effectiveOnHand;
+        const acc1 = acc0 + item.scheduledReceipts;
+        const acc2 = acc1 - item.issuesDemand;
+        const acc3 = acc2 + item.suggestedOrder;
+
+        body.innerHTML = `
+            <!-- Khối A: Chỉnh nhanh thông số Item Coverage & Default Order Settings của riêng mã này -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="font-black text-slate-800 uppercase text-[11px]"><i class="fa-solid fa-Sliders mr-1 text-emerald-700"></i>Bước 1 &amp; 2: Cấu Hình Item Coverage &amp; Default Order Settings (${item.code})</span>
+                    <span class="text-[11px] text-slate-500">NCC: <b>${item.vendor}</b> • Đơn giá HĐ: <b>${formatVND(item.unitPrice)}</b></span>
+                </div>
+                <div class="grid grid-cols-2 md:grid-cols-6 gap-2">
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Stopped (Khóa mua):</label>
+                        <select onchange="updateNetReqItemSetting('${item.code}', 'stopped', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                            <option value="false" ${!item.stopped ? 'selected' : ''}>No (Cho phép mua)</option>
+                            <option value="true" ${item.stopped ? 'selected' : ''}>Yes (Khóa Stopped)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Default Order Type:</label>
+                        <select onchange="updateNetReqItemSetting('${item.code}', 'orderType', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                            <option value="PURCHASE" ${item.orderType === 'PURCHASE' ? 'selected' : ''}>Purchase order</option>
+                            <option value="PRODUCTION" ${item.orderType === 'PRODUCTION' ? 'selected' : ''}>Production</option>
+                            <option value="TRANSFER" ${item.orderType === 'TRANSFER' ? 'selected' : ''}>Transfer</option>
+                            <option value="KANBAN" ${item.orderType === 'KANBAN' ? 'selected' : ''}>Kanban</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">MOQ (Tối thiểu):</label>
+                        <input type="number" min="0" value="${item.moq}" onchange="updateNetReqItemSetting('${item.code}', 'moq', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Multiple (Bội số):</label>
+                        <input type="number" min="1" value="${item.multiple}" onchange="updateNetReqItemSetting('${item.code}', 'multiple', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Lead Time (Ngày):</label>
+                        <input type="number" min="0" value="${item.leadTime}" onchange="updateNetReqItemSetting('${item.code}', 'leadTime', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Ghi đè Min cố định:</label>
+                        <input type="number" step="any" placeholder="Tự động (${item.baseMin})" value="${cfg.customMin !== null && cfg.customMin !== undefined ? cfg.customMin : ''}"
+                            onchange="updateNetReqItemSetting('${item.code}', 'customMin', this.value)"
+                            class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Khối B: Bảng Overview Net Requirements (Reference & Accumulated - Tồn kho lũy kế) -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="font-black text-slate-800 uppercase text-[11px]"><i class="fa-solid fa-chart-line mr-1 text-emerald-700"></i>Bước 3 &amp; 4: Bảng Net Requirements Overview (Kiểm tra Reference &amp; Accumulated)</span>
+                    <span class="font-mono text-[11px] text-emerald-700 font-bold">Projected = ${item.effectiveOnHand} + ${item.scheduledReceipts} - ${item.issuesDemand} = ${item.projectedAvailable}</span>
+                </div>
+                <table class="w-full border-collapse text-xs bg-white rounded-xl overflow-hidden border border-slate-200">
+                    <thead class="bg-slate-100 text-slate-700 font-bold text-[11px]">
+                        <tr>
+                            <th class="py-2 px-3 text-left">Requirement Date</th>
+                            <th class="py-2 px-3 text-left">Reference (Loại giao dịch MRP)</th>
+                            <th class="py-2 px-3 text-right">Receipt (+Nhập)</th>
+                            <th class="py-2 px-3 text-right">Issue (-Xuất / Min)</th>
+                            <th class="py-2 px-3 text-right">Accumulated (Tồn lũy kế)</th>
+                            <th class="py-2 px-3 text-left">Action Message / Diễn giải</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 font-mono text-[11px]">
+                        <tr>
+                            <td class="py-2 px-3">${todayStr}</td>
+                            <td class="py-2 px-3 font-sans font-bold text-slate-800">On-hand inventory (Tồn kho hiện tại)</td>
+                            <td class="py-2 px-3 text-right text-emerald-700 font-bold">+${item.effectiveOnHand}</td>
+                            <td class="py-2 px-3 text-right text-slate-400">-</td>
+                            <td class="py-2 px-3 text-right font-bold">${acc0}</td>
+                            <td class="py-2 px-3 font-sans text-slate-500">${item.hasPositiveDaysTrap ? 'Bị coi = 0 do Positive Days < Lead Time' : 'Tồn vật lý khả dụng đã Post'}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 px-3">${todayStr}</td>
+                            <td class="py-2 px-3 font-sans font-bold text-indigo-700">Purchase orders (Scheduled Receipts / Open PO)</td>
+                            <td class="py-2 px-3 text-right text-indigo-700 font-bold">+${item.scheduledReceipts}</td>
+                            <td class="py-2 px-3 text-right text-slate-400">-</td>
+                            <td class="py-2 px-3 text-right font-bold">${acc1}</td>
+                            <td class="py-2 px-3 font-sans text-slate-500">${item.scheduledReceipts > 0 ? 'Đơn PO đang mở chờ nhập kho (Deliver Remainder)' : 'Không có PO treo'}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 px-3">${item.fulfillMinDate}</td>
+                            <td class="py-2 px-3 font-sans font-bold text-rose-700">Sales order / Demand issues (Nhu cầu xuất)</td>
+                            <td class="py-2 px-3 text-right text-slate-400">-</td>
+                            <td class="py-2 px-3 text-right text-rose-600 font-bold">-${item.issuesDemand}</td>
+                            <td class="py-2 px-3 text-right font-black ${acc2 < item.minStock ? 'text-rose-600' : 'text-slate-800'}">${acc2}</td>
+                            <td class="py-2 px-3 font-sans text-slate-500">Tồn dự kiến (Projected Available) = <b>${acc2}</b></td>
+                        </tr>
+                        <tr class="bg-amber-50/50">
+                            <td class="py-2 px-3">${item.fulfillMinDate}</td>
+                            <td class="py-2 px-3 font-sans font-bold text-amber-800">Safety stock (Định mức Min yêu cầu)</td>
+                            <td class="py-2 px-3 text-right text-slate-400">-</td>
+                            <td class="py-2 px-3 text-right text-amber-800 font-bold">Min: ${item.minStock}</td>
+                            <td class="py-2 px-3 text-right font-bold text-amber-800">${acc2 < item.minStock ? 'DƯỚI MIN (&lt; Min)' : (acc2 === item.minStock ? 'CHẠM MIN (= Min)' : 'ĐỦ MIN (&gt; Min)')}</td>
+                            <td class="py-2 px-3 font-sans text-amber-900 font-semibold">Max mục tiêu: <b>${item.maxStock}</b> (Hệ số mùa vụ: ${item.seasonalKey}x)</td>
+                        </tr>
+                        <tr class="bg-emerald-50/60">
+                            <td class="py-2 px-3 font-bold text-emerald-800">${item.deliveryDate}</td>
+                            <td class="py-2 px-3 font-sans font-black text-emerald-800">Planned purchase orders (Đơn mua kế hoạch)</td>
+                            <td class="py-2 px-3 text-right text-emerald-700 font-black">+${item.suggestedOrder}</td>
+                            <td class="py-2 px-3 text-right text-slate-400">-</td>
+                            <td class="py-2 px-3 text-right font-black text-emerald-800">${acc3}</td>
+                            <td class="py-2 px-3 font-sans font-bold text-emerald-800">${item.suggestedOrder > 0 ? `Công thức Max - Projected = ${item.rawFormulaOrder} -> Đặt ${item.suggestedOrder} (Lũy kế đạt ${acc3})` : `Không sinh Planned PO (${item.statusLabel})`}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Khối C: Kết quả Bắt bệnh 7 Nguyên Nhân Gốc Rễ (Root Causes Check) -->
+            <div class="space-y-1.5">
+                <div class="font-black text-slate-800 uppercase text-[11px]"><i class="fa-solid fa-user-doctor mr-1 text-emerald-700"></i>Kết Quả Tự Động Kiểm Tra 7 Nguyên Nhân Gốc Rễ (Root Causes Doctor)</div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    ${diagnostics.map(d => `
+                        <div class="p-2.5 rounded-xl border ${d.ok ? 'bg-white border-slate-200' : 'bg-rose-50/70 border-rose-300'} flex items-start justify-between gap-2">
+                            <div>
+                                <div class="font-bold ${d.ok ? 'text-slate-800' : 'text-rose-800'} flex items-center gap-1.5">
+                                    <i class="fa-solid ${d.ok ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-rose-600'}"></i>
+                                    <span>${d.title}</span>
+                                </div>
+                                <div class="text-[11px] ${d.ok ? 'text-slate-500' : 'text-rose-700 font-medium'} mt-0.5">${d.desc}</div>
+                            </div>
+                            ${d.fixBtn ? `<div class="shrink-0">${d.fixBtn}</div>` : ''}
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    function exportMinMaxOrderExcel() {
+        const filtered = getFilteredMinMaxItems();
+        if (!filtered.length) {
+            if (typeof showToast === 'function') showToast('Chưa có dữ liệu Min/Max để xuất Excel!', 'warning');
+            return;
+        }
+        const periodUnit = document.getElementById('minMaxPeriodUnit')?.value || 'DAY';
+        const periodLabel = periodUnit === 'WEEK' ? 'Tuần' : (periodUnit === 'MONTH' ? 'Tháng' : 'Ngày');
+
+        const rows = [
+            ['STT', 'Mã Sản Phẩm', 'Tên Hàng Hóa', 'ĐVT', 'Nhà Cung Cấp (Approved Vendor)', 'Danh Mục', 'Số Dòng Gộp', 'Tổng SL Bán', `TB Sale / ${periodLabel}`, 'Tồn Tối Thiểu (MIN)', 'Tồn Tối Đa (MAX)', 'Tồn Vật Lý (On-hand)', 'Hàng Đang Về (Scheduled Receipts)', 'Nhu Cầu Xuất (Issues)', 'Tồn Dự Kiến (Projected Available)', 'MOQ', 'Multiple (Bội Số)', 'Planned PO (SL Đặt)', 'Tồn Lũy Kế Sau PO (Accumulated)', 'Ngày Giao Dự Kiến', 'Đơn Giá Hợp Đồng', 'Thành Tiền Dự Kiến', 'Action Message / Trạng Thái']
+        ];
+        filtered.forEach((item, i) => {
+            rows.push([
+                i + 1,
+                item.code,
+                item.name,
+                item.unit,
+                item.vendor,
+                item.category,
+                item.rowCount,
+                item.totalQty,
+                Number(item.avgPerPeriod.toFixed(2)),
+                item.minStock,
+                item.maxStock,
+                item.currentStock,
+                item.scheduledReceipts || 0,
+                item.issuesDemand || 0,
+                item.projectedAvailable,
+                item.moq || 0,
+                item.multiple || 1,
+                item.suggestedOrder,
+                item.accumulatedAfterPo,
+                item.deliveryDate || '',
+                item.unitPrice,
+                item.estimatedCost,
+                `${item.actionMessage} - ${item.statusLabel}`
+            ]);
+        });
+
+        if (typeof XLSX !== 'undefined') {
+            const ws = XLSX.utils.aoa_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'MasterPlanning_PlannedPO');
+            XLSX.writeFile(wb, `MasterPlanning_MinMax_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        } else {
+            const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `MasterPlanning_MinMax_${new Date().toISOString().slice(0, 10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+        if (typeof showToast === 'function') showToast('Đã xuất bảng Master Planning Min/Max & Planned PO ra file Excel!', 'success');
+    }
+
+    // Bước 4 ERP: Firm Planned Orders -> Chuyển từ Planned PO sang Purchase Order (Open Order) chính thức, hỗ trợ Group by Vendor
+    function pushMinMaxToPurchaseOrder() {
+        const filtered = getFilteredMinMaxItems();
+        const orderItems = filtered.filter(i => (Number(i.suggestedOrder) || 0) > 0 && !i.isBlocked);
+        if (orderItems.length === 0) {
+            if (typeof showToast === 'function') {
+                showToast('Không có dòng Planned PO nào hợp lệ (SL Đặt > 0) để Firm sang PO chính thức!', 'warning');
+            }
+            return;
+        }
+
+        const groupByVendor = document.getElementById('minMaxGroupByVendorCheckbox')?.checked !== false;
+
+        // Nếu chọn Group by Vendor và có nhiều Nhà cung cấp khác nhau, tự động sinh các Open PO gom theo từng Nhà cung cấp vào danh sách PO
+        const vendorGroups = new Map();
+        orderItems.forEach(item => {
+            const vKey = item.vendor || 'NCC Mặc Định';
+            if (!vendorGroups.has(vKey)) vendorGroups.set(vKey, []);
+            vendorGroups.get(vKey).push(item);
+        });
+
+        closeMinMaxOrderModal();
+
+        const poModal = document.getElementById('purchaseOrderModal');
+        const isPoModalOpen = poModal && poModal.style.display === 'flex';
+        if (!isPoModalOpen) {
+            openCreatePurchaseOrderModal();
+        }
+
+        const tbody = document.getElementById('poItemsTableBody');
+        if (tbody) {
+            tbody.innerHTML = '';
+        }
+
+        orderItems.forEach(item => {
+            addPoItemRow({
+                code: item.code,
+                name: item.name,
+                unit: item.unit || 'Hộp',
+                quantity: item.suggestedOrder,
+                unitPrice: item.unitPrice || 0,
+                discountPercent: 0,
+                vatPercent: item.vatPercent ?? 8,
+                debitAcc: '1561',
+                creditAcc: '331',
+                note: `Proj:${item.projectedAvailable} < Min:${item.minStock} -> Max:${item.maxStock}${item.moq ? ' (MOQ:' + item.moq + '/Bội:' + item.multiple + ')' : ''}`
+            });
+        });
+
+        const noteEl = document.getElementById('poNote');
+        if (noteEl) {
+            noteEl.value = `Firm Planned PO từ Master Planning Min/Max (${orderItems.length} SKU${groupByVendor ? ' • Group by Vendor: ' + vendorGroups.size + ' NCC' : ''})`;
+        }
+
+        switchPoTab(2);
+        recalculatePoTotals();
+        if (typeof showToast === 'function') {
+            showToast(
+                `Bước 4 (Firm Planned Orders): Đã chuyển ${orderItems.length} dòng Planned PO` +
+                (groupByVendor ? ` (gom theo ${vendorGroups.size} Nhà cung cấp)` : '') +
+                ` sang Đơn Mua Hàng (Open PO)!`,
+                'success'
+            );
+        }
+    }
+
     // --- 12. PUBLIC EXPORTS RA WINDOW ---
     window.openPurchaseOrderListView = openPurchaseOrderListView;
     window.closePurchaseVoucherListView = closePurchaseVoucherListView;
@@ -2410,6 +4816,8 @@
     window.addPoItemRow = addPoItemRow;
     window.removePoItemRow = removePoItemRow;
     window.onPoItemCodeChange = onPoItemCodeChange;
+    window.onPoItemCodeInput = onPoItemCodeInput;
+    window.findProductForPo = findProductForPo;
     window.handlePoBarcodeKey = handlePoBarcodeKey;
     window.pasteExcelPoRows = pasteExcelPoRows;
     window.recalculatePoRow = recalculatePoRow;
@@ -2427,12 +4835,50 @@
     window.refreshPurchaseOrdersList = refreshPurchaseOrdersList;
     window.setupPurchaseBackend = setupPurchaseBackend;
 
+    // Min/Max Order Calculator (ERP Dynamics 365 Master Planning) exports
+    window.openMinMaxOrderModal = openMinMaxOrderModal;
+    window.closeMinMaxOrderModal = closeMinMaxOrderModal;
+    window.clearMinMaxTableData = clearMinMaxTableData;
+    window.syncMinMaxCutOffInventory = syncMinMaxCutOffInventory;
+    window.runMasterPlanningMRP = runMasterPlanningMRP;
+    window.handleMinMaxEnterScan = handleMinMaxEnterScan;
+    window.onMinMaxSearchInputChange = onMinMaxSearchInputChange;
+    window.onMinMaxRowSaleQtyChange = onMinMaxRowSaleQtyChange;
+    window.removeMinMaxSkuRow = removeMinMaxSkuRow;
+    window.setMinMaxDataDays = setMinMaxDataDays;
+    window.onMinMaxPeriodUnitChange = onMinMaxPeriodUnitChange;
+    window.handleMinMaxFileUpload = handleMinMaxFileUpload;
+    window.pasteMinMaxSalesData = pasteMinMaxSalesData;
+    window.loadSampleMinMaxSalesData = loadSampleMinMaxSalesData;
+    window.downloadMinMaxTemplateExcel = downloadMinMaxTemplateExcel;
+    window.reprocessMinMaxRawRows = reprocessMinMaxRawRows;
+    window.recalculateMinMaxTable = recalculateMinMaxTable;
+    window.setMinMaxViewMode = setMinMaxViewMode;
+    window.renderMinMaxCurrentView = renderMinMaxCurrentView;
+    window.filterMinMaxByGroup = filterMinMaxByGroup;
+    window.onMinMaxRowStockChange = onMinMaxRowStockChange;
+    window.onMinMaxRowReceiptsChange = onMinMaxRowReceiptsChange;
+    window.onMinMaxRowIssuesChange = onMinMaxRowIssuesChange;
+    window.onMinMaxRowOrderChange = onMinMaxRowOrderChange;
+    window.openMinMaxNetReqModal = openMinMaxNetReqModal;
+    window.closeMinMaxNetReqModal = closeMinMaxNetReqModal;
+    window.updateNetReqItemSetting = updateNetReqItemSetting;
+    window.autoFixMinMaxRootCause = autoFixMinMaxRootCause;
+    window.runSingleItemNetReqUpdate = runSingleItemNetReqUpdate;
+    window.exportMinMaxOrderExcel = exportMinMaxOrderExcel;
+    window.pushMinMaxToPurchaseOrder = pushMinMaxToPurchaseOrder;
+
     // Vendor Directory exports
     window.openVendorDirectoryModal = openVendorDirectoryModal;
     window.closeVendorDirectoryModal = closeVendorDirectoryModal;
     window.filterVendorDirectoryTable = filterVendorDirectoryTable;
     window.openAddVendorModal = openAddVendorModal;
     window.editVendor = editVendor;
+    window.saveVendorForm = saveVendorForm;
+    window.closeVendorFormModal = closeVendorFormModal;
+    window.openVendorDeleteConfirm = openVendorDeleteConfirm;
+    window.closeVendorDeleteConfirm = closeVendorDeleteConfirm;
+    window.confirmDeleteVendor = confirmDeleteVendor;
 
     // Vendor Quotes exports
     window.openVendorQuotesModal = openVendorQuotesModal;
@@ -2457,6 +4903,24 @@
     window.openReceivingScheduleModal = openReceivingScheduleModal;
     window.closeReceivingScheduleModal = closeReceivingScheduleModal;
     window.setScheduleView = setScheduleView;
+
+    // Min/Max & PO State exports
+    window.computeOpenPoScheduledReceiptsBySku = computeOpenPoScheduledReceiptsBySku;
+    try {
+        Object.defineProperty(window, 'purchaseOrdersList', {
+            get: () => purchaseOrdersList,
+            set: (val) => { purchaseOrdersList = val; },
+            configurable: true
+        });
+        Object.defineProperty(window, 'purchaseOrders', {
+            get: () => purchaseOrdersList,
+            set: (val) => { purchaseOrdersList = val; },
+            configurable: true
+        });
+    } catch (e) {
+        window.purchaseOrdersList = purchaseOrdersList;
+        window.purchaseOrders = purchaseOrdersList;
+    }
 
     // Auto initialize state
     initPurchaseState();

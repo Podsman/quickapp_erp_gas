@@ -20,19 +20,25 @@
         return false;
     }
 
-    window.initExpiryWarehouseConfig = function() {
-        expiryWarehouseList = [];
+    window.initExpiryWarehouseConfig = function(silent) {
+        if (Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) && window.MASTER_CONFIG_WAREHOUSE_STORES.length > 0 && expiryWarehouseList.length === 0) {
+            expiryWarehouseList = window.MASTER_CONFIG_WAREHOUSE_STORES.map(s => ({
+                code: s.code || s.dept || '',
+                name: s.name || s.label || s.code || '',
+                fullName: s.fullName || s.label || `${s.name || s.code} (${s.code})`,
+                wh: s.warehouse || s.wh || '',
+                site: s.site || ''
+            }));
+        }
         populateExpiryWarehouseDropdowns();
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên Apps Script hợp lệ để tải cấu hình kho.', 'error');
             return;
         }
         google.script.run
             .withSuccessHandler(function(storeList) {
                 if (!Array.isArray(storeList)) {
-                    showToast('Cấu hình kho từ Sheet không hợp lệ.', 'error');
                     return;
                 }
                 expiryWarehouseList = storeList.map(s => ({
@@ -46,7 +52,9 @@
                 if (typeof renderExpiryTable === 'function') renderExpiryTable();
             })
             .withFailureHandler(function(err) {
-                showToast('Không tải được cấu hình kho: ' + (err.message || err), 'error');
+                if (!silent) {
+                    showToast('Không tải được cấu hình kho: ' + (err.message || err), 'warning');
+                }
             })
             .getStoreListFromConfig(token);
     };
@@ -68,7 +76,9 @@
         // Dropdown 2: Entry Modal Branch Select (Chọn kho khi nhập lô)
         const entrySelect = document.getElementById('entryBranch');
         if (entrySelect) {
-            const currentEntryVal = entrySelect.value || (expiryWarehouseList[0] ? expiryWarehouseList[0].code : 'WHHN01');
+            const currentEntryVal = expiryWarehouseList.some(w => w.code === entrySelect.value)
+                ? entrySelect.value
+                : (expiryWarehouseList[0] ? expiryWarehouseList[0].code : '');
             let entryHtml = '';
             expiryWarehouseList.forEach(w => {
                 const isSelected = (w.code === currentEntryVal) ? 'selected' : '';
@@ -90,18 +100,6 @@
                 suppliersSet.add(b.supplier.trim());
             }
         });
-
-        const defaultSuppliers = [
-            'Classic Fine Foods Vietnam',
-            'Công Ty Cổ Phần Sữa Dalatmilk',
-            'Annam Fine Food Co., Ltd',
-            'Công Ty TNHH Thực Phẩm Plaza',
-            'Red Apron Fine Wines & Spirits',
-            'Barilla Vietnam Distributions',
-            'Công Ty TNHH Good Food',
-            'Mega Market Vietnam'
-        ];
-        defaultSuppliers.forEach(s => suppliersSet.add(s));
 
         const sortedSuppliers = Array.from(suppliersSet).sort();
 
@@ -346,9 +344,7 @@
                 const target = String(branchFilter).trim().toUpperCase();
                 const bBranch = String(b.branch || '').trim().toUpperCase();
                 if (bBranch !== target) {
-                    const isHn = (target === 'WHHN01' && bBranch === 'HN') || (target === 'HN' && bBranch === 'WHHN01');
-                    const isHcm = (target === 'WHHCM01' && bBranch === 'HCM') || (target === 'HCM' && bBranch === 'WHHCM01');
-                    if (!isHn && !isHcm) return false;
+                    return false;
                 }
             }
 
@@ -390,7 +386,7 @@
             const days = calculateDaysRemaining(b.expDate);
             const meta = getExpiryStatusMeta(days);
             const auditFlag = isAuditDue(b);
-            const whObj = expiryWarehouseList.find(w => w.code === b.branch || (w.code === 'WHHN01' && b.branch === 'HN') || (w.code === 'WHHCM01' && b.branch === 'HCM'));
+            const whObj = expiryWarehouseList.find(w => w.code === b.branch);
             const branchLabel = whObj ? (whObj.fullName || whObj.name) : b.branch;
 
             html += `
@@ -578,8 +574,7 @@
                 document.getElementById('entrySupplier').value = b.supplier || '';
                 document.getElementById('entryUnit').value = b.unit || 'Cái';
                 document.getElementById('entryCategory').value = b.category || 'Sữa & Phô mai';
-                const curB = b.branch === 'HN' ? 'WHHN01' : (b.branch === 'HCM' ? 'WHHCM01' : b.branch);
-                document.getElementById('entryBranch').value = curB || (expiryWarehouseList[0] ? expiryWarehouseList[0].code : 'WHHN01');
+                document.getElementById('entryBranch').value = expiryWarehouseList.some(w => w.code === b.branch) ? b.branch : '';
                 document.getElementById('entryLot').value = b.lot || '';
                 document.getElementById('entryLocation').value = b.location || '';
                 document.getElementById('entryMfgDate').value = b.mfgDate || '';
@@ -599,18 +594,18 @@
                 : '';
             document.getElementById('entrySupplier').value = defSupplier;
             document.getElementById('entryUnit').value = 'Cái';
-            document.getElementById('entryCategory').value = 'Sữa & Phô mai';
+            document.getElementById('entryCategory').value = '';
             const defBranch = document.getElementById('expiryFilterBranch')?.value !== 'ALL' 
                 ? document.getElementById('expiryFilterBranch').value 
-                : (expiryWarehouseList[0] ? expiryWarehouseList[0].code : 'WHHN01');
+                : (expiryWarehouseList[0] ? expiryWarehouseList[0].code : '');
             document.getElementById('entryBranch').value = defBranch;
             document.getElementById('entryLot').value = '';
             document.getElementById('entryLocation').value = '';
             document.getElementById('entryMfgDate').value = new Date().toISOString().split('T')[0];
             document.getElementById('entryExpDate').value = '';
-            document.getElementById('entryQuantity').value = 10;
+            document.getElementById('entryQuantity').value = '';
             document.getElementById('entryPrice').value = 0;
-            document.getElementById('entryNotes').value = 'Bao bì nguyên vẹn, tem nhãn rõ ràng';
+            document.getElementById('entryNotes').value = '';
             generateRandomLotNumber();
             updateEntryLivePreview();
         }
@@ -680,90 +675,464 @@
         }
     };
 
+    // --- HELPER: ESCAPE HTML AN TOÀN CHO EXPIRY MODULE ---
+    function escapeExpiryHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+    window.escapeExpiryHtml = escapeExpiryHtml;
+
+    // --- HELPER: ÁNH XẠ CATEGORY TỪ PRODUCT SANG DROPDOWN ENTRYCATEGORY ---
+    function mapExpiryCategorySelect(cat) {
+        const sel = document.getElementById('entryCategory');
+        if (!sel || !cat) return;
+        const c = String(cat).toLowerCase();
+        if (c.includes('sữa') || c.includes('phô mai') || c.includes('bơ sữa') || c.includes('cheese') || c.includes('milk')) {
+            sel.value = 'Sữa & Phô mai';
+        } else if (c.includes('thịt nguội') || c.includes('xúc xích') || c.includes('ham') || c.includes('salami') || c.includes('iberico')) {
+            sel.value = 'Thịt nguội & Xúc xích';
+        } else if (c.includes('thịt tươi') || c.includes('hàng cân') || c.includes('cá hồi') || c.includes('bò') || c.includes('beef') || c.includes('tươi')) {
+            sel.value = 'Tươi sống & Rau củ';
+        } else if (c.includes('bánh') || c.includes('kẹo') || c.includes('socola') || c.includes('đồ khô') || c.includes('cà phê') || c.includes('trà') || c.includes('quà')) {
+            sel.value = 'Bánh kẹo & Đồ khô';
+        } else if (c.includes('rượu') || c.includes('vang') || c.includes('uống') || c.includes('nước') || c.includes('wine') || c.includes('beverage')) {
+            sel.value = 'Rượu vang & Đồ uống';
+        } else if (c.includes('gia vị') || c.includes('sốt') || c.includes('dầu') || c.includes('sauce') || c.includes('oil') || c.includes('mì')) {
+            sel.value = 'Gia vị & Sốt';
+        } else if (c.includes('rau') || c.includes('củ') || c.includes('trái cây') || c.includes('fruit')) {
+            sel.value = 'Tươi sống & Rau củ';
+        } else {
+            sel.value = 'Khác';
+        }
+    }
+    window.mapExpiryCategorySelect = mapExpiryCategorySelect;
+
+    // --- MASTER PRODUCT CATALOG CHO EXPIRY WORKSPACE (CHUẨN ERP) ---
+    const EXPIRY_FALLBACK_CATALOG = [
+        { sku: 'AG-MILK-01', barcode: '8936012345012', name: 'Sữa Tươi Thanh Trùng Dalatmilk Không Đường 950ml', brand: 'Dalatmilk', category: 'Sữa & Phô mai', unit: 'Hộp', price: 45000 },
+        { sku: 'AG-YOG-02', barcode: '8936012345029', name: 'Sữa Chua Ăn Dalatmilk Có Đường 100g', brand: 'Dalatmilk', category: 'Sữa & Phô mai', unit: 'Hũ', price: 12000 },
+        { sku: 'AG-CHE-01', barcode: '3256012345678', name: 'Phô Mai Pháp Brie De Meaux AOP 200g', brand: 'Brie De Meaux', category: 'Sữa & Phô mai', unit: 'Hộp', price: 185000 },
+        { sku: 'AG-CHE-02', barcode: '8001234567890', name: 'Phô Mai Ý Parmigiano Reggiano DOP 24 Tháng 200g', brand: 'Parmigiano', category: 'Sữa & Phô mai', unit: 'Gói', price: 245000 },
+        { sku: 'AG-CHE-03', barcode: '2316030003001', name: 'Phô Mai Tươi Parmigiano Reggiano Cắt Khối (Kg)', brand: 'Parmigiano', category: 'Sữa & Phô mai', unit: 'Kg', price: 1150000 },
+        { sku: 'AG-BUT-03', barcode: '3161234567891', name: 'Bơ Lạt Phục Vụ Bàn Cao Cấp Paysan Breton 250g', brand: 'Paysan Breton', category: 'Sữa & Phô mai', unit: 'Gói', price: 98000 },
+        { sku: 'AG-HAM-01', barcode: '8412345678901', name: 'Đùi Heo Muối Tây Ban Nha Jamon Iberico Bellota 100g', brand: 'Cinco Jotas', category: 'Thịt nguội & Xúc xích', unit: 'Khay', price: 420000 },
+        { sku: 'AG-HAM-02', barcode: '2316040015003', name: 'Đùi Heo Muối Iberico Cắt Lát Tại Quầy (Gr)', brand: 'Cinco Jotas', category: 'Thịt nguội & Xúc xích', unit: 'Gr', price: 4200 },
+        { sku: 'AG-SAL-02', barcode: '8002345678912', name: 'Xúc Xích Salami Milano Levoni Ý 150g', brand: 'Levoni', category: 'Thịt nguội & Xúc xích', unit: 'Khay', price: 165000 },
+        { sku: 'AG-BEEF-01', barcode: '2316012104505', name: 'Thịt Bò Wagyu A5 Ribeye Nhật Bản (Hàng Cân)', brand: 'Miyazaki Wagyu', category: 'Thịt tươi & Hàng cân', unit: 'Kg', price: 3850000 },
+        { sku: 'AG-SALM-02', barcode: '2316020007502', name: 'Cá Hồi Tươi Nauy Fillet Cao Cấp (Hàng Cân)', brand: 'Leroy Seafood', category: 'Thịt tươi & Hàng cân', unit: 'Kg', price: 650000 },
+        { sku: 'AG-FRU-01', barcode: '2316050012004', name: 'Nho Xanh Mẫu Đơn Shine Muscat Nhật Bản (Kg)', brand: 'Okayama', category: 'Tươi sống & Rau củ', unit: 'Kg', price: 850000 },
+        { sku: 'AG-WIN-01', barcode: '3760123456789', name: 'Rượu Vang Đỏ Bordeaux Chateau Margaux 750ml', brand: 'Chateau Margaux', category: 'Rượu vang & Đồ uống', unit: 'Chai', price: 1250000 },
+        { sku: 'AG-BEV-02', barcode: '8004123456781', name: 'Nước Khoáng Thiên Nhiên Có Ga San Pellegrino 750ml', brand: 'San Pellegrino', category: 'Rượu vang & Đồ uống', unit: 'Chai', price: 68000 },
+        { sku: 'AG-BEV-03', barcode: '3258123456782', name: 'Nước Ép Táo Hữu Cơ Étoile Bio Pháp 1L', brand: 'Étoile Bio', category: 'Rượu vang & Đồ uống', unit: 'Chai', price: 115000 },
+        { sku: 'AG-PAS-02', barcode: '8076809513753', name: 'Mì Ý Hảo Hạng Barilla Spaghetti No.5 500g', brand: 'Barilla', category: 'Gia vị & Sốt', unit: 'Hộp', price: 58000 },
+        { sku: 'AG-SAU-03', barcode: '8076809513807', name: 'Sốt Cà Chua Húng Quế Ý Barilla Basilico 400g', brand: 'Barilla', category: 'Gia vị & Sốt', unit: 'Lọ', price: 82000 },
+        { sku: 'AG-OIL-01', barcode: '8007123456784', name: 'Dầu Oliu Nguyên Chất Extra Virgin Pietro Coricelli 1L', brand: 'Pietro Coricelli', category: 'Gia vị & Sốt', unit: 'Chai', price: 295000 },
+        { sku: 'AG-COF-01', barcode: '8937012345673', name: 'Cà Phê Hạt Arabica Cầu Đất Blend Annam Gourmet 500g', brand: 'Annam Gourmet', category: 'Bánh kẹo & Đồ khô', unit: 'Gói', price: 220000 },
+        { sku: 'AG-TEA-02', barcode: '0701770642101', name: 'Trà Bá Tước Earl Grey Twinings London 100g', brand: 'Twinings', category: 'Bánh kẹo & Đồ khô', unit: 'Hộp', price: 145000 },
+        { sku: 'AG-CHO-01', barcode: '5410976543210', name: 'Socola Bỉ Guylian Sea Shells Praline 250g', brand: 'Guylian', category: 'Bánh kẹo & Đồ khô', unit: 'Hộp', price: 260000 },
+        { sku: 'AG-BIS-02', barcode: '5701234567895', name: 'Bánh Quy Bơ Đan Mạch Danisa Traditional 454g', brand: 'Danisa', category: 'Bánh kẹo & Đồ khô', unit: 'Hộp', price: 175000 }
+    ];
+
+    function getExpiryMasterProductsList() {
+        const poolMap = new Map();
+
+        // 1. Thêm từ Fallback Catalog
+        EXPIRY_FALLBACK_CATALOG.forEach(p => {
+            if (p.sku) poolMap.set(String(p.sku).trim().toUpperCase(), { ...p });
+        });
+
+        // 2. Thêm từ RPOS_FALLBACK_PRODUCTS nếu có
+        const rposList = (typeof RPOS_FALLBACK_PRODUCTS !== 'undefined' && Array.isArray(RPOS_FALLBACK_PRODUCTS))
+            ? RPOS_FALLBACK_PRODUCTS
+            : (window.RPOS_FALLBACK_PRODUCTS && Array.isArray(window.RPOS_FALLBACK_PRODUCTS) ? window.RPOS_FALLBACK_PRODUCTS : []);
+        rposList.forEach(p => {
+            const sku = String(p.id || p.i || '').trim().toUpperCase();
+            if (sku) {
+                poolMap.set(sku, {
+                    sku: sku,
+                    barcode: String(p.barcode || p.b || sku).trim(),
+                    name: String(p.name || p.v || p.e || '').trim(),
+                    brand: String(p.brand || '').trim(),
+                    category: String(p.category || p.c2 || 'Khác').trim(),
+                    unit: String(p.unit || p.u || 'Cái').trim(),
+                    price: Number(p.priceHN || p.pHN || p.price || 0)
+                });
+            }
+        });
+
+        // 3. Thêm từ getMovementProductsPool / localProductCache / productCache
+        let cacheList = [];
+        if (typeof getMovementProductsPool === 'function') {
+            try { cacheList = getMovementProductsPool(); } catch(e) {}
+        }
+        if (!Array.isArray(cacheList) || cacheList.length === 0) {
+            if (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache)) cacheList = localProductCache;
+            else if (window.localProductCache && Array.isArray(window.localProductCache)) cacheList = window.localProductCache;
+            else if (typeof productCache !== 'undefined' && Array.isArray(productCache)) cacheList = productCache;
+            else if (window.productCache && Array.isArray(window.productCache)) cacheList = window.productCache;
+        }
+
+        if (Array.isArray(cacheList)) {
+            cacheList.forEach(p => {
+                const sku = String(p.i || p.id || p.sku || '').trim().toUpperCase();
+                if (sku) {
+                    poolMap.set(sku, {
+                        sku: sku,
+                        barcode: String(p.b || p.barcode || sku).trim(),
+                        name: String(p.v || p.name || p.e || '').trim(),
+                        brand: String(p.brand || '').trim(),
+                        category: String(p.c2 || p.category || 'Khác').trim(),
+                        unit: String(p.u || p.unit || 'Cái').trim(),
+                        price: Number(p.pHN || p.pHCM || p.priceHN || p.price || 0)
+                    });
+                }
+            });
+        }
+
+        // 4. Bổ sung các sản phẩm đã có trong danh sách số lô (expiryBatches)
+        if (Array.isArray(expiryBatches)) {
+            expiryBatches.forEach(b => {
+                const sku = String(b.sku || '').trim().toUpperCase();
+                if (sku && !poolMap.has(sku)) {
+                    poolMap.set(sku, {
+                        sku: sku,
+                        barcode: sku,
+                        name: String(b.name || '').trim(),
+                        brand: '',
+                        category: String(b.category || 'Khác').trim(),
+                        unit: String(b.unit || 'Cái').trim(),
+                        price: Number(b.price || 0)
+                    });
+                }
+            });
+        }
+
+        return Array.from(poolMap.values());
+    }
+    window.getExpiryMasterProductsList = getExpiryMasterProductsList;
+
     window.lookupExpiryProduct = function(sku) {
         if (!sku) return;
         const q = String(sku).trim().toLowerCase();
-        const pool = (typeof getMovementProductsPool === 'function') ? getMovementProductsPool() : [];
-        const match = pool.find(p => (p.i && p.i.toLowerCase() === q) || (p.b && p.b.toLowerCase() === q));
+        const pool = getExpiryMasterProductsList();
+        const match = pool.find(p => (p.sku && p.sku.toLowerCase() === q) || (p.barcode && p.barcode.toLowerCase() === q));
         if (match) {
-            document.getElementById('entryName').value = match.v || match.e || match.name || '';
-            document.getElementById('entryUnit').value = match.u || match.unit || 'Cái';
-            if (match.c2) document.getElementById('entryCategory').value = match.c2;
-            document.getElementById('entryPrice').value = match.pHN || match.pHCM || 0;
+            document.getElementById('entryName').value = match.name || '';
+            document.getElementById('entryUnit').value = match.unit || 'Cái';
+            if (match.category) mapExpiryCategorySelect(match.category);
+            document.getElementById('entryPrice').value = match.price || 0;
             updateEntryLivePreview();
         }
     };
 
-    window.openProductSelectorForExpiry = function() {
-        const sku = prompt("Nhập mã SKU hoặc Barcode cần chọn:");
-        if (sku) {
-            document.getElementById('entrySku').value = sku;
-            lookupExpiryProduct(sku);
+    // --- CONTROLLER CHO MODAL DIALOG TRA CỨU & CHỌN MÃ SKU CHUẨN ERP ---
+    let currentExpiryFilteredProducts = [];
+    let currentExpirySearchQuery = '';
+
+    window.openProductSelectorForExpiry = function(defaultQuery) {
+        const modal = document.getElementById('expiryProductSelectorModal');
+        if (!modal) return;
+
+        // Xác định từ khóa tìm kiếm khởi tạo
+        const searchInput = document.getElementById('expiryProdSearchInput');
+        const entrySkuInput = document.getElementById('entrySku');
+        let initialQuery = '';
+        if (typeof defaultQuery === 'string' && defaultQuery.trim()) {
+            initialQuery = defaultQuery.trim();
+        } else if (entrySkuInput && entrySkuInput.value.trim()) {
+            initialQuery = entrySkuInput.value.trim();
         }
+
+        if (searchInput) {
+            searchInput.value = initialQuery;
+        }
+
+        // Reset category dropdown về ALL nếu chưa chọn
+        const catFilter = document.getElementById('expiryProdCategoryFilter');
+        if (catFilter && !catFilter.value) {
+            catFilter.value = 'ALL';
+        }
+
+        // Hiển thị modal
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        modal.style.display = 'flex';
+
+        // Lọc và hiển thị dữ liệu
+        filterExpiryProductCatalog(initialQuery);
+
+        // Auto focus search input
+        setTimeout(() => {
+            if (searchInput) {
+                searchInput.focus();
+                if (searchInput.value) searchInput.select();
+            }
+        }, 80);
+
+        // Lắng nghe phím ESC để đóng
+        window.addEventListener('keydown', handleExpiryModalGlobalEsc);
     };
 
-    window.saveExpiryEntry = function() {
-        const id = document.getElementById('entryBatchId')?.value;
-        const sku = String(document.getElementById('entrySku')?.value || '').trim();
-        const name = String(document.getElementById('entryName')?.value || '').trim();
-        const supplier = String(document.getElementById('entrySupplier')?.value || '').trim() || 'Nhà Cung Cấp Mới';
-        const lot = String(document.getElementById('entryLot')?.value || '').trim();
-        const expDate = document.getElementById('entryExpDate')?.value;
+    function handleExpiryModalGlobalEsc(e) {
+        if (e.key === 'Escape') {
+            const modal = document.getElementById('expiryProductSelectorModal');
+            if (modal && modal.style.display !== 'none' && !modal.classList.contains('hidden')) {
+                closeProductSelectorForExpiry();
+            }
+        }
+    }
 
-        if (!sku || !name || !lot || !expDate) {
-            alert("Vui lòng điền đầy đủ các thông tin bắt buộc (*): SKU, Tên hàng, Số Lô và Hạn Dùng!");
+    window.closeProductSelectorForExpiry = function() {
+        const modal = document.getElementById('expiryProductSelectorModal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            modal.style.display = 'none';
+        }
+        window.removeEventListener('keydown', handleExpiryModalGlobalEsc);
+    };
+
+    window.clearExpiryProductSearch = function() {
+        const searchInput = document.getElementById('expiryProdSearchInput');
+        if (searchInput) {
+            searchInput.value = '';
+            searchInput.focus();
+        }
+        filterExpiryProductCatalog('');
+    };
+
+    window.filterExpiryProductCatalog = function(overrideQuery) {
+        const searchInput = document.getElementById('expiryProdSearchInput');
+        const catFilter = document.getElementById('expiryProdCategoryFilter');
+        const clearBtn = document.getElementById('expiryProdSearchClearBtn');
+        const tbody = document.getElementById('expiryProdTableTbody');
+        const countBadge = document.getElementById('expiryProdCountBadge');
+        const emptyState = document.getElementById('expiryProdEmptyState');
+        const tableWrapper = document.getElementById('expiryProdTableWrapper');
+        const customActionWrapper = document.getElementById('expiryProdCustomActionWrapper');
+        const customBtnText = document.getElementById('btnUseCustomExpirySkuText');
+
+        const query = (overrideQuery !== undefined ? overrideQuery : (searchInput ? searchInput.value : '')).trim();
+        currentExpirySearchQuery = query;
+        const qLower = query.toLowerCase();
+        const selectedCat = catFilter ? catFilter.value : 'ALL';
+
+        if (clearBtn) {
+            clearBtn.style.display = query ? 'block' : 'none';
+        }
+
+        const pool = getExpiryMasterProductsList();
+        const filtered = pool.filter(p => {
+            // Lọc theo Category nếu có chọn
+            if (selectedCat !== 'ALL') {
+                const pCat = String(p.category || '').toLowerCase();
+                const sCat = selectedCat.toLowerCase();
+                if (!pCat.includes(sCat) && !sCat.includes(pCat)) {
+                    return false;
+                }
+            }
+
+            // Lọc theo Query nếu có
+            if (!qLower) return true;
+            return (
+                (p.sku && p.sku.toLowerCase().includes(qLower)) ||
+                (p.barcode && p.barcode.toLowerCase().includes(qLower)) ||
+                (p.name && p.name.toLowerCase().includes(qLower)) ||
+                (p.brand && p.brand.toLowerCase().includes(qLower)) ||
+                (p.category && p.category.toLowerCase().includes(qLower))
+            );
+        });
+
+        currentExpiryFilteredProducts = filtered;
+
+        // Cập nhật số lượng badge
+        if (countBadge) {
+            countBadge.innerText = `${filtered.length} / ${pool.length} sản phẩm`;
+        }
+
+        // Render bảng hoặc Empty state
+        if (filtered.length === 0) {
+            if (tableWrapper) tableWrapper.style.display = 'none';
+            if (emptyState) {
+                emptyState.classList.remove('hidden');
+                emptyState.style.display = 'block';
+                const emptyTitle = document.getElementById('expiryProdEmptyTitle');
+                const emptyDesc = document.getElementById('expiryProdEmptyDesc');
+
+                if (query) {
+                    if (emptyTitle) emptyTitle.innerText = `Không tìm thấy sản phẩm khớp với "${query}"`;
+                    if (emptyDesc) emptyDesc.innerText = `Mã này chưa có trong danh mục cache. Bạn có thể sử dụng trực tiếp mã "${query}" để khai báo lô hàng mới.`;
+                    if (customActionWrapper) customActionWrapper.style.display = 'block';
+                    if (customBtnText) customBtnText.innerText = `Sử dụng mã SKU "${query}"`;
+                } else {
+                    if (emptyTitle) emptyTitle.innerText = 'Không có sản phẩm trong ngành hàng này';
+                    if (emptyDesc) emptyDesc.innerText = 'Vui lòng chọn danh mục khác hoặc xóa bộ lọc tìm kiếm.';
+                    if (customActionWrapper) customActionWrapper.style.display = 'none';
+                }
+            }
+            if (tbody) tbody.innerHTML = '';
             return;
         }
 
-        const payload = {
-            id: id || `BATCH-${Date.now()}`,
-            sku: sku,
-            barcode: document.getElementById('entrySku')?.value || '',
-            name: name,
-            supplier: supplier,
-            unit: document.getElementById('entryUnit')?.value || 'Cái',
-            category: document.getElementById('entryCategory')?.value || 'Sữa & Phô mai',
-            branch: document.getElementById('entryBranch')?.value || 'WHHN01',
-            lot: lot,
-            location: document.getElementById('entryLocation')?.value || 'Kệ A1',
-            mfgDate: document.getElementById('entryMfgDate')?.value || '',
-            expDate: expDate,
-            quantity: parseFloat(document.getElementById('entryQuantity')?.value) || 0,
-            price: parseFloat(document.getElementById('entryPrice')?.value) || 0,
-            notes: document.getElementById('entryNotes')?.value || '',
-            lastAuditDate: new Date().toISOString().split('T')[0],
-            lastAuditBy: 'Thủ kho QuickApp',
-            auditNotes: 'Mới cập nhật lô'
-        };
-
-        if (id) {
-            const idx = expiryBatches.findIndex(x => x.id === id);
-            if (idx !== -1) {
-                expiryBatches[idx] = Object.assign(expiryBatches[idx], payload);
-            }
-        } else {
-            expiryBatches.unshift(payload);
+        // Có kết quả -> Hiển thị bảng
+        if (tableWrapper) tableWrapper.style.display = 'block';
+        if (emptyState) {
+            emptyState.classList.add('hidden');
+            emptyState.style.display = 'none';
         }
 
-        saveExpiryBatchesToStorage();
-        populateExpirySupplierDropdown();
-        closeExpiryEntryModal();
-        renderExpiryTable();
+        if (!tbody) return;
 
-        if (typeof showToast === 'function') {
-            showToast(`✅ Đã lưu lô hàng ${payload.lot} cho sản phẩm ${payload.name}!`, 'success');
+        // Giới hạn hiển thị 80 kết quả đầu tiên để duy trì 60fps mượt mà
+        const displayList = filtered.slice(0, 80);
+        let rowsHtml = '';
+
+        displayList.forEach((p, idx) => {
+            const formattedPrice = (Number(p.price) || 0).toLocaleString('vi-VN') + ' đ';
+            const barcodeHtml = p.barcode && p.barcode !== p.sku
+                ? `<span class="font-mono text-slate-600 text-[11px] flex items-center gap-1"><i class="fa-solid fa-barcode text-slate-400"></i>${escapeExpiryHtml(p.barcode)}</span>`
+                : `<span class="text-slate-300 font-mono text-[11px]">—</span>`;
+
+            const brandHtml = p.brand
+                ? `<span class="text-[10px] text-slate-400 font-medium block">${escapeExpiryHtml(p.brand)}</span>`
+                : '';
+
+            rowsHtml += `
+                <tr onclick="selectProductForExpiry('${escapeExpiryHtml(p.sku)}')"
+                    class="group hover:bg-sky-50/70 transition cursor-pointer border-b border-slate-100 ${idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'}">
+                    <td class="py-2.5 px-3 whitespace-nowrap">
+                        <span class="font-mono font-bold text-xs bg-slate-100 group-hover:bg-sky-100 group-hover:text-sky-900 text-slate-800 px-2 py-0.5 rounded border border-slate-200 transition">
+                            ${escapeExpiryHtml(p.sku)}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3 whitespace-nowrap">
+                        ${barcodeHtml}
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <div class="font-bold text-slate-800 text-xs group-hover:text-sky-900 transition">${escapeExpiryHtml(p.name)}</div>
+                        ${brandHtml}
+                    </td>
+                    <td class="py-2.5 px-3 whitespace-nowrap">
+                        <span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                            ${escapeExpiryHtml(p.category || 'Khác')}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3 whitespace-nowrap text-center">
+                        <span class="font-semibold text-slate-700 text-xs">${escapeExpiryHtml(p.unit || 'Cái')}</span>
+                    </td>
+                    <td class="py-2.5 px-3 whitespace-nowrap text-right font-mono font-bold text-slate-900 text-xs">
+                        ${formattedPrice}
+                    </td>
+                    <td class="py-2.5 px-3 whitespace-nowrap text-center">
+                        <button type="button" onclick="event.stopPropagation(); selectProductForExpiry('${escapeExpiryHtml(p.sku)}')"
+                            class="px-3 py-1 rounded-lg bg-slate-900 group-hover:bg-sky-700 text-white text-[11px] font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer mx-auto">
+                            <i class="fa-solid fa-check text-[10px]"></i> Chọn
+                        </button>
+                    </td>
+                </tr>
+            `;
+        });
+
+        tbody.innerHTML = rowsHtml;
+    };
+
+    window.handleExpiryProdSearchKeydown = function(event) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeProductSelectorForExpiry();
+            return;
+        }
+
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            if (currentExpiryFilteredProducts && currentExpiryFilteredProducts.length > 0) {
+                // Chọn sản phẩm đầu tiên trong danh sách kết quả
+                selectProductForExpiry(currentExpiryFilteredProducts[0].sku);
+            } else if (currentExpirySearchQuery) {
+                // Áp dụng mã nhập tự do
+                selectCurrentCustomExpirySku();
+            }
         }
     };
 
-    window.deleteExpiryBatch = function(batchId) {
-        const b = expiryBatches.find(x => x.id === batchId);
-        if (!b) return;
-        if (confirm(`Bạn có chắc chắn muốn xóa số lô ${b.lot} của sản phẩm "${b.name}"?`)) {
-            expiryBatches = expiryBatches.filter(x => x.id !== batchId);
-            saveExpiryBatchesToStorage();
-            renderExpiryTable();
-            if (typeof showToast === 'function') showToast("Đã xóa số lô khỏi hệ thống!", "info");
+    window.selectProductForExpiry = function(sku) {
+        if (!sku) return;
+        const pool = getExpiryMasterProductsList();
+        const p = pool.find(item => item.sku && item.sku.toUpperCase() === String(sku).trim().toUpperCase());
+
+        const skuInput = document.getElementById('entrySku');
+        const nameInput = document.getElementById('entryName');
+        const unitInput = document.getElementById('entryUnit');
+        const priceInput = document.getElementById('entryPrice');
+
+        if (skuInput) skuInput.value = sku;
+
+        if (p) {
+            if (nameInput) nameInput.value = p.name || '';
+            if (unitInput) unitInput.value = p.unit || 'Cái';
+            if (p.category) mapExpiryCategorySelect(p.category);
+            if (priceInput) priceInput.value = p.price || 0;
+            updateEntryLivePreview();
+            if (typeof showToast === 'function') {
+                showToast(`Đã chọn sản phẩm: [${p.sku}] ${p.name}`, 'success');
+            }
+        } else {
+            lookupExpiryProduct(sku);
+            if (typeof showToast === 'function') {
+                showToast(`Đã chọn mã SKU: ${sku}`, 'info');
+            }
         }
+
+        closeProductSelectorForExpiry();
+
+        // Chuyển focus đến ô tiếp theo (Nhà cung cấp hoặc HSD)
+        setTimeout(() => {
+            const nextEl = document.getElementById('entrySupplier') || document.getElementById('entryExpDate');
+            if (nextEl) nextEl.focus();
+        }, 100);
+    };
+
+    window.selectCurrentCustomExpirySku = function() {
+        const query = currentExpirySearchQuery || document.getElementById('expiryProdSearchInput')?.value || '';
+        const trimmed = String(query).trim().toUpperCase();
+        if (!trimmed) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập mã SKU hợp lệ.', 'warning');
+            return;
+        }
+
+        const skuInput = document.getElementById('entrySku');
+        if (skuInput) skuInput.value = trimmed;
+
+        lookupExpiryProduct(trimmed);
+
+        closeProductSelectorForExpiry();
+
+        if (typeof showToast === 'function') {
+            showToast(`Đã gán mã SKU: ${trimmed}`, 'info');
+        }
+
+        setTimeout(() => {
+            const nameInput = document.getElementById('entryName');
+            if (nameInput && !nameInput.value) {
+                nameInput.focus();
+            } else {
+                const supplierInput = document.getElementById('entrySupplier');
+                if (supplierInput) supplierInput.focus();
+            }
+        }, 100);
+    };
+
+    window.saveExpiryEntry = function() {
+        showToast('Dữ liệu lô hàng chưa có API Sheet; không thể lưu.', 'error');
+    };
+
+    window.deleteExpiryBatch = function(batchId) {
+        showToast('Dữ liệu lô hàng chưa có API Sheet; không thể xóa.', 'error');
     };
 
     // --- SUBMODULE 2: SOI NHANH HSD & NGUYÊN TẮC FEFO (QUICK SCAN) ---
@@ -896,32 +1265,7 @@
     };
 
     window.saveExpiryAudit = function() {
-        const id = document.getElementById('auditBatchId')?.value;
-        const b = expiryBatches.find(x => x.id === id);
-        if (!b) return;
-
-        const actualQty = parseFloat(document.getElementById('auditActualQty')?.value);
-        if (isNaN(actualQty) || actualQty < 0) {
-            alert("Vui lòng nhập số lượng thực tế hợp lệ (>= 0)!");
-            return;
-        }
-
-        const inspector = document.getElementById('auditInspector')?.value || 'Thủ kho';
-        const rating = document.getElementById('auditQualityRating')?.value || 'TỐT';
-        const notes = document.getElementById('auditNotes')?.value || '';
-
-        b.quantity = actualQty;
-        b.lastAuditDate = new Date().toISOString().split('T')[0];
-        b.lastAuditBy = inspector;
-        b.auditNotes = `Đánh giá: ${rating}. ${notes}`;
-
-        saveExpiryBatchesToStorage();
-        closeExpiryAuditModal();
-        renderExpiryTable();
-
-        if (typeof showToast === 'function') {
-            showToast(`✅ Đã ghi nhận kiểm kê thực tế cho lô ${b.lot}: ${actualQty} ${b.unit}!`, 'success');
-        }
+        showToast('Kiểm kê hạn sử dụng chưa có API Sheet; không thể lưu.', 'error');
     };
 
     // --- SUBMODULE 4: HÀNH ĐỘNG XỬ LÝ HÀNG CẬN DATE & HẾT HẠN (ACTION) ---
@@ -1001,42 +1345,12 @@
 
     // Đề xuất giảm giá thanh lý (Markdown)
     window.dispatchExpiryMarkdown = function() {
-        const id = document.getElementById('actionBatchId')?.value;
-        const b = expiryBatches.find(x => x.id === id);
-        if (!b) return;
-
-        const rate = prompt(`Nhập % giảm giá đề xuất cho lô cận date "${b.lot}" (VD: 20, 30, 50%):`, "30");
-        if (rate) {
-            const parsed = parseFloat(rate);
-            if (!isNaN(parsed) && parsed > 0 && parsed <= 90) {
-                b.notes = `[ĐÃ ĐỀ XUẤT MARKDOWN ${parsed}%] ${b.notes || ''}`;
-                saveExpiryBatchesToStorage();
-                closeExpiryActionModal();
-                renderExpiryTable();
-                if (typeof showToast === 'function') {
-                    showToast(`Đã lưu đề xuất giảm giá ${parsed}% cho lô ${b.lot}!`, 'success');
-                }
-            } else {
-                alert("% giảm giá không hợp lệ (1 - 90%)!");
-            }
-        }
+        showToast('Đề xuất giảm giá hạn sử dụng chưa có API Sheet; không thể lưu.', 'error');
     };
 
     // Đổi trả Nhà Cung Cấp
     window.dispatchExpiryReturnSupplier = function() {
-        const id = document.getElementById('actionBatchId')?.value;
-        const b = expiryBatches.find(x => x.id === id);
-        if (!b) return;
-
-        if (confirm(`Tạo biên bản đổi trả ${b.quantity} ${b.unit} của lô ${b.lot} về Nhà Cung Cấp?`)) {
-            b.notes = `[ĐANG ĐỔI TRẢ NCC] ${b.notes || ''}`;
-            saveExpiryBatchesToStorage();
-            closeExpiryActionModal();
-            renderExpiryTable();
-            if (typeof showToast === 'function') {
-                showToast(`Đã tạo phiếu yêu cầu đổi trả NCC cho lô ${b.lot}!`, 'success');
-            }
-        }
+        showToast('Đổi trả lô hàng chưa có API Sheet; không thể tạo phiếu.', 'error');
     };
 
     // --- XUẤT BÁO CÁO THEO DÕI HSD (EXCEL / CSV) ---
@@ -1187,12 +1501,7 @@
             "Ghi Chú"
         ];
 
-        const sampleRows = [
-            ["F119087", "Phô mai Brie de Meaux AOP 200g", "Classic Fine Foods Vietnam", "RGSHBT", "LOT-202610-FR01", "Kệ Mát A1-02", "2026-08-01", "2026-11-05", 18, 195000, "Bảo quản nhiệt độ 2-6°C"],
-            ["F132065", "Sữa tươi thanh trùng Dalat Milk 950ml", "Công Ty Cổ Phần Sữa Dalatmilk", "WHHN01", "LOT-202610-DL05", "Kho Mát M01", "2026-10-05", "2026-10-28", 12, 48000, "Date ngắn ưu tiên xuất trước"],
-            ["F128033", "Sốt Mỳ Ý Barilla Pesto Genovese 190g", "Barilla Vietnam Distributions", "WHHCM01", "LOT-202602-IT04", "Kệ Gia Vị A3", "2026-01-20", "2026-11-15", 30, 98000, "Bảo quản phòng mát"],
-            ["F119088", "Xúc xích Iberico Bellota Cebo de Campo 100g", "Annam Fine Food Co., Ltd", "RGSTHD", "LOT-202607-SP02", "Tủ Mát B2", "2026-06-10", "2026-12-10", 25, 320000, "Hàng nhập khẩu Tây Ban Nha"]
-        ];
+        const sampleRows = [];
 
         let csvLines = [headers.join(",")];
         sampleRows.forEach(r => {
@@ -1377,41 +1686,35 @@
 
             const sku = colMap.sku !== -1 ? (cols[colMap.sku] || '') : (cols[0] || '');
             const name = colMap.name !== -1 ? (cols[colMap.name] || '') : (cols[1] || '');
-            const supplier = colMap.supplier !== -1 ? (cols[colMap.supplier] || '') : 'Annam Fine Food Co., Ltd';
-            const branch = colMap.branch !== -1 ? (cols[colMap.branch] || '') : 'WHHN01';
-            let lot = colMap.lot !== -1 ? (cols[colMap.lot] || '') : '';
-            const location = colMap.location !== -1 ? (cols[colMap.location] || '') : 'Kệ Mát A1';
+            const supplier = colMap.supplier !== -1 ? (cols[colMap.supplier] || '') : '';
+            const branch = colMap.branch !== -1 ? (cols[colMap.branch] || '') : '';
+            const lot = colMap.lot !== -1 ? (cols[colMap.lot] || '') : '';
+            const location = colMap.location !== -1 ? (cols[colMap.location] || '') : '';
             const mfgDate = normalizeDateStr(colMap.mfgDate !== -1 ? cols[colMap.mfgDate] : '');
             const expDate = normalizeDateStr(colMap.expDate !== -1 ? cols[colMap.expDate] : '');
-            const qty = parseFloat(colMap.quantity !== -1 ? cols[colMap.quantity] : 10) || 0;
+            const qty = parseFloat(colMap.quantity !== -1 ? cols[colMap.quantity] : 0) || 0;
             const price = parseFloat(colMap.price !== -1 ? String(cols[colMap.price]).replace(/[^\d.]/g, '') : 0) || 0;
             const notes = colMap.notes !== -1 ? (cols[colMap.notes] || '') : '';
 
-            // Tự động sinh số lô nếu người dùng để trống
-            if (!lot) {
-                const rand = Math.floor(1000 + Math.random() * 9000);
-                lot = `LOT-CSV-${rand}`;
-            }
-
             // Kiểm tra tính hợp lệ cơ bản
-            const isValid = Boolean(sku && name && expDate && !isNaN(new Date(expDate).getTime()));
+            const isValid = Boolean(sku && name && branch && lot && expDate && !isNaN(new Date(expDate).getTime()));
             if (!isValid) invalidCount++;
 
             parsedRows.push({
                 sku: sku.trim(),
                 name: name.trim(),
-                supplier: supplier.trim() || 'Nhà Cung Cấp Mới',
-                branch: branch.trim() || 'WHHN01',
+                supplier: supplier.trim(),
+                branch: branch.trim(),
                 lot: lot.trim().toUpperCase(),
                 location: location.trim(),
-                mfgDate: mfgDate || new Date().toISOString().split('T')[0],
+                mfgDate: mfgDate,
                 expDate: expDate,
                 quantity: qty,
                 price: price,
                 notes: notes.trim(),
                 isValid: isValid,
-                unit: 'Cái',
-                category: 'Hàng Tiêu Dùng'
+                unit: '',
+                category: ''
             });
         }
 
@@ -1498,68 +1801,7 @@
 
     // Xác nhận ghi dữ liệu CSV vào hệ thống (Append hoặc Replace)
     window.confirmExpiryCsvImport = function() {
-        const validRows = parsedExpiryCsvData.filter(r => r.isValid);
-        if (validRows.length === 0) {
-            alert("Không có dòng dữ liệu hợp lệ nào để import!");
-            return;
-        }
-
-        const mode = document.querySelector('input[name="expiryCsvImportMode"]:checked')?.value || 'append';
-
-        if (mode === 'replace') {
-            if (!confirm(`CẢNH BÁO: Chế độ REPLACE sẽ xóa toàn bộ ${expiryBatches.length} lô hàng hiện có và thay bằng ${validRows.length} lô từ file CSV.\nBạn có chắc chắn muốn tiếp tục?`)) {
-                return;
-            }
-            expiryBatches = [];
-        }
-
-        let importCount = 0;
-        validRows.forEach((r, idx) => {
-            const batchObj = {
-                id: `BATCH-CSV-${Date.now()}-${idx}`,
-                sku: r.sku,
-                barcode: r.sku,
-                name: r.name,
-                supplier: r.supplier || 'Annam Fine Food Co., Ltd',
-                unit: r.unit || 'Cái',
-                category: r.category || 'Hàng Tiêu Dùng',
-                branch: r.branch || 'WHHN01',
-                lot: r.lot,
-                location: r.location || 'Kệ A1',
-                mfgDate: r.mfgDate,
-                expDate: r.expDate,
-                quantity: r.quantity,
-                price: r.price,
-                notes: r.notes || 'Import từ file CSV',
-                lastAuditDate: new Date().toISOString().split('T')[0],
-                lastAuditBy: 'Import CSV',
-                auditNotes: 'Dữ liệu nhập từ file'
-            };
-
-            // Nếu append: kiểm tra xem đã có cùng SKU + Lô + Kho chưa
-            if (mode === 'append') {
-                const existingIdx = expiryBatches.findIndex(b => b.sku === batchObj.sku && b.lot === batchObj.lot && b.branch === batchObj.branch);
-                if (existingIdx !== -1) {
-                    expiryBatches[existingIdx] = Object.assign(expiryBatches[existingIdx], batchObj);
-                } else {
-                    expiryBatches.unshift(batchObj);
-                }
-            } else {
-                expiryBatches.push(batchObj);
-            }
-            importCount++;
-        });
-
-        saveExpiryBatchesToStorage();
-        populateExpirySupplierDropdown();
-        closeExpiryCsvImportModal();
-        renderExpiryTable();
-
-        if (typeof showToast === 'function') {
-            showToast(`✅ Đã import thành công ${importCount} lô hàng & HSD vào hệ thống!`, 'success');
-        } else {
-            alert(`Đã import thành công ${importCount} lô hàng & HSD vào hệ thống!`);
-        }
+        showToast('Nhập dữ liệu hạn sử dụng chưa có API Sheet; không thể ghi dữ liệu.', 'error');
     };
 
     // --- WEBCAM CAMERA SCANNER ---
@@ -1614,11 +1856,11 @@
     // Tự động khởi tạo cấu hình kho từ sheet khi script sẵn sàng
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function() {
-            if (typeof initExpiryWarehouseConfig === 'function') initExpiryWarehouseConfig();
+            if (typeof initExpiryWarehouseConfig === 'function') initExpiryWarehouseConfig(true);
         });
     } else {
         setTimeout(function() {
-            if (typeof initExpiryWarehouseConfig === 'function') initExpiryWarehouseConfig();
+            if (typeof initExpiryWarehouseConfig === 'function') initExpiryWarehouseConfig(true);
         }, 100);
     }
 </script>

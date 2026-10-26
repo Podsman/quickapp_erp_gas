@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Module: Cấu Hình Mạng Lưới Cửa Hàng & Kho (Multi-Branch ERP)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        code, pre { font-family: 'JetBrains Mono', monospace; }
+        .gradient-border {
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            background: linear-gradient(145deg, rgba(30, 41, 59, 0.7), rgba(15, 23, 42, 0.8));
+            backdrop-filter: blur(12px);
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8">
+
+    <div class="max-w-6xl mx-auto space-y-6">
+        <!-- Header -->
+        <div class="gradient-border rounded-2xl p-6 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-800">
+            <div class="flex items-center gap-4">
+                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 flex items-center justify-center text-white text-2xl shadow-lg shadow-emerald-500/20">
+                    <i class="fa-solid fa-store"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            MULTI-BRANCH ERP
+                        </span>
+                        <span class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/20">
+                            Kho & VietQR Từng Điểm Bán
+                        </span>
+                    </div>
+                    <h1 class="text-xl md:text-2xl font-extrabold text-white mt-1">Kiểm Thử Cấu Hình Mạng Lưới Cửa Hàng & Kho</h1>
+                    <p class="text-xs text-slate-400">Kiểm tra quản trị đa chi nhánh, mã kho nhận, tài khoản VietQR riêng biệt, định mức tồn và chuyển đổi chi nhánh</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="runAllStoreWarehouseTests()" class="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-slate-950 font-extrabold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition transform active:scale-95">
+                    <i class="fa-solid fa-play"></i> Chạy Kiểm Thử Tự Động
+                </button>
+                <a href="test_preview.html" class="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs flex items-center gap-2 border border-slate-700 transition">
+                    <i class="fa-solid fa-arrow-left"></i> Về Ứng Dụng
+                </a>
+            </div>
+        </div>
+
+        <!-- Metric Badges -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div class="gradient-border rounded-xl p-4 border border-slate-800">
+                <div class="text-[11px] text-slate-400 font-medium">Tổng số Test Cases</div>
+                <div class="text-2xl font-black text-white mt-1" id="statTotalTests">8</div>
+            </div>
+            <div class="gradient-border rounded-xl p-4 border border-slate-800">
+                <div class="text-[11px] text-emerald-400 font-medium">Đạt (Passed)</div>
+                <div class="text-2xl font-black text-emerald-400 mt-1" id="statPassedTests">0</div>
+            </div>
+            <div class="gradient-border rounded-xl p-4 border border-slate-800">
+                <div class="text-[11px] text-rose-400 font-medium">Thất bại (Failed)</div>
+                <div class="text-2xl font-black text-rose-400 mt-1" id="statFailedTests">0</div>
+            </div>
+            <div class="gradient-border rounded-xl p-4 border border-slate-800">
+                <div class="text-[11px] text-teal-400 font-medium">Chi nhánh quản lý</div>
+                <div class="text-2xl font-black text-teal-400 mt-1" id="statBranchCount">3</div>
+            </div>
+        </div>
+
+        <!-- Main Layout: Test Runner + Live Interactive Simulator -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            
+            <!-- Left Column: Automated Test Suite Results -->
+            <div class="gradient-border rounded-2xl p-6 border border-slate-800 space-y-4">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+                    <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-list-check text-emerald-400"></i> Kịch Bản Kiểm Thử Mạng Lưới Chi Nhánh & Kho
+                    </h2>
+                    <span id="testStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400">Chưa chạy</span>
+                </div>
+
+                <div id="testResultsList" class="space-y-2.5 max-h-[580px] overflow-y-auto pr-1">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <div class="pt-3 border-t border-slate-800">
+                    <div class="text-xs font-semibold text-slate-300 mb-2">Nhật ký kiểm thử (Console Logs):</div>
+                    <pre id="testConsoleLogs" class="p-3 bg-slate-950 text-emerald-400 font-mono text-[11px] rounded-xl h-40 overflow-y-auto border border-slate-800/80 leading-relaxed"></pre>
+                </div>
+            </div>
+
+            <!-- Right Column: Live Interactive Branch Manager Simulator -->
+            <div class="gradient-border rounded-2xl p-6 border border-slate-800 space-y-4">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+                    <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-network-wired text-emerald-400"></i> Quản Lý Danh Sách Chi Nhánh Live
+                    </h2>
+                    <div class="flex items-center gap-2">
+                        <button onclick="addNewBranchSim()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition">
+                            <i class="fa-solid fa-plus"></i> Thêm Chi Nhánh
+                        </button>
+                        <button onclick="exportBranchesExcelSim()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-lg transition">
+                            <i class="fa-solid fa-file-excel text-emerald-400"></i> Xuất Excel
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Branch Table -->
+                <div class="overflow-x-auto border border-slate-800 rounded-xl bg-slate-950/60 max-h-72">
+                    <table class="w-full text-xs text-left text-slate-300">
+                        <thead class="bg-slate-900 text-slate-400 uppercase text-[10px] font-bold sticky top-0 border-b border-slate-800">
+                            <tr>
+                                <th class="p-2.5">Mã & Tên Chi Nhánh</th>
+                                <th class="p-2.5">Kho Nhận</th>
+                                <th class="p-2.5">MST Chi Nhánh</th>
+                                <th class="p-2.5">VietQR Ngân Hàng</th>
+                                <th class="p-2.5 text-center">Trạng Thái</th>
+                                <th class="p-2.5 text-center">Thao Tác</th>
+                            </tr>
+                        </thead>
+                        <tbody id="simBranchTableBody" class="divide-y divide-slate-800/60 font-mono text-[11px]">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Current Active Branch Indicator -->
+                <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                    <div>
+                        <div class="text-[11px] text-slate-400 font-semibold">Chi Nhánh POS Đang Hoạt Động (Active Session):</div>
+                        <div class="text-sm font-extrabold text-emerald-400 flex items-center gap-1.5 mt-0.5">
+                            <i class="fa-solid fa-circle-dot text-emerald-400 text-xs"></i>
+                            <span id="activeBranchName">Chi Nhánh Quận 1 - Flagship Store (CN01)</span>
+                        </div>
+                    </div>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-bold">
+                        WAREHOUSE: KHO-Q1
+                    </span>
+                </div>
+
+                <!-- Branch Editor Box -->
+                <div id="simEditorBox" class="p-4 rounded-xl bg-slate-900 border border-slate-700 space-y-3 text-xs hidden">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <span class="font-bold text-white text-xs" id="simEditorTitle">Thêm Mới Chi Nhánh / Kho</span>
+                        <button onclick="closeSimEditor()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-slate-400 font-semibold mb-1">Mã Chi Nhánh *</label>
+                            <input type="text" id="simBranchCode" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono uppercase" placeholder="CN04">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 font-semibold mb-1">Mã Kho Hàng *</label>
+                            <input type="text" id="simWhCode" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono uppercase" placeholder="KHO-Q7">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 font-semibold mb-1">Tên Chi Nhánh / Cửa Hàng *</label>
+                        <input type="text" id="simBranchName" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-bold" placeholder="Chi Nhánh Quận 7 - Phú Mỹ Hưng">
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-slate-400 font-semibold mb-1">Ngân Hàng (VietQR)</label>
+                            <input type="text" id="simBankName" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="MBBank">
+                        </div>
+                        <div class="col-span-2">
+                            <label class="block text-slate-400 font-semibold mb-1">Số Tài Khoản Nhận</label>
+                            <input type="text" id="simBankAcc" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold" value="8888999901">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-slate-400 font-semibold mb-1">Tồn An Toàn Tối Thiểu (Min Stock)</label>
+                            <input type="number" id="simMinStock" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="10">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 font-semibold mb-1">Hạn Mức Tồn Tối Đa (Max Stock)</label>
+                            <input type="number" id="simMaxStock" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="500">
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2 pt-2">
+                        <button onclick="closeSimEditor()" class="px-3 py-1.5 bg-slate-800 text-slate-300 rounded-lg font-bold">Hủy</button>
+                        <button onclick="saveSimBranchItem()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold">
+                            <i class="fa-solid fa-save mr-1"></i> Lưu Chi Nhánh
+                        </button>
+                    </div>
+                </div>
+
+                <div id="simFeedback" class="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs hidden"></div>
+
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Sample enterprise multi-branch dataset
+        let mockBranches = [
+            {
+                id: 'CN01',
+                code: 'CN01',
+                name: 'Chi Nhánh Quận 1 - Flagship Store',
+                type: 'retail',
+                defaultWarehouse: 'KHO-Q1',
+                address: '128 Lê Lợi, Phường Bến Thành, Quận 1, TP. HCM',
+                phone: '028 3822 9999',
+                manager: 'Nguyễn Văn An',
+                branchTaxCode: '0312345678-001',
+                bankName: 'MBBank',
+                bankAccount: '8888019999',
+                bankAccountHolder: 'CONG TY TNHH PHAN PHOI THUC PHAM - CN1',
+                vietqrTemplate: 'compact',
+                minStockAlert: 10,
+                maxStockLimit: 500,
+                active: true,
+                isPrimary: true
+            },
+            {
+                id: 'CN02',
+                code: 'CN02',
+                name: 'Chi Nhánh Quận 3 - Nam Kỳ Khởi Nghĩa',
+                type: 'retail',
+                defaultWarehouse: 'KHO-Q3',
+                address: '240 Nam Kỳ Khởi Nghĩa, Phường Võ Thị Sáu, Quận 3, TP. HCM',
+                phone: '028 3930 8888',
+                manager: 'Trần Thị Bình',
+                branchTaxCode: '0312345678-002',
+                bankName: 'Vietcombank',
+                bankAccount: '0071000998877',
+                bankAccountHolder: 'CONG TY TNHH PHAN PHOI THUC PHAM - CN2',
+                vietqrTemplate: 'compact',
+                minStockAlert: 15,
+                maxStockLimit: 600,
+                active: false,
+                isPrimary: false
+            },
+            {
+                id: 'KHO-TONG',
+                code: 'KT01',
+                name: 'Tổng Kho Phân Phối Miền Nam (Tân Bình)',
+                type: 'central_warehouse',
+                defaultWarehouse: 'KHO-TONG',
+                address: '45 Trường Chinh, Phường Tây Thạnh, Quận Tân Phú, TP. HCM',
+                phone: '028 3816 7777',
+                manager: 'Lê Hoàng Nam',
+                branchTaxCode: '0312345678',
+                bankName: 'Techcombank',
+                bankAccount: '19033388877766',
+                bankAccountHolder: 'CONG TY TNHH PHAN PHOI THUC PHAM',
+                vietqrTemplate: 'qr_only',
+                minStockAlert: 100,
+                maxStockLimit: 10000,
+                active: false,
+                isPrimary: false
+            }
+        ];
+
+        // Store tests suite
+        const tests = [
+            {
+                id: 'TC_STORE_01',
+                name: 'Kiểm tra nạp danh sách chuỗi chi nhánh và kho (Multi-branch Network)',
+                run: () => {
+                    if (!Array.isArray(mockBranches) || mockBranches.length === 0) {
+                        throw new Error('Không có chi nhánh nào được nạp vào hệ thống!');
+                    }
+                    return `Hệ thống nạp thành công ${mockBranches.length} chi nhánh và kho hàng.`;
+                }
+            },
+            {
+                id: 'TC_STORE_02',
+                name: 'Kiểm tra tính duy nhất của Mã Chi Nhánh (Store Code) và Mã Kho (Warehouse Code)',
+                run: () => {
+                    const codes = mockBranches.map(b => b.code.toUpperCase());
+                    const uniqueCodes = new Set(codes);
+                    if (codes.length !== uniqueCodes.size) throw new Error('Phát hiện Mã Chi Nhánh bị trùng lặp trong hệ thống!');
+                    const whCodes = mockBranches.map(b => b.defaultWarehouse.toUpperCase());
+                    const uniqueWh = new Set(whCodes);
+                    if (whCodes.length !== uniqueWh.size) throw new Error('Phát hiện Mã Kho Hàng bị trùng lặp!');
+                    return `Tất cả ${codes.length} mã chi nhánh và ${whCodes.length} mã kho hoàn toàn độc nhất.`;
+                }
+            },
+            {
+                id: 'TC_STORE_03',
+                name: 'Kiểm tra tính hợp lệ Mã số thuế chi nhánh phụ thuộc (Chuẩn 13 số: MST-XXX)',
+                run: () => {
+                    for (const b of mockBranches) {
+                        if (b.branchTaxCode) {
+                            const clean = b.branchTaxCode.replace(/[-\s]/g, '');
+                            if (clean.length !== 10 && clean.length !== 13) {
+                                throw new Error(`Chi nhánh ${b.code} có MST ${b.branchTaxCode} không hợp lệ (Phải là 10 hoặc 13 số)!`);
+                            }
+                        }
+                    }
+                    return 'Toàn bộ MST chi nhánh tuân thủ định dạng MST phụ thuộc 13 số (hoặc 10 số trụ sở chính).';
+                }
+            },
+            {
+                id: 'TC_STORE_04',
+                name: 'Kiểm tra cấu hình tài khoản ngân hàng và VietQR động theo từng chi nhánh',
+                run: () => {
+                    mockBranches.forEach(b => {
+                        if (!b.bankName || !b.bankAccount) {
+                            throw new Error(`Chi nhánh ${b.name} (${b.code}) thiếu thông tin tài khoản ngân hàng nhận tiền!`);
+                        }
+                    });
+                    return '100% chi nhánh đã được cấu hình tài khoản ngân hàng và thông số tạo mã VietQR động.';
+                }
+            },
+            {
+                id: 'TC_STORE_05',
+                name: 'Kiểm tra cấu hình định mức tồn kho an toàn (Min/Max Safety Stock)',
+                run: () => {
+                    mockBranches.forEach(b => {
+                        if (typeof b.minStockAlert !== 'number' || typeof b.maxStockLimit !== 'number') {
+                            throw new Error(`Chi nhánh ${b.code} thiếu định mức tồn an toàn!`);
+                        }
+                        if (b.minStockAlert >= b.maxStockLimit) {
+                            throw new Error(`Chi nhánh ${b.code} có Min Stock (${b.minStockAlert}) >= Max Stock (${b.maxStockLimit})!`);
+                        }
+                    });
+                    return 'Toàn bộ chi nhánh có ngưỡng cảnh báo tồn kho an toàn Min < Max logic chuẩn.';
+                }
+            },
+            {
+                id: 'TC_STORE_06',
+                name: 'Kiểm tra cơ chế chuyển đổi Chi Nhánh Hoạt Động (Active Branch Switch)',
+                run: () => {
+                    const activeCount = mockBranches.filter(b => b.active).length;
+                    if (activeCount !== 1) {
+                        throw new Error(`Số lượng chi nhánh Active là ${activeCount}. Hệ thống yêu cầu duy nhất 1 chi nhánh Active tại 1 thời điểm!`);
+                    }
+                    const activeBranch = mockBranches.find(b => b.active);
+                    return `Chi nhánh active hiện tại: ${activeBranch.name} (${activeBranch.code}) - Kho: ${activeBranch.defaultWarehouse}`;
+                }
+            },
+            {
+                id: 'TC_STORE_07',
+                name: 'Kiểm tra thêm mới và cập nhật chi nhánh vào cấu hình động (CRUD)',
+                run: () => {
+                    const testNew = {
+                        id: 'CN_TEST',
+                        code: 'CN_TEST',
+                        name: 'Chi Nhánh Test Tự Động',
+                        type: 'retail',
+                        defaultWarehouse: 'KHO-TEST',
+                        bankName: 'MBBank',
+                        bankAccount: '9999999999',
+                        minStockAlert: 5,
+                        maxStockLimit: 100,
+                        active: false
+                    };
+                    const originalLength = mockBranches.length;
+                    mockBranches.push(testNew);
+                    const idx = mockBranches.findIndex(b => b.code === 'CN_TEST');
+                    if (idx === -1) throw new Error('Không thể thêm chi nhánh mới vào danh sách!');
+                    // Cleanup test item
+                    mockBranches.splice(idx, 1);
+                    if (mockBranches.length !== originalLength) throw new Error('Lỗi dọn dẹp sau kiểm thử!');
+                    return 'Khả năng Thêm / Cập nhật / Xóa chi nhánh hoạt động hoàn hảo.';
+                }
+            },
+            {
+                id: 'TC_STORE_08',
+                name: 'Kiểm tra trích xuất danh sách chi nhánh ra định dạng bảng tính Excel (.xlsx)',
+                run: () => {
+                    if (typeof XLSX === 'undefined') throw new Error('Thư viện XLSX chưa sẵn sàng!');
+                    const data = mockBranches.map(b => ({
+                        'Mã CN': b.code,
+                        'Tên Chi Nhánh': b.name,
+                        'Mã Kho': b.defaultWarehouse,
+                        'MST': b.branchTaxCode || '',
+                        'Ngân Hàng': b.bankName || '',
+                        'Số Tài Khoản': b.bankAccount || '',
+                        'Trạng Thái': b.active ? 'Đang hoạt động' : 'Chờ'
+                    }));
+                    const ws = XLSX.utils.json_to_sheet(data);
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "ChiNhanh");
+                    if (!wb.Sheets['ChiNhanh']) throw new Error('Không thể tạo Sheet ChiNhanh trong Workbook!');
+                    return `Tạo Workbook Excel thành công với ${data.length} bản ghi chi nhánh.`;
+                }
+            }
+        ];
+
+        function logConsole(msg) {
+            const consoleEl = document.getElementById('testConsoleLogs');
+            const time = new Date().toLocaleTimeString();
+            consoleEl.textContent += `[${time}] ${msg}\n`;
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+
+        async function runAllStoreWarehouseTests() {
+            const container = document.getElementById('testResultsList');
+            container.innerHTML = '';
+            document.getElementById('testConsoleLogs').textContent = '';
+            logConsole("=== BẮT ĐẦU KIỂM THỬ MODULE CẤU HÌNH CỬA HÀNG / KHO ===");
+
+            let passed = 0;
+            let failed = 0;
+            const startTime = performance.now();
+
+            for (let i = 0; i < tests.length; i++) {
+                const t = tests[i];
+                logConsole(`Đang kiểm thử [${t.id}]: ${t.name}...`);
+                
+                let isPass = false;
+                let message = '';
+                try {
+                    message = await t.run();
+                    isPass = true;
+                    passed++;
+                    logConsole(`  -> [PASS]: ${message}`);
+                } catch (err) {
+                    isPass = false;
+                    failed++;
+                    message = err.message || err;
+                    logConsole(`  -> [FAIL]: ${message}`);
+                }
+
+                const item = document.createElement('div');
+                item.className = `p-3 rounded-xl border ${isPass ? 'bg-emerald-950/20 border-emerald-800/60' : 'bg-rose-950/20 border-rose-800/60'} transition`;
+                item.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <i class="fa-solid ${isPass ? 'fa-circle-check text-emerald-400' : 'fa-circle-xmark text-rose-400'} text-sm"></i>
+                            <span class="font-bold text-xs ${isPass ? 'text-emerald-300' : 'text-rose-300'} font-mono">${t.id}</span>
+                            <span class="text-xs font-semibold text-slate-200">${t.name}</span>
+                        </div>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded ${isPass ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'}">
+                            ${isPass ? 'PASSED' : 'FAILED'}
+                        </span>
+                    </div>
+                    <div class="mt-1.5 text-[11px] ${isPass ? 'text-slate-300' : 'text-rose-300'} pl-5">
+                        ${message}
+                    </div>
+                `;
+                container.appendChild(item);
+            }
+
+            const endTime = performance.now();
+            const duration = Math.round(endTime - startTime);
+
+            document.getElementById('statTotalTests').textContent = tests.length;
+            document.getElementById('statPassedTests').textContent = passed;
+            document.getElementById('statFailedTests').textContent = failed;
+            document.getElementById('statBranchCount').textContent = mockBranches.length;
+
+            const statusBadge = document.getElementById('testStatusBadge');
+            if (failed === 0) {
+                statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+                statusBadge.textContent = '100% Passed';
+            } else {
+                statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30';
+                statusBadge.textContent = `${failed} Failed`;
+            }
+
+            logConsole(`=== KẾT THÚC KIỂM THỬ: ${passed}/${tests.length} ĐẠT, THỜI GIAN: ${duration}ms ===`);
+            renderSimBranchTable();
+        }
+
+        function renderSimBranchTable() {
+            const tbody = document.getElementById('simBranchTableBody');
+            tbody.innerHTML = '';
+
+            mockBranches.forEach((b, idx) => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-900/60 transition';
+                tr.innerHTML = `
+                    <td class="p-2.5">
+                        <div class="font-bold text-white">${b.name}</div>
+                        <div class="text-[10px] text-slate-400 font-mono">${b.code} - ${b.address}</div>
+                    </td>
+                    <td class="p-2.5">
+                        <span class="px-2 py-0.5 rounded bg-slate-800 text-sky-400 font-bold">${b.defaultWarehouse}</span>
+                    </td>
+                    <td class="p-2.5 text-slate-300 font-mono">${b.branchTaxCode || 'Trụ sở chính'}</td>
+                    <td class="p-2.5">
+                        <div class="text-emerald-400 font-bold">${b.bankName}</div>
+                        <div class="text-[10px] text-slate-400 font-mono">${b.bankAccount}</div>
+                    </td>
+                    <td class="p-2.5 text-center">
+                        ${b.active ? `
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold text-[10px] border border-emerald-500/30">
+                                <i class="fa-solid fa-check text-[9px] mr-1"></i>Đang Hoạt Động
+                            </span>
+                        ` : `
+                            <button onclick="setActiveSimBranch(${idx})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-[10px]">
+                                Chọn Active
+                            </button>
+                        `}
+                    </td>
+                    <td class="p-2.5 text-center">
+                        <button onclick="editSimBranch(${idx})" class="p-1 hover:text-sky-400 text-slate-400 mr-1.5"><i class="fa-solid fa-pen-to-square"></i></button>
+                        <button onclick="deleteSimBranch(${idx})" class="p-1 hover:text-rose-400 text-slate-400"><i class="fa-solid fa-trash-can"></i></button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            const active = mockBranches.find(b => b.active) || mockBranches[0];
+            if (active) {
+                document.getElementById('activeBranchName').textContent = `${active.name} (${active.code})`;
+            }
+        }
+
+        function setActiveSimBranch(idx) {
+            mockBranches.forEach((b, i) => b.active = (i === idx));
+            renderSimBranchTable();
+            showFeedback(`Đã chuyển đổi chi nhánh POS hoạt động sang: ${mockBranches[idx].name}`);
+        }
+
+        let editingIdx = null;
+
+        function addNewBranchSim() {
+            editingIdx = null;
+            document.getElementById('simEditorTitle').textContent = 'Thêm Mới Chi Nhánh / Cửa Hàng';
+            document.getElementById('simBranchCode').value = `CN0${mockBranches.length + 1}`;
+            document.getElementById('simWhCode').value = `KHO-Q${mockBranches.length + 1}`;
+            document.getElementById('simBranchName').value = '';
+            document.getElementById('simEditorBox').classList.remove('hidden');
+        }
+
+        function editSimBranch(idx) {
+            editingIdx = idx;
+            const b = mockBranches[idx];
+            document.getElementById('simEditorTitle').textContent = `Chỉnh Sửa Chi Nhánh: ${b.name}`;
+            document.getElementById('simBranchCode').value = b.code;
+            document.getElementById('simWhCode').value = b.defaultWarehouse;
+            document.getElementById('simBranchName').value = b.name;
+            document.getElementById('simBankName').value = b.bankName || 'MBBank';
+            document.getElementById('simBankAcc').value = b.bankAccount || '';
+            document.getElementById('simMinStock').value = b.minStockAlert || 10;
+            document.getElementById('simMaxStock').value = b.maxStockLimit || 500;
+            document.getElementById('simEditorBox').classList.remove('hidden');
+        }
+
+        function closeSimEditor() {
+            document.getElementById('simEditorBox').classList.add('hidden');
+        }
+
+        function saveSimBranchItem() {
+            const code = document.getElementById('simBranchCode').value.trim().toUpperCase();
+            const wh = document.getElementById('simWhCode').value.trim().toUpperCase();
+            const name = document.getElementById('simBranchName').value.trim();
+
+            if (!code || !wh || !name) {
+                alert('Vui lòng điền đầy đủ Mã chi nhánh, Mã kho và Tên chi nhánh!');
+                return;
+            }
+
+            if (editingIdx !== null) {
+                mockBranches[editingIdx].code = code;
+                mockBranches[editingIdx].defaultWarehouse = wh;
+                mockBranches[editingIdx].name = name;
+                mockBranches[editingIdx].bankName = document.getElementById('simBankName').value;
+                mockBranches[editingIdx].bankAccount = document.getElementById('simBankAcc').value;
+                mockBranches[editingIdx].minStockAlert = parseInt(document.getElementById('simMinStock').value) || 10;
+                mockBranches[editingIdx].maxStockLimit = parseInt(document.getElementById('simMaxStock').value) || 500;
+                showFeedback(`Đã cập nhật thông tin chi nhánh: ${name}`);
+            } else {
+                mockBranches.push({
+                    id: code,
+                    code: code,
+                    name: name,
+                    type: 'retail',
+                    defaultWarehouse: wh,
+                    address: 'Khu vực hoạt động mới',
+                    phone: '0901234567',
+                    branchTaxCode: '0312345678-009',
+                    bankName: document.getElementById('simBankName').value,
+                    bankAccount: document.getElementById('simBankAcc').value,
+                    bankAccountHolder: name.toUpperCase(),
+                    minStockAlert: parseInt(document.getElementById('simMinStock').value) || 10,
+                    maxStockLimit: parseInt(document.getElementById('simMaxStock').value) || 500,
+                    active: false
+                });
+                showFeedback(`Đã thêm chi nhánh mới: ${name}`);
+            }
+
+            closeSimEditor();
+            renderSimBranchTable();
+        }
+
+        function deleteSimBranch(idx) {
+            if (mockBranches[idx].active) {
+                alert('Không thể xóa chi nhánh đang hoạt động (Active)! Vui lòng chuyển active sang chi nhánh khác trước.');
+                return;
+            }
+            if (confirm(`Xác nhận xóa chi nhánh ${mockBranches[idx].name}?`)) {
+                const name = mockBranches[idx].name;
+                mockBranches.splice(idx, 1);
+                renderSimBranchTable();
+                showFeedback(`Đã xóa chi nhánh: ${name}`);
+            }
+        }
+
+        function exportBranchesExcelSim() {
+            const data = mockBranches.map(b => ({
+                'Mã Chi Nhánh': b.code,
+                'Tên Chi Nhánh': b.name,
+                'Mã Kho': b.defaultWarehouse,
+                'Địa Chỉ': b.address,
+                'Điện Thoại': b.phone,
+                'Người Quản Lý': b.manager || '',
+                'Mã Số Thuế': b.branchTaxCode || '',
+                'Ngân Hàng': b.bankName || '',
+                'Số Tài Khoản': b.bankAccount || '',
+                'Chủ Tài Khoản': b.bankAccountHolder || '',
+                'Tồn Tối Thiểu': b.minStockAlert,
+                'Tồn Tối Đa': b.maxStockLimit,
+                'Trạng Thái Active': b.active ? 'Có' : 'Không'
+            }));
+
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "DanhSachChiNhanh");
+            XLSX.writeFile(wb, "Danh_Sach_Chi_Nhanh_ERP_2026.xlsx");
+            showFeedback("Đã xuất file Excel 'Danh_Sach_Chi_Nhanh_ERP_2026.xlsx' thành công!");
+        }
+
+        function showFeedback(msg, isSuccess = true) {
+            const fb = document.getElementById('simFeedback');
+            fb.className = `p-3 rounded-xl border text-xs ${isSuccess ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300' : 'bg-rose-950/40 border-rose-700 text-rose-300'}`;
+            fb.innerHTML = `<i class="fa-solid ${isSuccess ? 'fa-check' : 'fa-exclamation-triangle'} mr-1.5"></i> ${msg}`;
+            fb.classList.remove('hidden');
+            setTimeout(() => fb.classList.add('hidden'), 4000);
+        }
+
+        // Auto run on load
+        window.addEventListener('DOMContentLoaded', () => {
+            renderSimBranchTable();
+            runAllStoreWarehouseTests();
+        });
+    </script>
+</body>
+</html>

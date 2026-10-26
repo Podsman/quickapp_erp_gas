@@ -40,6 +40,11 @@
                 <i class="fa-solid fa-database text-sky-600"></i> Thiết lập dữ liệu
             </button>
 
+            <button onclick="openMinMaxOrderModal()" class="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold shadow-sm transition cursor-pointer" title="Import file Sale cộng dồn mã hàng và tính Min/Max gợi ý đặt hàng">
+                <i class="fa-solid fa-calculator text-indigo-600"></i>
+                <span>TÍNH MIN/MAX (IMPORT SALE)</span>
+            </button>
+
             <button onclick="openPurchaseReceiptModal()" class="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-extrabold shadow-sm transition cursor-pointer" title="Lập chứng từ mua hàng kiêm phiếu nhập kho Mẫu 01-VT">
                 <i class="fa-solid fa-box-archive text-orange-600"></i>
                 <span>+ NHẬP KHO MUA HÀNG</span>
@@ -448,11 +453,16 @@
                             <i class="fa-solid fa-list-check text-emerald-700"></i>
                             <span>Danh sách mặt hàng đặt mua (<span id="poTableRowCount">0 mặt hàng</span>)</span>
                         </div>
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
                             <div class="relative">
                                 <i class="fa-solid fa-barcode absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                <input type="text" id="poBarcodeInput" placeholder="Quét Barcode / Mã hàng..." class="text-xs pl-8 pr-3 py-1.5 border border-emerald-500 rounded-lg outline-none focus:ring-1 focus:ring-emerald-500 w-56" onkeydown="handlePoBarcodeKey(event)">
+                                <input type="text" id="poBarcodeInput" list="poProductCodeDatalist" placeholder="Quét Barcode / Mã hàng..." class="text-xs pl-8 pr-3 py-1.5 border border-emerald-500 rounded-lg outline-none focus:ring-1 focus:ring-emerald-500 w-56" onkeydown="handlePoBarcodeKey(event)">
+                                <datalist id="poProductCodeDatalist"></datalist>
                             </div>
+                            <button type="button" onclick="openMinMaxOrderModal()" class="px-3 py-1.5 text-xs font-bold rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 flex items-center gap-1.5 transition cursor-pointer" title="Tính Min/Max từ file Sale & chuyển vào PO">
+                                <i class="fa-solid fa-calculator text-indigo-600"></i>
+                                <span>Tính Min/Max Sale</span>
+                            </button>
                             <button type="button" onclick="pasteExcelPoRows()" class="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition cursor-pointer" title="Dán trực tiếp từ bảng Excel (Ctrl+V)">
                                 <i class="fa-regular fa-clipboard text-slate-500"></i>
                                 <span>Dán Excel</span>
@@ -689,6 +699,87 @@
                     </tbody>
                 </table>
             </div>
+        </div>
+    </div>
+</div>
+
+<div id="vendorFormModal" class="modal-overlay erp-fullscreen-modal purchase-erp-modal" style="display:none; z-index:100087 !important;" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="vendorFormTitle">
+    <div class="modal-box bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 max-w-3xl">
+        <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
+            <div>
+                <h3 id="vendorFormTitle" class="font-extrabold text-sm text-slate-800 uppercase tracking-tight">Thêm nhà cung cấp</h3>
+                <p class="text-xs text-slate-500 mt-1">Thông tin hồ sơ được lưu trong ứng dụng; không sửa trực tiếp sheet Query result.</p>
+            </div>
+            <button type="button" onclick="closeVendorFormModal()" class="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-slate-500" aria-label="Đóng biểu mẫu nhà cung cấp">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+        <form id="vendorForm" onsubmit="saveVendorForm(event)" class="p-5 overflow-y-auto space-y-4">
+            <div id="vendorFormError" class="hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700" role="alert"></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="block text-xs font-bold text-slate-700">
+                    Mã nhà cung cấp <span class="text-red-600">*</span>
+                    <input id="vendorFormCode" type="text" required maxlength="50" autocomplete="off" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 font-mono" placeholder="VD: AFF 01">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Tên nhà cung cấp <span class="text-red-600">*</span>
+                    <input id="vendorFormName" type="text" required maxlength="250" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600" placeholder="Tên doanh nghiệp">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Mã số thuế
+                    <input id="vendorFormTaxId" type="text" maxlength="30" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Nhóm hàng
+                    <input id="vendorFormGroup" type="text" maxlength="120" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700 sm:col-span-2">
+                    Địa chỉ
+                    <input id="vendorFormAddress" type="text" maxlength="300" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Người liên hệ
+                    <input id="vendorFormContactPerson" type="text" maxlength="120" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Điện thoại
+                    <input id="vendorFormPhone" type="tel" maxlength="40" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Email
+                    <input id="vendorFormEmail" type="email" maxlength="120" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Ngân hàng &amp; số tài khoản
+                    <input id="vendorFormBankAccount" type="text" maxlength="160" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                </label>
+                <label class="block text-xs font-bold text-slate-700">
+                    Hạn thanh toán
+                    <select id="vendorFormTerm" class="mt-1 w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-blue-600">
+                        <option value="CREDIT_15">Công nợ 15 ngày</option>
+                        <option value="CREDIT_30">Công nợ 30 ngày</option>
+                        <option value="CREDIT_45">Công nợ 45 ngày</option>
+                        <option value="CREDIT_60">Công nợ 60 ngày</option>
+                        <option value="CASH">Thanh toán ngay</option>
+                    </select>
+                </label>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="closeVendorFormModal()" class="px-4 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold">Hủy</button>
+                <button id="vendorFormSaveButton" type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Lưu nhà cung cấp</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="vendorDeleteConfirmModal" class="modal-overlay erp-fullscreen-modal purchase-erp-modal" style="display:none; z-index:100088 !important;" role="alertdialog" aria-modal="true" aria-hidden="true" aria-labelledby="vendorDeleteTitle">
+    <div class="modal-box bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200 max-w-md p-5">
+        <h3 id="vendorDeleteTitle" class="font-extrabold text-sm text-slate-800">Xóa nhà cung cấp?</h3>
+        <p class="mt-2 text-sm text-slate-600">Nhà cung cấp sẽ không còn xuất hiện trong danh mục hoặc lựa chọn tạo đơn mua:</p>
+        <p id="vendorDeleteName" class="mt-2 font-bold text-slate-800 break-words"></p>
+        <div class="mt-5 flex justify-end gap-2">
+            <button type="button" onclick="closeVendorDeleteConfirm()" class="px-4 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold">Hủy</button>
+            <button id="vendorDeleteConfirmButton" type="button" onclick="confirmDeleteVendor()" class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold">Xóa nhà cung cấp</button>
         </div>
     </div>
 </div>
@@ -992,7 +1083,890 @@
 </div>
 
 <!-- ==========================================================================
-     8. PRINT PREVIEW CONTAINER (ĐƠN MUA PO & PHIẾU NHẬP MẪU 01-VT)
+     8. MIN/MAX ORDER CALCULATOR WORKSPACE (IMPORT FILE SALE TÍNH MIN/MAX ĐẶT HÀNG)
+     Đồng bộ 100% layout & bảng màu Sáng/Tối với Xuất Kho Movement (view_movement.html)
+     ========================================================================== -->
+<style id="minMaxThemeStyles">
+    /* ==========================================================================
+       VIEW MIN/MAX: THEME & DARK MODE SUPPORT
+       Hỗ trợ giao diện Sáng / Tối đồng bộ với Xuất Kho Movement QuickApp ERP
+       ========================================================================== */
+    body:not(.light-mode) #minMaxOrderModal,
+    .dark #minMaxOrderModal {
+        background-color: #0b1120 !important;
+        color: #e2e8f0 !important;
+    }
+
+    /* Header */
+    body:not(.light-mode) #minMaxOrderModal header,
+    .dark #minMaxOrderModal header {
+        background-color: #111827 !important;
+        border-color: #1f2937 !important;
+        box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.4) !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal header h1,
+    .dark #minMaxOrderModal header h1 {
+        color: #f8fafc !important;
+    }
+
+    /* Search box & view selector in header */
+    body:not(.light-mode) #minMaxOrderModal .relative:has(#minMaxSearchInput),
+    .dark #minMaxOrderModal .relative:has(#minMaxSearchInput),
+    body:not(.light-mode) #minMaxOrderModal .flex:has(#minMaxHeaderViewSelect),
+    .dark #minMaxOrderModal .flex:has(#minMaxHeaderViewSelect) {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal #minMaxSearchInput,
+    .dark #minMaxOrderModal #minMaxSearchInput,
+    body:not(.light-mode) #minMaxOrderModal #minMaxHeaderViewSelect,
+    .dark #minMaxOrderModal #minMaxHeaderViewSelect {
+        color: #f8fafc !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal #minMaxSearchInput::placeholder,
+    .dark #minMaxOrderModal #minMaxSearchInput::placeholder {
+        color: #9ca3af !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal #minMaxHeaderViewSelect option,
+    .dark #minMaxOrderModal #minMaxHeaderViewSelect option {
+        background-color: #111827 !important;
+        color: #f8fafc !important;
+    }
+
+    /* Left Sidebar functional cards */
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card,
+    .dark #minMaxOrderModal .minmax-side-card {
+        background-color: #111827 !important;
+        border-color: #1f2937 !important;
+        color: #f8fafc !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card h3,
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card strong,
+    .dark #minMaxOrderModal .minmax-side-card h3,
+    .dark #minMaxOrderModal .minmax-side-card strong {
+        color: #f8fafc !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card label,
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card span:not(.badge-keep),
+    .dark #minMaxOrderModal .minmax-side-card label {
+        color: #cbd5e1 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card input:not([type="checkbox"]),
+    body:not(.light-mode) #minMaxOrderModal .minmax-side-card select,
+    .dark #minMaxOrderModal .minmax-side-card input:not([type="checkbox"]),
+    .dark #minMaxOrderModal .minmax-side-card select {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+        color: #f8fafc !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal .minmax-day-chip,
+    .dark #minMaxOrderModal .minmax-day-chip {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+        color: #cbd5e1 !important;
+    }
+
+    /* Right Main Table */
+    body:not(.light-mode) #minMaxOrderModal main,
+    .dark #minMaxOrderModal main {
+        background-color: #111827 !important;
+        border-color: #1f2937 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal .sheet-table,
+    .dark #minMaxOrderModal .sheet-table {
+        background-color: #0b1120 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table thead,
+    .dark #minMaxOrderModal table thead {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+        color: #9ca3af !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table thead th,
+    .dark #minMaxOrderModal table thead th {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+        color: #cbd5e1 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table tbody tr,
+    .dark #minMaxOrderModal table tbody tr {
+        border-color: #1f2937 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table tbody tr:hover,
+    .dark #minMaxOrderModal table tbody tr:hover {
+        background-color: #1e293b !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table tbody tr td,
+    .dark #minMaxOrderModal table tbody tr td {
+        color: #e2e8f0 !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal table tbody input,
+    .dark #minMaxOrderModal table tbody input {
+        background-color: #111827 !important;
+        border-color: #374151 !important;
+        color: #f8fafc !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal #minMaxEmptyState,
+    .dark #minMaxOrderModal #minMaxEmptyState {
+        color: #64748b !important;
+    }
+
+    body:not(.light-mode) #minMaxOrderModal #minMaxEmptyState > div,
+    .dark #minMaxOrderModal #minMaxEmptyState > div {
+        background-color: #1f2937 !important;
+        border-color: #374151 !important;
+        color: #64748b !important;
+    }
+</style>
+
+<div id="minMaxOrderModal"
+    class="fixed inset-0 z-[100088] hidden flex-col w-full h-full bg-[#f8fafc] text-slate-800 overflow-hidden font-sans select-none"
+    style="display: none; z-index: 100088 !important;">
+
+    <!-- 1. HEADER CHUYÊN BIỆT ĐỒNG BỘ VỚI XUẤT MOVEMENT -->
+    <header
+        class="w-full bg-white border-b border-slate-200/90 px-6 py-3 flex items-center justify-between shrink-0 shadow-2xs z-20">
+        <!-- Left Title & Integrated Search / View Selector -->
+        <div class="flex items-center gap-3.5">
+            <!-- Icon Min/Max Calculator -->
+            <div
+                class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-xl shadow-xs shrink-0">
+                <i class="fa-solid fa-calculator"></i>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-[17px] font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
+                        Tính Min/Max Đặt Hàng (Sale)
+                    </h1>
+                    <span
+                        class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        AUTO ORDER
+                    </span>
+                </div>
+                <div class="text-[11px] text-slate-500 font-medium">Nghiệp vụ Quản Lý Mua Hàng • Import file Sale cộng dồn mã SP &amp; gợi ý Min/Max</div>
+            </div>
+
+            <!-- Integrated Barcode / SKU Scan & Search Box (giống ô Quét mã vạch của Movement) -->
+            <div
+                class="relative flex items-center bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl px-2.5 py-1 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-100 transition ml-2">
+                <i class="fa-solid fa-barcode text-slate-400 mr-2 text-sm"></i>
+                <input type="text" id="minMaxSearchInput" list="poProductCodeDatalist"
+                    class="bg-transparent text-slate-800 w-44 md:w-56 font-semibold text-xs focus:outline-none placeholder-slate-400 h-6"
+                    placeholder="Quét mã vạch hoặc nhập SKU (Enter)..." autocomplete="off"
+                    oninput="onMinMaxSearchInputChange(this)"
+                    onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleMinMaxEnterScan(this, event); }">
+                <button type="button" onclick="handleMinMaxEnterScan(document.getElementById('minMaxSearchInput'), event)"
+                    class="ml-1 w-6 h-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center text-xs transition cursor-pointer shrink-0"
+                    title="Thêm sản phẩm vào bảng tính Min/Max (Enter)">
+                    <i class="fa-solid fa-plus"></i>
+                </button>
+            </div>
+
+            <!-- View Mode Selector (giống ô chọn Giá Hà Nội của Movement) -->
+            <div class="flex items-center bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl px-2.5 py-1 transition ml-1 shadow-2xs"
+                title="Chọn góc nhìn tổng hợp Min/Max & Quy trình ERP">
+                <i class="fa-solid fa-layer-group text-emerald-600 mr-1.5 text-xs"></i>
+                <select id="minMaxHeaderViewSelect" onchange="setMinMaxViewMode(this.value)"
+                    class="bg-transparent text-slate-800 font-bold text-xs outline-none cursor-pointer h-6 pr-1">
+                    <option value="sku" selected>Planned Orders (Từng SKU)</option>
+                    <option value="vendor">Theo Nhà Cung Cấp</option>
+                    <option value="category">Theo Danh Mục</option>
+                    <option value="erp_guide">Chuẩn ERP D365 &amp; RACI</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Right Header Action Buttons (Đồng bộ hoàn toàn với hệ nút tròn của Xuất Movement) -->
+        <div class="flex items-center gap-1.5 flex-wrap justify-end">
+            <input type="file" id="minMaxFileInput" accept=".xlsx,.xls,.csv,.txt" class="hidden" onchange="handleMinMaxFileUpload(this)">
+
+            <!-- Nút Xóa bảng -->
+            <button type="button" onclick="clearMinMaxTableData()"
+                class="border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Xóa dữ liệu đang nạp trong bảng">
+                <i class="fa-regular fa-trash-can text-rose-600"></i>
+                <span>Xóa bảng</span>
+            </button>
+
+            <!-- Bước 1 ERP: Chốt Tồn & Đồng bộ Open PO (Cut-off Inventory) -->
+            <button type="button" onclick="syncMinMaxCutOffInventory()"
+                class="border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Bước 1 ERP (Cut-off Inventory): Chốt số liệu tồn kho On-hand và quét các đơn Open PO đang về (Scheduled Receipts)">
+                <i class="fa-solid fa-boxes-packing text-emerald-600"></i>
+                <span>1. Chốt Kho &amp; Open PO</span>
+            </button>
+
+            <!-- Nút Dán nhanh từ Clipboard -->
+            <button type="button" onclick="pasteMinMaxSalesData()"
+                class="border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Dán nhanh cột Mã SP & Số Lượng từ Excel (Clipboard)">
+                <i class="fa-solid fa-list-check text-slate-500"></i>
+                <span>Dán mã</span>
+            </button>
+
+            <!-- Nút Nạp dữ liệu mẫu chuẩn ERP -->
+            <button type="button" onclick="loadSampleMinMaxSalesData()"
+                class="border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                title="Nạp kịch bản mẫu ERP (gồm cả case chạm đúng Min, MOQ/Multiple, Open PO đang về, mã bị Stopped)">
+                <i class="fa-solid fa-wand-magic-sparkles text-slate-500"></i>
+                <span>Mẫu ERP</span>
+            </button>
+
+            <!-- Nút Import File Sale -->
+            <button type="button" onclick="document.getElementById('minMaxFileInput').click()"
+                class="border border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer active:scale-95"
+                title="Chọn file Sale (.xlsx, .xls, .csv) để cộng dồn và tính Min/Max">
+                <i class="fa-solid fa-file-import text-emerald-700"></i>
+                <span>Import Sale</span>
+            </button>
+
+            <!-- Bước 2 ERP: Run Master Planning (MRP) -->
+            <button type="button" onclick="runMasterPlanningMRP('REGENERATION')"
+                class="border border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer active:scale-95"
+                title="Bước 2 ERP (Run Master Planning): Chạy tính toán tổng thể MRP (Regeneration) kiểm tra Projected Available < Min">
+                <i class="fa-solid fa-gears text-emerald-700"></i>
+                <span>2. Chạy MRP</span>
+            </button>
+
+            <!-- Bước 4 ERP: Firm Planned Orders -> PO chính thức -->
+            <button type="button" onclick="pushMinMaxToPurchaseOrder()"
+                class="border border-emerald-500 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 px-3.5 py-1.5 rounded-full text-xs font-black flex items-center gap-1.5 shadow-2xs transition cursor-pointer active:scale-95"
+                title="Bước 4 ERP (Firm Planned Orders): Xác nhận chuyển Planned PO sang Đơn Mua Hàng (Open PO) chính thức, hỗ trợ gộp theo Nhà cung cấp">
+                <i class="fa-solid fa-file-signature text-emerald-800"></i>
+                <span>4. Firm PO</span>
+            </button>
+
+            <!-- NÚT XUẤT FILE EXCEL CHÍNH (Giống nút Xuất File CSV của Movement) -->
+            <button type="button" onclick="exportMinMaxOrderExcel()"
+                class="bg-gradient-to-r from-emerald-700 to-emerald-800 hover:from-emerald-800 hover:to-emerald-900 text-white px-4 py-1.5 rounded-full text-xs font-black shadow-md flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+                title="Xuất bảng kết quả Master Planning Min/Max & Planned PO ra file Excel">
+                <i class="fa-solid fa-file-csv text-emerald-300 text-sm"></i>
+                <span>Xuất Excel</span>
+            </button>
+
+            <!-- Nút Đóng -->
+            <button type="button" onclick="closeMinMaxOrderModal()"
+                class="border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                title="Đóng cửa sổ tính Min/Max">
+                <i class="fa-solid fa-xmark"></i>
+                <span>Đóng</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- 2. MAIN BODY (Left Configuration Cards + Right Data Table) -->
+    <div class="flex-grow flex p-4 gap-4 overflow-hidden">
+
+        <!-- LEFT SIDEBAR: Cấu hình Master Data D365 (Coverage Group, Item Coverage, Default Order Settings) -->
+        <aside class="w-[310px] shrink-0 flex flex-col justify-between h-full overflow-y-auto pr-1 gap-2.5">
+            <div class="flex flex-col gap-2.5">
+
+                <!-- Card 1: Item Coverage & Coverage Group (Chuẩn ERP D365) -->
+                <div class="minmax-side-card bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <div class="flex items-center gap-2">
+                            <i class="fa-solid fa-sliders text-emerald-700 text-sm"></i>
+                            <h3 class="text-xs font-black text-slate-800 uppercase tracking-tight">1. Item Coverage (Min/Max)</h3>
+                        </div>
+                        <button type="button" onclick="downloadMinMaxTemplateExcel()"
+                            class="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                            title="Tải file Excel mẫu chuẩn">
+                            <i class="fa-solid fa-download mr-0.5"></i>File mẫu
+                        </button>
+                    </div>
+
+                    <!-- Chu kỳ TB Sale & Số ngày dữ liệu -->
+                    <div class="grid grid-cols-12 gap-2">
+                        <div class="col-span-7">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Chu kỳ TB Sale:</label>
+                            <select id="minMaxPeriodUnit" onchange="onMinMaxPeriodUnitChange()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer transition">
+                                <option value="DAY" selected>Theo Ngày (TB/Ngày)</option>
+                                <option value="WEEK">Theo Tuần (TB/Tuần)</option>
+                                <option value="MONTH">Theo Tháng (TB/Tháng)</option>
+                            </select>
+                        </div>
+                        <div class="col-span-5">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Số ngày Sale:</label>
+                            <input type="number" id="minMaxDataDays" min="1" max="3650" value="30" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 transition">
+                        </div>
+                    </div>
+
+                    <!-- Quick Day Chips -->
+                    <div class="grid grid-cols-5 gap-1">
+                        <button type="button" onclick="setMinMaxDataDays(7)"
+                            class="minmax-day-chip bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 rounded-lg py-0.5 text-[10px] font-mono text-center font-bold transition cursor-pointer">7N</button>
+                        <button type="button" onclick="setMinMaxDataDays(14)"
+                            class="minmax-day-chip bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 rounded-lg py-0.5 text-[10px] font-mono text-center font-bold transition cursor-pointer">14N</button>
+                        <button type="button" onclick="setMinMaxDataDays(30)"
+                            class="minmax-day-chip bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 rounded-lg py-0.5 text-[10px] font-mono text-center font-bold transition cursor-pointer">30N</button>
+                        <button type="button" onclick="setMinMaxDataDays(60)"
+                            class="minmax-day-chip bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 rounded-lg py-0.5 text-[10px] font-mono text-center font-bold transition cursor-pointer">60N</button>
+                        <button type="button" onclick="setMinMaxDataDays(90)"
+                            class="minmax-day-chip bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 rounded-lg py-0.5 text-[10px] font-mono text-center font-bold transition cursor-pointer">90N</button>
+                    </div>
+
+                    <!-- Hệ số Min & Hệ số Max -->
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-[10px] font-bold text-slate-600 uppercase">Định mức Min:</label>
+                                <span id="minMaxMinUnitLabel" class="text-[10px] font-mono font-bold text-slate-400">ngày</span>
+                            </div>
+                            <input type="number" id="minMaxMinMultiplier" min="0" step="0.5" value="7" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 transition">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-[10px] font-bold text-slate-600 uppercase">Định mức Max:</label>
+                                <span id="minMaxMaxUnitLabel" class="text-[10px] font-mono font-bold text-slate-400">ngày</span>
+                            </div>
+                            <input type="number" id="minMaxMaxMultiplier" min="0" step="0.5" value="21" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 transition">
+                        </div>
+                    </div>
+
+                    <!-- Lead Time (Thời gian giao hàng NCC) & Min/Max Key (Hệ số mùa vụ) -->
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-[10px] font-bold text-slate-600 uppercase" title="Purchase Lead Time: Số ngày từ lúc đặt PO đến khi hàng về kho">Lead Time:</label>
+                                <span class="text-[10px] font-mono font-bold text-slate-400">ngày</span>
+                            </div>
+                            <input type="number" id="minMaxLeadTimeDays" min="0" max="365" value="5" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 transition">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-[10px] font-bold text-slate-600 uppercase" title="Minimum/Maximum Keys: Hệ số mùa vụ tự động nhân vào Min/Max">Min/Max Key:</label>
+                                <span class="text-[10px] font-mono font-bold text-emerald-700">Mùa vụ</span>
+                            </div>
+                            <select id="minMaxSeasonalKey" onchange="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer transition">
+                                <option value="1" selected>1.0x (Bình thường)</option>
+                                <option value="1.25">1.25x (Tăng nhẹ +25%)</option>
+                                <option value="1.5">1.5x (Cao điểm +50%)</option>
+                                <option value="2.0">2.0x (Đỉnh lễ/Tết x2)</option>
+                                <option value="0.75">0.75x (Giảm nhẹ -25%)</option>
+                                <option value="0.5">0.5x (Thấp điểm -50%)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Điều kiện Trigger & Fulfill Minimum chuẩn D365 -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-[10px] font-bold text-slate-600 uppercase">Điều kiện Trigger (D365 Rule):</label>
+                            <span class="badge-keep text-[9px] font-mono font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">MRP</span>
+                        </div>
+                        <select id="minMaxOrderRule" onchange="recalculateMinMaxTable()"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer transition">
+                            <option value="D365_STRICT_LT_MIN" selected>Chuẩn ERP D365: Tồn dự kiến &lt; Min &rarr; Đặt lên Max</option>
+                            <option value="BELOW_MIN_TO_MAX">Chạm hoặc Dưới Min (&le; Min) &rarr; Đặt lên Max</option>
+                            <option value="ALWAYS_TO_MAX">Luôn đặt bù lên Max (Max - Tồn dự kiến)</option>
+                            <option value="BELOW_MIN_TO_MIN">Tồn dự kiến &lt; Min &rarr; Đặt vừa đủ Min</option>
+                        </select>
+                    </div>
+
+                    <!-- Fulfill Minimum -->
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1" title="Quyết định thời điểm trên timeline cần đạt mức Min">Fulfill Minimum (Thời điểm đạt Min):</label>
+                        <select id="minMaxFulfillMinimum" onchange="recalculateMinMaxTable()"
+                            class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer transition">
+                            <option value="TODAY_PLUS_LEADTIME" selected>Today's date + Lead time (Khuyên dùng)</option>
+                            <option value="TODAY">Today's date (Yêu cầu ngay hôm nay)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Card 2: Default Order Settings & Coverage Fence (MOQ, Multiple, Positive Days, Bộ lọc) -->
+                <div class="minmax-side-card bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                        <div class="flex items-center gap-2">
+                            <i class="fa-solid fa-shield-halved text-emerald-700 text-sm"></i>
+                            <h3 class="text-xs font-black text-slate-800 uppercase tracking-tight">2. Default Order &amp; Fence</h3>
+                        </div>
+                        <span class="badge-keep text-[9px] font-mono font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">D365 SCM</span>
+                    </div>
+
+                    <!-- MOQ & Multiple mặc định -->
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5" title="Minimum Order Quantity: Số lượng đặt tối thiểu của NCC">MOQ mặc định:</label>
+                            <input type="number" id="minMaxDefaultMoq" min="0" step="1" value="0" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5" title="Multiple: Bội số đóng gói chuẩn của NCC (VD: thùng 12, 24, 50)">Multiple (Bội số):</label>
+                            <input type="number" id="minMaxDefaultMultiple" min="0" step="1" value="1" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600">
+                        </div>
+                    </div>
+
+                    <!-- Coverage Time Fence & Positive Days -->
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5" title="Coverage time fence (days): Khung thời gian quét nhu cầu (phải >= Lead Time)">Time Fence (ngày):</label>
+                            <input type="number" id="minMaxCoverageTimeFence" min="1" max="3650" value="180" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5" title="Positive days: Số ngày hệ thống ghi nhận On-hand hiện tại cho nhu cầu tương lai (Nếu = 0 sẽ bị lỗi nhân đôi đơn hàng)">Positive Days:</label>
+                            <input type="number" id="minMaxPositiveDays" min="0" max="3650" value="180" oninput="recalculateMinMaxTable()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-emerald-600">
+                        </div>
+                    </div>
+
+                    <!-- Bộ lọc NCC & Danh mục -->
+                    <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Nhà cung cấp:</label>
+                            <select id="minMaxVendorFilter" onchange="renderMinMaxCurrentView()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer">
+                                <option value="ALL">Tất cả NCC</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Danh mục:</label>
+                            <select id="minMaxCategoryFilter" onchange="renderMinMaxCurrentView()"
+                                class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-800 outline-none focus:bg-white focus:border-emerald-600 cursor-pointer">
+                                <option value="ALL">Tất cả Danh mục</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Tùy chỉnh cột đọc từ file -->
+                    <div id="minMaxColumnMapperBox" class="pt-1 border-t border-slate-100 space-y-1.5">
+                        <div class="grid grid-cols-3 gap-1">
+                            <div>
+                                <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Cột Mã SP:</label>
+                                <select id="minMaxColCodeSelect" onchange="reprocessMinMaxRawRows()"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-[10px] font-semibold text-slate-800 outline-none">
+                                    <option value="auto">Tự nhận diện</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Cột SL Bán:</label>
+                                <select id="minMaxColQtySelect" onchange="reprocessMinMaxRawRows()"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-[10px] font-semibold text-slate-800 outline-none">
+                                    <option value="auto">Tự nhận diện</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Cột On-hand:</label>
+                                <select id="minMaxColStockSelect" onchange="reprocessMinMaxRawRows()"
+                                    class="w-full bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-[10px] font-semibold text-slate-800 outline-none">
+                                    <option value="none">Tự nhập</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Các cờ nghiệp vụ ERP -->
+                    <div class="pt-1 border-t border-slate-100 flex flex-col gap-1">
+                        <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer" title="Storage Dimension Group: Coverage plan by dimension (Warehouse). Nếu bỏ tích sẽ mô phỏng lỗi không sinh Planned PO ở cấp Kho">
+                            <input type="checkbox" id="minMaxCoverageByDimensionCheckbox" checked onchange="recalculateMinMaxTable()" class="rounded text-emerald-600">
+                            <span>Coverage plan by dimension (Kho)</span>
+                        </label>
+                        <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer" title="Khi Firm Planned PO sang đơn mua hàng chính thức, tự động gộp các mã có cùng Nhà cung cấp">
+                            <input type="checkbox" id="minMaxGroupByVendorCheckbox" checked class="rounded text-emerald-600">
+                            <span>Group by Vendor khi Firm PO</span>
+                        </label>
+                        <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                            <input type="checkbox" id="minMaxOnlyNeedOrderCheckbox" onchange="renderMinMaxCurrentView()" class="rounded text-emerald-600">
+                            <span>Chỉ hiện mã có Planned PO (&gt; 0)</span>
+                        </label>
+                        <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                            <input type="checkbox" id="minMaxRoundUpCheckbox" checked onchange="recalculateMinMaxTable()" class="rounded text-emerald-600">
+                            <span>Làm tròn số nguyên Min/Max &amp; Order</span>
+                        </label>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Card Bottom: Tóm lược Đặt Hàng Min/Max (Giống Tóm lược Xuất Kho của Movement) -->
+            <div class="minmax-side-card bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs mt-auto space-y-1.5">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-file-invoice text-emerald-700 text-sm"></i>
+                        <h3 class="text-xs font-black text-slate-800 uppercase tracking-tight">Tóm lược Master Planning</h3>
+                    </div>
+                    <span id="minMaxFileStatusBadge"
+                        class="badge-keep text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-300 truncate max-w-[115px]">
+                        Chưa nạp file
+                    </span>
+                </div>
+
+                <div class="space-y-1 text-xs">
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Dòng gộp / Số mã SKU:</span>
+                        <strong id="minMaxKpiRawRows" class="font-bold text-slate-800">0 dòng &rarr; 0 mã</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Tổng sản lượng Sale:</span>
+                        <strong id="minMaxKpiTotalSaleQty" class="font-bold text-slate-800">0</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Trung bình Sale / kỳ:</span>
+                        <strong id="minMaxKpiAvgSale" class="font-bold text-emerald-700">0 / Ngày</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Tồn dự kiến (Projected):</span>
+                        <strong id="minMaxKpiProjectedTotal" class="font-bold text-slate-800">0 SP</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Planned PO (Cần đặt):</span>
+                        <strong id="minMaxKpiNeedOrderCount" class="font-black text-rose-600">0 mã (0 SP)</strong>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-600">
+                        <span>Giá trị Planned PO:</span>
+                        <strong id="minMaxKpiOrderValue" class="font-bold text-slate-800">0 đ</strong>
+                    </div>
+                    <div class="border-t border-slate-100 pt-1.5 flex justify-between items-center text-[10px] text-slate-400">
+                        <span>Công thức D365:</span>
+                        <span class="badge-keep text-emerald-700 font-bold">OnHand + PO - Issues &lt; Min</span>
+                    </div>
+                </div>
+            </div>
+
+        </aside>
+
+        <!-- RIGHT WORKSPACE: Top info bar + Main Min/Max Table -->
+        <main
+            class="flex-grow flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 overflow-hidden">
+
+            <!-- Top info summary bar (Giống hệt DANH SÁCH MẶT HÀNG ĐIỀU CHUYỂN MOVEMENT) -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 shrink-0">
+                <div class="flex items-center gap-2 text-xs font-bold text-slate-700">
+                    <i class="fa-solid fa-table-list text-emerald-700"></i>
+                    <span>BẢNG HOẠCH ĐỊNH TỔNG THỂ (MASTER PLANNING MIN/MAX &amp; PLANNED PURCHASE ORDERS)</span>
+                    <span id="minMaxGlobalWarningBanner" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-300"></span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <!-- Quick View Switcher Pills -->
+                    <div class="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+                        <button type="button" id="minMaxTab_sku" onclick="setMinMaxViewMode('sku')"
+                            class="px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer bg-emerald-700 text-white shadow-2xs">
+                            Planned Orders (SKU)
+                        </button>
+                        <button type="button" id="minMaxTab_vendor" onclick="setMinMaxViewMode('vendor')"
+                            class="px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer text-slate-600 hover:bg-slate-200">
+                            Theo Nhà Cung Cấp
+                        </button>
+                        <button type="button" id="minMaxTab_category" onclick="setMinMaxViewMode('category')"
+                            class="px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer text-slate-600 hover:bg-slate-200">
+                            Theo Danh Mục
+                        </button>
+                        <button type="button" id="minMaxTab_erp_guide" onclick="setMinMaxViewMode('erp_guide')"
+                            class="px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer text-slate-600 hover:bg-slate-200"
+                            title="Xem Công thức cốt lõi ERP Dynamics 365, Lưu đồ 5 bước To-Be Process, Ma trận RACI & Cẩm nang Bắt bệnh MRP">
+                            <i class="fa-solid fa-book-medical mr-1 text-emerald-600"></i>Chuẩn ERP &amp; RACI
+                        </button>
+                    </div>
+
+                    <span class="text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-mono"
+                        id="minMaxLineCountBadge">0 mã</span>
+                </div>
+            </div>
+
+            <!-- Main Data Table Container -->
+            <div class="flex-grow overflow-auto border border-slate-200 rounded-xl bg-white relative shadow-2xs mt-3">
+                <!-- Bảng 1: Chi tiết từng SKU (Chuẩn Master Planning D365) -->
+                <div id="minMaxSkuTableWrapper" class="w-full">
+                    <table class="w-full border-collapse text-left text-xs sheet-table">
+                        <thead
+                            class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10px]">
+                            <tr>
+                                <th class="w-8 text-center py-2.5 px-1.5">STT</th>
+                                <th class="w-28 py-2.5 px-2">MÃ HÀNG (SKU)</th>
+                                <th class="py-2.5 px-2">TÊN HÀNG / TRADE AGREEMENT</th>
+                                <th class="w-36 py-2.5 px-2">NCC / GIAO DỰ KIẾN</th>
+                                <th class="w-20 text-right py-2.5 px-1.5" title="Tổng sản lượng bán cộng dồn từ nhiều dòng">TỔNG SALE</th>
+                                <th class="w-20 text-right py-2.5 px-1.5" id="minMaxColAvgHeader">TB SALE / NGÀY</th>
+                                <th class="w-24 text-right py-2.5 px-1.5" title="Định mức Tồn kho tối thiểu (Min) và Tối đa (Max) sau khi nhân hệ số mùa vụ Min/Max Key">MIN / MAX</th>
+                                <th class="w-20 text-right py-2.5 px-1.5" title="Physical On-hand: Tồn kho vật lý hiện tại">ON-HAND</th>
+                                <th class="w-20 text-right py-2.5 px-1.5" title="Scheduled Receipts: Hàng đang về từ các đơn Open PO">ĐANG VỀ (+PO)</th>
+                                <th class="w-20 text-right py-2.5 px-1.5" title="Issues / Demand: Nhu cầu xuất kho hoặc tiêu thụ trong thời gian chờ hàng (Lead Time)">XUẤT (-ISS)</th>
+                                <th class="w-24 text-right py-2.5 px-1.5" title="Projected Available Inventory = On-hand + Scheduled Receipts - Issues">TỒN DỰ KIẾN</th>
+                                <th class="w-20 text-center py-2.5 px-1.5" title="Minimum Order Quantity (MOQ) & Multiple (Bội số đóng gói)">MOQ / MULT</th>
+                                <th class="w-24 text-right py-2.5 px-1.5" title="Planned Purchase Order Qty = (Max - Tồn dự kiến) làm tròn theo MOQ & Multiple">PLANNED PO</th>
+                                <th class="w-32 text-center py-2.5 px-1.5">ACTION / NET REQ</th>
+                            </tr>
+                        </thead>
+                        <tbody id="minMaxSkuTableBody" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+
+                <!-- Bảng 2: Tổng hợp theo Nhà Cung Cấp hoặc Danh Mục -->
+                <div id="minMaxGroupTableWrapper" class="w-full hidden">
+                    <table class="w-full border-collapse text-left text-xs sheet-table">
+                        <thead
+                            class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
+                            <tr>
+                                <th class="w-10 text-center py-2.5 px-2">STT</th>
+                                <th class="py-2.5 px-3" id="minMaxGroupColTitle">NHÀ CUNG CẤP / BRAND</th>
+                                <th class="w-20 text-center py-2.5 px-2">SỐ MÃ SKU</th>
+                                <th class="w-24 text-right py-2.5 px-2">TỔNG SL BÁN</th>
+                                <th class="w-24 text-right py-2.5 px-2">TỔNG TB SALE</th>
+                                <th class="w-24 text-right py-2.5 px-2">TỔNG MIN / MAX</th>
+                                <th class="w-24 text-right py-2.5 px-2">TỔNG ON-HAND</th>
+                                <th class="w-24 text-right py-2.5 px-2">TỒN DỰ KIẾN</th>
+                                <th class="w-28 text-right py-2.5 px-2">TỔNG PLANNED PO</th>
+                                <th class="w-36 text-center py-2.5 px-2">THAO TÁC</th>
+                            </tr>
+                        </thead>
+                        <tbody id="minMaxGroupTableBody" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+
+                <!-- Bảng 3: Tài liệu Chuẩn Nghiệp Vụ ERP Dynamics 365, Lưu đồ 5 bước To-Be, Ma trận RACI & Cẩm nang Bắt bệnh MRP -->
+                <div id="minMaxErpGuideWrapper" class="w-full hidden p-5 space-y-5 text-xs">
+                    <!-- Khối 1: Công thức cốt lõi & 4 Thiết lập Master Data -->
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="minmax-side-card bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                            <div class="flex items-center gap-2 border-b border-slate-200 pb-2">
+                                <span class="w-6 h-6 rounded-lg bg-emerald-700 text-white font-black flex items-center justify-center text-xs">1</span>
+                                <h4 class="font-black text-slate-800 uppercase">Công Thức Tính Toán Cốt Lõi ERP Dynamics 365</h4>
+                            </div>
+                            <div class="p-3 rounded-xl bg-white border border-emerald-200 font-mono text-[11px] space-y-1.5">
+                                <div><strong class="text-emerald-800">Tồn kho dự kiến (Projected Available):</strong></div>
+                                <div class="pl-2 text-slate-700">= <b>Tồn hiện tại (On-hand)</b> + <b>Hàng đang về (Scheduled Receipts)</b> - <b>Nhu cầu xuất (Issues/Demand)</b></div>
+                                <div class="pt-1"><strong class="text-rose-700">Điều kiện kích hoạt (Trigger):</strong> Khi <b>Tồn kho dự kiến &lt; Min</b> (nhỏ hơn hẳn Min, không phải &le; Min) &rarr; Sinh <b>Planned Purchase Order</b>.</div>
+                                <div class="pt-1"><strong class="text-emerald-800">Số lượng đề xuất đặt hàng (Order Qty):</strong></div>
+                                <div class="pl-2 text-slate-700">= <b>Max - Tồn kho dự kiến</b> (Sau đó tự động làm tròn lên theo <b>MOQ</b> và <b>Multiple</b> đóng gói của NCC).</div>
+                            </div>
+                            <div class="text-[11px] text-slate-600 leading-relaxed">
+                                <b>Lưu ý thực tế (Best Practices):</b> Luôn đặt <b>Positive Days = Coverage Time Fence</b> (VD: 180 ngày) để hệ thống ghi nhận On-hand hiện tại cho nhu cầu tương lai, và chọn <b>Fulfill Minimum = Today's date + procurement time</b> để lịch giao hàng khả thi.
+                            </div>
+                        </div>
+
+                        <div class="minmax-side-card bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                            <div class="flex items-center gap-2 border-b border-slate-200 pb-2">
+                                <span class="w-6 h-6 rounded-lg bg-emerald-700 text-white font-black flex items-center justify-center text-xs">2</span>
+                                <h4 class="font-black text-slate-800 uppercase">4 Thiết Lập Master Data Nền Tảng (D365 F&amp;O / SCM)</h4>
+                            </div>
+                            <div class="space-y-1.5 text-[11px]">
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <strong class="text-emerald-800">1. Coverage Group:</strong> <code>Coverage code = Min/Max</code>, gán Calendar kho, <code>Time fence = 90–180 ngày</code>, <code>Positive days = Time fence</code>.
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <strong class="text-emerald-800">2. Item Coverage (Theo từng Kho):</strong> Thiết lập <code>Minimum</code> (Reorder Point), <code>Maximum</code>, <code>Lead time</code>, <code>Fulfill minimum = Today + procurement time</code>, <code>Min/Max Keys</code> (hệ số mùa vụ).
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <strong class="text-emerald-800">3. Default Order Settings:</strong> <code>Default order type = Purchase order</code>, khai báo <code>MOQ</code>, <code>Multiple</code> (bội số thùng), <code>Stopped = No</code>.
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <strong class="text-emerald-800">4. Vendor &amp; Trade Agreements:</strong> Gán <code>Approved Vendor</code> và bảng giá mua (Trade Agreement) còn hiệu lực.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Khối 2: Lưu đồ 5 Bước Quy Trình Vận Hành (To-Be Process) & Ma trận RACI -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                        <div class="lg:col-span-7 minmax-side-card bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                            <div class="flex items-center gap-2 border-b border-slate-200 pb-2">
+                                <span class="w-6 h-6 rounded-lg bg-emerald-700 text-white font-black flex items-center justify-center text-xs">3</span>
+                                <h4 class="font-black text-slate-800 uppercase">Lưu Đồ 5 Bước Quy Trình Vận Hành Chuẩn (To-Be Process)</h4>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-5 gap-2 text-[11px]">
+                                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                                    <div class="font-black text-emerald-700 mb-1">BƯỚC 1: CUT-OFF KHO</div>
+                                    <p class="text-slate-600">Bộ phận Kho Post hoàn tất toàn bộ phiếu nhập (Product Receipt), xuất (Packing Slip), kiểm kê/điều chuyển trước khi chạy MRP.</p>
+                                </div>
+                                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                                    <div class="font-black text-emerald-700 mb-1">BƯỚC 2: CHẠY MRP</div>
+                                    <p class="text-slate-600">Chạy Master Planning (Regeneration / Net change) quét toàn bộ mã <code>Min/Max</code>, sinh danh sách <b>Planned PO</b>.</p>
+                                </div>
+                                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                                    <div class="font-black text-emerald-700 mb-1">BƯỚC 3: RÀ SOÁT</div>
+                                    <p class="text-slate-600">Planner/Buyer kiểm tra <b>Action Messages</b> (Advance, Postpone, Increase, Decrease, Cancel), ngày giao &amp; điều chỉnh SL.</p>
+                                </div>
+                                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                                    <div class="font-black text-emerald-700 mb-1">BƯỚC 4: FIRM PO</div>
+                                    <p class="text-slate-600">Nhấn <b>Firm</b> chuyển Planned PO thành Open PO chính thức. Tích <code>Group by vendor</code> để gộp chung 1 PO theo NCC.</p>
+                                </div>
+                                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                                    <div class="font-black text-emerald-700 mb-1">BƯỚC 5: DUYỆT &amp; GỬI</div>
+                                    <p class="text-slate-600">Trình duyệt PO qua Workflow theo hạn mức &rarr; Approved &rarr; Confirm PO gửi Nhà cung cấp &amp; theo dõi nhập kho.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="lg:col-span-5 minmax-side-card bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                            <div class="flex items-center gap-2 border-b border-slate-200 pb-2">
+                                <span class="w-6 h-6 rounded-lg bg-emerald-700 text-white font-black flex items-center justify-center text-xs">4</span>
+                                <h4 class="font-black text-slate-800 uppercase">Ma Trận Phân Quyền &amp; Trách Nhiệm (RACI)</h4>
+                            </div>
+                            <table class="w-full border-collapse text-[11px] bg-white rounded-xl overflow-hidden border border-slate-200">
+                                <thead class="bg-slate-100 text-slate-700 font-bold">
+                                    <tr>
+                                        <th class="py-1.5 px-2 text-left">Bước công việc</th>
+                                        <th class="py-1.5 px-1.5 text-center">QL Kho</th>
+                                        <th class="py-1.5 px-1.5 text-center">Planner</th>
+                                        <th class="py-1.5 px-1.5 text-center">Buyer</th>
+                                        <th class="py-1.5 px-1.5 text-center">Trưởng BP</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100">
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">1. Cập nhật định mức Min/Max định kỳ</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">C</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">2. Cập nhật Lead time, MOQ, Giá &amp; NCC</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">C</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">3. Chốt số liệu tồn kho (Post chứng từ)</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">4. Chạy Master Planning &amp; Rà soát Planned PO</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">C</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">5. Firm Planned PO thành PO chính thức</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">C</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-1.5 px-2 font-semibold">6. Phê duyệt PO (Workflow Approval)</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono">I</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-black text-emerald-700">R</td>
+                                        <td class="py-1.5 px-1.5 text-center font-mono font-bold text-rose-700">A</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Khối 3: Bảng Tổng Hợp Root Causes & Cách Xử Lý Trên Hệ Thống -->
+                    <div class="minmax-side-card bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+                            <div class="flex items-center gap-2">
+                                <span class="w-6 h-6 rounded-lg bg-emerald-700 text-white font-black flex items-center justify-center text-xs">5</span>
+                                <h4 class="font-black text-slate-800 uppercase">Bảng Chẩn Đoán Nguyên Nhân Gốc Rễ (Root Causes) Khi Chạy MRP Bất Thường</h4>
+                            </div>
+                            <span class="text-[11px] text-emerald-700 font-bold">Mẹo: Bấm nút "Net Req" ở từng dòng SKU để chạy Bắt bệnh 4 bước tự động!</span>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                            <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                                <div class="font-black text-rose-700 uppercase">Nhóm 1: Chạy Master Planning nhưng KHÔNG sinh ra Planned PO</div>
+                                <ul class="list-disc pl-4 space-y-1 text-slate-700">
+                                    <li><b>1. Quên bật "Coverage plan by dimension" (Warehouse):</b> Khai báo Min/Max theo Kho nhưng Storage Dimension Group chỉ tích ở cấp Site &rarr; Bật cờ <i>Coverage plan by dimension</i>.</li>
+                                    <li><b>2. Mã hàng bị khóa (Stopped = Yes) tại Purchase Order:</b> Làm MRP bỏ qua mã này &rarr; Mở Default order settings gạt <i>Stopped = No</i>.</li>
+                                    <li><b>3. Coverage Time Fence ngắn hơn Lead Time:</b> Ví dụ Time fence 30 ngày nhưng Lead time 45 ngày &rarr; Tăng <i>Time fence &ge; 180 ngày</i>.</li>
+                                    <li><b>4. Có đơn hàng treo cũ (Open PO / Deliver Remainder &gt; 0):</b> Làm <i>Projected Available &ge; Min</i> &rarr; Mở <b>Net Requirements</b> hủy Deliver remainder đơn cũ.</li>
+                                    <li><b>5. Sai Default Order Type:</b> Đang để Production/Kanban thay vì <i>Purchase order</i>.</li>
+                                </ul>
+                            </div>
+                            <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                                <div class="font-black text-amber-700 uppercase">Nhóm 2: Sinh ra Planned PO nhưng TÍNH SAI số lượng (Thừa / Thiếu / Không đặt khi = Min)</div>
+                                <ul class="list-disc pl-4 space-y-1 text-slate-700">
+                                    <li><b>A1. Bẫy "Positive Days = 0" (hoặc &lt; Lead Time):</b> Hệ thống coi On-hand = 0 tại ngày hàng về và đặt lại từ 0 lên Max &rarr; Luôn đặt <i>Positive Days = Coverage Time Fence</i>.</li>
+                                    <li><b>A2. Ghi đè bởi MOQ, Multiple hoặc Max Order Qty:</b> Công thức ra 320 nhưng <i>Multiple = 50</i> &rarr; Làm tròn lên 350; hoặc <i>Max Order = 100</i> &rarr; Tách thành nhiều đơn.</li>
+                                    <li><b>B. Tồn kho bằng đúng mức Min (Projected == Min) nhưng không đặt:</b> Toán tử chuẩn D365 là <b>&lt; Min</b> (nhỏ hơn hẳn). Nếu muốn chạm 10 đặt ngay, hãy khai báo <i>Min = 11</i> (hoặc 10.01) hoặc chọn Rule <code>&le; Min</code>.</li>
+                                    <li><b>C. Áp dụng Min/Max Key (Hệ số mùa vụ):</b> Định mức thực tế đã nhân hệ số (VD: 0.5x hoặc 1.5x). Kiểm tra cột <i>Effective Min/Max</i> trong Net Requirements.</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Empty State (Giống hệt #movementEmptyState) -->
+                <div id="minMaxEmptyState" class="text-center py-24 text-slate-400">
+                    <div
+                        class="w-16 h-16 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-300 text-2xl mx-auto mb-3 shadow-2xs">
+                        <i class="fa-solid fa-calculator"></i>
+                    </div>
+                    <p class="text-xs font-semibold text-slate-500">Chưa có dữ liệu Sale nào trong bảng hoạch định Master Planning Min/Max</p>
+                    <p class="text-[11px] text-slate-400 mt-1">Gõ mã hàng (VD: <b>F132065</b>) rồi nhấn <b>Enter</b>, hoặc nhấn <b>Mẫu ERP</b> / <b>Import Sale</b> trên thanh công cụ để bắt đầu</p>
+                </div>
+            </div>
+
+            <!-- Footer Credit (Đồng bộ 100% với Xuất Movement) -->
+            <div class="text-[11px] text-slate-400 text-right mt-2 shrink-0 flex items-center justify-between">
+                <span id="minMaxFooterSummary" class="text-slate-400 italic text-[10px]">* Chuẩn ERP Dynamics 365: Tồn dự kiến (Projected) = On-hand + Hàng đang về (Open PO) - Nhu cầu xuất (Issues) • Trigger khi Projected &lt; Min</span>
+                <span>Powered by <span class="font-bold text-slate-600">Podsman Intel-Tech</span></span>
+            </div>
+        </main>
+    </div>
+
+    <!-- 3. MODAL CON: MÀN HÌNH NET REQUIREMENTS & QUY TRÌNH 4 BƯỚC "BẮT BỆNH" MRP TỪNG MÃ HÀNG -->
+    <div id="minMaxNetReqModal"
+        class="fixed inset-0 z-[100095] hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        style="display: none;">
+        <div class="minmax-side-card bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            <!-- Header Net Requirements -->
+            <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center justify-center text-base font-bold">
+                        <i class="fa-solid fa-stethoscope"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-sm font-black text-slate-900 uppercase" id="netReqModalTitle">Net Requirements &amp; Chẩn Đoán MRP 4 Bước</h3>
+                            <span id="netReqModalSkuBadge" class="badge-keep px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-emerald-100 text-emerald-800 border border-emerald-300">SKU</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">Product information management &rarr; Released products &rarr; Plan tab &rarr; Net requirements (StaticPlan / DynPlan)</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="runSingleItemNetReqUpdate()"
+                        class="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer">
+                        <i class="fa-solid fa-rotate"></i>
+                        <span>Bước 4: Update - Master Planning (1 mã)</span>
+                    </button>
+                    <button type="button" onclick="closeMinMaxNetReqModal()"
+                        class="border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer">
+                        <i class="fa-solid fa-xmark mr-1"></i>Đóng
+                    </button>
+                </div>
+            </div>
+
+            <!-- Body Net Requirements -->
+            <div class="p-5 overflow-y-auto space-y-4 text-xs" id="netReqModalBody"></div>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     9. PRINT PREVIEW CONTAINER (ĐƠN MUA PO & PHIẾU NHẬP MẪU 01-VT)
      ========================================================================== -->
 <div id="purchasePrintContainer" class="hidden print:block bg-white text-black p-8 font-sans">
     <!-- Rendered dynamically for A4 printing -->

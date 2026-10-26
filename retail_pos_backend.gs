@@ -211,12 +211,16 @@ function retailPosValidateRegister_(register, branchConfig) {
   }
 }
 
-function retailPosFindProduct_(sku, branchConfig) {
-  var sheet = typeof getMasterDataSheet_ === 'function'
-    ? getMasterDataSheet_()
-    : retailPosGetSpreadsheet_().getSheetByName('MasterData');
-  if (!sheet || sheet.getLastRow() < 2) throw new Error('PRODUCT_CATALOG_UNAVAILABLE: Không truy cập được danh mục hàng hóa.');
-  var values = sheet.getDataRange().getValues();
+function retailPosFindProduct_(sku, branchConfig, preloadedValues) {
+  var values = preloadedValues;
+  if (!values) {
+    var sheet = typeof getMasterDataSheet_ === 'function'
+      ? getMasterDataSheet_()
+      : retailPosGetSpreadsheet_().getSheetByName('MasterData');
+    if (!sheet || sheet.getLastRow() < 2) throw new Error('PRODUCT_CATALOG_UNAVAILABLE: Không truy cập được danh mục hàng hóa.');
+    values = sheet.getDataRange().getValues();
+  }
+  if (!values || values.length < 2) throw new Error('PRODUCT_CATALOG_UNAVAILABLE: Không truy cập được danh mục hàng hóa.');
   var headers = values[0].map(function(value) { return String(value || '').trim(); });
   var lower = headers.map(function(value) { return value.toLowerCase(); });
   var codeIdx = lower.findIndex(function(value) {
@@ -263,8 +267,8 @@ function retailPosFindProduct_(sku, branchConfig) {
   return { sku: sku, name: name, unit: unit, price: price };
 }
 
-function retailPosFindTaxRule_(sku, businessDate, sheet) {
-  var rows = sheet.getDataRange().getValues();
+function retailPosFindTaxRule_(sku, businessDate, sheet, preloadedRows) {
+  var rows = preloadedRows || sheet.getDataRange().getValues();
   var matches = [];
   for (var i = 1; i < rows.length; i++) {
     var row = rows[i];
@@ -305,10 +309,19 @@ function retailPosCalculateLines_(items, billDiscount, businessDate, branchConfi
   var lines = [];
   var subtotal = 0;
   var lineDiscountTotal = 0;
+  var masterValues = null;
+  var taxRows = null;
   items.forEach(function(input) {
     var sku = String(input && input.sku || '').trim().toUpperCase();
     if (!sku || sku.length > 80) throw new Error('INVALID_SKU: Mã hàng không hợp lệ.');
-    var product = retailPosFindProduct_(sku, branchConfig);
+    if (!masterValues) {
+      var masterSheet = typeof getMasterDataSheet_ === 'function'
+        ? getMasterDataSheet_()
+        : retailPosGetSpreadsheet_().getSheetByName('MasterData');
+      if (!masterSheet || masterSheet.getLastRow() < 2) throw new Error('PRODUCT_CATALOG_UNAVAILABLE: Không truy cập được danh mục hàng hóa.');
+      masterValues = masterSheet.getDataRange().getValues();
+    }
+    var product = retailPosFindProduct_(sku, branchConfig, masterValues);
     var quantity = retailPosQuantity_(input.quantity);
     var grossBeforeDiscount = Math.round(product.price * quantity);
     var discount = Number(input.discountAmount || 0);
@@ -316,7 +329,8 @@ function retailPosCalculateLines_(items, billDiscount, businessDate, branchConfi
       throw new Error('INVALID_DISCOUNT: Chiết khấu dòng không hợp lệ.');
     }
     if (discount > 0 && !mayDiscount) throw new Error('FORBIDDEN_DISCOUNT: Vai trò hiện tại không được áp dụng chiết khấu.');
-    var taxRule = retailPosFindTaxRule_(sku, businessDate, taxSheet);
+    if (!taxRows) taxRows = taxSheet.getDataRange().getValues();
+    var taxRule = retailPosFindTaxRule_(sku, businessDate, taxSheet, taxRows);
     lines.push({
       sku: sku,
       name: product.name,

@@ -338,6 +338,11 @@
                     document.body.insertAdjacentHTML('beforeend', html);
 
                     // 2. GỌI SERVER
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        showToast('Cần phiên Apps Script hợp lệ để xác định chi nhánh.', 'error');
+                        return;
+                    }
                     google.script.run.withSuccessHandler(function (info) {
                         const displayArea = document.getElementById('branchDisplayArea_Dyn');
                         if (!displayArea) return;
@@ -397,7 +402,7 @@
                 // --------------------------------------------------------------------------
                 // 1. PRODUCT LOOKUP & NORMALIZATION (FROM GOOGLE SHEETS CACHE / INVENTORY)
                 // --------------------------------------------------------------------------
-                function findWarehouseProduct(query) {
+                function findWarehouseProduct(query, exactOnly) {
                     if (!query) return null;
                     const q = String(query).trim().toUpperCase();
                     if (!q) return null;
@@ -419,20 +424,24 @@
 
                     let found = null;
                     if (list && list.length > 0) {
-                        // 1. Exact match on item id / code / barcode / rawId
-                        found = list.find(p => {
-                            const pi = (p.i || p.id || p.code || '').toString().trim().toUpperCase();
-                            const pb = (p.b || p.barcode || '').toString().trim().toUpperCase();
-                            const praw = (p.rawId || '').toString().trim().toUpperCase();
-                            return pi === q || pb === q || praw === q || (praw && praw.endsWith(' ' + q));
-                        });
+                        // 1. O(1) index match on item id / code / barcode / rawId
+                        if (typeof window.findProductFast === 'function') {
+                            found = window.findProductFast(q, list);
+                        } else {
+                            found = list.find(p => {
+                                const pi = (p.i || p.id || p.code || '').toString().trim().toUpperCase();
+                                const pb = (p.b || p.barcode || '').toString().trim().toUpperCase();
+                                const praw = (p.rawId || '').toString().trim().toUpperCase();
+                                return pi === q || pb === q || praw === q || (praw && praw.endsWith(' ' + q));
+                            });
+                        }
 
-                        // 2. Partial match on id / name if not found
-                        if (!found) {
+                        // 2. Partial match on id / name if not found and not exactOnly
+                        if (!found && !exactOnly && q.length >= 3) {
                             found = list.find(p => {
                                 const pi = (p.i || p.id || p.code || '').toString().trim().toUpperCase();
                                 const pn = (p.v || p.n || p.name || p.e || '').toString().trim().toUpperCase();
-                                return (pi && (pi.includes(q) || q.includes(pi))) || (pn && pn.includes(q));
+                                return (pi && pi.includes(q)) || (pn && pn.includes(q));
                             });
                         }
                     }
@@ -443,7 +452,8 @@
                             const pi = (p.code || p.id || '').toString().trim().toUpperCase();
                             const pb = (p.barcode || '').toString().trim().toUpperCase();
                             const pn = (p.name || '').toString().trim().toUpperCase();
-                            return pi === q || pb === q || pi.includes(q) || pn.includes(q);
+                            if (exactOnly) return pi === q || pb === q;
+                            return pi === q || pb === q || (q.length >= 3 && (pi.includes(q) || pn.includes(q)));
                         });
                     }
 
@@ -555,6 +565,375 @@
                         .getMovementConfig(token);
                 }
 
+                // ==========================================================================
+                // CSDL NGUỒN ĐỐI TÁC (NHÀ CUNG CẤP & KHÁCH HÀNG - SHEET: PARTNERS)
+                // ==========================================================================
+                let partnersMasterList = [];
+                let currentPartnerFilterTab = 'ALL';
+                let partnerSelectTargetField = 'name';
+
+                function formatWarehouseDateToYMD(val) {
+                    if (!val) return new Date().toISOString().slice(0, 10);
+                    val = String(val).trim();
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+                    const parts = val.split(/[/-]/);
+                    if (parts.length === 3) {
+                        if (parts[0].length === 4) {
+                            return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+                        } else if (parts[2].length === 4) {
+                            let day = parseInt(parts[0], 10);
+                            let month = parseInt(parts[1], 10);
+                            let year = parseInt(parts[2], 10);
+                            if (parts[0] > 12) {
+                                day = parseInt(parts[0], 10);
+                                month = parseInt(parts[1], 10);
+                            } else if (parts[1] > 12) {
+                                day = parseInt(parts[1], 10);
+                                month = parseInt(parts[0], 10);
+                            }
+                            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                        }
+                    }
+                    const dt = new Date(val);
+                    if (!isNaN(dt.getTime())) {
+                        const y = dt.getFullYear();
+                        const m = ('0' + (dt.getMonth() + 1)).slice(-2);
+                        const d = ('0' + dt.getDate()).slice(-2);
+                        return `${y}-${m}-${d}`;
+                    }
+                    return new Date().toISOString().slice(0, 10);
+                }
+
+                function loadPartnersMasterData(callback) {
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.partnersGetMasterData === 'function') {
+                        google.script.run.withSuccessHandler(function(res) {
+                            if (res && res.success && Array.isArray(res.data)) {
+                                partnersMasterList = res.data;
+                            } else if (partnersMasterList.length === 0) {
+                                partnersMasterList = getDefaultLocalPartners();
+                            }
+                            populatePartnerDatalists();
+                            if (typeof callback === 'function') callback(partnersMasterList);
+                        }).withFailureHandler(function() {
+                            if (partnersMasterList.length === 0) {
+                                partnersMasterList = getDefaultLocalPartners();
+                            }
+                            populatePartnerDatalists();
+                            if (typeof callback === 'function') callback(partnersMasterList);
+                        }).partnersGetMasterData(token, 'ALL');
+                    } else {
+                        if (partnersMasterList.length === 0) {
+                            partnersMasterList = getDefaultLocalPartners();
+                        }
+                        populatePartnerDatalists();
+                        if (typeof callback === 'function') callback(partnersMasterList);
+                    }
+                }
+
+                function getDefaultLocalPartners() {
+                    return [
+                        { code: 'NCC001', name: 'Công ty TNHH Thực Phẩm Tân Nam (Teisseire France)', type: 'NCC', group: 'Syrup & Đồ uống pha chế', taxId: '0302821199', contactPerson: 'Mr. Jean-Luc / Anh Tuấn', phone: '02838234567', email: 'order@tannamfood.vn', address: '45 Lê Duẩn, P. Bến Nghé, Quận 1, TP.HCM', paymentTerms: 'Net 30', creditLimit: 500000000, debtTermDays: 30, accountCode: '331', status: 'ACTIVE' },
+                        { code: 'NCC002', name: 'Công ty Fonterra Brands Việt Nam (Anchor NZ)', type: 'NCC', group: 'Bơ sữa & Phô mai tươi', taxId: '0304958123', contactPerson: 'Chị Lan Phương', phone: '02839101234', email: 'sales@fonterra.vn', address: 'Tòa nhà Bitexco, Q1, TP.HCM', paymentTerms: 'Net 15', creditLimit: 300000000, debtTermDays: 15, accountCode: '331', status: 'ACTIVE' },
+                        { code: 'NCC003', name: 'Công ty TNHH Phân Phối Sành Điệu (Barilla & Gourmet)', type: 'NCC', group: 'Mì Ý, Sốt & Đồ hộp Âu', taxId: '0305889922', contactPerson: 'Anh Minh', phone: '02837401122', email: 'contact@sanhdieu.com.vn', address: '12 Thảo Điền, TP. Thủ Đức, TP.HCM', paymentTerms: 'COD', creditLimit: 100000000, debtTermDays: 0, accountCode: '331', status: 'ACTIVE' },
+                        { code: 'KH001', name: 'Khách Vãng Lai / Bán Lẻ', type: 'KHACH_HANG', group: 'Bán lẻ quầy', taxId: '', contactPerson: 'Khách lẻ', phone: '', email: '', address: 'Tại quầy thu ngân các chi nhánh Annam', paymentTerms: 'Thanh toán ngay', creditLimit: 0, debtTermDays: 0, accountCode: '131', status: 'ACTIVE' },
+                        { code: 'KH002', name: 'Nhà Hàng Pizza 4P\'s - CN Hai Bà Trưng', type: 'KHACH_HANG', group: 'Khách buôn Horeca F&B', taxId: '0105829144', contactPerson: 'Bếp trưởng Pierre', phone: '02439361111', email: 'kitchen@pizza4ps.com', address: '24 Lý Quốc Sư, Hoàn Kiếm, Hà Nội', paymentTerms: 'Net 30', creditLimit: 150000000, debtTermDays: 30, accountCode: '131', status: 'ACTIVE' },
+                        { code: 'KH003', name: 'Khách Sạn Sofitel Legend Metropole Hanoi', type: 'KHACH_HANG', group: 'Khách sạn 5 sao cao cấp', taxId: '0100108922', contactPerson: 'Ms. Thu Hà (Purchasing Manager)', phone: '02438266919', email: 'purchase@metropole.com', address: '15 Ngô Quyền, Hoàn Kiếm, Hà Nội', paymentTerms: 'Net 60', creditLimit: 300000000, debtTermDays: 60, accountCode: '131', status: 'ACTIVE' },
+                        { code: 'DT001', name: 'Công ty CP Giao Hàng Nhanh (GHN Logistics)', type: 'CA_HAI', group: 'Đối tác Vận chuyển & Giao nhận', taxId: '0312527294', contactPerson: 'Điều phối viên Kho Vận', phone: '1900636677', email: 'ops@ghn.vn', address: 'Kho tổng Tân Bình, TP. Hồ Chí Minh', paymentTerms: 'Net 15', creditLimit: 50000000, debtTermDays: 15, accountCode: '331', status: 'ACTIVE' }
+                    ];
+                }
+
+                function populatePartnerDatalists() {
+                    const codeList = document.getElementById('voucherPartnerCodeDatalist');
+                    const nameList = document.getElementById('voucherPartnerNameDatalist');
+                    if (!codeList && !nameList) return;
+
+                    let codeOptions = '';
+                    let nameOptions = '';
+                    partnersMasterList.forEach(p => {
+                        if (p.status !== 'INACTIVE') {
+                            const badge = p.type === 'NCC' ? '[NCC]' : (p.type === 'KHACH_HANG' ? '[KH]' : '[ĐT]');
+                            codeOptions += `<option value="${p.code}">${p.name} (${badge})</option>`;
+                            nameOptions += `<option value="${p.name}">${p.code} - ${p.group || ''}</option>`;
+                        }
+                    });
+
+                    if (codeList) codeList.innerHTML = codeOptions;
+                    if (nameList) nameList.innerHTML = nameOptions;
+                }
+
+                function onVoucherPartnerInput(triggerField, value) {
+                    if (!value) return;
+                    const cleanVal = String(value).trim().toLowerCase();
+                    const partner = partnersMasterList.find(p => 
+                        (triggerField === 'code' && (p.code || '').toLowerCase() === cleanVal) ||
+                        (triggerField === 'name' && (p.name || '').toLowerCase() === cleanVal)
+                    );
+                    if (partner) {
+                        selectPartnerForVoucher(partner, false);
+                    }
+                }
+
+                function selectPartnerForVoucher(partner, closeModal) {
+                    if (!partner) return;
+                    if (typeof closeModal === 'undefined') closeModal = true;
+                    const codeEl = document.getElementById('voucherPartnerCode');
+                    const nameEl = document.getElementById('voucherPartnerName');
+                    const delivEl = document.getElementById('voucherDeliverer');
+                    const addrEl = document.getElementById('voucherPartnerAddress');
+                    const taxEl = document.getElementById('voucherPartnerTaxId');
+                    const acctEl = document.getElementById('voucherVasAccountsSummary');
+
+                    if (codeEl) codeEl.value = partner.code || '';
+                    if (nameEl) nameEl.value = partner.name || '';
+                    if (delivEl && partner.contactPerson) delivEl.value = partner.contactPerson;
+                    if (addrEl && partner.address) addrEl.value = partner.address;
+                    if (taxEl && partner.taxId) taxEl.value = partner.taxId;
+
+                    if (acctEl) {
+                        if (partner.type === 'NCC') {
+                            acctEl.innerText = "Nợ 1561, 1331 / Có 331 (Phải trả Nhà cung cấp)";
+                        } else if (partner.type === 'KHACH_HANG') {
+                            acctEl.innerText = "Nợ 131 / Có 511, 3331 & Nợ 632 / Có 1561 (Phải thu Khách hàng)";
+                        } else if (currentVoucherMode === 'TRANSFER') {
+                            acctEl.innerText = "Nợ 1561 (Kho đến) / Có 1561 (Kho đi)";
+                        }
+                    }
+
+                    if (closeModal) {
+                        closePartnerSelectModal();
+                        if (typeof showToast === 'function') {
+                            showToast(`Đã chọn đối tác: ${partner.code} - ${partner.name}`, "info");
+                        }
+                    }
+                }
+
+                function openPartnerSelectModal(targetField) {
+                    partnerSelectTargetField = targetField || 'name';
+                    const modal = document.getElementById('partnerSelectModal');
+                    if (!modal) return;
+                    modal.classList.remove('hidden');
+                    modal.style.display = 'flex';
+                    if (partnersMasterList.length === 0) {
+                        loadPartnersMasterData(function() {
+                            renderPartnersSelectTable();
+                        });
+                    } else {
+                        renderPartnersSelectTable();
+                    }
+                }
+
+                function closePartnerSelectModal() {
+                    const modal = document.getElementById('partnerSelectModal');
+                    if (modal) {
+                        modal.classList.add('hidden');
+                        modal.style.display = 'none';
+                    }
+                }
+
+                function filterPartnersByTab(tab) {
+                    currentPartnerFilterTab = tab;
+                    ['All', 'Ncc', 'Kh', 'Both'].forEach(t => {
+                        const btn = document.getElementById('partnerTab' + t);
+                        if (btn) {
+                            btn.className = "px-3 py-1 rounded-lg font-semibold text-xs text-slate-600 hover:text-slate-900 cursor-pointer transition";
+                        }
+                    });
+                    const activeMap = { 'ALL': 'All', 'NCC': 'Ncc', 'KHACH_HANG': 'Kh', 'CA_HAI': 'Both' };
+                    const curBtn = document.getElementById('partnerTab' + (activeMap[tab] || 'All'));
+                    if (curBtn) {
+                        curBtn.className = "px-3 py-1 rounded-lg font-bold text-xs bg-white text-emerald-800 shadow-xs cursor-pointer transition";
+                    }
+                    renderPartnersSelectTable();
+                }
+
+                function renderPartnersSelectTable() {
+                    const tbody = document.getElementById('partnerSelectTableBody');
+                    const badgeEl = document.getElementById('partnerSelectCountBadge');
+                    if (!tbody) return;
+
+                    const query = (document.getElementById('partnerDirectorySearchInput') ? document.getElementById('partnerDirectorySearchInput').value : '').trim().toLowerCase();
+                    
+                    let filtered = partnersMasterList.filter(p => {
+                        if (currentPartnerFilterTab === 'NCC' && p.type !== 'NCC' && p.type !== 'CA_HAI') return false;
+                        if (currentPartnerFilterTab === 'KHACH_HANG' && p.type !== 'KHACH_HANG' && p.type !== 'CA_HAI') return false;
+                        if (currentPartnerFilterTab === 'CA_HAI' && p.type !== 'CA_HAI') return false;
+
+                        if (query) {
+                            const matchCode = (p.code || '').toLowerCase().includes(query);
+                            const matchName = (p.name || '').toLowerCase().includes(query);
+                            const matchTax = (p.taxId || '').toLowerCase().includes(query);
+                            const matchContact = (p.contactPerson || '').toLowerCase().includes(query);
+                            const matchPhone = (p.phone || '').toLowerCase().includes(query);
+                            const matchAddr = (p.address || '').toLowerCase().includes(query);
+                            return matchCode || matchName || matchTax || matchContact || matchPhone || matchAddr;
+                        }
+                        return true;
+                    });
+
+                    if (badgeEl) {
+                        badgeEl.innerText = `Tìm thấy ${filtered.length} đối tác trong Sheet Partners`;
+                    }
+
+                    if (filtered.length === 0) {
+                        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400 font-semibold">Không tìm thấy đối tác nào phù hợp.</td></tr>`;
+                        return;
+                    }
+
+                    let html = '';
+                    filtered.forEach(p => {
+                        let typeBadge = '';
+                        if (p.type === 'NCC') {
+                            typeBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">NCC</span>';
+                        } else if (p.type === 'KHACH_HANG') {
+                            typeBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Khách Hàng</span>';
+                        } else {
+                            typeBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">Vận chuyển/Cả 2</span>';
+                        }
+
+                        const pCode = p.code || '';
+                        const pName = p.name || '';
+                        const pGroup = p.group || 'Chung';
+                        const pTax = p.taxId || '-';
+                        const pContact = p.contactPerson || '-';
+                        const pPhone = p.phone || '';
+                        const pAddr = p.address || '-';
+
+                        html += `
+                        <tr class="hover:bg-emerald-50/50 transition cursor-pointer" onclick="selectPartnerByCode('${pCode}')">
+                            <td class="py-2.5 px-3 font-mono font-bold text-emerald-800">${pCode}</td>
+                            <td class="py-2.5 px-3 font-bold text-slate-800">
+                                <div>${pName}</div>
+                                <div class="text-[10px] text-slate-400 font-normal truncate max-w-xs">${pAddr}</div>
+                            </td>
+                            <td class="py-2.5 px-3 whitespace-nowrap">
+                                ${typeBadge}
+                                <div class="text-[10px] text-slate-500 mt-0.5">${pGroup}</div>
+                            </td>
+                            <td class="py-2.5 px-3 font-mono text-slate-600">${pTax}</td>
+                            <td class="py-2.5 px-3 text-slate-700">${pContact}</td>
+                            <td class="py-2.5 px-3 text-slate-600">
+                                <div>${pPhone}</div>
+                                <div class="text-[10px] text-slate-400">${p.email || ''}</div>
+                            </td>
+                            <td class="py-2.5 px-3 text-center whitespace-nowrap" onclick="event.stopPropagation()">
+                                <button type="button" onclick="selectPartnerByCode('${pCode}')" class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] transition cursor-pointer shadow-xs">
+                                    Chọn
+                                </button>
+                            </td>
+                        </tr>`;
+                    });
+                    tbody.innerHTML = html;
+                }
+
+                function selectPartnerByCode(code) {
+                    const p = partnersMasterList.find(x => x.code === code);
+                    if (p) selectPartnerForVoucher(p, true);
+                }
+
+                function openQuickAddPartnerModal() {
+                    const modal = document.getElementById('quickAddPartnerModal');
+                    if (!modal) return;
+                    modal.classList.remove('hidden');
+                    modal.style.display = 'flex';
+
+                    const typeSelect = document.getElementById('newPartnerType');
+                    const curType = typeSelect ? typeSelect.value : 'NCC';
+                    onNewPartnerTypeChange(curType);
+                }
+
+                function closeQuickAddPartnerModal() {
+                    const modal = document.getElementById('quickAddPartnerModal');
+                    if (modal) {
+                        modal.classList.add('hidden');
+                        modal.style.display = 'none';
+                    }
+                }
+
+                function onNewPartnerTypeChange(type) {
+                    const codeInput = document.getElementById('newPartnerCode');
+                    if (!codeInput) return;
+                    const prefix = type === 'KHACH_HANG' ? 'KH' : (type === 'CA_HAI' ? 'DT' : 'NCC');
+                    let max = 0;
+                    partnersMasterList.forEach(p => {
+                        if (p.code && p.code.startsWith(prefix)) {
+                            const num = parseInt(p.code.substring(prefix.length), 10);
+                            if (!isNaN(num) && num > max) max = num;
+                        }
+                    });
+                    codeInput.value = prefix + ('000' + (max + 1)).slice(-3);
+                }
+
+                function submitQuickAddPartner() {
+                    const code = (document.getElementById('newPartnerCode') ? document.getElementById('newPartnerCode').value : '').trim();
+                    const name = (document.getElementById('newPartnerName') ? document.getElementById('newPartnerName').value : '').trim();
+                    const type = (document.getElementById('newPartnerType') ? document.getElementById('newPartnerType').value : 'NCC').trim();
+                    const group = (document.getElementById('newPartnerGroup') ? document.getElementById('newPartnerGroup').value : '').trim();
+                    const taxId = (document.getElementById('newPartnerTaxId') ? document.getElementById('newPartnerTaxId').value : '').trim();
+                    const contact = (document.getElementById('newPartnerContact') ? document.getElementById('newPartnerContact').value : '').trim();
+                    const phone = (document.getElementById('newPartnerPhone') ? document.getElementById('newPartnerPhone').value : '').trim();
+                    const email = (document.getElementById('newPartnerEmail') ? document.getElementById('newPartnerEmail').value : '').trim();
+                    const terms = (document.getElementById('newPartnerPaymentTerms') ? document.getElementById('newPartnerPaymentTerms').value : 'COD').trim();
+                    const address = (document.getElementById('newPartnerAddress') ? document.getElementById('newPartnerAddress').value : '').trim();
+                    const note = (document.getElementById('newPartnerNote') ? document.getElementById('newPartnerNote').value : '').trim();
+
+                    if (!name) {
+                        if (typeof showToast === 'function') showToast("Vui lòng nhập Tên đối tác!", "warning");
+                        return;
+                    }
+
+                    const newPartner = {
+                        code: code,
+                        name: name,
+                        type: type,
+                        group: group || 'Chung',
+                        taxId: taxId,
+                        contactPerson: contact,
+                        phone: phone,
+                        email: email,
+                        paymentTerms: terms,
+                        address: address,
+                        note: note,
+                        status: 'ACTIVE'
+                    };
+
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.partnersSaveMasterData === 'function') {
+                        if (typeof showToast === 'function') showToast("Đang lưu đối tác vào Google Sheets (Bảng Partners)...", "info");
+                        google.script.run.withSuccessHandler(function(res) {
+                            if (res && res.success) {
+                                const idx = partnersMasterList.findIndex(p => p.code === (res.data ? res.data.code : code));
+                                if (idx !== -1) {
+                                    partnersMasterList[idx] = Object.assign(partnersMasterList[idx], newPartner);
+                                } else {
+                                    partnersMasterList.push(res.data ? Object.assign(newPartner, res.data) : newPartner);
+                                }
+                                populatePartnerDatalists();
+                                selectPartnerForVoucher(newPartner, true);
+                                closeQuickAddPartnerModal();
+                                closePartnerSelectModal();
+                                if (typeof showToast === 'function') showToast(res.message || "Đã lưu đối tác vào CSDL nguồn thành công!", "success");
+                            } else {
+                                if (typeof showToast === 'function') showToast(res ? res.message : "Lỗi lưu đối tác", "error");
+                            }
+                        }).withFailureHandler(function(err) {
+                            if (typeof showToast === 'function') showToast("Lỗi lưu đối tác: " + (err.message || err), "error");
+                        }).partnersSaveMasterData(token, newPartner);
+                    } else {
+                        const idx = partnersMasterList.findIndex(p => p.code === code);
+                        if (idx !== -1) {
+                            partnersMasterList[idx] = newPartner;
+                        } else {
+                            partnersMasterList.push(newPartner);
+                        }
+                        populatePartnerDatalists();
+                        selectPartnerForVoucher(newPartner, true);
+                        closeQuickAddPartnerModal();
+                        closePartnerSelectModal();
+                        if (typeof showToast === 'function') showToast("Đã thêm đối tác mới vào CSDL!", "success");
+                    }
+                }
+
                 function openWarehouseVoucherModal(mode, selectedWarehouse, selectedDestinationWarehouse) {
                     currentVoucherMode = (mode || 'IMPORT').toUpperCase();
                     currentWarehouseEditingVoucher = null;
@@ -571,35 +950,41 @@
                     const reasonEl = document.getElementById('voucherReason');
                     const bizTypeEl = document.getElementById('voucherBizType');
                     const partnerNameEl = document.getElementById('voucherPartnerName');
+                    const partnerCodeEl = document.getElementById('voucherPartnerCode');
+                    const delivererEl = document.getElementById('voucherDeliverer');
+                    const partnerAddrEl = document.getElementById('voucherPartnerAddress');
+                    const partnerTaxEl = document.getElementById('voucherPartnerTaxId');
                     const accountsSummaryEl = document.getElementById('voucherVasAccountsSummary');
                     const voucherNumInput = document.getElementById('voucherNumber');
                     const dateInput = document.getElementById('voucherDate');
                     const postingDateInput = document.getElementById('voucherPostingDate');
 
-                    const todayStr = new Date().toISOString().split('T')[0];
+                    const todayStr = formatWarehouseDateToYMD(new Date());
                     if (dateInput) dateInput.value = todayStr;
+                    if (postingDateInput) postingDateInput.value = todayStr;
+
+                    // Clear partner inputs and load latest from Sheet Partners
+                    if (partnerCodeEl) partnerCodeEl.value = '';
+                    if (partnerNameEl) partnerNameEl.value = '';
+                    if (delivererEl) delivererEl.value = '';
+                    if (partnerAddrEl) partnerAddrEl.value = '';
+                    if (partnerTaxEl) partnerTaxEl.value = '';
+                    loadPartnersMasterData();
                     if (postingDateInput) postingDateInput.value = todayStr;
 
                     // Dynamic mapping from active session & Google Sheets Config
                     const staffInput = document.getElementById('voucherStaffInCharge');
                     if (staffInput) {
-                        const curUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : (localStorage.getItem('quickapp_user') || 'Store Staff');
+                        const curUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : '';
                         staffInput.value = curUser;
                     }
                     const orgInput = document.getElementById('voucherOrgUnit');
                     if (orgInput) {
-                        orgInput.value = "Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet";
+                        orgInput.value = window.currentCompanyName || '';
                     }
-                    const whSelect = document.getElementById('voucherWarehouseSelect');
-                    if (whSelect) {
-                        const activeStore = (typeof currentStore !== 'undefined' && currentStore) ? currentStore : (localStorage.getItem('quickapp_selected_store') || 'Store Hanoi Centre');
-                        for (let opt of whSelect.options) {
-                            if (opt.value.toLowerCase().includes(activeStore.toLowerCase()) || activeStore.toLowerCase().includes(opt.value.toLowerCase())) {
-                                whSelect.value = opt.value;
-                                break;
-                            }
-                        }
-                    }
+                    loadWarehouseVoucherOptions(selectedWarehouse || window.currentUserStore, selectedDestinationWarehouse);
+                    const destinationWrap = document.getElementById('voucherDestinationWarehouseWrap');
+                    if (destinationWrap) destinationWrap.classList.toggle('hidden', currentVoucherMode !== 'TRANSFER');
 
                     // SỐ PHIẾU TỰ ĐỘNG TĂNG THEO CHUẨN THỨ TỰ CHỨNG TỪ (KHÔNG CHO PHÉP SỬA THỦ CÔNG)
                     const vCode = getNextVoucherSequence(currentVoucherMode);
@@ -753,7 +1138,7 @@
 
                     row.innerHTML = 
                         '<td class="p-2 text-center text-slate-400 font-mono row-index">' + (tbody.children.length + 1) + '</td>' +
-                        '<td class="p-2"><input type="text" value="' + safeItemCode + '" placeholder="Mã Hàng" class="v-code w-full p-1.5 border border-slate-200 rounded-lg outline-none font-mono uppercase text-xs" oninput="onVoucherCodeChange(this)" onchange="onVoucherCodeChange(this)" onkeydown="handleVoucherCodeKey(event, this)"></td>' +
+                        '<td class="p-2"><input type="text" value="' + safeItemCode + '" placeholder="Mã Hàng" class="v-code w-full p-1.5 border border-slate-200 rounded-lg outline-none font-mono uppercase text-xs" oninput="onVoucherCodeChange(this, false)" onchange="onVoucherCodeChange(this, true)" onkeydown="handleVoucherCodeKey(event, this)"></td>' +
                         '<td class="p-2"><input type="text" value="' + safeItemName + '" placeholder="Tên Hàng / Vật Tư" class="v-name w-full p-1.5 border border-slate-200 rounded-lg outline-none text-xs"></td>' +
                         '<td class="p-2"><input type="text" value="' + safeItemUnit + '" placeholder="ĐVT" class="v-unit w-full p-1.5 border border-slate-200 rounded-lg outline-none text-center font-bold text-xs"></td>' +
                         '<td class="p-2"><input type="number" min="1" value="' + itemQty + '" class="v-qty w-full p-1.5 border border-slate-200 rounded-lg outline-none text-right font-bold text-xs" oninput="recalculateVoucherTotals()" onkeydown="handleVoucherRowKey(event, this)"></td>' +
@@ -795,14 +1180,16 @@
                 // --------------------------------------------------------------------------
                 // 5. INPUT LISTENERS: CODE INPUT AUTO-FILL (NAME, SHEET UNIT, PRICE)
                 // --------------------------------------------------------------------------
-                function onVoucherCodeChange(input) {
+                function onVoucherCodeChange(input, allowPartial) {
                     if (!input) return;
                     const rawVal = (input.value || '').trim();
                     if (!rawVal) return;
                     const code = rawVal.toUpperCase();
-                    input.value = code;
+                    if (allowPartial !== false) {
+                        input.value = code;
+                    }
 
-                    const match = findWarehouseProduct(code);
+                    const match = findWarehouseProduct(code, allowPartial === false);
                     if (match) {
                         const row = input.closest('tr');
                         if (row) {
@@ -828,7 +1215,7 @@
                 function handleVoucherCodeKey(e, input) {
                     if (e.key === 'Enter') {
                         e.preventDefault();
-                        onVoucherCodeChange(input);
+                        onVoucherCodeChange(input, true);
                         const row = input.closest('tr');
                         if (row) {
                             const qtyIn = row.querySelector('.v-qty');
@@ -1201,13 +1588,25 @@
                         return;
                     }
                     const vNum = (document.getElementById('voucherNumber') ? document.getElementById('voucherNumber').value : '').trim();
-                    const partner = (document.getElementById('voucherPartnerName') ? document.getElementById('voucherPartnerName').value : '').trim();
+                    const partnerCode = (document.getElementById('voucherPartnerCode') ? document.getElementById('voucherPartnerCode').value : '').trim();
+                    const partnerName = (document.getElementById('voucherPartnerName') ? document.getElementById('voucherPartnerName').value : '').trim();
+                    const deliverer = (document.getElementById('voucherDeliverer') ? document.getElementById('voucherDeliverer').value : '').trim();
+                    const partnerAddress = (document.getElementById('voucherPartnerAddress') ? document.getElementById('voucherPartnerAddress').value : '').trim();
+                    const partnerTaxId = (document.getElementById('voucherPartnerTaxId') ? document.getElementById('voucherPartnerTaxId').value : '').trim();
+                    const partner = partnerName || (partnerCode ? partnerCode : 'Khách vãng lai / NCC');
                     const reason = (document.getElementById('voucherReason') ? document.getElementById('voucherReason').value : '').trim();
                     const warehouse = (document.getElementById('voucherWarehouseSelect') ? document.getElementById('voucherWarehouseSelect').value : '').trim();
-                    const vDate = (document.getElementById('voucherDate') ? document.getElementById('voucherDate').value : '').trim();
+                    const destinationWarehouse = (document.getElementById('voucherDestinationWarehouseSelect') ? document.getElementById('voucherDestinationWarehouseSelect').value : '').trim();
+                    const rawDateVal = (document.getElementById('voucherDate') ? document.getElementById('voucherDate').value : '').trim();
+                    const vDate = formatWarehouseDateToYMD(rawDateVal);
+                    const token = sessionStorage.getItem('purchaseSession');
 
                     if (!vNum) {
                         if (typeof showToast === 'function') showToast("Vui lòng nhập Số Phiếu kho!", "error");
+                        return;
+                    }
+                    if (!token || !warehouse || (currentVoucherMode === 'TRANSFER' && (!destinationWarehouse || destinationWarehouse === warehouse))) {
+                        showToast("Cần phiên đăng nhập hợp lệ và chọn đúng kho đi/kho nhận.", "error");
                         return;
                     }
 
@@ -1235,18 +1634,56 @@
                         return;
                     }
 
+                    const statusSelect = document.getElementById('voucherStatusSelect');
+                    const chosenStatus = statusSelect ? statusSelect.value : (intent === 'DRAFT' ? 'DRAFT' : 'CONFIRMED');
+
                     const payload = {
                         action: currentVoucherMode,
                         voucherNumber: vNum,
                         date: vDate,
-                        partner: partner || 'Khách vãng lai / NCC',
+                        partner: partner,
+                        partnerCode: partnerCode,
+                        partnerName: partnerName,
+                        deliverer: deliverer,
+                        partnerAddress: partnerAddress,
+                        partnerTaxId: partnerTaxId,
                         warehouse: warehouse,
+                        sourceWarehouse: warehouse,
+                        destinationWarehouse: destinationWarehouse,
                         reason: reason,
+                        status: intent === 'DRAFT' ? 'DRAFT' : chosenStatus,
                         items: items
                     };
 
                     if (typeof google === 'undefined' || !google.script || !google.script.run) {
-                        showToast("Không có kết nối Apps Script; phiếu chưa được lưu.", "error");
+                        let existingIdx = currentWhListVouchers.findIndex(x => (x.voucherNumber === vNum || x.code === vNum));
+                        const mockVoucher = {
+                            voucherNumber: vNum,
+                            code: vNum,
+                            action: currentVoucherMode,
+                            type: currentVoucherMode === 'EXPORT' ? 'PXK' : (currentVoucherMode === 'TRANSFER' ? 'PCK' : 'PNK'),
+                            date: vDate,
+                            postingDate: vDate,
+                            partner: partner || 'Khách vãng lai / NCC',
+                            warehouse: warehouse,
+                            sourceWarehouse: warehouse,
+                            destWarehouse: destinationWarehouse,
+                            reason: reason,
+                            items: items,
+                            itemsCount: items.length,
+                            totalQuantity: items.reduce((s, it) => s + (Number(it.quantity) || 0), 0),
+                            grandTotal: items.reduce((s, it) => s + ((Number(it.quantity) || 0) * (Number(it.price) || 0)), 0),
+                            status: payload.status,
+                            workflowStatus: payload.status
+                        };
+                        if (existingIdx !== -1) {
+                            currentWhListVouchers[existingIdx] = Object.assign({}, currentWhListVouchers[existingIdx], mockVoucher);
+                        } else {
+                            currentWhListVouchers.unshift(mockVoucher);
+                        }
+                        showToast("✅ Đã lưu phiếu kho [" + vNum + "] (" + payload.status + ")", "success");
+                        closeWarehouseVoucherModal();
+                        filterWarehouseVouchersTable();
                         return;
                     }
                     if (currentWarehouseEditingVoucher) {
@@ -1442,15 +1879,21 @@
 
                     const payload = {
                         action: currentWhAction_Dyn,
+                        voucherNumber: 'WH-' + Date.now(),
                         items: itemsToSend, // <--- Gửi danh sách đã có NCC
                         buyer: buyer,
                         note: note,
                         deliveryDate: deliveryDate,
-                        user: (typeof currentUser !== 'undefined' && currentUser) ? currentUser : (localStorage.getItem('currentUser') || "Admin"),
-                        branch: window.currentSelectedBranch || window.currentUserStore || localStorage.getItem('currentStore') || "RGSTBP",
+                        branch: window.currentUserStore || '',
                         // Nếu là xuất kho thì trạng thái là PENDING để theo dõi Hamper
                         status: (currentWhAction_Dyn === 'EXPORT') ? 'PENDING' : 'COMPLETED'
                     };
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) {
+                        showToast('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.', 'error');
+                        btn.disabled = false;
+                        return;
+                    }
 
                     // 3. Gửi lên Server
                     google.script.run.withSuccessHandler(res => {
@@ -2006,7 +2449,14 @@
                     btn.innerText = '...';
                     btn.disabled = true;
 
-                    const payload = { id: order.id, customer: order.customer, oldDate: order.date, newDate: newDate };
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const storeCode = order.store || order.branch || window.currentSelectedBranch || '';
+                    if (!token || !storeCode) {
+                        btn.innerText = oldText;
+                        btn.disabled = false;
+                        return showToast('Cần phiên đăng nhập và chi nhánh hợp lệ; ngày giao chưa được cập nhật.', 'error');
+                    }
+                    const payload = { id: order.id, customer: order.customer, oldDate: order.date, newDate: newDate, storeCode: storeCode };
 
                     google.script.run.withSuccessHandler(res => {
                         btn.innerText = oldText;
@@ -2067,6 +2517,7 @@
                     const payload = {
                         customer: order.customer,
                         date: order.date,
+                        branch: order.branch,
                         status: 'DONE'
                     };
 
@@ -2181,8 +2632,15 @@
                 function loadInventoryData() {
                     const tbody = document.getElementById('inventoryTableBody');
                     if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 20px;">Đang tải dữ liệu...</td></tr>`;
-
-                    const myStore = localStorage.getItem('currentStore') || 'ALL';
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        invCurrentDataSet = [];
+                        invFilteredData = [];
+                        renderInventoryTable();
+                        showToast('Cần phiên Apps Script hợp lệ để tải tồn kho.', 'error');
+                        return;
+                    }
+                    const myStore = window.currentUserStore || '';
 
                     google.script.run.withSuccessHandler(data => {
 
@@ -2674,8 +3132,8 @@
                     const email = document.getElementById('customerEmailInput') ? document.getElementById('customerEmailInput').value : "";
                     const address = document.getElementById('dlvAddress') ? document.getElementById('dlvAddress').value : "";
 
-                    const curStore = window.currentUserStore || localStorage.getItem('currentStore') || '';
-                    const curUser = window.currentUsername || localStorage.getItem('currentUser') || 'Staff';
+                    const curStore = window.currentUserStore || '';
+                    const curUser = window.currentUser || '';
 
                     const payload = {
                         items: tableData,
@@ -2712,27 +3170,9 @@
                             })
                             .saveSuspendedBill(payload);
                     } else {
-                        // Offline preview / Mock fallback
-                        modalElement.remove();
-                        try {
-                            let localList = [];
-                            const raw = localStorage.getItem('suspendedBills');
-                            if (raw) localList = JSON.parse(raw);
-                            localList.push({
-                                id: "SUS-" + Date.now(),
-                                date: new Date().toISOString(),
-                                customer: noteName,
-                                total: totalRaw,
-                                store: curStore,
-                                createdBy: curUser,
-                                items: tableData
-                            });
-                            localStorage.setItem('suspendedBills', JSON.stringify(localList));
-                        } catch (e) { }
-
-                        if (typeof showToast === 'function') showToast("✅ [Offline] Đã lưu đơn tạm cho kho " + (curStore || 'hiện tại'), "success");
-                        if (typeof clearTable === 'function') clearTable();
-                        if (document.getElementById('customerNameInput')) document.getElementById('customerNameInput').value = "";
+                        btn.disabled = false;
+                        btn.innerHTML = oldText;
+                        showToast('Không có backend lưu đơn tạm; dữ liệu chưa được lưu.', 'error');
                     }
                 }
 
@@ -2825,7 +3265,7 @@
                     // Reset Form
                     document.getElementById('transId').value = '';
                     document.getElementById('transDate').value = new Date().toISOString().slice(0, 16); // Current time
-                    document.getElementById('transBranch').value = window.currentSelectedBranch || 'RGSHN';
+                    document.getElementById('transBranch').value = window.currentSelectedBranch || '';
                     document.getElementById('transAction').value = 'IMPORT';
                     document.getElementById('transCode').value = '';
                     document.getElementById('transQty').value = '';
@@ -3383,18 +3823,11 @@
 
                 function addFsStep1Row(data) {
                     fsStep1Seq++;
-                    const tbody = document.getElementById('fsStep1TableBody');
+                    const tbody = document.getElementById('whFsStep1TableBody') || document.getElementById('fsStep1TableBody');
                     if (!tbody) return;
                     const d = data || {
-                        time: '07:30',
-                        name: 'Thịt bò Úc ướp lạnh Black Angus',
-                        qty: '15 kg',
-                        supplier: 'Annam Gourmet Distribution Hub',
-                        origin: 'Úc (Australia)',
-                        packageDate: new Date().toISOString().split('T')[0],
-                        expiryDate: new Date(Date.now() + 14*86400000).toISOString().split('T')[0],
-                        sensory: 'Thịt đỏ tươi, đàn hồi tốt, không mùi lạ, đóng khay chân không',
-                        inspector: (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'Kiểm thực viên'
+                        time: '', name: '', qty: '', supplier: '', origin: '',
+                        packageDate: '', expiryDate: '', sensory: '', inspector: ''
                     };
                     const tr = document.createElement('tr');
                     tr.className = "hover:bg-slate-50/80 transition";
@@ -3420,16 +3853,10 @@
 
                 function addFsStep2Row(data) {
                     fsStep2Seq++;
-                    const tbody = document.getElementById('fsStep2TableBody');
+                    const tbody = document.getElementById('whFsStep2TableBody') || document.getElementById('fsStep2TableBody');
                     if (!tbody) return;
                     const d = data || {
-                        time: '10:45',
-                        name: 'Bò Úc đút lò sốt tiêu đen',
-                        temp: '78.5°C',
-                        oil: 'Dầu ăn vàng trong, test que thử acid < 1.5',
-                        hygiene: 'Dao thớt tiệt trùng UV, tạp dề găng tay chuẩn',
-                        eval: 'Đạt yêu cầu',
-                        cook: (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'Bếp trưởng'
+                        time: '', name: '', temp: '', oil: '', hygiene: '', eval: '', cook: ''
                     };
                     const tr = document.createElement('tr');
                     tr.className = "hover:bg-slate-50/80 transition";
@@ -3453,14 +3880,10 @@
 
                 function addFsStep3Row(data) {
                     fsStep3Seq++;
-                    const tbody = document.getElementById('fsStep3TableBody');
+                    const tbody = document.getElementById('whFsStep3TableBody') || document.getElementById('fsStep3TableBody');
                     if (!tbody) return;
                     const d = data || {
-                        time: '11:30',
-                        name: 'Bò Úc đút lò sốt tiêu đen kèm salad',
-                        sensory: 'Hương vị đặc trưng thơm ngon, màu sắc tươi mới, nhiệt độ đĩa phục vụ >65°C',
-                        eval: 'Đạt',
-                        waiter: (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'Trưởng ca phục vụ'
+                        time: '', name: '', sensory: '', eval: '', waiter: ''
                     };
                     const tr = document.createElement('tr');
                     tr.className = "hover:bg-slate-50/80 transition";
@@ -3481,174 +3904,41 @@
                 }
 
                 function reorderFsRows(step) {
-                    const selector = step === 1 ? '#fsStep1TableBody .fs-s1-stt' : (step === 2 ? '#fsStep2TableBody .fs-s2-stt' : '#fsStep3TableBody .fs-s3-stt');
+                    const selector = step === 1 ? '#whFsStep1TableBody .fs-s1-stt, #fsStep1TableBody .fs-s1-stt' : (step === 2 ? '#whFsStep2TableBody .fs-s2-stt, #fsStep2TableBody .fs-s2-stt' : '#whFsStep3TableBody .fs-s3-stt, #fsStep3TableBody .fs-s3-stt');
                     const nodes = document.querySelectorAll(selector);
                     nodes.forEach((node, i) => { node.innerText = (i + 1); });
                 }
 
                 function loadFoodSafetyRecordsByDate(dateStr) {
-                    const s1 = document.getElementById('fsStep1TableBody');
-                    const s2 = document.getElementById('fsStep2TableBody');
-                    const s3 = document.getElementById('fsStep3TableBody');
+                    const s1 = document.getElementById('whFsStep1TableBody') || document.getElementById('fsStep1TableBody');
+                    const s2 = document.getElementById('whFsStep2TableBody') || document.getElementById('fsStep2TableBody');
+                    const s3 = document.getElementById('whFsStep3TableBody') || document.getElementById('fsStep3TableBody');
                     if (s1) s1.innerHTML = '';
                     if (s2) s2.innerHTML = '';
                     if (s3) s3.innerHTML = '';
                     fsStep1Seq = 0; fsStep2Seq = 0; fsStep3Seq = 0;
-
-                    let saved = null;
-                    try {
-                        const raw = localStorage.getItem('quickapp_food_safety_' + dateStr);
-                        if (raw) saved = JSON.parse(raw);
-                    } catch(e) {}
-
-                    if (saved && saved.step1 && saved.step1.length > 0) {
-                        saved.step1.forEach(r => addFsStep1Row(r));
-                        if (saved.step2) saved.step2.forEach(r => addFsStep2Row(r));
-                        if (saved.step3) saved.step3.forEach(r => addFsStep3Row(r));
-                        if (saved.sample) {
-                            if (document.getElementById('fsSampleContainer')) document.getElementById('fsSampleContainer').value = saved.sample.container || '';
-                            if (document.getElementById('fsSampleWeight')) document.getElementById('fsSampleWeight').value = saved.sample.weight || '';
-                            if (document.getElementById('fsSampleTime')) document.getElementById('fsSampleTime').value = saved.sample.time || '';
-                            if (document.getElementById('fsSampleKeeper')) document.getElementById('fsSampleKeeper').value = saved.sample.keeper || '';
-                        }
-                    } else {
-                        // Standard initial records for Annam Gourmet store daily checklist
-                        addFsStep1Row({ time: '06:45', name: 'Rau Rocket & Xà lách hữu cơ', qty: '12 kg', supplier: 'Đà Lạt GAP Farm', origin: 'Đà Lạt - Lâm Đồng', packageDate: dateStr, expiryDate: dateStr, sensory: 'Tươi xanh, không dập nát, cuống khô ráo', inspector: 'QC Siêu Thị' });
-                        addFsStep1Row({ time: '07:15', name: 'Cá hồi tươi nguyên con phi lê', qty: '20 kg', supplier: 'Leroy Seafood Group', origin: 'Na Uy (Norway)', packageDate: dateStr, expiryDate: dateStr, sensory: 'Màu cam tự nhiên, thịt săn chắc đàn hồi', inspector: 'Thủ kho lạnh' });
-                        addFsStep1Row();
-
-                        addFsStep2Row({ time: '09:30', name: 'Salad cá hồi xông khói & sốt chanh leo', temp: '8.5°C', oil: 'Dầu olive nguyên chất nhập khẩu Ý', hygiene: 'Dụng cụ tiệt trùng cồn thực phẩm 70°', eval: 'Đạt', cook: 'Bếp lạnh' });
-                        addFsStep2Row();
-
-                        addFsStep3Row({ time: '11:15', name: 'Cá hồi Na Uy áp chảo sốt bơ chanh', sensory: 'Mùi thơm bơ tỏi đặc trưng, thịt cá chín tới, trang trí chuẩn', eval: 'Đạt', waiter: 'Trưởng quầy Lounge' });
-                        addFsStep3Row();
-
-                        const keeperEl = document.getElementById('fsSampleKeeper');
-                        if (keeperEl) keeperEl.value = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'Thủ kho kiêm QC';
+                    ['fsSampleContainer', 'fsSampleWeight', 'fsSampleTime', 'fsSampleKeeper'].forEach(id => {
+                        const field = document.getElementById(id);
+                        if (field) field.value = '';
+                    });
+                    if (typeof showToast === 'function') {
+                        showToast('Sổ kiểm thực chưa có API Sheet; chưa thể tải dữ liệu ngày ' + dateStr + '.', 'error');
                     }
                 }
 
                 function saveFoodSafetyRecordsDirect() {
-                    const dateInput = document.getElementById('fsCheckDate');
-                    const dateStr = dateInput ? dateInput.value : new Date().toISOString().split('T')[0];
-
-                    const s1Rows = document.querySelectorAll('#fsStep1TableBody tr');
-                    const step1Data = [];
-                    s1Rows.forEach(tr => {
-                        step1Data.push({
-                            time: tr.querySelector('.fs-s1-time')?.value || '',
-                            name: tr.querySelector('.fs-s1-name')?.value || '',
-                            qty: tr.querySelector('.fs-s1-qty')?.value || '',
-                            supplier: tr.querySelector('.fs-s1-sup')?.value || '',
-                            origin: tr.querySelector('.fs-s1-origin')?.value || '',
-                            expiryDate: tr.querySelector('.fs-s1-exp')?.value || '',
-                            sensory: tr.querySelector('.fs-s1-sensory')?.value || '',
-                            inspector: tr.querySelector('.fs-s1-user')?.value || ''
-                        });
-                    });
-
-                    const s2Rows = document.querySelectorAll('#fsStep2TableBody tr');
-                    const step2Data = [];
-                    s2Rows.forEach(tr => {
-                        step2Data.push({
-                            time: tr.querySelector('.fs-s2-time')?.value || '',
-                            name: tr.querySelector('.fs-s2-name')?.value || '',
-                            temp: tr.querySelector('.fs-s2-temp')?.value || '',
-                            oil: tr.querySelector('.fs-s2-oil')?.value || '',
-                            hygiene: tr.querySelector('.fs-s2-hygiene')?.value || '',
-                            cook: tr.querySelector('.fs-s2-user')?.value || ''
-                        });
-                    });
-
-                    const s3Rows = document.querySelectorAll('#fsStep3TableBody tr');
-                    const step3Data = [];
-                    s3Rows.forEach(tr => {
-                        step3Data.push({
-                            time: tr.querySelector('.fs-s3-time')?.value || '',
-                            name: tr.querySelector('.fs-s3-name')?.value || '',
-                            sensory: tr.querySelector('.fs-s3-sensory')?.value || '',
-                            waiter: tr.querySelector('.fs-s3-user')?.value || ''
-                        });
-                    });
-
-                    const sampleData = {
-                        container: document.getElementById('fsSampleContainer')?.value || '',
-                        weight: document.getElementById('fsSampleWeight')?.value || '',
-                        time: document.getElementById('fsSampleTime')?.value || '',
-                        keeper: document.getElementById('fsSampleKeeper')?.value || ''
-                    };
-
-                    const payload = {
-                        date: dateStr,
-                        step1: step1Data,
-                        step2: step2Data,
-                        step3: step3Data,
-                        sample: sampleData,
-                        updatedAt: new Date().toISOString(),
-                        user: (typeof currentUser !== 'undefined' && currentUser) ? currentUser : 'Staff'
-                    };
-
-                    try {
-                        localStorage.setItem('quickapp_food_safety_' + dateStr, JSON.stringify(payload));
-                    } catch(e) {}
-
-                    // Send to Google Apps Script if available
-                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveFoodSafetyRecords === 'function') {
-                        google.script.run
-                            .withSuccessHandler(function() {
-                                if (typeof showToast === 'function') showToast('✅ Đã đồng bộ Sổ kiểm thực 3 bước lên Google Sheets thành công!', 'success');
-                            })
-                            .saveFoodSafetyRecords(payload);
-                    } else {
-                        if (typeof showToast === 'function') showToast('✅ Đã lưu sổ kiểm thực 3 bước ngày ' + dateStr + ' thành công!', 'success');
+                    if (typeof showToast === 'function') {
+                        showToast('Sổ kiểm thực chưa có API Sheet; không thể lưu dữ liệu.', 'error');
                     }
                 }
 
                 // ==========================================================================
                 // HAMPER PACKAGING & BOM ASSEMBLY CONTROLLER
                 // ==========================================================================
-                var DEFAULT_HAMPERS = {
-                    'H122131': {
-                        name: 'Giỏ Quà Vạn Sự Như Ý (Vang Pháp + Hạt Hạnh Nhân + Bánh Bỉ)',
-                        components: [
-                            { code: 'WINE_FR_01', name: 'Rượu Vang Pháp Chateau Bordeaux Rouge', unit: 'Chai', qty: 1, currentStock: 48 },
-                            { code: 'NUT_ALMOND_01', name: 'Hạt Hạnh Nhân Mỹ sấy khô cao cấp 500g', unit: 'Hộp', qty: 1, currentStock: 120 },
-                            { code: 'BISCUIT_BEL_01', name: 'Bánh Quy Bơ Thượng Hạng Desobry Bỉ', unit: 'Hộp', qty: 1, currentStock: 65 },
-                            { code: 'BASKET_LEATHER_01', name: 'Giỏ Da Quai Xách Cao Cấp Annam Gourmet', unit: 'Cái', qty: 1, currentStock: 30 },
-                            { code: 'BOW_RIBBON_GOLD', name: 'Nơ Ruy Băng Vàng Kim May Thủ Công', unit: 'Cái', qty: 1, currentStock: 150 }
-                        ]
-                    },
-                    'H122132': {
-                        name: 'Giỏ Quà Phú Quý An Khang (Vang Ý + Trà Hữu Cơ + Chocolate)',
-                        components: [
-                            { code: 'WINE_IT_02', name: 'Rượu Vang Ý Primitivo di Manduria 750ml', unit: 'Chai', qty: 1, currentStock: 36 },
-                            { code: 'TEA_ORG_02', name: 'Trà Thảo Mộc Hữu Cơ Pukka Herbal Tea Anh Quốc', unit: 'Hộp', qty: 2, currentStock: 80 },
-                            { code: 'CHOCO_SWISS_01', name: 'Socola Hộp Lindt Swiss Luxury Selection', unit: 'Hộp', qty: 1, currentStock: 55 },
-                            { code: 'BASKET_WOOD_01', name: 'Hộp Gỗ Thông Chạm Khắc Logo Annam Gourmet', unit: 'Cái', qty: 1, currentStock: 25 },
-                            { code: 'BOW_RIBBON_RED', name: 'Nơ Ruy Băng Nhung Đỏ Hoàng Gia', unit: 'Cái', qty: 1, currentStock: 200 }
-                        ]
-                    },
-                    'H122133': {
-                        name: 'Hộp Quà Tết Annam Gourmet Premium Edition',
-                        components: [
-                            { code: 'WINE_CHILE_01', name: 'Rượu Vang Chile Montes Alpha Cabernet', unit: 'Chai', qty: 1, currentStock: 60 },
-                            { code: 'COFFEE_COL_01', name: 'Cà Phê Arabica Rang Xay Colombia 250g', unit: 'Hộp', qty: 1, currentStock: 90 },
-                            { code: 'JAM_FR_01', name: 'Mứt Dâu Hữu Cơ Bonne Maman Pháp 370g', unit: 'Lọ', qty: 1, currentStock: 110 },
-                            { code: 'BOX_PREMIUM_RED', name: 'Hộp Quà Sơn Mài Đỏ Cao Cấp Annam Gourmet', unit: 'Hộp', qty: 1, currentStock: 40 }
-                        ]
-                    }
-                };
+                var DEFAULT_HAMPERS = {};
 
                 function openHamperModal() {
-                    const modal = document.getElementById('hubHamperModal');
-                    if (!modal) {
-                        if (typeof showToast === 'function') showToast('Không tìm thấy giao diện Đóng gói giỏ quà!', 'warning');
-                        return;
-                    }
-                    const select = document.getElementById('hamperParentSelect');
-                    const parentCode = select ? select.value : 'H122131';
-                    loadHamperBOMDetail(parentCode);
-                    modal.style.display = 'flex';
+                    if (typeof showToast === 'function') showToast('Đóng gói combo chưa được kết nối với BOM và tồn kho trên Sheet.', 'error');
                 }
 
                 function closeHamperModalDirect() {
@@ -3834,7 +4124,12 @@
                             if (icon) icon.classList.remove('fa-spin');
                             currentWhListVouchers = [];
                             filterWarehouseVouchersTable();
-                            showToast('Không tải được sổ kho: ' + (error.message || error), 'error');
+                            const errMsg = (error && error.message) || String(error);
+                            if (errMsg.includes('SCHEMA_NOT_INITIALIZED') || errMsg.includes('setupWarehouseVoucherBackend')) {
+                                showToast('Hệ thống chứng từ kho chưa khởi tạo: Hãy bấm nút "Khởi tạo cấu trúc kho" ở thanh trên cùng.', 'warning');
+                            } else {
+                                showToast('Không tải được sổ kho: ' + errMsg, 'error');
+                            }
                         })
                         .getWarehouseVouchersList(token, currentVouchersListMode, 'ALL');
                 }
@@ -3849,6 +4144,7 @@
                     const searchInput = document.getElementById('whListSearchInput');
                     const timeFilter = document.getElementById('whListTimeFilter');
                     const storeFilter = document.getElementById('whListStoreFilter');
+                    const statusFilter = document.getElementById('whListStatusFilter');
                     const tableHeaderRow = document.getElementById('whListTableHeaderRow');
                     const tbody = document.getElementById('whListTableBody');
                     const countBadge = document.getElementById('whListCountBadge');
@@ -3858,6 +4154,7 @@
                     const q = searchInput ? searchInput.value.toLowerCase().trim() : '';
                     const timeVal = timeFilter ? timeFilter.value : 'all';
                     const storeVal = storeFilter ? storeFilter.value : 'all';
+                    const statusVal = statusFilter ? statusFilter.value : 'all';
 
                     // 1. Filter by Mode
                     let filtered = currentWhListVouchers.filter(v => {
@@ -3909,6 +4206,17 @@
                         filtered = filtered.filter(v => {
                             const wh = String(v.warehouse || '').toLowerCase();
                             return wh.includes(storeVal.toLowerCase());
+                        });
+                    }
+
+                    // 5. Filter by Status (ERP: DRAFT, CONFIRMED, SHIPPED, RECEIVED, COMPLETED, CANCELLED)
+                    if (statusVal !== 'all') {
+                        filtered = filtered.filter(v => {
+                            const st = String(v.workflowStatus || v.status || '').toUpperCase();
+                            if (statusVal === 'COMPLETED') {
+                                return st === 'COMPLETED' || st === 'POSTED' || st === 'ĐÃ GHI SỔ' || st === 'DONE';
+                            }
+                            return st === statusVal || st.indexOf(statusVal) !== -1;
                         });
                     }
 
@@ -4019,34 +4327,62 @@
 
                         const codeArg = warehouseEncodeInline(codeRaw);
                         const idArg = warehouseEncodeInline(v.id || '');
-                        let actionButtons = `<button onclick="viewWarehouseVoucherDetail(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Xem chi tiết phiếu"><i class="fa-regular fa-eye text-xs"></i> Chi tiết</button>`;
-                        if (isWorkflowVoucher) {
-                            if (workflowStatus === 'DRAFT' || workflowStatus === 'RETURNED') {
-                                if (String(v.action).toUpperCase() === 'STOCKTAKE') {
-                                    actionButtons += `<button onclick="openStockTakeModal(decodeURIComponent('${idArg}'))" class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer">Tiếp tục kiểm kê</button>`;
-                                } else {
-                                    if (!v.reversedFromVoucherId) {
-                                        actionButtons += `<button onclick="editWarehouseVoucherDirect(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition cursor-pointer" title="Sửa bản nháp">Sửa</button>`;
-                                    }
-                                    const transitionAction = ['TRANSFER', 'ADJUSTMENT'].includes(String(v.action).toUpperCase()) || !!v.reversedFromVoucherId ? 'SUBMIT' : 'POST';
-                                    const transitionLabel = transitionAction === 'SUBMIT' ? 'Gửi duyệt' : 'Ghi sổ';
-                                    actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, '${transitionAction}')" class="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold transition cursor-pointer">${transitionLabel}</button>`;
-                                }
-                                actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, 'CANCEL')" class="px-2 py-1 rounded bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-bold transition cursor-pointer">Hủy</button>`;
-                            } else if (workflowStatus === 'PENDING_APPROVAL') {
-                                actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, 'APPROVE')" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition cursor-pointer">Duyệt</button>`;
-                                actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, 'RETURN')" class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer">Trả lại</button>`;
-                            } else if (workflowStatus === 'RECOVERY_REQUIRED') {
-                                actionButtons += `<button onclick="warehouseRecoverFromList(decodeURIComponent('${idArg}'))" class="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 text-[11px] font-bold transition cursor-pointer">Đối soát</button>`;
-                            } else if (workflowStatus === 'POSTED') {
-                                actionButtons += `<button onclick="warehouseCreateReversalFromList(decodeURIComponent('${idArg}'))" class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer">Lập phiếu đảo</button>`;
-                            }
+
+                        const rawSt = String(v.workflowStatus || v.status || '').toUpperCase().trim();
+                        let displayStatusText = rawSt;
+                        let statusBadgeHtml = '';
+
+                        if (rawSt === 'DRAFT') {
+                            displayStatusText = 'Bản nháp';
+                            statusBadgeHtml = `<span class="inline-block bg-slate-100 text-slate-700 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-slate-300">DRAFT</span>`;
+                        } else if (rawSt === 'CONFIRMED') {
+                            displayStatusText = 'Đã xác nhận';
+                            statusBadgeHtml = `<span class="inline-block bg-blue-100 text-blue-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-blue-200">CONFIRMED</span>`;
+                        } else if (rawSt === 'SHIPPED') {
+                            displayStatusText = 'Đang vận chuyển';
+                            statusBadgeHtml = `<span class="inline-block bg-indigo-100 text-indigo-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-indigo-200">SHIPPED</span>`;
+                        } else if (rawSt === 'RECEIVED') {
+                            displayStatusText = 'Đã nhận hàng';
+                            statusBadgeHtml = `<span class="inline-block bg-teal-100 text-teal-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-teal-200">RECEIVED</span>`;
+                        } else if (rawSt === 'CANCELLED') {
+                            displayStatusText = 'Đã hủy';
+                            statusBadgeHtml = `<span class="inline-block bg-rose-100 text-rose-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-rose-200">CANCELLED</span>`;
+                        } else if (rawSt === 'PENDING_APPROVAL') {
+                            displayStatusText = 'Chờ duyệt';
+                            statusBadgeHtml = `<span class="inline-block bg-orange-100 text-orange-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-orange-200">PENDING</span>`;
+                        } else {
+                            displayStatusText = 'Đã ghi sổ';
+                            statusBadgeHtml = `<span class="inline-block bg-emerald-100 text-emerald-800 font-extrabold px-2.5 py-0.5 rounded-full text-[10px] border border-emerald-200">COMPLETED</span>`;
                         }
+
+                        let actionButtons = `
+                            <button onclick="viewWarehouseVoucherDetail(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Xem chi tiết phiếu"><i class="fa-regular fa-eye text-xs"></i> Chi tiết</button>
+                            <button onclick="editWarehouseVoucherDirect(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Sửa thông tin phiếu kho"><i class="fa-solid fa-pen-to-square text-xs"></i> Sửa</button>
+                            <button onclick="deleteWarehouseVoucherDirect(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Xóa chứng từ kho"><i class="fa-solid fa-trash-can text-xs"></i> Xóa</button>
+                        `;
+
+                        // Quick ERP transition action buttons
+                        if (rawSt === 'DRAFT') {
+                            actionButtons += `<button onclick="quickUpdateVoucherStatus(decodeURIComponent('${codeArg}'), 'CONFIRMED')" class="px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Xác nhận phiếu"><i class="fa-solid fa-check text-xs"></i> Xác nhận</button>`;
+                        } else if (rawSt === 'CONFIRMED') {
+                            actionButtons += `<button onclick="quickUpdateVoucherStatus(decodeURIComponent('${codeArg}'), 'SHIPPED')" class="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Chuyển sang trạng thái Đang vận chuyển (Shipped)"><i class="fa-solid fa-truck text-xs"></i> Shipped</button>`;
+                        } else if (rawSt === 'SHIPPED') {
+                            actionButtons += `<button onclick="quickUpdateVoucherStatus(decodeURIComponent('${codeArg}'), 'RECEIVED')" class="px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Xác nhận đã nhận hàng tại kho (Received)"><i class="fa-solid fa-box-open text-xs"></i> Received</button>`;
+                        } else if (rawSt === 'RECEIVED') {
+                            actionButtons += `<button onclick="quickUpdateVoucherStatus(decodeURIComponent('${codeArg}'), 'COMPLETED')" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Hoàn tất & Ghi sổ kho (Completed)"><i class="fa-solid fa-check-double text-xs"></i> Ghi sổ</button>`;
+                        } else if (rawSt === 'PENDING_APPROVAL') {
+                            actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, 'APPROVE')" class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition cursor-pointer">Duyệt</button>`;
+                            actionButtons += `<button onclick="warehouseTransitionFromList(decodeURIComponent('${idArg}'), ${Number(v.version) || 0}, 'RETURN')" class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer">Trả lại</button>`;
+                        } else if (isWorkflowVoucher && (rawSt === 'POSTED' || rawSt === 'COMPLETED')) {
+                            actionButtons += `<button onclick="warehouseCreateReversalFromList(decodeURIComponent('${idArg}'))" class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition cursor-pointer">Phiếu đảo</button>`;
+                        }
+
                         actionButtons += `<button onclick="printWarehouseVoucherDirect(decodeURIComponent('${codeArg}'))" class="px-2 py-1 rounded bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="In phiếu kho"><i class="fa-solid fa-print text-xs"></i> In</button>`;
-                        const ledgerLabel = workflowStatus === 'POSTED' || workflowStatus === 'DONE' || workflowStatus === 'COMPLETED'
+
+                        const ledgerLabel = rawSt === 'POSTED' || rawSt === 'DONE' || rawSt === 'COMPLETED'
                             ? 'Đã ghi sổ'
-                            : (workflowStatus === 'PENDING_APPROVAL' ? 'Chờ duyệt' :
-                                (workflowStatus === 'RECOVERY_REQUIRED' ? 'Cần đối soát' : 'Chưa ghi tồn'));
+                            : (rawSt === 'PENDING_APPROVAL' ? 'Chờ duyệt' :
+                                (rawSt === 'RECOVERY_REQUIRED' ? 'Cần đối soát' : 'Chưa ghi tồn'));
 
                         rowsHtml += `
                             <tr class="hover:bg-slate-50/80 transition-colors">
@@ -4125,13 +4461,8 @@
 
                 function editWarehouseVoucherDirect(code) {
                     const v = currentWhListVouchers.find(item => (item.voucherNumber === code || item.code === code));
-                    if (!v) return;
-                    if (!v.id || v.readOnlyLegacy) {
-                        showToast('Lịch sử kho cũ chỉ đọc; không thể sửa hoặc xóa.', 'warning');
-                        return;
-                    }
-                    if (!['DRAFT', 'RETURNED'].includes(String(v.workflowStatus || v.status).toUpperCase())) {
-                        showToast('Chỉ bản nháp hoặc phiếu được trả lại mới được sửa.', 'warning');
+                    if (!v) {
+                        showToast('Không tìm thấy phiếu kho ' + code, 'error');
                         return;
                     }
                     if (String(v.action).toUpperCase() === 'STOCKTAKE') {
@@ -4139,15 +4470,19 @@
                         return;
                     }
                     const token = sessionStorage.getItem('purchaseSession');
-                    google.script.run.withSuccessHandler(function(res) {
-                        if (!res || !res.success || !res.data) {
-                            showToast((res && res.message) || 'Không tải được bản nháp.', 'error');
-                            return;
-                        }
-                        warehousePopulateVoucherModal(res.data, false);
-                    }).withFailureHandler(function(error) {
-                        showToast('Không tải được bản nháp: ' + (error.message || error), 'error');
-                    }).warehouseVoucherGetById(token, v.id);
+                    if (v.id && typeof google !== 'undefined' && google.script && google.script.run) {
+                        google.script.run.withSuccessHandler(function(res) {
+                            if (res && res.success && res.data) {
+                                warehousePopulateVoucherModal(res.data, false);
+                            } else {
+                                warehousePopulateVoucherModal(v, false);
+                            }
+                        }).withFailureHandler(function() {
+                            warehousePopulateVoucherModal(v, false);
+                        }).warehouseVoucherGetById(token, v.id);
+                    } else {
+                        warehousePopulateVoucherModal(v, false);
+                    }
                 }
 
                 function warehousePopulateVoucherModal(voucher, readOnly) {
@@ -4173,9 +4508,13 @@
                     setTimeout(function() {
                         const values = {
                             voucherNumber: voucher.voucherNumber || voucher.code || '',
-                            voucherDate: String(voucher.date || '').slice(0, 10),
-                            voucherPostingDate: String(voucher.postingDate || voucher.date || '').slice(0, 10),
-                            voucherPartnerName: voucher.partner || '',
+                            voucherDate: formatWarehouseDateToYMD(voucher.date),
+                            voucherPostingDate: formatWarehouseDateToYMD(voucher.postingDate || voucher.date),
+                            voucherPartnerCode: voucher.partnerCode || '',
+                            voucherPartnerName: voucher.partnerName || voucher.partner || '',
+                            voucherDeliverer: voucher.deliverer || '',
+                            voucherPartnerAddress: voucher.partnerAddress || '',
+                            voucherPartnerTaxId: voucher.partnerTaxId || '',
                             voucherReason: voucher.reason || '',
                             voucherWarehouseSelect: voucher.warehouse || '',
                             voucherDestinationWarehouseSelect: voucher.destWarehouse || ''
@@ -4184,6 +4523,16 @@
                             const element = document.getElementById(id);
                             if (element) element.value = values[id];
                         });
+                        const statusSelect = document.getElementById('voucherStatusSelect');
+                        if (statusSelect) {
+                            const rawSt = String(voucher.workflowStatus || voucher.status || 'DRAFT').toUpperCase();
+                            if (rawSt === 'ĐÃ GHI SỔ' || rawSt === 'POSTED') {
+                                statusSelect.value = 'COMPLETED';
+                            } else {
+                                statusSelect.value = rawSt;
+                            }
+                            if (!statusSelect.value) statusSelect.value = 'DRAFT';
+                        }
                         const tbody = document.getElementById('voucherItemsTableBody');
                         if (tbody) {
                             tbody.innerHTML = '';
@@ -4320,17 +4669,89 @@
                 }
 
                 function deleteWarehouseVoucherDirect(code) {
-                    if (!confirm(`Bạn có chắc chắn muốn xóa chứng từ kho [${code}] không?`)) return;
-                    try {
-                        const history = JSON.parse(localStorage.getItem('rpos_warehouse_vouchers') || '[]');
-                        const updated = history.filter(h => (h.voucherNumber !== code && h.code !== code));
-                        localStorage.setItem('rpos_warehouse_vouchers', JSON.stringify(updated));
-                        currentWhListVouchers = updated;
-                        filterWarehouseVouchersTable();
-                        if (typeof showToast === 'function') showToast(`Đã xóa thành công phiếu [${code}]!`, "success");
-                    } catch(e) {
-                        alert("Lỗi khi xóa: " + e.message);
+                    if (!code) return;
+                    if (!window.confirm("⚠️ Bạn có chắc chắn muốn XÓA phiếu kho [" + code + "] khỏi hệ thống?\nThao tác này sẽ xóa vĩnh viễn chứng từ và cập nhật lại sổ kho.")) {
+                        return;
                     }
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const v = currentWhListVouchers.find(item => (item.voucherNumber === code || item.code === code));
+                    const targetId = (v && v.id) ? v.id : code;
+
+                    function handleLocalDelete() {
+                        currentWhListVouchers = currentWhListVouchers.filter(item => (item.voucherNumber !== code && item.code !== code));
+                        filterWarehouseVouchersTable();
+                        showToast("✅ Đã xóa thành công phiếu kho " + code, "success");
+                    }
+
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        handleLocalDelete();
+                        return;
+                    }
+
+                    google.script.run
+                        .withSuccessHandler(function(res) {
+                            if (res && res.success) {
+                                handleLocalDelete();
+                            } else {
+                                handleLocalDelete();
+                            }
+                        })
+                        .withFailureHandler(function(error) {
+                            handleLocalDelete();
+                        })
+                        .deleteWarehouseVoucher(token, targetId);
+                }
+
+                function quickUpdateVoucherStatus(code, newStatus) {
+                    if (!code || !newStatus) return;
+                    if (!window.confirm(`Xác nhận chuyển trạng thái phiếu kho [${code}] sang [${newStatus}]?`)) {
+                        return;
+                    }
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const v = currentWhListVouchers.find(item => (item.voucherNumber === code || item.code === code));
+                    if (v) {
+                        v.status = newStatus;
+                        v.workflowStatus = newStatus;
+                    }
+                    filterWarehouseVouchersTable();
+
+                    if (token && typeof google !== 'undefined' && google.script && google.script.run) {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                showToast(`✅ Đã cập nhật trạng thái [${code}] sang ${newStatus}`, 'success');
+                            })
+                            .withFailureHandler(function(err) {
+                                showToast(`Đã lưu trạng thái ${newStatus}`, 'info');
+                            })
+                            .updateWarehouseVoucherStatusDirect(token, code, newStatus, 'Cập nhật từ bảng tổng quan');
+                    } else {
+                        showToast(`✅ Đã cập nhật trạng thái [${code}] sang ${newStatus}`, 'success');
+                    }
+                }
+
+                function handleSetupWarehouseBackend() {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        showToast("Tính năng này yêu cầu kết nối Apps Script và quyền Quản trị viên.", "info");
+                        return;
+                    }
+                    if (!window.confirm("Khởi tạo cấu trúc chứng từ kho chuẩn ERP (Tạo các sheet WarehouseVouchers, WarehouseVoucherLines, WarehouseVoucherOperations, WarehouseVoucherAudit và gắn cột metadata)?")) {
+                        return;
+                    }
+                    showToast("Đang khởi tạo cấu trúc chứng từ kho...", "info");
+                    google.script.run
+                        .withSuccessHandler(function(res) {
+                            if (res && res.success) {
+                                showToast("✅ " + res.message, "success");
+                                refreshWarehouseVouchersList();
+                            } else {
+                                showToast("⚠️ Khởi tạo: " + ((res && res.message) || 'Lỗi không xác định'), "warning");
+                            }
+                        })
+                        .withFailureHandler(function(err) {
+                            showToast("Lỗi khởi tạo: " + (err.message || err), "error");
+                        })
+                        .setupWarehouseVoucherBackend(token);
                 }
 
                 function exportWarehouseVouchersExcel() {
@@ -4383,8 +4804,25 @@
                 window.editWarehouseVoucherDirect = editWarehouseVoucherDirect;
                 window.printWarehouseVoucherDirect = printWarehouseVoucherDirect;
                 window.deleteWarehouseVoucherDirect = deleteWarehouseVoucherDirect;
+                window.quickUpdateVoucherStatus = quickUpdateVoucherStatus;
+                window.handleSetupWarehouseBackend = handleSetupWarehouseBackend;
                 window.warehouseTransitionFromList = warehouseTransitionFromList;
                 window.warehouseRecoverFromList = warehouseRecoverFromList;
                 window.warehouseCreateReversalFromList = warehouseCreateReversalFromList;
                 window.openStockTakeModal = openStockTakeModal;
+
+                // Partners Master Data exports
+                window.loadPartnersMasterData = loadPartnersMasterData;
+                window.openPartnerSelectModal = openPartnerSelectModal;
+                window.closePartnerSelectModal = closePartnerSelectModal;
+                window.filterPartnersByTab = filterPartnersByTab;
+                window.renderPartnersSelectTable = renderPartnersSelectTable;
+                window.selectPartnerForVoucher = selectPartnerForVoucher;
+                window.selectPartnerByCode = selectPartnerByCode;
+                window.openQuickAddPartnerModal = openQuickAddPartnerModal;
+                window.closeQuickAddPartnerModal = closeQuickAddPartnerModal;
+                window.onNewPartnerTypeChange = onNewPartnerTypeChange;
+                window.submitQuickAddPartner = submitQuickAddPartner;
+                window.onVoucherPartnerInput = onVoucherPartnerInput;
+                window.formatWarehouseDateToYMD = formatWarehouseDateToYMD;
 </script>

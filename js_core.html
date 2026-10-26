@@ -4,10 +4,21 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 let currentSessionId = 1; // ID của bảng đang mở
                 var currentDiscount = { type: 'NONE', value: 0, name: '' };
                 let productCache = [];
+                var localProductCache = [];
                 let isDataReady = false;
                 let currentUser = null;
                 let currentRole = null;
                 let storeConfig = null;
+                let systemConfig = null;
+                try {
+                    const cachedSystemCfg = localStorage.getItem('erp_vat_tax_settings');
+                    if (cachedSystemCfg) {
+                        systemConfig = JSON.parse(cachedSystemCfg);
+                        window.systemConfig = systemConfig;
+                        storeConfig = Object.assign({}, systemConfig);
+                        window.storeConfig = storeConfig;
+                    }
+                } catch(e) {}
                 const MAX_IMAGES = 5;
                 // --- BIẾN QUẢN LÝ PHÂN TRANG KHO ---
                 // --- BIẾN QUẢN LÝ KHO ---
@@ -33,29 +44,228 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 };
 
-                // DANH SÁCH TÀI KHOẢN NGƯỜI DÙNG TỪ SHEET USERS
-                var SYSTEM_USERS_DATABASE = [
-                    { username: 'Phú Nguyễn', password: '0903432567', role: 'admin', store: 'RGSTBP', storeName: 'Phú Nguyễn (Admin)', email: 'phu.nh@annam-gourmet.com' },
-                    { username: 'HOÀNG TUẤN PHONG', password: '123456', role: 'user', store: 'RGSTBP', storeName: 'Store Hanoi Centre', email: 'phong.hoang@annam-gourmet.com' },
-                    { username: 'Store Hanoi Centre', password: '123456', role: 'user', store: 'RGSTBP', storeName: 'Store Hanoi Centre', email: 'admin.tb@annam-gourmet.com' },
-                    { username: 'Store Syrena', password: '123456', role: 'user', store: 'RGSHN', storeName: 'Store Syrena', email: 'admin.ghn@annam-gourmet.com' },
-                    { username: 'Store VCP Long_Biên', password: 'agm12345', role: 'user', store: 'RGSVLB', storeName: 'Store VCP Long Biên', email: 'admin.lbghn@annam-gourmet.com' },
-                    { username: 'Store Hai Bà Trưng', password: '123456', role: 'user', store: 'RGSHBT', storeName: 'Store Hai Bà Trưng', email: 'hbt@annam-gourmet.com' },
-                    { username: 'Store An Phú', password: '123456', role: 'user', store: 'RGSAP', storeName: 'Store An Phú', email: 'ap@annam-gourmet.com' },
-                    { username: 'Store Phú Mỹ Hưng', password: '123456', role: 'user', store: 'RGSPMH', storeName: 'Store Phú Mỹ Hưng', email: 'pmh@annam-gourmet.com' },
-                    { username: 'Store Saigon Centre', password: '123456', role: 'user', store: 'RGSTAKA', storeName: 'Store Saigon Centre', email: 'sc@annam-gourmet.com' },
-                    { username: 'Store Feliz Vista', password: '123456', role: 'user', store: 'RGSFLIZ', storeName: 'Store Feliz Vista', email: 'feliz@annam-gourmet.com' },
-                    { username: 'Store Estella', password: '123456', role: 'user', store: 'RGSEST', storeName: 'Store Estella', email: 'estella@annam-gourmet.com' },
-                    { username: 'Store Q2 Thảo Điền', password: '123456', role: 'user', store: 'RGSQ2', storeName: 'Store Q2 Thảo Điền', email: 'q2@annam-gourmet.com' },
-                    { username: 'Store Saigon Pearl', password: '123456', role: 'user', store: 'RGSSGP', storeName: 'Store Saigon Pearl', email: 'sgp@annam-gourmet.com' },
-                    { username: 'Store Ascentia', password: '123456', role: 'user', store: 'RGSAST', storeName: 'Store Ascentia', email: 'ascentia@annam-gourmet.com' },
-                    { username: 'Store Landmark', password: '123456', role: 'user', store: 'RGSLMK', storeName: 'Store Landmark', email: 'landmark@annam-gourmet.com' },
-                    { username: 'Store Nguyễn Văn Trỗi', password: '123456', role: 'user', store: 'RGSNVT', storeName: 'Store Nguyễn Văn Trỗi', email: 'nvt@annam-gourmet.com' },
-                    { username: 'Store Socar SaLa', password: '123456', role: 'user', store: 'SSGNASOS', storeName: 'Store Socar SaLa', email: 'ssl@annam-gourmet.com' },
-                    { username: 'Store Thảo Điền Green', password: '123456', role: 'user', store: 'RGSTDG', storeName: 'Store Thảo Điền Green', email: 'tdg@annam-gourmet.com' },
-                    { username: 'admin', password: '123', role: 'admin', store: 'ALL', storeName: 'Hệ Thống Tổng (Admin)', email: 'admin@annam-gourmet.com' }
-                ];
+                // Fallback showToast if not yet initialized by pos module
+                window.showToast = window.showToast || function(m, t = 'info') {
+                    const x = document.getElementById('toast');
+                    if (x) {
+                        x.innerText = m;
+                        x.className = "show " + t;
+                        setTimeout(() => {
+                            if (x.className && x.className.includes("show")) {
+                                x.className = x.className.replace("show", "").trim();
+                            }
+                        }, 3000);
+                    } else {
+                        console.log(`[Toast - ${t}]:`, m);
+                    }
+                };
+
+                // ==========================================================================
+                // SEQUENTIAL MODAL MANAGER (CƠ CHẾ QUẢN LÝ MÀN HÌNH POPUP TUẦN TỰ & CHỐNG TREO)
+                // ==========================================================================
+                const SequentialModalManager = {
+                    isTransitioning: false,
+                    lastOpenTime: 0,
+                    transitionTimeout: null,
+
+                    // Danh sách toàn bộ các Modal / Màn hình làm việc chính (Chỉ mở 1 màn hình tại 1 thời điểm)
+                    PRIMARY_MODALS: [
+                        { id: 'settingsModal', title: 'Cấu Hình Hệ Thống (ERP Dynamic Core Settings)' },
+                        { id: 'storeConfigManagementModal', title: 'Mạng Lưới Chi Nhánh & Kho Hàng ERP' },
+                        { id: 'gsheetsSyncCenterModal', title: 'Trung Tâm Đồng Bộ Google Sheets & Cloud ERP' },
+                        { id: 'backupRestoreModal', title: 'Trung Tâm Sao Lưu & Phục Hồi Hệ Thống' },
+                        { id: 'auditLogModal', title: 'Nhật Ký Hệ Thống & Kiểm Toán An Toàn (Audit Log)' },
+                        { id: 'hubModulePermissionsModal', title: 'Phân Quyền & Mở Khóa Module' },
+                        { id: 'posFunctionLocksModal', title: 'Khóa & Bảo Mật Chức Năng POS' },
+                        { id: 'columnConfigModal', title: 'Ánh Xạ Cột Master Data (Column Mapping)' },
+                        { id: 'journalModal', title: 'Nhật Ký Bán Hàng & Hóa Đơn (Journal)' },
+                        { id: 'warehouseVoucherModal', title: 'Phiếu Kho Xuất / Nhập / Chuyển' },
+                        { id: 'warehouseVoucherListModal', title: 'Danh Sách Chứng Từ Kho' },
+                        { id: 'movementModal', title: 'Điều Chuyển Kho Movement' },
+                        { id: 'salesCustomersModal', title: 'Danh Sách Khách Hàng B2B/VIP' },
+                        { id: 'salesOrdersModal', title: 'Quản Lý Đơn Đặt Hàng' },
+                        { id: 'salesQuotesModal', title: 'Báo Giá Khách Hàng' },
+                        { id: 'quoteModal', title: 'Báo Giá Bán Hàng' },
+                        { id: 'employeeManagementModal', title: 'Quản Lý Nhân Viên & Phân Ca' },
+                        { id: 'vendorDirectoryModal', title: 'Danh Mục Nhà Cung Cấp' },
+                        { id: 'purchaseOrderListModal', title: 'Đơn Mua Hàng PO' },
+                        { id: 'minMaxOrderModal', title: 'Tính Min/Max Đặt Hàng (Import Sale)' },
+                        { id: 'accountingCashBookModal', title: 'Sổ Quỹ Tiền Mặt' },
+                        { id: 'reportsTimeRevenueModal', title: 'Báo Cáo Doanh Thu' },
+                        { id: 'promotionsPriceListModal', title: 'Bảng Giá Khuyến Mãi' },
+                        { id: 'hubNotificationsModal', title: 'Thông Báo Hệ Thống' },
+                        { id: 'hubExportModal', title: 'Trung Tâm Xuất Dữ Liệu' },
+                        { id: 'hubAddAssignmentModal', title: 'Tạo Lịch Trực / Phân Công' },
+                        { id: 'hubQuickCreateModal', title: 'Tạo Nhanh Giao Việc' },
+                        { id: 'hubStoreInfoModal', title: 'Thông Tin Cửa Hàng & Chi Nhánh' },
+                        { id: 'hubUserProfileModal', title: 'Hồ Sơ Tài Khoản' }
+                    ],
+
+                    // Phân cấp: Các Sub-Modal con hợp lệ được phép mở đè lên Modal cha
+                    SUB_MODAL_PARENTS: {
+                        'branchEditorModal': 'storeConfigManagementModal',
+                        'auditPayloadModal': 'auditLogModal',
+                        'hubModulePermissionsModal': '*', // Cho phép mở từ Settings modal, Dashboard hoặc bất kỳ đâu
+                        'minMaxOrderModal': '*',           // Cho phép mở từ Dashboard, PO List hoặc bất kỳ đâu
+                        'posFunctionLocksModal': '*',      // Cho phép mở từ Settings modal, Dashboard hoặc bất kỳ đâu
+                        'rposManagerPinModal': '*',        // Cho phép mọi nơi khi cần xác nhận PIN
+                        'customModal': '*',                // Hộp thoại xác nhận toàn cục
+                        'alertModal': '*',                 // Hộp thoại thông báo toàn cục
+                        'confirmModal': '*'                // Hộp thoại xác nhận
+                    },
+
+                    // Kiểm tra xem một phần tử DOM có thực sự đang hiển thị trên màn hình
+                    isElementVisible(el) {
+                        if (!el) return false;
+                        if (el.classList.contains('hidden')) return false;
+                        const style = el.style;
+                        if (style.display === 'none') return false;
+                        if (style.display === 'flex' || style.display === 'block' || style.display === 'grid') return true;
+
+                        try {
+                            const comp = window.getComputedStyle(el);
+                            return comp.display !== 'none' && comp.visibility !== 'hidden' && comp.opacity !== '0';
+                        } catch (e) {
+                            return false;
+                        }
+                    },
+
+                    // Lấy màn hình chính đang mở hiện tại
+                    getActiveModal() {
+                        for (const item of this.PRIMARY_MODALS) {
+                            const el = document.getElementById(item.id);
+                            if (el && this.isElementVisible(el)) {
+                                return { id: item.id, element: el, title: item.title };
+                            }
+                        }
+                        const mqModals = document.querySelectorAll('.mq-fullscreen-modal');
+                        for (const el of mqModals) {
+                            if (this.isElementVisible(el)) {
+                                const titleEl = el.querySelector('h1, h2, h3, .mq-title, .modal-title');
+                                const title = titleEl ? titleEl.innerText.trim() : (el.id || 'Cửa sổ chức năng');
+                                return { id: el.id, element: el, title: title };
+                            }
+                        }
+                        return null;
+                    },
+
+                    // Tra cứu tiêu đề thân thiện
+                    getModalTitle(modalId) {
+                        const found = this.PRIMARY_MODALS.find(m => m.id === modalId);
+                        if (found) return found.title;
+                        const el = document.getElementById(modalId);
+                        if (el) {
+                            const titleEl = el.querySelector('h1, h2, h3, .mq-title, .modal-title');
+                            if (titleEl && titleEl.innerText.trim()) return titleEl.innerText.trim();
+                        }
+                        return modalId;
+                    },
+
+                    // Làm nổi bật nút Đóng / Quay lại của màn hình đang mở để hướng dẫn người dùng
+                    highlightActiveModal(activeEl) {
+                        if (!activeEl) return;
+                        const backBtn = activeEl.querySelector('.mq-btn-back, .btn-close, button[onclick*="close"], .hub-icon-btn');
+                        const targetToAnimate = backBtn || activeEl;
+                        targetToAnimate.classList.remove('modal-shake-highlight');
+                        void targetToAnimate.offsetWidth; // Force reflow
+                        targetToAnimate.classList.add('modal-shake-highlight');
+                        setTimeout(() => {
+                            targetToAnimate.classList.remove('modal-shake-highlight');
+                            this.isTransitioning = false;
+                        }, 600);
+                    },
+
+                    // Biến ghi nhớ ID modal vừa được phê duyệt trong cùng chu kỳ gọi hàm
+                    _approvedModalId: null,
+
+                    // Kiểm tra và cấp phép mở màn hình trực tiếp
+                    canOpenDirectly(targetModalId, customTitle) {
+                        // 0. Nếu chính modal này vừa được requestOpen phê duyệt trong cùng luồng thực thi
+                        if (this._approvedModalId && this._approvedModalId === targetModalId) {
+                            return true;
+                        }
+
+                        const now = Date.now();
+                        // 1. Chống click dồn dập do giật lag mạng / hàng đợi sự kiện (Throttling 200ms)
+                        if (this.isTransitioning || (now - this.lastOpenTime < 200)) {
+                            console.warn(`[SequentialModalManager] Đã loại bỏ click dồn do hệ thống đang bận chuyển cảnh (${targetModalId})`);
+                            return false;
+                        }
+
+                        // 2. Kiểm tra xem có màn hình chính nào đang mở hay không
+                        const active = this.getActiveModal();
+                        if (active) {
+                            // Nếu chính màn hình này đang mở thì bỏ qua
+                            if (active.id === targetModalId) {
+                                return true;
+                            }
+                            // Cho phép Sub-Modal hợp lệ của Modal cha đang mở
+                            const parentAllowed = this.SUB_MODAL_PARENTS[targetModalId];
+                            if (parentAllowed === '*' || parentAllowed === active.id) {
+                                this.isTransitioning = true;
+                                this.lastOpenTime = now;
+                                if (this.transitionTimeout) clearTimeout(this.transitionTimeout);
+                                this.transitionTimeout = setTimeout(() => { this.isTransitioning = false; }, 200);
+                                return true;
+                            }
+
+                            // Có màn hình chính khác đang mở: TUYỆT ĐỐI CHẶN MỞ ĐỒNG THỜI
+                            const activeTitle = active.title || this.getModalTitle(active.id);
+                            const targetTitle = customTitle || this.getModalTitle(targetModalId);
+
+                            if (typeof showToast === 'function') {
+                                showToast(`⚠️ Màn hình [${activeTitle}] đang mở. Vui lòng đóng màn hình hiện tại trước khi mở [${targetTitle}]!`, 'warning');
+                            }
+                            this.highlightActiveModal(active.element);
+                            return false;
+                        }
+
+                        // Đủ điều kiện mở: Đặt khóa chuyển cảnh tạm thời 250ms
+                        this.isTransitioning = true;
+                        this.lastOpenTime = now;
+                        if (this.transitionTimeout) clearTimeout(this.transitionTimeout);
+                        this.transitionTimeout = setTimeout(() => { this.isTransitioning = false; }, 250);
+                        return true;
+                    },
+
+                    // Yêu cầu mở màn hình an toàn có kèm Callback thực thi
+                    requestOpen(targetModalId, openCallback, customTitle) {
+                        if (!this.canOpenDirectly(targetModalId, customTitle)) {
+                            return false;
+                        }
+                        this._approvedModalId = targetModalId;
+                        if (typeof openCallback === 'function') {
+                            try {
+                                openCallback();
+                            } catch (err) {
+                                console.error(`[SequentialModalManager] Lỗi thực thi mở màn hình ${targetModalId}:`, err);
+                                this.isTransitioning = false;
+                                this._approvedModalId = null;
+                                return false;
+                            }
+                        }
+                        this._approvedModalId = null;
+                        return true;
+                    },
+
+                    // Thông báo màn hình đã đóng hoàn toàn -> Giải phóng khóa để cho phép mở màn hình tiếp theo
+                    notifyClosed(modalId) {
+                        this.isTransitioning = false;
+                        this._approvedModalId = null;
+                        this.lastOpenTime = 0;
+                        if (this.transitionTimeout) {
+                            clearTimeout(this.transitionTimeout);
+                            this.transitionTimeout = null;
+                        }
+                    }
+                };
+
+                window.SequentialModalManager = SequentialModalManager;
+                // User and warehouse identities are loaded only from the configured Sheets.
+                var SYSTEM_USERS_DATABASE = [];
                 window.SYSTEM_USERS_DATABASE = SYSTEM_USERS_DATABASE;
+                var MASTER_CONFIG_WAREHOUSE_STORES = [];
+                window.MASTER_CONFIG_WAREHOUSE_STORES = MASTER_CONFIG_WAREHOUSE_STORES;
 
                 var invCurrentDataSet = []; // Dữ liệu gốc từ Server
                 var invFilteredData = [];   // Dữ liệu sau khi tìm kiếm
@@ -113,7 +323,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     // 4. Khởi tạo tính năng Đa Báo Giá
                     if (typeof initSessions === 'function') initSessions();
 
-                    // 5. QUAN TRỌNG: Tải ngay cấu hình Store nếu đã có user trong localStorage
                     const storedUser = localStorage.getItem('currentUser');
                     const activeToken = sessionStorage.getItem('purchaseSession');
                     if (storedUser && activeToken) {
@@ -121,7 +330,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             updateHubUserStoreUI();
                         }
                         if (typeof loadStoreConfigJS === 'function') {
-                            loadStoreConfigJS(); // Gọi hàm tải cấu hình
+                            loadStoreConfigJS();
                         }
                     }
                 };
@@ -146,31 +355,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 // Phải khai báo ở đây thì tất cả các hàm bên dưới mới nhìn thấy được
                 var localProductCache = [];
 
-                // Hàm tải cache (Chạy ngay khi mở web)
-                document.addEventListener('DOMContentLoaded', function () {
-                    if (typeof showToast === 'function') showToast("Đang đồng bộ dữ liệu...", "info");
-
-                    if (typeof google !== 'undefined' && google.script && google.script.run) {
-                        google.script.run
-                            .withSuccessHandler(function (data) {
-                                if (data && Array.isArray(data) && data.length > 0) {
-                                    localProductCache = data;
-                                    productCache = data;
-                                    window.localProductCache = data;
-                                    window.productCache = data;
-                                    isDataReady = true;
-                                    try {
-                                        localStorage.setItem('localProductCache', JSON.stringify(data));
-                                    } catch(e) {}
-                                }
-                                if (typeof showToast === 'function') showToast(`Đã tải xong ${localProductCache.length} sản phẩm!`, "success");
-                            })
-                            .withFailureHandler(function (err) {
-                                if (typeof showToast === 'function') showToast("Lỗi tải dữ liệu: " + err.message, "error");
-                            })
-                            .getAllDataForCache();
-                    }
-                });
                 /* ========================================= */
                 // 4. Khởi tạo tính năng Đa Bảng Báo Giá (Multi-Session)
                 // Hàm này sẽ tạo bảng đầu tiên nếu chưa có và render giao diện tab
@@ -251,7 +435,49 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.alert = function (message) {
                     openAlertModal(message);
                 };
-                // --- HÀM TẢI CẤU HÌNH TỪ SERVER ---
+                // --- HÀM TẢI CẤU HÌNH TỪ BẢNG CONFIG_SYSTEM & STORECONFIGS ---
+                function applySystemConfigToClient(cfg) {
+                    if (!cfg) return;
+                    systemConfig = cfg;
+                    window.systemConfig = cfg;
+                    storeConfig = Object.assign(window.storeConfig || {}, cfg);
+                    window.storeConfig = storeConfig;
+
+                    try {
+                        localStorage.setItem('erp_vat_tax_settings', JSON.stringify(cfg));
+                    } catch(e) {}
+
+                    if (cfg.bankAccount) {
+                        try {
+                            localStorage.setItem('rpos_bank_config', JSON.stringify({
+                                bankBin: cfg.bankBin || '970422',
+                                bankName: cfg.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)',
+                                bankAccount: cfg.bankAccount || '0909123456',
+                                accountHolder: cfg.accountHolder || cfg.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI'
+                            }));
+                        } catch(e) {}
+                    }
+
+                    const branch = cfg.tradeName || cfg.branchName;
+                    if (branch) {
+                        window.currentUserStoreName = branch;
+                        try { localStorage.setItem('currentStoreName', branch); } catch(e) {}
+                        if (typeof updateHubUserStoreUI === 'function') {
+                            updateHubUserStoreUI({ storeName: branch });
+                        }
+                    }
+
+                    const curBadge = document.getElementById('mqHeaderCurrency');
+                    if (curBadge && cfg.functionalCurrency) {
+                        curBadge.innerText = cfg.functionalCurrency;
+                    }
+
+                    if (typeof populateSettingsFormFromConfig === 'function') {
+                        populateSettingsFormFromConfig(cfg);
+                    }
+                }
+                window.applySystemConfigToClient = applySystemConfigToClient;
+
                 function loadStoreConfigJS() {
                     // Lấy user từ biến toàn cục hoặc localStorage
                     const userToLoad = currentUser || localStorage.getItem('currentUser');
@@ -259,10 +485,22 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!userToLoad || !token || typeof google === 'undefined' || !google.script || !google.script.run) return;
 
+                    // 1. Kéo cấu hình hệ thống tập trung từ bảng Config_System
+                    if (typeof google.script.run.getSystemConfig === 'function') {
+                        google.script.run.withSuccessHandler(sysCfg => {
+                            if (sysCfg) {
+                                applySystemConfigToClient(sysCfg);
+                            }
+                        }).withFailureHandler(err => {
+                            console.warn('Lỗi gọi getSystemConfig:', err);
+                        }).getSystemConfig();
+                    }
+
+                    // 2. Kéo cấu hình cửa hàng
                     google.script.run.withSuccessHandler(cfg => {
                         if (cfg) {
-                            storeConfig = cfg; // Cập nhật biến toàn cục
-                            window.storeConfig = cfg;
+                            storeConfig = Object.assign(window.storeConfig || {}, cfg); // Cập nhật biến toàn cục
+                            window.storeConfig = storeConfig;
                             if (cfg.bankAccount) {
                                 try {
                                     localStorage.setItem('rpos_bank_config', JSON.stringify({
@@ -429,16 +667,27 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     sessionStorage.removeItem('purchaseSession');
 
 
-                    // 2. Bắt buộc hiện màn hình Login
+                    // 2. Bắt buộc hiện màn hình Login & Khóa các module
+                    document.body.classList.add('in-login');
                     const loginLayer = document.getElementById('loginLayer');
                     if (loginLayer) {
                         loginLayer.style.display = 'flex'; // Hiện Login
                     }
 
-                    // 3. Ẩn nút Cài đặt (vì chưa đăng nhập)
+                    // 3. Ẩn nút Cài đặt & Trợ lý AI (vì chưa đăng nhập)
                     const btnSettings = document.getElementById('btnSettings');
                     if (btnSettings) {
                         btnSettings.style.display = 'none';
+                    }
+                    const agAiL = document.getElementById('agAiLauncher');
+                    if (agAiL) agAiL.style.setProperty('display', 'none', 'important');
+                    const agAiP = document.getElementById('agAiPanel');
+                    if (agAiP) {
+                        agAiP.classList.remove('is-open');
+                        agAiP.style.setProperty('display', 'none', 'important');
+                    }
+                    if (window.AnnamAi && typeof window.AnnamAi.close === 'function') {
+                        try { window.AnnamAi.close(); } catch (e) {}
                     }
 
                     // (Tùy chọn) Nếu bạn muốn xóa luôn thông tin trong bộ nhớ để sạch sẽ:
@@ -564,7 +813,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.updatePosEmptyState = updatePosEmptyState;
 
-                // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
                 const PRODUCT_CACHE_DATABASE = 'quickapp-product-cache';
                 const PRODUCT_CACHE_STORE = 'products';
                 const PRODUCT_CACHE_KEY = 'all';
@@ -664,13 +912,73 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
 
                 // --- HÀM TẢI DỮ LIỆU THÔNG MINH (CÓ CACHE) ---
-                function loadDataWithCache() {
+                function buildProductCacheIndex(products) {
+                    const index = Object.create(null);
+                    if (!Array.isArray(products)) return index;
+                    for (let idx = 0; idx < products.length; idx++) {
+                        const p = products[idx];
+                        if (!p) continue;
+                        const pI = String(p.i || p.id || p.code || '').trim().toLowerCase();
+                        const pB = String(p.b || p.barcode || '').trim().toLowerCase();
+                        const pRaw = String(p.rawId || '').trim().toLowerCase();
+                        if (pI) {
+                            if (!index[pI]) index[pI] = p;
+                            const noDot = pI.replace(/\.0+$/, '');
+                            if (noDot && !index[noDot]) index[noDot] = p;
+                            const noZero = noDot.replace(/^0+/, '');
+                            if (noZero && !index[noZero]) index[noZero] = p;
+                        }
+                        if (pB) {
+                            if (!index[pB]) index[pB] = p;
+                            const noDotB = pB.replace(/\.0+$/, '');
+                            if (noDotB && !index[noDotB]) index[noDotB] = p;
+                            const noZeroB = noDotB.replace(/^0+/, '');
+                            if (noZeroB && !index[noZeroB]) index[noZeroB] = p;
+                        }
+                        if (pRaw && !index[pRaw]) index[pRaw] = p;
+                    }
+                    window._productCacheIndex = index;
+                    window._productCacheIndexedList = products;
+                    return index;
+                }
+                window.buildProductCacheIndex = buildProductCacheIndex;
+
+                function findProductFast(code, list) {
+                    if (!code) return null;
+                    const rawCode = String(code).trim().toLowerCase();
+                    if (!rawCode) return null;
+                    const targetList = Array.isArray(list) && list.length > 0
+                        ? list
+                        : (Array.isArray(productCache) && productCache.length > 0 ? productCache : localProductCache);
+                    if (!Array.isArray(targetList) || targetList.length === 0) return null;
+                    const index = (window._productCacheIndexedList === targetList && window._productCacheIndex)
+                        ? window._productCacheIndex
+                        : buildProductCacheIndex(targetList);
+                    const cleanSearch = rawCode.replace(/^ms\s+d365\s+fo\s+/i, '').trim();
+                    const noDot = cleanSearch.replace(/\.0+$/, '');
+                    const noZero = noDot.replace(/^0+/, '');
+                    return index[rawCode] || index[cleanSearch] || (noDot ? index[noDot] : null) || (noZero ? index[noZero] : null) || null;
+                }
+                window.findProductFast = findProductFast;
+
+                function applyLoadedProductCache(rawProducts) {
+                    const normalized = normalizeProductCacheRecords(rawProducts);
+                    buildProductCacheIndex(normalized);
+                    productCache = normalized;
+                    localProductCache = normalized;
+                    window.productCache = normalized;
+                    window.localProductCache = normalized;
+                    isDataReady = true;
+                    return normalized;
+                }
+
+                function loadDataWithCache(forceRefresh) {
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
                     const barcodeInput = document.getElementById('barcodeInput');
 
-                    // 1. STALE-WHILE-REVALIDATE: Nạp ngay từ LocalStorage để POS/Scanner hoạt động tức thì
+                    // 1. Nạp nhanh từ LocalStorage nếu có
                     let saved = null;
                     try {
                         saved = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
@@ -681,139 +989,128 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         try {
                             const parsed = JSON.parse(saved);
                             if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-                                const normalized = normalizeProductCacheRecords(parsed);
-                                productCache = normalized;
-                                localProductCache = normalized;
-                                window.productCache = normalized;
-                                window.localProductCache = normalized;
-                                isDataReady = true;
-                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã - Đang đồng bộ ngầm...)`;
+                                const normalized = applyLoadedProductCache(parsed);
+                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã)`;
                             }
                         } catch (error) {
                             console.warn('Cache LocalStorage cũ không hợp lệ:', error);
                         }
                     }
 
-                    let serverCacheLoaded = false;
-                    let serverFetchFinished = false;
-                    readProductCacheFromIndexedDB().then(cached => {
-                        if (!serverCacheLoaded && Array.isArray(cached)) {
-                            const normalized = normalizeProductCacheRecords(cached);
-                            productCache = normalized;
-                            localProductCache = normalized;
-                            window.productCache = normalized;
-                            window.localProductCache = normalized;
-                            isDataReady = true;
-                            updatePosEmptyState(true);
-                            if (statusText) {
-                                statusText.innerHTML = serverFetchFinished
-                                    ? `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${normalized.length} mã).`
-                                    : `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã - Đang đồng bộ ngầm...)`;
-                            }
+                    const fetchFromServer = () => {
+                        // Chống gọi trùng lặp song song
+                        if (window._isFetchingProductCache) {
+                            console.log("getAllDataForCache đang chạy ngầm, bỏ qua yêu cầu trùng lặp.");
+                            return;
                         }
-                    }).catch(error => {
-                        console.warn('Không đọc được cache IndexedDB:', error);
-                    });
+                        window._isFetchingProductCache = true;
 
-                    // Chống gọi trùng lặp song song
-                    if (window._isFetchingProductCache) {
-                        console.log("getAllDataForCache đang chạy ngầm, bỏ qua yêu cầu trùng lặp.");
+                        // Cập nhật thanh tiến trình
+                        if (progressBar) {
+                            progressBar.style.width = "40%";
+                            if (dataStatusLayer && !isDataReady) dataStatusLayer.style.display = 'block';
+                        }
+
+                        // 2. GỌI SERVER (APPS SCRIPT)
+                        if (typeof google !== 'undefined' && google.script && google.script.run) {
+                            google.script.run
+                                .withSuccessHandler((data) => {
+                                    window._isFetchingProductCache = false;
+                                    if (!Array.isArray(data)) {
+                                        const error = new Error('Phản hồi danh mục sản phẩm không hợp lệ.');
+                                        console.error('Lỗi getAllDataForCache:', error);
+                                        if (statusText) statusText.innerText = error.message;
+                                        if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                        return;
+                                    }
+
+                                    const normalized = applyLoadedProductCache(data);
+
+                                    // 3. Cập nhật giao diện khi hoàn tất
+                                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Đã tải ${normalized.length} mã; đang lưu cache...`;
+                                    if (progressBar) progressBar.style.width = "100%";
+
+                                    if (dataStatusLayer) {
+                                        setTimeout(() => {
+                                            if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                        }, 400);
+                                    }
+
+                                    updatePosEmptyState(true);
+                                    if (barcodeInput) {
+                                        barcodeInput.focus();
+                                    }
+
+                                    writeProductCacheToIndexedDB(normalized).then(() => {
+                                        if (statusText && productCache === normalized) {
+                                            statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${normalized.length} mã).`;
+                                        }
+                                    }).catch(error => {
+                                        console.error('Không lưu được cache IndexedDB:', error);
+                                        if (statusText && productCache === normalized) {
+                                            statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Đã tải ${normalized.length} mã; không lưu được cache ngoại tuyến.`;
+                                        }
+                                    });
+                                })
+                                .withFailureHandler((err) => {
+                                    window._isFetchingProductCache = false;
+                                    console.error("Lỗi getAllDataForCache:", err);
+                                    if (isDataReady && productCache.length > 0) {
+                                        if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                    } else {
+                                        if (statusText) {
+                                            statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
+                                            statusText.style.color = "#ef4444";
+                                        }
+                                    }
+                                    if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                })
+                                .getAllDataForCache();
+                        } else {
+                            window._isFetchingProductCache = false;
+                            // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
+                            applyLoadedProductCache([
+                                { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+                                { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
+                                { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
+                                { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
+                                { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
+                                { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
+                                { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
+                                { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample' }
+                            ]);
+                            if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
+                            if (progressBar) progressBar.style.width = "100%";
+                            if (dataStatusLayer) {
+                                setTimeout(() => {
+                                    if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                }, 400);
+                            }
+                            updatePosEmptyState(true);
+                        }
+                    };
+
+                    if (forceRefresh) {
+                        fetchFromServer();
                         return;
                     }
-                    window._isFetchingProductCache = true;
 
-                    // Cập nhật thanh tiến trình
-                    if (progressBar) {
-                        progressBar.style.width = "40%";
-                        if (dataStatusLayer && !isDataReady) dataStatusLayer.style.display = 'block';
-                    }
-
-                    // 2. GỌI SERVER (APPS SCRIPT)
-                    if (typeof google !== 'undefined' && google.script && google.script.run) {
-                        google.script.run
-                            .withSuccessHandler((data) => {
-                                window._isFetchingProductCache = false;
-                                serverFetchFinished = true;
-                                if (!Array.isArray(data)) {
-                                    const error = new Error('Phản hồi danh mục sản phẩm không hợp lệ.');
-                                    console.error('Lỗi getAllDataForCache:', error);
-                                    if (statusText) statusText.innerText = error.message;
-                                    if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                                    return;
-                                }
-
-                                serverCacheLoaded = true;
-                                const normalized = normalizeProductCacheRecords(data);
-                                productCache = normalized;
-                                localProductCache = normalized;
-                                window.productCache = normalized;
-                                window.localProductCache = normalized;
-                                isDataReady = true;
-
-                                // 3. Cập nhật giao diện khi hoàn tất
-                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Đã tải ${normalized.length} mã; đang lưu cache...`;
-                                if (progressBar) progressBar.style.width = "100%";
-
-                                if (dataStatusLayer) {
-                                    setTimeout(() => {
-                                        if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                                    }, 400);
-                                }
-
-                                updatePosEmptyState(true);
-                                if (barcodeInput) {
-                                    barcodeInput.focus();
-                                }
-
-                                writeProductCacheToIndexedDB(normalized).then(() => {
-                                    if (statusText && productCache === normalized) {
-                                        statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${normalized.length} mã).`;
-                                    }
-                                }).catch(error => {
-                                    console.error('Không lưu được cache IndexedDB:', error);
-                                    if (statusText && productCache === normalized) {
-                                        statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Đã tải ${normalized.length} mã; không lưu được cache ngoại tuyến.`;
-                                    }
-                                });
-                            })
-                            .withFailureHandler((err) => {
-                                window._isFetchingProductCache = false;
-                                serverFetchFinished = true;
-                                console.error("Lỗi getAllDataForCache:", err);
-                                if (isDataReady && productCache.length > 0) {
-                                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
-                                } else {
-                                    if (statusText) {
-                                        statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
-                                        statusText.style.color = "#ef4444";
-                                    }
-                                }
-                                if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                            })
-                            .getAllDataForCache();
-                    } else {
-                        window._isFetchingProductCache = false;
-                        // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
-                        productCache = [
-                            { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-                            { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-                            { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
-                            { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
-                            { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
-                            { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
-                            { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
-                            { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample' }
-                        ];
-                        isDataReady = true;
-                        if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
-                        if (progressBar) progressBar.style.width = "100%";
-                        if (dataStatusLayer) {
-                            setTimeout(() => {
-                                if (dataStatusLayer) dataStatusLayer.style.display = 'none';
-                            }, 500);
+                    readProductCacheFromIndexedDB().then(cached => {
+                        if (Array.isArray(cached) && cached.length > 0) {
+                            const normalized = applyLoadedProductCache(cached);
+                            if (progressBar) progressBar.style.width = "100%";
+                            if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                            updatePosEmptyState(true);
+                            if (statusText) {
+                                statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã).`;
+                            }
+                            return;
                         }
-                        updatePosEmptyState(true);
-                    }
+                        fetchFromServer();
+                    }).catch(error => {
+                        console.warn('Không đọc được cache IndexedDB:', error);
+                        fetchFromServer();
+                    });
                 }
                 // Safe global fallbacks for POS action modals and location updates
                 window.openGeneralInfoModal = window.openGeneralInfoModal || function() {

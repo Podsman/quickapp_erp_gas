@@ -1,5 +1,17 @@
 <!-- JAVASCRIPT MODULE: Printing K80 Bill, A4 Quotation, Shelf Tags, Excel Export -->
 <script>
+// --- EARLY GLOBAL EXPORTS (Pre-init safe stubs) ---
+window.openPrintLabelModal = window.openPrintLabelModal || function(item, type) {
+    const modal = document.getElementById('printLabelModal');
+    if (modal) modal.classList.remove('hidden');
+    if (typeof selectPrintLabelType === 'function') selectPrintLabelType(type || '38x40');
+    if (item && typeof populatePrintLabelForm === 'function') populatePrintLabelForm(item);
+};
+window.closePrintLabelModal = window.closePrintLabelModal || function() {
+    const modal = document.getElementById('printLabelModal');
+    if (modal) modal.classList.add('hidden');
+};
+
 // --- PHẦN 1: XUẤT EXCEL GỘP (STACKED LAYOUT) ---
                 // --- HÀM XUẤT EXCEL GỘP 1 SHEET (STACKED LAYOUT) ---
                 async function downloadExcel() {
@@ -1047,39 +1059,43 @@
                         position: relative;
                         page-break-after: always;
                         overflow: hidden;
-                        padding: 4mm 2mm 2mm 2mm; 
+                        padding: 3.8mm 2mm 3.2mm 2mm; 
                         display: flex; flex-direction: column;
                         text-align: center;
+                        border: none;
                     }
-                    /* Tên chính (tiếng Anh) - in đậm, font hơi kéo gọn để ôn tên dài */
+                    /* Tên chính (tiếng Anh) - in đậm, font hơi kéo gọn để ôm tên dài */
                     .s-name-en { 
                         font-family: 'Montserrat', 'Roboto Condensed', Arial, sans-serif;
-                        font-size: 9.5pt; font-weight: 900; line-height: 1.05; 
-                        margin-bottom: 2px;
+                        font-size: 8.5pt; font-weight: 900; line-height: 1.1; 
+                        margin-bottom: 1.5px;
                         white-space: normal; 
                         display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
                         letter-spacing: -0.2px;
+                        max-height: 11mm;
                     }
                     /* Tên phụ / tiếng Việt - chữ thường, italic như mẫu */
                     .s-name-vn { 
                         font-family: 'Roboto Condensed', Arial, sans-serif;
-                        font-size: 8pt; font-weight: 400; line-height: 1; 
-                        margin-bottom: 2px; font-style: italic;
+                        font-size: 7pt; font-weight: 400; line-height: 1.1; 
+                        margin-bottom: 1.5px; font-style: italic;
                         white-space: normal;
                         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                        max-height: 7mm;
                     }
-                    .s-divider { border-bottom: 2px solid #000; width: 100%; margin-top: 2px; margin-bottom: 2px; }
+                    .s-divider { border-bottom: 2px solid #000; width: 100%; margin-top: 1px; margin-bottom: 1px; }
                     .s-price-box { 
                         flex-grow: 1; 
                         display: flex; align-items: center; justify-content: center; 
                         flex-direction: column;
+                        min-height: 0;
                     }
-                    .s-price { font-family: 'Montserrat', Arial, sans-serif; font-size: 13pt; font-weight: 900; letter-spacing: -0.5px; line-height: 1; margin: 0; }
-                    .s-footer { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; font-size: 6.5pt; font-weight: 600; line-height: 1.2; margin-top: 1px;}
+                    .s-price { font-family: 'Montserrat', Arial, sans-serif; font-size: 10.5pt; font-weight: 900; letter-spacing: -0.3px; line-height: 1; margin: 1px 0; }
+                    .s-footer { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; font-size: 6pt; font-weight: 700; line-height: 1.2; margin-top: auto; flex-shrink: 0; margin-bottom: 1.8mm; }
                     .s-col-left { text-align: left; }
                     .s-col-right { text-align: right; }
                 `;
-                    } else {
+                    } else if (size === 'large') {
                         // --- BIỂN TO (77x43mm) ---
                         css += `
                     @page { size: 77mm 43mm; margin: 0; }
@@ -1088,34 +1104,57 @@
                         position: relative;
                         page-break-after: always;
                         overflow: hidden;
-                        padding: 5mm;
+                        padding: 4.8mm 3.8mm 3.8mm 3.8mm;
                         display: flex; flex-direction: column;
                         text-align: center;
-                        border: 1px solid white; /* Hack để căn lề chuẩn hơn */
+                        border: none;
                     }
                     .l-name-en { 
-                        font-size: 12pt; font-weight: 900; line-height: 1.1; 
-                        margin-bottom: 4px; 
+                        font-size: 10.5pt; font-weight: 900; line-height: 1.15; 
+                        margin-bottom: 2px; 
                         white-space: normal;
                         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                        max-height: 11mm;
                     }
                     .l-name-vn { 
-                        font-size: 10pt; font-weight: normal; line-height: 1.1; 
-                        margin-bottom: 4px; 
+                        font-size: 8.5pt; font-weight: normal; line-height: 1.15; 
+                        margin-bottom: 2px; 
                         white-space: normal;
                         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                        max-height: 7mm;
                     }
-                    .l-sub-info { font-size: 9pt; font-weight: normal; margin-bottom: 1px; }
-                    .l-divider { border-bottom: 3px solid #000; width: 100%; margin: 0 auto 2px auto; }
+                    .l-sub-info { font-size: 8pt; font-weight: normal; margin-bottom: 1px; }
+                    .l-divider { border-bottom: 2px solid #000; width: 100%; margin: 1px auto 2px auto; }
                     .l-price-box { 
                         flex-grow: 1; 
                         display: flex; align-items: center; justify-content: center;
                         margin: 0;
+                        min-height: 0;
                     }
-                    .l-price { font-size: 20pt; font-weight: 900; margin: 0; letter-spacing: -1px; line-height: 1; }
-                    .l-footer { display: flex; justify-content: space-between; width: 100%; margin-top: auto; font-size: 8pt; font-weight: bold; }
+                    .l-price { font-size: 15.5pt; font-weight: 900; margin: 1px 0; letter-spacing: -0.5px; line-height: 1; }
+                    .l-footer { display: flex; justify-content: space-between; width: 100%; margin-top: auto; flex-shrink: 0; font-size: 7.2pt; font-weight: bold; margin-bottom: 2mm; }
                     .l-col-left { text-align: left; }
                     .l-col-right { text-align: right; }
+                `;
+                    } else {
+                        // --- BIỂN TÙY CHỈNH KÍCH THƯỚC (CUSTOM) ---
+                        css += `
+                    @page { size: auto; margin: 0; }
+                    .tag-page {
+                        position: relative;
+                        page-break-after: always;
+                        overflow: hidden;
+                        padding: 3.8mm 3mm 3.2mm 3mm;
+                        display: flex; flex-direction: column;
+                        text-align: center;
+                        border: none;
+                    }
+                    .c-name-en { font-size: 10pt; font-weight: 900; line-height: 1.15; margin-bottom: 2px; }
+                    .c-name-vn { font-size: 8pt; font-weight: normal; line-height: 1.15; margin-bottom: 2px; font-style: italic; }
+                    .c-divider { border-bottom: 2px solid #000; width: 100%; margin: 1px 0 2px 0; }
+                    .c-price-box { flex-grow: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+                    .c-price { font-size: 14pt; font-weight: 900; margin: 1px 0; line-height: 1; }
+                    .c-footer { display: flex; justify-content: space-between; width: 100%; margin-top: auto; flex-shrink: 0; font-size: 6.8pt; font-weight: bold; margin-bottom: 1.8mm; }
                 `;
                     }
 
@@ -1259,18 +1298,10 @@
                             window._isSavingDailyLog = true;
                             if (typeof showToast === 'function') showToast("⏳ Đang lưu sổ nhật ký...", "info");
 
-                            // Fallback chế độ Preview/Offline nếu không có Apps Script runtime
-                            if (typeof google === 'undefined' || !google.script || !google.script.run) {
-                                console.log("[Preview Mode] Đã lưu dữ liệu vào local storage:", dataToSave);
-                                try {
-                                    const oldLogs = JSON.parse(localStorage.getItem('mockDailyLog') || '[]');
-                                    localStorage.setItem('mockDailyLog', JSON.stringify(oldLogs.concat(dataToSave)));
-                                } catch (e) {}
-                                setTimeout(() => {
-                                    window._isSavingDailyLog = false;
-                                    if (typeof showToast === 'function') showToast(`✅ Đã lưu ${dataToSave.length} dòng vào Sổ (Chế độ xem trước)!`, "success");
-                                    if (typeof clearTable === 'function') clearTable();
-                                }, 300);
+                            const token = sessionStorage.getItem('purchaseSession');
+                            if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                                window._isSavingDailyLog = false;
+                                if (typeof showToast === 'function') showToast('Cần phiên Apps Script hợp lệ; dữ liệu chưa được lưu.', 'error');
                                 return;
                             }
 
@@ -1288,7 +1319,7 @@
                                     window._isSavingDailyLog = false;
                                     if (typeof showToast === 'function') showToast("Lỗi: " + (err.message || err), "error");
                                 })
-                                .saveItemsToFoodSafetyLog(dataToSave);
+                                .saveItemsToFoodSafetyLog(token, dataToSave);
                         },
                         "Lưu Sổ"
                     );
@@ -1306,6 +1337,11 @@
                     // Nếu giỏ hàng có hàng -> Lưu trước rồi in
                     if (typeof tableData !== 'undefined' && tableData && tableData.length > 0) {
                         if (typeof showToast === 'function') showToast("Đang lưu dữ liệu vào sổ nhật ký...", "info");
+                        const token = sessionStorage.getItem('purchaseSession');
+                        if (!token) {
+                            showToast('Cần phiên đăng nhập hợp lệ để ghi sổ.', 'error');
+                            return;
+                        }
                         google.script.run
                             .withSuccessHandler(res => {
                                 if (res && res.success) {
@@ -1319,7 +1355,7 @@
                                 if (typeof showToast === 'function') showToast("Lỗi kết nối: " + (err.message || err), "error");
                                 else alert("Lỗi kết nối: " + (err.message || err));
                             })
-                            .saveBatchFoodSafetyLog(tableData);
+                            .saveBatchFoodSafetyLog(token, tableData);
                     } else {
                         // Nếu giỏ hàng trống -> Chỉ in dữ liệu cũ trong ngày đã lưu trong sheet
                         if (confirm("Giỏ hàng trống. In lại dữ liệu đã lưu trong ngày từ Sheet?")) {
@@ -1880,5 +1916,1771 @@
                 window.generateTableStep1Dry = generateTableStep1Dry;
                 window.generateTableStep2 = generateTableStep2;
                 window.generateTableStep3 = generateTableStep3;
+
+                /* ==========================================================================
+                   IN BIỂN TÊN & TEM NHÃN SẢN PHẨM (PRINT LABEL SYSTEM)
+                   Khổ in: Biển nhỏ (38x40mm), Biển to (77x42mm), QR Code, Sticker, Tem nhãn
+                   Định dạng 38x40 chuẩn xác 100% theo mẫu Mathieu Teisseire 196,000 VNĐ
+                   ========================================================================== */
+
+                let currentPrintLabelType = '38x40'; // '38x40', '77x42', 'qr', 'sticker', 'barcode'
+                const SAMPLE_MATHIEU_LABEL = {
+                    nameEn: "Mathieu Teisseire\nSyrup Grenadine\n700Ml",
+                    nameVn: "Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl",
+                    price: 196000,
+                    sku: "B102885",
+                    barcode: "3092719700330",
+                    unit: "pcs",
+                    date: "01/12/25"
+                };
+
+                // Code 128 Pattern Dictionary (ISO/IEC 15417)
+                const CODE128_PATTERNS = [
+                    "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+                    "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+                    "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+                    "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+                    "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+                    "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+                    "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+                    "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+                    "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+                    "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+                    "114131","311141","411131","211412","211214","211232","2331112"
+                ];
+
+                function generateCode128Svg(text, height = 36, showText = true) {
+                    const cleanText = String(text || '').trim();
+                    if (!cleanText) return '';
+                    let checksum = 104; // Start B
+                    const symbols = [104];
+                    for (let i = 0; i < cleanText.length; i++) {
+                        const code = cleanText.charCodeAt(i) - 32;
+                        const validCode = (code >= 0 && code <= 95) ? code : 0;
+                        symbols.push(validCode);
+                        checksum += validCode * (i + 1);
+                    }
+                    symbols.push(checksum % 103);
+                    symbols.push(106); // Stop
+
+                    let modules = '';
+                    symbols.forEach(s => {
+                        const pat = CODE128_PATTERNS[s] || "212222";
+                        modules += pat;
+                    });
+
+                    let totalWidth = 0;
+                    for (let c = 0; c < modules.length; c++) {
+                        totalWidth += parseInt(modules[c], 10);
+                    }
+
+                    let curX = 10;
+                    let rects = '';
+                    for (let m = 0; m < modules.length; m++) {
+                        const w = parseInt(modules[m], 10);
+                        if (m % 2 === 0) {
+                            rects += `<rect x="${curX}" y="0" width="${w}" height="${height}" fill="#000000" />`;
+                        }
+                        curX += w;
+                    }
+                    const svgW = curX + 10;
+                    const svgH = showText ? (height + 14) : height;
+                    const textTag = showText
+                        ? `<text x="${svgW / 2}" y="${height + 11}" font-family="Arial, monospace" font-size="9" font-weight="bold" fill="#000000" text-anchor="middle">${cleanText}</text>`
+                        : '';
+
+                    return `<svg viewBox="0 0 ${svgW} ${svgH}" class="w-full h-auto block max-w-full" style="max-height: ${svgH}px;">
+                        <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#ffffff" />
+                        ${rects}
+                        ${textTag}
+                    </svg>`;
+                }
+
+                function generateLabelQrSvg(text) {
+                    const cleanText = String(text || 'ANNAM-PROD').trim();
+                    try {
+                        if (typeof qrcode !== 'undefined') {
+                            const qr = qrcode(0, 'M');
+                            qr.addData(cleanText);
+                            qr.make();
+                            return qr.createSvgTag({ scalable: true, margin: 1 });
+                        }
+                    } catch (e) {
+                        console.warn('QR error, fallback to SVG icon:', e);
+                    }
+                    return `<svg viewBox="0 0 100 100" class="w-full h-full"><rect width="100" height="100" fill="#fff"/><path d="M10 10h24v24H10zM14 14h16v16H14zM18 18h8v8H18zM66 10h24v24H66zM70 14h16v16H70zM74 18h8v8H74zM10 66h24v24H10zM14 70h16v16H14zM18 74h8v8H18zM42 12h6v6h-6zM52 18h6v6h-6zM42 32h16v6H42zM12 42h6v16h-6zM36 44h8v8h-8zM52 44h14v8H52zM74 42h14v6H74zM82 54h6v14h-6zM42 62h8v14h-8zM58 66h14v6H58zM74 74h14v14H74zM42 82h22v6H42z" fill="#000"/></svg>`;
+                }
+
+                // Batch state for Print Label Modal
+                let printLabelBatchItems = [];
+                let currentActiveLabelIndex = 0;
+
+                // Account / Store Configuration Price Resolver
+                function getActiveAccountPriceConfig() {
+                    let region = '';
+                    let storeCode = '';
+                    let storeName = '';
+
+                    try {
+                        if (window.storeConfig && typeof window.storeConfig === 'object') {
+                            if (window.storeConfig.priceRegion) region = String(window.storeConfig.priceRegion).trim().toUpperCase();
+                            if (window.storeConfig.branch) storeCode = String(window.storeConfig.branch).trim().toUpperCase();
+                        }
+                    } catch (e) {}
+
+                    if (!region && window.currentPriceRegion) {
+                        region = String(window.currentPriceRegion).trim().toUpperCase();
+                    }
+
+                    if (!storeCode) {
+                        try {
+                            storeCode = String(
+                                (typeof rposCurrentStore !== 'undefined' && rposCurrentStore) ||
+                                window.currentUserStore ||
+                                localStorage.getItem('currentStore') ||
+                                sessionStorage.getItem('currentStore') ||
+                                window.currentSelectedBranch ||
+                                ''
+                            ).trim().toUpperCase();
+                        } catch (e) {}
+                    }
+
+                    if (window.currentUserStoreName) {
+                        storeName = window.currentUserStoreName;
+                    } else if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode]) {
+                        storeName = STORE_NAMES_MAP[storeCode];
+                    } else {
+                        storeName = storeCode || 'Cửa hàng';
+                    }
+
+                    if (!region) {
+                        const hanoiCodes = ['RGSTBP', 'RGSHN', 'RGSVLB', 'RGSHBT', 'HN', 'HANOI'];
+                        if (hanoiCodes.some(c => storeCode.includes(c))) {
+                            region = 'HN';
+                        } else {
+                            region = 'HCM';
+                        }
+                    }
+
+                    return {
+                        region: region === 'HN' ? 'HN' : 'HCM',
+                        storeCode: storeCode || 'RGSTBP',
+                        storeName: storeName
+                    };
+                }
+
+                function resolveProductPriceByAccount(p) {
+                    if (!p) return 0;
+                    const cfg = getActiveAccountPriceConfig();
+                    let price = 0;
+
+                    if (cfg.region === 'HN') {
+                        price = (p.pHN !== undefined && p.pHN !== null && p.pHN !== '') ? p.pHN
+                              : ((p.priceHN !== undefined && p.priceHN !== null && p.priceHN !== '') ? p.priceHN
+                              : ((p.priceHanoi !== undefined && p.priceHanoi !== null && p.priceHanoi !== '') ? p.priceHanoi
+                              : ((p.priceWithVat !== undefined && p.priceWithVat !== null && p.priceWithVat !== '') ? p.priceWithVat
+                              : (p.pHCM || p.priceHCM || p.price || p.giaBan || 0))));
+                    } else {
+                        price = (p.pHCM !== undefined && p.pHCM !== null && p.pHCM !== '') ? p.pHCM
+                              : ((p.priceHCM !== undefined && p.priceHCM !== null && p.priceHCM !== '') ? p.priceHCM
+                              : ((p.priceHcm !== undefined && p.priceHcm !== null && p.priceHcm !== '') ? p.priceHcm
+                              : ((p.priceWithVat !== undefined && p.priceWithVat !== null && p.priceWithVat !== '') ? p.priceWithVat
+                              : (p.pHN || p.priceHN || p.price || p.giaBan || 0))));
+                    }
+
+                    if (typeof price === 'string') {
+                        price = parseFloat(price.replace(/[^\d.-]/g, '')) || 0;
+                    }
+                    return Number.isFinite(Number(price)) ? Number(price) : 0;
+                }
+
+                function getAllAvailableProductsList() {
+                    let list = [];
+
+                    // 1. localProductCache & window.localProductCache (ERP master cache from Google Sheets)
+                    if (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache)) {
+                        list = list.concat(localProductCache);
+                    } else if (typeof window !== 'undefined' && window.localProductCache && Array.isArray(window.localProductCache)) {
+                        list = list.concat(window.localProductCache);
+                    }
+
+                    // 2. productCache & window.productCache
+                    if (typeof productCache !== 'undefined' && Array.isArray(productCache)) {
+                        list = list.concat(productCache);
+                    } else if (typeof window !== 'undefined' && window.productCache && Array.isArray(window.productCache)) {
+                        list = list.concat(window.productCache);
+                    }
+
+                    // 3. localStorage caches
+                    try {
+                        if (typeof localStorage !== 'undefined') {
+                            const rawLocal = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                            if (rawLocal) {
+                                const parsed = JSON.parse(rawLocal);
+                                if (Array.isArray(parsed)) list = list.concat(parsed);
+                            }
+                        }
+                    } catch (e) {}
+
+                    // 4. productsMasterData
+                    if (typeof productsMasterData !== 'undefined' && Array.isArray(productsMasterData)) {
+                        list = list.concat(productsMasterData);
+                    } else if (typeof window !== 'undefined' && window.productsMasterData && Array.isArray(window.productsMasterData)) {
+                        list = list.concat(window.productsMasterData);
+                    }
+
+                    // 5. allProducts
+                    if (typeof allProducts !== 'undefined' && Array.isArray(allProducts)) {
+                        list = list.concat(allProducts);
+                    } else if (typeof window !== 'undefined' && window.allProducts && Array.isArray(window.allProducts)) {
+                        list = list.concat(window.allProducts);
+                    }
+
+                    // 6. cachedRealTimeInventory
+                    if (typeof cachedRealTimeInventory !== 'undefined' && Array.isArray(cachedRealTimeInventory)) {
+                        list = list.concat(cachedRealTimeInventory);
+                    } else if (typeof window !== 'undefined' && window.cachedRealTimeInventory && Array.isArray(window.cachedRealTimeInventory)) {
+                        list = list.concat(window.cachedRealTimeInventory);
+                    }
+
+                    // 7. tableData
+                    if (typeof tableData !== 'undefined' && Array.isArray(tableData)) {
+                        list = list.concat(tableData);
+                    } else if (typeof window !== 'undefined' && window.tableData && Array.isArray(window.tableData)) {
+                        list = list.concat(window.tableData);
+                    }
+
+                    // 8. Standard ERP demo and fallback items
+                    list.push(
+                        { id: 'F132065', code: 'F132065', sku: 'F132065', barcode: 'F132065', nameEn: 'Food Ingredient 132065', nameVn: 'Nguyên liệu F132065', price: 220000, pHN: 220000, pHCM: 220000, unit: 'KG' },
+                        { id: 'B102885', code: 'B102885', sku: 'B102885', barcode: '3092719700330', nameEn: 'Mathieu Teisseire\nSyrup Grenadine\n700Ml', nameVn: 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl', price: 196000, pHN: 196000, pHCM: 196000, unit: 'pcs' },
+                        { id: 'CB130313', code: 'CB130313', sku: 'CB130313', barcode: 'CB130313', nameEn: 'ETS Organic English Tea Shop', nameVn: 'Trà Bá Tước Hữu Cơ', price: 150000, pHN: 150000, pHCM: 150000, unit: 'PCS' },
+                        { id: 'CB130314', code: 'CB130314', sku: 'CB130314', barcode: 'CB130314', nameEn: 'ETS Organic White Tea', nameVn: 'Trà Bạch Trà Hữu Cơ', price: 150000, pHN: 150000, pHCM: 150000, unit: 'PCS' },
+                        { id: 'CF100331', code: 'CF100331', sku: 'CF100331', barcode: 'CF100331', nameEn: 'AG Dried Mango', nameVn: 'Xoài Sấy Dẻo Annam Gourmet', price: 120000, pHN: 120000, pHCM: 120000, unit: 'G' },
+                        { id: 'CF100351', code: 'CF100351', sku: 'CF100351', barcode: 'CF100351', nameEn: 'AG Black Pepper', nameVn: 'Tiêu Đen Hạt Annam Gourmet', price: 58000, pHN: 58000, pHCM: 58000, unit: 'PCS' },
+                        { id: 'CF105244', code: 'CF105244', sku: 'CF105244', barcode: 'CF105244', nameEn: 'AG Jasmine Tea', nameVn: 'Trà Lài Phúc Long', price: 85000, pHN: 85000, pHCM: 85000, unit: 'G' },
+                        { id: 'CF106469', code: 'CF106469', sku: 'CF106469', barcode: 'CF106469', nameEn: 'Cooking Book', nameVn: 'Sách Nấu Ăn Annam', price: 490000, pHN: 490000, pHCM: 490000, unit: 'PCS' },
+                        { id: 'SP01', code: 'SP01', sku: 'SP01', barcode: 'SP01', nameEn: 'Sample Product 01', nameVn: 'Sản phẩm mẫu 01', price: 99000, pHN: 99000, pHCM: 99000, unit: 'PCS' },
+                        { id: 'AG-CHE-01', code: 'AG-CHE-01', sku: 'AG-CHE-01', barcode: '3254550012011', nameEn: 'Brie De Meaux AOP 200g', nameVn: 'Phô Mai Pháp Brie De Meaux AOP', price: 185000, pHN: 185000, pHCM: 190000, unit: 'Hộp' },
+                        { id: 'AG-OIL-01', code: 'AG-OIL-01', sku: 'AG-OIL-01', barcode: '8001234567890', nameEn: 'Pietro Coricelli Extra Virgin 1L', nameVn: 'Dầu Oliu Nguyên Chất Extra Virgin', price: 295000, pHN: 295000, pHCM: 310000, unit: 'Chai' },
+                        { id: 'AG-WIN-01', code: 'AG-WIN-01', sku: 'AG-WIN-01', barcode: '3345678901234', nameEn: 'Chateau Margaux Bordeaux 750ml', nameVn: 'Rượu Vang Đỏ Chateau Margaux', price: 1250000, pHN: 1250000, pHCM: 1300000, unit: 'Chai' }
+                    );
+                    return list;
+                }
+
+                function normalizeProductToBatchItem(p) {
+                    const sku = String(p.itemNumber || p.sku || p.code || p.id || p.i || p.rawId || '').replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+                    const barcode = String(p.barcode || p.b || sku).trim();
+                    const nameEn = String(p.nameEn || p.e || p.name || p.v || p.title || 'Sản phẩm').trim();
+                    const nameVn = String(p.nameVn || p.v || p.name || p.e || p.title || '').trim();
+                    const unit = String(p.unit || p.u || 'pcs').trim();
+                    const price = resolveProductPriceByAccount(p);
+                    const date = String(p.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' })).trim();
+                    return {
+                        sku: sku,
+                        barcode: barcode,
+                        nameEn: nameEn,
+                        nameVn: nameVn,
+                        unit: unit,
+                        price: price,
+                        date: date,
+                        qty: parseInt(p.qty || p.quantity || 1, 10) || 1
+                    };
+                }
+
+                function openPrintLabelModal(initialItem, initialType) {
+                    const m = document.getElementById('printLabelModal');
+                    if (!m) return;
+                    m.classList.remove('hidden');
+                    m.classList.add('flex');
+                    m.style.setProperty('z-index', '100095', 'important');
+                    document.body.style.overflow = 'hidden';
+                    m.scrollTop = 0;
+
+                    if (initialType) {
+                        currentPrintLabelType = initialType;
+                    }
+                    selectPrintLabelType(currentPrintLabelType);
+
+                    if (initialItem && typeof initialItem === 'object') {
+                        const norm = normalizeProductToBatchItem(initialItem);
+                        printLabelBatchItems = [norm];
+                        currentActiveLabelIndex = 0;
+                    } else if (!printLabelBatchItems || printLabelBatchItems.length === 0) {
+                        loadSampleMathieuLabel();
+                        return;
+                    }
+
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+                }
+
+                function closePrintLabelModal() {
+                    const m = document.getElementById('printLabelModal');
+                    if (m) {
+                        m.classList.add('hidden');
+                        m.classList.remove('flex');
+                    }
+                    document.body.style.overflow = '';
+                    const drop = document.getElementById('labelSearchResultsDropdown');
+                    if (drop) drop.classList.add('hidden');
+                }
+
+                function selectPrintLabelType(type) {
+                    currentPrintLabelType = type || '38x40';
+                    const tabs = ['38x40', '77x42', 'custom', 'qr', 'sticker', 'barcode'];
+                    tabs.forEach(t => {
+                        const btn = document.getElementById('labelTab_' + t);
+                        if (!btn) return;
+                        if (t === currentPrintLabelType) {
+                            btn.className = 'label-type-btn active px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 bg-emerald-600 text-white border-emerald-600 shadow-sm';
+                        } else {
+                            btn.className = 'label-type-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 bg-white text-slate-700 border-slate-300 hover:bg-slate-100';
+                        }
+                    });
+
+                    // Toggle custom size inputs bar
+                    const customSection = document.getElementById('labelCustomSizeSection');
+                    if (customSection) {
+                        if (currentPrintLabelType === 'custom') {
+                            customSection.classList.remove('hidden');
+                        } else {
+                            customSection.classList.add('hidden');
+                        }
+                    }
+
+                    const badge = document.getElementById('labelDimensionBadge');
+                    if (badge) {
+                        const map = {
+                            '38x40': '38mm x 40mm (Biển nhỏ)',
+                            '77x42': '77mm x 42mm (Biển to)',
+                            'qr': '40mm x 40mm (Tem QR)',
+                            'sticker': '50mm x 30mm (Sticker)',
+                            'barcode': '50mm x 30mm (Tem Barcode)'
+                        };
+                        if (currentPrintLabelType === 'custom') {
+                            const w = parseFloat(document.getElementById('labelCustomWidth')?.value) || 60;
+                            const h = parseFloat(document.getElementById('labelCustomHeight')?.value) || 40;
+                            badge.innerText = `${w}mm x ${h}mm (Tùy chỉnh)`;
+                        } else {
+                            badge.innerText = map[currentPrintLabelType] || '38mm x 40mm (Biển nhỏ)';
+                        }
+                    }
+
+                    updatePrintLabelPreview();
+                }
+
+                function onCustomLabelDimensionChange() {
+                    let w = parseFloat(document.getElementById('labelCustomWidth')?.value);
+                    let h = parseFloat(document.getElementById('labelCustomHeight')?.value);
+                    if (isNaN(w) || w <= 0) w = 60;
+                    if (isNaN(h) || h <= 0) h = 40;
+                    const badge = document.getElementById('labelDimensionBadge');
+                    if (badge && currentPrintLabelType === 'custom') {
+                        badge.innerText = `${w}mm x ${h}mm (Tùy chỉnh)`;
+                    }
+                    updatePrintLabelPreview();
+                }
+
+                function setCustomLabelPreset(w, h) {
+                    const widthEl = document.getElementById('labelCustomWidth');
+                    const heightEl = document.getElementById('labelCustomHeight');
+                    if (widthEl) widthEl.value = w;
+                    if (heightEl) heightEl.value = h;
+                    selectPrintLabelType('custom');
+                    onCustomLabelDimensionChange();
+                }
+
+                function parsePageRangeString(str, maxPages) {
+                    if (!str || !String(str).trim()) return [];
+                    const set = new Set();
+                    const max = Math.max(1, parseInt(maxPages, 10) || 1);
+                    const tokens = String(str).split(/[,;\n\r]+/);
+                    tokens.forEach(tok => {
+                        tok = tok.trim();
+                        if (!tok) return;
+                        const rangeMatch = tok.match(/^(\d+)\s*(?:-|–|\.\.)\s*(\d+)$/);
+                        if (rangeMatch) {
+                            const start = parseInt(rangeMatch[1], 10);
+                            const end = parseInt(rangeMatch[2], 10);
+                            const low = Math.max(1, Math.min(start, end));
+                            const high = Math.min(max, Math.max(start, end));
+                            for (let i = low; i <= high; i++) set.add(i);
+                        } else {
+                            const subTokens = tok.split(/\s+/);
+                            subTokens.forEach(sub => {
+                                const subRange = sub.match(/^(\d+)\s*(?:-|–|\.\.)\s*(\d+)$/);
+                                if (subRange) {
+                                    const start = parseInt(subRange[1], 10);
+                                    const end = parseInt(subRange[2], 10);
+                                    const low = Math.max(1, Math.min(start, end));
+                                    const high = Math.min(max, Math.max(start, end));
+                                    for (let i = low; i <= high; i++) set.add(i);
+                                } else {
+                                    const num = parseInt(sub, 10);
+                                    if (!isNaN(num) && num >= 1 && num <= max) {
+                                        set.add(num);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    return Array.from(set).sort((a, b) => a - b);
+                }
+
+                function onLabelPageRangeModeChange() {
+                    const radios = (typeof document !== 'undefined' && typeof document.getElementsByName === 'function')
+                        ? document.getElementsByName('labelPageRangeMode')
+                        : [];
+                    let mode = 'all';
+                    for (let i = 0; i < radios.length; i++) {
+                        if (radios[i].checked) {
+                            mode = radios[i].value;
+                            break;
+                        }
+                    }
+
+                    const rangeContainer = document.getElementById('labelRangeInputsContainer');
+                    const specificContainer = document.getElementById('labelSpecificInputsContainer');
+
+                    if (rangeContainer) {
+                        if (mode === 'range') rangeContainer.classList.remove('hidden');
+                        else rangeContainer.classList.add('hidden');
+                    }
+                    if (specificContainer) {
+                        if (mode === 'specific') specificContainer.classList.remove('hidden');
+                        else specificContainer.classList.add('hidden');
+                    }
+
+                    updatePrintRangeCalculations();
+                }
+
+                function updatePrintRangeCalculations() {
+                    let totalLabels = 0;
+                    if (printLabelBatchItems && printLabelBatchItems.length > 0) {
+                        printLabelBatchItems.forEach(it => totalLabels += (parseInt(it.qty, 10) || 1));
+                    } else {
+                        totalLabels = 1;
+                    }
+                    if (totalLabels < 1) totalLabels = 1;
+
+                    const totalTextEl = document.getElementById('labelTotalPagesCountText');
+                    if (totalTextEl) totalTextEl.innerText = totalLabels;
+
+                    const fromInput = document.getElementById('labelPageFrom');
+                    const toInput = document.getElementById('labelPageTo');
+                    if (fromInput) {
+                        fromInput.max = totalLabels;
+                        if (!fromInput.value || parseInt(fromInput.value, 10) < 1) fromInput.value = 1;
+                    }
+                    if (toInput) {
+                        toInput.max = totalLabels;
+                        if (!toInput.value || parseInt(toInput.value, 10) > totalLabels || parseInt(toInput.value, 10) < 1) {
+                            toInput.value = totalLabels;
+                        }
+                    }
+
+                    const radios = (typeof document !== 'undefined' && typeof document.getElementsByName === 'function')
+                        ? document.getElementsByName('labelPageRangeMode')
+                        : [];
+                    let mode = 'all';
+                    for (let i = 0; i < radios.length; i++) {
+                        if (radios[i].checked) {
+                            mode = radios[i].value;
+                            break;
+                        }
+                    }
+
+                    const summaryEl = document.getElementById('labelPrintRangeSummary');
+                    const btnTextEl = document.getElementById('labelPrintMainBtnText');
+
+                    let selectedCount = totalLabels;
+
+                    if (mode === 'all') {
+                        selectedCount = totalLabels;
+                        if (summaryEl) summaryEl.innerText = `Tất cả (${totalLabels} tem)`;
+                        if (btnTextEl) btnTextEl.innerText = `IN TẤT CẢ DANH SÁCH (${totalLabels} TEM)`;
+                    } else if (mode === 'range') {
+                        let f = parseInt(fromInput ? fromInput.value : 1, 10) || 1;
+                        let t = parseInt(toInput ? toInput.value : totalLabels, 10) || totalLabels;
+                        if (f < 1) f = 1;
+                        if (t > totalLabels) t = totalLabels;
+                        if (f > t) {
+                            selectedCount = 0;
+                        } else {
+                            selectedCount = (t - f + 1);
+                        }
+                        if (summaryEl) summaryEl.innerText = `Trang ${f} → ${t} (${selectedCount} tem)`;
+                        if (btnTextEl) btnTextEl.innerText = `IN ${selectedCount} TEM (TRANG ${f}-${t})`;
+                    } else if (mode === 'specific') {
+                        const specVal = document.getElementById('labelSpecificPages') ? document.getElementById('labelSpecificPages').value : '';
+                        const pages = parsePageRangeString(specVal, totalLabels);
+                        selectedCount = pages.length;
+                        if (summaryEl) summaryEl.innerText = `${selectedCount} tem (${pages.join(', ') || 'Chưa nhập'})`;
+                        if (btnTextEl) btnTextEl.innerText = `IN ${selectedCount} TEM ĐÃ CHỈ ĐỊNH`;
+                    }
+                }
+
+                function loadSampleMathieuLabel() {
+                    const item = normalizeProductToBatchItem(SAMPLE_MATHIEU_LABEL);
+                    printLabelBatchItems = [item];
+                    currentActiveLabelIndex = 0;
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+
+                    if (typeof showToast === 'function') {
+                        showToast("Đã nạp mẫu biển tên chuẩn: Mathieu Teisseire (196.000 VNĐ)", "success");
+                    }
+                }
+
+                function syncHiddenInputsWithActiveItem() {
+                    const item = (printLabelBatchItems && printLabelBatchItems[currentActiveLabelIndex])
+                        ? printLabelBatchItems[currentActiveLabelIndex]
+                        : normalizeProductToBatchItem(SAMPLE_MATHIEU_LABEL);
+
+                    const setVal = (id, val) => {
+                        const el = document.getElementById(id);
+                        if (el) el.value = val !== undefined && val !== null ? String(val) : '';
+                    };
+
+                    setVal('labelNameEn', item.nameEn || item.name || '');
+                    setVal('labelNameVn', item.nameVn || '');
+                    setVal('labelPrice', new Intl.NumberFormat('vi-VN').format(item.price || 0));
+                    setVal('labelSku', item.sku || '');
+                    setVal('labelBarcode', item.barcode || item.sku || '');
+                    setVal('labelUnit', item.unit || 'pcs');
+                    setVal('labelDate', item.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }));
+
+                    const qtyEl = document.getElementById('labelQuantity');
+                    if (qtyEl) qtyEl.value = item.qty || 1;
+                }
+
+                function populatePrintLabelForm(item) {
+                    if (!item) return;
+                    const norm = normalizeProductToBatchItem(item);
+                    const existingIdx = printLabelBatchItems.findIndex(it =>
+                        (it.sku && it.sku === norm.sku) ||
+                        (it.barcode && it.barcode === norm.barcode)
+                    );
+                    if (existingIdx >= 0) {
+                        currentActiveLabelIndex = existingIdx;
+                    } else {
+                        printLabelBatchItems.push(norm);
+                        currentActiveLabelIndex = printLabelBatchItems.length - 1;
+                    }
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+                }
+
+                function formatLabelPriceInput(el) {
+                    if (!el) return;
+                    const num = parseInt(el.value.replace(/\D/g, ''), 10);
+                    el.value = isNaN(num) ? '' : new Intl.NumberFormat('vi-VN').format(num);
+                }
+
+                function adjustLabelQuantity(delta) {
+                    const el = document.getElementById('labelQuantity');
+                    if (!el) return;
+                    let val = (parseInt(el.value, 10) || 1) + delta;
+                    if (val < 1) val = 1;
+                    if (val > 500) val = 500;
+                    el.value = val;
+
+                    if (printLabelBatchItems && printLabelBatchItems[currentActiveLabelIndex]) {
+                        printLabelBatchItems[currentActiveLabelIndex].qty = val;
+                        renderPrintLabelBatchList();
+                    }
+                }
+
+                function renderPrintLabelBatchList() {
+                    const tbody = document.getElementById('labelBatchTableBody');
+                    const badge = document.getElementById('labelBatchCountBadge');
+                    const mainBtnText = document.getElementById('labelPrintMainBtnText');
+                    const priceInfo = document.getElementById('labelAccountPriceInfo');
+
+                    const cfg = getActiveAccountPriceConfig();
+                    if (priceInfo) {
+                        const regionLabel = cfg.region === 'HN' ? 'Hà Nội (pHN)' : 'TP.HCM (pHCM)';
+                        priceInfo.innerHTML = `<i class="fa-solid fa-store text-emerald-600"></i><span>Cấu hình giá: <strong>${regionLabel}</strong> • Kho: <strong>${cfg.storeCode}</strong></span>`;
+                    }
+
+                    if (!printLabelBatchItems || printLabelBatchItems.length === 0) {
+                        if (tbody) {
+                            tbody.innerHTML = `
+                            <tr>
+                                <td colspan="7" class="py-8 text-center text-slate-400">
+                                    <i class="fa-solid fa-barcode text-2xl text-slate-300 mb-2 block"></i>
+                                    <span>Chưa có sản phẩm nào trong danh sách.</span><br>
+                                    <span class="text-[11px] text-slate-400">Nhập mã SKU / Barcode ở trên hoặc bấm "Nạp mẫu Mathieu Teisseire" / "Lấy từ Giỏ hàng".</span>
+                                </td>
+                            </tr>`;
+                        }
+                        if (badge) badge.innerText = '0 sản phẩm (0 tem in)';
+                        if (mainBtnText) mainBtnText.innerText = 'IN TẤT CẢ DANH SÁCH (0 TEM)';
+                        return;
+                    }
+
+                    if (currentActiveLabelIndex >= printLabelBatchItems.length) {
+                        currentActiveLabelIndex = printLabelBatchItems.length - 1;
+                    }
+                    if (currentActiveLabelIndex < 0) {
+                        currentActiveLabelIndex = 0;
+                    }
+
+                    let totalLabels = 0;
+                    let html = '';
+
+                    printLabelBatchItems.forEach((item, idx) => {
+                        const isCurrent = idx === currentActiveLabelIndex;
+                        const formattedPrice = new Intl.NumberFormat('vi-VN').format(item.price || 0);
+                        totalLabels += (item.qty || 1);
+
+                        const activeRowClass = isCurrent
+                            ? 'bg-emerald-50/80 ring-2 ring-emerald-500/50 font-semibold'
+                            : 'hover:bg-slate-50 transition';
+
+                        html += `
+                        <tr class="${activeRowClass} cursor-pointer" onclick="selectBatchItemForPreview(${idx})">
+                            <td class="py-2.5 px-3 text-center text-slate-400 font-mono text-[11px]">${idx + 1}</td>
+                            <td class="py-2.5 px-3">
+                                <div class="font-bold text-slate-800 font-mono uppercase">${escapeHtml(item.sku || 'N/A')}</div>
+                                <div class="text-[10px] text-slate-400 font-mono">${escapeHtml(item.barcode || '')}</div>
+                            </td>
+                            <td class="py-2.5 px-3 max-w-[220px]">
+                                <div class="font-bold text-slate-900 line-clamp-1">${escapeHtml(String(item.nameEn || item.name || '').replace(/\n/g, ' '))}</div>
+                                <div class="text-[11px] text-slate-500 line-clamp-1">${escapeHtml(String(item.nameVn || '').replace(/\n/g, ' '))}</div>
+                            </td>
+                            <td class="py-2.5 px-2 text-center font-bold text-slate-600">${escapeHtml(item.unit || 'pcs')}</td>
+                            <td class="py-2.5 px-3 text-right">
+                                <div class="font-black text-emerald-700 text-xs">${formattedPrice} đ</div>
+                                <div class="text-[9px] text-slate-400 uppercase font-mono">${cfg.region}</div>
+                            </td>
+                            <td class="py-2.5 px-2 text-center" onclick="event.stopPropagation()">
+                                <div class="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white shadow-2xs">
+                                    <button type="button" onclick="adjustBatchItemQuantity(${idx}, -1)" class="w-6 h-6 flex items-center justify-center text-slate-600 hover:bg-slate-100 font-bold text-xs">-</button>
+                                    <input type="number" min="1" max="500" value="${item.qty || 1}" onchange="setBatchItemQuantity(${idx}, this.value)" class="w-9 h-6 text-center text-xs font-black bg-transparent outline-none">
+                                    <button type="button" onclick="adjustBatchItemQuantity(${idx}, 1)" class="w-6 h-6 flex items-center justify-center text-slate-600 hover:bg-slate-100 font-bold text-xs">+</button>
+                                </div>
+                            </td>
+                            <td class="py-2.5 px-2 text-center" onclick="event.stopPropagation()">
+                                <div class="flex items-center justify-center gap-1">
+                                    <button type="button" onclick="selectBatchItemForPreview(${idx})" class="w-7 h-7 rounded-lg ${isCurrent ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'} flex items-center justify-center transition" title="Xem trước Live Preview">
+                                        <i class="fa-regular fa-eye text-xs"></i>
+                                    </button>
+                                    <button type="button" onclick="removeBatchItem(${idx})" class="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center justify-center transition" title="Xóa món này">
+                                        <i class="fa-solid fa-trash-can text-xs"></i>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>`;
+                    });
+
+                    if (tbody) tbody.innerHTML = html;
+                    if (badge) badge.innerText = `${printLabelBatchItems.length} sản phẩm (${totalLabels} tem in)`;
+                    if (mainBtnText) mainBtnText.innerText = `IN TẤT CẢ DANH SÁCH (${totalLabels} TEM)`;
+                    if (typeof updatePrintRangeCalculations === 'function') updatePrintRangeCalculations();
+                }
+
+                function selectBatchItemForPreview(idx) {
+                    if (idx >= 0 && idx < printLabelBatchItems.length) {
+                        currentActiveLabelIndex = idx;
+                        syncHiddenInputsWithActiveItem();
+                        renderPrintLabelBatchList();
+                        updatePrintLabelPreview();
+                    }
+                }
+
+                function adjustBatchItemQuantity(idx, delta) {
+                    if (idx >= 0 && idx < printLabelBatchItems.length) {
+                        let q = (printLabelBatchItems[idx].qty || 1) + delta;
+                        if (q < 1) q = 1;
+                        if (q > 500) q = 500;
+                        printLabelBatchItems[idx].qty = q;
+                        if (idx === currentActiveLabelIndex) {
+                            const qtyEl = document.getElementById('labelQuantity');
+                            if (qtyEl) qtyEl.value = q;
+                        }
+                        renderPrintLabelBatchList();
+                    }
+                }
+
+                function setBatchItemQuantity(idx, val) {
+                    if (idx >= 0 && idx < printLabelBatchItems.length) {
+                        let q = parseInt(val, 10) || 1;
+                        if (q < 1) q = 1;
+                        if (q > 500) q = 500;
+                        printLabelBatchItems[idx].qty = q;
+                        if (idx === currentActiveLabelIndex) {
+                            const qtyEl = document.getElementById('labelQuantity');
+                            if (qtyEl) qtyEl.value = q;
+                        }
+                        renderPrintLabelBatchList();
+                    }
+                }
+
+                function removeBatchItem(idx) {
+                    if (idx >= 0 && idx < printLabelBatchItems.length) {
+                        printLabelBatchItems.splice(idx, 1);
+                        if (currentActiveLabelIndex >= printLabelBatchItems.length) {
+                            currentActiveLabelIndex = Math.max(0, printLabelBatchItems.length - 1);
+                        }
+                        syncHiddenInputsWithActiveItem();
+                        renderPrintLabelBatchList();
+                        updatePrintLabelPreview();
+                    }
+                }
+
+                function clearPrintLabelBatch() {
+                    printLabelBatchItems = [];
+                    currentActiveLabelIndex = 0;
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+                    if (typeof showToast === 'function') {
+                        showToast("Đã xóa toàn bộ danh sách sản phẩm in tem", "info");
+                    }
+                }
+
+                function addMultipleSkusToPrintBatch(rawInput) {
+                    if (!rawInput) return;
+                    const tokens = String(rawInput)
+                        .split(/[,\s;\n\r\t]+/)
+                        .map(t => t.trim().toUpperCase())
+                        .filter(t => t.length > 0);
+
+                    if (tokens.length === 0) return;
+
+                    const list = getAllAvailableProductsList();
+                    let addedCount = 0;
+                    let newCreatedCount = 0;
+
+                    tokens.forEach(tok => {
+                        const tokClean = tok.replace(/^MS\s+D365\s+FO\s+/i, '');
+                        const match = list.find(p => {
+                            const id = String(p.id || p.sku || p.itemNumber || p.code || p.i || '').toUpperCase().replace(/^MS\s+D365\s+FO\s+/i, '');
+                            const rawId = String(p.rawId || '').toUpperCase().replace(/^MS\s+D365\s+FO\s+/i, '');
+                            const bar = String(p.barcode || p.b || '').toUpperCase();
+                            return id === tok || id === tokClean || rawId === tok || rawId === tokClean || bar === tok;
+                        });
+
+                        let itemObj;
+                        if (match) {
+                            itemObj = normalizeProductToBatchItem(match);
+                        } else {
+                            // Tạo sản phẩm mới trực tiếp với mã hàng đã nhập để người dùng không bị chặn in tem
+                            newCreatedCount++;
+                            itemObj = {
+                                sku: tokClean,
+                                barcode: tokClean,
+                                nameEn: `Sản phẩm ${tokClean}`,
+                                nameVn: `Sản phẩm ${tokClean}`,
+                                unit: 'pcs',
+                                price: 0,
+                                date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }),
+                                qty: 1,
+                                isNew: true
+                            };
+                        }
+
+                        const existingIdx = printLabelBatchItems.findIndex(it =>
+                            (it.sku && it.sku === itemObj.sku) ||
+                            (it.barcode && it.barcode === itemObj.barcode)
+                        );
+                        if (existingIdx >= 0) {
+                            printLabelBatchItems[existingIdx].qty += 1;
+                            currentActiveLabelIndex = existingIdx;
+                        } else {
+                            printLabelBatchItems.push(itemObj);
+                            currentActiveLabelIndex = printLabelBatchItems.length - 1;
+                        }
+                        addedCount++;
+                    });
+
+                    const searchInput = document.getElementById('labelProductSearchInput');
+                    if (searchInput) searchInput.value = '';
+
+                    const drop = document.getElementById('labelSearchResultsDropdown');
+                    if (drop) {
+                        drop.classList.add('hidden');
+                        drop.innerHTML = '';
+                    }
+
+                    renderPrintLabelBatchList();
+                    syncHiddenInputsWithActiveItem();
+                    updatePrintLabelPreview();
+
+                    if (addedCount > 0) {
+                        let msg = `Đã thêm ${addedCount} sản phẩm vào danh sách in.`;
+                        if (newCreatedCount > 0) {
+                            msg = `Đã thêm ${addedCount} sản phẩm (gồm ${newCreatedCount} mã mới) vào danh sách in tem.`;
+                        }
+                        if (typeof showToast === 'function') {
+                            showToast(msg, "success");
+                        }
+                    }
+                }
+
+                function onLabelProductSearchInput(query) {
+                    const q = String(query || '').trim().toLowerCase();
+                    const drop = document.getElementById('labelSearchResultsDropdown');
+                    if (!drop) return;
+                    if (!q) {
+                        drop.classList.add('hidden');
+                        drop.innerHTML = '';
+                        return;
+                    }
+
+                    // If multiple tokens entered with commas, newlines, or semicolons, prompt user to add batch
+                    if (/[,\n\r;]/.test(q)) {
+                        drop.innerHTML = `
+                        <div onclick="addMultipleSkusToPrintBatch(document.getElementById('labelProductSearchInput').value)" class="p-3 text-xs bg-emerald-50 hover:bg-emerald-100 cursor-pointer flex items-center justify-between text-emerald-800 font-bold transition">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-list-check text-emerald-600"></i>
+                                <span>Phát hiện nhiều mã hàng. Bấm vào đây hoặc gõ phím Enter để thêm hàng loạt vào danh sách in!</span>
+                            </div>
+                            <span class="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px]">Thêm ngay</span>
+                        </div>`;
+                        drop.classList.remove('hidden');
+                        return;
+                    }
+
+                    const list = getAllAvailableProductsList();
+                    const seen = new Set();
+                    const filtered = [];
+                    for (let i = 0; i < list.length; i++) {
+                        const p = list[i];
+                        const name = String(p.nameEn || p.nameVn || p.name || p.v || p.e || p.title || '');
+                        const code = String(p.itemNumber || p.sku || p.code || p.id || p.i || '');
+                        const barcode = String(p.barcode || p.b || '');
+                        const key = code || barcode || name;
+                        if (!key || seen.has(key)) continue;
+                        seen.add(key);
+
+                        if (name.toLowerCase().includes(q) || code.toLowerCase().includes(q) || barcode.includes(q)) {
+                            filtered.push(p);
+                            if (filtered.length >= 8) break;
+                        }
+                    }
+
+                    if (filtered.length === 0) {
+                        drop.innerHTML = `
+                        <div class="p-3 text-xs bg-slate-50 text-center flex flex-col items-center gap-2">
+                            <span class="text-slate-500 font-medium">Chưa có sản phẩm khớp với "${escapeHtml(q)}".</span>
+                            <button type="button" onclick="addMultipleSkusToPrintBatch(document.getElementById('labelProductSearchInput').value)" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs transition flex items-center gap-1 shadow-xs">
+                                <i class="fa-solid fa-plus"></i> Thêm mã "${escapeHtml(q)}" vào danh sách in
+                            </button>
+                        </div>`;
+                        drop.classList.remove('hidden');
+                        return;
+                    }
+
+                    let html = '';
+                    filtered.forEach((item, idx) => {
+                        const name = item.nameEn || item.nameVn || item.name || item.v || item.e || 'Sản phẩm';
+                        const code = item.itemNumber || item.sku || item.code || item.id || item.i || '';
+                        const price = resolveProductPriceByAccount(item);
+                        const formatted = new Intl.NumberFormat('vi-VN').format(price);
+                        html += `
+                        <div onclick="selectProductForPrintLabel(${idx})" class="p-2.5 hover:bg-emerald-50 cursor-pointer flex items-center justify-between text-xs transition">
+                            <div>
+                                <div class="font-bold text-slate-800">${escapeHtml(name.replace(/\n/g, ' '))}</div>
+                                <div class="text-[11px] text-slate-400 font-mono">SKU: ${code} | Barcode: ${item.barcode || item.b || 'N/A'}</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="font-black text-emerald-700">${formatted} đ</div>
+                                <div class="text-[10px] text-slate-400">${item.unit || item.u || 'pcs'}</div>
+                            </div>
+                        </div>`;
+                    });
+
+                    window._labelSearchFilteredList = filtered;
+                    drop.innerHTML = html;
+                    drop.classList.remove('hidden');
+                }
+
+                function selectProductForPrintLabel(idx) {
+                    const list = window._labelSearchFilteredList;
+                    if (list && list[idx]) {
+                        populatePrintLabelForm(list[idx]);
+                    }
+                    const drop = document.getElementById('labelSearchResultsDropdown');
+                    if (drop) drop.classList.add('hidden');
+                    const searchInput = document.getElementById('labelProductSearchInput');
+                    if (searchInput) searchInput.value = '';
+                }
+
+                function loadCartItemsForLabel() {
+                    let items = [];
+                    if (typeof tableData !== 'undefined' && Array.isArray(tableData) && tableData.length > 0) {
+                        items = tableData;
+                    } else {
+                        try {
+                            const raw = sessionStorage.getItem('rposCart') || localStorage.getItem('rposCart');
+                            if (raw) items = JSON.parse(raw);
+                        } catch (e) {}
+                    }
+
+                    if (!items || items.length === 0) {
+                        if (typeof showToast === 'function') showToast("Giỏ hàng POS hiện đang trống!", "warning");
+                        return;
+                    }
+
+                    printLabelBatchItems = [];
+                    items.forEach(it => {
+                        const norm = normalizeProductToBatchItem(it);
+                        norm.qty = parseInt(it.quantity || it.qty || 1, 10) || 1;
+                        printLabelBatchItems.push(norm);
+                    });
+                    currentActiveLabelIndex = 0;
+
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã lấy toàn bộ ${items.length} sản phẩm từ giỏ hàng vào danh sách in tem!`, "success");
+                    }
+                }
+
+                function escapeHtml(str) {
+                    return String(str || '')
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                }
+
+                function getActivePreviewItemData() {
+                    if (printLabelBatchItems && printLabelBatchItems[currentActiveLabelIndex]) {
+                        return printLabelBatchItems[currentActiveLabelIndex];
+                    }
+                    const nameEn = (document.getElementById('labelNameEn') ? document.getElementById('labelNameEn').value : '') || 'Mathieu Teisseire\nSyrup Grenadine\n700Ml';
+                    const nameVn = (document.getElementById('labelNameVn') ? document.getElementById('labelNameVn').value : '') || 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl';
+                    const priceRaw = (document.getElementById('labelPrice') ? document.getElementById('labelPrice').value : '') || '196,000';
+                    const sku = (document.getElementById('labelSku') ? document.getElementById('labelSku').value : '') || 'B102885';
+                    const barcode = (document.getElementById('labelBarcode') ? document.getElementById('labelBarcode').value : '') || '3092719700330';
+                    const unit = (document.getElementById('labelUnit') ? document.getElementById('labelUnit').value : '') || 'pcs';
+                    const date = (document.getElementById('labelDate') ? document.getElementById('labelDate').value : '') || '01/12/25';
+                    const cleanPrice = parseFloat(priceRaw.replace(/[^\d.-]/g, '')) || 196000;
+                    return {
+                        nameEn: nameEn,
+                        nameVn: nameVn,
+                        price: cleanPrice,
+                        sku: sku,
+                        barcode: barcode,
+                        unit: unit,
+                        date: date,
+                        qty: 1
+                    };
+                }
+
+                function updatePrintLabelPreview() {
+                    const card = document.getElementById('labelPreviewCard');
+                    if (!card) return;
+
+                    const item = getActivePreviewItemData();
+                    const nameEn = item.nameEn || 'Mathieu Teisseire\nSyrup Grenadine\n700Ml';
+                    const nameVn = item.nameVn || 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl';
+                    const price = item.price || 196000;
+                    const sku = item.sku || 'B102885';
+                    const barcode = item.barcode || '3092719700330';
+                    const unit = item.unit || 'pcs';
+                    const date = item.date || '01/12/25';
+
+                    const formattedPrice = new Intl.NumberFormat('vi-VN').format(price);
+                    const nameEnHtml = escapeHtml(nameEn).replace(/\n/g, '<br>');
+                    const nameVnHtml = escapeHtml(nameVn).replace(/\n/g, '<br>');
+
+                    const borderToggle = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                        ? document.getElementById('labelPrintBorderToggle')
+                        : null;
+                    const hasBorder = borderToggle ? borderToggle.checked : false;
+                    const previewBorder = hasBorder ? '2.5px solid #000000' : '1px dashed #cbd5e1';
+
+                    if (currentPrintLabelType === '38x40') {
+                        // ĐỊNH DẠNG MẪU CHUẨN XÁC THEO ẢNH (38x40mm) - TĂNG KHÔNG GIAN PHÍA TRÊN & ĐẨY FOOTER LÊN
+                        card.style.width = '290px';
+                        card.style.height = '305px';
+                        card.innerHTML = `
+                        <div style="width: 290px; height: 305px; background: #ffffff; border: ${previewBorder}; padding: 24px 14px 18px 14px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, 'Helvetica Neue', Roboto, sans-serif; color: #000000; text-align: center; border-radius: 2px;">
+                            <!-- Top: English / Brand Name (Bold, Center) -->
+                            <div style="font-weight: 800; font-size: 15px; line-height: 1.15; color: #000000; letter-spacing: -0.2px; margin-top: 2px;">
+                                ${nameEnHtml}
+                            </div>
+
+                            <!-- Middle: Vietnamese / Description (Regular, Center) -->
+                            <div style="font-weight: 400; font-size: 12.5px; line-height: 1.2; color: #000000; margin-top: 4px;">
+                                ${nameVnHtml}
+                            </div>
+
+                            <!-- Horizontal Solid Divider Line -->
+                            <div style="border-bottom: 2.5px solid #000000; width: 100%; margin: 6px 0 4px 0;"></div>
+
+                            <!-- Big Price Display (Thu nhỏ font size giá để không mất footer) -->
+                            <div style="font-weight: 900; font-size: 21px; line-height: 1; color: #000000; letter-spacing: -0.5px; margin: 2px 0 4px 0;">
+                                ${formattedPrice} VNĐ
+                            </div>
+
+                            <!-- Footer: 2 Columns Metadata (Đẩy lên thêm với margin-bottom: 6px chống cắt chân tem) -->
+                            <div style="display: flex; justify-content: space-between; align-items: flex-end; font-size: 10.5px; font-weight: 700; line-height: 1.25; color: #000000; width: 100%; margin-top: auto; flex-shrink: 0; margin-bottom: 6px;">
+                                <div style="text-align: left;">
+                                    <div style="font-weight: 700;">${escapeHtml(sku)}</div>
+                                    <div style="font-weight: 700;">${escapeHtml(barcode)}</div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <div style="font-weight: 700;">Đơn vị tính: ${escapeHtml(unit)}</div>
+                                    <div style="font-weight: 700;">Ngày hiệu lực: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (currentPrintLabelType === '77x42') {
+                        // BIỂN TO (77x42mm) - TĂNG KHÔNG GIAN PHÍA TRÊN & ĐẨY FOOTER LÊN
+                        const nameEn77 = escapeHtml(nameEn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim());
+                        const nameVn77 = escapeHtml(nameVn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim());
+
+                        card.style.width = '460px';
+                        card.style.height = '250px';
+                        card.innerHTML = `
+                        <div style="width: 460px; height: 250px; background: #ffffff; border: ${previewBorder}; padding: 22px 20px 18px 20px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, 'Helvetica Neue', Roboto, sans-serif; color: #000000; text-align: center; border-radius: 2px;">
+                            <!-- Top: English / Brand Name (Bold, Center) - Dàn rộng tối đa theo chiều ngang 77mm -->
+                            <div style="font-weight: 800; font-size: 16px; line-height: 1.2; color: #000000; letter-spacing: -0.2px; text-align: center; width: 100%; word-break: break-word; margin-top: 2px;">
+                                ${nameEn77}
+                            </div>
+
+                            <!-- Middle: Vietnamese / Description (Regular, Center) - Dàn rộng theo chiều ngang 77mm -->
+                            <div style="font-weight: 400; font-size: 13px; line-height: 1.2; color: #000000; margin-top: 4px; text-align: center; width: 100%; word-break: break-word;">
+                                ${nameVn77}
+                            </div>
+
+                            <!-- Horizontal Solid Divider Line toàn bộ chiều ngang 77mm -->
+                            <div style="border-bottom: 2.5px solid #000000; width: 100%; margin: 6px 0 4px 0;"></div>
+
+                            <!-- Big Price Display (Thu nhỏ font size giá 32px -> 24px) -->
+                            <div style="font-weight: 900; font-size: 24px; line-height: 1; color: #000000; letter-spacing: -0.5px; margin: 2px 0 4px 0; text-align: center;">
+                                ${formattedPrice} VNĐ
+                            </div>
+
+                            <!-- Footer: 2 Cột Metadata trải rộng 2 bên 77mm (Đẩy lên thêm với margin-bottom: 6px) -->
+                            <div style="display: flex; justify-content: space-between; align-items: flex-end; font-size: 11px; font-weight: 700; line-height: 1.25; color: #000000; width: 100%; margin-top: auto; flex-shrink: 0; margin-bottom: 6px;">
+                                <div style="text-align: left;">
+                                    <div style="font-weight: 700;">${escapeHtml(sku)}</div>
+                                    <div style="font-weight: 700;">${escapeHtml(barcode)}</div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <div style="font-weight: 700;">Đơn vị tính: ${escapeHtml(unit)}</div>
+                                    <div style="font-weight: 700;">Ngày hiệu lực: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (currentPrintLabelType === 'custom') {
+                        // BIỂN TÙY CHỈNH SIZE (Custom Dimensions)
+                        const customWInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelCustomWidth') : null;
+                        const customHInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelCustomHeight') : null;
+                        let cW = parseInt(customWInput ? customWInput.value : 60, 10) || 60;
+                        let cH = parseInt(customHInput ? customHInput.value : 40, 10) || 40;
+                        if (cW < 20) cW = 20;
+                        if (cH < 15) cH = 15;
+
+                        // Tỷ lệ scale preview vừa vặn khung xem trước (tối đa 460px ngang, 260px dọc)
+                        const scale = Math.min(460 / cW, 260 / cH, 5.5);
+                        const cardPxW = Math.max(180, Math.round(cW * scale));
+                        const cardPxH = Math.max(120, Math.round(cH * scale));
+
+                        const isWide = cW >= 65;
+                        const nameEnCust = isWide ? escapeHtml(nameEn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()) : nameEnHtml;
+                        const nameVnCust = isWide ? escapeHtml(nameVn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()) : nameVnHtml;
+
+                        const titleFs = Math.max(12, Math.min(18, Math.round(cardPxH * 0.08)));
+                        const subFs = Math.max(10, Math.min(14, Math.round(cardPxH * 0.065)));
+                        const priceFs = Math.max(16, Math.min(26, Math.round(cardPxH * 0.11)));
+                        const footFs = Math.max(9, Math.min(12, Math.round(cardPxH * 0.055)));
+
+                        card.style.width = cardPxW + 'px';
+                        card.style.height = cardPxH + 'px';
+                        card.innerHTML = `
+                        <div style="width: ${cardPxW}px; height: ${cardPxH}px; background: #ffffff; border: ${previewBorder}; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, 'Helvetica Neue', Roboto, sans-serif; color: #000000; text-align: center; border-radius: 2px;">
+                            <div style="font-weight: 800; font-size: ${titleFs}px; line-height: 1.2; color: #000000; letter-spacing: -0.2px; text-align: center; word-break: break-word;">
+                                ${nameEnCust}
+                            </div>
+                            <div style="font-weight: 400; font-size: ${subFs}px; line-height: 1.2; color: #000000; margin-top: 3px; text-align: center; word-break: break-word;">
+                                ${nameVnCust}
+                            </div>
+                            <div style="border-bottom: 2px solid #000000; width: 100%; margin: 4px 0;"></div>
+                            <div style="font-weight: 900; font-size: ${priceFs}px; line-height: 1; color: #000000; letter-spacing: -0.5px; margin: 2px 0 4px 0; text-align: center;">
+                                ${formattedPrice} VNĐ
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: flex-end; font-size: ${footFs}px; font-weight: 700; line-height: 1.2; color: #000000; width: 100%; margin-top: auto; flex-shrink: 0;">
+                                <div style="text-align: left;">
+                                    <div style="font-weight: 700;">${escapeHtml(sku)}</div>
+                                    <div style="font-weight: 700;">${escapeHtml(barcode)}</div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <div style="font-weight: 700;">ĐVT: ${escapeHtml(unit)}</div>
+                                    <div style="font-weight: 700;">Ngày: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (currentPrintLabelType === 'qr') {
+                        // IN QR CODE (40x40mm)
+                        card.style.width = '280px';
+                        card.style.height = '280px';
+                        const qrSvg = generateLabelQrSvg(barcode || sku || 'ANNAM');
+                        card.innerHTML = `
+                        <div style="width: 280px; height: 280px; background: #ffffff; border: 2px solid #000000; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; box-sizing: border-box; font-family: Arial, sans-serif; color: #000000; border-radius: 4px;">
+                            <div style="font-weight: 800; font-size: 12px; text-align: center; line-height: 1.15; max-height: 32px; overflow: hidden; width: 100%;">
+                                ${nameEnHtml}
+                            </div>
+                            <div style="width: 145px; height: 145px; display: flex; align-items: center; justify-content: center; margin: 4px 0;">
+                                ${qrSvg}
+                            </div>
+                            <div style="text-align: center; width: 100%;">
+                                <div style="font-weight: 900; font-size: 18px; line-height: 1;">${formattedPrice} VNĐ</div>
+                                <div style="font-size: 10px; font-weight: 700; color: #334155; margin-top: 2px;">SKU: ${escapeHtml(sku)} | ${escapeHtml(unit)}</div>
+                            </div>
+                        </div>`;
+                    } else if (currentPrintLabelType === 'sticker') {
+                        // IN STICKER (50x30mm)
+                        card.style.width = '340px';
+                        card.style.height = '204px';
+                        const barcodeSvg = generateCode128Svg(barcode || sku || '3092719700330', 28, true);
+                        card.innerHTML = `
+                        <div style="width: 340px; height: 204px; background: #ffffff; border: 2px dashed #000000; border-radius: 8px; padding: 10px 14px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, sans-serif; color: #000000;">
+                            <div>
+                                <div style="font-weight: 800; font-size: 12.5px; line-height: 1.15; color: #000;">${nameEnHtml}</div>
+                                <div style="font-weight: 400; font-size: 11px; line-height: 1.15; color: #333; margin-top: 2px;">${nameVnHtml}</div>
+                            </div>
+                            <div style="margin: 4px 0; max-height: 48px; overflow: hidden;">
+                                ${barcodeSvg}
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #cbd5e1; padding-top: 4px;">
+                                <div style="font-size: 9.5px; font-weight: bold; color: #475569;">HSD/EXP: ${escapeHtml(date)}</div>
+                                <div style="font-weight: 900; font-size: 17px; color: #000;">${formattedPrice} VNĐ</div>
+                            </div>
+                        </div>`;
+                    } else {
+                        // IN TEM NHÃN BARCODE 1D (50x30mm)
+                        card.style.width = '340px';
+                        card.style.height = '204px';
+                        const barcodeSvg = generateCode128Svg(barcode || sku || '3092719700330', 32, true);
+                        card.innerHTML = `
+                        <div style="width: 340px; height: 204px; background: #ffffff; border: 2px solid #000000; padding: 8px 12px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, sans-serif; color: #000000;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #000; padding-bottom: 3px;">
+                                <span style="font-size: 9.5px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase;">ANNAM GOURMET</span>
+                                <span style="font-size: 9.5px; font-weight: bold;">ĐVT: ${escapeHtml(unit)}</span>
+                            </div>
+                            <div style="font-weight: 800; font-size: 12px; line-height: 1.2; text-align: center; margin: 2px 0;">
+                                ${nameEnHtml}
+                            </div>
+                            <div style="margin: 2px 0; max-height: 52px; overflow: hidden;">
+                                ${barcodeSvg}
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: flex-end; border-top: 1.5px solid #000; padding-top: 3px;">
+                                <div style="font-size: 10px; font-weight: bold; font-family: monospace;">SKU: ${escapeHtml(sku)}</div>
+                                <div style="font-weight: 900; font-size: 18px; line-height: 1; letter-spacing: -0.5px;">${formattedPrice} VNĐ</div>
+                            </div>
+                        </div>`;
+                    }
+                }
+
+                function renderSingleLabelHtml(item, type) {
+                    const nameEn = item.nameEn || item.name || 'Sản phẩm';
+                    const nameVn = item.nameVn || '';
+                    const price = item.price || 0;
+                    const sku = item.sku || item.itemNumber || item.code || '';
+                    const barcode = item.barcode || sku;
+                    const unit = item.unit || 'pcs';
+                    const date = item.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+                    const formattedPrice = new Intl.NumberFormat('vi-VN').format(price);
+                    const nameEnHtml = escapeHtml(nameEn).replace(/\n/g, '<br>');
+                    const nameVnHtml = escapeHtml(nameVn).replace(/\n/g, '<br>');
+
+                    if (type === '38x40') {
+                        return `
+                        <div class="print-label-item label-38x40">
+                            <div class="pl-top-en">${nameEnHtml}</div>
+                            <div class="pl-sub-vn">${nameVnHtml}</div>
+                            <div class="pl-divider-38"></div>
+                            <div class="pl-price-38">${formattedPrice} VNĐ</div>
+                            <div class="pl-footer-38">
+                                <div class="pl-left-col">
+                                    <div>${escapeHtml(sku)}</div>
+                                    <div>${escapeHtml(barcode)}</div>
+                                </div>
+                                <div class="pl-right-col">
+                                    <div>Đơn vị tính: ${escapeHtml(unit)}</div>
+                                    <div>Ngày hiệu lực: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (type === '77x42') {
+                        // Mẫu biển to 77x42 giống hệt 38x40, tên sản phẩm dàn rộng đều theo chiều ngang 77mm
+                        const nameEn77 = escapeHtml(nameEn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim());
+                        const nameVn77 = escapeHtml(nameVn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim());
+                        return `
+                        <div class="print-label-item label-77x42">
+                            <div class="pl-top-en-77">${nameEn77}</div>
+                            <div class="pl-sub-vn-77">${nameVn77}</div>
+                            <div class="pl-divider-77"></div>
+                            <div class="pl-price-77">${formattedPrice} VNĐ</div>
+                            <div class="pl-footer-77">
+                                <div class="pl-left-col-77">
+                                    <div>${escapeHtml(sku)}</div>
+                                    <div>${escapeHtml(barcode)}</div>
+                                </div>
+                                <div class="pl-right-col-77">
+                                    <div>Đơn vị tính: ${escapeHtml(unit)}</div>
+                                    <div>Ngày hiệu lực: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (type === 'custom') {
+                        const customWInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelCustomWidth') : null;
+                        let cW = parseInt(customWInput ? customWInput.value : 60, 10) || 60;
+                        const isWide = cW >= 65;
+                        const nameEnCust = isWide ? escapeHtml(nameEn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()) : nameEnHtml;
+                        const nameVnCust = isWide ? escapeHtml(nameVn.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()) : nameVnHtml;
+
+                        return `
+                        <div class="print-label-item label-custom">
+                            <div class="pl-top-en-custom">${nameEnCust}</div>
+                            <div class="pl-sub-vn-custom">${nameVnCust}</div>
+                            <div class="pl-divider-custom"></div>
+                            <div class="pl-price-custom">${formattedPrice} VNĐ</div>
+                            <div class="pl-footer-custom">
+                                <div class="pl-left-col-custom">
+                                    <div>${escapeHtml(sku)}</div>
+                                    <div>${escapeHtml(barcode)}</div>
+                                </div>
+                                <div class="pl-right-col-custom">
+                                    <div>ĐVT: ${escapeHtml(unit)}</div>
+                                    <div>Ngày: ${escapeHtml(date)}</div>
+                                </div>
+                            </div>
+                        </div>`;
+                    } else if (type === 'qr') {
+                        const qrSvg = generateLabelQrSvg(barcode || sku || 'ANNAM');
+                        return `
+                        <div class="print-label-item label-qr">
+                            <div class="pl-qr-title">${nameEnHtml}</div>
+                            <div class="pl-qr-box">${qrSvg}</div>
+                            <div class="pl-qr-price">${formattedPrice} VNĐ</div>
+                            <div class="pl-qr-meta">SKU: ${escapeHtml(sku)} | ${escapeHtml(unit)}</div>
+                        </div>`;
+                    } else if (type === 'sticker') {
+                        const barcodeSvg = generateCode128Svg(barcode || sku || '3092719700330', 22, true);
+                        return `
+                        <div class="print-label-item label-sticker">
+                            <div class="pl-stk-name">${nameEnHtml}</div>
+                            <div class="pl-stk-barcode">${barcodeSvg}</div>
+                            <div class="pl-stk-footer">
+                                <div>HSD: ${escapeHtml(date)}</div>
+                                <div class="pl-stk-price">${formattedPrice} VNĐ</div>
+                            </div>
+                        </div>`;
+                    } else {
+                        const barcodeSvg = generateCode128Svg(barcode || sku || '3092719700330', 24, true);
+                        return `
+                        <div class="print-label-item label-barcode">
+                            <div class="pl-bar-top">
+                                <span>ANNAM GOURMET</span>
+                                <span>ĐVT: ${escapeHtml(unit)}</span>
+                            </div>
+                            <div class="pl-bar-name">${nameEnHtml}</div>
+                            <div class="pl-bar-svg">${barcodeSvg}</div>
+                            <div class="pl-bar-bottom">
+                                <span>SKU: ${escapeHtml(sku)}</span>
+                                <span class="pl-bar-price">${formattedPrice} VNĐ</span>
+                            </div>
+                        </div>`;
+                    }
+                }
+
+                function executePrintLabelsNow() {
+                    let itemsToPrint = [];
+                    if (printLabelBatchItems && printLabelBatchItems.length > 0) {
+                        itemsToPrint = printLabelBatchItems;
+                    } else {
+                        itemsToPrint = [getActivePreviewItemData()];
+                    }
+
+                    const modeRadios = (typeof document !== 'undefined' && typeof document.getElementsByName === 'function')
+                        ? document.getElementsByName('labelPrintMode')
+                        : [];
+                    let printMode = 'roll';
+                    for (let r = 0; r < modeRadios.length; r++) {
+                        if (modeRadios[r].checked) {
+                            printMode = modeRadios[r].value;
+                            break;
+                        }
+                    }
+
+                    // Physical dimensions per format
+                    let widthMm = 38;
+                    let heightMm = 40;
+                    if (currentPrintLabelType === '77x42') {
+                        widthMm = 77;
+                        heightMm = 42;
+                    } else if (currentPrintLabelType === 'custom') {
+                        const customWInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelCustomWidth') : null;
+                        const customHInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelCustomHeight') : null;
+                        widthMm = parseInt(customWInput ? customWInput.value : 60, 10) || 60;
+                        heightMm = parseInt(customHInput ? customHInput.value : 40, 10) || 40;
+                        if (widthMm < 20) widthMm = 20;
+                        if (heightMm < 15) heightMm = 15;
+                    } else if (currentPrintLabelType === 'qr') {
+                        widthMm = 40;
+                        heightMm = 40;
+                    } else if (currentPrintLabelType === 'sticker' || currentPrintLabelType === 'barcode') {
+                        widthMm = 50;
+                        heightMm = 30;
+                    }
+
+                    // Phẳng hóa danh sách tem in và đánh số thứ tự tem (1..N) để hỗ trợ lựa chọn trang in
+                    const allUnits = [];
+                    let labelIdx = 1;
+                    itemsToPrint.forEach(item => {
+                        const q = item.qty || 1;
+                        for (let k = 0; k < q; k++) {
+                            allUnits.push({
+                                item: item,
+                                copyIndex: k,
+                                labelIndex: labelIdx++
+                            });
+                        }
+                    });
+                    const totalLabelsCount = allUnits.length;
+
+                    // Lọc theo chế độ trang in (Tất cả / Khoảng trang / Trang chỉ định)
+                    const pageModeRadios = (typeof document !== 'undefined' && typeof document.getElementsByName === 'function')
+                        ? document.getElementsByName('labelPageRangeMode')
+                        : [];
+                    let pageMode = 'all';
+                    for (let i = 0; i < pageModeRadios.length; i++) {
+                        if (pageModeRadios[i].checked) {
+                            pageMode = pageModeRadios[i].value;
+                            break;
+                        }
+                    }
+
+                    let filteredUnits = allUnits;
+                    if (pageMode === 'range') {
+                        const fromEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelPageFrom') : null;
+                        const toEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelPageTo') : null;
+                        let fromVal = parseInt(fromEl ? fromEl.value : 1, 10) || 1;
+                        let toVal = parseInt(toEl ? toEl.value : totalLabelsCount, 10) || totalLabelsCount;
+                        if (fromVal < 1) fromVal = 1;
+                        if (toVal > totalLabelsCount) toVal = totalLabelsCount;
+                        filteredUnits = allUnits.filter(u => u.labelIndex >= fromVal && u.labelIndex <= toVal);
+                    } else if (pageMode === 'specific') {
+                        const specEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById('labelSpecificPages') : null;
+                        const specStr = specEl ? specEl.value : '';
+                        const allowedPages = parsePageRangeString(specStr, totalLabelsCount);
+                        filteredUnits = allUnits.filter(u => allowedPages.includes(u.labelIndex));
+                    }
+
+                    if (filteredUnits.length === 0) {
+                        if (typeof showToast === 'function') {
+                            showToast("Không có tem nào được chọn theo khoảng trang đã chỉ định!", "warning");
+                        }
+                        return;
+                    }
+
+                    // Build print items markup
+                    let printItemsHtml = '';
+                    let totalPrintedCount = 0;
+                    filteredUnits.forEach(u => {
+                        printItemsHtml += renderSingleLabelHtml(u.item, currentPrintLabelType);
+                        totalPrintedCount++;
+                    });
+
+                    // Cấu hình viền đen biển tên (mặc định bỏ viền đen theo yêu cầu)
+                    const borderToggle = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                        ? document.getElementById('labelPrintBorderToggle')
+                        : null;
+                    const hasBorder = borderToggle ? borderToggle.checked : false;
+                    const borderStyleValue = hasBorder ? '1px solid #000000' : 'none';
+
+                    let pageCss = '';
+                    if (printMode === 'roll') {
+                        pageCss = `
+                        @page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
+                        body { margin: 0; padding: 0; }
+                        .print-label-item {
+                            width: ${widthMm}mm;
+                            height: ${heightMm}mm;
+                            page-break-after: always;
+                            page-break-inside: avoid;
+                            box-sizing: border-box;
+                        }`;
+                    } else {
+                        // A4 Sheet Grid Layout
+                        pageCss = `
+                        @page { size: A4; margin: 8mm; }
+                        body { margin: 0; padding: 0; }
+                        .a4-label-grid {
+                            display: flex;
+                            flex-wrap: wrap;
+                            gap: 2mm;
+                            align-content: flex-start;
+                        }
+                        .print-label-item {
+                            width: ${widthMm}mm;
+                            height: ${heightMm}mm;
+                            page-break-inside: avoid;
+                            box-sizing: border-box;
+                            margin: 1mm;
+                        }`;
+                    }
+
+                    const sOpen = '<' + 'script>';
+                    const sClose = '<' + '/script>';
+                    const autoPrintCode = sOpen + 'window.onload = function() { setTimeout(function() { window.focus(); window.print(); }, 120); };' + sClose;
+
+                    const printHtml = `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>In Tem Nhan (${totalPrintedCount} tem) - ${escapeHtml(currentPrintLabelType)}</title>
+    <style>
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        html, body { background: #ffffff; color: #000000; font-family: Arial, 'Helvetica Neue', Roboto, sans-serif; }
+        ${pageCss}
+
+        /* 38x40 Style - Thu nhỏ font size giá, tăng không gian phía trên và đẩy footer lên */
+        .label-38x40 {
+            width: 38mm;
+            height: 40mm;
+            border: ${borderStyleValue};
+            padding: 3.8mm 1.8mm 3.2mm 1.8mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            text-align: center;
+            overflow: hidden;
+            background: #ffffff;
+            box-sizing: border-box;
+        }
+        .pl-top-en {
+            font-size: 8.5pt;
+            font-weight: 800;
+            line-height: 1.15;
+            color: #000000;
+            letter-spacing: -0.2px;
+            text-align: center;
+        }
+        .pl-sub-vn {
+            font-size: 7pt;
+            font-weight: 400;
+            line-height: 1.2;
+            color: #000000;
+            margin-top: 0.8mm;
+            text-align: center;
+        }
+        .pl-divider-38 {
+            border-bottom: 2px solid #000000;
+            width: 100%;
+            margin: 0.8mm 0;
+        }
+        .pl-price-38 {
+            font-size: 11.5pt;
+            font-weight: 900;
+            line-height: 1;
+            color: #000000;
+            letter-spacing: -0.3px;
+            margin: 0.5mm 0;
+            text-align: center;
+        }
+        .pl-footer-38 {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            font-size: 5.6pt;
+            font-weight: 700;
+            line-height: 1.2;
+            color: #000000;
+            width: 100%;
+            margin-top: auto;
+            flex-shrink: 0;
+            margin-bottom: 1.8mm;
+        }
+        .pl-left-col { text-align: left; }
+        .pl-right-col { text-align: right; }
+
+        /* 77x42 Style - Chuẩn đồng bộ 100% với 38x40, chỉ khác width kéo rộng */
+        .label-77x42 {
+            width: 77mm;
+            height: 42mm;
+            border: ${borderStyleValue};
+            padding: 4.8mm 3.5mm 3.8mm 3.5mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            text-align: center;
+            overflow: hidden;
+            background: #ffffff;
+            box-sizing: border-box;
+        }
+        .pl-top-en-77 {
+            font-size: 10.5pt;
+            font-weight: 800;
+            line-height: 1.2;
+            color: #000000;
+            letter-spacing: -0.2px;
+            text-align: center;
+            width: 100%;
+            word-break: break-word;
+            overflow-wrap: break-word;
+        }
+        .pl-sub-vn-77 {
+            font-size: 8pt;
+            font-weight: 400;
+            line-height: 1.2;
+            color: #000000;
+            margin-top: 0.6mm;
+            text-align: center;
+            width: 100%;
+            word-break: break-word;
+            overflow-wrap: break-word;
+        }
+        .pl-divider-77 {
+            border-bottom: 2px solid #000000;
+            width: 100%;
+            margin: 0.8mm 0;
+        }
+        .pl-price-77 {
+            font-size: 16pt;
+            font-weight: 900;
+            line-height: 1;
+            color: #000000;
+            letter-spacing: -0.4px;
+            margin: 0.5mm 0;
+            text-align: center;
+        }
+        .pl-footer-77 {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            font-size: 7pt;
+            font-weight: 700;
+            line-height: 1.2;
+            color: #000000;
+            width: 100%;
+            margin-top: auto;
+            flex-shrink: 0;
+            margin-bottom: 2mm;
+        }
+        .pl-left-col-77 { text-align: left; }
+        .pl-right-col-77 { text-align: right; }
+
+        /* Custom Size Style */
+        .label-custom {
+            width: ${widthMm}mm;
+            height: ${heightMm}mm;
+            border: ${borderStyleValue};
+            padding: 3.8mm 2.5mm 3.2mm 2.5mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            text-align: center;
+            overflow: hidden;
+            background: #ffffff;
+            box-sizing: border-box;
+        }
+        .pl-top-en-custom {
+            font-size: ${Math.max(7, Math.min(12, Math.round(heightMm * 0.22)))}pt;
+            font-weight: 800;
+            line-height: 1.15;
+            color: #000000;
+            text-align: center;
+            word-break: break-word;
+        }
+        .pl-sub-vn-custom {
+            font-size: ${Math.max(6, Math.min(9.5, Math.round(heightMm * 0.17)))}pt;
+            font-weight: 400;
+            line-height: 1.15;
+            color: #000000;
+            text-align: center;
+            word-break: break-word;
+        }
+        .pl-divider-custom {
+            border-bottom: 2px solid #000000;
+            width: 100%;
+            margin: 0.8mm 0;
+        }
+        .pl-price-custom {
+            font-size: ${Math.max(8.5, Math.min(18, Math.round(heightMm * 0.32)))}pt;
+            font-weight: 900;
+            line-height: 1;
+            color: #000000;
+            text-align: center;
+            margin: 0.5mm 0;
+        }
+        .pl-footer-custom {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            font-size: ${Math.max(5, Math.min(8, Math.round(heightMm * 0.14)))}pt;
+            font-weight: 700;
+            line-height: 1.2;
+            color: #000000;
+            width: 100%;
+            margin-top: auto;
+            flex-shrink: 0;
+            margin-bottom: 1.8mm;
+        }
+        .pl-left-col-custom { text-align: left; }
+        .pl-right-col-custom { text-align: right; }
+
+        /* QR Style */
+        .label-qr {
+            width: 40mm;
+            height: 40mm;
+            border: 1px solid #000000;
+            padding: 2mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            text-align: center;
+            overflow: hidden;
+        }
+        .pl-qr-title { font-size: 7pt; font-weight: bold; line-height: 1.15; max-height: 7mm; overflow: hidden; }
+        .pl-qr-box { width: 22mm; height: 22mm; display: flex; align-items: center; justify-content: center; }
+        .pl-qr-price { font-size: 11pt; font-weight: 900; line-height: 1; }
+        .pl-qr-meta { font-size: 5.5pt; font-weight: bold; color: #333; }
+
+        /* Sticker Style */
+        .label-sticker {
+            width: 50mm;
+            height: 30mm;
+            border: 1px dashed #666;
+            border-radius: 2mm;
+            padding: 2mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            overflow: hidden;
+        }
+        .pl-stk-name { font-size: 7pt; font-weight: bold; line-height: 1.15; max-height: 6mm; overflow: hidden; }
+        .pl-stk-barcode { max-height: 12mm; overflow: hidden; }
+        .pl-stk-footer { display: flex; justify-content: space-between; font-size: 6.5pt; font-weight: bold; border-top: 0.5px solid #ccc; padding-top: 1mm; }
+        .pl-stk-price { font-size: 9.5pt; font-weight: 900; }
+
+        /* Barcode Style */
+        .label-barcode {
+            width: 50mm;
+            height: 30mm;
+            border: 1px solid #000;
+            padding: 1.5mm 2mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            overflow: hidden;
+        }
+        .pl-bar-top { display: flex; justify-content: space-between; font-size: 5.5pt; font-weight: bold; border-bottom: 0.5px solid #000; padding-bottom: 0.5mm; }
+        .pl-bar-name { font-size: 6.8pt; font-weight: bold; text-align: center; max-height: 5mm; overflow: hidden; }
+        .pl-bar-svg { max-height: 13mm; overflow: hidden; }
+        .pl-bar-bottom { display: flex; justify-content: space-between; font-size: 6.5pt; font-weight: bold; border-top: 1px solid #000; padding-top: 0.5mm; }
+        .pl-bar-price { font-size: 11pt; font-weight: 900; }
+    </style>
+</head>
+<body>
+    ${printMode === 'a4' ? '<div class="a4-label-grid">' + printItemsHtml + '</div>' : printItemsHtml}
+    ${autoPrintCode}
+</body>
+</html>`;
+
+                    // Write to hidden print iframe
+                    const iframe = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                        ? document.getElementById('labelPrintHiddenIframe')
+                        : null;
+                    if (iframe) {
+                        try {
+                            const doc = iframe.contentWindow.document;
+                            doc.open();
+                            doc.write(printHtml);
+                            doc.close();
+                            if (typeof showToast === 'function') {
+                                showToast(`Đang mở lệnh in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})...`, "info");
+                            }
+                            return;
+                        } catch (e) {
+                            console.warn('Iframe print failed, fallback to popup window:', e);
+                        }
+                    }
+
+                    // Fallback to popup print window
+                    const win = (typeof window !== 'undefined' && typeof window.open === 'function')
+                        ? window.open('', '_blank', 'width=800,height=700')
+                        : null;
+                    if (win) {
+                        win.document.open();
+                        win.document.write(printHtml);
+                        win.document.close();
+                        if (typeof showToast === 'function') {
+                            showToast(`Đã mở cửa sổ in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})!`, "success");
+                        }
+                    } else {
+                        if (typeof showToast === 'function') {
+                            showToast("Trình duyệt chặn mở popup. Vui lòng cho phép popup để in!", "error");
+                        }
+                    }
+                }
+
+                function executePrintCurrentLabelOnly() {
+                    const item = getActivePreviewItemData();
+                    const qtyEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                        ? document.getElementById('labelQuantity')
+                        : null;
+                    const qty = parseInt(qtyEl ? qtyEl.value : '1', 10) || 1;
+                    const temp = [{ ...item, qty: qty }];
+
+                    const oldBatch = printLabelBatchItems;
+                    printLabelBatchItems = temp;
+                    try {
+                        executePrintLabelsNow();
+                    } finally {
+                        printLabelBatchItems = oldBatch;
+                    }
+                }
+
+                // Export to window
+                window.openPrintLabelModal = openPrintLabelModal;
+                window.closePrintLabelModal = closePrintLabelModal;
+                window.selectPrintLabelType = selectPrintLabelType;
+                window.loadSampleMathieuLabel = loadSampleMathieuLabel;
+                window.loadCartItemsForLabel = loadCartItemsForLabel;
+                window.populatePrintLabelForm = populatePrintLabelForm;
+                window.formatLabelPriceInput = formatLabelPriceInput;
+                window.adjustLabelQuantity = adjustLabelQuantity;
+                window.onLabelProductSearchInput = onLabelProductSearchInput;
+                window.selectProductForPrintLabel = selectProductForPrintLabel;
+                window.updatePrintLabelPreview = updatePrintLabelPreview;
+                window.executePrintLabelsNow = executePrintLabelsNow;
+                window.executePrintCurrentLabelOnly = executePrintCurrentLabelOnly;
+                window.generateCode128Svg = generateCode128Svg;
+                window.generateLabelQrSvg = generateLabelQrSvg;
+                window.getActiveAccountPriceConfig = getActiveAccountPriceConfig;
+                window.resolveProductPriceByAccount = resolveProductPriceByAccount;
+                window.addMultipleSkusToPrintBatch = addMultipleSkusToPrintBatch;
+                window.renderPrintLabelBatchList = renderPrintLabelBatchList;
+                window.selectBatchItemForPreview = selectBatchItemForPreview;
+                window.adjustBatchItemQuantity = adjustBatchItemQuantity;
+                window.setBatchItemQuantity = setBatchItemQuantity;
+                window.removeBatchItem = removeBatchItem;
+                window.getAllAvailableProductsList = getAllAvailableProductsList;
+                window.renderSingleLabelHtml = renderSingleLabelHtml;
+                window.clearPrintLabelBatch = clearPrintLabelBatch;
+                window.onCustomLabelDimensionChange = onCustomLabelDimensionChange;
+                window.setCustomLabelPreset = setCustomLabelPreset;
+                window.parsePageRangeString = parsePageRangeString;
+                window.onLabelPageRangeModeChange = onLabelPageRangeModeChange;
+                window.updatePrintRangeCalculations = updatePrintRangeCalculations;
+
                 //# sourceURL=js_module_print.js
 </script>

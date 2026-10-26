@@ -1,28 +1,7 @@
 <!-- JAVASCRIPT MODULE: Authentication, Roles, Users & Dashboard Hub -->
 <script>
 // --- DASHBOARD HUB CONTROLLER (THEO HÌNH MẪU dashboardhub.jpg) ---
-                // ==========================================================================
-                // Map mã kho -> Tên chi nhánh Annam Gourmet (Khớp đầy đủ với Sheet Users)
-                const STORE_NAMES_MAP = {
-                    'RGSTBP': 'Store Hanoi Centre',
-                    'RGSHN': 'Store Syrena',
-                    'RGSVLB': 'Store VCP Long Biên',
-                    'RGSHBT': 'Store Hai Bà Trưng',
-                    'RGSAP': 'Store An Phú',
-                    'RGSPMH': 'Store Phú Mỹ Hưng',
-                    'RGSTAKA': 'Store Saigon Centre',
-                    'RGSFLIZ': 'Store Feliz Vista',
-                    'RGSEST': 'Store Estella',
-                    'RGSQ2': 'Store Q2 Thảo Điền',
-                    'RGSSGP': 'Store Saigon Pearl',
-                    'RGSAST': 'Store Ascentia',
-                    'RGSLMK': 'Store Landmark',
-                    'RGSNVT': 'Store Nguyễn Văn Trỗi',
-                    'SSGNASOS': 'Store Socar SaLa',
-                    'RGSTDG': 'Store Thảo Điền Green',
-                    'RGSTB': 'Store Thảo Điền',
-                    'ALL': 'Hệ Thống Tổng (Admin)'
-                };
+                const STORE_NAMES_MAP = {};
 
                 function getStoreAvatarInitials(code, name) {
                     if (code && code !== 'ALL') {
@@ -46,9 +25,9 @@
                 }
 
                 function updateHubUserStoreUI(userData) {
-                    const u = (userData && userData.username) || currentUser || localStorage.getItem('currentUser') || 'Store Hanoi Centre';
-                    const r = (userData && userData.role) || currentRole || localStorage.getItem('currentRole') || (u.toLowerCase().includes('phú') || u.toLowerCase() === 'admin' ? 'admin' : 'user');
-                    const s = (userData && userData.store) || localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
+                    const u = (userData && userData.username) || currentUser || localStorage.getItem('currentUser') || '';
+                    const r = (userData && userData.role) || currentRole || localStorage.getItem('currentRole') || 'staff';
+                    const s = (userData && userData.store) || localStorage.getItem('currentStore') || window.currentUserStore || '';
                     
                     let sName = (userData && userData.storeName) || localStorage.getItem('currentStoreName') || window.currentUserStoreName || '';
                     
@@ -61,8 +40,6 @@
                             sName = u;
                         } else if (s === 'ALL') {
                             sName = 'Hệ Thống Tổng (Admin)';
-                        } else {
-                            sName = 'Store ' + s;
                         }
                     }
 
@@ -154,7 +131,7 @@
                 }
                 window.updateHubUserStoreUI = updateHubUserStoreUI;
 
-                function openDashboardHub() {
+                function openDashboardHub(preloadedUserData) {
                     const hub = document.getElementById('dashboardHubLayer');
                     if (!hub) return;
 
@@ -164,12 +141,17 @@
                     if (loginL) loginL.style.display = 'none';
                     const rposL = document.getElementById('retailPosLayer');
                     if (rposL) rposL.style.display = 'none';
+                    document.body.classList.remove('in-retail-pos');
+                    const aiL = document.getElementById('agAiLauncher');
+                    if (aiL) aiL.style.removeProperty('display');
+                    const aiP = document.getElementById('agAiPanel');
+                    if (aiP) aiP.style.removeProperty('display');
 
                     // 2. Điền thông tin User & Store tự động theo cấu hình
-                    updateHubUserStoreUI();
+                    updateHubUserStoreUI(preloadedUserData);
 
-                    const u = currentUser || localStorage.getItem('currentUser') || 'Store Hanoi Centre';
-                    const s = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
+                    const u = currentUser || localStorage.getItem('currentUser') || '';
+                    const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
 
                     // 3. Khởi tạo tất cả widgets & trạng thái thực tế
                     try {
@@ -185,7 +167,7 @@
                     // 4. Lấy thống kê ngầm & cập nhật cấu hình Store từ Server (nếu có)
                     try {
                         if (typeof google !== 'undefined' && google.script && google.script.run) {
-                            if (typeof google.script.run.getUserStoreDetails === 'function') {
+                            if ((!preloadedUserData || !preloadedUserData.store) && typeof google.script.run.getUserStoreDetails === 'function') {
                                 google.script.run
                                     .withSuccessHandler(function(details) {
                                         if (details && details.store) {
@@ -228,12 +210,19 @@
                 function closeHubModal(modalId) {
                     const el = document.getElementById(modalId);
                     if (el) el.style.display = 'none';
+                    if (window.SequentialModalManager) {
+                        window.SequentialModalManager.notifyClosed(modalId);
+                    }
                 }
 
                 // 2. REAL MASTER DATA & INVENTORY STATS
                 function updateHubProductCounts() {
                     let count = 0;
-                    if (typeof allProducts !== 'undefined' && Array.isArray(allProducts)) {
+                    if (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0) {
+                        count = productCache.length;
+                    } else if (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0) {
+                        count = localProductCache.length;
+                    } else if (typeof allProducts !== 'undefined' && Array.isArray(allProducts)) {
                         count = allProducts.length;
                     } else if (typeof cachedProducts !== 'undefined' && Array.isArray(cachedProducts)) {
                         count = cachedProducts.length;
@@ -810,10 +799,10 @@
                     if (revEl) revEl.innerText = totalRev > 0 ? (totalRev.toLocaleString('vi-VN') + ' ₫') : '0 ₫';
                     
                     const cashEl = document.getElementById('hubPerfCashier');
-                    if (cashEl) cashEl.innerText = currentUser || 'Admin';
+                    if (cashEl) cashEl.innerText = currentUser || '';
                     
                     const stEl = document.getElementById('hubPerfStore');
-                    if (stEl) stEl.innerText = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSHN';
+                    if (stEl) stEl.innerText = localStorage.getItem('currentStore') || window.currentUserStore || '';
                     
                     m.style.display = 'flex';
                 }
@@ -822,9 +811,9 @@
                 function openHubUserProfile() {
                     const m = document.getElementById('hubUserProfileModal');
                     if (!m) return;
-                    const u = currentUser || localStorage.getItem('currentUser') || 'Store Hanoi Centre';
-                    const r = currentRole || localStorage.getItem('currentRole') || 'Thu ngân';
-                    const s = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
+                    const u = currentUser || localStorage.getItem('currentUser') || '';
+                    const r = currentRole || localStorage.getItem('currentRole') || 'staff';
+                    const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
                     const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || (STORE_NAMES_MAP[s] || u);
                     
                     const pName = document.getElementById('hubProfileName');
@@ -844,8 +833,8 @@
                 function openHubStoreInfo() {
                     const m = document.getElementById('hubStoreInfoModal');
                     if (!m) return;
-                    const s = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
-                    const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || (STORE_NAMES_MAP[s] || 'Annam Gourmet Centre');
+                    const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
+                    const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || STORE_NAMES_MAP[s] || '';
                     const codeEl = document.getElementById('hubInfoStoreCode');
                     if (codeEl) codeEl.innerText = s + ' - ' + sName;
                     m.style.display = 'flex';
@@ -858,8 +847,8 @@
                         doLogout();
                         return;
                     }
-                    const u = currentUser || localStorage.getItem('currentUser') || 'Store Hanoi Centre';
-                    const s = localStorage.getItem('currentStore') || window.currentUserStore || 'RGSTBP';
+                    const u = currentUser || localStorage.getItem('currentUser') || '';
+                    const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
                     const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || (STORE_NAMES_MAP[s] || u);
                     
                     const userEl = document.getElementById('hubLogoutUser');
@@ -890,6 +879,860 @@
                         }
                     }
                 }
+                
+                // ==========================================================================
+                // --- CUSTOMIZABLE DASHBOARD WIDGETS CONTROLLER (PER-ACCOUNT PERSISTENCE) ---
+                // ==========================================================================
+
+                function renderWidgetNotifications() {
+                    let countStr = '55.426 Sản Phẩm đã sẵn sàng';
+                    let countNum = '55427 Sản Phẩm';
+                    try {
+                        const raw = localStorage.getItem('quickapp_products_cache');
+                        if (raw) {
+                            const arr = JSON.parse(raw);
+                            if (Array.isArray(arr) && arr.length > 0) {
+                                countStr = arr.length.toLocaleString('vi-VN') + ' Sản Phẩm đã sẵn sàng';
+                                countNum = arr.length + ' Sản Phẩm';
+                            }
+                        }
+                    } catch(e) {}
+
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                                <span>Notifications</span>
+                            </h3>
+                            <button type="button" onclick="hubClearNotifications()" class="text-[11px] font-bold text-slate-400 hover:text-emerald-700 flex items-center gap-1 transition cursor-pointer">
+                                <i class="fa-solid fa-arrows-rotate text-[10px]"></i>
+                                <span>Clear</span>
+                            </button>
+                        </div>
+
+                        <div class="space-y-3 flex-1 flex flex-col justify-center">
+                            <!-- Event Card (Image 1) -->
+                            <div onclick="openHubEventScheduleReport()" class="p-3.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-md transition cursor-pointer group">
+                                <div class="flex items-center justify-between mb-1">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="text-xs font-extrabold text-slate-800">Upcoming event</span>
+                                        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                    </div>
+                                    <div class="flex items-center gap-1 text-slate-300 group-hover:text-slate-500">
+                                        <i class="fa-solid fa-ellipsis text-xs"></i>
+                                        <span class="w-4 h-4 rounded-full bg-slate-100 flex items-center justify-center text-[9px] text-slate-400">1</span>
+                                    </div>
+                                </div>
+                                <div class="text-[11px] text-slate-500 font-medium mb-2.5">Landing Design meeting | Time: 120 min</div>
+                                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-700">
+                                    <span>🗓️ Hôm nay</span>
+                                    <span class="text-slate-300">•</span>
+                                    <span>⏰ 11 AM - 11:45 AM</span>
+                                </div>
+                            </div>
+
+                            <!-- Message Card (Image 1) -->
+                            <div onclick="openHubProductCatalogReport()" class="p-3.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-md transition cursor-pointer group">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="text-xs font-extrabold text-slate-800">Message | Product design</div>
+                                    <i class="fa-solid fa-ellipsis text-xs text-slate-300 group-hover:text-slate-500"></i>
+                                </div>
+                                <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center gap-2 mb-2">
+                                    <i class="fa-regular fa-envelope text-emerald-700 text-xs"></i>
+                                    <span class="text-xs font-semibold text-slate-800 truncate" id="hubProductMsg">${countStr}</span>
+                                </div>
+                                <div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                    <span id="hubProductMsgSub">${countNum}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetTodayTasks() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-3">
+                            <div class="flex items-center gap-2">
+                                <h3 class="text-sm font-extrabold text-slate-800">Today tasks</h3>
+                                <div class="flex items-center -space-x-1.5">
+                                    <span class="w-5 h-5 rounded-full bg-emerald-700 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-xs">A</span>
+                                    <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-xs">B</span>
+                                    <span class="w-5 h-5 rounded-full bg-cyan-600 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-xs">C</span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="hubAddNewTaskPrompt()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="Thêm công việc mới">
+                                    <i class="fa-solid fa-plus"></i>
+                                </button>
+                                <button type="button" onclick="hubShareTasks()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer" title="Chia sẻ tiến độ">
+                                    <i class="fa-solid fa-share-nodes text-[11px]"></i>
+                                    <span class="text-[11px] font-bold">Share</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="hubTasksContainer" class="space-y-3 flex-1 flex flex-col justify-around py-1">
+                            <!-- Dynamic task rows filled by renderHubTasks() -->
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetCalendarTimeline() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-sm font-extrabold text-slate-800" id="hubCalendarMonthYear">Tháng 10 / 2026</h3>
+                            <div class="flex items-center gap-1">
+                                <button type="button" onclick="hubChangeWeek(-1)" class="w-6 h-6 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center text-xs transition cursor-pointer">
+                                    <i class="fa-solid fa-chevron-left"></i>
+                                </button>
+                                <button type="button" onclick="hubChangeWeek(1)" class="w-6 h-6 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center text-xs transition cursor-pointer">
+                                    <i class="fa-solid fa-chevron-right"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Week Day Strip (Image 2) -->
+                        <div id="hubCalendarWeekStrip" class="hub-calendar-days mb-3">
+                            <!-- Dynamic days Mon-Sun filled by renderHubCalendar() -->
+                        </div>
+
+                        <!-- Schedule Items (Image 2) -->
+                        <div class="space-y-2.5 pt-2 border-t border-slate-100">
+                            <div>
+                                <div class="text-[10px] text-slate-400 font-semibold mb-1">06:00 - 14:00 (Ca Sáng)</div>
+                                <div onclick="openHubShiftHandoverReport()" class="p-2.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-xs transition flex items-center justify-between cursor-pointer group">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-xs shrink-0 group-hover:bg-emerald-50 group-hover:text-emerald-700 transition">
+                                            <i class="fa-solid fa-cash-register"></i>
+                                        </div>
+                                        <div class="min-w-0 truncate">
+                                            <div class="text-xs font-bold text-slate-800 truncate">Team meeting / Ca Thu Ngân</div>
+                                            <div class="text-[10px] text-slate-400 truncate">Giao ca &amp; Quản trị quầy thu ngân</div>
+                                        </div>
+                                    </div>
+                                    <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 group-hover:text-emerald-600 transition"></i>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div class="text-[10px] text-slate-400 font-semibold mb-1">11:30 - 12:30 PM</div>
+                                <div onclick="openHubDeliveryTimelineReport()" class="p-2.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-xs transition flex items-center justify-between cursor-pointer group">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-xs shrink-0 group-hover:bg-emerald-50 group-hover:text-emerald-700 transition">
+                                            <i class="fa-solid fa-truck-fast"></i>
+                                        </div>
+                                        <div class="min-w-0 truncate">
+                                            <div class="text-xs font-bold text-slate-800 truncate">Meeting with new client / Delivery</div>
+                                            <div class="text-[10px] text-slate-400 truncate">Xuất phiếu giao hàng &amp; Hamper</div>
+                                        </div>
+                                    </div>
+                                    <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 group-hover:text-emerald-600 transition"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetGaugesPerformance() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-sm font-extrabold text-slate-800">Chỉ Số &amp; Tiến Độ</h3>
+                            <span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">REALTIME</span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5 flex-1 items-stretch">
+                            <!-- Left Gauge 90% (Image 2) -->
+                            <div onclick="openHubMarketingResearchReport()" class="p-3 rounded-2xl border border-slate-100 bg-[#f8fafc] hover:bg-emerald-50/40 hover:border-emerald-200 transition flex flex-col justify-between cursor-pointer">
+                                <div>
+                                    <div class="flex items-center gap-2 mb-2">
+                                        <div class="relative w-10 h-10 shrink-0">
+                                            <svg class="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#e2e8f0" stroke-width="3"></circle>
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#06b6d4" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="8.8" stroke-linecap="round"></circle>
+                                            </svg>
+                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-800">90%</span>
+                                        </div>
+                                        <div class="min-w-0">
+                                            <div class="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">Data research</div>
+                                            <div class="text-xs font-black text-slate-800 truncate">Marketing</div>
+                                        </div>
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 leading-tight">You reached 5/5. All assignments are done!</div>
+                                </div>
+                            </div>
+
+                            <!-- Right Gauge 65% (Image 2) -->
+                            <div onclick="openHubTypographyAuditReport()" class="p-3 rounded-2xl border border-slate-100 bg-[#f8fafc] hover:bg-orange-50/40 hover:border-orange-200 transition flex flex-col justify-between cursor-pointer">
+                                <div>
+                                    <div class="flex items-center gap-2 mb-2">
+                                        <div class="relative w-10 h-10 shrink-0">
+                                            <svg class="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#e2e8f0" stroke-width="3"></circle>
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#f97316" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="30.8" stroke-linecap="round"></circle>
+                                            </svg>
+                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-800">65%</span>
+                                        </div>
+                                        <div class="min-w-0">
+                                            <div class="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">UX/UI Design</div>
+                                            <div class="text-xs font-black text-slate-800 truncate">Typography</div>
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center justify-between gap-1 pt-1">
+                                        <span class="text-[10px] text-slate-500 font-semibold truncate">2 assignments left</span>
+                                        <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-[#047857] hover:bg-emerald-100 text-[10px] font-extrabold border border-emerald-200 shrink-0 transition">Check</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetBoardMeeting() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <h3 class="text-sm font-extrabold text-slate-800">Board meeting</h3>
+                                <button type="button" onclick="openHubBoardMeetingModal()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer">
+                                    <i class="fa-solid fa-pencil text-[10px]"></i>
+                                    <span class="text-[11px] font-bold">Edit</span>
+                                </button>
+                            </div>
+                            <div class="text-xs font-bold text-slate-700 mb-0.5" id="hubMeetingDate">Hôm nay lúc 14:00 PM</div>
+                            <div class="text-[11px] text-slate-400 font-medium" id="hubMeetingDesc">Giao ban ca trực thu ngân &amp; kiểm kê quầy</div>
+                        </div>
+
+                        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 mt-2">
+                            <button type="button" onclick="hubRescheduleMeeting()" class="px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer">
+                                Reschedule
+                            </button>
+                            <button type="button" onclick="hubAcceptBoardMeeting()" class="px-4 py-1.5 rounded-full bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold transition shadow-sm cursor-pointer">
+                                Accept invite
+                            </button>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetQuickPos() {
+                    let invCount = 0;
+                    try {
+                        const raw = localStorage.getItem('invoiceHistory');
+                        if (raw) {
+                            const arr = JSON.parse(raw);
+                            if (Array.isArray(arr)) invCount = arr.length;
+                        }
+                    } catch(e) {}
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-cash-register"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Thu Ngân &amp; Bán Lẻ POS</h3>
+                                    <div class="text-[10px] text-slate-400">Quét barcode &amp; thanh toán</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">READY</span>
+                        </div>
+
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 my-1">
+                            <div class="flex items-center justify-between text-xs font-bold text-slate-700">
+                                <span>Phiên bán hàng:</span>
+                                <span class="text-emerald-700">${invCount > 0 ? (invCount + ' đơn đã lập') : 'Sẵn sàng bán'}</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 mt-0.5">Máy in hóa đơn K80 &amp; QR VNPay sẵn sàng</div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 pt-2">
+                            <button type="button" onclick="if(typeof openRetailPosWorkspace==='function') openRetailPosWorkspace();" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-cart-shopping"></i>
+                                <span>Mở Quầy POS</span>
+                            </button>
+                            <button type="button" onclick="hubCreateQuickPOS()" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i>
+                                <span>Tạo Bill Mới</span>
+                            </button>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetFefoExpiry() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-hourglass-half"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Kiểm Soát HSD (FEFO)</h3>
+                                    <div class="text-[10px] text-slate-400">Theo dõi cận date &amp; xuất kho</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-black">CẢNH BÁO</span>
+                        </div>
+
+                        <div class="space-y-1.5 my-1">
+                            <div class="p-2 rounded-xl bg-rose-50/60 border border-rose-100 flex items-center justify-between">
+                                <span class="text-xs font-bold text-rose-800">⚠️ Cận date &lt; 30 ngày:</span>
+                                <span class="text-xs font-black text-rose-600">24 SKU</span>
+                            </div>
+                            <div class="p-2 rounded-xl bg-amber-50/60 border border-amber-100 flex items-center justify-between">
+                                <span class="text-xs font-bold text-amber-800">⏳ Cận date &lt; 60 ngày:</span>
+                                <span class="text-xs font-black text-amber-700">68 SKU</span>
+                            </div>
+                        </div>
+
+                        <button type="button" onclick="if(typeof openExpiryWorkspace==='function') openExpiryWorkspace();" class="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-list-check"></i>
+                            <span>Mở Workspace HSD &amp; FEFO</span>
+                        </button>
+                    </div>`;
+                }
+
+                function renderWidgetMinMaxPO() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-calculator"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Tính Min/Max Đặt Hàng</h3>
+                                    <div class="text-[10px] text-slate-400">Gợi ý Order &amp; Lập PO</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">SMART</span>
+                        </div>
+
+                        <div class="p-2.5 rounded-xl bg-indigo-50/40 border border-indigo-100 my-1 text-xs space-y-1">
+                            <div class="flex justify-between text-slate-700 font-bold">
+                                <span>Dưới ngưỡng Min Stock:</span>
+                                <span class="text-indigo-700 font-black">18 mặt hàng</span>
+                            </div>
+                            <div class="text-[10px] text-slate-500">Thuật toán tự tính Lead time 3 ngày &amp; Safety stock</div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 pt-2">
+                            <button type="button" onclick="if(typeof openMinMaxOrderModal==='function') openMinMaxOrderModal();" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-calculator"></i>
+                                <span>Tính Min/Max</span>
+                            </button>
+                            <button type="button" onclick="if(typeof openPurchaseOrderListView==='function') openPurchaseOrderListView('ALL');" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-cart-flatbed"></i>
+                                <span>Đơn Mua PO</span>
+                            </button>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetInventoryStock() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-boxes-stacked"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Kiểm Kê Kho &amp; Tồn Thực Tế</h3>
+                                    <div class="text-[10px] text-slate-400">Stock Take &amp; Xuất Movement</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black">INVENTORY</span>
+                        </div>
+
+                        <div class="p-2.5 rounded-xl bg-sky-50/40 border border-sky-100 my-1 text-xs space-y-1">
+                            <div class="flex justify-between text-slate-700 font-bold">
+                                <span>Dữ liệu SKU Master:</span>
+                                <span class="text-sky-700 font-black">55.426 mặt hàng</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400">Hỗ trợ quét máy kiểm kho barcode &amp; kiểm đếm theo kệ</div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 pt-2">
+                            <button type="button" onclick="if(typeof openStockTakeModal==='function') openStockTakeModal();" class="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-clipboard-check"></i>
+                                <span>Kiểm Kê Kho</span>
+                            </button>
+                            <button type="button" onclick="if(typeof openMovementWorkspace==='function') openMovementWorkspace(); else if(typeof openMovementModal==='function') openMovementModal();" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-truck-ramp-box"></i>
+                                <span>Xuất CSV</span>
+                            </button>
+                        </div>
+                    </div>`;
+                }
+
+                function renderWidgetFoodSafetyFast() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-shield-halved"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Sổ Kiểm Thực 3 Bước ATTP</h3>
+                                    <div class="text-[10px] text-slate-400">Chuẩn Bộ Y Tế &amp; Lưu mẫu 24h</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">BYT OK</span>
+                        </div>
+
+                        <div class="space-y-1.5 my-1">
+                            <div class="p-2 rounded-xl bg-emerald-50/60 border border-emerald-100 text-[11px] font-bold text-slate-700 flex items-center justify-between">
+                                <span>Hôm nay: B1 ✓ B2 ✓ B3 ✓</span>
+                                <span class="text-emerald-700 font-black">100% ĐẠT</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 px-1">Lưu mẫu thức ăn 24h theo quy định: 8 mẫu đạt chuẩn nhiệt độ &lt; 5°C</div>
+                        </div>
+
+                        <button type="button" onclick="if(typeof openFoodSafetyModal==='function') openFoodSafetyModal();" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-book-medical"></i>
+                            <span>Mở Sổ Kiểm Thực ATTP</span>
+                        </button>
+                    </div>`;
+                }
+
+                function renderWidgetLoungeHero() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-xs">
+                                    <i class="fa-solid fa-utensils"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-black text-slate-800">Lounge F&amp;B Bar &amp; Kitchen</h3>
+                                    <div class="text-[10px] text-slate-400">Quản trị sơ đồ bàn &amp; order món</div>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-black">F&amp;B</span>
+                        </div>
+
+                        <div class="p-2.5 rounded-xl bg-teal-50/40 border border-teal-100 my-1 space-y-1">
+                            <div class="flex justify-between text-xs font-bold text-slate-700">
+                                <span>Bàn đang phục vụ:</span>
+                                <span class="text-teal-700 font-black">8 / 12 bàn</span>
+                            </div>
+                            <div class="flex justify-between text-[11px] text-slate-500">
+                                <span>Order đang chế biến:</span>
+                                <span class="font-bold text-amber-600">3 order</span>
+                            </div>
+                        </div>
+
+                        <button type="button" onclick="if(typeof openLoungeWorkspace==='function') openLoungeWorkspace();" class="w-full py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-mug-saucer"></i>
+                            <span>Mở Workspace Lounge F&amp;B</span>
+                        </button>
+                    </div>`;
+                }
+
+                function renderWidgetAssignments() {
+                    return `
+                    <div class="hub-widget-card h-full flex flex-col justify-between">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-sm font-extrabold text-slate-800">Assignments</h3>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="openHubAddAssignment()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="Thêm công việc">
+                                    <i class="fa-solid fa-plus"></i>
+                                </button>
+                                <button type="button" onclick="hubToggleAssignmentEdit()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer">
+                                    <span id="hubEditAssignText" class="text-[11px] font-bold">Edit</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="hubAssignmentsContainer" class="space-y-2 flex-1 my-1">
+                            <!-- Dynamic assignments rows filled by renderHubAssignments() -->
+                        </div>
+                    </div>`;
+                }
+
+                const DASHBOARD_AVAILABLE_WIDGETS = [
+                    {
+                        id: 'notifications',
+                        name: 'Thông Báo & Nhắc Việc (Notifications)',
+                        category: 'operations',
+                        icon: 'fa-bell',
+                        badge: 'THÔNG BÁO',
+                        badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                        description: 'Hiển thị sự kiện sắp tới, tin nhắn sản phẩm thiết kế và tình trạng Master Data (Image 1).',
+                        render: renderWidgetNotifications
+                    },
+                    {
+                        id: 'today_tasks',
+                        name: 'Công Việc Hôm Nay (Today Tasks)',
+                        category: 'operations',
+                        icon: 'fa-list-check',
+                        badge: 'TIẾN ĐỘ',
+                        badgeColor: 'bg-teal-50 text-teal-800 border-teal-200',
+                        description: 'Theo dõi tiến độ kiểm kê quầy, xử lý đơn giao hàng, in tem giá với thanh % trực quan (Image 1).',
+                        render: renderWidgetTodayTasks
+                    },
+                    {
+                        id: 'calendar_timeline',
+                        name: 'Lịch Tuần & Ca Trực (Calendar Timeline)',
+                        category: 'operations',
+                        icon: 'fa-calendar-week',
+                        badge: 'LỊCH CA',
+                        badgeColor: 'bg-sky-50 text-sky-800 border-sky-200',
+                        description: 'Dải lịch 7 ngày trong tuần, quản lý ca sáng/ca tối và lịch hẹn giao hàng (Image 2).',
+                        render: renderWidgetCalendarTimeline
+                    },
+                    {
+                        id: 'gauges_performance',
+                        name: 'Chỉ Số Tiến Độ & Nhiệm Vụ (Circular Gauges)',
+                        category: 'operations',
+                        icon: 'fa-chart-pie',
+                        badge: 'CHỈ SỐ',
+                        badgeColor: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+                        description: 'Vòng tròn tiến độ 90% Marketing / Nghiên cứu & 65% Typography / Nhãn giá (Image 2).',
+                        render: renderWidgetGaugesPerformance
+                    },
+                    {
+                        id: 'board_meeting',
+                        name: 'Cuộc Họp Giao Ban (Board Meeting)',
+                        category: 'operations',
+                        icon: 'fa-handshake',
+                        badge: 'GIAO BAN',
+                        badgeColor: 'bg-amber-50 text-amber-800 border-amber-200',
+                        description: 'Nhắc lịch họp giao ban ca trực thu ngân, kiểm kê quầy với nút Reschedule và Accept (Image 2).',
+                        render: renderWidgetBoardMeeting
+                    },
+                    {
+                        id: 'quick_pos',
+                        name: 'Thu Ngân & Quầy Bán Lẻ (Quick POS)',
+                        category: 'pos',
+                        icon: 'fa-cash-register',
+                        badge: 'BÁN HÀNG',
+                        badgeColor: 'bg-amber-50 text-amber-800 border-amber-200',
+                        description: 'Tạo phiên bán hàng mới, kết nối máy quét barcode và mở quầy thu ngân trong 1 chạm.',
+                        render: renderWidgetQuickPos
+                    },
+                    {
+                        id: 'fefo_expiry',
+                        name: 'Kiểm Soát HSD & Date (FEFO)',
+                        category: 'inventory',
+                        icon: 'fa-hourglass-half',
+                        badge: 'DATE FEFO',
+                        badgeColor: 'bg-orange-50 text-orange-800 border-orange-200',
+                        description: 'Cảnh báo tức thì lô hàng cận date 30/60 ngày, hỗ trợ xả hàng và tuân thủ FEFO.',
+                        render: renderWidgetFefoExpiry
+                    },
+                    {
+                        id: 'minmax_po',
+                        name: 'Tính Min/Max Đặt Hàng & Đơn Mua PO',
+                        category: 'inventory',
+                        icon: 'fa-calculator',
+                        badge: 'GỢI Ý ORDER',
+                        badgeColor: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+                        description: 'Gợi ý lượng đặt hàng tối ưu theo lượng bán cộng dồn và lập Purchase Order nhanh.',
+                        render: renderWidgetMinMaxPO
+                    },
+                    {
+                        id: 'inventory_stock',
+                        name: 'Kiểm Kê Kho & Đối Soát D365',
+                        category: 'inventory',
+                        icon: 'fa-boxes-stacked',
+                        badge: 'TỒN KHO',
+                        badgeColor: 'bg-blue-50 text-blue-800 border-blue-200',
+                        description: 'Tra cứu tồn kho thực tế, làm phiếu kiểm kê quầy và xuất Movement CSV.',
+                        render: renderWidgetInventoryStock
+                    },
+                    {
+                        id: 'food_safety_fast',
+                        name: 'Sổ Kiểm Thực 3 Bước ATTP (Chuẩn BYT)',
+                        category: 'fnb',
+                        icon: 'fa-shield-halved',
+                        badge: 'ATTP BỘ Y TẾ',
+                        badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                        description: 'Theo dõi kiểm thực bước 1 (nhập), bước 2 (chế biến), bước 3 (ăn) và lưu mẫu 24h.',
+                        render: renderWidgetFoodSafetyFast
+                    },
+                    {
+                        id: 'lounge_hero',
+                        name: 'Lounge F&B Bar & Kitchen',
+                        category: 'fnb',
+                        icon: 'fa-utensils',
+                        badge: 'LOUNGE F&B',
+                        badgeColor: 'bg-teal-50 text-teal-800 border-teal-200',
+                        description: 'Sơ đồ bàn phục vụ, order đang chế biến và điều phối món quầy Lounge.',
+                        render: renderWidgetLoungeHero
+                    },
+                    {
+                        id: 'assignments',
+                        name: 'Phân Công Nhiệm Vụ (Assignments)',
+                        category: 'operations',
+                        icon: 'fa-clipboard-list',
+                        badge: 'NHIỆM VỤ',
+                        badgeColor: 'bg-purple-50 text-purple-800 border-purple-200',
+                        description: 'Quản lý bảng phân công công việc nhân viên theo ca trực với checklist chi tiết.',
+                        render: renderWidgetAssignments
+                    }
+                ];
+
+                const DASHBOARD_PRESETS = {
+                    all: ['notifications', 'today_tasks', 'calendar_timeline', 'gauges_performance', 'board_meeting', 'quick_pos', 'fefo_expiry', 'minmax_po', 'inventory_stock', 'food_safety_fast', 'lounge_hero', 'assignments'],
+                    cashier: ['notifications', 'today_tasks', 'calendar_timeline', 'board_meeting', 'quick_pos', 'fefo_expiry'],
+                    warehouse: ['notifications', 'today_tasks', 'inventory_stock', 'fefo_expiry', 'minmax_po', 'calendar_timeline'],
+                    lounge: ['notifications', 'today_tasks', 'lounge_hero', 'food_safety_fast', 'calendar_timeline', 'board_meeting'],
+                    default: ['notifications', 'today_tasks', 'calendar_timeline', 'gauges_performance', 'board_meeting', 'quick_pos', 'fefo_expiry']
+                };
+
+                function getCurrentDashboardAccount() {
+                    const u = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || 'default_staff';
+                    return String(u).trim();
+                }
+
+                function getAccountDashboardWidgets() {
+                    const acct = getCurrentDashboardAccount();
+                    const key = 'quickapp_dashboard_widgets_' + encodeURIComponent(acct);
+                    try {
+                        const raw = localStorage.getItem(key);
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+                        }
+                    } catch(e) {}
+                    return [...DASHBOARD_PRESETS.default];
+                }
+
+                function saveAccountDashboardWidgets(widgetIds) {
+                    const acct = getCurrentDashboardAccount();
+                    const key = 'quickapp_dashboard_widgets_' + encodeURIComponent(acct);
+                    localStorage.setItem(key, JSON.stringify(widgetIds));
+                }
+
+                function renderCustomizedDashboardWidgets() {
+                    const container = document.getElementById('hubDynamicWidgetContainer');
+                    if (!container) return;
+
+                    const activeIds = getAccountDashboardWidgets();
+                    let html = '';
+
+                    activeIds.forEach(id => {
+                        const meta = DASHBOARD_AVAILABLE_WIDGETS.find(w => w.id === id);
+                        if (!meta) return;
+
+                        html += `
+                        <div class="hub-widget-card-wrapper" id="hubWidgetCard_${meta.id}">
+                            <button type="button" class="hub-widget-remove-btn" onclick="hubRemoveWidget('${meta.id}', event)" title="Gỡ công cụ '${meta.name}' khỏi Dashboard">
+                                <i class="fa-solid fa-times"></i>
+                            </button>
+                            ${typeof meta.render === 'function' ? meta.render() : ''}
+                        </div>`;
+                    });
+
+                    // Add Widget Slot Card (Image 3)
+                    html += `
+                    <div class="hub-widget-add-slot" onclick="openDashboardWidgetConfigModal()" title="Tùy biến Dashboard: Thêm / Gỡ các công cụ chức năng yêu thích theo tài khoản cá nhân">
+                        <div class="hub-widget-add-slot-btn">
+                            <i class="fa-solid fa-plus"></i>
+                        </div>
+                        <div class="text-xs font-bold text-emerald-800">Thêm Công Cụ</div>
+                        <div class="text-[10px] text-emerald-600 font-medium">Tùy biến Dashboard</div>
+                    </div>`;
+
+                    container.innerHTML = html;
+
+                    // Immediately populate inner dynamic states
+                    try {
+                        if (activeIds.includes('today_tasks') && typeof renderHubTasks === 'function') renderHubTasks();
+                        if (activeIds.includes('calendar_timeline') && typeof renderHubCalendar === 'function') renderHubCalendar();
+                        if (activeIds.includes('assignments') && typeof renderHubAssignments === 'function') renderHubAssignments();
+                        if (activeIds.includes('notifications') && typeof updateHubProductCounts === 'function') updateHubProductCounts();
+                    } catch(err) {
+                        console.warn('Error populating widget inner states:', err);
+                    }
+                }
+
+                function hubRemoveWidget(widgetId, event) {
+                    if (event) event.stopPropagation();
+                    let list = getAccountDashboardWidgets();
+                    list = list.filter(id => id !== widgetId);
+                    saveAccountDashboardWidgets(list);
+                    renderCustomizedDashboardWidgets();
+                    if (document.getElementById('hubDashboardWidgetConfigModal')?.style.display === 'flex') {
+                        renderWidgetConfigModalList();
+                    }
+                    const meta = DASHBOARD_AVAILABLE_WIDGETS.find(w => w.id === widgetId);
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã gỡ công cụ "${meta ? meta.name : widgetId}" khỏi Dashboard!`, 'info');
+                    }
+                }
+
+                function hubAddWidget(widgetId) {
+                    let list = getAccountDashboardWidgets();
+                    if (list.includes(widgetId)) {
+                        if (typeof showToast === 'function') showToast('Công cụ này đã có trên Dashboard!', 'warning');
+                        return;
+                    }
+                    list.push(widgetId);
+                    saveAccountDashboardWidgets(list);
+                    renderCustomizedDashboardWidgets();
+                    renderWidgetConfigModalList();
+                    const meta = DASHBOARD_AVAILABLE_WIDGETS.find(w => w.id === widgetId);
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã thêm "${meta ? meta.name : widgetId}" vào Dashboard!`, 'success');
+                    }
+                }
+
+                function resetAccountDashboardWidgets() {
+                    const acct = getCurrentDashboardAccount();
+                    saveAccountDashboardWidgets([...DASHBOARD_PRESETS.default]);
+                    renderCustomizedDashboardWidgets();
+                    renderWidgetConfigModalList();
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã khôi phục cài đặt công cụ mặc định cho tài khoản "${acct}"!`, 'info');
+                    }
+                }
+
+                function applyWidgetPreset(presetKey) {
+                    const presetList = DASHBOARD_PRESETS[presetKey] || DASHBOARD_PRESETS.default;
+                    saveAccountDashboardWidgets([...presetList]);
+                    renderCustomizedDashboardWidgets();
+                    renderWidgetConfigModalList();
+                    const names = {
+                        all: 'Đầy đủ (12 công cụ)',
+                        cashier: 'Thu Ngân & POS',
+                        warehouse: 'Quản Lý Kho & FEFO',
+                        lounge: 'Lounge & Bếp Bar',
+                        default: 'Mặc định'
+                    };
+                    if (typeof showToast === 'function') {
+                        showToast(`Đã áp dụng mẫu cấu hình: ${names[presetKey] || presetKey}!`, 'success');
+                    }
+                }
+
+                window._hubWidgetModalCategory = 'all';
+                window._hubWidgetModalSearch = '';
+
+                function filterDashboardWidgetCategory(cat) {
+                    window._hubWidgetModalCategory = cat || 'all';
+                    const pills = ['all', 'pos', 'inventory', 'operations', 'fnb'];
+                    pills.forEach(p => {
+                        const btn = document.getElementById('hubCatPill-' + p);
+                        if (btn) {
+                            if (p === window._hubWidgetModalCategory) {
+                                btn.className = 'hub-widget-pill active px-3 py-1 rounded-full text-xs font-bold transition bg-emerald-700 text-white cursor-pointer';
+                            } else {
+                                btn.className = 'hub-widget-pill px-3 py-1 rounded-full text-xs font-bold transition bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer';
+                            }
+                        }
+                    });
+                    renderWidgetConfigModalList();
+                }
+
+                function filterDashboardWidgetList(query) {
+                    window._hubWidgetModalSearch = (query || '').trim().toLowerCase();
+                    renderWidgetConfigModalList();
+                }
+
+                function openDashboardWidgetConfigModal() {
+                    window._hubWidgetModalCategory = 'all';
+                    window._hubWidgetModalSearch = '';
+                    const searchInput = document.getElementById('hubWidgetSearchInput');
+                    if (searchInput) searchInput.value = '';
+
+                    const badge = document.getElementById('hubWidgetAccountBadge');
+                    if (badge) {
+                        badge.innerText = '👤 Tài khoản: ' + getCurrentDashboardAccount();
+                    }
+
+                    filterDashboardWidgetCategory('all');
+                    renderWidgetConfigModalList();
+
+                    const m = document.getElementById('hubDashboardWidgetConfigModal');
+                    if (m) m.style.display = 'flex';
+                }
+
+                function closeDashboardWidgetConfigModal() {
+                    const m = document.getElementById('hubDashboardWidgetConfigModal');
+                    if (m) m.style.display = 'none';
+                }
+
+                function renderWidgetConfigModalList() {
+                    const container = document.getElementById('hubAvailableWidgetsList');
+                    if (!container) return;
+
+                    const activeIds = getAccountDashboardWidgets();
+                    const cat = window._hubWidgetModalCategory || 'all';
+                    const q = window._hubWidgetModalSearch || '';
+
+                    const filtered = DASHBOARD_AVAILABLE_WIDGETS.filter(w => {
+                        const matchCat = (cat === 'all' || w.category === cat);
+                        const matchQ = (!q || w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q));
+                        return matchCat && matchQ;
+                    });
+
+                    if (filtered.length === 0) {
+                        container.innerHTML = '<div class="col-span-2 p-8 text-center text-slate-400 text-xs">Không tìm thấy công cụ nào phù hợp với từ khóa</div>';
+                        return;
+                    }
+
+                    let html = '';
+                    filtered.forEach(w => {
+                        const isAdded = activeIds.includes(w.id);
+                        html += `
+                        <div class="p-3.5 rounded-2xl border ${isAdded ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200 bg-white'} flex flex-col justify-between transition hover:shadow-sm">
+                            <div class="flex items-start justify-between gap-3 mb-2">
+                                <div class="flex items-center gap-2.5">
+                                    <div class="w-9 h-9 rounded-xl ${w.badgeColor} flex items-center justify-center text-sm shrink-0">
+                                        <i class="fa-solid ${w.icon}"></i>
+                                    </div>
+                                    <div>
+                                        <div class="text-xs font-extrabold text-slate-800 leading-snug">${w.name}</div>
+                                        <span class="inline-block px-2 py-0.2 rounded-full ${w.badgeColor} text-[9px] font-black tracking-tight mt-0.5">${w.badge}</span>
+                                    </div>
+                                </div>
+                                <div>
+                                    ${isAdded ? `
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                                            <i class="fa-solid fa-check text-[9px]"></i> Đang bật
+                                        </span>` : ''}
+                                </div>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed mb-3 flex-1">${w.description}</p>
+                            <div class="flex items-center justify-between pt-2 border-t border-slate-100 mt-auto">
+                                <span class="text-[10px] text-slate-400">Vị trí: ${isAdded ? 'Đang trên Dashboard' : 'Chưa bật'}</span>
+                                <div>
+                                    ${isAdded ? `
+                                        <button type="button" onclick="hubRemoveWidget('${w.id}')" class="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border border-rose-200 transition cursor-pointer flex items-center gap-1">
+                                            <i class="fa-solid fa-trash-can text-[10px]"></i> Gỡ bỏ
+                                        </button>` : `
+                                        <button type="button" onclick="hubAddWidget('${w.id}')" class="px-3 py-1 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1">
+                                            <i class="fa-solid fa-plus text-[10px]"></i> Thêm vào Dashboard
+                                        </button>`}
+                                </div>
+                            </div>
+                        </div>`;
+                    });
+
+                    container.innerHTML = html;
+                }
+
+                window.openDashboardWidgetConfigModal = openDashboardWidgetConfigModal;
+                window.closeDashboardWidgetConfigModal = closeDashboardWidgetConfigModal;
+                window.hubRemoveWidget = hubRemoveWidget;
+                window.hubAddWidget = hubAddWidget;
+                window.resetAccountDashboardWidgets = resetAccountDashboardWidgets;
+                window.applyWidgetPreset = applyWidgetPreset;
+                window.filterDashboardWidgetCategory = filterDashboardWidgetCategory;
+                window.filterDashboardWidgetList = filterDashboardWidgetList;
+                window.renderCustomizedDashboardWidgets = renderCustomizedDashboardWidgets;
+                window.getCurrentDashboardAccount = getCurrentDashboardAccount;
+                window.getAccountDashboardWidgets = getAccountDashboardWidgets;
+                window.saveAccountDashboardWidgets = saveAccountDashboardWidgets;
+                window.DASHBOARD_AVAILABLE_WIDGETS = DASHBOARD_AVAILABLE_WIDGETS;
+                window.DASHBOARD_PRESETS = DASHBOARD_PRESETS;
                 
                 
 // ==========================================================================
@@ -1095,13 +1938,12 @@ function hubAcceptBoardMeeting() {
                 let currentActiveHubModule = 'overview';
 
                 function isUserAdmin() {
-                    const role = (window.currentUserRole || localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '').toLowerCase();
-                    if (role === 'admin' || role === 'superadmin' || role === 'manager' || role === 'quantri') return true;
-                    if (role === 'user' || role === 'staff' || role === 'cashier' || role === 'nhanvien') return false;
-                    const u = (window.currentUser || localStorage.getItem('currentUser') || '').toLowerCase();
-                    if (u === 'phú nguyễn' || u.includes('phu nguyen') || u.includes('admin') || u.includes('quản trị')) return true;
+                    const role = (window.currentUserRole || localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '').toLowerCase().trim();
+                    if (role === 'admin' || role === 'superadmin' || role === 'manager' || role === 'quantri' || role === 'quản trị viên' || role === 'giám đốc') return true;
+                    if (role === 'user' || role === 'staff' || role === 'cashier' || role === 'nhanvien' || role === 'nhân viên' || role === 'thu ngân') return false;
                     return false;
                 }
+                window.isUserAdmin = isUserAdmin;
 
                 function toggleDemoUserRole() {
                     const currentlyAdmin = isUserAdmin();
@@ -1113,7 +1955,7 @@ function hubAcceptBoardMeeting() {
                         renderSubModulesGrid(currentActiveHubModule);
                     }
                     if (typeof showToast === 'function') {
-                        showToast(`Đã chuyển vai trò sang: ${newRole === 'admin' ? '👑 Quản trị viên (Admin)' : '👤 Nhân viên (Staff)'}`, 'info');
+                        showToast(`Đã chuyển vai trò sang: ${newRole === 'admin' ? '👑 Quản trị viên (Admin)' : '👤 Tài khoản User (Chỉ mở Báo giá, Movement, HSD)'}`, 'info');
                     }
                 }
 
@@ -1125,16 +1967,43 @@ function hubAcceptBoardMeeting() {
                         if (admin) {
                             btn.className = 'hub-role-badge-btn role-admin';
                             text.innerHTML = '<i class="fa-solid fa-crown text-[11px] text-emerald-600"></i> Vai trò: Admin';
-                            btn.title = "Đang ở quyền Quản trị viên (Toàn quyền). Bấm để chuyển sang quyền Nhân viên";
+                            btn.title = "Đang ở quyền Quản trị viên (Toàn quyền mọi chức năng). Bấm để chuyển sang quyền User";
                         } else {
                             btn.className = 'hub-role-badge-btn role-staff';
-                            text.innerHTML = '<i class="fa-solid fa-user-lock text-[11px] text-red-600"></i> Vai trò: Nhân viên';
-                            btn.title = "Đang ở quyền Nhân viên (Bị khóa các chức năng hạn chế). Bấm để chuyển sang quyền Admin";
+                            text.innerHTML = '<i class="fa-solid fa-user-lock text-[11px] text-red-600"></i> Vai trò: User (Bị khóa)';
+                            btn.title = "Đang ở quyền User (Khóa POS Retail & các màn hình quản lý, ngoại trừ Báo giá, Movement, HSD). Bấm để chuyển sang Admin";
                         }
                     });
+
+                    // Đồng bộ huy hiệu vai trò ở Topbar & Profile
+                    const roleBadges = document.querySelectorAll('#hubHeaderRoleDisplay, .hubHeaderRoleDisplay2');
+                    roleBadges.forEach(b => {
+                        if (admin) {
+                            b.className = 'hub-account-role-pill role-admin';
+                            b.innerText = 'Admin';
+                        } else {
+                            b.className = 'hub-account-role-pill role-staff';
+                            b.innerText = 'User';
+                        }
+                    });
+
+                    // Cập nhật giao diện tab Bán lẻ POS trên Top Nav (Khóa khi là User)
+                    const tabPos2 = document.getElementById('hubTabPos2');
+                    if (tabPos2) {
+                        if (admin) {
+                            tabPos2.classList.remove('opacity-40');
+                            tabPos2.title = "Bán lẻ Retail POS";
+                            tabPos2.innerHTML = `<span>Bán lẻ POS</span>`;
+                        } else {
+                            tabPos2.classList.add('opacity-40');
+                            tabPos2.title = "🔒 Bán lẻ POS (Đã bị khóa đối với tài khoản User)";
+                            tabPos2.innerHTML = `<span><i class="fa-solid fa-lock text-[10px] mr-1 text-slate-400"></i>Bán lẻ POS</span>`;
+                        }
+                    }
                 }
 
                 // CẤU HÌNH DỮ LIỆU ĐẦY ĐỦ CHO 8 MODULE CHỨC NĂNG
+                // CHÍNH SÁCH MỚI: Chỉ Admin có toàn quyền, User bị khóa POS Retail & các màn hình quản lý khác ngoại trừ Báo giá, Xuất Movement, Kiểm soát HSD
                 const HUB_MODULES_CONFIG = {
                     sales: {
                         id: 'sales',
@@ -1144,11 +2013,11 @@ function hubAcceptBoardMeeting() {
                         actionText: 'Tổng quan đơn bán sỉ',
                         cards: [
                             { id: 'pos', title: 'Bán hàng (Báo giá nhanh)', desc: 'Hóa đơn & Chứng từ bán hàng', icon: 'fa-solid fa-cart-shopping', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: false, action: () => openModule('pos') },
-                            { id: 'retailpos', title: 'Bán lẻ Retail POS', desc: 'Màn hình thu ngân bán lẻ chuyên biệt & Touchscreen', icon: 'fa-solid fa-cash-register', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: false, action: () => openModule('retailpos') },
-                            { id: 'quotes', title: 'Báo giá', desc: 'Quản lý báo giá khách hàng', icon: 'fa-regular fa-file-lines', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openQuoteModal === 'function') openQuoteModal(); } },
+                            { id: 'retailpos', title: 'Bán lẻ Retail POS', desc: 'Màn hình thu ngân bán lẻ chuyên biệt & Touchscreen', icon: 'fa-solid fa-cash-register', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => openModule('retailpos') },
+                            { id: 'quotes', title: 'Báo giá', desc: 'Quản lý báo giá khách hàng & in báo giá', icon: 'fa-regular fa-file-lines', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: false, action: () => { closeDashboardHub(); if (typeof openQuoteModal === 'function') openQuoteModal(); } },
                             { id: 'customers', title: 'Khách hàng:', desc: 'Danh sách & Lịch sử mua hàng', icon: 'fa-solid fa-users', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { if (typeof openSalesCustomersModal === 'function') openSalesCustomersModal(); else openSubmoduleDetail('Khách hàng', 'Danh sách khách hàng VIP, khách hàng doanh nghiệp B2B và lịch sử mua sắm tích lũy.'); } },
                             { id: 'contracts', title: 'Hợp đồng bán hàng', desc: 'Ký kết & Quản lý hợp đồng', icon: 'fa-solid fa-layer-group', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: true, action: () => { if (typeof openSalesContractsModal === 'function') openSalesContractsModal(); else openSubmoduleDetail('Hợp đồng bán hàng', 'Quản lý tiến độ ký kết hợp đồng thương mại, thời hạn giao hàng và định mức thanh toán.'); } },
-                            { id: 'drafts', title: 'Đơn nháp', desc: 'Quản lý các bản nháp đơn hàng', icon: 'fa-regular fa-file-lines', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: false, action: () => { closeDashboardHub(); if (typeof openSuspendedBillsModal === 'function') openSuspendedBillsModal(); } },
+                            { id: 'drafts', title: 'Đơn nháp', desc: 'Quản lý các bản nháp đơn hàng', icon: 'fa-regular fa-file-lines', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openSuspendedBillsModal === 'function') openSuspendedBillsModal(); } },
                             { id: 'orders', title: 'Đơn đặt hàng', desc: 'Theo dõi đơn hàng từ khách', icon: 'fa-solid fa-magnifying-glass', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openSalesOrdersModal === 'function') openSalesOrdersModal(); else openSubmoduleDetail('Đơn đặt hàng', 'Theo dõi tiếp nhận đơn đặt trước, phân bổ sản phẩm và tiến độ chuẩn bị hàng.'); } },
                             { id: 'returns', title: 'Trả lại hàng bán', desc: 'Xử lý hàng bị trả lại', icon: 'fa-solid fa-right-left', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { if (typeof openSalesReturnsModal === 'function') openSalesReturnsModal(); else openSubmoduleDetail('Trả lại hàng bán', 'Quy trình tiếp nhận hàng trả về, kiểm định chất lượng và hoàn tiền hoặc đổi mặt hàng.'); } },
                             { id: 'discounts', title: 'Giảm giá hàng bán', desc: 'Chương trình & Hồ sơ giảm giá', icon: 'fa-solid fa-percent', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openDiscountModal === 'function') openDiscountModal(); } },
@@ -1176,7 +2045,7 @@ function hubAcceptBoardMeeting() {
                             { id: 'timekeeping', title: 'Bảng chấm công', desc: 'Theo dõi giờ vào ra và đối soát ngày công', icon: 'fa-regular fa-clock', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { if (typeof openEmployeeManagementModal === 'function') openEmployeeManagementModal('attendance'); } },
                             { id: 'staff_sales', title: 'Doanh số theo nhân viên', desc: 'Thống kê KPI bán hàng và hoa hồng', icon: 'fa-solid fa-chart-line', iconBg: '#d1fae5', iconColor: '#059669', adminOnly: true, action: () => { if (typeof openEmployeeManagementModal === 'function') openEmployeeManagementModal('sales'); } },
                             { id: 'roles_perm', title: 'Cấp quyền tài khoản', desc: 'Phân quyền Admin / Manager / Staff', icon: 'fa-solid fa-user-shield', iconBg: '#ffe4e6', iconColor: '#e11d48', adminOnly: true, action: () => { if (typeof openEmployeeManagementModal === 'function') openEmployeeManagementModal('roles'); } },
-                            { id: 'change_pass', title: 'Đổi mật khẩu cá nhân', desc: 'Cập nhật mật khẩu bảo mật tài khoản', icon: 'fa-solid fa-key', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: false, action: () => { if (typeof openEmployeeManagementModal === 'function') openEmployeeManagementModal('security'); } }
+                            { id: 'change_pass', title: 'Đổi mật khẩu cá nhân', desc: 'Cập nhật mật khẩu bảo mật tài khoản', icon: 'fa-solid fa-key', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openEmployeeManagementModal === 'function') openEmployeeManagementModal('security'); } }
                         ]
                     },
                     purchase: {
@@ -1187,11 +2056,12 @@ function hubAcceptBoardMeeting() {
                         actionText: 'Tổng hợp đơn mua PO',
                         cards: [
                             { id: 'po_list', title: 'Đơn mua hàng (PO)', desc: 'Lập và theo dõi đơn đặt hàng mua', icon: 'fa-solid fa-cart-flatbed', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { if (typeof openPurchaseOrderListView === 'function') openPurchaseOrderListView('ALL'); else openSubmoduleDetail('Đơn mua hàng PO', 'Quản lý danh sách đơn đặt hàng mua.'); } },
+                            { id: 'minmax_order', title: 'Tính Min/Max Đặt Hàng (Sale)', desc: 'Import file Sale cộng dồn mã hàng, tính TB ngày/tuần/tháng & gợi ý Min/Max đặt hàng', icon: 'fa-solid fa-calculator', iconBg: '#e0e7ff', iconColor: '#4f46e5', adminOnly: false, action: () => { if (typeof openMinMaxOrderModal === 'function') openMinMaxOrderModal(); } },
                             { id: 'vendors', title: 'Danh mục Nhà cung cấp', desc: 'Hồ sơ và thông tin liên hệ NCC', icon: 'fa-solid fa-handshake', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openVendorDirectoryModal === 'function') openVendorDirectoryModal(); else openSubmoduleDetail('Nhà cung cấp', 'Cơ sở dữ liệu thông tin liên lạc NCC.'); } },
                             { id: 'vendor_quotes', title: 'Báo giá nhà cung cấp', desc: 'So sánh giá và chính sách chiết khấu', icon: 'fa-regular fa-file-invoice-dollar', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openVendorQuotesModal === 'function') openVendorQuotesModal(); else openSubmoduleDetail('Báo giá NCC', 'Bảng so sánh báo giá cạnh tranh giữa các NCC.'); } },
                             { id: 'purchase_receipt', title: 'Nhập kho mua hàng', desc: 'Biên bản nghiệm thu và phiếu nhập kho', icon: 'fa-solid fa-box-archive', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: true, action: () => { if (typeof openPurchaseReceiptModal === 'function') openPurchaseReceiptModal(); else openSubmoduleDetail('Nhập kho mua hàng', 'Quy trình kiểm đếm và tạo phiếu nhập kho Mẫu 01-VT.'); } },
                             { id: 'ap_aging', title: 'Công nợ nhà cung cấp', desc: 'Lịch thanh toán và đối soát công nợ', icon: 'fa-solid fa-wallet', iconBg: '#ffe4e6', iconColor: '#e11d48', adminOnly: true, action: () => { if (typeof openApAgingModal === 'function') openApAgingModal(); else openSubmoduleDetail('Công nợ NCC', 'Báo cáo tuổi nợ và sổ chi tiết TK 331.'); } },
-                            { id: 'receiving_sched', title: 'Lịch nhận hàng NCC', desc: 'Thời khóa biểu giao hàng theo cửa hàng', icon: 'fa-regular fa-calendar-check', iconBg: '#ccfbf1', iconColor: '#0d9488', adminOnly: false, action: () => { if (typeof openReceivingScheduleModal === 'function') openReceivingScheduleModal(); else openSubmoduleDetail('Lịch nhận hàng', 'Thời khóa biểu giao nhận hàng hóa tại các kho.'); } }
+                            { id: 'receiving_sched', title: 'Lịch nhận hàng NCC', desc: 'Thời khóa biểu giao hàng theo cửa hàng', icon: 'fa-regular fa-calendar-check', iconBg: '#ccfbf1', iconColor: '#0d9488', adminOnly: true, action: () => { if (typeof openReceivingScheduleModal === 'function') openReceivingScheduleModal(); else openSubmoduleDetail('Lịch nhận hàng', 'Thời khóa biểu giao nhận hàng hóa tại các kho.'); } }
                         ]
                     },
                     inventory: {
@@ -1201,21 +2071,21 @@ function hubAcceptBoardMeeting() {
                         badge: 'Kho Vận & Logistics',
                         actionText: 'Báo cáo xuất nhập tồn',
                         cards: [
-                            { id: 'stock_in', title: 'Nhập kho', desc: 'Lập phiếu nhập kho nội bộ và mua mới', icon: 'fa-solid fa-arrow-down-to-bracket', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: false, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('IMPORT'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('IMPORT'); } },
-                            { id: 'stock_out', title: 'Xuất kho', desc: 'Lập phiếu xuất kho điều chuyển & hủy hàng', icon: 'fa-solid fa-arrow-up-from-bracket', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: false, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('EXPORT'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('EXPORT'); } },
-                            { id: 'stock_transfer', title: 'Điều chuyển kho', desc: 'Vận chuyển hàng giữa HN và HCM', icon: 'fa-solid fa-truck-moving', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: false, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('TRANSFER'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('TRANSFER'); } },
-                            { id: 'stock_return', title: 'Trả hàng & Thu hồi', desc: 'Lập phiếu trả hàng NCC hoặc thu hồi', icon: 'fa-solid fa-rotate-left', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: false, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('RETURN'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('RETURN'); } },
-                            { id: 'stock_timeline', title: 'Theo dõi đơn (Timeline)', desc: 'Timeline tiến độ đơn & check tồn kho', icon: 'fa-solid fa-chart-line', iconBg: '#ffe4e6', iconColor: '#e11d48', adminOnly: false, action: () => { if (typeof openTimelineDashboard === 'function') openTimelineDashboard(); } },
-                            { id: 'stock_schedule', title: 'Lịch Hamper', desc: 'Lịch giao giỏ quà Tết & quà tặng', icon: 'fa-solid fa-calendar-check', iconBg: '#fce7f3', iconColor: '#db2777', adminOnly: false, action: () => { if (typeof openHamperScheduleModal === 'function') openHamperScheduleModal(); } },
-                            { id: 'delivery_note', title: 'Vận chuyển & Giao hàng', desc: 'Tiến độ xe giao & Delivery Note', icon: 'fa-solid fa-truck-fast', iconBg: '#e0f2fe', iconColor: '#0284c7', adminOnly: false, action: () => { if (typeof openDeliveryModal === 'function') openDeliveryModal(); } },
-                            { id: 'stock_history', title: 'Lịch sử giao dịch kho', desc: 'Nhật ký xuất nhập tồn & chứng từ', icon: 'fa-solid fa-clock-rotate-left', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: false, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('ALL'); else if (typeof openWarehouseHistoryModal === 'function') openWarehouseHistoryModal(); } },
-                            { id: 'stock_view', title: 'Tra tồn kho thực tế', desc: 'Tra cứu số lượng tồn và vị trí kệ', icon: 'fa-solid fa-boxes-stacked', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: false, action: () => { if (typeof checkInventory_Dyn === 'function') checkInventory_Dyn(); } },
-                            { id: 'stock_audit', title: 'Kiểm kê định kỳ', desc: 'Đối chiếu thực tế và xử lý chênh lệch', icon: 'fa-solid fa-clipboard-check', iconBg: '#fef3c7', iconColor: '#b45309', adminOnly: false, action: () => { if (typeof openStockTakeModal === 'function') openStockTakeModal(); } },
-                            { id: 'stock_bom', title: 'Định mức BOM Giỏ Quà', desc: 'Thiết lập định lượng linh kiện giỏ quà', icon: 'fa-solid fa-layer-group', iconBg: '#e0e7ff', iconColor: '#4f46e5', adminOnly: false, action: () => { if (typeof openBOMModal === 'function') openBOMModal(); } },
+                            { id: 'stock_in', title: 'Nhập kho', desc: 'Lập phiếu nhập kho nội bộ và mua mới', icon: 'fa-solid fa-arrow-down-to-bracket', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('IMPORT'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('IMPORT'); } },
+                            { id: 'stock_out', title: 'Xuất kho', desc: 'Lập phiếu xuất kho điều chuyển & hủy hàng', icon: 'fa-solid fa-arrow-up-from-bracket', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: true, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('EXPORT'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('EXPORT'); } },
+                            { id: 'stock_transfer', title: 'Điều chuyển kho', desc: 'Vận chuyển hàng giữa HN và HCM', icon: 'fa-solid fa-truck-moving', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('TRANSFER'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('TRANSFER'); } },
+                            { id: 'stock_return', title: 'Trả hàng & Thu hồi', desc: 'Lập phiếu trả hàng NCC hoặc thu hồi', icon: 'fa-solid fa-rotate-left', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('RETURN'); else if (typeof openWarehouseVoucherModal === 'function') openWarehouseVoucherModal('RETURN'); } },
+                            { id: 'stock_timeline', title: 'Theo dõi đơn (Timeline)', desc: 'Timeline tiến độ đơn & check tồn kho', icon: 'fa-solid fa-chart-line', iconBg: '#ffe4e6', iconColor: '#e11d48', adminOnly: true, action: () => { if (typeof openTimelineDashboard === 'function') openTimelineDashboard(); } },
+                            { id: 'stock_schedule', title: 'Lịch Hamper', desc: 'Lịch giao giỏ quà Tết & quà tặng', icon: 'fa-solid fa-calendar-check', iconBg: '#fce7f3', iconColor: '#db2777', adminOnly: true, action: () => { if (typeof openHamperScheduleModal === 'function') openHamperScheduleModal(); } },
+                            { id: 'delivery_note', title: 'Vận chuyển & Giao hàng', desc: 'Tiến độ xe giao & Delivery Note', icon: 'fa-solid fa-truck-fast', iconBg: '#e0f2fe', iconColor: '#0284c7', adminOnly: true, action: () => { if (typeof openDeliveryModal === 'function') openDeliveryModal(); } },
+                            { id: 'stock_history', title: 'Lịch sử giao dịch kho', desc: 'Nhật ký xuất nhập tồn & chứng từ', icon: 'fa-solid fa-clock-rotate-left', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: true, action: () => { if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('ALL'); else if (typeof openWarehouseHistoryModal === 'function') openWarehouseHistoryModal(); } },
+                            { id: 'stock_view', title: 'Tra tồn kho thực tế', desc: 'Tra cứu số lượng tồn và vị trí kệ', icon: 'fa-solid fa-boxes-stacked', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { if (typeof checkInventory_Dyn === 'function') checkInventory_Dyn(); } },
+                            { id: 'stock_audit', title: 'Kiểm kê định kỳ', desc: 'Đối chiếu thực tế và xử lý chênh lệch', icon: 'fa-solid fa-clipboard-check', iconBg: '#fef3c7', iconColor: '#b45309', adminOnly: true, action: () => { if (typeof openStockTakeModal === 'function') openStockTakeModal(); } },
+                            { id: 'stock_bom', title: 'Định mức BOM Giỏ Quà', desc: 'Thiết lập định lượng linh kiện giỏ quà', icon: 'fa-solid fa-layer-group', iconBg: '#e0e7ff', iconColor: '#4f46e5', adminOnly: true, action: () => { if (typeof openBOMModal === 'function') openBOMModal(); } },
                             { id: 'stock_movement', title: 'Xuất Movement (CSV)', desc: 'Tạo file điều chuyển xuất kho CSV', icon: 'fa-solid fa-truck-ramp-box', iconBg: '#d1fae5', iconColor: '#059669', adminOnly: false, action: () => { if (typeof openMovementWorkspace === 'function') openMovementWorkspace(); else if (typeof openMovementModal === 'function') openMovementModal(); } },
                             { id: 'stock_expiry', title: 'Kiểm soát HSD & Date', desc: 'Theo dõi HSD, cảnh báo cận date & số lô', icon: 'fa-solid fa-hourglass-half', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: false, action: () => { if (typeof openExpiryWorkspace === 'function') openExpiryWorkspace(); } },
-                            { id: 'hamper', title: 'Đóng gói Giỏ Quà Tết', desc: 'Bộ linh kiện và định mức giỏ quà', icon: 'fa-solid fa-gift', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: false, action: () => { if (typeof openHamperModal === 'function') openHamperModal(); } },
-                            { id: 'food_safety', title: 'Kiểm soát ATTP 3 bước', desc: 'Nhật ký kiểm thực và lưu mẫu thức ăn', icon: 'fa-solid fa-shield-virus', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: false, action: () => { if (typeof openSafetyModal === 'function') openSafetyModal(); } }
+                            { id: 'hamper', title: 'Đóng gói Giỏ Quà Tết', desc: 'Bộ linh kiện và định mức giỏ quà', icon: 'fa-solid fa-gift', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { if (typeof openHamperModal === 'function') openHamperModal(); } },
+                            { id: 'food_safety', title: 'Kiểm soát ATTP 3 bước', desc: 'Nhật ký kiểm thực và lưu mẫu thức ăn', icon: 'fa-solid fa-shield-virus', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => { if (typeof openSafetyModal === 'function') openSafetyModal(); } }
                         ]
                     },
                     accounting: {
@@ -1227,7 +2097,7 @@ function hubAcceptBoardMeeting() {
                             { id: 'cash_book', title: 'Sổ quỹ tiền mặt', desc: 'Số dư tiền mặt tại két và dòng tiền', icon: 'fa-solid fa-vault', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { if (typeof openAccountingCashBookModal === 'function') openAccountingCashBookModal(); else openSubmoduleDetail('Sổ quỹ tiền mặt', 'Theo dõi thu chi tiền mặt hàng ngày tại quầy thu ngân và két sắt chi nhánh.'); } },
                             { id: 'receipts', title: 'Phiếu thu tiền', desc: 'Thu tiền khách hàng, công nợ, tạm ứng', icon: 'fa-solid fa-receipt', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openAccountingReceiptsModal === 'function') openAccountingReceiptsModal(); else openSubmoduleDetail('Phiếu thu tiền', 'Lập phiếu thu tiền mặt và ghi nhận vào sổ cái kế toán.'); } },
                             { id: 'payments', title: 'Phiếu chi tiền', desc: 'Chi trả nhà cung cấp, chi phí vận hành', icon: 'fa-solid fa-money-bill-transfer', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { if (typeof openAccountingPaymentsModal === 'function') openAccountingPaymentsModal(); else openSubmoduleDetail('Phiếu chi tiền', 'Lập phiếu chi tiền mặt và phê duyệt thanh toán chi phí tại chỗ.'); } },
-                            { id: 'shift_reconcile', title: 'Đối soát ca bán hàng', desc: 'Kiểm đếm tiền cuối ca và bàn giao', icon: 'fa-solid fa-scale-balanced', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: false, action: () => { if (typeof openAccountingShiftReconcileModal === 'function') openAccountingShiftReconcileModal(); else openSubmoduleDetail('Đối soát ca bán', 'Biên bản kiểm tiền cuối ca và bàn giao tiền mặt giữa các ca trực.'); } },
+                            { id: 'shift_reconcile', title: 'Đối soát ca bán hàng', desc: 'Kiểm đếm tiền cuối ca và bàn giao', icon: 'fa-solid fa-scale-balanced', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => { if (typeof openAccountingShiftReconcileModal === 'function') openAccountingShiftReconcileModal(); else openSubmoduleDetail('Đối soát ca bán', 'Biên bản kiểm tiền cuối ca và bàn giao tiền mặt giữa các ca trực.'); } },
                             { id: 'bank_statement', title: 'Sổ phụ ngân hàng', desc: 'Sao kê tài khoản và đối soát QR thanh toán', icon: 'fa-solid fa-building-columns', iconBg: '#cffafe', iconColor: '#0891b2', adminOnly: true, action: () => { if (typeof openAccountingBankStatementModal === 'function') openAccountingBankStatementModal(); else openSubmoduleDetail('Sổ phụ ngân hàng', 'Kiểm tra giao dịch thanh toán chuyển khoản và quét mã VietQR tự động.'); } },
                             { id: 'daily_financials', title: 'Báo cáo tài chính ngày', desc: 'Tổng hợp thu chi và lợi nhuận thuần', icon: 'fa-solid fa-chart-pie', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openAccountingDailyFinancialsModal === 'function') openAccountingDailyFinancialsModal(); else openSubmoduleDetail('Báo cáo tài chính ngày', 'Bảng cân đối thu chi cuối ngày của siêu thị.'); } }
                         ]
@@ -1256,7 +2126,7 @@ function hubAcceptBoardMeeting() {
                         cards: [
                             { id: 'promo_prices', title: 'Bảng giá khuyến mãi', desc: 'Áp dụng giá ưu đãi theo thời hạn', icon: 'fa-solid fa-tag', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { if (typeof openPromotionsPriceListModal === 'function') openPromotionsPriceListModal(); else openSubmoduleDetail('Bảng giá khuyến mãi', 'Cài đặt mức giá bán ưu đãi có giới hạn thời gian cho từng sản phẩm.'); } },
                             { id: 'vouchers', title: 'Mã giảm giá / Voucher', desc: 'Quản lý mã phát hành và điều kiện sử dụng', icon: 'fa-solid fa-ticket', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openPromotionsVouchersModal === 'function') openPromotionsVouchersModal(); else openSubmoduleDetail('Mã voucher', 'Tạo và phân bổ mã giảm giá theo số tiền hoặc phần trăm hóa đơn.'); } },
-                            { id: 'vip_points', title: 'Tích điểm thành viên VIP', desc: 'Chính sách hạng thẻ Silver, Gold, Platinum', icon: 'fa-solid fa-crown', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: false, action: () => { if (typeof openPromotionsVipPointsModal === 'function') openPromotionsVipPointsModal(); else openSubmoduleDetail('Tích điểm VIP', 'Cấu hình tỷ lệ tích lũy điểm và quyền lợi chiết khấu theo hạng thẻ.'); } },
+                            { id: 'vip_points', title: 'Tích điểm thành viên VIP', desc: 'Chính sách hạng thẻ Silver, Gold, Platinum', icon: 'fa-solid fa-crown', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openPromotionsVipPointsModal === 'function') openPromotionsVipPointsModal(); else openSubmoduleDetail('Tích điểm VIP', 'Cấu hình tỷ lệ tích lũy điểm và quyền lợi chiết khấu theo hạng thẻ.'); } },
                             { id: 'flash_sale', title: 'Flash Sale theo giờ', desc: 'Giảm giá sốc theo khung giờ vàng', icon: 'fa-solid fa-bolt', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { if (typeof openPromotionsFlashSaleModal === 'function') openPromotionsFlashSaleModal(); else openSubmoduleDetail('Flash Sale', 'Thiết lập khung giờ vàng xả kho và đếm ngược thời gian áp dụng.'); } },
                             { id: 'gift_combos', title: 'Combo quà tặng đính kèm', desc: 'Mua 1 tặng 1 và combo quà tết', icon: 'fa-solid fa-gifts', iconBg: '#ffedd5', iconColor: '#ea580c', adminOnly: true, action: () => { if (typeof openPromotionsGiftCombosModal === 'function') openPromotionsGiftCombosModal(); else openSubmoduleDetail('Combo quà tặng', 'Thiết lập tự động tặng sản phẩm quà kèm khi hóa đơn đạt hạn mức.'); } },
                             { id: 'promo_roi', title: 'Phân tích hiệu quả CTKM', desc: 'Đo lường tăng trưởng doanh số từ khuyến mãi', icon: 'fa-solid fa-chart-simple', iconBg: '#ccfbf1', iconColor: '#0d9488', adminOnly: true, action: () => { if (typeof openPromotionsRoiModal === 'function') openPromotionsRoiModal(); else openSubmoduleDetail('Hiệu quả khuyến mãi', 'Báo cáo chi phí chiết khấu so với doanh thu mang lại thực tế.'); } }
@@ -1270,13 +2140,13 @@ function hubAcceptBoardMeeting() {
                         actionText: 'Bảng Phân Quyền Module',
                         cards: [
                             { id: 'user_permissions', title: 'Phân Quyền & Mở Khóa Module', desc: 'Cấu hình mở khóa hoặc giới hạn quyền truy cập các module cho từng tài khoản nhân viên / chi nhánh', icon: 'fa-solid fa-user-shield', iconBg: '#fdf2f8', iconColor: '#db2777', adminOnly: true, action: () => openUserPermissionsModal() },
-                            { id: 'system_settings', title: 'Thiết Lập & Cài Đặt Hệ Thống', desc: 'Thông tin cửa hàng, đổi mật khẩu, phân quyền và tiện ích hệ thống', icon: 'fa-solid fa-gear', iconBg: '#f1f5f9', iconColor: '#475569', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openSettings === 'function') openSettings(); } },
-                            { id: 'column_mapping', title: 'Ánh xạ Cột Master Data (Map Cột Excel)', desc: 'Cấu hình và ánh xạ tiêu đề cột Sheet Query Result / Excel vào hệ thống', icon: 'fa-solid fa-table-columns', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openColumnConfigModal === 'function') openColumnConfigModal(); } },
-                            { id: 'store_config', title: 'Cấu hình Cửa hàng / Kho', desc: 'Thông tin chi nhánh, địa chỉ và mã kho nhận', icon: 'fa-solid fa-store', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openStoreConfigModal === 'function') openStoreConfigModal(); } },
+                            { id: 'system_settings', title: 'Thiết Lập & Cài Đặt Hệ Thống', desc: 'Thông tin cửa hàng, đổi mật khẩu, phân quyền và tiện ích hệ thống', icon: 'fa-solid fa-gear', iconBg: '#f1f5f9', iconColor: '#475569', adminOnly: true, action: () => { if (typeof openSettings === 'function') openSettings(); } },
+                            { id: 'column_mapping', title: 'Ánh xạ Cột Master Data (Map Cột Excel)', desc: 'Cấu hình và ánh xạ tiêu đề cột Sheet Query Result / Excel vào hệ thống', icon: 'fa-solid fa-table-columns', iconBg: '#dbeafe', iconColor: '#2563eb', adminOnly: true, action: () => { if (typeof openColumnConfigModal === 'function') openColumnConfigModal(); } },
+                            { id: 'store_config', title: 'Cấu hình Cửa hàng / Kho', desc: 'Thông tin chi nhánh, địa chỉ và mã kho nhận', icon: 'fa-solid fa-store', iconBg: '#dcfce7', iconColor: '#16a34a', adminOnly: true, action: () => { if (typeof openStoreConfigModal === 'function') openStoreConfigModal(); } },
                             { id: 'pos_function_locks', title: 'Khóa & Bảo Mật Chức Năng POS', desc: 'Cấu hình đóng/mở khóa các thao tác bán hàng POS cho từng tài khoản hoặc toàn hệ thống & đặt mã PIN quản lý', icon: 'fa-solid fa-cash-register', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => openPosFunctionLocksModal() },
-                            { id: 'gsheets_sync', title: 'Đồng bộ Google Sheets', desc: 'Cập nhật dữ liệu từ trang tính đám mây', icon: 'fa-solid fa-cloud-arrow-down', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openGSheetsSyncModal === 'function') openGSheetsSyncModal(); else hubSyncMasterData(); } },
-                            { id: 'backup_restore', title: 'Sao lưu & Phục hồi', desc: 'Tải bản sao lưu dự phòng hệ thống', icon: 'fa-solid fa-database', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openBackupRestoreModal === 'function') openBackupRestoreModal(); else openSubmoduleDetail('Sao lưu dữ liệu', 'Tải bản backup cấu hình hệ thống và dữ liệu cục bộ.'); } },
-                            { id: 'audit_log', title: 'Nhật ký hệ thống Audit Log', desc: 'Theo dõi thao tác người dùng và bảo mật', icon: 'fa-solid fa-clock-rotate-left', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openAuditLogModal === 'function') openAuditLogModal(); else openSubmoduleDetail('Audit Log', 'Xem lịch sử các thao tác thay đổi giá, xuất nhập kho và đăng nhập.'); } }
+                            { id: 'gsheets_sync', title: 'Đồng bộ Google Sheets', desc: 'Cập nhật dữ liệu từ trang tính đám mây', icon: 'fa-solid fa-cloud-arrow-down', iconBg: '#ecfccb', iconColor: '#65a30d', adminOnly: true, action: () => { if (typeof openGSheetsSyncModal === 'function') openGSheetsSyncModal(); else hubSyncMasterData(); } },
+                            { id: 'backup_restore', title: 'Sao lưu & Phục hồi', desc: 'Tải bản sao lưu dự phòng hệ thống', icon: 'fa-solid fa-database', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => { if (typeof openBackupRestoreModal === 'function') openBackupRestoreModal(); else openSubmoduleDetail('Sao lưu dữ liệu', 'Tải bản backup cấu hình hệ thống và dữ liệu cục bộ.'); } },
+                            { id: 'audit_log', title: 'Nhật ký hệ thống Audit Log', desc: 'Theo dõi thao tác người dùng và bảo mật', icon: 'fa-solid fa-clock-rotate-left', iconBg: '#fee2e2', iconColor: '#dc2626', adminOnly: true, action: () => { if (typeof openAuditLogModal === 'function') openAuditLogModal(); else openSubmoduleDetail('Audit Log', 'Xem lịch sử các thao tác thay đổi giá, xuất nhập kho và đăng nhập.'); } }
                         ]
                     }
                 };
@@ -1326,50 +2196,130 @@ function hubAcceptBoardMeeting() {
 
                 /* ==============================================================
                    HỆ THỐNG QUẢN LÝ PHÂN QUYỀN RBAC & MỞ KHÓA MODULE (SETTINGS)
+                   Mặc định tài khoản User: Chỉ mở Báo giá, Xuất Movement, Kiểm soát HSD
                    ============================================================== */
                 const DEFAULT_STAFF_PERMISSIONS = {
-                    'sales:pos': true,
-                    'sales:retailpos': true,
-                    'sales:drafts': true,
-                    'inventory:stock_view': true,
-                    'inventory:hamper': true,
-                    'inventory:food_safety': true,
-                    'inventory:stock_expiry': true,
-                    'inventory:delivery_note': true,
-                    'purchase:receiving_sched': true,
-                    'accounting:shift_reconcile': true,
-                    'promotions:vip_points': true,
-                    'employees:change_pass': true
+                    'sales:pos': true,                 // 1. Báo giá nhanh
+                    'sales:quotes': true,              // 1. Báo giá khách hàng & in báo giá
+                    'inventory:stock_movement': true,  // 2. Xuất Movement (CSV)
+                    'inventory:stock_expiry': true     // 3. Kiểm soát HSD & Date
                 };
 
                 let currentEditingPermTargetUser = 'default_staff';
                 let currentDraftPermissions = {};
+                let serverPermissionsByUser = {};
+
+                // =========================================================
+                // NẠP DỮ LIỆU CỬA HÀNG & ACCOUNT TỰ ĐỘNG TỪ SHEET CONFIG_WAREHOUSE & USERS
+                // =========================================================
+                function getStoreAccountsForPermissionsList() {
+                    return [];
+                }
+
+                function loadStoreAccountsFromSheet(callback) {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (typeof google !== 'undefined' && google.script && google.script.run && token) {
+                        google.script.run
+                            .withSuccessHandler(function(users) {
+                                if (!Array.isArray(users)) {
+                                    if (typeof callback === 'function') callback([]);
+                                    return;
+                                }
+                                if (typeof callback === 'function') callback(users);
+                            })
+                            .withFailureHandler(function(err) {
+                                console.warn('Không tải được tài khoản từ Google Sheets:', err);
+                                if (typeof callback === 'function') callback([]);
+                            })
+                            .getStoreAccountsForPermissions(token);
+                    } else {
+                        if (typeof callback === 'function') callback([]);
+                    }
+                }
+
+                function populateHubPermTargetUserDropdown(selectedUser) {
+                    const select = document.getElementById('hubPermTargetUser');
+                    if (!select) return;
+
+                    let storeOptGroup = document.getElementById('hubPermStoreOptGroup');
+                    if (!storeOptGroup) {
+                        storeOptGroup = select.querySelector('optgroup[label*="Chi nhánh"]');
+                        if (storeOptGroup) storeOptGroup.id = 'hubPermStoreOptGroup';
+                    }
+
+                    if (!storeOptGroup) return;
+                    storeOptGroup.innerHTML = '';
+                    select.disabled = true;
+                    loadStoreAccountsFromSheet(function(users) {
+                        users.forEach(function(user) {
+                            const option = document.createElement('option');
+                            option.value = user.username;
+                            option.textContent = '👤 ' + (user.name || user.username) + ' (' + user.username + ')';
+                            storeOptGroup.appendChild(option);
+                        });
+                        select.disabled = false;
+                        const desired = selectedUser || currentEditingPermTargetUser || 'default_staff';
+                        if (desired && Array.from(select.options).some(function(option) { return option.value === desired; })) {
+                            select.value = desired;
+                        } else if (users.length) {
+                            select.value = users[0].username;
+                        }
+                        if (select.value) onPermTargetUserChange(select.value);
+                    });
+                }
 
                 function getAllStoredPermissions() {
                     try {
-                        const saved = localStorage.getItem('hub_user_module_permissions');
-                        if (saved) return JSON.parse(saved);
-                    } catch (e) {
-                        console.error("Error reading permissions:", e);
-                    }
-                    return { 'default_staff': { ...DEFAULT_STAFF_PERMISSIONS } };
+                        const localSaved = localStorage.getItem('erp_user_module_permissions');
+                        if (localSaved) {
+                            const parsed = JSON.parse(localSaved);
+                            if (parsed && typeof parsed === 'object') {
+                                serverPermissionsByUser = { ...parsed, ...serverPermissionsByUser };
+                            }
+                        }
+                    } catch (e) {}
+                    return serverPermissionsByUser;
                 }
 
                 function getUserPermissionMap(userKey) {
                     const all = getAllStoredPermissions();
-                    const def = all['default_staff'] || { ...DEFAULT_STAFF_PERMISSIONS };
-                    if (!userKey || userKey === 'default_staff') return { ...DEFAULT_STAFF_PERMISSIONS, ...def };
-                    const userSpecific = all[userKey] || {};
-                    return { ...DEFAULT_STAFF_PERMISSIONS, ...def, ...userSpecific };
+                    return { ...(all[userKey] || {}) };
+                }
+
+                function loadPermissionsForUser(userKey, callback) {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        if (typeof callback === 'function') callback(false);
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(function(result) {
+                            if (!result || !result.success) {
+                                if (typeof callback === 'function') callback(false);
+                                return;
+                            }
+                            serverPermissionsByUser[userKey] = (result.data && result.data.permissions) || {};
+                            try {
+                                localStorage.setItem('erp_user_module_permissions', JSON.stringify(serverPermissionsByUser));
+                            } catch (e) {}
+                            if (typeof callback === 'function') callback(true);
+                        })
+                        .withFailureHandler(function(error) {
+                            console.warn('Không tải được quyền module:', error);
+                            if (typeof callback === 'function') callback(false);
+                        })
+                        .getUserModulePermissions(token, userKey);
                 }
 
                 function getCurrentUserKey() {
                     const role = (window.currentUserRole || localStorage.getItem('currentRole') || '').toLowerCase();
-                    if (role === 'staff' || role === 'cashier' || role === 'nhanvien') {
+                    if (role === 'staff' || role === 'cashier' || role === 'nhanvien' || role === 'user') {
                         const u = window.currentUser || localStorage.getItem('currentUser');
                         if (u && u.toLowerCase() !== 'admin') return u;
                         const storeName = window.currentUserStoreName || localStorage.getItem('currentStoreName');
                         if (storeName && !storeName.toLowerCase().includes('admin')) return storeName;
+                        const currentStoreDept = window.currentUserStore || localStorage.getItem('currentStore');
+                        if (currentStoreDept && !currentStoreDept.toLowerCase().includes('admin')) return currentStoreDept;
                         return 'default_staff';
                     }
                     const u = window.currentUser || localStorage.getItem('currentUser');
@@ -1378,17 +2328,33 @@ function hubAcceptBoardMeeting() {
                 }
 
                 function isSubmoduleUnlockedForUser(moduleId, cardId, defaultAdminOnly) {
-                    if (isUserAdmin()) return true; // Quản trị viên luôn có toàn quyền truy cập
+                    if (isUserAdmin()) return true; // Quản trị viên (Admin) luôn có toàn quyền truy cập với tất cả các chức năng
+
+                    const permKey = `${moduleId}:${cardId}`;
+
+                    // 3 nhóm nghiệp vụ duy nhất tài khoản User được phép sử dụng:
+                    // 1. Báo giá (sales:pos - Báo giá nhanh, sales:quotes - Báo giá khách hàng & in báo giá)
+                    // 2. Xuất Movement (inventory:stock_movement)
+                    // 3. Kiểm soát HSD (inventory:stock_expiry)
+                    const USER_ALLOWED_PERMS = [
+                        'sales:pos',
+                        'sales:quotes',
+                        'inventory:stock_movement',
+                        'inventory:stock_expiry'
+                    ];
+
                     const userKey = getCurrentUserKey();
                     const permMap = getUserPermissionMap(userKey);
-                    const permKey = `${moduleId}:${cardId}`;
-                    if (permMap[permKey] !== undefined) {
+                    if (permMap && permMap[permKey] !== undefined) {
                         return !!permMap[permKey];
                     }
-                    return !defaultAdminOnly;
+                    return USER_ALLOWED_PERMS.includes(permKey);
                 }
 
                 function openUserPermissionsModal(targetUser) {
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('hubModulePermissionsModal', 'Phân Quyền Module')) {
+                        return;
+                    }
                     if (!isUserAdmin()) {
                         if (typeof showToast === 'function') {
                             showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền truy cập bảng phân quyền!", "error");
@@ -1399,38 +2365,51 @@ function hubAcceptBoardMeeting() {
                     const modal = document.getElementById('hubModulePermissionsModal');
                     if (!modal) return;
 
-                    const select = document.getElementById('hubPermTargetUser');
-                    if (select) {
-                        // Bổ sung các user thực tế từ loginUser nếu có
-                        const loginSel = document.getElementById('loginUser');
-                        if (loginSel && loginSel.options) {
-                            for (let i = 0; i < loginSel.options.length; i++) {
-                                const val = loginSel.options[i].value;
-                                if (val && val !== 'admin' && !val.includes('--') && !select.querySelector(`option[value="${val}"]`)) {
-                                    const opt = document.createElement('option');
-                                    opt.value = val;
-                                    opt.innerText = `👤 ${val}`;
-                                    select.appendChild(opt);
-                                }
-                            }
-                        }
-                        if (targetUser) {
-                            select.value = targetUser;
-                        }
-                    }
+                    const initialTarget = targetUser || currentEditingPermTargetUser || 'default_staff';
+                    currentEditingPermTargetUser = initialTarget;
+                    const storedMap = getUserPermissionMap(initialTarget);
+                    currentDraftPermissions = Object.keys(storedMap).length > 0
+                        ? { ...storedMap }
+                        : { ...DEFAULT_STAFF_PERMISSIONS };
 
-                    const activeUser = (select && select.value) ? select.value : (targetUser || 'default_staff');
-                    currentEditingPermTargetUser = activeUser;
-                    currentDraftPermissions = { ...getUserPermissionMap(activeUser) };
-
-                    renderPermissionsMatrix(activeUser);
+                    renderPermissionsMatrix(initialTarget);
                     modal.style.display = 'flex';
+
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(function(result) {
+                            if (result && result.success === false) {
+                                console.warn('Khởi tạo Sheet phân quyền:', result.message);
+                            }
+                            populateHubPermTargetUserDropdown(initialTarget);
+                        })
+                        .withFailureHandler(function(error) {
+                            console.warn('Khởi tạo Sheet phân quyền:', error);
+                            populateHubPermTargetUserDropdown(initialTarget);
+                        })
+                        .initializeUserModulePermissions(token);
                 }
 
                 function onPermTargetUserChange(newUserKey) {
+                    if (!newUserKey) return;
                     currentEditingPermTargetUser = newUserKey;
-                    currentDraftPermissions = { ...getUserPermissionMap(newUserKey) };
+                    const cached = getUserPermissionMap(newUserKey);
+                    currentDraftPermissions = Object.keys(cached).length > 0
+                        ? { ...cached }
+                        : { ...DEFAULT_STAFF_PERMISSIONS };
                     renderPermissionsMatrix(newUserKey);
+
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) return;
+                    loadPermissionsForUser(newUserKey, function(success) {
+                        if (success && serverPermissionsByUser[newUserKey] && Object.keys(serverPermissionsByUser[newUserKey]).length > 0) {
+                            currentDraftPermissions = { ...serverPermissionsByUser[newUserKey] };
+                            renderPermissionsMatrix(newUserKey);
+                        }
+                    });
                 }
 
                 function renderPermissionsMatrix(userKey) {
@@ -1453,6 +2432,7 @@ function hubAcceptBoardMeeting() {
                             totalCount++;
                             const permKey = `${modKey}:${c.id}`;
                             const isUnlocked = permMap[permKey] !== undefined ? !!permMap[permKey] : !c.adminOnly;
+                            currentDraftPermissions[permKey] = isUnlocked;
                             if (isUnlocked) {
                                 unlockedCount++;
                                 groupUnlocked++;
@@ -1584,10 +2564,8 @@ function hubAcceptBoardMeeting() {
 
                 function quickSetCashierPreset() {
                     const cashierAllowed = [
-                        'sales:pos', 'sales:retailpos', 'sales:drafts', 'sales:customers',
-                        'inventory:stock_view', 'inventory:hamper', 'inventory:food_safety', 'inventory:stock_expiry', 'inventory:delivery_note',
-                        'purchase:receiving_sched', 'accounting:shift_reconcile',
-                        'promotions:vip_points', 'employees:change_pass'
+                        'sales:pos', 'sales:quotes',
+                        'inventory:stock_movement', 'inventory:stock_expiry'
                     ];
 
                     const container = document.getElementById('hubPermGroupsContainer');
@@ -1618,16 +2596,18 @@ function hubAcceptBoardMeeting() {
                     });
                     recalcPermStats();
                     if (typeof showToast === 'function') {
-                        showToast("Đã áp dụng cấu hình chuẩn Thu Ngân / Bán Lẻ POS!", "info");
+                        showToast("Đã áp dụng cấu hình chuẩn User (Chỉ mở Báo giá, Movement, HSD)!", "info");
                     }
                 }
 
                 function quickSetLockSensitivePreset() {
                     const sensitiveKeys = [
-                        'settings:store_config', 'settings:column_mapping', 'settings:gsheets_sync', 'settings:backup_restore', 'settings:audit_log', 'settings:user_permissions',
-                        'accounting:cash_book', 'accounting:receipts', 'accounting:payments', 'accounting:bank_statement', 'accounting:daily_financials',
+                        'sales:retailpos', 'sales:customers', 'sales:contracts', 'sales:drafts', 'sales:orders', 'sales:returns', 'sales:discounts',
+                        'settings:store_config', 'settings:column_mapping', 'settings:gsheets_sync', 'settings:backup_restore', 'settings:audit_log', 'settings:user_permissions', 'settings:system_settings', 'settings:pos_function_locks',
+                        'accounting:cash_book', 'accounting:receipts', 'accounting:payments', 'accounting:bank_statement', 'accounting:daily_financials', 'accounting:shift_reconcile',
                         'reports:sales_report', 'reports:margin_report', 'reports:slow_inventory', 'reports:branch_comparison', 'reports:export_center',
-                        'employees:user_list', 'employees:roles_perm', 'employees:staff_sales'
+                        'employees:user_list', 'employees:roles_perm', 'employees:staff_sales', 'employees:shifts', 'employees:timekeeping',
+                        'purchase:po_list', 'purchase:vendors', 'purchase:vendor_quotes', 'purchase:purchase_receipt', 'purchase:ap_aging', 'purchase:receiving_sched'
                     ];
 
                     const container = document.getElementById('hubPermGroupsContainer');
@@ -1654,7 +2634,7 @@ function hubAcceptBoardMeeting() {
                     });
                     recalcPermStats();
                     if (typeof showToast === 'function') {
-                        showToast("Đã khóa tất cả các nghiệp vụ quản trị nhạy cảm!", "warning");
+                        showToast("Đã khóa tất cả các nghiệp vụ quản trị & POS Retail!", "warning");
                     }
                 }
 
@@ -1662,7 +2642,7 @@ function hubAcceptBoardMeeting() {
                     currentDraftPermissions = { ...DEFAULT_STAFF_PERMISSIONS };
                     renderPermissionsMatrix(currentEditingPermTargetUser);
                     if (typeof showToast === 'function') {
-                        showToast("Đã khôi phục phân quyền mặc định!", "info");
+                        showToast("Đã khôi phục phân quyền mặc định: Chỉ mở Báo giá, Xuất Movement, Kiểm soát HSD!", "info");
                     }
                 }
 
@@ -1708,28 +2688,42 @@ function hubAcceptBoardMeeting() {
                 }
 
                 function saveCurrentPermissions() {
-                    const targetUser = currentEditingPermTargetUser || 'default_staff';
-                    const allPerms = getAllStoredPermissions();
-                    allPerms[targetUser] = { ...currentDraftPermissions };
-
+                    const select = document.getElementById('hubPermTargetUser');
+                    const targetUser = currentEditingPermTargetUser || (select ? select.value : 'default_staff');
+                    if (!targetUser) return;
+                    serverPermissionsByUser[targetUser] = { ...currentDraftPermissions };
                     try {
-                        localStorage.setItem('hub_user_module_permissions', JSON.stringify(allPerms));
-                    } catch (e) {
-                        console.error("Error saving permissions:", e);
-                    }
+                        localStorage.setItem('erp_user_module_permissions', JSON.stringify(serverPermissionsByUser));
+                    } catch (e) {}
 
-                    if (typeof showToast === 'function') {
-                        const targetName = targetUser === 'default_staff' ? 'Tất cả nhân viên mặc định' : targetUser;
-                        showToast(`✅ Đã lưu và áp dụng phân quyền mở khóa module cho: ${targetName}`, "success");
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                        showToast('Đã lưu cấu hình phân quyền cho [' + targetUser + '].', 'success');
+                        const modal = document.getElementById('hubModulePermissionsModal');
+                        if (modal) modal.style.display = 'none';
+                        if (currentActiveHubModule && currentActiveHubModule !== 'overview') {
+                            renderSubModulesGrid(currentActiveHubModule);
+                        }
+                        return;
                     }
-
-                    const modal = document.getElementById('hubModulePermissionsModal');
-                    if (modal) modal.style.display = 'none';
-
-                    // Cập nhật lại giao diện danh sách card nếu đang xem phân hệ
-                    if (currentActiveHubModule && currentActiveHubModule !== 'overview') {
-                        renderSubModulesGrid(currentActiveHubModule);
-                    }
+                    google.script.run
+                        .withSuccessHandler(function(result) {
+                            if (!result || !result.success) {
+                                showToast(result && result.message || 'Không lưu được phân quyền.', 'error');
+                                return;
+                            }
+                            serverPermissionsByUser[targetUser] = { ...currentDraftPermissions };
+                            showToast(result.message, 'success');
+                            const modal = document.getElementById('hubModulePermissionsModal');
+                            if (modal) modal.style.display = 'none';
+                            if (currentActiveHubModule && currentActiveHubModule !== 'overview') {
+                                renderSubModulesGrid(currentActiveHubModule);
+                            }
+                        })
+                        .withFailureHandler(function(error) {
+                            showToast('Không lưu được phân quyền: ' + (error.message || error), 'error');
+                        })
+                        .saveUserModulePermissions(token, targetUser, currentDraftPermissions);
                 }
 
                 /* ==============================================================
@@ -1841,6 +2835,9 @@ function hubAcceptBoardMeeting() {
                 }
 
                 function openPosFunctionLocksModal(targetUser) {
+                    if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('posFunctionLocksModal', 'Khóa Chức Năng POS')) {
+                        return;
+                    }
                     if (!isUserAdmin()) {
                         if (typeof showToast === 'function') {
                             showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền cấu hình khóa chức năng POS!", "error");
@@ -1862,6 +2859,35 @@ function hubAcceptBoardMeeting() {
                             </optgroup>
                         `;
 
+                        // Add Store Accounts from Config_Warehouse & Users
+                        const storeOptGroup = document.createElement('optgroup');
+                        storeOptGroup.label = "Tài khoản Chi nhánh / Cửa hàng (Config_Warehouse)";
+                        const addedStoreKeys = new Set();
+                        if (typeof getStoreAccountsForPermissionsList === 'function') {
+                            const stores = getStoreAccountsForPermissionsList();
+                            stores.forEach(s => {
+                                const dept = s.dept || s.code || '';
+                                const storeName = s.name || '';
+                                const userAccount = s.username || storeName;
+                                if (!addedStoreKeys.has(userAccount)) {
+                                    addedStoreKeys.add(userAccount);
+                                    let icon = '🏪';
+                                    if (storeName.toLowerCase().includes('lounge')) icon = '☕';
+                                    else if (storeName.toLowerCase().includes('head office') || storeName.toLowerCase().includes('văn phòng')) icon = '🏢';
+
+                                    const opt = document.createElement('option');
+                                    opt.value = userAccount;
+                                    opt.setAttribute('data-dept', dept);
+                                    opt.setAttribute('data-store', storeName);
+                                    opt.innerText = `${icon} ${storeName} (${dept})`;
+                                    storeOptGroup.appendChild(opt);
+                                }
+                            });
+                        }
+                        if (storeOptGroup.children.length > 0) {
+                            select.appendChild(storeOptGroup);
+                        }
+
                         // Add users from SYSTEM_USERS_DATABASE & loginUser
                         const userOptGroup = document.createElement('optgroup');
                         userOptGroup.label = "Tài khoản người dùng cụ thể";
@@ -1869,7 +2895,7 @@ function hubAcceptBoardMeeting() {
 
                         const sysUsers = window.SYSTEM_USERS_DATABASE || [];
                         sysUsers.forEach(u => {
-                            if (u.username && !addedUsernames.has(u.username)) {
+                            if (u.username && !addedUsernames.has(u.username) && !addedStoreKeys.has(u.username)) {
                                 addedUsernames.add(u.username);
                                 const opt = document.createElement('option');
                                 opt.value = u.username;
@@ -1882,7 +2908,7 @@ function hubAcceptBoardMeeting() {
                         if (loginSel && loginSel.options) {
                             for (let i = 0; i < loginSel.options.length; i++) {
                                 const val = loginSel.options[i].value;
-                                if (val && !addedUsernames.has(val) && !val.includes('--')) {
+                                if (val && !addedUsernames.has(val) && !addedStoreKeys.has(val) && !val.includes('--')) {
                                     addedUsernames.add(val);
                                     const opt = document.createElement('option');
                                     opt.value = val;
@@ -2288,12 +3314,30 @@ function hubAcceptBoardMeeting() {
                         return false;
                     }
 
-                    // Được phép truy cập: Thực thi hành động tương ứng
+                    // Được phép truy cập: Thực thi hành động tương ứng với cơ chế mở tuần tự
                     const mod = HUB_MODULES_CONFIG[moduleId];
                     if (mod) {
                         const card = mod.cards.find(c => c.id === cardId);
                         if (card && typeof card.action === 'function') {
-                            card.action();
+                            const CARD_TO_MODAL_MAP = {
+                                'system_settings': 'settingsModal',
+                                'store_config': 'storeConfigManagementModal',
+                                'gsheets_sync': 'gsheetsSyncCenterModal',
+                                'backup_restore': 'backupRestoreModal',
+                                'audit_log': 'auditLogModal',
+                                'column_mapping': 'columnConfigModal',
+                                'user_permissions': 'hubModulePermissionsModal',
+                                'pos_function_locks': 'posFunctionLocksModal'
+                            };
+                            const targetModalId = CARD_TO_MODAL_MAP[cardId] || cardId;
+                            if (window.SequentialModalManager) {
+                                const allowed = window.SequentialModalManager.requestOpen(targetModalId, () => {
+                                    card.action();
+                                }, card.title);
+                                if (!allowed) return false;
+                            } else {
+                                card.action();
+                            }
                         }
                     }
                     return true;
@@ -2394,7 +3438,38 @@ function hubAcceptBoardMeeting() {
                     modal.style.display = 'flex';
                 }
 
+                function toggleHubFavoritesDropdown(e) {
+                    if (e) e.stopPropagation();
+                    const menu = document.getElementById('hubFavoritesDropdownMenu');
+                    const chevron = document.getElementById('hubFavoritesChevron');
+                    if (!menu) return;
+                    const isHidden = menu.classList.contains('hidden');
+                    if (isHidden) {
+                        menu.classList.remove('hidden');
+                        if (chevron) chevron.style.transform = 'rotate(180deg)';
+                    } else {
+                        menu.classList.add('hidden');
+                        if (chevron) chevron.style.transform = 'rotate(0deg)';
+                    }
+                }
+
+                function closeHubFavoritesDropdown() {
+                    const menu = document.getElementById('hubFavoritesDropdownMenu');
+                    const chevron = document.getElementById('hubFavoritesChevron');
+                    if (menu) menu.classList.add('hidden');
+                    if (chevron) chevron.style.transform = 'rotate(0deg)';
+                }
+
+                document.addEventListener('click', function(e) {
+                    const wrapper = document.getElementById('hubFavoritesDropdownWrapper');
+                    if (wrapper && !wrapper.contains(e.target)) {
+                        closeHubFavoritesDropdown();
+                    }
+                });
+
                 // Global aliases so any legacy or external trigger works smoothly
+                window.toggleHubFavoritesDropdown = toggleHubFavoritesDropdown;
+                window.closeHubFavoritesDropdown = closeHubFavoritesDropdown;
                 window.openSales = () => openHubModule('sales');
                 window.openEmployees = () => openHubModule('employees');
                 window.openPurchase = () => openHubModule('purchase');
@@ -2440,16 +3515,38 @@ function hubAcceptBoardMeeting() {
                         case 'hub':
                             const rposL2 = document.getElementById('retailPosLayer');
                             if (rposL2) rposL2.style.display = 'none';
+                            document.body.classList.remove('in-retail-pos');
+                            const aiLHub = document.getElementById('agAiLauncher');
+                            if (aiLHub) aiLHub.style.removeProperty('display');
+                            const aiPHub = document.getElementById('agAiPanel');
+                            if (aiPHub) aiPHub.style.removeProperty('display');
                             openDashboardHub();
                             break;
 
                         case 'retailpos':
                         case 'retail_pos':
                             // Mở màn hình Bán lẻ POS chuyên nghiệp (Dynamics 365 Modern POS)
+                            if (!isUserAdmin() && !isSubmoduleUnlockedForUser('sales', 'retailpos', true)) {
+                                if (typeof showToast === 'function') {
+                                    showToast("🔒 Màn hình Bán lẻ POS đã bị khóa đối với tài khoản của bạn. Chỉ Quản trị viên (Admin) mới có quyền truy cập!", "error");
+                                }
+                                return;
+                            }
                             closeDashboardHub();
                             const rpos = document.getElementById('retailPosLayer');
                             if (rpos) {
                                 rpos.style.display = 'flex';
+                                document.body.classList.add('in-retail-pos');
+                                const aiL = document.getElementById('agAiLauncher');
+                                if (aiL) aiL.style.setProperty('display', 'none', 'important');
+                                const aiP = document.getElementById('agAiPanel');
+                                if (aiP) {
+                                    aiP.classList.remove('is-open');
+                                    aiP.style.setProperty('display', 'none', 'important');
+                                }
+                                if (typeof window.syncRposUserDropdownUI === 'function') {
+                                    window.syncRposUserDropdownUI();
+                                }
                                 if (typeof window.initRetailPosWorkspace === 'function') {
                                     window.initRetailPosWorkspace();
                                 }
@@ -2459,6 +3556,10 @@ function hubAcceptBoardMeeting() {
                             break;
 
                         case 'lounge':
+                            if (!isUserAdmin()) {
+                                if (typeof showToast === 'function') showToast("🔒 Màn hình quản lý Annam Lounge chỉ dành cho Quản trị viên (Admin)!", "error");
+                                return;
+                            }
                             if (typeof openLoungeWorkspace === 'function') {
                                 openLoungeWorkspace();
                             } else if (typeof openLoungeHubModal === 'function') {
@@ -2467,10 +3568,13 @@ function hubAcceptBoardMeeting() {
                             break;
 
                         case 'pos':
-                            // Ẩn Dashboard Hub & Retail POS -> Vào màn hình Báo giá nhanh POS
+                            // Ẩn Dashboard Hub & Retail POS -> Vào màn hình Báo giá nhanh POS (Báo giá được mở)
                             closeDashboardHub();
                             const rposL3 = document.getElementById('retailPosLayer');
                             if (rposL3) rposL3.style.display = 'none';
+                            document.body.classList.remove('in-retail-pos');
+                            const aiLPos = document.getElementById('agAiLauncher');
+                            if (aiLPos) aiLPos.style.removeProperty('display');
                             setTimeout(() => {
                                 const bInput = document.getElementById('barcodeInput');
                                 if (bInput && !bInput.disabled) bInput.focus();
@@ -2478,14 +3582,20 @@ function hubAcceptBoardMeeting() {
                             break;
 
                         case 'warehouse':
-                            // Mở Hub Quản lý kho
+                            if (!isUserAdmin()) {
+                                if (typeof showToast === 'function') showToast("🔒 Màn hình Quản lý Kho chỉ dành cho Quản trị viên (Admin)!", "error");
+                                return;
+                            }
                             if (typeof openWarehouseModal_Dynamic === 'function') {
                                 openWarehouseModal_Dynamic();
                             }
                             break;
 
                         case 'import':
-                            // Nhập kho tiêu chuẩn (Danh sách phiếu & Lập phiếu)
+                            if (!isUserAdmin()) {
+                                if (typeof showToast === 'function') showToast("🔒 Chức năng Nhập kho chỉ dành cho Quản trị viên (Admin)!", "error");
+                                return;
+                            }
                             if (typeof openWarehouseVoucherListView === 'function') {
                                 openWarehouseVoucherListView('IMPORT');
                             } else if (typeof openWarehouseVoucherModal === 'function') {
@@ -2496,7 +3606,10 @@ function hubAcceptBoardMeeting() {
                             break;
 
                         case 'export':
-                            // Xuất kho tiêu chuẩn (Danh sách phiếu & Lập phiếu)
+                            if (!isUserAdmin()) {
+                                if (typeof showToast === 'function') showToast("🔒 Chức năng Xuất kho chỉ dành cho Quản trị viên (Admin)!", "error");
+                                return;
+                            }
                             if (typeof openWarehouseVoucherListView === 'function') {
                                 openWarehouseVoucherListView('EXPORT');
                             } else if (typeof openWarehouseVoucherModal === 'function') {
@@ -2507,7 +3620,7 @@ function hubAcceptBoardMeeting() {
                             break;
 
                         case 'movement':
-                            // Xuất Movement CSV chuẩn Dynamics 365
+                            // Xuất Movement CSV chuẩn Dynamics 365 (Được phép sử dụng)
                             if (typeof openMovementWorkspace === 'function') {
                                 openMovementWorkspace();
                             } else if (typeof openMovementModal === 'function') {
@@ -2570,7 +3683,7 @@ function hubAcceptBoardMeeting() {
                 }
 
                 // --- 2. LOGIN & LOGOUT (TÍCH HỢP CHUYỂN HƯỚNG VÀO DASHBOARD HUB) ---
-function loadLoginUserOptions() {
+                function loadLoginUserOptions() {
                     const select = document.getElementById('loginUser');
                     const status = document.getElementById('loginUserStatus');
                     if (!select) return;
@@ -2632,54 +3745,9 @@ function loadLoginUserOptions() {
                     btn.disabled = true;
 
                     if (typeof google === 'undefined' || !google.script || !google.script.run) {
-                        setTimeout(() => {
-                            btn.innerHTML = '<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Truy cập hệ thống';
-                            btn.disabled = false;
-                            
-                            const sysUsers = window.SYSTEM_USERS_DATABASE || [];
-                            const found = sysUsers.find(item => item.username.toLowerCase() === u.toLowerCase());
-                            
-                            let mockRole = found ? found.role : (u.toLowerCase().includes('phú') || u.toLowerCase() === 'admin' ? 'admin' : 'user');
-                            let mockStore = found ? found.store : 'RGSTBP';
-                            let mockStoreName = found ? found.storeName : (STORE_NAMES_MAP[mockStore] || 'Store ' + mockStore);
-
-                            const res = {
-                                success: true,
-                                username: u,
-                                role: mockRole,
-                                store: mockStore,
-                                storeName: mockStoreName
-                            };
-                            currentUser = res.username;
-                            currentRole = res.role;
-                            window.currentUser = res.username;
-                            window.currentRole = res.role;
-                            window.currentUserRole = res.role;
-                            localStorage.setItem('currentUser', currentUser);
-                            localStorage.setItem('currentRole', currentRole);
-                            localStorage.setItem('currentStore', mockStore);
-                            localStorage.setItem('currentStoreName', mockStoreName);
-                            window.currentUserStore = mockStore;
-                            window.currentUserStoreName = mockStoreName;
-
-                            // Xóa hoàn toàn dữ liệu giỏ hàng và giao dịch cũ khi đăng nhập lại
-                            try {
-                                sessionStorage.setItem('rpos_fresh_login', '1');
-                                if (typeof window.clearAllPosOldData === 'function') {
-                                    window.clearAllPosOldData();
-                                }
-                            } catch(e) {}
-
-                            if (typeof updateHubUserStoreUI === 'function') {
-                                updateHubUserStoreUI(res);
-                            }
-
-                            loginLayer.style.display = 'none';
-                            if (btnSettings) btnSettings.style.display = 'flex';
-                            if (typeof applyStoreRestriction === 'function') applyStoreRestriction(mockStore);
-                            showToast("Xin chào " + (mockStoreName || currentUser), "success");
-                            openDashboardHub();
-                        }, 250);
+                        btn.innerHTML = '<i class="fa-solid fa-arrow-right-to-bracket mr-2"></i>Truy cập hệ thống';
+                        btn.disabled = false;
+                        showToast("Đăng nhập chỉ khả dụng khi kết nối Apps Script và Sheet người dùng thật.", "error");
                         return;
                     }
 
@@ -2724,9 +3792,17 @@ function loadLoginUserOptions() {
                                     updateHubUserStoreUI(res);
                                 }
 
-                                // D. Ẩn Login, Hiện Nút Cài Đặt
+                                // D. Ẩn Login, Hiện Nút Cài Đặt & Mở khóa Phân hệ
+                                document.body.classList.remove('in-login');
                                 loginLayer.style.display = 'none';
                                 if (btnSettings) btnSettings.style.display = 'flex';
+                                if (!document.body.classList.contains('in-retail-pos')) {
+                                    const agAiL = document.getElementById('agAiLauncher');
+                                    if (agAiL) agAiL.style.removeProperty('display');
+                                }
+                                if (typeof window.syncRposUserDropdownUI === 'function') {
+                                    window.syncRposUserDropdownUI();
+                                }
 
                                 // E. Load cấu hình Store
                                 if (typeof loadStoreConfigJS === 'function') loadStoreConfigJS();
@@ -2737,7 +3813,12 @@ function loadLoginUserOptions() {
                                 showToast("Xin chào " + (currentStoreName || currentUser), "success");
 
                                 // G. ==> THAY ĐỔI LUỒNG: CHUYỂN HƯỚNG VÀO DASHBOARD HUB <==
-                                openDashboardHub();
+                                openDashboardHub(res);
+                                loadPermissionsForUser(currentUser, function(success) {
+                                    if (success && currentActiveHubModule && currentActiveHubModule !== 'overview') {
+                                        renderSubModulesGrid(currentActiveHubModule);
+                                    }
+                                });
                             } else {
                                 showToast(res.message, "error");
                             }
@@ -2753,12 +3834,12 @@ function loadLoginUserOptions() {
                     // 1. Tắt Toast ngay lập tức
                     const toast = document.getElementById('toast');
                     if (toast) toast.className = toast.className.replace("show", "");
+
                     const purchaseSession = sessionStorage.getItem('purchaseSession');
                     if (purchaseSession && typeof google !== 'undefined' && google.script && google.script.run) {
                         google.script.run.logoutPurchaseSession(purchaseSession);
                     }
                     sessionStorage.removeItem('purchaseSession');
-
 
                     // 2. Xóa sạch hoàn toàn dữ liệu giỏ hàng và phiên POS cũ
                     try {
@@ -2785,13 +3866,29 @@ function loadLoginUserOptions() {
                     document.getElementById('tableBody').innerHTML = '';
                     document.getElementById('loginPass').value = '';
 
-                    // 5. Đóng Dashboard Hub & Hiện lại Login
+                    // 5. Đóng Dashboard Hub & Hiện lại Login (Khóa hoàn toàn mọi phân hệ & Trợ lý AI)
+                    document.body.classList.add('in-login');
                     closeDashboardHub();
                     document.getElementById('loginLayer').style.display = 'flex';
                     if (document.getElementById('btnSettings')) document.getElementById('btnSettings').style.display = 'none';
 
+                    // 6. Đóng và ẩn hoàn toàn Trợ lý AI khi đăng xuất
+                    const agAiL = document.getElementById('agAiLauncher');
+                    if (agAiL) agAiL.style.setProperty('display', 'none', 'important');
+                    const agAiP = document.getElementById('agAiPanel');
+                    if (agAiP) {
+                        agAiP.classList.remove('is-open');
+                        agAiP.style.setProperty('display', 'none', 'important');
+                    }
+                    if (window.AnnamAi && typeof window.AnnamAi.close === 'function') {
+                        try { window.AnnamAi.close(); } catch(e) {}
+                    }
+
                     document.body.classList.remove('sidebar-closed');
                 }
+                window.openRetailPosWorkspace = function() {
+                    openModule('retailpos');
+                };
 
                 // --- DANH SÁCH CÁC KHO THUỘC KHU VỰC HÀ NỘI ---
                 // (Các kho còn lại sẽ mặc định là HCM)
@@ -2882,7 +3979,8 @@ function loadLoginUserOptions() {
                     isEditingUser = true;
                     document.getElementById('mngUser').value = u;
                     document.getElementById('mngUser').disabled = true;
-                    document.getElementById('mngPass').value = p;
+                    document.getElementById('mngPass').value = '';
+                    document.getElementById('mngPass').placeholder = 'Để trống nếu không đổi mật khẩu';
                     document.getElementById('mngRole').value = r;
                     document.getElementById('formTitle').innerText = "Cập nhật: " + u;
                     document.getElementById('btnSaveUser').innerText = "Cập nhật";
@@ -2894,6 +3992,7 @@ function loadLoginUserOptions() {
                     document.getElementById('mngUser').value = '';
                     document.getElementById('mngUser').disabled = false;
                     document.getElementById('mngPass').value = '';
+                    document.getElementById('mngPass').placeholder = 'Mật khẩu tối thiểu 6 ký tự';
                     document.getElementById('mngRole').value = 'user';
                     document.getElementById('formTitle').innerText = "Thêm người dùng mới";
                     document.getElementById('btnSaveUser').innerText = "Lưu User";
@@ -2922,6 +4021,18 @@ function loadLoginUserOptions() {
                     }
                 }
 
+                function setUserStatus(user, enabled) {
+                    const token = sessionStorage.getItem('purchaseSession');
+                    if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
+                    google.script.run
+                        .withSuccessHandler(result => {
+                            showToast(result.message, result.success ? 'success' : 'error');
+                            if (result.success) loadUserManagement();
+                        })
+                        .withFailureHandler(error => showToast('Không cập nhật được trạng thái: ' + (error.message || error), 'error'))
+                        .updateUser(user.username, '', user.role, token, user.store, enabled);
+                }
+
                 function deleteUser(u) {
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
@@ -2931,18 +4042,6 @@ function loadLoginUserOptions() {
                             if (res.success) { loadUserManagement(); }
                         }).withFailureHandler(error => showToast('Không khóa được tài khoản: ' + (error.message || error), 'error'))
                           .deleteUser(u, token);
-                    }
-
-                    function setUserStatus(user, enabled) {
-                        const token = sessionStorage.getItem('purchaseSession');
-                        if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
-                        google.script.run
-                            .withSuccessHandler(result => {
-                                showToast(result.message, result.success ? 'success' : 'error');
-                                if (result.success) loadUserManagement();
-                            })
-                            .withFailureHandler(error => showToast('Không cập nhật được trạng thái: ' + (error.message || error), 'error'))
-                            .updateUser(user.username, '', user.role, token, user.store, enabled);
                     }
                 }
 
@@ -3023,4 +4122,5 @@ function loadLoginUserOptions() {
                         input.value = '';
                     }
                 }
+
 </script>

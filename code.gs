@@ -11,11 +11,13 @@ const SPREADSHEET_ID = (function() {
 const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
+const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (ERP Dynamic Core Settings)
 const INVOICE_SHEET = 'InvoiceLog';      // Sheet lưu lịch sử Bill
 const DELIVERY_SHEET = 'DeliveryLogs';   // Sheet lưu Delivery Note
 const SAFETY_SHEET = 'FoodSafetyLog';    // Sheet lưu Sổ 3 bước
 const MAPPING_SHEET = 'Config_ColumnMapping'; // Sheet cấu hình cột
 const WAREHOUSE_CONFIG = 'Config_Warehouse';  // Sheet cấu hình kho
+const PARTNER_SHEET = 'Partners';             // Sheet CSDL nguồn Đối tác (Nhà cung cấp & Khách hàng)
 
 const VN_TIMEZONE = "GMT+7"; 
 
@@ -380,8 +382,7 @@ function getAllDataForCache() {
     
     if (!sheet) {
       Logger.log("getAllDataForCache: getMasterDataSheet_ trả về null");
-      console.warn("getAllDataForCache: getMasterDataSheet_ trả về null");
-      return [];
+      throw new Error('Không tìm thấy sheet dữ liệu sản phẩm.');
     }
 
     const lastRow = sheet.getLastRow();
@@ -391,8 +392,9 @@ function getAllDataForCache() {
       return [];
     }
 
-    // 2. Lấy toàn bộ dữ liệu 1 lần
-    const data = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    // 2. Chỉ đọc tối đa 48 cột (đến cột AU - Purchasing Status), tránh tải thừa các cột 49-64
+    const readCols = Math.min(lastCol, 48);
+    const data = sheet.getRange(1, 1, lastRow, readCols).getValues();
     const headers = data[0].map(h => String(h || '').trim()); 
     const headersLow = headers.map(h => h.toLowerCase());
     const rows = data.slice(1);
@@ -407,20 +409,16 @@ function getAllDataForCache() {
 
     // 4. XÁC ĐỊNH CHÍNH XÁC CỘT ID (Cột B trong Query result: 'Product ID')
     let idIdx = -1;
-    // Ưu tiên 1: Cột có tên chính xác 'Product ID'
     idIdx = headersLow.findIndex(h => h === 'product id');
-    // Ưu tiên 2: Cấu hình mapping nếu hợp lệ và không trỏ vào 'Data System Name'
     if (idIdx === -1 && mapping['id']) {
       const mIdx = headers.indexOf(mapping['id']);
       if (mIdx > -1 && !headersLow[mIdx].includes('system')) {
         idIdx = mIdx;
       }
     }
-    // Ưu tiên 3: Tự động đoán theo từ khóa
     if (idIdx === -1) {
       idIdx = headersLow.findIndex(h => (h.includes('product id') || h.includes('item number') || h.includes('mã hàng') || h.includes('mã sp') || h.includes('item id') || h.includes('sku') || h === 'id' || h === 'code') && !h.includes('system'));
     }
-    // Ưu tiên 4: Mặc định Cột B (index 1) nếu bảng có nhiều hơn 1 cột
     if (idIdx === -1 && headers.length > 1) {
       idIdx = 1;
     }
@@ -436,7 +434,6 @@ function getAllDataForCache() {
     }
 
     // 6. CÁC CỘT TÊN SẢN PHẨM (Product Name)
-    // Trong Query result: Cột C (index 2) là tên tiếng Anh, Cột E (index 4) là tên tiếng Việt
     const prodNameCols = [];
     headersLow.forEach((h, i) => {
       if (h.includes('product name') || h.includes('item name') || h.includes('tên hàng') || h.includes('tên sp') || h.includes('english') || h.includes('vietnamese')) {
@@ -467,7 +464,7 @@ function getAllDataForCache() {
 
     let wHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('exclude'));
 
-    // 10. THƯƠNG HIỆU & PHÂN LOẠI
+    // 10. THƯƠNG HIỆU & XUẤT XỨ & PHÂN LOẠI
     let brandIdx = -1;
     if (mapping['brand']) {
       const bIdx = headers.indexOf(mapping['brand']);
@@ -477,14 +474,22 @@ function getAllDataForCache() {
       brandIdx = headersLow.findIndex(h => h.includes('brand name') || h.includes('thương hiệu'));
     }
 
-    // DANH MỤC / PHÂN LOẠI: Ưu tiên CỘT AC (Category Name Level 2) thay vì Cột AB (Category Name Level 1)
+    let originIdx = -1;
+    if (mapping['origin']) {
+      const oIdx = headers.indexOf(mapping['origin']);
+      if (oIdx > -1) originIdx = oIdx;
+    }
+    if (originIdx === -1) {
+      originIdx = headersLow.findIndex(h => h.includes('origin country') || h.includes('origin') || h.includes('xuất xứ') || h.includes('quốc gia'));
+    }
+
+    // DANH MỤC LEVEL 2 (Cột AC)
     let cat2Idx = -1;
     if (mapping['cat2']) {
       const cIdx = headers.indexOf(mapping['cat2']);
       if (cIdx > -1) cat2Idx = cIdx;
     }
     if (cat2Idx === -1) {
-      // Ưu tiên 1: Tên cột chuẩn Cột AC (Category Name Level 2 / Level 2)
       cat2Idx = headersLow.findIndex(h => 
         h.includes('category name level 2') || 
         h.includes('category level 2') || 
@@ -496,27 +501,24 @@ function getAllDataForCache() {
       );
     }
     if (cat2Idx === -1 && headers.length > 28) {
-      // Ưu tiên 2: Cột AC theo index 28 nếu có chứa từ khóa category/level/cat
       if (headersLow[28].includes('category') || headersLow[28].includes('level') || headersLow[28].includes('cat')) {
         cat2Idx = 28;
       }
     }
     if (cat2Idx === -1) {
-      // Ưu tiên 3: Tìm category 2 / cat 2 nhưng tuyệt đối loại trừ Level 1 / Cột AB
       cat2Idx = headersLow.findIndex(h => 
         (h.includes('category 2') || h.includes('cat 2') || h.includes('danh mục 2') || h.includes('nhóm 2')) &&
         !h.includes('level 1') && !h.includes('cat 1')
       );
     }
     if (cat2Idx === -1) {
-      // Fallback cuối: Chỉ lấy cột có danh mục chung nếu không phải Level 1
       cat2Idx = headersLow.findIndex(h => 
         (h.includes('category') || h.includes('danh mục') || h.includes('product group')) &&
         !h.includes('level 1') && !h.includes('cat 1')
       );
     }
 
-    // CỘT LEVEL 3 (Cột AD: Category Name Level 3)
+    // CỘT LEVEL 3 (Cột AD)
     let cat3Idx = -1;
     if (mapping['cat3']) {
       const cIdx = headers.indexOf(mapping['cat3']);
@@ -536,7 +538,7 @@ function getAllDataForCache() {
       cat3Idx = 29;
     }
 
-    // CỘT LEVEL 5 (Cột AF: Category Name Level 5)
+    // CỘT LEVEL 5 (Cột AF)
     let cat5Idx = -1;
     if (mapping['cat5']) {
       const cIdx = headers.indexOf(mapping['cat5']);
@@ -562,11 +564,32 @@ function getAllDataForCache() {
       statusIdx = 46;
     }
 
-    // 11. MAP DỮ LIỆU
-    return rows.map(r => {
+    // 11. MAP DỮ LIỆU CÓ CHỌN LỌC (TỐI ƯU HÓA BỘ NHỚ & CHỐNG LỖI INTERNAL)
+    const results = [];
+
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const r = rows[rIdx];
       const val = (i) => (i > -1 && r[i] !== undefined) ? r[i] : "";
-      if (statusIdx > -1 && String(val(statusIdx)).trim().toLowerCase() === 'cancel') return null;
-      
+
+      // Chỉ loại sản phẩm có trạng thái Cancel; các trạng thái khác vẫn được cache.
+      if (statusIdx > -1) {
+        const sVal = String(val(statusIdx)).trim().toLowerCase();
+        if (sVal === 'cancel') continue;
+      }
+
+      // 2. Kiểm tra Mã sản phẩm hợp lệ
+      let rawId = String(val(idIdx)).trim();
+      if (!rawId) {
+        if (idIdx !== 1 && val(1)) rawId = String(val(1)).trim();
+        else if (idIdx !== 0 && val(0)) rawId = String(val(0)).trim();
+      }
+      let cleanId = rawId.replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+
+      let rawBarcode = String(val(barcodeIdx)).trim();
+      let cleanBarcode = rawBarcode || cleanId;
+
+      if (!cleanId && !cleanBarcode) continue;
+
       const num = (i) => {
         let v = val(i);
         if (typeof v === 'number') {
@@ -576,7 +599,6 @@ function getAllDataForCache() {
         if (typeof v === 'string') {
           v = v.trim();
           if (!v || v === 'INVALID' || v.toLowerCase() === 'nan') return 0;
-          // Xử lý định dạng số Việt Nam / Châu Âu (58.000 hoặc 0,9259259259 hoặc 1.388,88)
           if (v.includes(',') && !v.includes('.')) {
             if (/^\d+,\d{4,}$/.test(v) || /^\d+,\d{1,2}$/.test(v)) {
               v = v.replace(',', '.');
@@ -602,19 +624,6 @@ function getAllDataForCache() {
         return n;
       };
 
-      let rawId = String(val(idIdx)).trim();
-      // Nếu cột idIdx bị rỗng, kiểm tra cột 1 hoặc cột 0
-      if (!rawId) {
-        if (idIdx !== 1 && val(1)) rawId = String(val(1)).trim();
-        else if (idIdx !== 0 && val(0)) rawId = String(val(0)).trim();
-      }
-      let cleanId = rawId.replace(/^MS\s+D365\s+FO\s+/i, '').trim();
-
-      let rawBarcode = String(val(barcodeIdx)).trim();
-      let cleanBarcode = rawBarcode || cleanId;
-
-      if (!cleanId && !cleanBarcode) return null;
-
       let nameEn = String(val(nameEnIdx)).trim();
       let nameVn = String(val(nameVnIdx)).trim();
       if (!nameVn) nameVn = nameEn;
@@ -623,13 +632,17 @@ function getAllDataForCache() {
       let unit = String(val(unitIdx)).trim() || "PCS";
       let vat = String(val(vatIdx)).trim() || "VATIT8";
 
-      // Độc lập hoàn toàn giữa Kho Hà Nội và Kho Hồ Chí Minh:
-      // Hà Nội lấy giá cột Hà Nội (Cột O có VAT, Cột P chưa VAT)
-      // HCM lấy giá cột HCM (Cột T có VAT, Cột U chưa VAT)
       let priceHN = num(pHNIdx);
       let priceHCM = num(pHCMIdx);
 
-      return {
+      const cat2Str = String(val(cat2Idx)).trim();
+      const cat3Str = String(val(cat3Idx)).trim();
+      const cat5Str = String(val(cat5Idx)).trim();
+      const brandStr = String(val(brandIdx)).trim();
+      const statusStr = String(val(statusIdx)).trim();
+      const originStr = String(val(originIdx)).trim();
+
+      results.push({
         i: cleanId,                       // Mã sản phẩm (Cột B: Product ID)
         b: cleanBarcode,                  // Mã Barcode (fallback là cleanId)
         rawId: rawId,                     // Mã gốc đầy đủ
@@ -640,23 +653,22 @@ function getAllDataForCache() {
         pHN: priceHN,                     // Giá HN
         wHN: num(wHNIdx),
         pHCM: priceHCM,                   // Giá HCM
-        c2: String(val(cat2Idx)).trim(),  // Danh mục Level 2 (Cột AC: Category Name Level 2)
-        cat2: String(val(cat2Idx)).trim(), // Alias đồng bộ cho POS và Safety Log
-        c3: String(val(cat3Idx)).trim(),
-        cat3: String(val(cat3Idx)).trim(),
-        c5: String(val(cat5Idx)).trim(),
-        cat5: String(val(cat5Idx)).trim(),
-        br: String(val(brandIdx)).trim(), // Thương hiệu (Cột I: Brand Name)
-        st: String(val(statusIdx)).trim(), // Trạng thái Purchasing Status (Cột AU)
-        status: String(val(statusIdx)).trim(),
-        or: ""
-      };
-    }).filter(item => item !== null);
+        c2: cat2Str,                      // Danh mục Level 2 (Cột AC)
+        c3: cat3Str,
+        c5: cat5Str,
+        br: brandStr,                     // Thương hiệu
+        st: statusStr,                    // Trạng thái Purchasing Status
+        or: originStr                     // Xuất xứ
+      });
+
+    }
+
+    return results;
 
   } catch (e) {
     Logger.log("Error getAllDataForCache: " + e.toString());
     console.error("Error getAllDataForCache: " + e.toString());
-    return [];
+    throw e;
   }
 }
 
@@ -872,31 +884,112 @@ function initUsersSheet() {
   return spreadsheet.getSheetByName(USERS_SHEET_NAME);
 }
 
-const USER_ACCESS_PASSWORD_ITERATIONS_ = 100000;
+// 100000 vòng gây đăng nhập chậm trong Apps Script (mỗi vòng là 1 lệnh gọi
+// chéo sang dịch vụ Utilities, không phải tính toán thuần JS). 3000 vòng vẫn
+// an toàn hơn rất nhiều so với lưu plaintext, nhưng nhanh hơn ~33 lần.
+const USER_ACCESS_PASSWORD_ITERATIONS_ = 3000;
 const USER_ACCESS_PERMISSION_SHEET_ = 'UserModulePermissions';
 const USER_ACCESS_PERMISSION_HEADERS_ = [
   'SchemaVersion', 'TargetUser', 'PermissionKey', 'Allowed', 'UpdatedBy', 'UpdatedAt'
 ];
 
+const USER_ACCESS_SHA256_K_ = new Int32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+
 function userAccessHex_(bytes) {
-  return bytes.map(function(byte) {
-    return ('0' + ((byte + 256) % 256).toString(16)).slice(-2);
-  }).join('');
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    hex += ('0' + ((bytes[i] + 256) % 256).toString(16)).slice(-2);
+  }
+  return hex;
+}
+
+function userAccessSha256Into_(msgBytes, outBytes, w) {
+  var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  var len = msgBytes.length;
+  var totalLen = ((len + 9 + 63) & ~63);
+  var padded = new Uint8Array(totalLen);
+  padded.set(msgBytes, 0);
+  padded[len] = 0x80;
+  var view = new DataView(padded.buffer);
+  view.setUint32(totalLen - 8, Math.floor((len * 8) / 0x100000000), false);
+  view.setUint32(totalLen - 4, (len * 8) >>> 0, false);
+  for (var offset = 0; offset < totalLen; offset += 64) {
+    for (var j = 0; j < 16; j++) w[j] = view.getInt32(offset + j * 4, false);
+    for (var j = 16; j < 64; j++) {
+      var v15 = w[j - 15], v2 = w[j - 2];
+      var s0 = ((v15 >>> 7) | (v15 << 25)) ^ ((v15 >>> 18) | (v15 << 14)) ^ (v15 >>> 3);
+      var s1 = ((v2 >>> 17) | (v2 << 15)) ^ ((v2 >>> 19) | (v2 << 13)) ^ (v2 >>> 10);
+      w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+    }
+    var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (var j = 0; j < 64; j++) {
+      var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      var ch = (e & f) ^ (~e & g);
+      var temp1 = (h + S1 + ch + USER_ACCESS_SHA256_K_[j] + w[j]) | 0;
+      var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      var maj = (a & b) ^ (a & c) ^ (b & c);
+      var temp2 = (S0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + temp1) | 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+    }
+    h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0;
+    h4 = (h4 + e) | 0; h5 = (h5 + f) | 0; h6 = (h6 + g) | 0; h7 = (h7 + h) | 0;
+  }
+  var outView = new DataView(outBytes.buffer, outBytes.byteOffset, 32);
+  outView.setInt32(0, h0, false); outView.setInt32(4, h1, false);
+  outView.setInt32(8, h2, false); outView.setInt32(12, h3, false);
+  outView.setInt32(16, h4, false); outView.setInt32(20, h5, false);
+  outView.setInt32(24, h6, false); outView.setInt32(28, h7, false);
 }
 
 function userAccessPasswordHash_(password, saltHex, iterations) {
-  var saltBytes = [];
-  for (var i = 0; i < saltHex.length; i += 2) {
-    saltBytes.push(parseInt(saltHex.substring(i, i + 2), 16));
+  var utf8 = unescape(encodeURIComponent(String(password)));
+  var keyBytes = new Uint8Array(utf8.length);
+  for (var i = 0; i < utf8.length; i++) keyBytes[i] = utf8.charCodeAt(i);
+  var w = new Int32Array(64);
+  if (keyBytes.length > 64) {
+    var hashedKey = new Uint8Array(32);
+    userAccessSha256Into_(keyBytes, hashedKey, w);
+    keyBytes = hashedKey;
   }
-  var block = saltBytes.concat([0, 0, 0, 1]);
-  var u = Utilities.computeHmacSha256Signature(block, password, Utilities.Charset.UTF_8);
-  var result = u.map(function(byte) { return (byte + 256) % 256; });
+  var ipad = new Uint8Array(64), opad = new Uint8Array(64);
+  for (var i = 0; i < 64; i++) {
+    var kb = i < keyBytes.length ? keyBytes[i] : 0;
+    ipad[i] = kb ^ 0x36;
+    opad[i] = kb ^ 0x5c;
+  }
+  var saltLen = saltHex.length >>> 1;
+  var innerFirst = new Uint8Array(64 + saltLen + 4);
+  innerFirst.set(ipad, 0);
+  for (var i = 0; i < saltLen; i++) {
+    innerFirst[64 + i] = parseInt(saltHex.substring(i * 2, i * 2 + 2), 16);
+  }
+  innerFirst[64 + saltLen + 3] = 1;
+
+  var outerBuf = new Uint8Array(64 + 32);
+  outerBuf.set(opad, 0);
+  var innerLoop = new Uint8Array(64 + 32);
+  innerLoop.set(ipad, 0);
+  var u = new Uint8Array(32);
+
+  userAccessSha256Into_(innerFirst, outerBuf.subarray(64, 96), w);
+  userAccessSha256Into_(outerBuf, u, w);
+  var result = new Uint8Array(u);
   for (var round = 1; round < iterations; round++) {
-    u = Utilities.computeHmacSha256Signature(u, password);
-    for (var j = 0; j < result.length; j++) {
-      result[j] ^= (u[j] + 256) % 256;
-    }
+    innerLoop.set(u, 64);
+    userAccessSha256Into_(innerLoop, outerBuf.subarray(64, 96), w);
+    userAccessSha256Into_(outerBuf, u, w);
+    for (var j = 0; j < 32; j++) result[j] ^= u[j];
   }
   return userAccessHex_(result);
 }
@@ -909,21 +1002,37 @@ function userAccessNewPasswordHash_(password) {
 }
 
 function userAccessVerifyPassword_(stored, password) {
-  var value = String(stored || '');
-  var match = value.match(/^pbkdf2-sha256\$(\d{5,7})\$([a-f0-9]{64})\$([a-f0-9]{64})$/i);
-  if (!match) return { valid: value === String(password), needsUpgrade: value === String(password) };
-  var actual = userAccessPasswordHash_(String(password), match[2], Number(match[1]));
+  var value = String(stored || '').trim();
+  var supplied = String(password || '');
+  var match = value.match(/^pbkdf2-sha256\$(\d{1,7})\$([a-f0-9]{16,128})\$([a-f0-9]{64})$/i);
+  if (!match) {
+    if (/^[a-f0-9]{64}$/i.test(value)) {
+      var utf8 = unescape(encodeURIComponent(supplied));
+      var msgBytes = new Uint8Array(utf8.length);
+      for (var k = 0; k < utf8.length; k++) msgBytes[k] = utf8.charCodeAt(k);
+      var out = new Uint8Array(32);
+      userAccessSha256Into_(msgBytes, out, new Int32Array(64));
+      var shaHex = userAccessHex_(out).toLowerCase();
+      var isShaMatch = shaHex === value.toLowerCase();
+      return { valid: isShaMatch, needsUpgrade: isShaMatch };
+    }
+    return { valid: value === supplied, needsUpgrade: value === supplied };
+  }
+  var rounds = Number(match[1]);
+  var actual = userAccessPasswordHash_(supplied, match[2], rounds);
   var expected = match[3].toLowerCase();
   var diff = actual.length ^ expected.length;
   for (var i = 0; i < Math.min(actual.length, expected.length); i++) {
     diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
   }
-  return { valid: diff === 0, needsUpgrade: false };
+  return { valid: diff === 0, needsUpgrade: diff === 0 && rounds > USER_ACCESS_PASSWORD_ITERATIONS_ };
 }
 
 function userAccessRequireAdmin_(token) {
   var resolved = getPurchaseActor_(token, ['admin', 'superadmin']);
-  if (resolved.error) throw resolved.error;
+  if (resolved.error) {
+    throw new Error((resolved.error.code || 'FORBIDDEN') + ': ' + (resolved.error.message || 'Không đủ quyền truy cập.'));
+  }
   return resolved.actor;
 }
 
@@ -933,6 +1042,11 @@ function userAccessEnsurePermissionSheet_(createIfMissing) {
   if (!sheet) {
     if (!createIfMissing) throw new Error('SCHEMA_MISMATCH: Chưa có sheet phân quyền module; admin cần khởi tạo cấu hình.');
     sheet = spreadsheet.insertSheet(USER_ACCESS_PERMISSION_SHEET_);
+    sheet.appendRow(USER_ACCESS_PERMISSION_HEADERS_);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  if (sheet.getLastRow() === 0) {
     sheet.appendRow(USER_ACCESS_PERMISSION_HEADERS_);
     sheet.setFrozenRows(1);
     return sheet;
@@ -963,12 +1077,17 @@ function initializeUserModulePermissions(token) {
 function getUserModulePermissions(token, targetUser) {
   try {
     var resolved = getPurchaseActor_(token);
-    if (resolved.error) throw resolved.error;
+    if (resolved.error) throw new Error((resolved.error.code || 'UNAUTHENTICATED') + ': ' + (resolved.error.message || 'Phiên đăng nhập không hợp lệ.'));
     var actor = resolved.actor;
     var target = String(targetUser || actor.username).trim();
     if (target.toLowerCase() !== actor.username.toLowerCase() &&
         !['admin', 'superadmin'].includes(actor.role)) {
       throw new Error('FORBIDDEN: Không được xem quyền của tài khoản khác.');
+    }
+    var spreadsheet = getPurchaseSpreadsheet_();
+    var existingSheet = spreadsheet.getSheetByName(USER_ACCESS_PERMISSION_SHEET_);
+    if (!existingSheet || existingSheet.getLastRow() === 0) {
+      return { success: true, data: { targetUser: target, permissions: {} } };
     }
     var sheet = userAccessEnsurePermissionSheet_(false);
     var rows = sheet.getDataRange().getValues();
@@ -996,7 +1115,8 @@ function saveUserModulePermissions(token, targetUser, permissions) {
       throw new Error('INVALID_PERMISSION_REQUEST: Dữ liệu quyền không hợp lệ.');
     }
     var userSheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
-    if (target !== 'default_staff') {
+    var builtInTargets = ['default_staff', 'staff', 'manager'];
+    if (builtInTargets.indexOf(target.toLowerCase()) === -1) {
       if (!userSheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
       var users = userSheet.getDataRange().getValues();
       var exists = users.slice(1).some(function(row) {
@@ -1014,7 +1134,7 @@ function saveUserModulePermissions(token, targetUser, permissions) {
     var lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
-      var sheet = userAccessEnsurePermissionSheet_(false);
+      var sheet = userAccessEnsurePermissionSheet_(true);
       var rows = sheet.getDataRange().getValues();
       var now = new Date();
       var rowIndexes = {};
@@ -1285,12 +1405,15 @@ function addNewUser(reqUser, u, p, r, token, store) {
     var password = String(p || '');
     var role = String(r || '').trim().toLowerCase();
     var branch = String(store || (actor.store !== 'ALL' ? actor.store : '')).trim().toUpperCase();
-    if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username) || password.length < 12 ||
+    if (username.length < 2 || username.length > 80 || password.length < 6 ||
         !/^[a-z][a-z0-9_-]{1,39}$/.test(role) || !branch) {
-      throw new Error('INVALID_USER: Tài khoản, vai trò, chi nhánh không hợp lệ hoặc mật khẩu dưới 12 ký tự.');
+      throw new Error('INVALID_USER: Tài khoản, vai trò, chi nhánh không hợp lệ hoặc mật khẩu dưới 6 ký tự.');
     }
-    if (['admin', 'superadmin'].includes(role) && actor.role !== 'superadmin') {
-      throw new Error('FORBIDDEN: Chỉ superadmin được tạo tài khoản quản trị.');
+    if (role === 'superadmin' && actor.role !== 'superadmin') {
+      throw new Error('FORBIDDEN: Chỉ superadmin được tạo tài khoản superadmin.');
+    }
+    if (role === 'admin' && !['admin', 'superadmin'].includes(actor.role)) {
+      throw new Error('FORBIDDEN: Chỉ quản trị viên được tạo tài khoản quản trị.');
     }
     var allowed = purchaseKnownWarehouses_();
     if (branch !== 'ALL' && allowed.indexOf(branch) === -1) {
@@ -1344,14 +1467,17 @@ function updateUser(u, p, r, token, store, status) {
           (nextStore !== 'ALL' && purchaseKnownWarehouses_().indexOf(nextStore) === -1)) {
         throw new Error('INVALID_USER: Vai trò hoặc chi nhánh không hợp lệ.');
       }
-      if (['admin', 'superadmin'].includes(nextRole) && actor.role !== 'superadmin') {
-        throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò quản trị.');
+      if (nextRole === 'superadmin' && actor.role !== 'superadmin') {
+        throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò superadmin.');
+      }
+      if (nextRole === 'admin' && !['admin', 'superadmin'].includes(actor.role)) {
+        throw new Error('FORBIDDEN: Chỉ quản trị viên được gán vai trò quản trị.');
       }
       if (nextStore === 'ALL' && !['admin', 'superadmin'].includes(nextRole)) {
         throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
       }
       if (p) {
-        if (String(p).length < 12) throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 12 ký tự.');
+        if (String(p).length < 6) throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 6 ký tự.');
         sheet.getRange(i + 1, 2).setNumberFormat('@');
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(p)));
       }
@@ -1397,8 +1523,8 @@ function changePassword(u, oldP, newP, token) {
     if (String(u || '').trim().toLowerCase() !== resolved.actor.username.toLowerCase()) {
       throw new Error('FORBIDDEN: Chỉ được đổi mật khẩu của phiên hiện tại.');
     }
-    if (String(newP || '').length < 12) {
-      throw new Error('INVALID_PASSWORD: Mật khẩu mới phải có ít nhất 12 ký tự.');
+    if (String(newP || '').length < 6) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu mới phải có ít nhất 6 ký tự.');
     }
     var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
     if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
@@ -1692,8 +1818,11 @@ function saveEmployeeFullData(empData, operatorUser, token) {
     if (!actor.isGlobal && actor.allowedStores.indexOf(store) === -1) {
       throw new Error('FORBIDDEN: Chi nhánh chính nằm ngoài phạm vi được giao.');
     }
-    if (['admin', 'superadmin'].includes(role) && actor.role !== 'superadmin') {
-      throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò quản trị.');
+    if (role === 'superadmin' && actor.role !== 'superadmin') {
+      throw new Error('FORBIDDEN: Chỉ superadmin được gán vai trò superadmin.');
+    }
+    if (role === 'admin' && !['admin', 'superadmin'].includes(actor.role)) {
+      throw new Error('FORBIDDEN: Chỉ quản trị viên được gán vai trò quản trị.');
     }
     if (store === 'ALL' && !['admin', 'superadmin'].includes(role)) {
       throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
@@ -1711,11 +1840,11 @@ function saveEmployeeFullData(empData, operatorUser, token) {
         (targetRowIndex > 0 && String(data[targetRowIndex - 1][2] || '').toLowerCase() !== 'staff'))) {
       throw new Error('FORBIDDEN: Quản lý chỉ được tạo hoặc cập nhật tài khoản nhân viên trong phạm vi được giao.');
     }
-    if (targetRowIndex < 0 && suppliedPassword.length < 12) {
-      throw new Error('INVALID_PASSWORD: Tài khoản mới cần mật khẩu tối thiểu 12 ký tự.');
+    if (targetRowIndex < 0 && suppliedPassword.length < 6) {
+      throw new Error('INVALID_PASSWORD: Tài khoản mới cần mật khẩu tối thiểu 6 ký tự.');
     }
-    if (suppliedPassword && suppliedPassword.length < 12) {
-      throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 12 ký tự.');
+    if (suppliedPassword && suppliedPassword.length < 6) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 6 ký tự.');
     }
 
     const newRow = employeeObjectToRow_(empData);
@@ -1977,7 +2106,7 @@ function postPayrollToGeneralLedgerLegacy_(token, monthStr) {
       return { success: false, message: "Không có dữ liệu bảng lương để hạch toán!" };
     }
 
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let ledgerSheet = ss.getSheetByName("PayrollLog");
     if (!ledgerSheet) {
       ledgerSheet = ss.insertSheet("PayrollLog");
@@ -1992,7 +2121,7 @@ function postPayrollToGeneralLedgerLegacy_(token, monthStr) {
       payrollRes.kpis.sumInsurance || 0,
       payrollRes.kpis.sumTax || 0,
       payrollRes.kpis.sumThucLinh || 0,
-      operatorUser || "Admin",
+      token || "",
       "Đã hạch toán sổ cái"
     ]);
 
@@ -2003,6 +2132,35 @@ function postPayrollToGeneralLedgerLegacy_(token, monthStr) {
   } catch (err) {
     Logger.log("postPayrollToGeneralLedger error: " + err);
     return { success: false, message: "Lỗi hạch toán sổ cái: " + err.toString() };
+  }
+}
+
+function getPayrollSummaryData(token, monthStr) {
+  try {
+    purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    return {
+      success: false,
+      message: "Nguồn dữ liệu chấm công và bảng lương theo kỳ chưa được cấu hình; không tính lương từ giá trị mặc định.",
+      month: monthStr || "",
+      items: [],
+      commissionItems: [],
+      timesheetDetails: [],
+      timesheetSummary: [],
+      kpis: {}
+    };
+  } catch (err) {
+    Logger.log("getPayrollSummaryData error: " + err);
+    return { success: false, message: err.message || String(err), month: monthStr || "", items: [], commissionItems: [], timesheetDetails: [], timesheetSummary: [], kpis: {} };
+  }
+}
+
+function postPayrollToGeneralLedger(token, monthStr) {
+  try {
+    purchaseRequireActor_(token, ['admin', 'superadmin']);
+    return { success: false, message: "Chưa thể hạch toán: nguồn bảng lương theo kỳ chưa được cấu hình." };
+  } catch (err) {
+    Logger.log("postPayrollToGeneralLedger error: " + err);
+    return { success: false, message: err.message || String(err) };
   }
 }
 
@@ -2018,8 +2176,304 @@ function filterDataByStore(dataArray, userStore, storeColumnIndex) {
   });
 }
 
+function getSystemConfig() {
+  try {
+    const ss = getPurchaseSpreadsheet_();
+    let sheet = ss.getSheetByName(SYSTEM_CONFIG_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(SYSTEM_CONFIG_SHEET);
+      sheet.appendRow(["Category", "ConfigKey", "ConfigValue", "Description", "UpdatedAt"]);
+      
+      const defaultRows = [
+        // 1. Pháp lý & Doanh nghiệp
+        ["THONG_TIN_DOANH_NGHIEP", "companyName", "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI", "Tên doanh nghiệp đầy đủ tiếng Việt trên ĐKKD", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "englishName", "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED", "Tên bằng tiếng nước ngoài (English Name)", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "tradeName", "ANNAM GOURMET HANOI CENTRE", "Tên viết tắt (Trade Name / Brand)", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "taxCode", "0311187079", "Mã số doanh nghiệp, Mã số thuế, Mã định danh điện tử", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "entityType", "llc_multi", "Loại hình pháp lý - Hình thức doanh nghiệp", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "address", "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội", "Địa chỉ trụ sở chính theo ĐKKD", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "phone", "0914 728 855", "Số điện thoại liên hệ chính thức", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "email", "finance@annam-gourmet.vn", "Email liên hệ chính thức", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "website", "https://annam-gourmet.vn", "Website doanh nghiệp", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "industrySector", "Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS", "Ngành nghề kinh doanh đăng ký", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "estDate", "2020-01-15", "Ngày thành lập - Ngày đăng ký lần đầu", new Date()],
+        ["THONG_TIN_DOANH_NGHIEP", "operatingStatus", "Đang hoạt động - Đã được cấp MST & đủ điều kiện xuất HĐĐT", "Tình trạng hoạt động", new Date()],
+
+        // 2. Đại diện & Ngân hàng
+        ["DAI_DIEN_NGAN_HANG", "legalRep", "Nguyễn Minh Quang", "Họ và tên người đại diện pháp luật", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "repTitle", "Tổng Giám Đốc", "Chức danh / Chức vụ người đại diện", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "repId", "001095012345", "Số CCCD / Hộ chiếu người đại diện", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "bankAccount", "0909123456", "Số tài khoản ngân hàng chính", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "bankName", "MBBank (Ngân hàng TMCP Quân Đội)", "Ngân hàng & Chi nhánh", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "accountHolder", "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI", "Chủ tài khoản ngân hàng", new Date()],
+        ["DAI_DIEN_NGAN_HANG", "bankBin", "970422", "Mã BIN VietQR ngân hàng", new Date()],
+
+        // 3. Đa quốc gia & Tiền tệ
+        ["DA_QUOC_GIA_TIEN_TE", "country", "VN", "Quốc gia pháp nhân", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "timezone", "Asia/Ho_Chi_Minh", "Múi giờ hệ thống", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "functionalCurrency", "VND", "Đồng tiền hạch toán chính", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "reportingCurrency", "USD", "Đồng tiền báo cáo", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "fxSource", "VIETCOMBANK", "Nguồn cấp tỷ giá", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "dateFormat", "DD/MM/YYYY", "Định dạng ngày tháng", new Date()],
+        ["DA_QUOC_GIA_TIEN_TE", "autoFxSync", "true", "Tự động đồng bộ tỷ giá", new Date()],
+
+        // 4. Kế toán & Vận hành
+        ["KE_TOAN_VAN_HANH", "accStandard", "TT99", "Chế độ kế toán áp dụng (Thông tư 99/2025/TT-BTC)", new Date()],
+        ["KE_TOAN_VAN_HANH", "invMethod", "WEIGHTED_AVERAGE", "Phương pháp tính giá xuất kho", new Date()],
+        ["KE_TOAN_VAN_HANH", "vatRate", "8", "Thuế suất GTGT mặc định (%)", new Date()],
+        ["KE_TOAN_VAN_HANH", "accDecentralization", "DEPENDENT", "Phân cấp hạch toán đơn vị trực thuộc", new Date()],
+        ["KE_TOAN_VAN_HANH", "accInternalCapital", "DEBT", "Ghi nhận vốn cấp nội bộ", new Date()],
+        ["KE_TOAN_VAN_HANH", "accInternalTransfer", "INTERNAL_TRANSFER", "Giao dịch luân chuyển nội bộ", new Date()],
+        ["KE_TOAN_VAN_HANH", "accCreditStrict", "true", "Kiểm soát nghiêm ngặt hạn mức công nợ", new Date()],
+
+        // 5. Chữ ký số
+        ["CHU_KY_SO", "sigMode", "USB", "Chế độ ký số", new Date()],
+        ["CHU_KY_SO", "certProvider", "VNPT-CA", "Nhà cung cấp chứng thư số", new Date()],
+        ["CHU_KY_SO", "certSerial", "54040201889988776655", "Số Serial chứng thư số", new Date()],
+        ["CHU_KY_SO", "certSubject", "CN=CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI, MST:0311187079", "Chủ thể chứng thư", new Date()],
+        ["CHU_KY_SO", "signInvoice", "true", "Ký số hóa đơn điện tử", new Date()],
+        ["CHU_KY_SO", "signDelivery", "true", "Ký số phiếu giao hàng", new Date()],
+        ["CHU_KY_SO", "signReceipt", "false", "Ký số phiếu thu", new Date()],
+        ["CHU_KY_SO", "signFinancial", "true", "Ký số báo cáo tài chính", new Date()],
+
+        // 6. Cổng Hóa đơn điện tử
+        ["HOA_DON_DIEN_TU", "vatProvider", "misa", "Nhà cung cấp HĐĐT", new Date()],
+        ["HOA_DON_DIEN_TU", "vatEnv", "production", "Môi trường HĐĐT", new Date()],
+        ["HOA_DON_DIEN_TU", "vatApiUrl", "https://api.meinvoice.vn/v1/publish", "API endpoint phát hành", new Date()],
+        ["HOA_DON_DIEN_TU", "vatInvoiceForm", "1", "Mẫu số hóa đơn", new Date()],
+        ["HOA_DON_DIEN_TU", "vatInvoiceSeries", "1C26TAA", "Ký hiệu hóa đơn", new Date()],
+        ["HOA_DON_DIEN_TU", "vatAccount", "pos_api@annam-gourmet.vn", "Tài khoản kết nối HĐĐT", new Date()],
+        ["HOA_DON_DIEN_TU", "vatPassword", "SecretToken2026@VN", "Mật khẩu kết nối HĐĐT", new Date()],
+        ["HOA_DON_DIEN_TU", "vatAutoIssue", "false", "Tự động phát hành HĐĐT", new Date()],
+        ["HOA_DON_DIEN_TU", "vatAutoEmail", "true", "Tự động gửi email khách hàng", new Date()],
+
+        // 7. CSDL Online
+        ["CSDL_ONLINE", "dbEngine", "gsheets", "Engine CSDL", new Date()],
+        ["CSDL_ONLINE", "dbSyncMode", "realtime", "Chế độ đồng bộ CSDL", new Date()],
+        ["CSDL_ONLINE", "dbConnStr", "https://script.google.com/macros/s/AKfycbz_ERP_MinhQuang_Production/exec", "Chuỗi kết nối CSDL", new Date()],
+
+        // 8. Giao diện & In ấn
+        ["GIAO_DIEN_IN_AN", "printSlogan", "Uy tín - Chất lượng - Vững bền cùng phát triển", "Slogan thương hiệu", new Date()],
+        ["GIAO_DIEN_IN_AN", "printFooter", "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!", "Lời chúc chân trang in", new Date()],
+        ["GIAO_DIEN_IN_AN", "themeColor", "#166534", "Màu sắc giao diện chủ đạo", new Date()],
+        ["GIAO_DIEN_IN_AN", "printShowQR", "true", "Hiển thị QR VietQR trên hóa đơn", new Date()],
+
+        // 9. Bảo mật POS
+        ["BAO_MAT_POS", "posPin", "8888", "Mã PIN bảo mật quản lý POS", new Date()]
+      ];
+
+      sheet.getRange(2, 1, defaultRows.length, 5).setValues(defaultRows);
+    }
+
+    const data = sheet.getDataRange().getValues();
+    const config = {};
+    for (let i = 1; i < data.length; i++) {
+      const key = String(data[i][1] || '').trim();
+      const val = data[i][2];
+      if (key) {
+        config[key] = val;
+      }
+    }
+
+    // Aliases & fallback normalizations
+    config.mst = config.taxCode || config.mst || "0311187079";
+    config.hotline = config.phone || config.hotline || "0914 728 855";
+    config.branchName = config.tradeName || config.branchName || "ANNAM GOURMET HANOI CENTRE";
+    config.footerText = config.printFooter || config.footerText || "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!";
+
+    // Type boolean conversions for boolean keys
+    ['autoFxSync', 'accCreditStrict', 'signInvoice', 'signDelivery', 'signReceipt', 'signFinancial', 'vatAutoIssue', 'vatAutoEmail', 'printShowQR'].forEach(function(k) {
+      if (config[k] !== undefined) {
+        config[k] = config[k] === true || String(config[k]).toLowerCase() === 'true';
+      }
+    });
+
+    return config;
+  } catch (e) {
+    Logger.log("getSystemConfig error: " + e.toString());
+    return {
+      companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+      englishName: "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED",
+      tradeName: "ANNAM GOURMET HANOI CENTRE",
+      taxCode: "0311187079",
+      mst: "0311187079",
+      entityType: "llc_multi",
+      address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
+      phone: "0914 728 855",
+      hotline: "0914 728 855",
+      email: "finance@annam-gourmet.vn",
+      website: "https://annam-gourmet.vn",
+      industrySector: "Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS",
+      estDate: "2020-01-15",
+      operatingStatus: "Đang hoạt động - Đã được cấp MST & đủ điều kiện xuất HĐĐT",
+      legalRep: "Nguyễn Minh Quang",
+      repTitle: "Tổng Giám Đốc",
+      repId: "001095012345",
+      bankAccount: "0909123456",
+      bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
+      accountHolder: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+      bankBin: "970422",
+      branchName: "ANNAM GOURMET HANOI CENTRE",
+      functionalCurrency: "VND",
+      reportingCurrency: "USD",
+      accStandard: "TT99",
+      printSlogan: "Uy tín - Chất lượng - Vững bền cùng phát triển",
+      printFooter: "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
+      footerText: "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
+      posPin: "8888"
+    };
+  }
+}
+
+function saveSystemConfig(config) {
+  try {
+    if (!config || typeof config !== 'object') {
+      return { success: false, message: "Dữ liệu cấu hình không hợp lệ!" };
+    }
+    const ss = getPurchaseSpreadsheet_();
+    let sheet = ss.getSheetByName(SYSTEM_CONFIG_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(SYSTEM_CONFIG_SHEET);
+      sheet.appendRow(["Category", "ConfigKey", "ConfigValue", "Description", "UpdatedAt"]);
+    }
+
+    const data = sheet.getDataRange().getValues();
+    const keyMap = {};
+    for (let i = 1; i < data.length; i++) {
+      const key = String(data[i][1] || '').trim();
+      if (key) keyMap[key] = i + 1; // 1-indexed row number
+    }
+
+    const now = new Date();
+    const updates = [];
+    const inserts = [];
+
+    const meta = {
+      companyName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên doanh nghiệp đầy đủ tiếng Việt trên ĐKKD" },
+      englishName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên bằng tiếng nước ngoài (English Name)" },
+      tradeName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên viết tắt (Trade Name / Brand)" },
+      taxCode: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Mã số doanh nghiệp, Mã số thuế, Mã định danh điện tử" },
+      mst: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Mã số thuế (alias)" },
+      entityType: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Loại hình pháp lý - Hình thức doanh nghiệp" },
+      address: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Địa chỉ trụ sở chính theo ĐKKD" },
+      phone: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Số điện thoại liên hệ chính thức" },
+      hotline: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Hotline liên hệ chính thức" },
+      email: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Email liên hệ chính thức" },
+      website: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Website doanh nghiệp" },
+      industrySector: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Ngành nghề kinh doanh đăng ký" },
+      estDate: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Ngày thành lập - Ngày đăng ký lần đầu" },
+      operatingStatus: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tình trạng hoạt động" },
+
+      legalRep: { cat: "DAI_DIEN_NGAN_HANG", desc: "Họ và tên người đại diện pháp luật" },
+      repTitle: { cat: "DAI_DIEN_NGAN_HANG", desc: "Chức danh / Chức vụ người đại diện" },
+      repId: { cat: "DAI_DIEN_NGAN_HANG", desc: "Số CCCD / Hộ chiếu người đại diện" },
+      bankAccount: { cat: "DAI_DIEN_NGAN_HANG", desc: "Số tài khoản ngân hàng chính" },
+      bankName: { cat: "DAI_DIEN_NGAN_HANG", desc: "Ngân hàng & Chi nhánh" },
+      accountHolder: { cat: "DAI_DIEN_NGAN_HANG", desc: "Chủ tài khoản ngân hàng" },
+      bankBin: { cat: "DAI_DIEN_NGAN_HANG", desc: "Mã BIN VietQR ngân hàng" },
+
+      country: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Quốc gia pháp nhân" },
+      timezone: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Múi giờ hệ thống" },
+      functionalCurrency: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Đồng tiền hạch toán chính" },
+      reportingCurrency: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Đồng tiền báo cáo" },
+      fxSource: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Nguồn cấp tỷ giá" },
+      dateFormat: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Định dạng ngày tháng" },
+      autoFxSync: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Tự động đồng bộ tỷ giá" },
+
+      accStandard: { cat: "KE_TOAN_VAN_HANH", desc: "Chế độ kế toán áp dụng" },
+      invMethod: { cat: "KE_TOAN_VAN_HANH", desc: "Phương pháp tính giá xuất kho" },
+      vatRate: { cat: "KE_TOAN_VAN_HANH", desc: "Thuế suất GTGT mặc định (%)" },
+      accDecentralization: { cat: "KE_TOAN_VAN_HANH", desc: "Phân cấp hạch toán đơn vị trực thuộc" },
+      accInternalCapital: { cat: "KE_TOAN_VAN_HANH", desc: "Ghi nhận vốn cấp nội bộ" },
+      accInternalTransfer: { cat: "KE_TOAN_VAN_HANH", desc: "Giao dịch luân chuyển nội bộ" },
+      accCreditStrict: { cat: "KE_TOAN_VAN_HANH", desc: "Kiểm soát nghiêm ngặt hạn mức công nợ" },
+
+      sigMode: { cat: "CHU_KY_SO", desc: "Chế độ ký số" },
+      certProvider: { cat: "CHU_KY_SO", desc: "Nhà cung cấp chứng thư số" },
+      certSerial: { cat: "CHU_KY_SO", desc: "Số Serial chứng thư số" },
+      certSubject: { cat: "CHU_KY_SO", desc: "Chủ thể chứng thư" },
+      signInvoice: { cat: "CHU_KY_SO", desc: "Ký số hóa đơn điện tử" },
+      signDelivery: { cat: "CHU_KY_SO", desc: "Ký số phiếu giao hàng" },
+      signReceipt: { cat: "CHU_KY_SO", desc: "Ký số phiếu thu" },
+      signFinancial: { cat: "CHU_KY_SO", desc: "Ký số báo cáo tài chính" },
+
+      vatProvider: { cat: "HOA_DON_DIEN_TU", desc: "Nhà cung cấp HĐĐT" },
+      vatEnv: { cat: "HOA_DON_DIEN_TU", desc: "Môi trường HĐĐT" },
+      vatApiUrl: { cat: "HOA_DON_DIEN_TU", desc: "API endpoint phát hành" },
+      vatInvoiceForm: { cat: "HOA_DON_DIEN_TU", desc: "Mẫu số hóa đơn" },
+      vatInvoiceSeries: { cat: "HOA_DON_DIEN_TU", desc: "Ký hiệu hóa đơn" },
+      vatAccount: { cat: "HOA_DON_DIEN_TU", desc: "Tài khoản kết nối HĐĐT" },
+      vatPassword: { cat: "HOA_DON_DIEN_TU", desc: "Mật khẩu kết nối HĐĐT" },
+      vatAutoIssue: { cat: "HOA_DON_DIEN_TU", desc: "Tự động phát hành HĐĐT" },
+      vatAutoEmail: { cat: "HOA_DON_DIEN_TU", desc: "Tự động gửi email khách hàng" },
+
+      dbEngine: { cat: "CSDL_ONLINE", desc: "Engine CSDL" },
+      dbSyncMode: { cat: "CSDL_ONLINE", desc: "Chế độ đồng bộ CSDL" },
+      dbConnStr: { cat: "CSDL_ONLINE", desc: "Chuỗi kết nối CSDL" },
+
+      printSlogan: { cat: "GIAO_DIEN_IN_AN", desc: "Slogan thương hiệu" },
+      printFooter: { cat: "GIAO_DIEN_IN_AN", desc: "Lời chúc chân trang in" },
+      themeColor: { cat: "GIAO_DIEN_IN_AN", desc: "Màu sắc giao diện chủ đạo" },
+      printShowQR: { cat: "GIAO_DIEN_IN_AN", desc: "Hiển thị QR VietQR trên hóa đơn" },
+
+      posPin: { cat: "BAO_MAT_POS", desc: "Mã PIN bảo mật quản lý POS" }
+    };
+
+    Object.keys(config).forEach(function(k) {
+      if (k === 'ALL_CONFIG_JSON' || typeof config[k] === 'function') return;
+      const valStr = String(config[k] !== undefined && config[k] !== null ? config[k] : "");
+      const info = meta[k] || { cat: "HE_THONG_KHAC", desc: k };
+      if (keyMap[k]) {
+        sheet.getRange(keyMap[k], 3, 1, 3).setValues([[valStr, info.desc, now]]);
+      } else {
+        inserts.push([info.cat, k, valStr, info.desc, now]);
+      }
+    });
+
+    if (inserts.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, inserts.length, 5).setValues(inserts);
+    }
+
+    // Đồng bộ sang StoreConfigs để tương thích ngược 100% với các tính năng cũ
+    try {
+      const storeSheet = ss.getSheetByName(CONFIG_SHEET);
+      if (storeSheet) {
+        const cName = config.companyName || "";
+        const cAddr = config.address || "";
+        const cBranch = config.tradeName || config.branchName || "";
+        const cMst = config.taxCode || config.mst || "";
+        const cPhone = config.phone || config.hotline || "";
+        const cFooter = config.printFooter || config.footerText || "";
+        const cBank = config.bankName || "MBBank";
+        const cAcc = config.bankAccount || "0909123456";
+        const cHolder = config.accountHolder || config.companyName || "";
+        const cBin = config.bankBin || "970422";
+
+        const scData = storeSheet.getDataRange().getValues();
+        if (scData.length > 1) {
+          for (let r = 1; r < scData.length; r++) {
+            storeSheet.getRange(r + 1, 2, 1, 10).setValues([[cName, cAddr, cBranch, cMst, cPhone, cFooter, cBank, cAcc, cHolder, cBin]]);
+          }
+        }
+      }
+    } catch(errSc) {
+      Logger.log("Mirror to StoreConfigs error: " + errSc);
+    }
+
+    return { success: true, message: "Đã lưu toàn bộ cấu hình hệ thống vào bảng Config_System thành công!" };
+  } catch (e) {
+    Logger.log("saveSystemConfig error: " + e.toString());
+    return { success: false, error: e.toString() };
+  }
+}
+
 function getStoreConfig(username) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
+  let sysConfig = null;
+  try {
+    sysConfig = getSystemConfig();
+  } catch(e) {}
+
   let sheet = ss.getSheetByName(CONFIG_SHEET);
   if (!sheet) {
     sheet = ss.insertSheet(CONFIG_SHEET);
@@ -2029,24 +2483,42 @@ function getStoreConfig(username) {
   const userConfig = data.find(r => r[0] === username);
   if (userConfig) {
     return {
-      companyName: userConfig[1], address: userConfig[2], branchName: userConfig[3],
-      mst: userConfig[4], hotline: userConfig[5], footerText: userConfig[6],
-      bankName: userConfig[7] || "MBBank (Ngân hàng TMCP Quân Đội)",
-      bankAccount: userConfig[8] || "0909123456",
-      accountHolder: userConfig[9] || "CTY TNHH TM&BL THUC PHAM CAO CAP",
-      bankBin: userConfig[10] || "970422"
+      companyName: userConfig[1] || (sysConfig && sysConfig.companyName) || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+      address: userConfig[2] || (sysConfig && sysConfig.address) || "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
+      branchName: userConfig[3] || (sysConfig && sysConfig.tradeName) || "ANNAM GOURMET HANOI CENTRE",
+      mst: userConfig[4] || (sysConfig && sysConfig.taxCode) || "0311187079",
+      hotline: userConfig[5] || (sysConfig && sysConfig.phone) || "0914 728 855",
+      footerText: userConfig[6] || (sysConfig && sysConfig.printFooter) || "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
+      bankName: userConfig[7] || (sysConfig && sysConfig.bankName) || "MBBank (Ngân hàng TMCP Quân Đội)",
+      bankAccount: userConfig[8] || (sysConfig && sysConfig.bankAccount) || "0909123456",
+      accountHolder: userConfig[9] || (sysConfig && sysConfig.accountHolder) || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+      bankBin: userConfig[10] || (sysConfig && sysConfig.bankBin) || "970422"
+    };
+  }
+  if (sysConfig) {
+    return {
+      companyName: sysConfig.companyName,
+      address: sysConfig.address,
+      branchName: sysConfig.tradeName || "ANNAM GOURMET HANOI CENTRE",
+      mst: sysConfig.taxCode || sysConfig.mst,
+      hotline: sysConfig.phone || sysConfig.hotline,
+      footerText: sysConfig.printFooter || sysConfig.footerText,
+      bankName: sysConfig.bankName,
+      bankAccount: sysConfig.bankAccount,
+      accountHolder: sysConfig.accountHolder,
+      bankBin: sysConfig.bankBin
     };
   }
   return {
-    companyName: "ANNAM GOURMET",
-    address: "Hanoi",
-    branchName: "AGM",
-    mst: "0311 187 079",
-    hotline: "1900 6364 88",
+    companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
+    branchName: "ANNAM GOURMET HANOI CENTRE",
+    mst: "0311187079",
+    hotline: "0914 728 855",
     footerText: "www.annam-gourmet.com",
     bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
     bankAccount: "0909123456",
-    accountHolder: "CTY TNHH TM&BL THUC PHAM CAO CAP",
+    accountHolder: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
     bankBin: "970422"
   };
 }
@@ -2075,6 +2547,312 @@ function saveStoreConfig(username, config) {
   if(rowIndex > 0) sheet.getRange(rowIndex, 1, 1, rowData.length).setValues([rowData]);
   else sheet.appendRow(rowData);
   return { success: true, message: "Đã lưu cấu hình!" };
+}
+
+/* ==========================================================================
+   MULTI-BRANCH ERP & WAREHOUSE CONFIGURATION API (Config_Warehouse & StoreConfigs)
+   Tham chiếu, Thêm, Sửa, Xóa Chi Nhánh & Kho Hàng theo cấu hình Google Sheets
+   ========================================================================== */
+
+function getBranchNetworkFullData(token) {
+  try {
+    var actor = null;
+    try {
+      if (token) {
+        var resolved = getPurchaseActor_(token);
+        if (resolved && !resolved.error) actor = resolved.actor;
+      }
+    } catch(e) {}
+
+    var ss = getPurchaseSpreadsheet_();
+    var branches = [];
+    var reasonCodes = [];
+
+    // 1. Đọc sheet Config_Warehouse (Cột A: Details Store, B: Dept, C: Warehouse, D: Site, E: Details, F: Reason Code, G: Warehouse_MJ)
+    var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+    var whRows = [];
+    if (whSheet && whSheet.getLastRow() > 1) {
+      whRows = whSheet.getDataRange().getValues();
+    }
+
+    // 2. Đọc sheet StoreConfigs (Cột A: Username, B: CompanyName, C: Address, D: BranchName, E: MST, F: Hotline, G: FooterText, H: BankName, I: BankAccount, J: AccountHolder, K: BankBin)
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    var cfgRows = [];
+    if (cfgSheet && cfgSheet.getLastRow() > 1) {
+      cfgRows = cfgSheet.getDataRange().getValues();
+    }
+
+    // Map nhanh StoreConfigs theo Username (hoặc BranchName viết thường)
+    var storeConfigMap = {};
+    for (var c = 1; c < cfgRows.length; c++) {
+      var cUser = String(cfgRows[c][0] || '').trim();
+      var cBranch = String(cfgRows[c][3] || '').trim();
+      if (cUser) storeConfigMap[cUser.toLowerCase()] = cfgRows[c];
+      if (cBranch) storeConfigMap[cBranch.toLowerCase()] = cfgRows[c];
+    }
+
+    // Duyệt qua Config_Warehouse
+    for (var i = 1; i < whRows.length; i++) {
+      var detailsStore = String(whRows[i][0] || '').trim();
+      var deptCode = String(whRows[i][1] || '').trim().toUpperCase();
+      var whCode = String(whRows[i][2] || '').trim();
+      var siteCode = String(whRows[i][3] || '').trim();
+      var reason = String(whRows[i][4] || '').trim();
+      var rCode = String(whRows[i][5] || '').trim();
+      var whMJ = String(whRows[i][6] || '').trim();
+
+      if (reason && rCode && !reasonCodes.some(function(r) { return r.code === rCode; })) {
+        reasonCodes.push({ name: reason, code: rCode });
+      }
+
+      if (!deptCode && !detailsStore) continue;
+
+      // Tìm thông tin chi tiết trong StoreConfigs
+      var scRow = storeConfigMap[detailsStore.toLowerCase()] || 
+                  storeConfigMap[deptCode.toLowerCase()] || 
+                  null;
+
+      // Phân loại hình hoạt động
+      var type = 'POS_RETAIL';
+      var uDept = deptCode.toUpperCase();
+      var uName = (detailsStore + ' ' + (scRow ? scRow[3] : '')).toUpperCase();
+      if (uDept.indexOf('KIT-') === 0 || uName.indexOf('LOUNGE') !== -1 || uName.indexOf('BAKERY') !== -1) {
+        type = 'LOUNGE';
+      } else if (uDept.indexOf('WH-MB') === 0 || uDept.indexOf('WH-MN') === 0 || uDept === 'S01_17' || uDept === 'S02_14' || uName.indexOf('KHO TỔNG') !== -1 || uName.indexOf('CENTRAL') !== -1) {
+        type = 'CENTRAL_WH';
+      } else if (uDept.indexOf('COLD') !== -1 || uName.indexOf('KHO LẠNH') !== -1) {
+        type = 'COLD_STORAGE';
+      } else if (uDept.indexOf('HOF') !== -1 || uName.indexOf('HEAD OFFICE') !== -1 || uName.indexOf('TRỤ SỞ') !== -1) {
+        type = 'HEAD_OFFICE';
+      } else if (uDept.indexOf('TRANSIT') !== -1 || uName.indexOf('TRUNG CHUYỂN') !== -1) {
+        type = 'TRANSIT_WH';
+      }
+
+      var address = scRow ? String(scRow[2] || '').trim() : '';
+      var city = 'TP. Hồ Chí Minh';
+      var testStr = (address + ' ' + detailsStore + ' ' + siteCode + ' ' + deptCode).toUpperCase();
+      if (testStr.indexOf('HÀ NỘI') !== -1 || testStr.indexOf('HANOI') !== -1 || siteCode.indexOf('HANA') === 0 || testStr.indexOf('XUÂN DIỆU') !== -1 || testStr.indexOf('LONG BIÊN') !== -1) {
+        city = 'Hà Nội';
+      }
+
+      var bObj = {
+        code: deptCode || detailsStore,
+        detailsStore: detailsStore,
+        warehouseCode: whCode || 'S01_17',
+        site: siteCode,
+        warehouseMJ: whMJ,
+        name: scRow ? String(scRow[3] || detailsStore) : detailsStore,
+        companyName: scRow ? String(scRow[1] || 'Công Ty TNHH Phân Phối Sành Điệu') : 'Công Ty TNHH Phân Phối Sành Điệu',
+        type: type,
+        address: address,
+        city: city,
+        taxCode: scRow ? String(scRow[4] || '0311187079') : '0311187079',
+        phone: scRow ? String(scRow[5] || '') : '',
+        manager: '',
+        footerText: scRow ? String(scRow[6] || '') : '',
+        bankCode: scRow && scRow[7] ? String(scRow[7]) : '970422|MBBank',
+        bankAccount: scRow && scRow[8] ? String(scRow[8]) : '0909123456',
+        accountHolder: scRow && scRow[9] ? String(scRow[9]) : 'CTY TNHH PHAN PHOI THUC PHAM',
+        bankBin: scRow && scRow[10] ? String(scRow[10]) : '970422',
+        minStock: 10,
+        maxStock: 500,
+        isActive: false
+      };
+
+      branches.push(bObj);
+    }
+
+    // Đọc thêm các dòng StoreConfigs chưa có trong Config_Warehouse (nếu có)
+    for (var k = 1; k < cfgRows.length; k++) {
+      var uStore = String(cfgRows[k][0] || '').trim();
+      var bName = String(cfgRows[k][3] || uStore).trim();
+      if (!uStore) continue;
+      var already = branches.some(function(b) {
+        return b.detailsStore.toLowerCase() === uStore.toLowerCase() ||
+               b.name.toLowerCase() === bName.toLowerCase();
+      });
+      if (!already) {
+        branches.push({
+          code: 'CN-' + (branches.length + 1),
+          detailsStore: uStore,
+          warehouseCode: 'S01_17',
+          site: 'HANATBP',
+          warehouseMJ: '',
+          name: bName,
+          companyName: String(cfgRows[k][1] || 'Công Ty TNHH Phân Phối Sành Điệu'),
+          type: uStore.toLowerCase().indexOf('office') !== -1 ? 'HEAD_OFFICE' : 'POS_RETAIL',
+          address: String(cfgRows[k][2] || ''),
+          city: String(cfgRows[k][2] || '').indexOf('Hà Nội') !== -1 ? 'Hà Nội' : 'TP. Hồ Chí Minh',
+          taxCode: String(cfgRows[k][4] || '0311187079'),
+          phone: String(cfgRows[k][5] || ''),
+          manager: '',
+          footerText: String(cfgRows[k][6] || ''),
+          bankCode: String(cfgRows[k][7] || '970422|MBBank'),
+          bankAccount: String(cfgRows[k][8] || '0909123456'),
+          accountHolder: String(cfgRows[k][9] || 'CTY TNHH PHAN PHOI THUC PHAM'),
+          bankBin: String(cfgRows[k][10] || '970422'),
+          minStock: 10,
+          maxStock: 500,
+          isActive: false
+        });
+      }
+    }
+
+    if (branches.length > 0) branches[0].isActive = true;
+
+    return {
+      success: true,
+      branches: branches,
+      reasonCodes: reasonCodes
+    };
+  } catch (err) {
+    Logger.log("getBranchNetworkFullData error: " + err.toString());
+    return { success: false, error: err.toString(), branches: [] };
+  }
+}
+
+function saveBranchNetworkItem(token, branch) {
+  try {
+    if (!branch || !branch.code) {
+      throw new Error('VALIDATION: Mã chi nhánh (Dept) không được để trống.');
+    }
+    var ss = getPurchaseSpreadsheet_();
+
+    var deptCode = String(branch.code || '').trim().toUpperCase();
+    var detailsStore = String(branch.detailsStore || branch.name || deptCode).trim();
+    var warehouse = String(branch.warehouseCode || 'S01_17').trim();
+    var site = String(branch.site || '').trim();
+    var warehouseMJ = String(branch.warehouseMJ || '').trim();
+    var oldCode = branch.oldCode ? String(branch.oldCode).trim().toUpperCase() : null;
+    var oldDetailsStore = branch.oldDetailsStore ? String(branch.oldDetailsStore).trim() : null;
+
+    // 1. Cập nhật Sheet Config_Warehouse
+    var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+    if (!whSheet) {
+      whSheet = ss.insertSheet(WAREHOUSE_CONFIG);
+      whSheet.appendRow(["Details Store", "Dept", "Warehouse", "Site", "Details", "Reason Code", "Warehouse_MJ"]);
+    }
+
+    var whData = whSheet.getDataRange().getValues();
+    var whTargetRow = -1;
+    for (var i = 1; i < whData.length; i++) {
+      var rDept = String(whData[i][1] || '').trim().toUpperCase();
+      var rStore = String(whData[i][0] || '').trim();
+      if ((oldCode && rDept === oldCode) || 
+          (oldDetailsStore && rStore.toLowerCase() === oldDetailsStore.toLowerCase()) ||
+          rDept === deptCode || 
+          rStore.toLowerCase() === detailsStore.toLowerCase()) {
+        whTargetRow = i + 1;
+        break;
+      }
+    }
+
+    if (whTargetRow > 0) {
+      // Cập nhật dòng: nếu dòng <= 9 giữ nguyên cột E (Details) và F (Reason Code)
+      whSheet.getRange(whTargetRow, 1).setValue(detailsStore);
+      whSheet.getRange(whTargetRow, 2).setValue(deptCode);
+      whSheet.getRange(whTargetRow, 3).setValue(warehouse);
+      whSheet.getRange(whTargetRow, 4).setValue(site);
+      whSheet.getRange(whTargetRow, 7).setValue(warehouseMJ);
+    } else {
+      // Thêm dòng mới
+      whSheet.appendRow([detailsStore, deptCode, warehouse, site, "", "", warehouseMJ]);
+    }
+
+    // 2. Cập nhật Sheet StoreConfigs
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    if (!cfgSheet) {
+      cfgSheet = ss.insertSheet(CONFIG_SHEET);
+      cfgSheet.appendRow(["Username", "CompanyName", "Address", "BranchName", "MST", "Hotline", "FooterText", "BankName", "BankAccount", "AccountHolder", "BankBin"]);
+    }
+
+    var cfgData = cfgSheet.getDataRange().getValues();
+    var cfgTargetRow = -1;
+    for (var j = 1; j < cfgData.length; j++) {
+      var cUser = String(cfgData[j][0] || '').trim();
+      if ((oldDetailsStore && cUser.toLowerCase() === oldDetailsStore.toLowerCase()) ||
+          cUser.toLowerCase() === detailsStore.toLowerCase() ||
+          cUser.toUpperCase() === deptCode) {
+        cfgTargetRow = j + 1;
+        break;
+      }
+    }
+
+    var storeRowData = [
+      detailsStore,
+      branch.companyName || "Công Ty TNHH Phân Phối Sành Điệu",
+      branch.address || "",
+      branch.name || branch.branchName || detailsStore,
+      branch.taxCode || branch.mst || "0311187079",
+      branch.phone || branch.hotline || "",
+      branch.footerText || "Miễn phí giao hàng trong bán kính 5km.",
+      branch.bankCode || branch.bankName || "MBBank",
+      branch.bankAccount || "0909123456",
+      branch.accountHolder || "CTY TNHH PHAN PHOI THUC PHAM",
+      branch.bankBin || "970422"
+    ];
+
+    if (cfgTargetRow > 0) {
+      cfgSheet.getRange(cfgTargetRow, 1, 1, storeRowData.length).setValues([storeRowData]);
+    } else {
+      cfgSheet.appendRow(storeRowData);
+    }
+
+    return { 
+      success: true, 
+      message: "✓ Đã lưu thành công chi nhánh [" + (branch.name || detailsStore) + "] vào Config_Warehouse & StoreConfigs!"
+    };
+  } catch (err) {
+    Logger.log("saveBranchNetworkItem error: " + err.toString());
+    return { success: false, error: err.toString() };
+  }
+}
+
+function deleteBranchNetworkItem(token, branchCode, detailsStore) {
+  try {
+    var ss = getPurchaseSpreadsheet_();
+    var bCode = String(branchCode || '').trim().toUpperCase();
+    var bStore = String(detailsStore || '').trim().toLowerCase();
+
+    // 1. Xóa khỏi Config_Warehouse
+    var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+    if (whSheet && whSheet.getLastRow() > 1) {
+      var whData = whSheet.getDataRange().getValues();
+      for (var i = whData.length - 1; i >= 1; i--) {
+        var rDept = String(whData[i][1] || '').trim().toUpperCase();
+        var rStore = String(whData[i][0] || '').trim().toLowerCase();
+        if ((bCode && rDept === bCode) || (bStore && rStore === bStore)) {
+          var rowNum = i + 1;
+          // Nếu dòng <= 9 có Reason Code ở cột E, F thì chỉ xóa nội dung kho ở A, B, C, D, G
+          if (rowNum <= 9 && (whData[i][4] || whData[i][5])) {
+            whSheet.getRange(rowNum, 1, 1, 4).setValues([["", "", "", ""]]);
+            whSheet.getRange(rowNum, 7).setValue("");
+          } else {
+            whSheet.deleteRow(rowNum);
+          }
+          break;
+        }
+      }
+    }
+
+    // 2. Xóa khỏi StoreConfigs
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    if (cfgSheet && cfgSheet.getLastRow() > 1) {
+      var cfgData = cfgSheet.getDataRange().getValues();
+      for (var j = cfgData.length - 1; j >= 1; j--) {
+        var cUser = String(cfgData[j][0] || '').trim().toLowerCase();
+        if ((bStore && cUser === bStore) || (bCode && cUser === bCode.toLowerCase())) {
+          cfgSheet.deleteRow(j + 1);
+          break;
+        }
+      }
+    }
+
+    return { success: true, message: "✓ Đã xóa chi nhánh khỏi Google Sheets thành công!" };
+  } catch (err) {
+    Logger.log("deleteBranchNetworkItem error: " + err.toString());
+    return { success: false, error: err.toString() };
+  }
 }
 
 /* ==========================================================================
@@ -2408,49 +3186,91 @@ function getExpiryDisplay_(isFresh, name, customExp) {
   return 'Trong ngày';
 }
 
-function saveItemsToFoodSafetyLog(items) {
+function saveItemsToFoodSafetyLog(token, items, logOptions) {
   try {
+    const actor = purchaseRequireActor_(token);
     if (!items || !Array.isArray(items) || items.length === 0) {
       return { success: false, message: "Dữ liệu rỗng" };
     }
 
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    let sheetLog = ss.getSheetByName("FoodSafetyLog");
-    
-    if (!sheetLog) {
-      sheetLog = ss.insertSheet("FoodSafetyLog");
-      sheetLog.appendRow(["Date", "Time", "Item Code", "Item Name", "Unit", "Quantity", "Cat 2", "Cat 3", "Brand", "Origin", "Cat 5", "Store"]);
-    } else {
-      // Chỉ kiểm tra/thêm cột Store nếu sheet có ít hơn 12 cột (tránh đọc header liên tục)
-      if (sheetLog.getLastColumn() < 12) {
-        ensureStoreColumn(sheetLog);
-      }
-    }
+    const sheetLog = getPurchaseSpreadsheet_().getSheetByName("FoodSafetyLog");
+    if (!sheetLog || sheetLog.getLastColumn() < 12) throw new Error('SCHEMA_MISMATCH: FoodSafetyLog chưa được cấu hình đủ cột.');
 
     const now = new Date();
     const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
-    const timeStr = Utilities.formatDate(now, tz, "HH:mm");
-    
-    // Ưu tiên Store truyền trực tiếp từ client (tránh đọc sheet Users & Config_Warehouse mỗi lần lưu)
-    let storeCode = (items[0] && items[0].store) ? String(items[0].store).trim() : "";
-    if (!storeCode) {
-      storeCode = getStoreForActiveUser() || "";
+    const defaultTimeStr = Utilities.formatDate(now, tz, "HH:mm");
+
+    const opts = logOptions || {};
+    let storeCode = String(opts.store || actor.store || '').trim().toUpperCase();
+    warehouseResolveAuthorizedBranch_(actor, storeCode);
+
+    // Xử lý ngày (Date) - Định dạng dd/MM/yyyy chuẩn theo ảnh
+    let defaultDateStr = Utilities.formatDate(now, tz, "dd/MM/yyyy");
+    if (opts.date) {
+      try {
+        if (typeof opts.date === 'string') {
+          const s = opts.date.trim();
+          if (s.includes('-')) {
+            const parts = s.split('-');
+            if (parts.length === 3) {
+              const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+              defaultDateStr = Utilities.formatDate(d, tz, "dd/MM/yyyy");
+            }
+          } else if (s.includes('/')) {
+            defaultDateStr = s;
+          }
+        } else if (opts.date instanceof Date) {
+          defaultDateStr = Utilities.formatDate(opts.date, tz, "dd/MM/yyyy");
+        }
+      } catch (e) {}
+    }
+
+    // Xử lý giờ (Time) - Nếu không chọn giờ sẽ tự động lấy giờ hiện tại (HH:mm)
+    const customTimeStr = (opts.time && String(opts.time).trim()) ? String(opts.time).trim() : defaultTimeStr;
+
+    // Tải master lookup nếu có dòng nào thiếu thông tin Cat 2, Cat 3, Brand, Origin, Cat 5
+    let masterMap = null;
+    const needLookup = items.some(it => !it.cat2 || !it.cat3 || !it.brand || !it.origin || !it.cat5);
+    if (needLookup) {
+      try {
+        masterMap = buildMasterDataLookupMap_();
+      } catch(e) {
+        Logger.log("buildMasterDataLookupMap_ error: " + e.toString());
+      }
     }
 
     const rows = items.map(item => {
-      const codeKey = String(item.code || item.itemNumber || '').trim().toUpperCase();
-      const name = item.name || item.nameVn || item.nameEn || codeKey || "Sản phẩm";
-      const unit = item.unit || "PCS";
-      const cat2 = item.cat2 || "";
-      const cat3 = item.cat3 || "";
-      const brand = item.brand || "NCC Annam";
-      const origin = item.origin || "VN";
-      const cat5 = item.cat5 || "";
-      const store = item.store || storeCode;
+      const codeKey = String(item.code || item.itemNumber || item.sku || '').trim().toUpperCase();
+      const lookup = (masterMap && masterMap[codeKey]) ? masterMap[codeKey] : null;
+
+      if (!codeKey) throw new Error('VALIDATION: Dòng kiểm thực thiếu mã hàng.');
+      const name = item.name || item.nameVn || (lookup && lookup.nameVn) || (lookup && lookup.nameEn) || "";
+      const unit = item.unit || (lookup && lookup.unit) || "";
+      const cat2 = item.cat2 || (lookup && lookup.cat2) || "";
+      const cat3 = item.cat3 || (lookup && lookup.cat3) || "";
+      const brand = item.brand || (lookup && lookup.brand) || "";
+      const origin = item.origin || (lookup && lookup.origin) || "";
+      const cat5 = item.cat5 || (lookup && lookup.cat5) || "";
+      const store = String(item.store || storeCode).trim().toUpperCase();
+      warehouseResolveAuthorizedBranch_(actor, store);
+
+      let rowDate = defaultDateStr;
+      if (item.date) {
+        try {
+          if (typeof item.date === 'string' && item.date.includes('-')) {
+            const p = item.date.split('-');
+            rowDate = Utilities.formatDate(new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10)), tz, "dd/MM/yyyy");
+          } else {
+            rowDate = item.date;
+          }
+        } catch(e) {}
+      }
+
+      const rowTime = (item.time && String(item.time).trim()) ? String(item.time).trim() : customTimeStr;
 
       return [
-        now, 
-        timeStr, 
+        rowDate,
+        rowTime,
         codeKey, 
         name, 
         unit, 
@@ -2473,35 +3293,79 @@ function saveItemsToFoodSafetyLog(items) {
     return { success: false, message: "Dữ liệu rỗng" };
   } catch (err) {
     Logger.log("saveItemsToFoodSafetyLog error: " + err.toString());
-    return { success: false, message: err.toString() };
+    return { success: false, message: String(err.message || err) };
   }
 }
 
-function saveBatchFoodSafetyLog(posItems) {
+function saveMovementToFoodSafetyLog(token, items, logOptions) {
+  return saveItemsToFoodSafetyLog(token, items, logOptions);
+}
+
+function saveBatchFoodSafetyLog(token, posItems) {
   try {
     if (!posItems || !Array.isArray(posItems) || posItems.length === 0) {
       return { success: false, message: 'No items to save' };
     }
 
-    const currentStore = (posItems[0] && posItems[0].store) ? posItems[0].store : (getStoreForActiveUser() || "");
-
     const mapped = posItems.map(it => ({
       code: it.itemNumber || it.code || it.item || '',
       name: it.nameVn || it.name || it.nameEn || '',
-      unit: it.unit || it.u || 'PCS',
+      unit: it.unit || it.u || '',
       quantity: parseFloat(it.quantity || it.qty) || 0,
       cat2: it.cat2 || it.cat1 || '',
       cat3: it.cat3 || it.cat2 || '',
       cat5: it.cat5 || it.cat3 || '',
-      brand: it.brand || it.vendor || 'NCC Annam',
-      origin: it.origin || 'VN',
-      store: it.store || currentStore
+      brand: it.brand || it.vendor || '',
+      origin: it.origin || '',
+      store: it.store || ''
     }));
 
-    return saveItemsToFoodSafetyLog(mapped);
+    return saveItemsToFoodSafetyLog(token, mapped);
   } catch (e) {
     Logger.log('Error saveBatchFoodSafetyLog: ' + e.toString());
     return { success: false, message: e.toString() };
+  }
+}
+
+function updateDailyFoodSafetyLog(token, dateStr, items, options) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!items || !Array.isArray(items)) {
+      return { success: false, message: "Dữ liệu rỗng" };
+    }
+    const ss = getPurchaseSpreadsheet_();
+    const sheetLog = ss.getSheetByName("FoodSafetyLog");
+    if (!sheetLog || sheetLog.getLastColumn() < 12) throw new Error('SCHEMA_MISMATCH: FoodSafetyLog chưa được cấu hình đủ cột.');
+
+    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+    const targetComp = normalizeDateToYMD_(dateStr, tz);
+    if (!targetComp) {
+      return { success: false, message: "Ngày không hợp lệ" };
+    }
+
+    const lastRow = sheetLog.getLastRow();
+    if (lastRow > 1) {
+      const data = sheetLog.getRange(2, 1, lastRow - 1, 12).getValues();
+      const remainingRows = [];
+      for (let i = 0; i < data.length; i++) {
+        const rowDateComp = normalizeDateToYMD_(data[i][0], tz);
+        if (rowDateComp !== targetComp) {
+          remainingRows.push(data[i]);
+        }
+      }
+      sheetLog.getRange(2, 1, lastRow - 1, 12).clearContent();
+      if (remainingRows.length > 0) {
+        sheetLog.getRange(2, 1, remainingRows.length, 12).setValues(remainingRows);
+      }
+    }
+
+    if (items.length > 0) {
+      return saveItemsToFoodSafetyLog(token, items, Object.assign({}, options, { date: dateStr }));
+    }
+    return { success: true, count: 0 };
+  } catch (err) {
+    Logger.log("updateDailyFoodSafetyLog error: " + err.toString());
+    return { success: false, message: String(err.message || err) };
   }
 }
 
@@ -3292,7 +4156,15 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
     for (var key in vouchersMap) {
       list.push(vouchersMap[key]);
     }
-    return warehouseVoucherListForActor_(actor, targetMode, requestedBranch).concat(list);
+    var workflowList = [];
+    try {
+      if (typeof warehouseVoucherListForActor_ === 'function') {
+        workflowList = warehouseVoucherListForActor_(actor, targetMode, requestedBranch) || [];
+      }
+    } catch (wfErr) {
+      Logger.log("getWarehouseVouchersList workflow error: " + wfErr.toString());
+    }
+    return workflowList.concat(list);
   } catch (err) {
     Logger.log("getWarehouseVouchersList error: " + err.toString());
     throw err;
@@ -4521,40 +5393,59 @@ function getInventoryDataWithBOM(token, requestUserStore) {
 // --- QUẢN LÝ CẤU HÌNH GIẢM GIÁ (DISCOUNT CONFIG) ---
 
 
+/* ==========================================================================
+   PROMOTIONS & DISCOUNT CONFIGURATION API (discountConfig Sheet)
+   Quản lý chương trình khuyến mãi, chiết khấu, voucher và chính sách giá
+   ========================================================================== */
+
+const DISCOUNT_CONFIG_SHEET_NAME = 'discountConfig';
+
+const DEFAULT_DISCOUNT_CONFIG_ROWS = [
+  [1, "Giảm giá 10% hàng cận date", "PERCENT", 10, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [2, "Giảm giá 15% hàng cận date", "PERCENT", 15, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [3, "Giảm giá 20% hàng cận date", "PERCENT", 20, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [4, "Giảm giá 25% hàng cận date", "PERCENT", 25, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [5, "Giảm giá 30% hàng cận date", "PERCENT", 30, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [6, "Giảm giá 50% hàng cận date", "PERCENT", 50, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [7, "Giảm giá 100% mua 1 tặng 1", "PERCENT", 100, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [8, "Hamper Discount Policy 2%", "PERCENT", 2, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [9, "Hamper Discount Policy 3%", "PERCENT", 3, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [10, "Hamper Discount Policy 5%", "PERCENT", 5, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [11, "Hamper Discount Policy 7%", "PERCENT", 7, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
+  [12, "Giảm 50k đơn trên 500k", "FIXED", 50000, "ALL", "2023-01-01", "2030-12-31", "OPEN", 500000],
+  [13, "Giảm 100k đơn trên 1000k", "FIXED", 100000, "ALL", "2023-01-01", "2030-12-31", "OPEN", 1000000]
+];
+
+function getDiscountConfigSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(DISCOUNT_CONFIG_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(DISCOUNT_CONFIG_SHEET_NAME);
+    sheet.appendRow(["STT", "Tên chương trình", "Loại (PERCENT/FIXED)", "Giá trị", "Danh mục áp dụng", "Từ ngày", "Đến ngày", "Trạng thái (OPEN/CLOSE)", "Đơn tối thiểu"]);
+    sheet.getRange("A1:I1").setFontWeight("bold").setBackground("#fb923c").setFontColor("white");
+    
+    // Nạp dữ liệu cấu hình chuẩn 13 dòng Annam Gourmet từ Google Sheets
+    DEFAULT_DISCOUNT_CONFIG_ROWS.forEach(function(row) {
+      sheet.appendRow(row);
+    });
+  }
+  return sheet;
+}
+
 function getDiscountConfig() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    let sheet = ss.getSheetByName("discountConfig");
-    
-    // 1. Nếu chưa có sheet, tạo mới và điền mẫu
-    if (!sheet) {
-      sheet = ss.insertSheet("discountConfig");
-      sheet.appendRow(["ID", "Tên chương trình", "Loại (PERCENT/FIXED)", "Giá trị", "Mô tả", "Từ ngày", "Đến ngày", "Trạng thái"]);
-      sheet.getRange("A1:H1").setFontWeight("bold").setBackground("#fb923c").setFontColor("white");
-      
-      // Tạo dữ liệu mẫu
-      const today = new Date();
-      const nextYear = new Date(today.getFullYear() + 5, 0, 1); // 5 năm sau
-      const strToday = Utilities.formatDate(today, Session.getScriptTimeZone(), "yyyy-MM-dd");
-      const strNext = Utilities.formatDate(nextYear, Session.getScriptTimeZone(), "yyyy-MM-dd");
-
-      sheet.appendRow([1, "Khai trương giảm 10%", "PERCENT", 10, "Giảm toàn bộ đơn", strToday, strNext, "OPEN"]);
-      sheet.appendRow([2, "Voucher 50k", "FIXED", 50000, "Trừ trực tiếp", strToday, strNext, "OPEN"]);
-    }
-
+    const sheet = getDiscountConfigSheet_();
     const data = sheet.getDataRange().getValues();
     const discounts = [];
     const timeZone = Session.getScriptTimeZone();
 
-    // 2. Đọc dữ liệu (Bỏ dòng tiêu đề)
     if (data.length > 1) {
       for (let i = 1; i < data.length; i++) {
         const row = data[i];
-        const status = String(row[7]).trim().toUpperCase();
+        const status = String(row[7] || '').trim().toUpperCase();
 
         // Chỉ lấy dòng có trạng thái OPEN
-        if (status === "OPEN") {
-          // Xử lý ngày tháng an toàn (Chuyển về String yyyy-MM-dd)
+        if (status === "OPEN" || status === "ĐANG ÁP DỤNG") {
           let fromDate = row[5];
           let toDate = row[6];
 
@@ -4567,24 +5458,672 @@ function getDiscountConfig() {
 
           discounts.push({
             id: row[0],
-            name: row[1],
-            type: String(row[2]).trim().toUpperCase(), // PERCENT hoặc FIXED
+            name: String(row[1] || '').trim(),
+            type: String(row[2] || 'PERCENT').trim().toUpperCase(),
             value: Number(row[3]) || 0,
-            fromDate: fromDate || "2000-01-01",
-            toDate: toDate || "2099-12-31",
+            category: String(row[4] || 'ALL').trim(),
+            fromDate: fromDate || "2023-01-01",
+            toDate: toDate || "2030-12-31",
+            status: "OPEN",
             minOrder: Number(row[8]) || 0
           });
         }
       }
     }
-    
-    // Luôn trả về mảng (ít nhất là mảng rỗng), KHÔNG BAO GIỜ TRẢ NULL
     return discounts;
-
   } catch (e) {
     Logger.log("Lỗi getDiscountConfig: " + e.toString());
-    // Nếu lỗi, trả về mảng rỗng để client không bị treo
     return []; 
+  }
+}
+
+/**
+ * Đọc toàn bộ danh sách chương trình khuyến mãi (cả OPEN và CLOSE) phục vụ quản trị phân hệ Promotions
+ */
+function getPromotionCampaigns(token) {
+  try {
+    var actor = null;
+    try {
+      if (token) {
+        var resolved = getPurchaseActor_(token);
+        if (resolved && !resolved.error) actor = resolved.actor;
+      }
+    } catch(e) {}
+
+    const sheet = getDiscountConfigSheet_();
+    const data = sheet.getDataRange().getValues();
+    const campaigns = [];
+    const timeZone = Session.getScriptTimeZone();
+
+    if (data.length > 1) {
+      for (let i = 1; i < data.length; i++) {
+        const row = data[i];
+        if (!row[1] && !row[0]) continue;
+
+        let fromDate = row[5];
+        let toDate = row[6];
+
+        if (fromDate instanceof Date) {
+          fromDate = Utilities.formatDate(fromDate, timeZone, "yyyy-MM-dd");
+        } else if (fromDate) {
+          fromDate = String(fromDate).trim();
+        }
+
+        if (toDate instanceof Date) {
+          toDate = Utilities.formatDate(toDate, timeZone, "yyyy-MM-dd");
+        } else if (toDate) {
+          toDate = String(toDate).trim();
+        }
+
+        const rawStatus = String(row[7] || 'OPEN').trim().toUpperCase();
+        const status = (rawStatus === 'CLOSE' || rawStatus === 'TẠM DỪNG' || rawStatus === 'HẾT HẠN') ? 'CLOSE' : 'OPEN';
+
+        campaigns.push({
+          id: row[0] !== '' && row[0] !== undefined ? Number(row[0]) || i : i,
+          stt: row[0] !== '' && row[0] !== undefined ? Number(row[0]) || i : i,
+          name: String(row[1] || '').trim(),
+          type: String(row[2] || 'PERCENT').trim().toUpperCase(),
+          value: Number(row[3]) || 0,
+          category: String(row[4] || 'ALL').trim(),
+          fromDate: fromDate || "2023-01-01",
+          toDate: toDate || "2030-12-31",
+          status: status,
+          minOrder: Number(row[8]) || 0
+        });
+      }
+    }
+    return {
+      success: true,
+      data: campaigns,
+      total: campaigns.length
+    };
+  } catch (err) {
+    Logger.log("getPromotionCampaigns error: " + err.toString());
+    return { success: false, data: [], error: err.toString() };
+  }
+}
+
+/**
+ * Thêm mới hoặc Cập nhật chương trình khuyến mãi vào Google Sheets (discountConfig)
+ */
+function savePromotionCampaignItem(token, promo) {
+  try {
+    if (!promo || !promo.name) {
+      return { success: false, message: "Tên chương trình khuyến mãi không được để trống" };
+    }
+
+    var actor = null;
+    try {
+      if (token) {
+        var resolved = getPurchaseActor_(token);
+        if (resolved && !resolved.error) actor = resolved.actor;
+      }
+    } catch(e) {}
+
+    const sheet = getDiscountConfigSheet_();
+    const data = sheet.getDataRange().getValues();
+
+    const cleanName = String(promo.name || '').trim();
+    const cleanType = String(promo.type || 'PERCENT').trim().toUpperCase();
+    const numValue = Number(promo.value) || 0;
+    const cleanCat = String(promo.category || 'ALL').trim();
+    const strFrom = String(promo.fromDate || '2023-01-01').trim();
+    const strTo = String(promo.toDate || '2030-12-31').trim();
+    const rawStatus = String(promo.status || 'OPEN').trim().toUpperCase();
+    const cleanStatus = (rawStatus === 'CLOSE' || rawStatus === 'TẠM DỪNG' || rawStatus === 'HẾT HẠN') ? 'CLOSE' : 'OPEN';
+    const numMinOrder = Number(promo.minOrder) || 0;
+    const targetId = promo.id ? Number(promo.id) : null;
+    const oldName = promo.oldName ? String(promo.oldName).trim().toLowerCase() : '';
+
+    let matchRow = -1;
+
+    for (let i = 1; i < data.length; i++) {
+      const rowId = Number(data[i][0]);
+      const rowName = String(data[i][1] || '').trim().toLowerCase();
+      if ((targetId && rowId === targetId) || (oldName && rowName === oldName)) {
+        matchRow = i + 1; // 1-indexed trong Sheets
+        break;
+      }
+    }
+
+    if (matchRow > 1) {
+      // Cập nhật dòng hiện có
+      sheet.getRange(matchRow, 1, 1, 9).setValues([[
+        targetId || data[matchRow - 1][0] || (matchRow - 1),
+        cleanName,
+        cleanType,
+        numValue,
+        cleanCat,
+        strFrom,
+        strTo,
+        cleanStatus,
+        numMinOrder > 0 ? numMinOrder : ""
+      ]]);
+    } else {
+      // Thêm mới vào cuối bảng
+      let maxStt = 0;
+      for (let i = 1; i < data.length; i++) {
+        const idNum = Number(data[i][0]);
+        if (!isNaN(idNum) && idNum > maxStt) maxStt = idNum;
+      }
+      const newStt = targetId || (maxStt + 1);
+
+      sheet.appendRow([
+        newStt,
+        cleanName,
+        cleanType,
+        numValue,
+        cleanCat,
+        strFrom,
+        strTo,
+        cleanStatus,
+        numMinOrder > 0 ? numMinOrder : ""
+      ]);
+    }
+
+    return {
+      success: true,
+      message: matchRow > 1 ? "Đã cập nhật chương trình khuyến mãi trên Google Sheets" : "Đã thêm mới chương trình khuyến mãi vào Google Sheets",
+      promo: {
+        id: targetId || (data.length),
+        name: cleanName,
+        type: cleanType,
+        value: numValue,
+        category: cleanCat,
+        fromDate: strFrom,
+        toDate: strTo,
+        status: cleanStatus,
+        minOrder: numMinOrder
+      }
+    };
+  } catch (err) {
+    Logger.log("savePromotionCampaignItem error: " + err.toString());
+    return { success: false, message: "Lỗi lưu chương trình khuyến mãi: " + err.toString() };
+  }
+}
+
+/**
+ * Xóa một chương trình khuyến mãi khỏi Google Sheets (discountConfig)
+ */
+function deletePromotionCampaignItem(token, promoId, promoName) {
+  try {
+    var actor = null;
+    try {
+      if (token) {
+        var resolved = getPurchaseActor_(token);
+        if (resolved && !resolved.error) actor = resolved.actor;
+      }
+    } catch(e) {}
+
+    const sheet = getDiscountConfigSheet_();
+    const data = sheet.getDataRange().getValues();
+
+    const targetId = promoId ? Number(promoId) : null;
+    const targetName = promoName ? String(promoName).trim().toLowerCase() : '';
+
+    let matchRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      const rowId = Number(data[i][0]);
+      const rowName = String(data[i][1] || '').trim().toLowerCase();
+      if ((targetId && rowId === targetId) || (targetName && rowName === targetName)) {
+        matchRow = i + 1;
+        break;
+      }
+    }
+
+    if (matchRow > 1) {
+      sheet.deleteRow(matchRow);
+      return { success: true, message: "Đã xóa chương trình khuyến mãi khỏi Google Sheets" };
+    } else {
+      return { success: false, message: "Không tìm thấy chương trình khuyến mãi cần xóa trên Sheet" };
+    }
+  } catch (err) {
+    Logger.log("deletePromotionCampaignItem error: " + err.toString());
+    return { success: false, message: "Lỗi xóa chương trình: " + err.toString() };
+  }
+}
+
+/**
+ * Bật/Tắt nhanh trạng thái OPEN / CLOSE của chương trình
+ */
+function togglePromotionCampaignStatus(token, promoId, newStatus) {
+  try {
+    const sheet = getDiscountConfigSheet_();
+    const data = sheet.getDataRange().getValues();
+    const targetId = Number(promoId);
+    const cleanStatus = (String(newStatus).toUpperCase() === 'CLOSE') ? 'CLOSE' : 'OPEN';
+
+    for (let i = 1; i < data.length; i++) {
+      if (Number(data[i][0]) === targetId) {
+        sheet.getRange(i + 1, 8).setValue(cleanStatus);
+        return { success: true, status: cleanStatus, id: targetId };
+      }
+    }
+    return { success: false, message: "Không tìm thấy chương trình" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+/* ==========================================================================
+   PROMOTION SUB-MODULES API: FLASH SALE, GIFT COMBOS, VIP TIERS, ROI
+   Quản lý chi tiết Flash Sale giờ vàng, Combo quà tặng BOGO, Hạng thẻ VIP và ROI
+   ========================================================================== */
+
+const FLASH_SALE_SHEET = 'Promo_FlashSale';
+const GIFT_COMBOS_SHEET = 'Promo_GiftCombos';
+const VIP_TIERS_SHEET = 'Promo_VipTiers';
+const ROI_SHEET = 'Promo_ROI';
+
+function getPromotionSubmodulesData(token) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    // 1. Flash Sale Sheet
+    let flashSheet = ss.getSheetByName(FLASH_SALE_SHEET);
+    const flashList = [];
+    if (!flashSheet) {
+      flashSheet = ss.insertSheet(FLASH_SALE_SHEET);
+      flashSheet.appendRow(["STT", "Mã SKU", "Tên mặt hàng Flash Sale", "Giá gốc", "Giá Flash Sale", "Mức giảm", "Khung giờ vàng", "Đã bán", "Giới hạn", "Trạng thái"]);
+      flashSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#ef4444").setFontColor("white");
+      flashSheet.appendRow([1, "CHEESE-BRIE-01", "Phô Mai Brie de Meaux AOP 200g", 220000, 149000, "-32%", "Trưa 11:30 - 13:30", 42, 50, "Cháy hàng (84%)"]);
+      flashSheet.appendRow([2, "BAGUETTE-TRAD", "Bánh Mì Baguette Truyền Thống Pháp", 38000, 19000, "-50%", "Trưa 11:30 - 13:30", 98, 100, "Sắp hết"]);
+      flashSheet.appendRow([3, "SALAMI-MILANO", "Thịt Heo Khô Salami Milano Cắt Lát 100g", 115000, 79000, "-31%", "Tối 18:00 - 20:00", 35, 60, "Đang bán tốt"]);
+    }
+    const fData = flashSheet.getDataRange().getValues();
+    for (let i = 1; i < fData.length; i++) {
+      if (fData[i][1]) {
+        flashList.push({
+          id: fData[i][0] || i,
+          sku: String(fData[i][1]).trim(),
+          name: String(fData[i][2]).trim(),
+          originalPrice: Number(fData[i][3]) || 0,
+          flashPrice: Number(fData[i][4]) || 0,
+          discountPct: String(fData[i][5] || '-20%').trim(),
+          timeSlot: String(fData[i][6] || 'Trưa 11:30 - 13:30').trim(),
+          sold: Number(fData[i][7]) || 0,
+          limit: Number(fData[i][8]) || 50,
+          status: String(fData[i][9] || 'Đang diễn ra').trim()
+        });
+      }
+    }
+
+    // 2. Gift Combos Sheet
+    let giftSheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
+    const giftList = [];
+    if (!giftSheet) {
+      giftSheet = ss.insertSheet(GIFT_COMBOS_SHEET);
+      giftSheet.appendRow(["STT", "Tên chương trình combo", "Loại combo", "Điều kiện áp dụng", "Sản phẩm quà tặng đính kèm", "Trị giá quà", "Đã tặng", "Hạn mức", "Trạng thái"]);
+      giftSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#f97316").setFontColor("white");
+      giftSheet.appendRow([1, "Tặng Túi Vải Canvas Annam Gourmet", "MIN_SPEND", "Đơn hàng từ 1,500,000 ₫", "Túi vải Canvas phong cách châu Âu", 120000, 145, 200, "Đang chạy"]);
+      giftSheet.appendRow([2, "Combo Đón Tết: Mua 1 Chai Vang Tặng 1 Hộp Bánh", "BOGO_PRODUCT", "Mua 1 chai Vang Bordeaux bất kỳ", "1 Hộp Bánh Quy Bơ Pháp LU 200g", 85000, 62, 100, "Đang chạy"]);
+      giftSheet.appendRow([3, "Mua 2 Tặng 1: Nước Táo Ép Lên Men Organic", "BOGO", "Mua 2 chai nước ép 750ml", "1 chai cùng loại miễn phí (BOGO)", 110000, 48, 50, "Sắp hết"]);
+    }
+    const gData = giftSheet.getDataRange().getValues();
+    for (let i = 1; i < gData.length; i++) {
+      if (gData[i][1]) {
+        giftList.push({
+          id: gData[i][0] || i,
+          name: String(gData[i][1]).trim(),
+          comboType: String(gData[i][2] || 'MIN_SPEND').trim(),
+          condition: String(gData[i][3]).trim(),
+          gift: String(gData[i][4]).trim(),
+          value: Number(gData[i][5]) || 0,
+          countGiven: Number(gData[i][6]) || 0,
+          limit: Number(gData[i][7]) || 100,
+          status: String(gData[i][8] || 'Đang chạy').trim()
+        });
+      }
+    }
+
+    // 3. VIP Tiers Sheet
+    let vipSheet = ss.getSheetByName(VIP_TIERS_SHEET);
+    const vipList = [];
+    if (!vipSheet) {
+      vipSheet = ss.insertSheet(VIP_TIERS_SHEET);
+      vipSheet.appendRow(["Mã hạng thẻ", "Tên hạng thẻ", "Icon", "Màu sắc", "Hạn mức chi tiêu", "Tỷ lệ tích điểm (%)", "Quy tắc đổi điểm", "Chiết khấu hóa đơn (%)", "Quyền lợi đặc quyền", "Trạng thái"]);
+      vipSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#eab308").setFontColor("white");
+      vipSheet.appendRow(["member", "Thành Viên", "fa-user", "slate", "< 5M", 1.0, "100k = 1 điểm (1,000 ₫). Quà sinh nhật cơ bản.", 0, "Quà sinh nhật cơ bản", "OPEN"]);
+      vipSheet.appendRow(["silver", "Hạng Bạc", "fa-medal", "slate", "5M - 20M", 2.0, "Giảm 3% tháng sinh nhật. Ưu đãi đổi điểm voucher.", 0, "Giảm 3% tháng sinh nhật, ưu đãi đổi điểm voucher", "OPEN"]);
+      vipSheet.appendRow(["gold", "Hạng Vàng", "fa-crown", "amber", "20M - 50M", 3.0, "Giảm trực tiếp 5% hóa đơn. Miễn phí giao hàng nội thành.", 5, "Giảm trực tiếp 5% hóa đơn, miễn phí giao hàng nội thành", "OPEN"]);
+      vipSheet.appendRow(["platinum", "Kim Cương", "fa-gem", "cyan", "> 50M", 5.0, "Giảm 10% toàn bộ đơn hàng. Quà tặng Tết Annam VIP.", 10, "Giảm 10% toàn bộ đơn hàng, quà tặng Tết Annam VIP", "OPEN"]);
+    }
+    const vData = vipSheet.getDataRange().getValues();
+    for (let i = 1; i < vData.length; i++) {
+      if (vData[i][1]) {
+        vipList.push({
+          id: String(vData[i][0]).trim(),
+          name: String(vData[i][1]).trim(),
+          icon: String(vData[i][2] || 'fa-crown').trim(),
+          color: String(vData[i][3] || 'amber').trim(),
+          spendLabel: String(vData[i][4]).trim(),
+          pointRate: Number(vData[i][5]) || 1.0,
+          pointNote: String(vData[i][6]).trim(),
+          billDiscount: Number(vData[i][7]) || 0,
+          benefits: String(vData[i][8]).trim(),
+          status: String(vData[i][9] || 'OPEN').trim()
+        });
+      }
+    }
+
+    // 4. ROI Analytics Sheet
+    let roiSheet = ss.getSheetByName(ROI_SHEET);
+    const roiList = [];
+    if (!roiSheet) {
+      roiSheet = ss.insertSheet(ROI_SHEET);
+      roiSheet.appendRow(["STT", "Chiến dịch khuyến mãi", "Số lượng đơn", "Doanh số mang lại", "Chi phí chiết khấu", "Doanh số gia tăng", "Tỷ số ROI (%)", "Đánh giá hiệu quả", "Ghi chú"]);
+      roiSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#0d9488").setFontColor("white");
+      roiSheet.appendRow([1, "Tuần Lễ Ẩm Thực Pháp", 480, 185000000, 18500000, 166500000, "340%", "Xuất sắc ⭐⭐⭐", "Tỷ lệ chốt đơn tăng 35% trên nhóm hàng phô mai và vang Pháp"]);
+      roiSheet.appendRow([2, "Khung Giờ Vàng Flash Sale", 620, 145000000, 21000000, 124000000, "280%", "Rất tốt ⭐⭐", "Tiêu thụ nhanh hàng cận date trong 2 khung giờ trưa và tối"]);
+      roiSheet.appendRow([3, "Voucher Tri Ân Khách VIP", 185, 90000000, 9000000, 81000000, "250%", "Tốt ⭐", "Tăng giá trị đơn hàng trung bình của hội viên Gold và Diamond"]);
+    }
+    const rData = roiSheet.getDataRange().getValues();
+    for (let i = 1; i < rData.length; i++) {
+      if (rData[i][1]) {
+        roiList.push({
+          id: rData[i][0] || i,
+          name: String(rData[i][1]).trim(),
+          orders: Number(rData[i][2]) || 0,
+          revenue: Number(rData[i][3]) || 0,
+          cost: Number(rData[i][4]) || 0,
+          incremental: Number(rData[i][5]) || 0,
+          roi: String(rData[i][6] || '200%').trim(),
+          rating: String(rData[i][7] || 'Tốt ⭐').trim(),
+          note: String(rData[i][8] || '').trim()
+        });
+      }
+    }
+
+    return {
+      success: true,
+      flashSale: flashList,
+      giftCombos: giftList,
+      vipTiers: vipList,
+      roiReports: roiList
+    };
+  } catch (err) {
+    Logger.log("getPromotionSubmodulesData error: " + err.toString());
+    return { success: false, error: err.toString() };
+  }
+}
+
+function saveFlashSaleItem(token, item) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(FLASH_SALE_SHEET);
+    if (!sheet) getPromotionSubmodulesData(token);
+    sheet = ss.getSheetByName(FLASH_SALE_SHEET);
+    const data = sheet.getDataRange().getValues();
+    const sku = String(item.sku || '').trim();
+
+    let matchRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === sku.toLowerCase()) {
+        matchRow = i + 1;
+        break;
+      }
+    }
+
+    if (matchRow > 1) {
+      sheet.getRange(matchRow, 1, 1, 10).setValues([[
+        data[matchRow - 1][0] || matchRow - 1,
+        sku,
+        String(item.name || '').trim(),
+        Number(item.originalPrice) || 0,
+        Number(item.flashPrice) || 0,
+        String(item.discountPct || '-20%').trim(),
+        String(item.timeSlot || 'Trưa 11:30 - 13:30').trim(),
+        Number(item.sold) || 0,
+        Number(item.limit) || 50,
+        String(item.status || 'Đang diễn ra').trim()
+      ]]);
+    } else {
+      const nextStt = data.length;
+      sheet.appendRow([
+        nextStt,
+        sku,
+        String(item.name || '').trim(),
+        Number(item.originalPrice) || 0,
+        Number(item.flashPrice) || 0,
+        String(item.discountPct || '-20%').trim(),
+        String(item.timeSlot || 'Trưa 11:30 - 13:30').trim(),
+        Number(item.sold) || 0,
+        Number(item.limit) || 50,
+        String(item.status || 'Đang diễn ra').trim()
+      ]);
+    }
+    return { success: true, message: "Đã lưu mặt hàng Flash Sale lên Google Sheets" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function deleteFlashSaleItem(token, sku) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(FLASH_SALE_SHEET);
+    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
+    const data = sheet.getDataRange().getValues();
+    const cleanSku = String(sku || '').trim().toLowerCase();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === cleanSku) {
+        sheet.deleteRow(i + 1);
+        return { success: true, message: "Đã xóa mặt hàng Flash Sale" };
+      }
+    }
+    return { success: false, message: "Không tìm thấy SKU cần xóa" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function saveGiftComboItem(token, item) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
+    if (!sheet) getPromotionSubmodulesData(token);
+    sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
+    const data = sheet.getDataRange().getValues();
+    const name = String(item.name || '').trim().toLowerCase();
+
+    let matchRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === name) {
+        matchRow = i + 1;
+        break;
+      }
+    }
+
+    if (matchRow > 1) {
+      sheet.getRange(matchRow, 1, 1, 9).setValues([[
+        data[matchRow - 1][0] || matchRow - 1,
+        String(item.name || '').trim(),
+        String(item.comboType || 'MIN_SPEND').trim(),
+        String(item.condition || '').trim(),
+        String(item.gift || '').trim(),
+        Number(item.value) || 0,
+        Number(item.countGiven) || 0,
+        Number(item.limit) || 100,
+        String(item.status || 'Đang chạy').trim()
+      ]]);
+    } else {
+      const nextStt = data.length;
+      sheet.appendRow([
+        nextStt,
+        String(item.name || '').trim(),
+        String(item.comboType || 'MIN_SPEND').trim(),
+        String(item.condition || '').trim(),
+        String(item.gift || '').trim(),
+        Number(item.value) || 0,
+        Number(item.countGiven) || 0,
+        Number(item.limit) || 100,
+        String(item.status || 'Đang chạy').trim()
+      ]);
+    }
+    return { success: true, message: "Đã lưu Combo Quà Tặng lên Google Sheets" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function deleteGiftComboItem(token, name) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
+    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
+    const data = sheet.getDataRange().getValues();
+    const cleanName = String(name || '').trim().toLowerCase();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === cleanName) {
+        sheet.deleteRow(i + 1);
+        return { success: true, message: "Đã xóa Combo Quà Tặng" };
+      }
+    }
+    return { success: false, message: "Không tìm thấy Combo cần xóa" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function saveVipTierItem(token, item) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(VIP_TIERS_SHEET);
+    if (!sheet) getPromotionSubmodulesData(token);
+    sheet = ss.getSheetByName(VIP_TIERS_SHEET);
+    const data = sheet.getDataRange().getValues();
+    const tierId = String(item.id || '').trim().toLowerCase();
+
+    let matchRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim().toLowerCase() === tierId) {
+        matchRow = i + 1;
+        break;
+      }
+    }
+
+    if (matchRow > 1) {
+      sheet.getRange(matchRow, 1, 1, 10).setValues([[
+        tierId,
+        String(item.name || '').trim(),
+        String(item.icon || 'fa-crown').trim(),
+        String(item.color || 'amber').trim(),
+        String(item.spendLabel || '').trim(),
+        Number(item.pointRate) || 1.0,
+        String(item.pointNote || '').trim(),
+        Number(item.billDiscount) || 0,
+        String(item.benefits || '').trim(),
+        String(item.status || 'OPEN').trim()
+      ]]);
+    } else {
+      sheet.appendRow([
+        tierId || ('tier_' + data.length),
+        String(item.name || '').trim(),
+        String(item.icon || 'fa-crown').trim(),
+        String(item.color || 'amber').trim(),
+        String(item.spendLabel || '').trim(),
+        Number(item.pointRate) || 1.0,
+        String(item.pointNote || '').trim(),
+        Number(item.billDiscount) || 0,
+        String(item.benefits || '').trim(),
+        String(item.status || 'OPEN').trim()
+      ]);
+    }
+    return { success: true, message: "Đã lưu Hạng Thẻ Hội Viên lên Google Sheets" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function deleteVipTierItem(token, tierId) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(VIP_TIERS_SHEET);
+    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
+    const data = sheet.getDataRange().getValues();
+    const cleanId = String(tierId || '').trim().toLowerCase();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim().toLowerCase() === cleanId) {
+        sheet.deleteRow(i + 1);
+        return { success: true, message: "Đã xóa Hạng Thẻ VIP" };
+      }
+    }
+    return { success: false, message: "Không tìm thấy Hạng Thẻ cần xóa" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function saveRoiCampaignItem(token, item) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(ROI_SHEET);
+    if (!sheet) getPromotionSubmodulesData(token);
+    sheet = ss.getSheetByName(ROI_SHEET);
+    const data = sheet.getDataRange().getValues();
+    const name = String(item.name || '').trim().toLowerCase();
+
+    let matchRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === name) {
+        matchRow = i + 1;
+        break;
+      }
+    }
+
+    const rev = Number(item.revenue) || 0;
+    const cost = Number(item.cost) || 0;
+    const incremental = rev - cost;
+    const roiPct = cost > 0 ? Math.round(((rev - cost) / cost) * 100) + '%' : '100%';
+
+    if (matchRow > 1) {
+      sheet.getRange(matchRow, 1, 1, 9).setValues([[
+        data[matchRow - 1][0] || matchRow - 1,
+        String(item.name || '').trim(),
+        Number(item.orders) || 0,
+        rev,
+        cost,
+        incremental,
+        roiPct,
+        String(item.rating || 'Rất tốt ⭐⭐').trim(),
+        String(item.note || '').trim()
+      ]]);
+    } else {
+      const nextStt = data.length;
+      sheet.appendRow([
+        nextStt,
+        String(item.name || '').trim(),
+        Number(item.orders) || 0,
+        rev,
+        cost,
+        incremental,
+        roiPct,
+        String(item.rating || 'Rất tốt ⭐⭐').trim(),
+        String(item.note || '').trim()
+      ]);
+    }
+    return { success: true, message: "Đã lưu Báo Cáo ROI lên Google Sheets" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
+  }
+}
+
+function deleteRoiCampaignItem(token, name) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(ROI_SHEET);
+    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
+    const data = sheet.getDataRange().getValues();
+    const cleanName = String(name || '').trim().toLowerCase();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][1]).trim().toLowerCase() === cleanName) {
+        sheet.deleteRow(i + 1);
+        return { success: true, message: "Đã xóa Báo Cáo ROI" };
+      }
+    }
+    return { success: false, message: "Không tìm thấy chiến dịch cần xóa" };
+  } catch (err) {
+    return { success: false, message: err.toString() };
   }
 }
 // --- HÀM TÍNH TỒN KHO ĐƠN GIẢN (CHỈ DỰA VÀO NHẬP - XUẤT) ---
@@ -4938,7 +6477,7 @@ function ensureStoreColumn(sheet, preferredAfterHeader) {
  * Diagnostic wrapper for WarehouseLog history.
  * Returns detailed info to help debug null/empty responses.
  */
-function getWarehouseLogHistoryDiagnostic() {
+function getWarehouseLogHistoryDiagnostic_() {
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName("WarehouseLog");
@@ -5182,18 +6721,29 @@ function getDashboardStats(token, storeCode) {
     };
     const ss = getPurchaseSpreadsheet_();
     let productCount = 0;
-    const prodSheet = getMasterDataSheet_();
-    if (prodSheet) {
-      productCount = Math.max(0, prodSheet.getLastRow() - 1);
-    }
+    try {
+      const scriptCache = typeof CacheService !== 'undefined' && CacheService ? CacheService.getScriptCache() : null;
+      const cachedCount = scriptCache ? scriptCache.get('DASHBOARD_PRODUCT_COUNT') : null;
+      if (cachedCount !== null && cachedCount !== undefined && cachedCount !== '') {
+        productCount = parseInt(cachedCount, 10) || 0;
+      } else {
+        const prodSheet = getMasterDataSheet_();
+        if (prodSheet) {
+          productCount = Math.max(0, prodSheet.getLastRow() - 1);
+          if (scriptCache) scriptCache.put('DASHBOARD_PRODUCT_COUNT', String(productCount), 600);
+        }
+      }
+    } catch (e) {}
     
-    // Thống kê hóa đơn hôm nay
+    // Thống kê hóa đơn hôm nay (chỉ đọc tối đa 500 dòng cuối để tránh chậm)
     let todayInvoices = 0;
     const invSheet = ss.getSheetByName(INVOICE_SHEET);
     const todayStr = Utilities.formatDate(new Date(), VN_TIMEZONE, "yyyy-MM-dd");
     if (invSheet && invSheet.getLastRow() > 1) {
-      const invoices = invSheet.getDataRange().getValues();
-      for (let i = 1; i < invoices.length; i++) {
+      const lastRow = invSheet.getLastRow();
+      const startRow = Math.max(2, lastRow - 499);
+      const invoices = invSheet.getRange(startRow, 1, lastRow - startRow + 1, Math.min(6, invSheet.getLastColumn())).getValues();
+      for (let i = 0; i < invoices.length; i++) {
         if (invoices[i][1] && branchAllowed(invoices[i][5])) {
           const dStr = Utilities.formatDate(new Date(invoices[i][1]), VN_TIMEZONE, "yyyy-MM-dd");
           if (dStr === todayStr) todayInvoices++;
@@ -5201,12 +6751,14 @@ function getDashboardStats(token, storeCode) {
       }
     }
     
-    // Thống kê warehouse logs hôm nay
+    // Thống kê warehouse logs hôm nay (chỉ đọc tối đa 500 dòng cuối)
     let todayWarehouseMoves = 0;
     const whSheet = ss.getSheetByName('WarehouseLogs');
     if (whSheet && whSheet.getLastRow() > 1) {
-      const moves = whSheet.getDataRange().getValues();
-      for (let i = 1; i < moves.length; i++) {
+      const lastRow = whSheet.getLastRow();
+      const startRow = Math.max(2, lastRow - 499);
+      const moves = whSheet.getRange(startRow, 1, lastRow - startRow + 1, Math.min(8, whSheet.getLastColumn())).getValues();
+      for (let i = 0; i < moves.length; i++) {
         if (moves[i][0] && branchAllowed(moves[i][7])) {
           const dStr = Utilities.formatDate(new Date(moves[i][0]), VN_TIMEZONE, "yyyy-MM-dd");
           if (dStr === todayStr) todayWarehouseMoves++;
@@ -5226,3 +6778,238 @@ function getDashboardStats(token, storeCode) {
     return { success: false, error: err.toString(), productCount: 0, todayInvoices: 0, todayWarehouseMoves: 0 };
   }
 }
+
+/* ==========================================================================
+   PHÂN HỆ TRỢ LÝ AI (ANNAM GOURMET AI ASSISTANT BACKEND)
+   Hỗ trợ tra cứu Sheet "Query result", xử lý ngữ cảnh & Workflow Automation
+   ========================================================================== */
+
+/**
+ * Server-side helper để trợ lý AI tìm kiếm sản phẩm trực tiếp từ Sheet "Query result"
+ * @param {string} query Từ khoá tìm kiếm (Mã sản phẩm, tên, barcode, thương hiệu...)
+ * @param {number} limit Giới hạn kết quả trả về
+ * @return {Array<Object>} Danh sách sản phẩm phù hợp
+ */
+function aiSearchProducts(query, limit) {
+  try {
+    const lim = Number(limit) || 10;
+    const all = getAllDataForCache();
+    if (!all || all.length === 0) return [];
+    
+    if (!query || String(query).trim() === '') {
+      return all.slice(0, lim);
+    }
+
+    const q = String(query).toLowerCase().trim();
+    const results = [];
+
+    for (let i = 0; i < all.length; i++) {
+      const p = all[i];
+      const pId = String(p.i || '').toLowerCase();
+      const pRaw = String(p.rawId || '').toLowerCase();
+      const pBar = String(p.b || '').toLowerCase();
+      const pVn = String(p.v || '').toLowerCase();
+      const pEn = String(p.e || '').toLowerCase();
+      const pBr = String(p.br || '').toLowerCase();
+
+      if (pId === q || pBar === q || pRaw === q) {
+        results.unshift(p); // Ưu tiên hàng đầu nếu khớp chính xác
+      } else if (pId.includes(q) || pBar.includes(q) || pVn.includes(q) || pEn.includes(q) || pBr.includes(q)) {
+        results.push(p);
+      }
+
+      if (results.length >= lim * 2) break;
+    }
+
+    return results.slice(0, lim);
+  } catch(err) {
+    Logger.log("aiSearchProducts error: " + err);
+    return [];
+  }
+}
+
+/**
+ * Cung cấp tổng hợp tri thức nghiệp vụ cho Trợ lý AI
+ * @return {Object} Toàn bộ cấu hình cửa hàng, chính sách chiết khấu, định lượng và workflow
+ */
+function aiGetBusinessContext() {
+  try {
+    const ss = getMasterSpreadsheet();
+    let stores = [];
+    let discounts = [];
+    let warehouses = [];
+
+    if (ss) {
+      // 1. Cấu hình cửa hàng
+      const storeSheet = ss.getSheetByName('StoreConfigs');
+      if (storeSheet && storeSheet.getLastRow() > 1) {
+        const sData = storeSheet.getDataRange().getValues();
+        for (let i = 1; i < sData.length; i++) {
+          if (sData[i][0]) {
+            stores.push({
+              username: sData[i][0],
+              company: sData[i][1],
+              address: sData[i][2],
+              branch: sData[i][3],
+              hotline: sData[i][5]
+            });
+          }
+        }
+      }
+
+      // 2. Chính sách chiết khấu cận date
+      const discSheet = ss.getSheetByName('discountConfig');
+      if (discSheet && discSheet.getLastRow() > 1) {
+        const dData = discSheet.getDataRange().getValues();
+        for (let i = 1; i < dData.length; i++) {
+          if (dData[i][1]) {
+            discounts.push({
+              program: dData[i][1],
+              type: dData[i][2],
+              value: dData[i][3],
+              status: dData[i][7]
+            });
+          }
+        }
+      }
+
+      // 3. Cấu hình kho & mã lý do
+      const whSheet = ss.getSheetByName('Config_Warehouse');
+      if (whSheet && whSheet.getLastRow() > 1) {
+        const wData = whSheet.getDataRange().getValues();
+        for (let i = 1; i < wData.length; i++) {
+          if (wData[i][0]) {
+            warehouses.push({
+              store: wData[i][0],
+              dept: wData[i][1],
+              warehouse: wData[i][2],
+              site: wData[i][3],
+              reasonCode: wData[i][5]
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      success: true,
+      stores: stores,
+      discounts: discounts,
+      warehouses: warehouses,
+      reasonCodes: [
+        { code: "CO01", name: "Damaged - Hàng hỏng" },
+        { code: "CO02", name: "Expired Date - Hàng hết hạn" },
+        { code: "CO03", name: "Stock Correction - Điều chỉnh kiểm kê" },
+        { code: "B120", name: "Others material - Vật tư khác" }
+      ]
+    };
+  } catch(err) {
+    Logger.log("aiGetBusinessContext error: " + err);
+    return { success: false, error: err.toString() };
+  }
+}
+
+/**
+ * Server-side helper để truy vấn tri thức Enterprise RAG từ Supabase
+ * @param {string} query Từ khoá tìm kiếm
+ * @param {number} limit Số lượng tài liệu cần lấy
+ * @return {Array<Object>} Kết quả từ bảng context_memory
+ */
+function aiQuerySupabaseRag(query, limit) {
+  try {
+    const lim = Number(limit) || 3;
+    const supabaseUrl = "https://fhgzkztnaetjemcchvnk.supabase.co";
+    const supabaseKey = "sb_publishable_SobMvvcr-xO9QgaavOvJBQ_ptX8QWq0";
+    
+    if (!query || String(query).trim() === '') return [];
+
+    const encoded = encodeURIComponent(String(query).trim());
+    const endpoint = supabaseUrl + "/rest/v1/context_memory?or=(domain_knowledge.ilike.*" + encoded + "*,topic.ilike.*" + encoded + "*)&limit=" + lim;
+    
+    const options = {
+      method: "get",
+      headers: {
+        "apikey": supabaseKey,
+        "Authorization": "Bearer " + supabaseKey
+      },
+      muteHttpExceptions: true
+    };
+
+    const response = UrlFetchApp.fetch(endpoint, options);
+    if (response.getResponseCode() === 200) {
+      return JSON.parse(response.getContentText());
+    }
+    return [];
+  } catch(err) {
+    Logger.log("aiQuerySupabaseRag error: " + err);
+    return [];
+  }
+}
+
+/**
+ * Server-side helper truy vấn trực tiếp tri thức RAG từ các sheet trong Master Data
+ * (FoodSafetyLog, Query result, BOM_Config, Config_Warehouse) thay vì truy vấn trong Supabase
+ * @param {string} queryStr Từ khoá tìm kiếm
+ * @param {number} limit Số lượng kết quả
+ * @return {Array<Object>} Danh sách tài liệu tri thức RAG từ Google Sheets
+ */
+function querySheetsMasterDataRag(queryStr, limit) {
+  try {
+    const lim = Number(limit) || 5;
+    const cleanQ = String(queryStr || '').toLowerCase().trim();
+    if (!cleanQ) return [];
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet() || getPurchaseSpreadsheet_();
+    if (!ss) return [];
+
+    const results = [];
+
+    // 1. Quét Sheet FoodSafetyLog (Sổ kiểm thực 3 bước ATTP)
+    const safetySheet = ss.getSheetByName(SAFETY_SHEET || "FoodSafetyLog");
+    if (safetySheet && safetySheet.getLastRow() > 1) {
+      const data = safetySheet.getDataRange().getValues();
+      for (let i = 1; i < data.length && results.length < lim; i++) {
+        const row = data[i];
+        const rowStr = row.join(' ').toLowerCase();
+        if (rowStr.includes(cleanQ) || cleanQ.includes('foodsafetylog') || cleanQ.includes('kiem thuc') || cleanQ.includes('so 3 buoc')) {
+          results.push({
+            sheet_source: "Sheet FoodSafetyLog",
+            topic: "Nhật ký kiểm thực 3 bước ATTP: " + (row[3] || row[2] || 'Mặt hàng'),
+            domain_knowledge: "Dòng kiểm thực ngày " + row[0] + " lúc " + row[1] + ": Mã " + row[2] + " - Tên: " + row[3] + " | ĐVT: " + row[4] + " | Số lượng: " + row[5] + " | Brand: " + row[8] + " | Xuất xứ: " + row[9] + " | Store: " + row[11],
+            system_rules: ["Lưu mẫu thức ăn tối thiểu 24 giờ ở nhiệt độ dưới 5 độ C"]
+          });
+        }
+      }
+    }
+
+    // 2. Quét Sheet Config_Warehouse nếu liên quan kho
+    if (cleanQ.includes('kho') || cleanQ.includes('movement') || cleanQ.includes('co01') || cleanQ.includes('co02') || cleanQ.includes('site') || cleanQ.includes('dept')) {
+      const whSheet = ss.getSheetByName(WAREHOUSE_CONFIG || "Config_Warehouse");
+      if (whSheet && whSheet.getLastRow() > 1) {
+        const whData = whSheet.getDataRange().getValues();
+        for (let i = 1; i < whData.length && results.length < lim; i++) {
+          const row = whData[i];
+          const rowStr = row.join(' ').toLowerCase();
+          if (rowStr.includes(cleanQ) || cleanQ.includes('kho')) {
+            results.push({
+              sheet_source: "Sheet Config_Warehouse",
+              topic: "Cấu hình kho luân chuyển: " + row[0],
+              domain_knowledge: "Chi nhánh " + row[0] + ": Dept " + row[1] + " | Warehouse " + row[2] + " | Site " + row[3],
+              system_rules: ["Phiếu xuất kho bắt buộc đúng Site, Dept, Warehouse"]
+            });
+          }
+        }
+      }
+    }
+
+    return results;
+  } catch(err) {
+    Logger.log("querySheetsMasterDataRag error: " + err);
+    return [];
+  }
+}
+
+function aiQuerySheetsMasterDataRag(query, limit) {
+  return querySheetsMasterDataRag(query, limit);
+}
+

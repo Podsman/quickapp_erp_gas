@@ -91,6 +91,40 @@
                         m.style.display = 'none';
                     }
                 }
+                function openPosBatchSkuModal() {
+                    const m = document.getElementById('posBatchSkuModal');
+                    if (m) {
+                        m.classList.remove('hidden');
+                        m.classList.add('flex');
+                        m.style.display = 'flex';
+                        setTimeout(() => {
+                            const txt = document.getElementById('posBatchInput');
+                            if (txt) {
+                                txt.value = '';
+                                txt.focus();
+                            }
+                        }, 100);
+                    }
+                }
+                function closePosBatchSkuModal() {
+                    const m = document.getElementById('posBatchSkuModal');
+                    if (m) {
+                        m.classList.add('hidden');
+                        m.classList.remove('flex');
+                        m.style.display = 'none';
+                    }
+                }
+                function applyPosBatchSkuInput() {
+                    const txt = document.getElementById('posBatchInput');
+                    if (!txt) return;
+                    const val = txt.value.trim();
+                    if (!val) {
+                        closePosBatchSkuModal();
+                        return;
+                    }
+                    closePosBatchSkuModal();
+                    handleBatchScan(val);
+                }
                 window.openGeneralInfoModal = openGeneralInfoModal;
                 window.closeGeneralInfoModal = closeGeneralInfoModal;
                 window.activateQuoteDetailsView = activateQuoteDetailsView;
@@ -100,6 +134,9 @@
                 window.closeQuickSettingsActionModal = closeQuickSettingsActionModal;
                 window.openSuspendJournalActionModal = openSuspendJournalActionModal;
                 window.closeSuspendJournalActionModal = closeSuspendJournalActionModal;
+                window.openPosBatchSkuModal = openPosBatchSkuModal;
+                window.closePosBatchSkuModal = closePosBatchSkuModal;
+                window.applyPosBatchSkuInput = applyPosBatchSkuInput;
 
                 // --- HÀM TÌM KIẾM SẢN PHẨM THÔNG MINH TRONG CACHE (SKU, BARCODE, SỐ THẬP PHÂN, SỐ 0 ĐẦU) ---
                 function findProductInCache(code) {
@@ -132,39 +169,15 @@
 
                     const rawCode = String(code || '').trim();
                     if (!rawCode) return null;
+                    if (typeof window.findProductFast === 'function') {
+                        const fastHit = window.findProductFast(rawCode, cache);
+                        if (fastHit) return fastHit;
+                    }
                     const searchLow = rawCode.toLowerCase();
                     const cleanSearch = searchLow.replace(/^ms\s+d365\s+fo\s+/i, '').trim();
 
-                    // 1. So khớp chính xác Item Number (i), Barcode (b) hoặc rawId (có/không có tiền tố)
-                    let found = cache.find(p => {
-                        const pI = String(p.i || '').trim().toLowerCase();
-                        const pB = String(p.b || '').trim().toLowerCase();
-                        const pRaw = String(p.rawId || '').trim().toLowerCase();
-                        return pI === searchLow || pB === searchLow || pI === cleanSearch || pB === cleanSearch || pRaw === searchLow;
-                    });
-                    if (found) return found;
-
-                    // 2. So khớp khi bỏ đuôi .0 (lỗi định dạng số thực từ Excel / Google Sheets)
-                    found = cache.find(p => {
-                        const pI = String(p.i || '').trim().replace(/\.0+$/, '').toLowerCase();
-                        const pB = String(p.b || '').trim().replace(/\.0+$/, '').toLowerCase();
-                        const cleanS = cleanSearch.replace(/\.0+$/, '');
-                        return pI === cleanS || pB === cleanS;
-                    });
-                    if (found) return found;
-
-                    // 3. So khớp không tính số 0 dẫn đầu (VD: '012345' khớp '12345')
-                    const noLeadingZeros = cleanSearch.replace(/^0+/, '');
-                    if (noLeadingZeros && noLeadingZeros !== cleanSearch) {
-                        found = cache.find(p => {
-                            const pI = String(p.i || '').trim().replace(/^0+/, '').toLowerCase();
-                            const pB = String(p.b || '').trim().replace(/^0+/, '').toLowerCase();
-                            return pI === noLeadingZeros || pB === noLeadingZeros;
-                        });
-                        if (found) return found;
-                    }
-
                     // 4. Tìm kiếm tương đối theo chuỗi con (Sub-string match mã SKU từ 4 ký tự trở lên)
+                    let found = null;
                     if (cleanSearch.length >= 4) {
                         found = cache.find(p => {
                             const pI = String(p.i || '').trim().toLowerCase();
@@ -421,9 +434,13 @@
 
                 // --- XỬ LÝ QUÉT MÃ HÀNG LOẠT & MÃ CÂN (LOGIC ƯU TIÊN KG/G) ---
                 function handleBatchScan(inputString) {
-                    if (!isDataReady) return showToast("Đang tải dữ liệu...", "error");
+                    if (!isDataReady) {
+                        const hasCache = (typeof productCache !== 'undefined' && productCache && productCache.length > 0) ||
+                                         (typeof localProductCache !== 'undefined' && localProductCache && localProductCache.length > 0);
+                        if (!hasCache) return showToast("Đang tải dữ liệu...", "error");
+                    }
 
-                    const codes = String(inputString || '').split(',').map(c => c.trim()).filter(c => c !== "");
+                    const codes = String(inputString || '').split(/[\r\n,;]+/).map(c => c.trim()).filter(c => c !== "");
                     if (!codes.length) return;
 
                     let successCount = 0;
@@ -489,9 +506,9 @@
 
                         if (foundProduct) {
                             const unit = foundProduct.u || foundProduct.unit;
-                            // NẾU NGƯỜI DÙNG NHẬP MÃ THỦ CÔNG/MÃ THƯỜNG & LÀ HÀNG CÂN (KG/G/GR) -> MỞ POPUP NHẬP SỐ LƯỢNG
-                            // NẾU SCAN BẰNG DẠNG TEM CÂN TRUYỀN THỐNG (23...) -> TỰ ĐỘNG THÊM NGAY KHÔNG CẦN MỞ MÀN HÌNH NHẬP SỐ LƯỢNG
-                            if (!isScaleBarcode && isWeightUnit(unit)) {
+                            // NẾU NGƯỜI DÙNG NHẬP 1 MÃ THỦ CÔNG/MÃ THƯỜNG & LÀ HÀNG CÂN (KG/G/GR) -> MỞ POPUP NHẬP SỐ LƯỢNG
+                            // NẾU SCAN BẰNG TEM CÂN HOẶC NHẬP DANH SÁCH NHIỀU MÃ -> TỰ ĐỘNG THÊM VÀO BẢNG
+                            if (!isScaleBarcode && isWeightUnit(unit) && codes.length === 1) {
                                 openWeightQtyModal(foundProduct);
                             } else {
                                 addToCartProcess(foundProduct, scanQty);
@@ -936,6 +953,7 @@
                         !isModalOpen('generalInfoModal') &&
                         !isModalOpen('warehouseActionModal') &&
                         !isModalOpen('quickSettingsActionModal') &&
+                        !isModalOpen('posBatchSkuModal') &&
                         !isModalOpen('suspendJournalActionModal') &&
                         !isModalOpen('warehouseModal_Dyn') &&
                         !isModalOpen('bomModal') &&
@@ -948,6 +966,7 @@
                         !e.target.closest('#generalInfoModal') &&
                         !e.target.closest('#warehouseActionModal') &&
                         !e.target.closest('#quickSettingsActionModal') &&
+                        !e.target.closest('#posBatchSkuModal') &&
                         !e.target.closest('#suspendJournalActionModal') &&
 
                         !e.target.closest('#discountInput') &&
@@ -2457,6 +2476,9 @@
                 window.closeWarehouseActionModal = closeWarehouseActionModal;
                 window.openQuickSettingsActionModal = openQuickSettingsActionModal;
                 window.closeQuickSettingsActionModal = closeQuickSettingsActionModal;
+                window.openPosBatchSkuModal = openPosBatchSkuModal;
+                window.closePosBatchSkuModal = closePosBatchSkuModal;
+                window.applyPosBatchSkuInput = applyPosBatchSkuInput;
                 window.openSuspendJournalActionModal = openSuspendJournalActionModal;
                 window.closeSuspendJournalActionModal = closeSuspendJournalActionModal;
                 window.handleBatchScan = handleBatchScan;

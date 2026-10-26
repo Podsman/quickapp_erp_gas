@@ -19,10 +19,11 @@ def bundle():
 
     bundled = re.sub(r'<\?!=\s*include\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, template)
 
-    with open('test_preview.html', 'w', encoding='utf-8') as f:
+    out_path = os.path.join('tests', 'test_preview.html') if os.path.exists('tests') else 'test_preview.html'
+    with open(out_path, 'w', encoding='utf-8') as f:
         f.write(bundled)
 
-    print(f"Successfully bundled into test_preview.html! Total size: {len(bundled):,} bytes")
+    print(f"Successfully bundled into {out_path}! Total size: {len(bundled):,} bytes")
 
 if __name__ == '__main__':
     bundle()

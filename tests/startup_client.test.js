@@ -73,6 +73,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.doesNotThrow(() => new Function(core));
     assert.doesNotThrow(() => new Function(auth));
     assert.doesNotThrow(() => new Function(settings));
+    assert.doesNotThrow(() => new Function(readScript('js_module_employee.html')));
     assert.match(view, /<label for="loginUser"/);
     assert.match(view, /<select id="loginUser"[^>]*aria-describedby="loginUserStatus"/);
     assert.match(view, /id="loginUserStatus"[^>]*role="status"[^>]*aria-live="polite"/);
@@ -127,4 +128,424 @@ test('IndexedDB failure rejects so the UI can report persistence failure', async
         /IndexedDB/
     );
     assert.match(core, /không lưu được cache ngoại tuyến/i);
+});
+
+
+test('purchase, expiry, delivery, movement scripts parse and support PO code matching & Min/Max calculator', () => {
+    const purchaseScript = readScript('js_module_purchase.html');
+    const expiryScript = readScript('js_module_expiry.html');
+    const deliveryScript = readScript('js_module_delivery.html');
+    const movementScript = readScript('js_module_movement.html');
+    const hubHtml = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
+    const modalPurchaseHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_purchase.html'), 'utf8');
+
+    assert.doesNotThrow(() => new Function(purchaseScript));
+    assert.doesNotThrow(() => new Function(expiryScript));
+    assert.doesNotThrow(() => new Function(deliveryScript));
+    assert.doesNotThrow(() => new Function(movementScript));
+
+    // Silent startup config load on DOMContentLoaded so no red error toast appears before login
+    assert.match(expiryScript, /initExpiryWarehouseConfig\(true\)/);
+
+    // PO product matching supports minified productCache schema { i, b, v, u, t, pHCM }
+    assert.match(purchaseScript, /function findProductForPo\(rawCode\)/);
+    assert.match(purchaseScript, /function extractPoProductFields\(found, fallbackCode\)/);
+    assert.match(purchaseScript, /function onPoItemCodeInput\(input\)/);
+
+    // Dashboard Hub Favorites Dropdown replaces Collaborate and share
+    assert.match(hubHtml, /id="hubFavoritesDropdownWrapper"/);
+    assert.match(hubHtml, /id="hubFavoritesDropdownMenu"/);
+    assert.match(hubHtml, /openMinMaxOrderModal\(\)/);
+
+    // Min/Max Order Calculator modal and ERP Dynamics 365 Master Planning functions exist
+    assert.match(modalPurchaseHtml, /id="minMaxOrderModal"/);
+    assert.match(modalPurchaseHtml, /id="minMaxNetReqModal"/);
+    assert.match(modalPurchaseHtml, /id="minMaxErpGuideWrapper"/);
+    assert.match(modalPurchaseHtml, /value="D365_STRICT_LT_MIN"/);
+    assert.match(modalPurchaseHtml, /handleMinMaxEnterScan\(this,\s*event\)/);
+    assert.match(purchaseScript, /function openMinMaxOrderModal\(\)/);
+    assert.match(purchaseScript, /function handleMinMaxEnterScan\(inputEl,\s*event\)/);
+    assert.match(purchaseScript, /function onMinMaxRowSaleQtyChange\(input\)/);
+    assert.match(purchaseScript, /function syncMinMaxCutOffInventory\(\)/);
+    assert.match(purchaseScript, /function runMasterPlanningMRP\(mode\)/);
+    assert.match(purchaseScript, /function openMinMaxNetReqModal\(code\)/);
+    assert.match(purchaseScript, /function autoFixMinMaxRootCause\(code,\s*fixType\)/);
+    assert.match(purchaseScript, /function reprocessMinMaxRawRows\(/);
+    assert.match(purchaseScript, /function recalculateMinMaxTable\(\)/);
+    assert.match(purchaseScript, /function pushMinMaxToPurchaseOrder\(\)/);
+    assert.match(purchaseScript, /function computeOpenPoScheduledReceiptsBySku\(\)/);
+    assert.match(purchaseScript, /window\.computeOpenPoScheduledReceiptsBySku\s*=/);
+    assert.doesNotMatch(purchaseScript, /!Array\.isArray\(purchaseOrders\)/);
+
+    // Expiry Control ERP SKU Dialog replaces window.prompt
+    const expiryHtml = fs.readFileSync(path.join(__dirname, '..', 'view_expiry_control.html'), 'utf8');
+    assert.match(expiryHtml, /id="expiryProductSelectorModal"/);
+    assert.match(expiryHtml, /id="expiryProdSearchInput"/);
+    assert.match(expiryHtml, /id="expiryProdCategoryFilter"/);
+    assert.match(expiryHtml, /id="expiryProdTableTbody"/);
+    assert.match(expiryHtml, /openProductSelectorForExpiry\(/);
+
+    assert.doesNotMatch(expiryScript, /prompt\s*\(\s*["']Nhập mã SKU/);
+    assert.match(expiryScript, /window\.openProductSelectorForExpiry\s*=/);
+    assert.match(expiryScript, /window\.closeProductSelectorForExpiry\s*=/);
+    assert.match(expiryScript, /window\.filterExpiryProductCatalog\s*=/);
+    assert.match(expiryScript, /window\.selectProductForExpiry\s*=/);
+    assert.match(expiryScript, /getExpiryMasterProductsList\(\)/);
+});
+
+test('food safety 3-step inspection module parses, binds tables, modals and GAS sync APIs', () => {
+    const loungeScript = readScript('js_module_lounge.html');
+    assert.doesNotThrow(() => new Function(loungeScript));
+
+    // Client controller exports and state
+    assert.match(loungeScript, /window\.initLoungeFoodSafetyScreen\s*=/);
+    assert.match(loungeScript, /window\.loadLoungeFoodSafetyData\s*=/);
+    assert.match(loungeScript, /window\.renderFoodSafetyStep1\s*=/);
+    assert.match(loungeScript, /window\.renderFoodSafetyStep2\s*=/);
+    assert.match(loungeScript, /window\.renderFoodSafetyStep3\s*=/);
+    assert.match(loungeScript, /window\.saveCurrentStep1ToSheet\s*=/);
+    assert.match(loungeScript, /window\.printCurrentLoungeFoodSafetyLog\s*=/);
+    assert.match(loungeScript, /window\.foodSafetyState\s*=/);
+    assert.match(loungeScript, /window\.openAddFoodSafetyStep1Modal\s*=/);
+    assert.match(loungeScript, /window\.confirmAddFoodSafetyStep1\s*=/);
+    assert.match(loungeScript, /window\.deleteFoodSafetyStep1\s*=/);
+    assert.match(loungeScript, /window\.openAddFoodSafetyStep2Modal\s*=/);
+    assert.match(loungeScript, /window\.confirmAddFoodSafetyStep2\s*=/);
+    assert.match(loungeScript, /window\.deleteFoodSafetyStep2\s*=/);
+    assert.match(loungeScript, /window\.updateStep2Field\s*=/);
+    assert.match(loungeScript, /window\.updateStep2Name\s*=/);
+    assert.match(loungeScript, /window\.updateStep2Qty\s*=/);
+
+    // Modal & View HTML components
+    const loungeModalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
+    assert.match(loungeModalHtml, /id="loungeFoodSafetyDateInput"/);
+    assert.match(loungeModalHtml, /id="fsStep1TableBody"/);
+    assert.match(loungeModalHtml, /id="fsStep2TableBody"/);
+    assert.match(loungeModalHtml, /id="fsStep3TableBody"/);
+    assert.match(loungeModalHtml, /id="modalAddFoodSafetyStep1"/);
+    assert.match(loungeModalHtml, /id="modalAddFoodSafetyStep2"/);
+    assert.match(loungeModalHtml, /loadLoungeFoodSafetyData\(\)/);
+    assert.match(loungeModalHtml, /saveCurrentStep1ToSheet\(\)/);
+    assert.match(loungeModalHtml, /printCurrentLoungeFoodSafetyLog\(\)/);
+
+    // Backend Apps Script handlers
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+    assert.match(codeGs, /function getDailyFoodSafetyData\(/);
+    assert.match(codeGs, /function updateDailyFoodSafetyLog\(/);
+});
+
+test('lounge module eliminates hardcoded mock/seed data and standardizes dynamic data binding', () => {
+    const loungeScript = readScript('js_module_lounge.html');
+
+    // 1. Verify hardcoded demo products, raw materials, and recipes arrays are empty/dynamic
+    assert.match(loungeScript, /const LOUNGE_MENU_DATABASE\s*=\s*\[\s*\];/);
+    assert.doesNotMatch(loungeScript, /LNG-CF01/);
+    assert.doesNotMatch(loungeScript, /NVL-001/);
+    assert.doesNotMatch(loungeScript, /RCP-01/);
+
+    // 2. Verify all 18 tables start clean (available, no pre-seated mock guests)
+    assert.doesNotMatch(loungeScript, /status:\s*['"]occupied['"]/);
+    assert.doesNotMatch(loungeScript, /status:\s*['"]billing['"]/);
+    assert.doesNotMatch(loungeScript, /status:\s*['"]reserved['"]/);
+    assert.match(loungeScript, /currentLoungeOrder\s*=\s*\[\s*\];/);
+
+    // 3. Verify Food Safety has no hardcoded Oct 24, 2026 mock items (F202396, SadoEco)
+    assert.doesNotMatch(loungeScript, /F202396/);
+    assert.doesNotMatch(loungeScript, /seedStep1\s*=/);
+    assert.match(loungeScript, /window\.clearAndInitFoodSafetyData\s*=/);
+
+    // 4. Verify Subsystem Loaders and Exports for dynamic Stock & BOM Recipes
+    assert.match(loungeScript, /window\.loadLoungeStockData\s*=/);
+    assert.match(loungeScript, /window\.renderLoungeStockTable\s*=/);
+    assert.match(loungeScript, /window\.loadLoungeRecipesFromBOM\s*=/);
+    assert.match(loungeScript, /window\.renderLoungeRecipes\s*=/);
+    assert.match(loungeScript, /window\.loungeStockStore\s*=/);
+    assert.match(loungeScript, /window\.loungeRecipesStore\s*=/);
+
+    // 5. Verify modal_lounge.html overview dynamic counter IDs
+    const loungeModalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
+    assert.match(loungeModalHtml, /id="loungeOverviewMenuCount"/);
+    assert.match(loungeModalHtml, /id="loungeOverviewTableCount"/);
+    assert.match(loungeModalHtml, /id="loungeOverviewStockCount"/);
+    assert.match(loungeModalHtml, /id="loungeOverviewRecipeCount"/);
+});
+
+test('dashboard original layout restored and AI Assistant high stacking context', () => {
+    // 1. Verify CSS rules exist for dashboard and AI assistant
+    const cssBase = fs.readFileSync(path.join(__dirname, '..', 'css_base.html'), 'utf8');
+    assert.match(cssBase, /\.hub-3col-grid\b/);
+    assert.match(cssBase, /#dashboardHubLayer\s*\{[^}]*z-index:\s*99990;/);
+
+    const cssAi = fs.readFileSync(path.join(__dirname, '..', 'css_ai_assistant.html'), 'utf8');
+    assert.match(cssAi, /#agAiLauncher\s*\{[^}]*z-index:\s*999999\s*!important;/);
+    assert.match(cssAi, /#agAiPanel\s*\{[^}]*z-index:\s*999999\s*!important;/);
+
+    // 2. Verify view_dashboard_hub.html contains restored original 3-column rows and AI triggers
+    const hubView = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
+    assert.match(hubView, /class="hub-3col-grid"/);
+    assert.match(hubView, /id="hubUpcomingTitle"/);
+    assert.match(hubView, /id="hubAssignmentsContainer"/);
+    assert.match(hubView, /id="hubCalendarMonthYear"/);
+    assert.match(hubView, /id="hubCalendarWeekStrip"/);
+    assert.match(hubView, /id="hubTasksContainer"/);
+    assert.match(hubView, /id="hubMeetingDate"/);
+    assert.match(hubView, /hubOpenQuickCreate\(\)/);
+    assert.match(hubView, /openDeliveryModal\(\)/);
+    assert.match(hubView, /toggleAgAiPanel\(\)/);
+
+    // 3. Verify js_module_auth.html exports all required widget management functions
+    const authScript = readScript('js_module_auth.html');
+    assert.match(authScript, /const DASHBOARD_AVAILABLE_WIDGETS\s*=/);
+    assert.match(authScript, /const DASHBOARD_PRESETS\s*=/);
+    assert.match(authScript, /function getCurrentDashboardAccount\(/);
+    assert.match(authScript, /function getAccountDashboardWidgets\(/);
+    assert.match(authScript, /function saveAccountDashboardWidgets\(/);
+    assert.match(authScript, /function renderCustomizedDashboardWidgets\(/);
+    assert.match(authScript, /function hubRemoveWidget\(/);
+    assert.match(authScript, /function hubAddWidget\(/);
+    assert.match(authScript, /function applyWidgetPreset\(/);
+    assert.match(authScript, /function resetAccountDashboardWidgets\(/);
+
+    // 4. Test account-specific persistence isolation in sandboxed VM
+    const mockLocalStorage = new Map();
+    const sandbox = {
+        currentUser: 'cashier_user_01',
+        localStorage: {
+            getItem: (k) => mockLocalStorage.get(k) || null,
+            setItem: (k, v) => mockLocalStorage.set(k, String(v)),
+            removeItem: (k) => mockLocalStorage.delete(k)
+        },
+        document: {
+            getElementById: () => null,
+            querySelectorAll: () => [],
+            body: { classList: { contains: () => false, add: () => {}, remove: () => {} } }
+        },
+        window: {}
+    };
+    sandbox.window = sandbox;
+
+    vm.createContext(sandbox);
+    // Execute snippet extracting the widget logic
+    const extractRegex = /\/\/ --- CUSTOMIZABLE DASHBOARD WIDGETS CONTROLLER[\s\S]*?window\.DASHBOARD_PRESETS = DASHBOARD_PRESETS;/;
+    const match = authScript.match(extractRegex);
+    assert.ok(match, 'Widget controller block must be present');
+    vm.runInContext(match[0], sandbox);
+
+    // Validate 12 available visual widgets
+    assert.equal(sandbox.DASHBOARD_AVAILABLE_WIDGETS.length, 12);
+    const widgetIds = sandbox.DASHBOARD_AVAILABLE_WIDGETS.map(w => w.id);
+    assert.ok(widgetIds.includes('notifications'));
+    assert.ok(widgetIds.includes('today_tasks'));
+    assert.ok(widgetIds.includes('calendar_timeline'));
+    assert.ok(widgetIds.includes('gauges_performance'));
+    assert.ok(widgetIds.includes('board_meeting'));
+    assert.ok(widgetIds.includes('quick_pos'));
+    assert.ok(widgetIds.includes('fefo_expiry'));
+    assert.ok(widgetIds.includes('minmax_po'));
+    assert.ok(widgetIds.includes('inventory_stock'));
+    assert.ok(widgetIds.includes('food_safety_fast'));
+    assert.ok(widgetIds.includes('lounge_hero'));
+    assert.ok(widgetIds.includes('assignments'));
+
+    // Test account 1 customization
+    sandbox.currentUser = 'store_hanoi_center';
+    let hanoiWidgets = sandbox.getAccountDashboardWidgets();
+    assert.ok(hanoiWidgets.length > 0);
+    sandbox.saveAccountDashboardWidgets(['notifications', 'today_tasks', 'fefo_expiry']);
+
+    // Test account 2 customization
+    sandbox.currentUser = 'store_syrena';
+    sandbox.saveAccountDashboardWidgets(['quick_pos', 'lounge_hero', 'food_safety_fast']);
+
+    // Check account 1 remains unchanged (isolated)
+    sandbox.currentUser = 'store_hanoi_center';
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['notifications', 'today_tasks', 'fefo_expiry']);
+
+    // Check account 2 remains unchanged (isolated)
+    sandbox.currentUser = 'store_syrena';
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['quick_pos', 'lounge_hero', 'food_safety_fast']);
+
+    // Test add and remove for store_syrena
+    sandbox.hubAddWidget('minmax_po');
+    assert.ok(sandbox.getAccountDashboardWidgets().includes('minmax_po'));
+    sandbox.hubRemoveWidget('quick_pos');
+    assert.ok(!sandbox.getAccountDashboardWidgets().includes('quick_pos'));
+});
+
+test('retail POS client script parses cleanly, exports all window functions, and avoids Apps Script HTML Service truncation traps', () => {
+    const posScript = readScript('js_module_retail_pos.html');
+    assert.doesNotThrow(() => new Function(posScript), 'js_module_retail_pos.html must parse with zero syntax errors');
+
+    // Apps Script HTML Service string safety: ensure no raw :// or unescaped // in string literals
+    const lines = posScript.split('\n');
+    lines.forEach((line, idx) => {
+        if (line.includes('http://') || line.includes('https://')) {
+            assert.fail(`Line ${idx + 1} contains raw protocol literal: ${line.trim()}`);
+        }
+    });
+
+    const mockStorage = new Map();
+    const sandbox = {
+        localStorage: {
+            getItem: (k) => mockStorage.get(k) || null,
+            setItem: (k, v) => mockStorage.set(k, String(v)),
+            removeItem: (k) => mockStorage.delete(k)
+        },
+        sessionStorage: {
+            getItem: (k) => mockStorage.get(k) || null,
+            setItem: (k, v) => mockStorage.set(k, String(v)),
+            removeItem: (k) => mockStorage.delete(k)
+        },
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null,
+            querySelectorAll: () => [],
+            querySelector: () => null,
+            body: { classList: { add: () => {}, remove: () => {} } }
+        },
+        addEventListener: () => {},
+        window: {}
+    };
+    sandbox.window = sandbox;
+
+    vm.createContext(sandbox);
+    assert.doesNotThrow(() => vm.runInContext(posScript, sandbox), 'IIFE execution must not throw ReferenceError or syntax errors');
+
+    const expectedFunctions = [
+        'switchRposMainTab',
+        'handleRposSearch',
+        'rposOpenVatInvoiceModal',
+        'rposProcessPayment',
+        'rposCheckManagerAuth',
+        'syncRposUserDropdownUI',
+        'rposToggleUserDropdown',
+        'openRetailPosWorkspace',
+        'isRposAdminUser',
+        'buildVietQrImageUrl',
+        'initRetailPosWorkspace',
+        'rposSelectLine',
+        'changeRposCatalogPage',
+        'filterCatalogBySector',
+        'filterCatalogByCategory',
+        'filterRposCatalogProducts',
+        'switchRposStore',
+        'rposAddProductToCart',
+        'switchRposRibbon',
+        'rposNumpadPress',
+        'rposApplyNumpadQuantity',
+        'rposSubmitPin',
+        'rposSetCashGiven',
+        'rposSubmitCashPayment',
+        'rposConfirmBankTransferPayment',
+        'rposRenderK80ThermalBill',
+        'rposPrintK80Direct',
+        'rposStartNewTransaction',
+        'closeRposModal',
+        'openRposModal',
+        'openRposCustomerModal',
+        'rposSelectCustomer'
+    ];
+
+    expectedFunctions.forEach(fnName => {
+        assert.equal(typeof sandbox[fnName], 'function', `${fnName} must be defined as a function on window`);
+    });
+
+    // Verify buildVietQrImageUrl constructs a valid VietQR endpoint without raw // in source
+    const qrUrl = sandbox.buildVietQrImageUrl('970422', '123456789', 500000, 'POS TEST', 'ANNAM GOURMET');
+    assert.ok(qrUrl.startsWith('https://img.vietqr.io/image/970422-123456789-compact2.png'));
+    assert.match(qrUrl, /amount=500000/);
+    assert.match(qrUrl, /addInfo=POS%20TEST/);
+    assert.match(qrUrl, /accountName=ANNAM%20GOURMET/);
+});
+
+test('Config_System table and dynamic configuration are referenced on startup, contracts, POS, and delivery notes', () => {
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+    const coreScript = readScript('js_core.html');
+    const posScript = readScript('js_module_retail_pos.html');
+    const settingsScript = readScript('js_module_settings.html');
+    const salesScript = readScript('js_module_sales.html');
+
+    // 1. Backend code.gs verification
+    assert.match(codeGs, /const SYSTEM_CONFIG_SHEET = 'Config_System';/);
+    assert.match(codeGs, /function getSystemConfig\(\)/);
+    assert.match(codeGs, /function saveSystemConfig\(config\)/);
+    assert.match(codeGs, /Config_System/);
+
+    // 2. Client core startup loading
+    assert.match(coreScript, /window\.systemConfig\s*=/);
+    assert.match(coreScript, /function applySystemConfigToClient\(cfg\)/);
+    assert.match(coreScript, /google\.script\.run\.withSuccessHandler\(\s*sysCfg\s*=>/);
+    assert.match(coreScript, /getSystemConfig\(\)/);
+
+    // 3. Retail POS receipt references window.systemConfig
+    assert.match(posScript, /window\.systemConfig/);
+    assert.match(posScript, /sysCfg\.companyName/);
+    assert.match(posScript, /sysCfg\.tradeName/);
+    assert.match(posScript, /sysCfg\.taxCode/);
+    assert.match(posScript, /sysCfg\.phone/);
+    assert.match(posScript, /sysCfg\.printSlogan/);
+    assert.match(posScript, /sysCfg\.printFooter/);
+
+    // 4. Delivery note references window.systemConfig
+    assert.match(settingsScript, /window\.systemConfig/);
+    assert.match(settingsScript, /function renderDeliveryPDF\(data\)/);
+    assert.match(settingsScript, /cfg\.companyName/);
+    assert.match(settingsScript, /cfg\.legalRep/);
+    assert.match(settingsScript, /saveSystemConfig/);
+
+    // 5. Sales contracts reference window.systemConfig for Bên A
+    assert.match(salesScript, /function printSalesContractA4\(contractNo\)/);
+    assert.match(salesScript, /window\.systemConfig/);
+    assert.match(salesScript, /BÊN A \(BÊN BÁN\)/);
+    assert.match(salesScript, /printSalesContractA4\('\$\{c\.contractNo\}'\)/);
+    assert.match(salesScript, /window\.printSalesContractA4\s*=\s*printSalesContractA4/);
+
+    // 6. Test evaluation of printSalesContractA4 and K80 receipt builder in VM
+    const mockWindow = {
+        systemConfig: {
+            companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
+            englishName: "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED",
+            tradeName: "ANNAM GOURMET HANOI CENTRE",
+            taxCode: "0311187079",
+            address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học",
+            phone: "0914 728 855",
+            email: "finance@annam-gourmet.vn",
+            website: "https://annam-gourmet.vn",
+            legalRep: "Nguyễn Minh Quang",
+            repTitle: "Tổng Giám Đốc",
+            repId: "001095012345",
+            bankAccount: "0909123456",
+            bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
+            slogan: "Thực phẩm nhập khẩu cao cấp",
+            footer: "Cảm ơn Quý Khách - Hẹn Gặp Lại!"
+        },
+        open: (url, target, features) => ({
+            document: {
+                written: '',
+                write(html) { this.written += html; },
+                close() {}
+            },
+            focus() {},
+            print() {}
+        })
+    };
+
+    const salesContext = {
+        window: mockWindow,
+        document: {
+            getElementById: () => null
+        },
+        formatCurrency: n => n,
+        fmtVND: n => `${n} đ`,
+        salesContractsData: [
+            { contractNo: 'HĐ-2026/01-METROPOLE', customer: 'Khách sạn Metropole Hanoi', signDate: '15/01/2026', validUntil: '31/12/2026', value: 1200000000, paid: 850000000, status: 'ACTIVE' }
+        ],
+        setTimeout: () => {}
+    };
+
+    vm.createContext(salesContext);
+    vm.runInContext(salesScript, salesContext);
+
+    assert.equal(typeof salesContext.window.printSalesContractA4, 'function');
+    salesContext.window.printSalesContractA4('HĐ-2026/01-METROPOLE');
 });
