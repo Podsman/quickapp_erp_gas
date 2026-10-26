@@ -945,3 +945,76 @@ function purchaseOrderRecordToObject_(row) {
   });
   return result;
 }
+
+function purchaseGetApAging(token) {
+  try {
+    var ordersRes = purchaseGetOrders(token);
+    var orders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
+    var vendorDebtMap = {};
+
+    orders.forEach(function(po) {
+      if (po.status !== 'DONE' && po.status !== 'CANCELLED') {
+        var vCode = po.vendorCode || 'NCC_UNKNOWN';
+        if (!vendorDebtMap[vCode]) {
+          vendorDebtMap[vCode] = {
+            code: vCode,
+            name: po.vendorName || vCode,
+            total: 0,
+            current: 0,
+            overdue30: 0,
+            overdue60: 0,
+            overdue90: 0,
+            dueDate: po.deliveryDate || '30/11/2026',
+            statusBadge: '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Trong hạn</span>'
+          };
+        }
+        var amt = Number(po.grandTotal) || 0;
+        vendorDebtMap[vCode].total += amt;
+        vendorDebtMap[vCode].current += amt;
+      }
+    });
+
+    var debtList = Object.values(vendorDebtMap);
+    return purchaseResult_(true, 'OK', 'Tải báo cáo tuổi nợ NCC thành công.', debtList);
+  } catch (e) {
+    return purchaseResult_(false, 'ERROR', 'Lỗi tải tuổi nợ NCC: ' + e.message, []);
+  }
+}
+
+function purchaseGetReceivingSchedule(token) {
+  try {
+    var ordersRes = purchaseGetOrders(token);
+    var orders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
+    var scheduleItems = [];
+
+    orders.forEach(function(po) {
+      if (['PENDING', 'APPROVED', 'SHIPPING'].includes(po.status)) {
+        var statusColor = 'bg-amber-100 text-amber-800 border-amber-300';
+        var statusText = 'LÊN KẾ HOẠCH';
+        if (po.status === 'APPROVED') {
+          statusColor = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+          statusText = 'SẴN SÀNG NHẬN';
+        } else if (po.status === 'SHIPPING') {
+          statusColor = 'bg-purple-100 text-purple-800 border-purple-300';
+          statusText = 'ĐANG TRÊN ĐƯỜNG';
+        }
+
+        scheduleItems.push({
+          date: po.deliveryDate || po.orderDate || 'Hôm nay',
+          time: '08:00 AM',
+          poNumber: po.orderNumber,
+          vendor: po.vendorName,
+          warehouse: po.warehouse,
+          driver: po.contactPerson ? ('LH: ' + po.contactPerson + ' (' + (po.phone || '') + ')') : 'Tài xế giao hàng NCC',
+          status: statusText,
+          statusColor: statusColor
+        });
+      }
+    });
+
+    return purchaseResult_(true, 'OK', 'Tải lịch giao nhận hàng thành công.', scheduleItems);
+  } catch (e) {
+    return purchaseResult_(false, 'ERROR', 'Lỗi tải lịch giao nhận: ' + e.message, []);
+  }
+}
+

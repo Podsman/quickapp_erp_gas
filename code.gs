@@ -7013,3 +7013,43 @@ function aiQuerySheetsMasterDataRag(query, limit) {
   return querySheetsMasterDataRag(query, limit);
 }
 
+/**
+ * Khởi tạo toàn bộ CSDL và cấu trúc bảng Google Sheets cho các phân hệ ERP:
+ * - Bán hàng (Sales): SalesOrders, SalesOrderLines, SalesContracts, SalesReturns, SalesRebates, SalesConsignments, SalesBlanketOrders
+ * - Mua hàng (Purchase): PurchaseOrders, PurchaseReceipts, PurchaseActionLog
+ * - Kho vận (Warehouse): WarehouseVouchers, WarehouseVoucherLines, WarehouseLog
+ * - Kế toán & Quỹ (Accounting & Cash): CashBook, AccountingReceipts, AccountingPayments, ShiftReconciliations, BankStatements, VatInvoices
+ * - Báo cáo & BI (Reports): Đọc trực tiếp từ CSDL Sheets không dùng dữ liệu giả lập
+ */
+function setupErpMasterSheets(token) {
+  try {
+    const results = {};
+    if (typeof setupSalesBackend === 'function') {
+      results.sales = setupSalesBackend(token);
+    }
+    if (typeof setupPurchaseBackend === 'function') {
+      results.purchase = setupPurchaseBackend(token);
+    }
+    if (typeof setupWarehouseVoucherBackend === 'function') {
+      results.warehouse = setupWarehouseVoucherBackend(token);
+    }
+    if (typeof setupAccountingBackend === 'function') {
+      results.accounting = setupAccountingBackend(token);
+    }
+    if (typeof setupReportsBackend === 'function') {
+      results.reports = setupReportsBackend(token);
+    }
+
+    return {
+      success: true,
+      message: 'Đã hoàn tất cấu trúc dữ liệu toàn bộ phân hệ ERP trên Google Sheets.',
+      results: results
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Lỗi thiết lập hệ thống bảng ERP: ' + (error && error.message ? error.message : String(error))
+    };
+  }
+}
+

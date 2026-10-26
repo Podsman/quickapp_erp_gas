@@ -2580,7 +2580,50 @@
         const tbody = document.getElementById('apAgingTableBody');
         if (!tbody) return;
 
-        // Tính toán công nợ theo từng nhà cung cấp từ danh sách đơn PO
+        if (isPurchaseBackendMode()) {
+            const token = getPurchaseSessionToken();
+            tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán phân tích tuổi nợ từ sổ cái và đơn PO...</td></tr>`;
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success || !res.data) {
+                        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-rose-500">${purchaseEscapeHtml(res?.message || 'Không thể tải báo cáo công nợ')}</td></tr>`;
+                        return;
+                    }
+                    const summary = res.data.summary || {};
+                    const debtList = res.data.list || [];
+
+                    if (document.getElementById('apTotalDebt')) document.getElementById('apTotalDebt').innerText = formatVND(summary.totalDebt || 0);
+                    if (document.getElementById('apCurrentDebt')) document.getElementById('apCurrentDebt').innerText = formatVND(summary.currentDebt || 0);
+                    if (document.getElementById('apOverdue30Debt')) document.getElementById('apOverdue30Debt').innerText = formatVND(summary.overdue30Debt || 0);
+                    if (document.getElementById('apOverdue60Debt')) document.getElementById('apOverdue60Debt').innerText = formatVND(summary.overdue60Debt || 0);
+
+                    if (debtList.length === 0) {
+                        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400">Không có công nợ nhà cung cấp phát sinh.</td></tr>`;
+                        return;
+                    }
+
+                    tbody.innerHTML = debtList.map(v => `
+                        <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                            <td class="p-3 font-mono font-bold text-rose-700">${purchaseEscapeHtml(v.code)}</td>
+                            <td class="p-3 font-bold text-slate-800">${purchaseEscapeHtml(v.name)}</td>
+                            <td class="p-3 text-right font-mono font-black text-rose-700">${formatVND(v.total)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-emerald-700">${formatVND(v.current)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-amber-600">${formatVND(v.overdue30)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-orange-600">${formatVND(v.overdue60)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-red-600">${formatVND(v.overdue90)}</td>
+                            <td class="p-3 text-center text-xs font-semibold text-slate-700">${purchaseEscapeHtml(v.dueDate)}</td>
+                            <td class="p-3 text-center">${v.statusBadge || ''}</td>
+                        </tr>
+                    `).join('');
+                })
+                .withFailureHandler(err => {
+                    tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-rose-500">Lỗi tải dữ liệu công nợ: ${purchaseEscapeHtml(err?.message || err)}</td></tr>`;
+                })
+                .purchaseGetApAging(token);
+            return;
+        }
+
+        // Chế độ Offline Preview: Tính toán công nợ thực tế từ danh sách đơn PO hiện hành
         let totalDebt = 0;
         let currentDebt = 0;
         let overdue30Debt = 0;
@@ -2596,7 +2639,7 @@
                 overdue30: 0,
                 overdue60: 0,
                 overdue90: 0,
-                dueDate: '30/11/2026',
+                dueDate: 'Trong hạn',
                 statusBadge: '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Trong hạn</span>'
             };
         });
@@ -2605,28 +2648,9 @@
             if (po.status !== 'DONE' && vendorDebtMap[po.vendorCode]) {
                 const amount = po.grandTotal || 0;
                 vendorDebtMap[po.vendorCode].total += amount;
-
-                // Phân loại tuổi nợ mô phỏng thực tế
-                if (po.id === 'PO260001') {
-                    vendorDebtMap[po.vendorCode].current += amount;
-                } else if (po.id === 'PO260002') {
-                    vendorDebtMap[po.vendorCode].current += amount;
-                } else if (po.id === 'PO260003') {
-                    vendorDebtMap[po.vendorCode].current += amount;
-                } else if (po.id === 'PO260004') {
-                    vendorDebtMap[po.vendorCode].current += amount;
-                } else {
-                    vendorDebtMap[po.vendorCode].current += amount;
-                }
+                vendorDebtMap[po.vendorCode].current += amount;
             }
         });
-
-        // Thêm một số khoản nợ quá hạn mẫu cho sinh động theo chuẩn MISA
-        if (vendorDebtMap['NCC004']) {
-            vendorDebtMap['NCC004'].overdue30 = 8500000;
-            vendorDebtMap['NCC004'].total += 8500000;
-            vendorDebtMap['NCC004'].statusBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Quá hạn 15 ngày</span>';
-        }
 
         const debtList = Object.values(vendorDebtMap).filter(v => v.total > 0);
         debtList.forEach(v => {
@@ -2640,6 +2664,11 @@
         if (document.getElementById('apCurrentDebt')) document.getElementById('apCurrentDebt').innerText = formatVND(currentDebt);
         if (document.getElementById('apOverdue30Debt')) document.getElementById('apOverdue30Debt').innerText = formatVND(overdue30Debt);
         if (document.getElementById('apOverdue60Debt')) document.getElementById('apOverdue60Debt').innerText = formatVND(overdue60Debt);
+
+        if (debtList.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400">Không có công nợ nhà cung cấp phát sinh.</td></tr>`;
+            return;
+        }
 
         tbody.innerHTML = debtList.map(v => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
@@ -2682,73 +2711,88 @@
         const container = document.getElementById('receivingScheduleListContainer');
         if (!container) return;
 
-        const scheduleItems = [
-            {
-                date: 'Hôm nay (20/10/2026)',
-                time: '06:30 AM',
-                poNumber: 'PO260003',
-                vendor: 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs',
-                warehouse: 'Store Hanoi Centre',
-                driver: 'Tài xế Nguyễn Văn Long (Xe tải lạnh 29C-881.23)',
-                status: 'SẴN SÀNG NHẬN',
-                statusColor: 'bg-emerald-100 text-emerald-800 border-emerald-300'
-            },
-            {
-                date: 'Ngày mai (21/10/2026)',
-                time: '09:00 AM',
-                poNumber: 'PO260002',
-                vendor: 'Công Ty TNHH Rượu Vang Red Apron',
-                warehouse: 'S01_17 Kho Tổng Miền Bắc',
-                driver: 'Đơn vị vận chuyển Kerry Express (Xe 29H-441.90)',
-                status: 'ĐANG TRÊN ĐƯỜNG',
-                statusColor: 'bg-purple-100 text-purple-800 border-purple-300'
-            },
-            {
-                date: 'Thứ Năm (22/10/2026)',
-                time: '14:00 PM',
-                poNumber: 'PO260001',
-                vendor: 'Công Ty CP Sữa Quốc Tế Lactalis Việt Nam',
-                warehouse: 'S02_14 Kho Tổng Miền Nam',
-                driver: 'Xe container lạnh Logistics Transimex (51D-992.11)',
-                status: 'ĐÃ TIẾP NHẬN',
-                statusColor: 'bg-teal-100 text-teal-800 border-teal-300'
-            },
-            {
-                date: 'Chủ Nhật (25/10/2026)',
-                time: '10:00 AM',
-                poNumber: 'PO260004',
-                vendor: 'Công Ty TNHH Socola Cao Cấp Maison Marou',
-                warehouse: 'Store Thảo Điền Green',
-                driver: 'Giao trực tiếp từ xưởng Bến Thành',
-                status: 'LÊN KẾ HOẠCH',
-                statusColor: 'bg-amber-100 text-amber-800 border-amber-300'
-            }
-        ];
+        if (isPurchaseBackendMode()) {
+            const token = getPurchaseSessionToken();
+            container.innerHTML = `<div class="p-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải thời khóa biểu nhận hàng từ hệ thống...</div>`;
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success || !Array.isArray(res.data)) {
+                        container.innerHTML = `<div class="p-8 text-center text-rose-500">${purchaseEscapeHtml(res?.message || 'Không thể tải lịch nhận hàng')}</div>`;
+                        return;
+                    }
+                    const scheduleItems = res.data;
+                    if (scheduleItems.length === 0) {
+                        container.innerHTML = `<div class="p-8 text-center text-slate-400">Hiện không có đơn PO nào đang chờ hoặc đang giao nhận.</div>`;
+                        return;
+                    }
+                    container.innerHTML = scheduleItems.map(item => `
+                        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                            <div class="flex items-start gap-3.5">
+                                <div class="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex flex-col items-center justify-center shrink-0 border border-teal-200">
+                                    <i class="fa-solid fa-truck text-base"></i>
+                                    <span class="text-[9px] font-bold font-mono mt-0.5">${purchaseEscapeHtml(item.time)}</span>
+                                </div>
+                                <div>
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-bold text-slate-800 text-xs">${purchaseEscapeHtml(item.date)}</span>
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-50 text-sky-800 border border-sky-200">${purchaseEscapeHtml(item.poNumber)}</span>
+                                    </div>
+                                    <div class="font-bold text-sm text-[#1a4d2e] mt-0.5">${purchaseEscapeHtml(item.vendor)}</div>
+                                    <div class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-3">
+                                        <span><i class="fa-solid fa-warehouse text-slate-400 mr-1"></i>${purchaseEscapeHtml(item.warehouse)}</span>
+                                        <span><i class="fa-solid fa-id-card text-slate-400 mr-1"></i>${purchaseEscapeHtml(item.driver)}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-3 shrink-0">
+                                <span class="px-3 py-1 rounded-full text-xs font-bold border ${item.statusColor}">
+                                    ${purchaseEscapeHtml(item.status)}
+                                </span>
+                                <button type="button" onclick="createReceiptFromPoId('${purchaseEscapeHtml(item.poNumber)}')" class="px-3.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer">
+                                    <i class="fa-solid fa-box-archive"></i> Nhập kho
+                                </button>
+                            </div>
+                        </div>
+                    `).join('');
+                })
+                .withFailureHandler(err => {
+                    container.innerHTML = `<div class="p-8 text-center text-rose-500">Lỗi tải lịch giao nhận: ${purchaseEscapeHtml(err?.message || err)}</div>`;
+                })
+                .purchaseGetReceivingSchedule(token);
+            return;
+        }
 
-        container.innerHTML = scheduleItems.map(item => `
+        // Chế độ Offline Preview: Lập lịch từ các đơn PO trong purchaseOrdersList
+        const activePos = purchaseOrdersList.filter(po => po.status === 'APPROVED' || po.status === 'SHIPPING');
+        if (activePos.length === 0) {
+            container.innerHTML = `<div class="p-8 text-center text-slate-400">Không có đơn mua hàng nào đang trong lịch trình giao nhận.</div>`;
+            return;
+        }
+
+        container.innerHTML = activePos.map(po => `
             <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div class="flex items-start gap-3.5">
                     <div class="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex flex-col items-center justify-center shrink-0 border border-teal-200">
                         <i class="fa-solid fa-truck text-base"></i>
-                        <span class="text-[9px] font-bold font-mono mt-0.5">${item.time}</span>
+                        <span class="text-[9px] font-bold font-mono mt-0.5">08:00 AM</span>
                     </div>
                     <div>
                         <div class="flex items-center gap-2">
-                            <span class="font-bold text-slate-800 text-xs">${item.date}</span>
-                            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-50 text-sky-800 border border-sky-200">${item.poNumber}</span>
+                            <span class="font-bold text-slate-800 text-xs">${purchaseEscapeHtml(po.deliveryDate || po.orderDate)}</span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-50 text-sky-800 border border-sky-200">${purchaseEscapeHtml(po.orderNumber)}</span>
                         </div>
-                        <div class="font-bold text-sm text-[#1a4d2e] mt-0.5">${item.vendor}</div>
+                        <div class="font-bold text-sm text-[#1a4d2e] mt-0.5">${purchaseEscapeHtml(po.vendorName)}</div>
                         <div class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-3">
-                            <span><i class="fa-solid fa-warehouse text-slate-400 mr-1"></i>${item.warehouse}</span>
-                            <span><i class="fa-solid fa-id-card text-slate-400 mr-1"></i>${item.driver}</span>
+                            <span><i class="fa-solid fa-warehouse text-slate-400 mr-1"></i>${purchaseEscapeHtml(po.warehouse)}</span>
+                            <span><i class="fa-solid fa-id-card text-slate-400 mr-1"></i>${purchaseEscapeHtml(po.contactPerson || 'Giao theo đơn PO')}</span>
                         </div>
                     </div>
                 </div>
                 <div class="flex items-center gap-3 shrink-0">
-                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${item.statusColor}">
-                        ${item.status}
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${po.status === 'SHIPPING' ? 'bg-purple-100 text-purple-800 border-purple-300' : 'bg-blue-100 text-blue-800 border-blue-300'}">
+                        ${po.status === 'SHIPPING' ? 'ĐANG GIAO HÀNG' : 'ĐÃ PHÊ DUYỆT'}
                     </span>
-                    <button type="button" onclick="createReceiptFromPoId('${item.poNumber}')" class="px-3.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer">
+                    <button type="button" onclick="createReceiptFromPoId('${purchaseEscapeHtml(po.id || po.orderNumber)}')" class="px-3.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-2xs transition cursor-pointer">
                         <i class="fa-solid fa-box-archive"></i> Nhập kho
                     </button>
                 </div>
