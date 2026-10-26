@@ -101,6 +101,12 @@ class MockSpreadsheet {
             { code: 'F132080', name: 'Bơ Lạt Tươi Nhập Khẩu', qty: 1, price: 145000 },
             { code: 'CB130313', name: 'Trà Bá Tước Hữu Cơ', qty: 1, price: 150000 }
         ])]);
+
+        // WarehouseLog sheet
+        const whLog = this.insertSheet('WarehouseLog');
+        whLog.appendRow(['Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity', 'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp']);
+        whLog.appendRow(['2026-10-20 08:00:00', 'IMPORT', 'F132080', 'Bơ Lạt Tươi Nhập Khẩu', 'Hộp', 100, 'admin', 'Hanoi Centre', 'Dalat GAPs', 'Nhập kho ban đầu', '2026-10-20', 'COMPLETED', 'Dalat GAPs']);
+        whLog.appendRow(['2026-10-20 08:00:00', 'IMPORT', 'CB130313', 'Trà Bá Tước Hữu Cơ', 'PCS', 50, 'admin', 'Hanoi Centre', 'Dalat GAPs', 'Nhập kho ban đầu', '2026-10-20', 'COMPLETED', 'Dalat GAPs']);
     }
 
     addUser(username, role, store, status, allowedStores) {
@@ -114,6 +120,8 @@ class MockSpreadsheet {
     }
 
     getSheetByName(name) { return this.sheets.get(name) || null; }
+    getSheets() { return Array.from(this.sheets.values()); }
+    getUrl() { return 'https://docs.google.com/spreadsheets/d/mock-erp-id/edit'; }
     insertSheet(name) {
         const sheet = new MockSheet(name);
         this.sheets.set(name, sheet);
@@ -189,6 +197,12 @@ function createHarness() {
     vm.runInContext(codeGs, context);
 
     // Load backends
+    const purchaseGs = fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8');
+    vm.runInContext(purchaseGs, context);
+
+    const whGs = fs.readFileSync(path.join(__dirname, '..', 'warehouse_voucher_backend.gs'), 'utf8');
+    vm.runInContext(whGs, context);
+
     const salesGs = fs.readFileSync(path.join(__dirname, '..', 'sales_backend.gs'), 'utf8');
     vm.runInContext(salesGs, context);
 
@@ -198,10 +212,29 @@ function createHarness() {
     const rptGs = fs.readFileSync(path.join(__dirname, '..', 'reports_backend.gs'), 'utf8');
     vm.runInContext(rptGs, context);
 
+    const posGs = fs.readFileSync(path.join(__dirname, '..', 'retail_pos_backend.gs'), 'utf8');
+    vm.runInContext(posGs, context);
+
+    const schemasGs = fs.readFileSync(path.join(__dirname, '..', 'schemas_backend.gs'), 'utf8');
+    vm.runInContext(schemasGs, context);
+
+    const prodGs = fs.readFileSync(path.join(__dirname, '..', 'production_backend.gs'), 'utf8');
+    vm.runInContext(prodGs, context);
+
+    const taxGs = fs.readFileSync(path.join(__dirname, '..', 'tax_backend.gs'), 'utf8');
+    vm.runInContext(taxGs, context);
+
+    const sysGs = fs.readFileSync(path.join(__dirname, '..', 'system_backend.gs'), 'utf8');
+    vm.runInContext(sysGs, context);
+
     return { context, spreadsheet };
 }
 
 function session(context, username) {
+    if (typeof context.createPurchaseSession_ === 'function') {
+        return context.createPurchaseSession_(username);
+    }
+    const token = crypto.createHash('sha256').update(username + '-' + Date.now()).digest('hex');
     const userRow = context.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Users').values
         .find(r => r[0] === username);
     const payload = {
@@ -212,7 +245,7 @@ function session(context, username) {
         exp: Date.now() + 3600000
     };
     const serialized = JSON.stringify(payload);
-    const token = Buffer.from(serialized).toString('base64');
+    context.CacheService.getScriptCache().put(`purchase_session_${token}`, serialized);
     context.CacheService.getScriptCache().put(`session_${token}`, serialized);
     return token;
 }
@@ -414,3 +447,270 @@ test('Client module scripts (Sales, Accounting, Reports) parse and contain zero 
     assert.ok(!rptScript.includes("const revenueTimeData = ["), 'Mock revenue time array must be eliminated');
     assert.ok(!rptScript.includes("const topProductsData = ["), 'Mock top products array must be eliminated');
 });
+
+test('Schemas backend: standardized schema registry and table creation across all 5 enterprise modules', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    const setup = context.setupSchemasBackend(adminToken);
+    assert.equal(setup.success, true);
+    assert.ok(spreadsheet.getSheetByName('BOM_Header'));
+    assert.ok(spreadsheet.getSheetByName('BOM_Lines'));
+    assert.ok(spreadsheet.getSheetByName('ProductionOrders'));
+    assert.ok(spreadsheet.getSheetByName('ProductionOrderLines'));
+    assert.ok(spreadsheet.getSheetByName('TaxDeclarations'));
+    assert.ok(spreadsheet.getSheetByName('TaxPayments'));
+    assert.ok(spreadsheet.getSheetByName('Config_System'));
+    assert.ok(spreadsheet.getSheetByName('AuditLog'));
+    assert.ok(spreadsheet.getSheetByName('DataBackups'));
+    assert.ok(spreadsheet.getSheetByName('StoreConfigs'));
+
+    const registryRes = context.getErpSchemaRegistry(adminToken);
+    assert.equal(registryRes.success, true);
+    assert.ok(registryRes.schemas.BOM_Header);
+    assert.ok(registryRes.schemas.TaxDeclarations);
+    assert.ok(registryRes.schemas.Config_System);
+    assert.ok(registryRes.schemas.RetailPOSSales);
+});
+
+test('Production backend: BOM studio, production order lifecycle, automated WarehouseLog deduction, and MRP planning', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    // 1. Setup production backend
+    context.setupProductionBackend(adminToken);
+
+    // 2. Save BOM definition
+    const saveBomRes = context.productionSaveBom(adminToken, {
+        productSku: 'HAMPER-ROYAL',
+        productName: 'Giỏ Quà Hoàng Gia Tết 2026',
+        version: 'v1.0',
+        lines: [
+            { materialSku: 'F132080', materialName: 'Bơ Lạt Tươi Nhập Khẩu', materialQty: 2, unit: 'Hộp', scrapPercentage: 0 },
+            { materialSku: 'CB130313', materialName: 'Trà Bá Tước Hữu Cơ', materialQty: 1, unit: 'PCS', scrapPercentage: 5 }
+        ]
+    });
+    assert.equal(saveBomRes.success, true);
+    assert.ok(saveBomRes.bomCode);
+
+    // 3. Get BOMs
+    const bomsRes = context.productionGetBoms(adminToken);
+    assert.equal(bomsRes.success, true);
+    const bom = bomsRes.data.find(b => b.productSku === 'HAMPER-ROYAL');
+    assert.ok(bom);
+    assert.equal(bom.lines.length, 2);
+
+    // 4. Create Production Order
+    const saveOrderRes = context.productionSaveOrder(adminToken, {
+        productSku: 'HAMPER-ROYAL',
+        plannedQty: 10,
+        branch: 'Hanoi Centre',
+        notes: 'Sản xuất đóng gói đợt 1'
+    });
+    assert.equal(saveOrderRes.success, true);
+    assert.ok(saveOrderRes.orderNo);
+
+    // 5. Query Production Orders
+    const ordersRes = context.productionGetOrders(adminToken);
+    assert.equal(ordersRes.success, true);
+    const order = ordersRes.data.find(o => o.orderNo === saveOrderRes.orderNo);
+    assert.ok(order);
+    assert.equal(order.plannedQty, 10);
+    assert.equal(order.lines.length, 2);
+
+    // 6. Complete Production Order -> deduct components and add finished product to WarehouseLog
+    const compRes = context.productionCompleteOrder(adminToken, order.orderNo, 10);
+    assert.equal(compRes.success, true);
+    assert.equal(compRes.finishedQty, 10);
+
+    const whLogSheet = spreadsheet.getSheetByName('WarehouseLog');
+    const whRows = whLogSheet.getDataRange().getValues();
+    const exportLines = whRows.filter(r => r[1] === 'EXPORT' && String(r[9]).includes(order.orderNo));
+    assert.equal(exportLines.length, 2, 'Must create 2 export lines for the 2 BOM components');
+
+    const importLine = whRows.find(r => r[1] === 'IMPORT' && r[2] === 'HAMPER-ROYAL' && String(r[9]).includes(order.orderNo));
+    assert.ok(importLine, 'Must create import line for finished hamper product');
+    assert.equal(importLine[5], 10, 'Imported quantity must match finishedQty');
+
+    // 7. MRP calculation (Make-to-stock MTS)
+    const mrpRes = context.productionCalculateMrp(adminToken, {
+        planningMode: 'MTS',
+        productSku: 'HAMPER-ROYAL',
+        forecastQty: 20
+    });
+    assert.equal(mrpRes.success, true);
+    assert.equal(mrpRes.productSku, 'HAMPER-ROYAL');
+    assert.equal(mrpRes.materials.length, 2);
+    assert.ok(mrpRes.materials[0].grossRequired > 0);
+
+    // 8. Delete BOM
+    const delRes = context.productionDeleteBom(adminToken, bom.bomCode);
+    assert.equal(delRes.success, true);
+});
+
+test('Tax backend: Treasury items catalog, Declarations, Payments, VAT Output calculation, and live MST lookup', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    context.setupTaxBackend(adminToken);
+
+    // 1. Treasury items catalog (Circular 324 & Circular 80)
+    const itemsRes = context.taxGetTreasuryItems();
+    assert.equal(itemsRes.success, true);
+    assert.ok(itemsRes.data.some(t => t.code === '1701'));
+    assert.ok(itemsRes.data.some(t => t.code === '1052'));
+    assert.ok(itemsRes.data.some(t => t.code === '1001'));
+    assert.ok(itemsRes.data.some(t => t.code === '2862'));
+
+    // 2. Save Tax Declaration
+    const saveDecl = context.taxSaveDeclaration(adminToken, {
+        taxType: 'GTGT',
+        period: 'Q1-2026',
+        year: 2026,
+        revenue8: 100000000,
+        tax8: 8000000,
+        totalTaxPayable: 8000000,
+        notes: 'Tờ khai thuế GTGT Q1/2026 theo TT80'
+    });
+    assert.equal(saveDecl.success, true);
+    assert.ok(saveDecl.declarationCode);
+
+    // 3. Get Declarations
+    const declsRes = context.taxGetDeclarations(adminToken);
+    assert.equal(declsRes.success, true);
+    assert.ok(declsRes.data.some(d => d.period === 'Q1-2026'));
+
+    // 4. Save Tax Payment
+    const savePay = context.taxSavePayment(adminToken, {
+        treasuryItemCode: '1701',
+        period: 'Q1-2026',
+        amount: 8000000,
+        referenceNo: 'GNT-20260120-01',
+        notes: 'Nộp thuế GTGT vào KBNN Hoàn Kiếm'
+    });
+    assert.equal(savePay.success, true);
+
+    // 5. Get Payments
+    const paysRes = context.taxGetPayments(adminToken);
+    assert.equal(paysRes.success, true);
+    assert.ok(paysRes.data.some(p => p.treasuryItemCode === '1701' && p.amount === 8000000));
+
+    // 6. Live Partner MST lookup from Partners sheet
+    const taxLookupFound = context.taxLookupCompanyByMst(adminToken, '0100100100');
+    assert.equal(taxLookupFound.success, true);
+    assert.equal(taxLookupFound.found, true);
+    assert.equal(taxLookupFound.name, 'Khách Sạn Metropole Hanoi');
+
+    const taxLookupNotFound = context.taxLookupCompanyByMst(adminToken, '9999999999');
+    assert.equal(taxLookupNotFound.success, true);
+    assert.equal(taxLookupNotFound.found, false, 'Unknown tax code must not return fake company name');
+
+    // 7. Compute Output VAT breakdown
+    const vatCalc = context.taxComputeOutputVat(adminToken, 'ALL');
+    assert.equal(vatCalc.success, true);
+    assert.ok(vatCalc.tongDoanhThu >= 0);
+});
+
+test('System backend: Dynamic configuration, central audit trail, and snapshot backup', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    context.setupSystemBackend(adminToken);
+
+    // 1. Dynamic configuration
+    const saveCfg = context.systemSaveConfig(adminToken, 'VAT_DEFAULT_RATE', '8%', 'Thuế', 'Thuế GTGT áp dụng mặc định');
+    assert.equal(saveCfg.success, true);
+
+    const getCfgs = context.systemGetConfigs(adminToken);
+    assert.equal(getCfgs.success, true);
+    assert.equal(getCfgs.configs['VAT_DEFAULT_RATE'], '8%');
+
+    // 2. Audit Trail
+    const saveLog = context.systemRecordAuditLog(adminToken, {
+        module: 'PRODUCTION',
+        action: 'COMPLETE_ORDER',
+        details: 'Hoàn thành lệnh sản xuất LSX-001',
+        level: 'INFO'
+    });
+    assert.equal(saveLog.success, true);
+
+    const getLogs = context.systemGetAuditLogs(adminToken);
+    assert.equal(getLogs.success, true);
+    assert.ok(getLogs.data.some(l => l.module === 'PRODUCTION'));
+
+    // 3. Backup Snapshot
+    const backupRes = context.systemCreateBackup(adminToken, 'Bản sao lưu kiểm thử');
+    assert.equal(backupRes.success, true);
+    assert.ok(backupRes.backupId);
+
+    const backupsList = context.systemGetBackups(adminToken);
+    assert.equal(backupsList.success, true);
+    assert.ok(backupsList.data.some(b => b.backupId === backupRes.backupId));
+
+    // 4. Store Configs
+    const storeCfgs = context.systemGetStoreConfigs(adminToken);
+    assert.equal(storeCfgs.success, true);
+    assert.ok(Array.isArray(storeCfgs.data));
+});
+
+test('Retail POS backend additions: transaction query and daily sales reporting', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    // 1. Setup Retail POS Sheets
+    const posSetup = context.setupRetailPosSheets(adminToken);
+    assert.equal(posSetup.success, true);
+
+    // 2. Query transactions
+    const txRes = context.getRetailPosTransactions(adminToken);
+    assert.equal(txRes.success, true);
+    assert.ok(Array.isArray(txRes.data));
+
+    // 3. Daily sales report
+    const dailyRes = context.getRetailPosDailyReport(adminToken);
+    assert.equal(dailyRes.success, true);
+    assert.ok(dailyRes.data.paymentBreakdown);
+});
+
+test('Master setup orchestration: setupErpMasterSheets initializes all modules cleanly', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    const masterSetup = context.setupErpMasterSheets(adminToken);
+    assert.equal(masterSetup.success, true);
+    assert.ok(masterSetup.results.sales);
+    assert.ok(masterSetup.results.purchase);
+    assert.ok(masterSetup.results.warehouse);
+    assert.ok(masterSetup.results.accounting);
+    assert.ok(masterSetup.results.reports);
+    assert.ok(masterSetup.results.pos);
+    assert.ok(masterSetup.results.production);
+    assert.ok(masterSetup.results.tax);
+    assert.ok(masterSetup.results.system);
+    assert.ok(masterSetup.results.schemas);
+});
+
+test('Client module scripts (Settings, POS, Warehouse) parse cleanly with zero fake mock arrays', () => {
+    const settingsHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
+    const posHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_retail_pos.html'), 'utf8');
+    const whHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_warehouse.html'), 'utf8');
+
+    function extractScript(html) {
+        const match = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
+        return match ? match[1] : '';
+    }
+
+    const settingsScript = extractScript(settingsHtml);
+    const posScript = extractScript(posHtml);
+    const whScript = extractScript(whHtml);
+
+    assert.doesNotThrow(() => new Function(settingsScript), 'Settings script should parse cleanly');
+    assert.doesNotThrow(() => new Function(posScript), 'POS script should parse cleanly');
+    assert.doesNotThrow(() => new Function(whScript), 'Warehouse script should parse cleanly');
+
+    // Confirm mock demo objects are eliminated
+    assert.ok(!settingsScript.includes("initSampleAuditLogsIfEmpty"), 'initSampleAuditLogsIfEmpty must be eliminated');
+    assert.ok(!posScript.includes("ENT_SAMPLE_DIR"), 'ENT_SAMPLE_DIR must be eliminated');
+    assert.ok(!whScript.includes("Đóng gói combo chưa được kết nối"), 'Warehouse hamper stub must be replaced by real production logic');
+});
+

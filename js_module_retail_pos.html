@@ -3222,6 +3222,34 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
         if (searchInp) searchInp.value = '';
         rposRenderCustomerModalList('');
         if (modal) modal.style.display = 'flex';
+
+        // Tự động nạp danh sách khách hàng từ Google Sheets Partners nếu chưa có
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        if (token && typeof google !== 'undefined' && google.script && google.script.run) {
+            const fetchFn = typeof google.script.run.salesGetCustomers === 'function'
+                ? google.script.run.salesGetCustomers
+                : (typeof google.script.run.getPartnersList === 'function' ? google.script.run.getPartnersList : null);
+
+            if (fetchFn) {
+                fetchFn.withSuccessHandler(function(res) {
+                    const list = (res && res.data) ? res.data : (Array.isArray(res) ? res : []);
+                    if (list.length > 0) {
+                        window.customerMasterList = list.map(c => ({
+                            id: c.partnerCode || c.code || c.id || 'KH',
+                            name: c.partnerName || c.name || '',
+                            phone: c.phone || '',
+                            email: c.email || '',
+                            address: c.address || '',
+                            taxId: c.taxId || c.taxCode || '',
+                            tier: c.partnerGroup || 'Khách hàng',
+                            points: 0
+                        }));
+                        window.localCustomerCache = window.customerMasterList;
+                        rposRenderCustomerModalList(searchInp ? searchInp.value : '');
+                    }
+                }).call(google.script.run, token);
+            }
+        }
     };
 
     window.rposFilterCustomerList = function(query) {
@@ -3546,35 +3574,53 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         if (typeof showToast === 'function') showToast(`🔍 Đang tra cứu dữ liệu MST: ${mst}...`, 'info');
 
-        const ENT_SAMPLE_DIR = {
-            '0108923456': { name: 'CÔNG TY TNHH THƯƠNG MẠI & BÁN LẺ THỰC PHẨM CAO CẤP', addr: 'Tầng 1, Tòa nhà Hanoi Centre, Quận Hoàn Kiếm, Hà Nội' },
-            '0101234567': { name: 'CÔNG TY CỔ PHẦN CÔNG NGHỆ VÀ TRUYỀN THÔNG SAO BẮC ĐẨU', addr: 'Tầng 3, Tòa nhà Zodiac, Phố Duy Tân, Cầu Giấy, Hà Nội' },
-            '0301445678': { name: 'TỔNG CÔNG TY THƯƠNG MẠI SÀI GÒN - TNHH MỘT THÀNH VIÊN (SATRA)', addr: '275 Kiến Thiết, Phường 14, Quận 5, TP. Hồ Chí Minh' },
-            '0100109106': { name: 'TẬP ĐOÀN CÔNG NGHIỆP - VIỄN THÔNG QUÂN ĐỘI (VIETTEL)', addr: 'Lô D26 Khu đô thị mới Cầu Giấy, Phường Yên Hòa, Cầu Giấy, Hà Nội' },
-            '0300588569': { name: 'TẬP ĐOÀN XĂNG DẦU VIỆT NAM (PETROLIMEX)', addr: 'Số 1 Khâm Thiên, Phường Khâm Thiên, Quận Đống Đa, TP. Hà Nội' },
-            '0100773885': { name: 'CÔNG TY CỔ PHẦN FPT', addr: 'Tòa nhà FPT, Phố Duy Tân, Phường Dịch Vọng Hậu, Quận Cầu Giấy, TP. Hà Nội' }
-        };
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        const compInp = document.getElementById('rposVatCompanyName');
+        const addrInp = document.getElementById('rposVatCompanyAddress');
+        const mailInp = document.getElementById('rposVatEmail');
+        const phoneInp = document.getElementById('rposVatPhone');
 
-        setTimeout(() => {
-            const compInp = document.getElementById('rposVatCompanyName');
-            const addrInp = document.getElementById('rposVatCompanyAddress');
-            const mailInp = document.getElementById('rposVatEmail');
-
-            if (ENT_SAMPLE_DIR[mst]) {
-                const found = ENT_SAMPLE_DIR[mst];
-                if (compInp) compInp.value = found.name;
-                if (addrInp) addrInp.value = found.addr;
-                if (mailInp && !mailInp.value) mailInp.value = `ketoan@${mst}.vn`;
-                if (typeof showToast === 'function') showToast(`✅ Đã tìm thấy DN: ${found.name}`, 'success');
-            } else {
-                const autoName = `CÔNG TY CỔ PHẦN THƯƠNG MẠI DỊCH VỤ TỔNG HỢP (MST: ${mst})`;
-                const autoAddr = 'Tòa nhà Trung tâm Thương mại, Quận 1, TP. Hồ Chí Minh';
-                if (compInp) compInp.value = autoName;
-                if (addrInp) addrInp.value = autoAddr;
-                if (mailInp && !mailInp.value) mailInp.value = `ketoan.${mst}@doanhnghiep.vn`;
-                if (typeof showToast === 'function') showToast(`✅ Đã nhận diện MST: ${mst}. Vui lòng xác nhận lại thông tin.`, 'info');
+        // 1. Kiểm tra cache đối tác đã tải nếu có
+        if (window.customerMasterList && Array.isArray(window.customerMasterList)) {
+            const foundPartner = window.customerMasterList.find(c => {
+                const cTax = String(c.taxId || c.taxCode || c.t || '').trim().replace(/\D/g, '');
+                return cTax && (cTax === mst || cTax.startsWith(mst));
+            });
+            if (foundPartner) {
+                if (compInp) compInp.value = foundPartner.name || foundPartner.n || '';
+                if (addrInp) addrInp.value = foundPartner.address || foundPartner.a || '';
+                if (mailInp && !mailInp.value) mailInp.value = foundPartner.email || '';
+                if (phoneInp && !phoneInp.value) phoneInp.value = foundPartner.phone || foundPartner.p || '';
+                if (typeof showToast === 'function') showToast(`✅ Đã tìm thấy đối tác: ${foundPartner.name || foundPartner.n}`, 'success');
+                return;
             }
-        }, 300);
+        }
+
+        // 2. Tra cứu trực tiếp từ Google Sheets backend qua taxLookupCompanyByMst
+        if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.taxLookupCompanyByMst === 'function') {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    if (res && res.success && res.found) {
+                        if (compInp) compInp.value = res.name || '';
+                        if (addrInp) addrInp.value = res.address || '';
+                        if (mailInp && !mailInp.value) mailInp.value = res.email || '';
+                        if (phoneInp && !phoneInp.value) phoneInp.value = res.phone || '';
+                        if (typeof showToast === 'function') showToast(`✅ Đã tìm thấy DN trong CSDL: ${res.name}`, 'success');
+                    } else {
+                        if (typeof showToast === 'function') showToast(`Chưa có dữ liệu cho MST: ${mst}. Vui lòng nhập tên công ty và địa chỉ.`, 'info');
+                    }
+                })
+                .withFailureHandler(function(err) {
+                    if (typeof showToast === 'function') showToast(`Lỗi tra cứu MST: ${err.message || err}`, 'warning');
+                })
+                .taxLookupCompanyByMst(token, mst);
+            return;
+        }
+
+        // 3. Fallback khi không có kết nối backend
+        if (typeof showToast === 'function') {
+            showToast(`Vui lòng nhập Tên và Địa chỉ công ty cho MST ${mst}`, 'info');
+        }
     };
 
     // Xác nhận và lưu lại toàn bộ thông tin xuất HĐ VAT

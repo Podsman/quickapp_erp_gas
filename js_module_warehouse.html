@@ -3933,12 +3933,89 @@
                 }
 
                 // ==========================================================================
-                // HAMPER PACKAGING & BOM ASSEMBLY CONTROLLER
+                // HAMPER PACKAGING & BOM ASSEMBLY CONTROLLER (PRODUCTION ENGINE)
                 // ==========================================================================
-                var DEFAULT_HAMPERS = {};
+                var currentHamperBomsList = [];
+                var currentActiveHamperBom = null;
 
                 function openHamperModal() {
-                    if (typeof showToast === 'function') showToast('Đóng gói combo chưa được kết nối với BOM và tồn kho trên Sheet.', 'error');
+                    const modal = document.getElementById('hubHamperModal');
+                    if (!modal) return;
+                    modal.style.display = 'flex';
+
+                    const select = document.getElementById('hamperParentSelect');
+                    const qtyInput = document.getElementById('hamperAssembleQty');
+                    const btn = document.querySelector('button[onclick="executeHamperAssembly()"]');
+                    if (qtyInput) {
+                        qtyInput.value = 1;
+                        qtyInput.disabled = false;
+                        qtyInput.oninput = function() {
+                            if (select && select.value) loadHamperBOMDetail(select.value);
+                        };
+                    }
+
+                    if (select) {
+                        select.innerHTML = '<option value="">Đang tải danh mục BOM từ Google Sheets...</option>';
+                        select.disabled = true;
+                        select.onchange = function() { loadHamperBOMDetail(this.value); };
+                    }
+
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.productionGetBoms === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                currentHamperBomsList = (res && res.data) ? res.data : [];
+                                if (currentHamperBomsList.length === 0) {
+                                    if (select) {
+                                        select.innerHTML = '<option value="">Chưa có định mức BOM nào trên Sheet. Vui lòng bấm Cấu hình BOM.</option>';
+                                        select.disabled = true;
+                                    }
+                                    if (btn) btn.disabled = true;
+                                    return;
+                                }
+
+                                if (select) {
+                                    select.innerHTML = '<option value="">-- Chọn gói quà / thành phẩm sản xuất --</option>' +
+                                        currentHamperBomsList.map(b => `<option value="${b.productSku}">${b.productName || b.productSku} (${b.bomCode})</option>`).join('');
+                                    select.disabled = false;
+                                }
+                                if (btn) btn.disabled = false;
+
+                                if (currentHamperBomsList.length > 0 && select) {
+                                    select.value = currentHamperBomsList[0].productSku;
+                                    loadHamperBOMDetail(select.value);
+                                }
+                            })
+                            .withFailureHandler(function(err) {
+                                if (typeof showToast === 'function') showToast('Lỗi tải BOM: ' + (err.message || err), 'error');
+                                if (select) select.innerHTML = '<option value="">Lỗi kết nối CSDL BOM</option>';
+                            })
+                            .productionGetBoms(token, { status: 'ACTIVE' });
+                    } else {
+                        // Offline or legacy fallback
+                        if (typeof getBOMList === 'function' || (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getBOMList === 'function')) {
+                            const handler = function(legacyList) {
+                                const map = {};
+                                (legacyList || []).forEach(l => {
+                                    const p = l.parent;
+                                    if (!map[p]) map[p] = { bomCode: 'BOM-' + p, productSku: p, productName: 'Combo ' + p, lines: [] };
+                                    map[p].lines.push({ materialSku: l.child, materialName: 'Vật tư ' + l.child, materialQty: l.qty, unit: 'PCS' });
+                                });
+                                currentHamperBomsList = Object.values(map);
+                                if (select && currentHamperBomsList.length > 0) {
+                                    select.innerHTML = '<option value="">-- Chọn gói quà --</option>' +
+                                        currentHamperBomsList.map(b => `<option value="${b.productSku}">${b.productName} (${b.bomCode})</option>`).join('');
+                                    select.disabled = false;
+                                    select.value = currentHamperBomsList[0].productSku;
+                                    loadHamperBOMDetail(select.value);
+                                }
+                                if (btn) btn.disabled = false;
+                            };
+                            if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getBOMList === 'function') {
+                                google.script.run.withSuccessHandler(handler).getBOMList(token);
+                            }
+                        }
+                    }
                 }
 
                 function closeHamperModalDirect() {
@@ -3949,12 +4026,154 @@
                 function loadHamperBOMDetail(parentCode) {
                     const tbody = document.getElementById('hamperBomTableBody');
                     const statusBadge = document.getElementById('hamperBomStatusBadge');
-                    if (tbody) tbody.innerHTML = '';
-                    if (statusBadge) statusBadge.innerText = 'Chưa có dữ liệu BOM/tồn kho từ Sheet.';
+                    const qtyInput = document.getElementById('hamperAssembleQty');
+                    const btn = document.querySelector('button[onclick="executeHamperAssembly()"]');
+                    if (!tbody) return;
+
+                    if (!parentCode) {
+                        tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-slate-400 italic">Vui lòng chọn mã giỏ quà cần đóng gói.</td></tr>';
+                        if (statusBadge) {
+                            statusBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600';
+                            statusBadge.innerText = 'Chưa chọn combo';
+                        }
+                        if (btn) btn.disabled = true;
+                        return;
+                    }
+
+                    const assembleQty = Math.max(1, parseInt(qtyInput ? qtyInput.value : 1, 10) || 1);
+                    const bom = currentHamperBomsList.find(b => b.productSku === parentCode);
+                    currentActiveHamperBom = bom;
+
+                    if (!bom || !bom.lines || bom.lines.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-amber-600 italic">Không tìm thấy linh kiện thành phần nào trong định mức BOM của mã này.</td></tr>';
+                        if (statusBadge) {
+                            statusBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800';
+                            statusBadge.innerText = '⚠ Định mức rỗng';
+                        }
+                        if (btn) btn.disabled = true;
+                        return;
+                    }
+
+                    // Lấy tồn kho hiện tại từ localProductCache nếu có
+                    const pCache = (window.localProductCache && Array.isArray(window.localProductCache)) ? window.localProductCache : [];
+                    let hasShortage = false;
+
+                    let html = '';
+                    bom.lines.forEach((l, idx) => {
+                        const requiredForBatch = (l.materialQty || l.qty || 1) * assembleQty;
+                        const prod = pCache.find(p => (p.i || p.id || p.code || p.b) === l.materialSku) || {};
+                        const onHand = Number(prod.stock !== undefined ? prod.stock : (prod.quantity !== undefined ? prod.quantity : 999));
+                        const isShort = onHand < requiredForBatch;
+                        if (isShort) hasShortage = true;
+
+                        html += `
+                            <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                                <td class="p-2.5 text-center font-bold text-slate-400">${idx + 1}</td>
+                                <td class="p-2.5 font-mono font-bold text-slate-800">${l.materialSku}</td>
+                                <td class="p-2.5 font-semibold text-slate-700">${l.materialName || prod.v || prod.name || l.materialSku}</td>
+                                <td class="p-2.5 text-center text-slate-600">${l.unit || prod.u || 'PCS'}</td>
+                                <td class="p-2.5 text-right font-mono font-bold text-slate-900">${requiredForBatch.toLocaleString('vi-VN')} <span class="text-[10px] text-slate-400">(${l.materialQty}/giỏ)</span></td>
+                                <td class="p-2.5 text-right font-mono font-bold ${isShort ? 'text-rose-600' : 'text-emerald-700'}">${onHand.toLocaleString('vi-VN')}</td>
+                                <td class="p-2.5 text-center">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isShort ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-800'}">
+                                        ${isShort ? '⚠ Thiếu ' + (requiredForBatch - onHand) : '✓ Đủ hàng'}
+                                    </span>
+                                </td>
+                            </tr>
+                        `;
+                    });
+
+                    tbody.innerHTML = html;
+
+                    if (statusBadge) {
+                        if (hasShortage) {
+                            statusBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800';
+                            statusBadge.innerText = '⚠ Cảnh báo: Tồn kho không đủ cho ' + assembleQty + ' giỏ';
+                        } else {
+                            statusBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800';
+                            statusBadge.innerText = '✓ Đủ linh kiện đóng gói (' + assembleQty + ' combo)';
+                        }
+                    }
+                    if (btn) btn.disabled = false;
                 }
 
                 function executeHamperAssembly() {
-                    if (typeof showToast === 'function') showToast('Đóng gói combo chưa được kết nối với BOM và tồn kho trên Sheet.', 'error');
+                    const select = document.getElementById('hamperParentSelect');
+                    const qtyInput = document.getElementById('hamperAssembleQty');
+                    const parentCode = select ? select.value : '';
+                    const qty = Math.max(1, parseInt(qtyInput ? qtyInput.value : 1, 10) || 1);
+
+                    if (!parentCode) {
+                        if (typeof showToast === 'function') showToast('Vui lòng chọn combo giỏ quà cần đóng gói!', 'warning');
+                        return;
+                    }
+
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (!token) {
+                        if (typeof showToast === 'function') showToast('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.', 'error');
+                        return;
+                    }
+
+                    const store = window.currentUserStore || localStorage.getItem('currentStore') || 'RGSTBP';
+                    const btn = document.querySelector('button[onclick="executeHamperAssembly()"]');
+                    if (btn) {
+                        btn.disabled = true;
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang đóng gói...';
+                    }
+
+                    // 1. Tạo lệnh sản xuất và hoàn tất nghiệm thu vào WarehouseLog
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.productionSaveOrder === 'function') {
+                        const orderData = {
+                            productSku: parentCode,
+                            plannedQty: qty,
+                            actualQty: qty,
+                            branch: store,
+                            bomCode: currentActiveHamperBom ? currentActiveHamperBom.bomCode : '',
+                            status: 'RELEASED',
+                            notes: 'Đóng gói trực tiếp tại kho ' + store
+                        };
+
+                        google.script.run
+                            .withSuccessHandler(function(saveRes) {
+                                if (saveRes && saveRes.success && saveRes.orderNo) {
+                                    // Nghiệm thu hoàn tất lệnh
+                                    google.script.run
+                                        .withSuccessHandler(function(compRes) {
+                                            if (btn) {
+                                                btn.disabled = false;
+                                                btn.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                                            }
+                                            if (typeof showToast === 'function') {
+                                                showToast('✅ Đã đóng gói thành công ' + qty + ' giỏ quà ' + parentCode + ' và khấu trừ linh kiện vào WarehouseLog!', 'success');
+                                            }
+                                            loadHamperBOMDetail(parentCode);
+                                            if (typeof loadInventoryData === 'function') loadInventoryData();
+                                        })
+                                        .withFailureHandler(function(err) {
+                                            if (btn) {
+                                                btn.disabled = false;
+                                                btn.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                                            }
+                                            if (typeof showToast === 'function') showToast('Lỗi nghiệm thu kho: ' + (err.message || err), 'error');
+                                        })
+                                        .productionCompleteOrder(token, saveRes.orderNo, qty);
+                                }
+                            })
+                            .withFailureHandler(function(err) {
+                                if (btn) {
+                                    btn.disabled = false;
+                                    btn.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                                }
+                                if (typeof showToast === 'function') showToast('Lỗi tạo lệnh đóng gói: ' + (err.message || err), 'error');
+                            })
+                            .productionSaveOrder(token, orderData);
+                    } else {
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                        }
+                        if (typeof showToast === 'function') showToast('Cần kết nối Google Apps Script để thực hiện đóng gói.', 'warning');
+                    }
                 }
 
                 // Global exports for Food Safety & Hamper Packaging

@@ -760,3 +760,146 @@ function saveRetailPosTaxRate(payload, token) {
     }
   }
 }
+
+function getRetailPosTransactions(token, options) {
+  try {
+    var actor = retailPosActor_(token, false);
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var salesSheet = spreadsheet.getSheetByName(RETAIL_POS_SHEETS_.sales.name);
+    var linesSheet = spreadsheet.getSheetByName(RETAIL_POS_SHEETS_.lines.name);
+    if (!salesSheet || salesSheet.getLastRow() <= 1) {
+      return retailPosResult_(true, 'OK', 'Danh sách giao dịch rỗng.', []);
+    }
+    var opts = options || {};
+    var salesData = salesSheet.getDataRange().getValues();
+    var linesData = (linesSheet && linesSheet.getLastRow() > 1) ? linesSheet.getDataRange().getValues() : [];
+
+    var linesBySale = {};
+    for (var j = 1; j < linesData.length; j++) {
+      var lRow = linesData[j];
+      var sId = String(lRow[1] || '').trim();
+      if (!sId) continue;
+      if (!linesBySale[sId]) linesBySale[sId] = [];
+      linesBySale[sId].push({
+        lineId: lRow[2],
+        sku: lRow[3],
+        name: lRow[4],
+        unit: lRow[5],
+        quantity: Number(lRow[6] || 0),
+        unitPrice: Number(lRow[7] || 0),
+        lineDiscount: Number(lRow[8] || 0),
+        billDiscount: Number(lRow[9] || 0),
+        vatAmount: Number(lRow[13] || 0),
+        grossAmount: Number(lRow[14] || 0)
+      });
+    }
+
+    var list = [];
+    for (var i = salesData.length - 1; i >= 1; i--) {
+      var row = salesData[i];
+      var saleId = String(row[1] || '').trim();
+      if (!saleId) continue;
+      var branch = String(row[4] || '').trim();
+      var bDate = String(row[2] || '').trim();
+
+      if (opts.branch && opts.branch !== 'ALL' && opts.branch !== branch) continue;
+      if (opts.date && bDate !== opts.date) continue;
+      if (opts.status && String(row[9] || '').toUpperCase() !== opts.status.toUpperCase()) continue;
+
+      list.push({
+        saleId: saleId,
+        businessDate: bDate,
+        timestamp: row[3],
+        branch: branch,
+        warehouse: row[5],
+        register: row[6],
+        cashier: row[7],
+        customerName: row[8],
+        status: row[9],
+        subtotal: Number(row[10] || 0),
+        discount: Number(row[11] || 0),
+        tax: Number(row[12] || 0),
+        grandTotal: Number(row[13] || 0),
+        paymentStatus: row[14],
+        paymentMethod: row[15],
+        vatRequestStatus: row[19],
+        lines: linesBySale[saleId] || []
+      });
+
+      if (opts.limit && list.length >= Number(opts.limit)) break;
+    }
+    return retailPosResult_(true, 'OK', 'Đã tải danh sách giao dịch POS.', list);
+  } catch (error) {
+    return retailPosResult_(false, 'FETCH_FAILED', String(error && error.message || error));
+  }
+}
+
+function getRetailPosDailyReport(token, date, branch) {
+  try {
+    var actor = retailPosActor_(token, false);
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var salesSheet = spreadsheet.getSheetByName(RETAIL_POS_SHEETS_.sales.name);
+    var targetBranch = branch || actor.store || 'RGSTBP';
+    var targetDate = date || (new Date().toISOString().split('T')[0]);
+
+    if (!salesSheet || salesSheet.getLastRow() <= 1) {
+      return retailPosResult_(true, 'OK', 'Báo cáo ngày', {
+        date: targetDate,
+        branch: targetBranch,
+        totalSales: 0,
+        subtotal: 0,
+        discount: 0,
+        tax: 0,
+        grandTotal: 0,
+        paymentBreakdown: { CASH: 0, CARD: 0, BANK_TRANSFER: 0, DEPOSIT: 0 },
+        invoicesCount: 0
+      });
+    }
+
+    var salesData = salesSheet.getDataRange().getValues();
+    var totalRev = 0;
+    var totalSub = 0;
+    var totalDisc = 0;
+    var totalTax = 0;
+    var count = 0;
+    var payMap = { CASH: 0, CARD: 0, BANK_TRANSFER: 0, DEPOSIT: 0 };
+
+    for (var i = 1; i < salesData.length; i++) {
+      var row = salesData[i];
+      var bDate = String(row[2] || '').trim();
+      var bBranch = String(row[4] || '').trim();
+      var status = String(row[9] || '').trim().toUpperCase();
+
+      if (targetDate && bDate !== targetDate) continue;
+      if (targetBranch && targetBranch !== 'ALL' && bBranch !== targetBranch) continue;
+      if (status === 'VOID' || status === 'CANCELLED') continue;
+
+      var grand = Number(row[13] || 0);
+      var method = String(row[15] || 'CASH').trim().toUpperCase();
+
+      totalSub += Number(row[10] || 0);
+      totalDisc += Number(row[11] || 0);
+      totalTax += Number(row[12] || 0);
+      totalRev += grand;
+      count++;
+
+      if (payMap[method] !== undefined) payMap[method] += grand;
+      else payMap[method] = grand;
+    }
+
+    return retailPosResult_(true, 'OK', 'Báo cáo bán hàng ngày ' + targetDate, {
+      date: targetDate,
+      branch: targetBranch,
+      totalSales: count,
+      subtotal: totalSub,
+      discount: totalDisc,
+      tax: totalTax,
+      grandTotal: totalRev,
+      paymentBreakdown: payMap,
+      invoicesCount: count
+    });
+  } catch (error) {
+    return retailPosResult_(false, 'DAILY_REPORT_FAILED', String(error && error.message || error));
+  }
+}
+

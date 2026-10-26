@@ -7039,6 +7039,21 @@ function setupErpMasterSheets(token) {
     if (typeof setupReportsBackend === 'function') {
       results.reports = setupReportsBackend(token);
     }
+    if (typeof setupRetailPosSheets === 'function') {
+      results.pos = setupRetailPosSheets(token);
+    }
+    if (typeof setupProductionBackend === 'function') {
+      results.production = setupProductionBackend(token);
+    }
+    if (typeof setupTaxBackend === 'function') {
+      results.tax = setupTaxBackend(token);
+    }
+    if (typeof setupSystemBackend === 'function') {
+      results.system = setupSystemBackend(token);
+    }
+    if (typeof setupSchemasBackend === 'function') {
+      results.schemas = setupSchemasBackend(token);
+    }
 
     return {
       success: true,
@@ -7052,4 +7067,5 @@ function setupErpMasterSheets(token) {
     };
   }
 }
+
 

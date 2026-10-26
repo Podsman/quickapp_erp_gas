@@ -1,0 +1,221 @@
+/**
+ * =============================================================================
+ * ENTERPRISE SCHEMA REGISTRY & METADATA BACKEND (GOOGLE SHEETS CSDL CHUẨN HÓA)
+ * Tham chiếu thiết kế: minh-quang-enterprise/src/schemas
+ * Quản lý cấu trúc bảng, khóa chính, tiêu đề chuẩn, kiểu dữ liệu và kiểm tra toàn vẹn
+ * =============================================================================
+ */
+
+const ERP_SCHEMAS_REGISTRY_ = {
+  // --- 1. MASTER DATA ---
+  Products: {
+    sheetName: 'Query result',
+    primaryKey: 'ItemCode',
+    headers: ['ItemCode', 'Barcode', 'ItemName', 'Unit', 'Tax', 'CostPrice', 'PriceHN', 'PriceHCM', 'Category', 'Brand']
+  },
+  Partners: {
+    sheetName: 'Partners',
+    primaryKey: 'PartnerCode',
+    headers: [
+      'SchemaVersion', 'PartnerCode', 'PartnerName', 'PartnerType', 'PartnerGroup',
+      'TaxId', 'ContactPerson', 'Phone', 'Email', 'Address', 'City',
+      'BankAccount', 'BankName', 'PaymentTerms', 'CreditLimit', 'DebtTermDays',
+      'AccountCode', 'Status', 'Note', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  WarehouseConfig: {
+    sheetName: 'Config_Warehouse',
+    primaryKey: 'Dept',
+    headers: ['Store Name', 'Dept', 'Warehouse', 'Site']
+  },
+  WarehouseLog: {
+    sheetName: 'WarehouseLog',
+    primaryKey: null,
+    headers: [
+      'Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity',
+      'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp'
+    ]
+  },
+
+  // --- 2. PRODUCTION & BOM ---
+  BOM_Config: {
+    sheetName: 'BOM_Config',
+    primaryKey: null,
+    headers: ['ParentCode', 'ChildCode', 'Quantity']
+  },
+  BOM_Header: {
+    sheetName: 'BOM_Header',
+    primaryKey: 'BomCode',
+    headers: [
+      'BomCode', 'ProductSku', 'ProductName', 'Version', 'EffectiveFrom',
+      'EffectiveTo', 'Status', 'Notes', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  BOM_Lines: {
+    sheetName: 'BOM_Lines',
+    primaryKey: null,
+    headers: [
+      'BomCode', 'MaterialSku', 'MaterialName', 'MaterialQty', 'Unit',
+      'ScrapPercentage', 'Notes'
+    ]
+  },
+  ProductionOrders: {
+    sheetName: 'ProductionOrders',
+    primaryKey: 'OrderNo',
+    headers: [
+      'OrderNo', 'OrderDate', 'BomCode', 'ProductSku', 'ProductName',
+      'PlannedQty', 'ActualQty', 'Status', 'StartDate', 'CompleteDate',
+      'Branch', 'Notes', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  ProductionOrderLines: {
+    sheetName: 'ProductionOrderLines',
+    primaryKey: null,
+    headers: [
+      'OrderNo', 'MaterialSku', 'MaterialName', 'RequiredQty', 'IssuedQty',
+      'Unit', 'Warehouse', 'Notes'
+    ]
+  },
+
+  // --- 3. TAX & VAT INVOICES ---
+  TaxDeclarations: {
+    sheetName: 'TaxDeclarations',
+    primaryKey: 'DeclarationCode',
+    headers: [
+      'DeclarationCode', 'TaxType', 'Period', 'Year', 'QuarterOrMonth',
+      'SubmissionDate', 'Status', 'RevenueKct', 'Revenue0', 'Revenue5',
+      'Tax5', 'Revenue8', 'Tax8', 'Revenue10', 'Tax10', 'TotalTaxPayable',
+      'Notes', 'CreatedBy', 'CreatedAt'
+    ]
+  },
+  TaxPayments: {
+    sheetName: 'TaxPayments',
+    primaryKey: 'PaymentCode',
+    headers: [
+      'PaymentCode', 'TreasuryItemCode', 'TreasuryItemName', 'Period', 'Amount',
+      'PaymentDate', 'PaymentMethod', 'BankAccount', 'ReferenceNo', 'Status',
+      'Notes', 'CreatedBy', 'CreatedAt'
+    ]
+  },
+  VatInvoices: {
+    sheetName: 'VatInvoices',
+    primaryKey: 'InvoiceNo',
+    headers: [
+      'InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'OrderType', 'BuyerType',
+      'CustomerName', 'CompanyName', 'TaxCode', 'Address', 'Email', 'Phone',
+      'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount', 'Status', 'ProviderStatus',
+      'SignedDate', 'ProviderReference', 'CreatedBy', 'CreatedAt'
+    ]
+  },
+
+  // --- 4. SYSTEM & CONFIGURATION ---
+  Config_System: {
+    sheetName: 'Config_System',
+    primaryKey: 'ConfigKey',
+    headers: ['ConfigKey', 'ConfigValue', 'Group', 'Description', 'UpdatedAt', 'UpdatedBy']
+  },
+  AuditLog: {
+    sheetName: 'AuditLog',
+    primaryKey: 'Id',
+    headers: ['Id', 'Timestamp', 'User', 'Role', 'Action', 'Module', 'Detail', 'Level', 'ClientIp']
+  },
+  DataBackups: {
+    sheetName: 'DataBackups',
+    primaryKey: 'BackupId',
+    headers: ['BackupId', 'CreatedAt', 'CreatedBy', 'SheetsCount', 'TotalRows', 'FileUrl', 'Status', 'Notes']
+  },
+  StoreConfigs: {
+    sheetName: 'StoreConfigs',
+    primaryKey: 'StoreCode',
+    headers: [
+      'StoreCode', 'StoreName', 'Address', 'Phone', 'TaxCode',
+      'BankBin', 'BankName', 'BankAccount', 'AccountHolder', 'Active'
+    ]
+  },
+
+  // --- 5. RETAIL POS ---
+  RetailPOSSales: {
+    sheetName: 'RetailPOSSales',
+    primaryKey: 'SaleId',
+    headers: [
+      'SchemaVersion', 'SaleId', 'BusinessDate', 'Timestamp', 'Branch', 'Warehouse',
+      'Register', 'Cashier', 'CustomerName', 'Status', 'Subtotal', 'Discount',
+      'Tax', 'GrandTotal', 'PaymentStatus', 'PaymentMethod', 'IdempotencyKey',
+      'RequestHash', 'VatRequestJson', 'VatRequestStatus', 'RecoveryMessage'
+    ]
+  },
+  RetailPOSSaleLines: {
+    sheetName: 'RetailPOSSaleLines',
+    primaryKey: null,
+    headers: [
+      'SchemaVersion', 'SaleId', 'LineId', 'Sku', 'Name', 'Unit', 'Quantity',
+      'UnitPrice', 'LineDiscount', 'BillDiscount', 'TaxRuleId', 'TaxRate',
+      'TaxableAmount', 'VatAmount', 'GrossAmount'
+    ]
+  },
+  RetailPOSPayments: {
+    sheetName: 'RetailPOSPayments',
+    primaryKey: 'PaymentId',
+    headers: [
+      'SchemaVersion', 'PaymentId', 'SaleId', 'Method', 'AmountDue',
+      'AmountReceived', 'Change', 'Status', 'RecordedBy', 'RecordedAt', 'Reference'
+    ]
+  },
+  RetailPOSTaxRates: {
+    sheetName: 'RetailPOSTaxRates',
+    primaryKey: 'RuleId',
+    headers: [
+      'SchemaVersion', 'RuleId', 'Sku', 'RatePercent', 'EffectiveFrom',
+      'EffectiveToExclusive', 'TaxCategory', 'LegalBasis', 'Active',
+      'CreatedBy', 'CreatedAt'
+    ]
+  },
+  RetailPOSBranches: {
+    sheetName: 'RetailPOSBranches',
+    primaryKey: 'Branch',
+    headers: ['Branch', 'Warehouse', 'PriceRegion', 'Enabled', 'AllowedRegisters']
+  }
+};
+
+/**
+ * Setup / Initialize standard ERP Schemas sheets with frozen headers & clean styling
+ */
+function setupSchemasBackend(token) {
+  purchaseRequireActor_(token, ['admin', 'superadmin']);
+  const ss = getPurchaseSpreadsheet_();
+  const initialized = [];
+
+  Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(key => {
+    const def = ERP_SCHEMAS_REGISTRY_[key];
+    let sheet = ss.getSheetByName(def.sheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(def.sheetName);
+      sheet.appendRow(def.headers);
+      if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+      initialized.push(def.sheetName);
+    } else {
+      if (sheet.getLastRow() === 0) {
+        sheet.appendRow(def.headers);
+        if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+        initialized.push(def.sheetName);
+      }
+    }
+  });
+
+  return {
+    success: true,
+    message: 'Khởi tạo cấu trúc CSDL Schemas thành công',
+    initialized: initialized
+  };
+}
+
+/**
+ * Lấy toàn bộ danh mục Schemas ERP chuẩn hóa
+ */
+function getErpSchemaRegistry(token) {
+  purchaseRequireActor_(token);
+  return {
+    success: true,
+    schemas: ERP_SCHEMAS_REGISTRY_
+  };
+}

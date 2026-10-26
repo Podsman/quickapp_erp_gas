@@ -4806,79 +4806,17 @@
                         logs.unshift(entry);
                         if (logs.length > 500) logs.pop();
                         localStorage.setItem('erp_audit_logs', JSON.stringify(logs));
+
+                        // Ghi nhận đồng thời lên Google Sheets AuditLog
+                        const token = sessionStorage.getItem('purchaseSession') || '';
+                        if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.systemRecordAuditLog === 'function') {
+                            google.script.run.systemRecordAuditLog(token, entry);
+                        }
+
                         return entry;
                     } catch(e) {
                         console.error("Audit log error:", e);
                     }
-                }
-
-                function initSampleAuditLogsIfEmpty() {
-                    const existing = getStoredAuditLogs();
-                    if (existing && existing.length > 0) return;
-
-                    const sample = [
-                        {
-                            id: 'LOG-1001',
-                            timestamp: '21/10/2026 08:30:15',
-                            isoTime: '2026-10-21T01:30:15.000Z',
-                            username: 'admin',
-                            role: 'Admin',
-                            module: 'VAT_TAX',
-                            action: 'CONFIG',
-                            details: 'Cập nhật cấu hình Cổng HĐĐT VNPT Invoice & Thông tư 78 (Mã CQT: 10107, Ký hiệu: 1C26TAA)',
-                            level: 'INFO',
-                            clientIp: '192.168.1.105'
-                        },
-                        {
-                            id: 'LOG-1002',
-                            timestamp: '21/10/2026 08:15:20',
-                            isoTime: '2026-10-21T01:15:20.000Z',
-                            username: 'admin',
-                            role: 'Admin',
-                            module: 'BRANCH_WH',
-                            action: 'CONFIG',
-                            details: 'Kích hoạt làm việc tại chi nhánh Annam Gourmet Syrena (CN-HN-01)',
-                            level: 'INFO',
-                            clientIp: '192.168.1.105'
-                        },
-                        {
-                            id: 'LOG-1003',
-                            timestamp: '21/10/2026 07:45:00',
-                            isoTime: '2026-10-21T00:45:00.000Z',
-                            username: 'admin',
-                            role: 'Admin',
-                            module: 'GSHEETS',
-                            action: 'SYNC',
-                            details: 'Đồng bộ tự động Master Data: Nạp thành công 1.250 mặt hàng từ Sheet Query result',
-                            level: 'INFO',
-                            clientIp: '192.168.1.105'
-                        },
-                        {
-                            id: 'LOG-1004',
-                            timestamp: '20/10/2026 21:05:10',
-                            isoTime: '2026-10-20T14:05:10.000Z',
-                            username: 'thu_ngan_01',
-                            role: 'Staff',
-                            module: 'POS_SALES',
-                            action: 'UPDATE',
-                            details: 'Yêu cầu mở khóa giảm giá bill 10% bằng mã PIN Quản lý (Đơn hàng #POS-88219)',
-                            level: 'WARNING',
-                            clientIp: '192.168.1.102'
-                        },
-                        {
-                            id: 'LOG-1005',
-                            timestamp: '20/10/2026 21:30:00',
-                            isoTime: '2026-10-20T14:30:00.000Z',
-                            username: 'admin',
-                            role: 'Admin',
-                            module: 'BACKUP_RESTORE',
-                            action: 'BACKUP',
-                            details: 'Tạo bản sao lưu nóng định kỳ cuối ngày (Full ERP Snapshot 2026-10-20)',
-                            level: 'INFO',
-                            clientIp: '192.168.1.105'
-                        }
-                    ];
-                    localStorage.setItem('erp_audit_logs', JSON.stringify(sample));
                 }
 
                 function openAuditLogModal() {
@@ -4887,10 +4825,22 @@
                     }
                     const modal = document.getElementById('auditLogModal');
                     if (!modal) return;
-                    initSampleAuditLogsIfEmpty();
                     renderAuditLogTable();
                     modal.style.setProperty('display', 'flex', 'important');
                     modal.style.setProperty('z-index', '100080', 'important');
+
+                    // Đồng bộ nhật ký kiểm toán thực tế từ Google Sheets
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.systemGetAuditLogs === 'function') {
+                        google.script.run
+                            .withSuccessHandler(function(res) {
+                                if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+                                    localStorage.setItem('erp_audit_logs', JSON.stringify(res.data));
+                                    renderAuditLogTable(res.data);
+                                }
+                            })
+                            .systemGetAuditLogs(token, { limit: 200 });
+                    }
                 }
 
                 function renderAuditLogTable(filteredList) {
@@ -5110,9 +5060,8 @@
                 window.exportAuditLogsToExcel = exportAuditLogsToExcel;
                 window.clearOldAuditLogsPrompt = clearOldAuditLogsPrompt;
 
-                // Auto Seed sample audit logs & branches on first load
+                // Ensure branch config on first load
                 try {
-                    initSampleAuditLogsIfEmpty();
                     if (!localStorage.getItem('erp_branches_config')) {
                         saveBranches(DEFAULT_ERP_BRANCHES);
                     }
