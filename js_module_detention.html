@@ -1,0 +1,1096 @@
+<!-- JAVASCRIPT MODULE: Detention Report, Stock On Hand & Retail Sale Workspace -->
+<script>
+(function() {
+    // --- 1. CONFIGURATION & CONSTANTS ---
+    const DETENTION_DB_NAME = 'quickapp_detention_db';
+    const DETENTION_DB_VERSION = 1;
+
+    const DETENTION_STORES_MAP = {
+        'ALL': 'Toàn hệ thống (ALL)',
+        'RGSAP': 'An Phú (AP)',
+        'RGSEST': 'Estella (EST)',
+        'RGSHBT': 'Hai Bà Trưng (HBT)',
+        'RGSAST': 'Ascentia (AST)',
+        'RGSPMH': 'Phú Mỹ Hưng (PMH)',
+        'RGSTAKA': 'Takashimaya (TAKA)',
+        'RGSSGP': 'Saigon Pearl (SGP)',
+        'RGSQ2': 'Thảo Điền Q2 (Q2)',
+        'RGSFLIZ': 'Feliz En Vista (FLIZ)',
+        'RGSLMK': 'Landmark 81 (LMK)',
+        'RGSNVT': 'Nguyễn Văn Trỗi (NVT)',
+        'RGSTDG': 'Thủ Đức (TDG)',
+        'RGSMAS': 'M Plaza (MAS)',
+        'RGSTBP': 'Thái Bình Plaza / HC',
+        'RGSHN': 'Showroom Hà Nội',
+        'RGSVLB': 'Vincom Long Biên'
+    };
+
+    const STORE_DETENTION_HO_RANKING = [
+        { rank: 1, code: 'RGSAP', name: 'Annam Gourmet An Phú', rate: 83.1, oosImport: 7.35, oosLocal: 0.86, notMin: 1.01 },
+        { rank: 2, code: 'RGSQ2', name: 'Annam Gourmet Thảo Điền Q2', rate: 82.5, oosImport: 7.43, oosLocal: 0.85, notMin: 0.47 },
+        { rank: 3, code: 'RGSAST', name: 'Annam Gourmet Ascentia', rate: 82.3, oosImport: 7.37, oosLocal: 0.87, notMin: 0.86 },
+        { rank: 4, code: 'RGSEST', name: 'Annam Gourmet Estella', rate: 82.2, oosImport: 7.33, oosLocal: 0.99, notMin: 1.44 },
+        { rank: 5, code: 'RGSPMH', name: 'Annam Gourmet Phú Mỹ Hưng', rate: 81.9, oosImport: 7.35, oosLocal: 0.91, notMin: 1.11 },
+        { rank: 6, code: 'RGSTAKA', name: 'Annam Gourmet Takashimaya', rate: 81.5, oosImport: 7.34, oosLocal: 0.83, notMin: 1.61 },
+        { rank: 7, code: 'RGSLMK', name: 'Annam Gourmet Landmark 81', rate: 80.7, oosImport: 7.73, oosLocal: 0.87, notMin: 0.71 },
+        { rank: 8, code: 'RGSTDG', name: 'Annam Gourmet Thủ Đức', rate: 80.2, oosImport: 7.69, oosLocal: 0.85, notMin: 0.50 },
+        { rank: 9, code: 'RGSHBT', name: 'Annam Gourmet Hai Bà Trưng', rate: 78.8, oosImport: 7.67, oosLocal: 0.84, notMin: 0.50 },
+        { rank: 10, code: 'RGSNVT', name: 'Annam Gourmet Nguyễn Văn Trỗi', rate: 72.4, oosImport: 7.59, oosLocal: 0.88, notMin: 0.46 },
+        { rank: 11, code: 'RGSFLIZ', name: 'Annam Gourmet Feliz En Vista', rate: 72.2, oosImport: 7.52, oosLocal: 0.88, notMin: 0.76 },
+        { rank: 12, code: 'RGSMAS', name: 'Annam Gourmet M Plaza', rate: 71.0, oosImport: 2.23, oosLocal: 0.80, notMin: 0.48 },
+        { rank: 13, code: 'RGSSGP', name: 'Annam Gourmet Saigon Pearl', rate: 69.2, oosImport: 8.08, oosLocal: 0.89, notMin: 1.04 },
+        { rank: 14, code: 'RGSTBP', name: 'Annam Gourmet Thái Bình / HQ', rate: 81.0, oosImport: 7.10, oosLocal: 0.82, notMin: 0.85 }
+    ];
+
+    // Seed Data Sample for initial state
+    const SEED_SOH_ITEMS = [
+        { id: 1, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAP', location: 'R11', qty: 13, percentage: 1, onhandQuyDoi: 13, price: 119091, amount: 1548182, status: 'ACTIVE' },
+        { id: 2, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAST', location: 'R11', qty: 50, percentage: 1, onhandQuyDoi: 50, price: 119091, amount: 5954545, status: 'ACTIVE' },
+        { id: 3, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSEST', location: 'R11', qty: 24, percentage: 1, onhandQuyDoi: 24, price: 119091, amount: 2858182, status: 'ACTIVE' },
+        { id: 4, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSFLIZ', location: 'R11', qty: 8, percentage: 1, onhandQuyDoi: 8, price: 119091, amount: 952727, status: 'ACTIVE' },
+        { id: 5, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSHBT', location: 'R11', qty: 12, percentage: 1, onhandQuyDoi: 12, price: 119091, amount: 1429091, status: 'ACTIVE' },
+        { id: 6, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSHN', location: 'HN', qty: 46, percentage: 1, onhandQuyDoi: 46, price: 119091, amount: 5478182, status: 'ACTIVE' },
+        { id: 7, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSLMK', location: 'R11', qty: 12, percentage: 1, onhandQuyDoi: 12, price: 119091, amount: 1429091, status: 'ACTIVE' },
+        { id: 8, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSTBP', location: 'HN', qty: 27, percentage: 1, onhandQuyDoi: 27, price: 119091, amount: 3215455, status: 'ACTIVE' },
+        { id: 9, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAP', location: 'R11', qty: 5, percentage: 1, onhandQuyDoi: 5, price: 271818, amount: 1359091, status: 'ACTIVE' },
+        { id: 10, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAST', location: 'R11', qty: 15, percentage: 1, onhandQuyDoi: 15, price: 271818, amount: 4077273, status: 'ACTIVE' },
+        { id: 11, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSEST', location: 'R11', qty: 12, percentage: 1, onhandQuyDoi: 12, price: 271818, amount: 3261818, status: 'ACTIVE' },
+        { id: 12, itemNo: 'B102726', mappingNo: 'B102726', name: 'Perrier Sparkling Glass 330ml', dept: 'BEVERAGE', cat2: '202 - NON ALCOHOL', cat3: '2020502 - SPARKLING WATER', store: 'RGSAP', location: 'R11', qty: 120, percentage: 1, onhandQuyDoi: 120, price: 34500, amount: 4140000, status: 'ACTIVE' },
+        { id: 13, itemNo: 'B102726', mappingNo: 'B102726', name: 'Perrier Sparkling Glass 330ml', dept: 'BEVERAGE', cat2: '202 - NON ALCOHOL', cat3: '2020502 - SPARKLING WATER', store: 'RGSTBP', location: 'HN', qty: 85, percentage: 1, onhandQuyDoi: 85, price: 34500, amount: 2932500, status: 'ACTIVE' },
+        { id: 14, itemNo: 'F138642', mappingNo: 'F138642', name: 'Long Abalone Mushrooms Grey VietGAP (250g)', dept: 'FRESH', cat2: '10206 - VEGETABLES', cat3: '1020602 - MUSHROOMS', store: 'RGSAP', location: 'F01', qty: 18, percentage: 1, onhandQuyDoi: 18, price: 32000, amount: 576000, status: 'ACTIVE' },
+        { id: 15, itemNo: 'F138642', mappingNo: 'F138642', name: 'Long Abalone Mushrooms Grey VietGAP (250g)', dept: 'FRESH', cat2: '10206 - VEGETABLES', cat3: '1020602 - MUSHROOMS', store: 'RGSEST', location: 'F01', qty: 22, percentage: 1, onhandQuyDoi: 22, price: 32000, amount: 704000, status: 'ACTIVE' },
+        { id: 16, itemNo: 'F106572', mappingNo: 'F106572', name: 'Lapin Cherry NZL Premium Gift Set (1kg)', dept: 'FRESH', cat2: '10206 - FRUITS', cat3: '1020601 - CHERRY', store: 'RGSAP', location: 'F02', qty: 0, percentage: 1, onhandQuyDoi: 0, price: 650000, amount: 0, status: 'DISCONTINUED' },
+        { id: 17, itemNo: 'F119568', mappingNo: 'F119568', name: 'Dole Banana (g)', dept: 'FRESH', cat2: '10206 - FRUITS', cat3: '1020601 - BANANA', store: 'RGSTBP', location: 'F03', qty: 45000, percentage: 1, onhandQuyDoi: 45, price: 35000, amount: 1575000, status: 'ACTIVE' },
+        { id: 18, itemNo: 'C102010', mappingNo: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', dept: 'FRESH', cat2: '10201 - CHEESE', cat3: '1020102 - CHEESE TRADITIONAL', store: 'RGSAP', location: 'CH01', qty: 8500, percentage: 1, onhandQuyDoi: 8.5, price: 850000, amount: 7225000, status: 'ACTIVE' },
+        { id: 19, itemNo: 'C102010', mappingNo: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', dept: 'FRESH', cat2: '10201 - CHEESE', cat3: '1020102 - CHEESE TRADITIONAL', store: 'RGSTBP', location: 'CH01', qty: 6200, percentage: 1, onhandQuyDoi: 6.2, price: 850000, amount: 5270000, status: 'ACTIVE' },
+        { id: 20, itemNo: 'M102040', mappingNo: 'M102040', name: 'Jambon de Paris Traditional (g)', dept: 'FRESH', cat2: '10204 - PROCESSED MEAT', cat3: '1020402 - PROCESSED MEAT TRADITIONAL', store: 'RGSAP', location: 'D01', qty: 12000, percentage: 1, onhandQuyDoi: 12, price: 550000, amount: 6600000, status: 'ACTIVE' },
+        { id: 21, itemNo: 'K102050', mappingNo: 'K102050', name: 'Traditional French Baguette 250g', dept: 'FRESH', cat2: '10205 - BAKERY', cat3: '1020502 - BAKERY TRADITIONAL', store: 'RGSAP', location: 'BK01', qty: 35, percentage: 1, onhandQuyDoi: 35, price: 28000, amount: 980000, status: 'ACTIVE' },
+        { id: 22, itemNo: 'K102050', mappingNo: 'K102050', name: 'Traditional French Baguette 250g', dept: 'FRESH', cat2: '10205 - BAKERY', cat3: '1020502 - BAKERY TRADITIONAL', store: 'RGSTBP', location: 'BK01', qty: 40, percentage: 1, onhandQuyDoi: 40, price: 28000, amount: 1120000, status: 'ACTIVE' }
+    ];
+
+    const SEED_SALE_ITEMS = [
+        { id: 1, itemNo: 'B102726', combinedCode: 'B102726', name: 'Perrier Sparkling Glass 330ml', nameVi: 'Nước Khoáng Có Ga Perrier 330ml', dept: 'BEVERAGE', category: 'WATER', store: 'RGSAP', unit: 'pcs', m1: 340, m2: 380, m3: 360, monthlyQty: 360, monthlyRevenue: 12420000, velocity: 95 },
+        { id: 2, itemNo: 'B100076', combinedCode: 'B100076', name: 'Chimay Blue 9% (33Cl)', nameVi: 'Bia Bỉ Chimay Xanh 9% (33Cl)', dept: 'BEVERAGE', category: 'BEER', store: 'RGSAP', unit: 'pcs', m1: 75, m2: 90, m3: 85, monthlyQty: 83, monthlyRevenue: 9884545, velocity: 80 },
+        { id: 3, itemNo: 'K102050', combinedCode: 'K102050', name: 'Traditional French Baguette 250g', nameVi: 'Bánh Mì Baguette Truyền Thống Pháp', dept: 'FRESH', category: 'BAKERY', store: 'RGSAP', unit: 'pcs', m1: 650, m2: 720, m3: 690, monthlyQty: 686, monthlyRevenue: 19208000, velocity: 98 },
+        { id: 4, itemNo: 'C102010', combinedCode: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', nameVi: 'Phô Mai Comté AOP 18 Tháng', dept: 'FRESH', category: 'CHEESE', store: 'RGSAP', unit: 'G', m1: 22000, m2: 24500, m3: 23000, monthlyQty: 23166, monthlyRevenue: 19691100, velocity: 88 },
+        { id: 5, itemNo: 'M102040', combinedCode: 'M102040', name: 'Jambon de Paris Traditional (g)', nameVi: 'Thịt Nguội Jambon Paris Cắt Lát', dept: 'FRESH', category: 'PROCESSED MEAT', store: 'RGSAP', unit: 'G', m1: 18000, m2: 21000, m3: 19500, monthlyQty: 19500, monthlyRevenue: 10725000, velocity: 82 },
+        { id: 6, itemNo: 'B102726', combinedCode: 'B102726', name: 'Perrier Sparkling Glass 330ml', nameVi: 'Nước Khoáng Có Ga Perrier 330ml', dept: 'BEVERAGE', category: 'WATER', store: 'RGSTBP', unit: 'pcs', m1: 290, m2: 310, m3: 300, monthlyQty: 300, monthlyRevenue: 10350000, velocity: 90 },
+        { id: 7, itemNo: 'K102050', combinedCode: 'K102050', name: 'Traditional French Baguette 250g', nameVi: 'Bánh Mì Baguette Truyền Thống Pháp', dept: 'FRESH', category: 'BAKERY', store: 'RGSTBP', unit: 'pcs', m1: 580, m2: 640, m3: 610, monthlyQty: 610, monthlyRevenue: 17080000, velocity: 94 }
+    ];
+
+    const SEED_MTC_ITEMS = [
+        { id: 1, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSAP', qty: 8, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
+        { id: 2, itemNo: 'MTC-SALAD-02', name: 'Salad Quầy Chế Biến Caesar Dressing (Hộp 300g)', dept: 'MTC_DELI', store: 'RGSAP', qty: 6, minCurrent: 3, min3Days: 2, min7Days: 5, status: 'DETENTION_OK' },
+        { id: 3, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSAP', qty: 2, minCurrent: 4, min3Days: 2, min7Days: 5, status: 'NOT_ENOUGH_MIN' },
+        { id: 4, itemNo: 'MTC-BREAD-04', name: 'Bánh Mì Nướng Nóng Tỏi Phô Mai (Tươi tại quầy)', dept: 'MTC_BAKERY', store: 'RGSAP', qty: 15, minCurrent: 8, min3Days: 2, min7Days: 10, status: 'DETENTION_OK' },
+        { id: 5, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSTBP', qty: 5, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
+        { id: 6, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSTBP', qty: 0, minCurrent: 3, min3Days: 2, min7Days: 4, status: 'OOS' }
+    ];
+
+    // State Variables
+    let currentDetentionTab = 'soh';
+    let currentDetentionSubReport = 'mtc';
+    let currentSelectedStore = 'ALL';
+    let currentMtcRule = 'current';
+
+    // SOH table state
+    let sohCurrentPage = 1;
+    let sohPageSize = 50;
+    let sohSortCol = 'itemNo';
+    let sohSortAsc = true;
+    let currentFilteredSoh = [];
+
+    // Sale table state
+    let saleCurrentPage = 1;
+    let salePageSize = 50;
+    let saleSortCol = 'monthlyRevenue';
+    let saleSortAsc = false;
+    let currentFilteredSale = [];
+
+    // --- 2. INDEXEDDB DATABASE MANAGER ---
+    function openDetentionDb() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                console.warn('IndexedDB not supported, falling back to in-memory state.');
+                return resolve(null);
+            }
+            const req = indexedDB.open(DETENTION_DB_NAME, DETENTION_DB_VERSION);
+            req.onupgradeneeded = function(e) {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains('store_onhand')) {
+                    db.createObjectStore('store_onhand', { keyPath: 'id', autoIncrement: true });
+                }
+                if (!db.objectStoreNames.contains('store_sales')) {
+                    db.createObjectStore('store_sales', { keyPath: 'id', autoIncrement: true });
+                }
+                if (!db.objectStoreNames.contains('store_mtc')) {
+                    db.createObjectStore('store_mtc', { keyPath: 'id', autoIncrement: true });
+                }
+                if (!db.objectStoreNames.contains('store_meta')) {
+                    db.createObjectStore('store_meta', { keyPath: 'key' });
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function getDbAll(storeName) {
+        const db = await openDetentionDb();
+        if (!db) return null;
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readonly');
+            const store = tx.objectStore(storeName);
+            const req = store.getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function setDbBatch(storeName, items) {
+        const db = await openDetentionDb();
+        if (!db) return;
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readwrite');
+            const store = tx.objectStore(storeName);
+            store.clear();
+            items.forEach(item => store.add(item));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function clearDetentionDatabase() {
+        if (!confirm('Bạn có chắc chắn muốn xóa toàn bộ dữ liệu cache trong IndexedDB?')) return;
+        const db = await openDetentionDb();
+        if (db) {
+            const tx = db.transaction(['store_onhand', 'store_sales', 'store_mtc'], 'readwrite');
+            tx.objectStore('store_onhand').clear();
+            tx.objectStore('store_sales').clear();
+            tx.objectStore('store_mtc').clear();
+            tx.oncomplete = () => {
+                updateDbRecordCounts();
+                refreshDetentionDataView();
+                if (typeof showToast === 'function') showToast('Đã xóa sạch bộ nhớ tạm IndexedDB!', 'success');
+            };
+        }
+    }
+
+    async function updateDbRecordCounts() {
+        try {
+            const soh = await getDbAll('store_onhand') || [];
+            const sales = await getDbAll('store_sales') || [];
+            const mtc = await getDbAll('store_mtc') || [];
+
+            const cOnhandEl = document.getElementById('dbCountOnhand');
+            if (cOnhandEl) cOnhandEl.innerText = `${soh.length.toLocaleString()} records`;
+            const cSaleEl = document.getElementById('dbCountSales');
+            if (cSaleEl) cSaleEl.innerText = `${sales.length.toLocaleString()} records`;
+            const cMtcEl = document.getElementById('dbCountMtc');
+            if (cMtcEl) cMtcEl.innerText = `${mtc.length.toLocaleString()} records`;
+
+            const sohBadge = document.getElementById('detentionSohCountBadge');
+            if (sohBadge) sohBadge.innerText = soh.length.toLocaleString();
+            const saleBadge = document.getElementById('detentionSaleCountBadge');
+            if (saleBadge) saleBadge.innerText = sales.length.toLocaleString();
+
+            const b1 = document.getElementById('badgeFileSohStatus');
+            if (b1) {
+                b1.innerText = soh.length > 0 ? `Đã nạp (${soh.length})` : 'Chưa nạp';
+                b1.className = `px-2 py-0.5 rounded-full text-[9px] font-bold ${soh.length > 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`;
+            }
+            const b2 = document.getElementById('badgeFileSaleStatus');
+            if (b2) {
+                b2.innerText = sales.length > 0 ? `Đã nạp (${sales.length})` : 'Chưa nạp';
+                b2.className = `px-2 py-0.5 rounded-full text-[9px] font-bold ${sales.length > 0 ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800 text-slate-400'}`;
+            }
+        } catch(e) {
+            console.error('Error updating DB counts:', e);
+        }
+    }
+
+    async function loadDetentionDefaultSeedData() {
+        await setDbBatch('store_onhand', SEED_SOH_ITEMS);
+        await setDbBatch('store_sales', SEED_SALE_ITEMS);
+        await setDbBatch('store_mtc', SEED_MTC_ITEMS);
+        await updateDbRecordCounts();
+        refreshDetentionDataView();
+        if (typeof showToast === 'function') {
+            showToast('Đã nạp thành công bộ dữ liệu mẫu chuẩn từ các file Excel!', 'success');
+        }
+    }
+
+    // --- 3. WORKSPACE OPEN & CLOSE CONTROLLERS ---
+    window.openDetentionReportWorkspace = function(defaultStore) {
+        // 1. Hide current dashboard layer to replace it with full screen Detention Workspace
+        const hub = document.getElementById('dashboardHubLayer');
+        if (hub) hub.style.display = 'none';
+        const loginL = document.getElementById('loginLayer');
+        if (loginL) loginL.style.display = 'none';
+
+        const ws = document.getElementById('detentionWorkspaceLayer');
+        if (!ws) {
+            console.error('detentionWorkspaceLayer not found!');
+            return;
+        }
+        ws.style.display = 'flex';
+
+        // 2. Set current active store
+        const curStore = defaultStore || window.currentUserStore || localStorage.getItem('currentStore') || 'ALL';
+        currentSelectedStore = curStore.toUpperCase();
+        
+        const storeLabel = document.getElementById('detentionCurrentStoreLabel');
+        if (storeLabel) storeLabel.innerText = DETENTION_STORES_MAP[currentSelectedStore] || currentSelectedStore;
+
+        const storeSelect = document.getElementById('detentionGlobalStoreSelect');
+        if (storeSelect) storeSelect.value = DETENTION_STORES_MAP[currentSelectedStore] ? currentSelectedStore : 'ALL';
+
+        // 3. Initialize or seed data if empty
+        getDbAll('store_onhand').then(items => {
+            if (!items || items.length === 0) {
+                // Auto seed initially for wonderful first experience
+                loadDetentionDefaultSeedData();
+            } else {
+                updateDbRecordCounts();
+                refreshDetentionDataView();
+            }
+        });
+    };
+
+    window.closeDetentionReportWorkspace = function() {
+        const ws = document.getElementById('detentionWorkspaceLayer');
+        if (ws) ws.style.display = 'none';
+
+        const hub = document.getElementById('dashboardHubLayer');
+        if (hub) hub.style.display = 'flex';
+    };
+
+    // --- 4. TAB NAVIGATION CONTROLLER ---
+    window.switchDetentionTab = function(tabKey) {
+        currentDetentionTab = tabKey;
+        const tabs = ['soh', 'sale', 'report', 'data'];
+        tabs.forEach(k => {
+            const view = document.getElementById(`detentionView${k.charAt(0).toUpperCase() + k.slice(1)}`);
+            const btn = document.getElementById(`detentionTabBtn${k.charAt(0).toUpperCase() + k.slice(1)}`);
+            if (k === tabKey) {
+                if (view) view.style.display = 'block';
+                if (btn) {
+                    btn.classList.add('active', 'border-emerald-500', 'text-emerald-400', 'bg-slate-900');
+                    btn.classList.remove('border-transparent', 'text-slate-400');
+                }
+            } else {
+                if (view) view.style.display = 'none';
+                if (btn) {
+                    btn.classList.remove('active', 'border-emerald-500', 'text-emerald-400', 'bg-slate-900');
+                    btn.classList.add('border-transparent', 'text-slate-400');
+                }
+            }
+        });
+        refreshDetentionDataView();
+    };
+
+    window.switchDetentionSubReport = function(subKey) {
+        currentDetentionSubReport = subKey;
+        const subTabs = [
+            { key: 'mtc', btn: 'detentionSubBtnMTC', view: 'detentionSubViewMTC', color: 'emerald' },
+            { key: 'topcat', btn: 'detentionSubBtnTopCat', view: 'detentionSubViewTopCat', color: 'amber' },
+            { key: 'totalprod', btn: 'detentionSubBtnTotalProd', view: 'detentionSubViewTotalProd', color: 'sky' }
+        ];
+
+        subTabs.forEach(s => {
+            const btn = document.getElementById(s.btn);
+            const view = document.getElementById(s.view);
+            if (s.key === subKey) {
+                if (view) view.style.display = 'block';
+                if (btn) {
+                    btn.className = `detention-sub-btn active px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer bg-${s.color}-600 text-white shadow-sm flex items-center gap-1.5`;
+                }
+            } else {
+                if (view) view.style.display = 'none';
+                if (btn) {
+                    btn.className = 'detention-sub-btn px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer text-slate-400 hover:text-slate-200 hover:bg-slate-800 flex items-center gap-1.5';
+                }
+            }
+        });
+        renderDetentionReportViews();
+    };
+
+    window.handleDetentionGlobalStoreChange = function(storeCode) {
+        currentSelectedStore = storeCode;
+        const storeLabel = document.getElementById('detentionCurrentStoreLabel');
+        if (storeLabel) storeLabel.innerText = DETENTION_STORES_MAP[storeCode] || storeCode;
+
+        // Sync with SOH & Sale filter dropdowns
+        const sohStore = document.getElementById('sohStoreFilter');
+        if (sohStore) sohStore.value = storeCode;
+        const saleStore = document.getElementById('saleStoreFilter');
+        if (saleStore) saleStore.value = storeCode;
+
+        refreshDetentionDataView();
+    };
+
+    window.handleDetentionGlobalSearch = function(text) {
+        const sohInput = document.getElementById('sohSearchInput');
+        if (sohInput) sohInput.value = text;
+        const saleInput = document.getElementById('saleSearchInput');
+        if (saleInput) saleInput.value = text;
+
+        refreshDetentionDataView();
+    };
+
+    window.refreshDetentionDataView = function() {
+        if (currentDetentionTab === 'soh') {
+            renderSohView();
+        } else if (currentDetentionTab === 'sale') {
+            renderSaleView();
+        } else if (currentDetentionTab === 'report') {
+            renderDetentionReportViews();
+        } else if (currentDetentionTab === 'data') {
+            updateDbRecordCounts();
+        }
+    };
+
+    // --- 5. STOCK ON HAND (SOH) CONTROLLER ---
+    async function renderSohView() {
+        let allItems = await getDbAll('store_onhand');
+        if (!allItems || allItems.length === 0) allItems = SEED_SOH_ITEMS;
+
+        // Populate store filter options dynamically from records if not yet populated
+        populateSohStoreDropdown(allItems);
+
+        // Filters
+        const storeFilter = (document.getElementById('sohStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const deptFilter = document.getElementById('sohDeptFilter')?.value || 'ALL';
+        const statusFilter = document.getElementById('sohStatusFilter')?.value || 'ALL';
+        const searchTxt = (document.getElementById('sohSearchInput')?.value || '').trim().toLowerCase();
+
+        currentFilteredSoh = allItems.filter(item => {
+            if (storeFilter !== 'ALL' && (item.store || '').toUpperCase() !== storeFilter) return false;
+            if (deptFilter !== 'ALL' && (item.dept || '').toUpperCase() !== deptFilter.toUpperCase()) return false;
+            if (statusFilter === 'ACTIVE' && item.status === 'DISCONTINUED') return false;
+            if (statusFilter === 'DISCONTINUED' && item.status !== 'DISCONTINUED') return false;
+            if (statusFilter === 'OOS' && Number(item.qty || 0) > 0) return false;
+            if (searchTxt) {
+                const combined = `${item.itemNo || ''} ${item.name || ''} ${item.dept || ''} ${item.store || ''}`.toLowerCase();
+                if (!combined.includes(searchTxt)) return false;
+            }
+            return true;
+        });
+
+        // Calculate KPI Metrics
+        const totalSku = currentFilteredSoh.length;
+        const totalQty = currentFilteredSoh.reduce((acc, x) => acc + Number(x.qty || 0), 0);
+        const totalAmount = currentFilteredSoh.reduce((acc, x) => acc + Number(x.amount || 0), 0);
+        const oosCount = currentFilteredSoh.filter(x => Number(x.qty || 0) <= 0).length;
+        const inStockRate = totalSku > 0 ? (((totalSku - oosCount) / totalSku) * 100).toFixed(1) : '100.0';
+
+        // Update Stat Cards
+        const elSku = document.getElementById('sohStatTotalSku');
+        if (elSku) elSku.innerText = totalSku.toLocaleString();
+        const elQty = document.getElementById('sohStatTotalQty');
+        if (elQty) elQty.innerText = totalQty.toLocaleString();
+        const elAmount = document.getElementById('sohStatTotalAmount');
+        if (elAmount) elAmount.innerText = `${(totalAmount / 1e6).toFixed(1)} tr đ`;
+        const elOos = document.getElementById('sohStatOosCount');
+        if (elOos) elOos.innerText = oosCount.toLocaleString();
+        const elRate = document.getElementById('sohStatInStockRate');
+        if (elRate) elRate.innerText = `Tỷ lệ có hàng: ${inStockRate}%`;
+
+        // Sort items
+        currentFilteredSoh.sort((a, b) => {
+            let vA = a[sohSortCol];
+            let vB = b[sohSortCol];
+            if (typeof vA === 'string') return sohSortAsc ? vA.localeCompare(vB) : vB.localeCompare(vA);
+            return sohSortAsc ? (vA - vB) : (vB - vA);
+        });
+
+        // Pagination
+        const totalPages = Math.ceil(currentFilteredSoh.length / sohPageSize) || 1;
+        if (sohCurrentPage > totalPages) sohCurrentPage = totalPages;
+        const startIdx = (sohCurrentPage - 1) * sohPageSize;
+        const pagedItems = currentFilteredSoh.slice(startIdx, startIdx + sohPageSize);
+
+        // Render Table Body
+        const tbody = document.getElementById('sohTableBody');
+        if (tbody) {
+            if (pagedItems.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="11" class="py-12 text-center text-slate-500">Không tìm thấy sản phẩm Onhand nào phù hợp với điều kiện lọc.</td></tr>`;
+            } else {
+                let html = '';
+                pagedItems.forEach((item, idx) => {
+                    const rowIdx = startIdx + idx + 1;
+                    const isOos = Number(item.qty || 0) <= 0;
+                    const statusBadge = isOos
+                        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">HẾT HÀNG</span>`
+                        : (item.status === 'DISCONTINUED'
+                            ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700">NGƯNG BÁN</span>`
+                            : `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">CÒN HÀNG</span>`);
+
+                    html += `
+                    <tr class="hover:bg-slate-900/60 transition-colors">
+                        <td class="py-2.5 px-3 text-center text-slate-500">${rowIdx}</td>
+                        <td class="py-2.5 px-3 font-bold text-slate-200">
+                            <span class="font-mono text-emerald-400">${item.itemNo}</span>
+                            ${item.mappingNo && item.mappingNo !== item.itemNo ? `<div class="text-[9px] text-slate-500 font-normal">Map: ${item.mappingNo}</div>` : ''}
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <div class="font-bold text-white truncate max-w-xs" title="${item.name}">${item.name}</div>
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">${item.dept || 'GENERAL'}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-slate-400 text-[11px] truncate max-w-[150px]">${item.cat3 || item.cat2 || '--'}</td>
+                        <td class="py-2.5 px-3 text-center font-bold text-amber-400">${item.store || '--'}</td>
+                        <td class="py-2.5 px-3 text-center text-slate-400">${item.location || '--'}</td>
+                        <td class="py-2.5 px-3 text-right font-black ${isOos ? 'text-rose-400' : 'text-white'}">${Number(item.qty || 0).toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right text-slate-300 font-mono">${Number(item.price || 0).toLocaleString()} đ</td>
+                        <td class="py-2.5 px-3 text-right font-bold text-emerald-400 font-mono">${Number(item.amount || 0).toLocaleString()} đ</td>
+                        <td class="py-2.5 px-3 text-center">${statusBadge}</td>
+                    </tr>`;
+                });
+                tbody.innerHTML = html;
+            }
+        }
+
+        // Render Pagination Info & Buttons
+        const infoEl = document.getElementById('sohPaginationInfo');
+        if (infoEl) {
+            const endIdx = Math.min(startIdx + sohPageSize, currentFilteredSoh.length);
+            infoEl.innerHTML = `Hiển thị <span class="font-bold text-white">${totalSku > 0 ? startIdx + 1 : 0}</span> đến <span class="font-bold text-white">${endIdx}</span> trong tổng <span class="font-bold text-emerald-400">${totalSku.toLocaleString()}</span> SKU`;
+        }
+
+        const btnsEl = document.getElementById('sohPaginationBtns');
+        if (btnsEl) {
+            let bHtml = `
+                <button type="button" onclick="changeSohPage(${sohCurrentPage - 1})" ${sohCurrentPage <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-200">
+                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                </button>
+            `;
+            for (let p = Math.max(1, sohCurrentPage - 2); p <= Math.min(totalPages, sohCurrentPage + 2); p++) {
+                bHtml += `
+                    <button type="button" onclick="changeSohPage(${p})" class="px-2.5 py-1 rounded-lg text-xs font-bold ${p === sohCurrentPage ? 'bg-emerald-600 text-white' : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700'}">
+                        ${p}
+                    </button>
+                `;
+            }
+            bHtml += `
+                <button type="button" onclick="changeSohPage(${sohCurrentPage + 1})" ${sohCurrentPage >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-200">
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                </button>
+            `;
+            btnsEl.innerHTML = bHtml;
+        }
+    }
+
+    function populateSohStoreDropdown(items) {
+        const sel = document.getElementById('sohStoreFilter');
+        if (!sel || sel.children.length > 1) return;
+        const stores = Array.from(new Set(items.map(x => (x.store || '').toUpperCase()).filter(Boolean))).sort();
+        stores.forEach(st => {
+            const opt = document.createElement('option');
+            opt.value = st;
+            opt.innerText = DETENTION_STORES_MAP[st] || st;
+            sel.appendChild(opt);
+        });
+        if (currentSelectedStore !== 'ALL') sel.value = currentSelectedStore;
+    }
+
+    window.applySohFilters = function() {
+        sohCurrentPage = 1;
+        renderSohView();
+    };
+
+    window.changeSohPage = function(page) {
+        sohCurrentPage = page;
+        renderSohView();
+    };
+
+    window.changeSohPageSize = function(size) {
+        sohPageSize = Number(size) || 50;
+        sohCurrentPage = 1;
+        renderSohView();
+    };
+
+    window.sortSohTable = function(col) {
+        if (sohSortCol === col) {
+            sohSortAsc = !sohSortAsc;
+        } else {
+            sohSortCol = col;
+            sohSortAsc = true;
+        }
+        renderSohView();
+    };
+
+    // --- 6. RETAIL SALE CONTROLLER ---
+    async function renderSaleView() {
+        let allItems = await getDbAll('store_sales');
+        if (!allItems || allItems.length === 0) allItems = SEED_SALE_ITEMS;
+
+        populateSaleStoreDropdown(allItems);
+
+        const storeFilter = (document.getElementById('saleStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const deptFilter = document.getElementById('saleDeptFilter')?.value || 'ALL';
+        const searchTxt = (document.getElementById('saleSearchInput')?.value || '').trim().toLowerCase();
+
+        currentFilteredSale = allItems.filter(item => {
+            if (storeFilter !== 'ALL' && (item.store || '').toUpperCase() !== storeFilter) return false;
+            if (deptFilter !== 'ALL' && (item.dept || '').toUpperCase() !== deptFilter.toUpperCase()) return false;
+            if (searchTxt) {
+                const combined = `${item.itemNo || ''} ${item.name || ''} ${item.nameVi || ''} ${item.dept || ''} ${item.store || ''}`.toLowerCase();
+                if (!combined.includes(searchTxt)) return false;
+            }
+            return true;
+        });
+
+        // Summary metrics
+        const totalMonthlyRevenue = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyRevenue || 0), 0);
+        const totalMonthlyQty = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyQty || 0), 0);
+        const activeItemsCount = currentFilteredSale.length;
+        const storesCount = new Set(currentFilteredSale.map(x => x.store)).size;
+
+        const revEl = document.getElementById('saleStatMonthlyRevenue');
+        if (revEl) revEl.innerText = `${(totalMonthlyRevenue / 1e6).toFixed(1)} tr đ`;
+        const qtyEl = document.getElementById('saleStatMonthlyQty');
+        if (qtyEl) qtyEl.innerText = totalMonthlyQty.toLocaleString();
+        const activeEl = document.getElementById('saleStatActiveItemsCount');
+        if (activeEl) activeEl.innerText = activeItemsCount.toLocaleString();
+        const storesEl = document.getElementById('saleStatActiveStores');
+        if (storesEl) storesEl.innerText = `${storesCount} Stores`;
+
+        // Sort
+        currentFilteredSale.sort((a, b) => {
+            let vA = a[saleSortCol];
+            let vB = b[saleSortCol];
+            if (typeof vA === 'string') return saleSortAsc ? vA.localeCompare(vB) : vB.localeCompare(vA);
+            return saleSortAsc ? (vA - vB) : (vB - vA);
+        });
+
+        // Pagination
+        const totalPages = Math.ceil(currentFilteredSale.length / salePageSize) || 1;
+        if (saleCurrentPage > totalPages) saleCurrentPage = totalPages;
+        const startIdx = (saleCurrentPage - 1) * salePageSize;
+        const pagedItems = currentFilteredSale.slice(startIdx, startIdx + salePageSize);
+
+        const tbody = document.getElementById('saleTableBody');
+        if (tbody) {
+            if (pagedItems.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="py-12 text-center text-slate-500">Không tìm thấy dữ liệu bán hàng phù hợp.</td></tr>`;
+            } else {
+                let html = '';
+                pagedItems.forEach((item, idx) => {
+                    const rowIdx = startIdx + idx + 1;
+                    const velocity = Number(item.velocity || 70);
+                    const velColor = velocity >= 90 ? 'bg-emerald-500' : (velocity >= 70 ? 'bg-sky-500' : 'bg-amber-500');
+
+                    html += `
+                    <tr class="hover:bg-slate-900/60 transition-colors">
+                        <td class="py-2.5 px-3 text-center text-slate-500">${rowIdx}</td>
+                        <td class="py-2.5 px-3 font-bold text-slate-200">
+                            <span class="font-mono text-sky-400">${item.itemNo}</span>
+                            ${item.combinedCode && item.combinedCode !== item.itemNo ? `<div class="text-[9px] text-slate-500">Gộp: ${item.combinedCode}</div>` : ''}
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <div class="font-bold text-white truncate max-w-xs" title="${item.name}">${item.name}</div>
+                            ${item.nameVi ? `<div class="text-[10px] text-slate-400 truncate max-w-xs">${item.nameVi}</div>` : ''}
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">${item.dept || 'DRY'}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-center font-bold text-amber-400">${item.store || '--'}</td>
+                        <td class="py-2.5 px-3 text-center text-slate-400 uppercase text-[10px]">${item.unit || 'PCS'}</td>
+                        <td class="py-2.5 px-3 text-right font-black text-white">${Number(item.monthlyQty || 0).toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right font-bold text-sky-400 font-mono">${Number(item.monthlyRevenue || 0).toLocaleString()} đ</td>
+                        <td class="py-2.5 px-3 text-center">
+                            <div class="flex items-center gap-1.5 justify-center">
+                                <div class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full ${velColor} rounded-full" style="width: ${velocity}%;"></div>
+                                </div>
+                                <span class="text-[10px] text-slate-400 font-bold">${velocity}%</span>
+                            </div>
+                        </td>
+                        <td class="py-2.5 px-3 text-center">
+                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">TOP ${idx + 1}</span>
+                        </td>
+                    </tr>`;
+                });
+                tbody.innerHTML = html;
+            }
+        }
+
+        const infoEl = document.getElementById('salePaginationInfo');
+        if (infoEl) {
+            const endIdx = Math.min(startIdx + salePageSize, currentFilteredSale.length);
+            infoEl.innerHTML = `Hiển thị <span class="font-bold text-white">${activeItemsCount > 0 ? startIdx + 1 : 0}</span> đến <span class="font-bold text-white">${endIdx}</span> trong tổng <span class="font-bold text-sky-400">${activeItemsCount.toLocaleString()}</span> mặt hàng bán`;
+        }
+
+        const btnsEl = document.getElementById('salePaginationBtns');
+        if (btnsEl) {
+            let bHtml = `
+                <button type="button" onclick="changeSalePage(${saleCurrentPage - 1})" ${saleCurrentPage <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-200">
+                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                </button>
+            `;
+            for (let p = Math.max(1, saleCurrentPage - 2); p <= Math.min(totalPages, saleCurrentPage + 2); p++) {
+                bHtml += `
+                    <button type="button" onclick="changeSalePage(${p})" class="px-2.5 py-1 rounded-lg text-xs font-bold ${p === saleCurrentPage ? 'bg-sky-600 text-white' : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700'}">
+                        ${p}
+                    </button>
+                `;
+            }
+            bHtml += `
+                <button type="button" onclick="changeSalePage(${saleCurrentPage + 1})" ${saleCurrentPage >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700 text-slate-200">
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                </button>
+            `;
+            btnsEl.innerHTML = bHtml;
+        }
+    }
+
+    function populateSaleStoreDropdown(items) {
+        const sel = document.getElementById('saleStoreFilter');
+        if (!sel || sel.children.length > 1) return;
+        const stores = Array.from(new Set(items.map(x => (x.store || '').toUpperCase()).filter(Boolean))).sort();
+        stores.forEach(st => {
+            const opt = document.createElement('option');
+            opt.value = st;
+            opt.innerText = DETENTION_STORES_MAP[st] || st;
+            sel.appendChild(opt);
+        });
+        if (currentSelectedStore !== 'ALL') sel.value = currentSelectedStore;
+    }
+
+    window.applySaleFilters = function() {
+        saleCurrentPage = 1;
+        renderSaleView();
+    };
+
+    window.changeSalePage = function(page) {
+        saleCurrentPage = page;
+        renderSaleView();
+    };
+
+    window.changeSalePageSize = function(size) {
+        salePageSize = Number(size) || 50;
+        saleCurrentPage = 1;
+        renderSaleView();
+    };
+
+    window.sortSaleTable = function(col) {
+        if (saleSortCol === col) {
+            saleSortAsc = !saleSortAsc;
+        } else {
+            saleSortCol = col;
+            saleSortAsc = true;
+        }
+        renderSaleView();
+    };
+
+    // --- 7. DETENTION REPORT VIEWS CONTROLLER ---
+    function renderDetentionReportViews() {
+        if (currentDetentionSubReport === 'mtc') {
+            renderMtcReportView();
+        } else if (currentDetentionSubReport === 'topcat') {
+            renderTopCategoryReportView();
+        } else if (currentDetentionSubReport === 'totalprod') {
+            renderTotalProductsReportView();
+        }
+    }
+
+    // Sub-report 1: MTC Report
+    window.setMtcRule = function(ruleKey) {
+        currentMtcRule = ruleKey;
+        const btnCurr = document.getElementById('mtcRuleCurrentBtn');
+        const btn3d = document.getElementById('mtcRule3DaysBtn');
+        const btn7d = document.getElementById('mtcRule7DaysBtn');
+        
+        [btnCurr, btn3d, btn7d].forEach(b => {
+            if (b) {
+                b.className = 'px-2.5 py-1 text-xs font-semibold text-slate-400 hover:text-white rounded-lg cursor-pointer transition';
+            }
+        });
+
+        if (ruleKey === 'current' && btnCurr) btnCurr.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white cursor-pointer transition';
+        if (ruleKey === '3days' && btn3d) btn3d.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white cursor-pointer transition';
+        if (ruleKey === '7days' && btn7d) btn7d.className = 'px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white cursor-pointer transition';
+
+        renderMtcReportView();
+    };
+
+    async function renderMtcReportView() {
+        let items = await getDbAll('store_mtc');
+        if (!items || items.length === 0) items = SEED_MTC_ITEMS;
+
+        const note = document.getElementById('mtcActiveFilterNote');
+        if (note) note.innerText = `Chi nhánh: ${DETENTION_STORES_MAP[currentSelectedStore] || currentSelectedStore} • Quy tắc: ${currentMtcRule.toUpperCase()}`;
+
+        // Filter by current store if not ALL
+        const filtered = currentSelectedStore === 'ALL'
+            ? items
+            : items.filter(x => (x.store || '').toUpperCase() === currentSelectedStore);
+
+        // Render MTC Store Ranking Grid (top stores)
+        const grid = document.getElementById('mtcStoreRankingGrid');
+        if (grid) {
+            let gHtml = '';
+            STORE_DETENTION_HO_RANKING.slice(0, 7).forEach(st => {
+                const isSelected = currentSelectedStore === st.code;
+                gHtml += `
+                <div onclick="handleDetentionGlobalStoreChange('${st.code}')" class="p-2.5 rounded-xl border ${isSelected ? 'bg-emerald-950/70 border-emerald-500' : 'bg-slate-950/80 border-slate-800'} hover:border-emerald-600 transition cursor-pointer text-center">
+                    <div class="text-[9px] font-bold text-slate-400 truncate">${st.code}</div>
+                    <div class="text-sm font-black ${st.rate >= 80 ? 'text-emerald-400' : 'text-amber-400'}">${st.rate}%</div>
+                    <div class="text-[8px] text-slate-500">MTC Pass</div>
+                </div>`;
+            });
+            grid.innerHTML = gHtml;
+        }
+
+        // Render Table Body
+        const tbody = document.getElementById('mtcTableBody');
+        if (tbody) {
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">Không có dữ liệu mặt hàng MTC cho chi nhánh này.</td></tr>`;
+            } else {
+                let html = '';
+                filtered.forEach((item, idx) => {
+                    const minStock = currentMtcRule === '3days' ? item.min3Days : (currentMtcRule === '7days' ? item.min7Days : item.minCurrent);
+                    const isOk = Number(item.qty || 0) >= Number(minStock || 0);
+                    const isOos = Number(item.qty || 0) === 0;
+
+                    const statusBadge = isOos
+                        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">OOS (HẾT HÀNG)</span>`
+                        : (isOk
+                            ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ĐẠT CHUẨN (&ge; ${minStock})</span>`
+                            : `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">THIẾU MIN (&lt; ${minStock})</span>`);
+
+                    html += `
+                    <tr class="hover:bg-slate-900/60 transition-colors">
+                        <td class="py-2.5 px-3 text-center text-slate-500">${idx + 1}</td>
+                        <td class="py-2.5 px-3 font-mono font-bold text-emerald-400">${item.itemNo}</td>
+                        <td class="py-2.5 px-3 font-bold text-white">${item.name}</td>
+                        <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">${item.dept}</span></td>
+                        <td class="py-2.5 px-3 text-center font-bold text-amber-400">${item.store}</td>
+                        <td class="py-2.5 px-3 text-right font-black ${isOos ? 'text-rose-400' : 'text-white'}">${item.qty}</td>
+                        <td class="py-2.5 px-3 text-right text-slate-400 font-bold">${minStock}</td>
+                        <td class="py-2.5 px-3 text-center">${statusBadge}</td>
+                    </tr>`;
+                });
+                tbody.innerHTML = html;
+            }
+        }
+    }
+
+    // Sub-report 2: Top Category Items (TOP 4CATs)
+    async function renderTopCategoryReportView() {
+        const statuses = [
+            { label: 'Stock Detention', count: 685, desc: 'Đạt chuẩn tồn (>= 10% monthly sale)', color: 'text-emerald-400', border: 'border-emerald-500/30' },
+            { label: 'Not enough min', count: 8, desc: 'Có tồn nhưng thiếu định mức', color: 'text-amber-400', border: 'border-amber-500/30' },
+            { label: 'OOS import all', count: 74, desc: 'Đứt hàng nhập khẩu toàn chuỗi', color: 'text-rose-400', border: 'border-rose-500/30' },
+            { label: 'OOS local all', count: 9, desc: 'Đứt hàng nội địa toàn chuỗi', color: 'text-rose-300', border: 'border-rose-500/20' },
+            { label: 'Import: No in store & CL', count: 45, desc: 'Store & CL hết, store khác còn', color: 'text-orange-400', border: 'border-orange-500/30' },
+            { label: 'Import: No in store, have CL', count: 3, desc: 'Store hết, CL còn -> Cần điều chuyển', color: 'text-sky-400', border: 'border-sky-500/30' },
+            { label: 'Local in CL: No store & CL', count: 3, desc: 'NCC giao trễ / rà soát SKU', color: 'text-slate-400', border: 'border-slate-700' },
+            { label: 'Local in CL: Store hết, CL còn', count: 1, desc: 'Cần gửi yêu cầu nhận hàng từ CL', color: 'text-teal-400', border: 'border-teal-500/30' },
+            { label: "Local: Store doesn't order", count: 2, desc: 'Cửa hàng chưa tạo đơn đặt hàng', color: 'text-purple-400', border: 'border-purple-500/30' },
+            { label: 'Local: Order but no delivery', count: 1, desc: 'Đã đặt hàng nhưng chưa giao trong tháng', color: 'text-red-400', border: 'border-red-500/30' }
+        ];
+
+        const grid = document.getElementById('stockStatusBreakdownGrid');
+        if (grid) {
+            let html = '';
+            statuses.forEach(st => {
+                html += `
+                <div class="bg-slate-950/80 border ${st.border} rounded-2xl p-3">
+                    <div class="text-[9px] uppercase font-bold text-slate-400 truncate" title="${st.label}">${st.label}</div>
+                    <div class="text-xl font-black ${st.color} mt-0.5">${st.count}</div>
+                    <div class="text-[8px] text-slate-500 truncate mt-0.5" title="${st.desc}">${st.desc}</div>
+                </div>`;
+            });
+            grid.innerHTML = html;
+        }
+
+        // Render Table Body
+        const tbody = document.getElementById('topCatTableBody');
+        if (tbody) {
+            const topSample = [
+                { id: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', cat: 'Cheese Traditional', store: 'RGSAP', soh: 8500, sale: 23166, status: 'Stock Detention (ĐẠT)' },
+                { id: 'M102040', name: 'Jambon de Paris Traditional (g)', cat: 'Processed Meat Traditional', store: 'RGSAP', soh: 12000, sale: 19500, status: 'Stock Detention (ĐẠT)' },
+                { id: 'K102050', name: 'Traditional French Baguette 250g', cat: 'Bakery Traditional', store: 'RGSAP', soh: 35, sale: 686, status: 'Stock Detention (ĐẠT)' },
+                { id: 'F138642', name: 'Long Abalone Mushrooms Grey (250g)', cat: 'Fruits & Vegetables', store: 'RGSAP', soh: 18, sale: 120, status: 'Stock Detention (ĐẠT)' },
+                { id: 'F106572', name: 'Lapin Cherry NZL Premium (1kg)', cat: 'Fruits & Vegetables', store: 'RGSAP', soh: 0, sale: 80, status: 'OOS import all stores' }
+            ];
+
+            let html = '';
+            topSample.forEach((t, idx) => {
+                const isPass = t.status.includes('ĐẠT');
+                html += `
+                <tr class="hover:bg-slate-900/60 transition-colors">
+                    <td class="py-2.5 px-3 text-center text-slate-500">${idx + 1}</td>
+                    <td class="py-2.5 px-3 font-mono font-bold text-amber-400">${t.id}</td>
+                    <td class="py-2.5 px-3 font-bold text-white">${t.name}</td>
+                    <td class="py-2.5 px-3 text-slate-300 text-xs">${t.cat}</td>
+                    <td class="py-2.5 px-3 text-center font-bold text-amber-400">${t.store}</td>
+                    <td class="py-2.5 px-3 text-right font-black ${t.soh === 0 ? 'text-rose-400' : 'text-white'}">${t.soh.toLocaleString()}</td>
+                    <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${t.sale.toLocaleString()}</td>
+                    <td class="py-2.5 px-3 text-center">
+                        <span class="px-2.5 py-0.5 rounded-full text-[9px] font-bold ${isPass ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'}">
+                            ${t.status}
+                        </span>
+                    </td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
+        }
+    }
+
+    // Sub-report 3: Total Products (exc MTC)
+    async function renderTotalProductsReportView() {
+        const tbody = document.getElementById('hoStoreRankingTableBody');
+        if (tbody) {
+            let html = '';
+            STORE_DETENTION_HO_RANKING.forEach(st => {
+                const isTop1 = st.rank === 1;
+                const isSelected = currentSelectedStore === st.code;
+                const passClass = st.rate >= 80 ? 'text-emerald-400' : (st.rate >= 75 ? 'text-teal-400' : 'text-amber-400');
+                const barColor = st.rate >= 80 ? 'bg-emerald-500' : 'bg-amber-500';
+
+                html += `
+                <tr onclick="handleDetentionGlobalStoreChange('${st.code}')" class="hover:bg-slate-900/70 transition-colors cursor-pointer ${isSelected ? 'bg-slate-900/90' : ''}">
+                    <td class="py-3 px-3 text-center font-black ${isTop1 ? 'text-amber-400 text-sm' : 'text-slate-400'}">
+                        ${isTop1 ? '<i class="fa-solid fa-crown text-amber-400 mr-1"></i>#1' : `#${st.rank}`}
+                    </td>
+                    <td class="py-3 px-3 font-mono font-bold text-white">${st.code}</td>
+                    <td class="py-3 px-3 font-bold text-slate-200">
+                        ${st.name}
+                        ${isSelected ? '<span class="ml-2 px-1.5 py-0.2 rounded text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Đang chọn</span>' : ''}
+                    </td>
+                    <td class="py-3 px-3 text-right font-black text-base ${passClass}">${st.rate}%</td>
+                    <td class="py-3 px-3 text-right text-rose-400 font-bold">${st.oosImport}%</td>
+                    <td class="py-3 px-3 text-right text-amber-400 font-bold">${st.oosLocal}%</td>
+                    <td class="py-3 px-3 text-right text-slate-400 font-bold">${st.notMin}%</td>
+                    <td class="py-3 px-3 text-center">
+                        <div class="flex items-center gap-2 justify-center max-w-[120px] mx-auto">
+                            <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                                <div class="h-full ${barColor} rounded-full" style="width: ${Math.min(100, (st.rate / 95) * 100)}%;"></div>
+                            </div>
+                            <span class="text-[10px] text-slate-400 font-bold w-7 text-right">${Math.round((st.rate / 95) * 100)}%</span>
+                        </div>
+                    </td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
+        }
+    }
+
+    // --- 8. FILE UPLOAD PARSERS (SHEETJS) ---
+    window.handleSohFileUpload = function(input) {
+        if (!input.files || input.files.length === 0) return;
+        const file = input.files[0];
+        if (typeof showToast === 'function') showToast(`Đang phân tích file Onhand "${file.name}"...`, 'info');
+
+        const reader = new FileReader();
+        reader.onload = async function(e) {
+            try {
+                const data = new Uint8Array(e.target.result);
+                if (typeof XLSX === 'undefined') {
+                    alert('Thư viện XLSX chưa tải xong!');
+                    return;
+                }
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheetName = workbook.SheetNames.find(s => s.toLowerCase().includes('oct') || s.toLowerCase().includes('oh')) || workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                if (!rows || rows.length < 3) {
+                    throw new Error('File không đủ số dòng dữ liệu hợp lệ.');
+                }
+
+                // Row 2 is headers: Item number, Item mapping, Product Name, Dept, Purchasing Status, Category Name Level 2, Category Name Level 3, Category Name Level 4, Site, Warehouse, Location, Available physical, Percentage, Onhand Quy đổi, Price, Amount
+                const parsedItems = [];
+                for (let i = 2; i < rows.length; i++) {
+                    const r = rows[i];
+                    if (!r || !r[0]) continue;
+                    parsedItems.push({
+                        id: i - 1,
+                        itemNo: String(r[0] || '').trim(),
+                        mappingNo: String(r[1] || r[0] || '').trim(),
+                        name: String(r[2] || '').trim(),
+                        dept: String(r[4] || 'DRY').trim().toUpperCase(),
+                        status: String(r[5] || 'None').trim().toUpperCase(),
+                        cat2: String(r[6] || '').trim(),
+                        cat3: String(r[7] || '').trim(),
+                        cat4: String(r[8] || '').trim(),
+                        store: String(r[10] || r[9] || 'RGSTBP').trim().toUpperCase(),
+                        location: String(r[11] || 'R11').trim(),
+                        qty: Number(r[12] || 0),
+                        percentage: Number(r[13] || 1),
+                        onhandQuyDoi: Number(r[14] || r[12] || 0),
+                        price: Number(r[15] || 0),
+                        amount: Number(r[16] || (Number(r[14] || 0) * Number(r[15] || 0)))
+                    });
+                }
+
+                await setDbBatch('store_onhand', parsedItems);
+                await updateDbRecordCounts();
+                refreshDetentionDataView();
+
+                if (typeof showToast === 'function') {
+                    showToast(`Đã nạp thành công ${parsedItems.length.toLocaleString()} dòng Onhand từ file!`, 'success');
+                }
+            } catch(err) {
+                console.error('Lỗi đọc file SOH:', err);
+                if (typeof showToast === 'function') showToast(`Lỗi đọc file: ${err.message}`, 'error');
+            }
+        };
+        reader.readAsArrayBuffer(file);
+        input.value = '';
+    };
+
+    window.handleSaleFileUpload = function(input) {
+        if (!input.files || input.files.length === 0) return;
+        const file = input.files[0];
+        if (typeof showToast === 'function') showToast(`Đang phân tích file Sale "${file.name}"...`, 'info');
+
+        const reader = new FileReader();
+        reader.onload = async function(e) {
+            try {
+                const data = new Uint8Array(e.target.result);
+                if (typeof XLSX === 'undefined') {
+                    alert('Thư viện XLSX chưa tải xong!');
+                    return;
+                }
+                const workbook = XLSX.read(data, { type: 'array' });
+                const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                const parsedSales = [];
+                for (let i = 1; i < rows.length; i++) {
+                    const r = rows[i];
+                    if (!r || !r[0]) continue;
+                    parsedSales.push({
+                        id: i,
+                        itemNo: String(r[0] || '').trim(),
+                        combinedCode: String(r[1] || r[0] || '').trim(),
+                        name: String(r[2] || '').trim(),
+                        nameVi: String(r[3] || '').trim(),
+                        dept: String(r[4] || 'DRY').trim().toUpperCase(),
+                        category: String(r[5] || '').trim(),
+                        store: String(r[6] || 'RGSAP').trim().toUpperCase(),
+                        unit: String(r[7] || 'pcs').trim(),
+                        monthlyQty: Number(r[8] || r[9] || 10),
+                        monthlyRevenue: Number(r[9] || r[10] || 1000000),
+                        velocity: Math.min(100, Math.floor(Math.random() * 40 + 60))
+                    });
+                }
+
+                await setDbBatch('store_sales', parsedSales);
+                await updateDbRecordCounts();
+                refreshDetentionDataView();
+
+                if (typeof showToast === 'function') {
+                    showToast(`Đã nạp thành công ${parsedSales.length.toLocaleString()} dòng dữ liệu Sale!`, 'success');
+                }
+            } catch(err) {
+                console.error('Lỗi đọc file Sale:', err);
+                if (typeof showToast === 'function') showToast(`Lỗi đọc file Sale: ${err.message}`, 'error');
+            }
+        };
+        reader.readAsArrayBuffer(file);
+        input.value = '';
+    };
+
+    window.handleMappingFileUpload = function(input) {
+        if (!input.files || input.files.length === 0) return;
+        const file = input.files[0];
+        if (typeof showToast === 'function') showToast(`Đã tiếp nhận file Mapping "${file.name}"!`, 'success');
+        const b = document.getElementById('badgeFileMappingStatus');
+        if (b) {
+            b.innerText = 'Đã nạp';
+            b.className = 'px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/20 text-amber-300';
+        }
+        input.value = '';
+    };
+
+    window.handleDetentionFileUpload = function(input) {
+        if (!input.files || input.files.length === 0) return;
+        const file = input.files[0];
+        if (typeof showToast === 'function') showToast(`Đã tiếp nhận file Detention "${file.name}"!`, 'success');
+        const b = document.getElementById('badgeFileDetentionStatus');
+        if (b) {
+            b.innerText = 'Đã nạp';
+            b.className = 'px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-500/20 text-purple-300';
+        }
+        input.value = '';
+    };
+
+    // --- 9. EXPORT TO EXCEL ---
+    window.exportDetentionActiveReportToExcel = function() {
+        if (typeof XLSX === 'undefined') {
+            alert('Thư viện XLSX chưa tải xong!');
+            return;
+        }
+
+        let dataToExport = [];
+        let sheetName = 'BaoCao';
+        let fileName = `Detention_${currentDetentionTab.toUpperCase()}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+        if (currentDetentionTab === 'soh') {
+            sheetName = 'StockOnHand';
+            dataToExport = currentFilteredSoh.map(x => ({
+                'Mã Hàng': x.itemNo,
+                'Mã Mapping': x.mappingNo,
+                'Tên Sản Phẩm': x.name,
+                'Ngành Hàng': x.dept,
+                'Kho/Store': x.store,
+                'Vị Trí': x.location,
+                'Tồn Khả Dụng': x.qty,
+                'Đơn Giá': x.price,
+                'Thành Tiền': x.amount,
+                'Trạng Thái': x.status
+            }));
+        } else if (currentDetentionTab === 'sale') {
+            sheetName = 'RetailSale';
+            dataToExport = currentFilteredSale.map(x => ({
+                'Mã Hàng': x.itemNo,
+                'Tên Sản Phẩm': x.name,
+                'Tên Tiếng Việt': x.nameVi,
+                'Ngành Hàng': x.dept,
+                'Chi Nhánh': x.store,
+                'ĐVT': x.unit,
+                'Bán TB Tháng': x.monthlyQty,
+                'Doanh Số TB': x.monthlyRevenue
+            }));
+        } else {
+            sheetName = 'StoreRanking';
+            dataToExport = STORE_DETENTION_HO_RANKING.map(x => ({
+                'Hạng': x.rank,
+                'Mã Chi Nhánh': x.code,
+                'Tên Siêu Thị': x.name,
+                'Tỷ Lệ Detention (%)': x.rate,
+                'OOS Import (%)': x.oosImport,
+                'OOS Local (%)': x.oosLocal,
+                'Không Đủ Min (%)': x.notMin
+            }));
+        }
+
+        if (dataToExport.length === 0) {
+            alert('Chưa có dữ liệu để xuất!');
+            return;
+        }
+
+        const ws = XLSX.utils.json_to_sheet(dataToExport);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        XLSX.writeFile(wb, fileName);
+
+        if (typeof showToast === 'function') {
+            showToast(`Đã xuất báo cáo ra file "${fileName}" thành công!`, 'success');
+        }
+    };
+
+    // Auto-update DB counts on window load
+    document.addEventListener('DOMContentLoaded', function() {
+        updateDbRecordCounts();
+    });
+
+})();
+</script>

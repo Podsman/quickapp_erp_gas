@@ -660,3 +660,67 @@ test('Today tasks widget isolates tasks by store and provides swipe-to-delete ma
     assert.ok(!afterDelete.some(t => t.id === 1));
 });
 
+test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sale, and MTC/Top4CATs/TotalProd reports', () => {
+    // 1. Verify Card 2 on Dashboard Hub replaced with Detention report
+    const hubHtml = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
+    assert.match(hubHtml, /openDetentionReportWorkspace\(\)/);
+    assert.match(hubHtml, /Detention report/);
+    assert.match(hubHtml, /Onhand, Sale &amp; KPI/);
+
+    // 2. Verify modal_detention.html template structure
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+    assert.match(modalHtml, /id="detentionWorkspaceLayer"/);
+    assert.match(modalHtml, /id="detentionTabBtnSOH"/);
+    assert.match(modalHtml, /id="detentionTabBtnSale"/);
+    assert.match(modalHtml, /id="detentionTabBtnReport"/);
+    assert.match(modalHtml, /id="detentionTabBtnData"/);
+    assert.match(modalHtml, /id="sohTableBody"/);
+    assert.match(modalHtml, /id="sohStoreFilter"/);
+    assert.match(modalHtml, /id="sohPaginationBtns"/);
+    assert.match(modalHtml, /id="saleTableBody"/);
+    assert.match(modalHtml, /id="salePaginationBtns"/);
+    assert.match(modalHtml, /id="detentionSubViewMTC"/);
+    assert.match(modalHtml, /id="detentionSubViewTopCat"/);
+    assert.match(modalHtml, /id="detentionSubViewTotalProd"/);
+    assert.match(modalHtml, /id="hoStoreRankingTableBody"/);
+
+    // 3. Verify js_module_detention.html script parsing and method exports
+    const detentionScript = readScript('js_module_detention.html');
+    assert.match(detentionScript, /window\.openDetentionReportWorkspace\s*=/);
+    assert.match(detentionScript, /window\.closeDetentionReportWorkspace\s*=/);
+    assert.match(detentionScript, /window\.switchDetentionTab\s*=/);
+    assert.match(detentionScript, /window\.switchDetentionSubReport\s*=/);
+    assert.match(detentionScript, /window\.handleDetentionGlobalStoreChange\s*=/);
+    assert.match(detentionScript, /window\.handleSohFileUpload\s*=/);
+    assert.match(detentionScript, /window\.handleSaleFileUpload\s*=/);
+    assert.match(detentionScript, /window\.exportDetentionActiveReportToExcel\s*=/);
+
+    // 4. Test script in sandboxed VM
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null // Fallback in-memory mode
+    };
+    detentionContext.window = detentionContext;
+
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    // Assert exported global functions
+    assert.equal(typeof detentionContext.window.openDetentionReportWorkspace, 'function');
+    assert.equal(typeof detentionContext.window.closeDetentionReportWorkspace, 'function');
+    assert.equal(typeof detentionContext.window.switchDetentionTab, 'function');
+    assert.equal(typeof detentionContext.window.switchDetentionSubReport, 'function');
+    assert.equal(typeof detentionContext.window.handleDetentionGlobalStoreChange, 'function');
+    assert.equal(typeof detentionContext.window.applySohFilters, 'function');
+    assert.equal(typeof detentionContext.window.applySaleFilters, 'function');
+    assert.equal(typeof detentionContext.window.setMtcRule, 'function');
+    assert.equal(typeof detentionContext.window.exportDetentionActiveReportToExcel, 'function');
+});
+
+
