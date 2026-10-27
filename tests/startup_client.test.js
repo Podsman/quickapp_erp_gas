@@ -789,3 +789,30 @@ test('MTC report retrieves Montclair NCC items with status None, applies Regiona
 
     assert.equal(typeof detentionContext.window.handleMtcStoreCardClick, 'function');
 });
+
+test('MTC report resolves actual product names and calculates min stock as 10% monthly sale with KPI bonus rules', () => {
+    const detentionScript = readScript('js_module_detention.html');
+
+    // 1. Verify MTC known dictionary and actual names
+    assert.match(detentionScript, /MTC_KNOWN_PRODUCT_NAMES/);
+    assert.match(detentionScript, /F107006/);
+    assert.match(detentionScript, /Xúc Xích Heo Tươi Truyền Thống Montclair/);
+    assert.match(detentionScript, /F142349/);
+    assert.match(detentionScript, /Bánh Sừng Trâu Bơ Pháp Mini/);
+
+    // 2. Verify 10% monthly sale min stock formula & conditions
+    assert.match(detentionScript, /monthlyQty\s*\*\s*0\.10/);
+    assert.match(detentionScript, /Math\.max\(100,\s*Math\.round/);
+    assert.match(detentionScript, /Math\.max\(1,\s*Math\.round/);
+
+    // 3. Verify KPI bonus formula
+    assert.match(detentionScript, /getMtcKpiBonus/);
+    assert.match(detentionScript, /100%\s*Bonus/);
+    assert.match(detentionScript, /80%\s*Bonus/);
+
+    // 4. Verify stock status conditions (with stock, other stores stock, no transaction)
+    assert.match(detentionScript, /WITH STOCK/);
+    assert.match(detentionScript, /NO TRANSACTION/);
+    assert.match(detentionScript, /HẾT TẠI STORE \(KHO KHÁC CÒN\)/);
+});
+
