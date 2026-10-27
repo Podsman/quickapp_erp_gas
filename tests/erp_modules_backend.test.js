@@ -297,6 +297,15 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     assert.equal(getOrdersRes.data[0].orderNumber, 'SO260001');
     assert.equal(getOrdersRes.data[0].items.length, 2);
 
+    // Verify SalesOrderLines sheet persistence
+    const lSheet = spreadsheet.getSheetByName('SalesOrderLines');
+    assert.ok(lSheet, 'SalesOrderLines sheet should exist');
+    assert.equal(lSheet.getLastRow(), 3, 'Should have header + 2 order line rows saved in sheet');
+    const lineValues = lSheet.getRange(2, 1, 2, lSheet.getLastColumn()).getValues();
+    assert.equal(lineValues[0][1], saveOrderRes.data.id, 'Line 1 OrderId should match saved order');
+    assert.equal(lineValues[0][4], 'F132080', 'Line 1 item code should be persisted');
+    assert.equal(lineValues[1][4], 'CB130313', 'Line 2 item code should be persisted');
+
     // 5. Update Status
     const updateRes = context.salesUpdateOrderStatus({
         orderId: saveOrderRes.data.id,
@@ -570,7 +579,7 @@ test('Client module scripts (Sales, Accounting, Reports) parse and contain zero 
     assert.ok(!salesScript.match(/\bprompt\s*\(/), 'Browser prompt() dialogs must be completely eliminated');
     assert.ok(!salesScript.match(/\bconfirm\s*\(/), 'Browser confirm() dialogs must be completely eliminated');
 
-    // Verify window exports for all 8 sub-module openers and savers
+    // Verify window exports for all 8 sub-module openers and savers + new layout tab switchers
     const expectedExports = [
         'openAddCustomerModal', 'saveSalesCustomerForm',
         'openCreateContractModal', 'saveSalesContractForm',
@@ -579,10 +588,24 @@ test('Client module scripts (Sales, Accounting, Reports) parse and contain zero 
         'openCreateBlanketOrderModal', 'saveSalesBlanketOrderForm',
         'openCreateRebateModal', 'saveSalesRebateForm',
         'openCreateConsignmentModal', 'saveSalesConsignmentForm',
-        'openCreateRmaModal', 'saveSalesRmaForm'
+        'openCreateRmaModal', 'saveSalesRmaForm',
+        'switchCustTab', 'switchContractTab', 'switchSoTab',
+        'recalcCustSummary', 'recalcContractTotals', 'recalcSalesOrderTotals',
+        'handleSoBarcodeKey', 'populateSoProductDatalist',
+        'printSalesOrderA4', 'createDeliveryFromCurrentSo'
     ];
     expectedExports.forEach(fnName => {
         assert.ok(salesScript.includes(`window.${fnName} = ${fnName}`), `Function ${fnName} should be exported to window`);
+    });
+
+    // Verify enterprise 2-column sidebar tabs and financial summaries in modal_sales.html
+    const expectedLayoutElements = [
+        'custTabBtn1', 'custTabContent1', 'custSummaryCreditLimit', 'custSummaryTerm',
+        'contractTabBtn1', 'contractTabContent1', 'contractSummaryTotal', 'contractSummaryRemaining',
+        'soTabBtn1', 'soTabContent1', 'soSummarySubtotal', 'soSummaryGrandTotal', 'soSummaryInWords', 'soVasAccountsSummary'
+    ];
+    expectedLayoutElements.forEach(elId => {
+        assert.ok(modalSalesHtml.includes(`id="${elId}"`), `Layout element ${elId} should exist in modal_sales.html`);
     });
 });
 
