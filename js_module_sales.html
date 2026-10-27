@@ -3,6 +3,7 @@
  * JS MODULE: SALES & DISTRIBUTION EXTENSIONS (NGHIỆP VỤ BÁN HÀNG & PHÂN PHỐI)
  * Chuẩn ERP Minh Quang Enterprise & Annam Gourmet Vietnam
  * Nạp dữ liệu CSDL trực tiếp từ backend Google Sheets (sales_backend.gs)
+ * Thay thế hoàn toàn mọi dialog prompt/confirm giả lập bằng Form modal chuẩn ERP chuyên nghiệp.
  */
 (function() {
     let salesCustomersData = [];
@@ -15,6 +16,7 @@
     let salesRebateData = [];
     let salesConsignmentData = [];
     let salesRmaData = [];
+    let currentSalesOrderLines = [];
 
     function isSalesBackendMode() {
         return typeof google !== 'undefined' && google.script && google.script.run;
@@ -49,7 +51,31 @@
         }
     }
 
-    // --- 1. KHÁCH HÀNG B2B & ĐẠI LÝ ---
+    function populateSalesCustomerSelects() {
+        const selectIds = [
+            'contractFormCustomer',
+            'soFormCustomer',
+            'retFormCustomer',
+            'boFormCustomer',
+            'rebFormCustomer',
+            'rmaFormCustomer'
+        ];
+        selectIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const currentVal = el.value;
+            let optionsHtml = '<option value="">-- Chọn khách hàng đối tác --</option>';
+            salesCustomersData.forEach(c => {
+                const isSelected = c.name === currentVal ? 'selected' : '';
+                optionsHtml += `<option value="${c.name}" data-code="${c.code}" data-tax="${c.taxId || ''}" data-address="${c.address || ''}" data-phone="${c.phone || ''}" ${isSelected}>${c.name} (${c.code})</option>`;
+            });
+            el.innerHTML = optionsHtml;
+        });
+    }
+
+    // =========================================================================
+    // 1. KHÁCH HÀNG B2B & ĐẠI LÝ (CRM & LOYALTY)
+    // =========================================================================
     function openSalesCustomersModal() {
         openSalesModal('salesCustomersModal');
         loadSalesCustomers();
@@ -69,6 +95,8 @@
                     }
                     salesCustomersData = Array.isArray(res.data) ? res.data : [];
                     renderSalesCustomersTable(salesCustomersData);
+                    updateSalesCustomerKpis();
+                    populateSalesCustomerSelects();
                 })
                 .withFailureHandler(err => {
                     if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
@@ -79,7 +107,26 @@
 
         setTimeout(() => {
             renderSalesCustomersTable(salesCustomersData);
+            updateSalesCustomerKpis();
+            populateSalesCustomerSelects();
         }, 150);
+    }
+
+    function updateSalesCustomerKpis() {
+        const totalEl = document.getElementById('custKpiTotal');
+        const vipEl = document.getElementById('custKpiVip');
+        const debtEl = document.getElementById('custKpiDebt');
+        const revEl = document.getElementById('custKpiRevenue');
+
+        const totalCount = salesCustomersData.length;
+        const vipCount = salesCustomersData.filter(c => c.tier === 'DIAMOND' || c.tier === 'GOLD').length;
+        const totalDebt = salesCustomersData.reduce((sum, c) => sum + (Number(c.debt) || 0), 0);
+        const totalRevenue = salesCustomersData.reduce((sum, c) => sum + (Number(c.revenue || c.creditLimit || 0) * 0.8), 0);
+
+        if (totalEl) totalEl.innerText = `${totalCount} đối tác`;
+        if (vipEl) vipEl.innerText = `${vipCount} doanh nghiệp`;
+        if (debtEl) debtEl.innerText = fmtVND(totalDebt);
+        if (revEl) revEl.innerText = fmtVND(totalRevenue);
     }
 
     function renderSalesCustomersTable(data) {
@@ -87,7 +134,7 @@
         if (!tbody) return;
         const list = data || salesCustomersData;
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có khách hàng B2B nào. Nhấn "+ Thêm Khách Hàng B2B" để tạo mới.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có khách hàng B2B nào. Nhấn "+ Thêm Khách Hàng" để tạo mới.</td></tr>`;
             return;
         }
         tbody.innerHTML = list.map((c, i) => {
@@ -116,10 +163,10 @@
     }
 
     function filterSalesCustomersTable() {
-        const kw = (document.getElementById('salesCustomerSearchInput')?.value || '').toLowerCase().trim();
-        const tier = document.getElementById('salesCustomerTierFilter')?.value || 'ALL';
+        const kw = (document.getElementById('custSearchInput')?.value || '').toLowerCase().trim();
+        const tier = document.getElementById('custTierFilter')?.value || 'ALL';
         const filtered = salesCustomersData.filter(c => {
-            const matchKw = (c.code || '').toLowerCase().includes(kw) || (c.name || '').toLowerCase().includes(kw) || (c.contact || '').toLowerCase().includes(kw);
+            const matchKw = (c.code || '').toLowerCase().includes(kw) || (c.name || '').toLowerCase().includes(kw) || (c.contact || '').toLowerCase().includes(kw) || (c.taxId || '').toLowerCase().includes(kw);
             const matchTier = tier === 'ALL' || c.tier === tier;
             return matchKw && matchTier;
         });
@@ -127,15 +174,64 @@
     }
 
     function openAddCustomerModal() {
-        const code = prompt('Nhập Mã Khách Hàng (VD: CUS-B2B-005):');
-        if (!code) return;
-        const name = prompt('Nhập Tên Công Ty / Khách Hàng:');
-        if (!name) return;
-        const phone = prompt('Số điện thoại liên hệ:') || '';
-        const address = prompt('Địa chỉ xuất hóa đơn / giao hàng:') || '';
-        const taxId = prompt('Mã số thuế:') || '';
+        const nextIdx = salesCustomersData.length + 1;
+        const nextCode = 'CUS-B2B-' + ('000' + nextIdx).slice(-3);
 
-        const customer = { code: code.trim().toUpperCase(), name: name.trim(), phone: phone.trim(), address: address.trim(), taxId: taxId.trim(), branch: 'Hà Nội' };
+        const codeInput = document.getElementById('custFormCode');
+        const nameInput = document.getElementById('custFormName');
+        const taxInput = document.getElementById('custFormTaxId');
+        const phoneInput = document.getElementById('custFormPhone');
+        const emailInput = document.getElementById('custFormEmail');
+        const contactInput = document.getElementById('custFormContact');
+        const addrInput = document.getElementById('custFormAddress');
+        const noteInput = document.getElementById('custFormNote');
+
+        if (codeInput) codeInput.value = nextCode;
+        if (nameInput) nameInput.value = '';
+        if (taxInput) taxInput.value = '';
+        if (phoneInput) phoneInput.value = '';
+        if (emailInput) emailInput.value = '';
+        if (contactInput) contactInput.value = '';
+        if (addrInput) addrInput.value = '';
+        if (noteInput) noteInput.value = '';
+
+        openSalesModal('salesAddCustomerModal');
+    }
+
+    function saveSalesCustomerForm() {
+        const code = (document.getElementById('custFormCode')?.value || '').trim().toUpperCase();
+        const name = (document.getElementById('custFormName')?.value || '').trim();
+        const taxId = (document.getElementById('custFormTaxId')?.value || '').trim();
+        const phone = (document.getElementById('custFormPhone')?.value || '').trim();
+        const email = (document.getElementById('custFormEmail')?.value || '').trim();
+        const contact = (document.getElementById('custFormContact')?.value || '').trim();
+        const address = (document.getElementById('custFormAddress')?.value || '').trim();
+        const branch = document.getElementById('custFormBranch')?.value || 'Kho RGSTBP - Hà Nội';
+        const tier = document.getElementById('custFormTier')?.value || 'GOLD';
+        const creditLimit = parseFloat(document.getElementById('custFormCreditLimit')?.value) || 150000000;
+        const paymentTerm = parseInt(document.getElementById('custFormPaymentTerm')?.value, 10) || 30;
+        const note = (document.getElementById('custFormNote')?.value || '').trim();
+
+        if (!code || !name) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập đầy đủ Mã và Tên khách hàng!', 'error');
+            return;
+        }
+
+        const customer = {
+            code: code,
+            name: name,
+            taxId: taxId,
+            phone: phone,
+            email: email,
+            contact: contact ? `${contact} (${phone})` : phone,
+            address: address,
+            branch: branch,
+            tier: tier,
+            creditLimit: creditLimit,
+            paymentTerm: paymentTerm,
+            note: note,
+            debt: 0
+        };
 
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
@@ -143,6 +239,7 @@
                 .withSuccessHandler(res => {
                     if (res && res.success) {
                         if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesAddCustomerModal');
                         loadSalesCustomers();
                     } else {
                         if (typeof showToast === 'function') showToast(res?.message || 'Lỗi lưu khách hàng.', 'error');
@@ -155,12 +252,22 @@
             return;
         }
 
-        salesCustomersData.push({ ...customer, tier: 'GOLD', creditLimit: 150000000, debt: 0 });
+        const existingIdx = salesCustomersData.findIndex(c => c.code === code);
+        if (existingIdx >= 0) {
+            salesCustomersData[existingIdx] = { ...salesCustomersData[existingIdx], ...customer };
+        } else {
+            salesCustomersData.unshift(customer);
+        }
+        closeSalesModal('salesAddCustomerModal');
         renderSalesCustomersTable(salesCustomersData);
-        if (typeof showToast === 'function') showToast('[PREVIEW] Đã thêm khách hàng ' + code, 'success');
+        updateSalesCustomerKpis();
+        populateSalesCustomerSelects();
+        if (typeof showToast === 'function') showToast('Đã lưu thông tin khách hàng ' + code, 'success');
     }
 
-    // --- 2. HỢP ĐỒNG KINH TẾ B2B ---
+    // =========================================================================
+    // 2. HỢP ĐỒNG BÁN HÀNG THƯƠNG MẠI (SALES CONTRACTS)
+    // =========================================================================
     function openSalesContractsModal() {
         openSalesModal('salesContractsModal');
         loadSalesContracts();
@@ -180,6 +287,7 @@
                     }
                     salesContractsData = Array.isArray(res.data) ? res.data : [];
                     renderSalesContractsTable(salesContractsData);
+                    updateSalesContractKpis();
                 })
                 .withFailureHandler(err => {
                     if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
@@ -190,7 +298,25 @@
 
         setTimeout(() => {
             renderSalesContractsTable(salesContractsData);
+            updateSalesContractKpis();
         }, 150);
+    }
+
+    function updateSalesContractKpis() {
+        const activeEl = document.getElementById('contractKpiActive');
+        const totalValEl = document.getElementById('contractKpiTotalVal');
+        const paidEl = document.getElementById('contractKpiPaid');
+        const progEl = document.getElementById('contractKpiProgress');
+
+        const activeCount = salesContractsData.filter(c => c.status === 'ACTIVE').length;
+        const totalVal = salesContractsData.reduce((sum, c) => sum + (Number(c.value || c.totalValue) || 0), 0);
+        const totalPaid = salesContractsData.reduce((sum, c) => sum + (Number(c.paid || c.paidAmount) || 0), 0);
+        const progress = totalVal > 0 ? Math.round((totalPaid / totalVal) * 1000) / 10 : 0;
+
+        if (activeEl) activeEl.innerText = `${activeCount} hợp đồng`;
+        if (totalValEl) totalValEl.innerText = fmtVND(totalVal);
+        if (paidEl) paidEl.innerText = fmtVND(totalPaid);
+        if (progEl) progEl.innerText = `${progress}%`;
     }
 
     function renderSalesContractsTable(data) {
@@ -198,13 +324,15 @@
         if (!tbody) return;
         const list = data || salesContractsData;
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có hợp đồng nào. Nhấn "+ Lập Hợp Đồng Kinh Tế" để thêm mới.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có hợp đồng nào. Nhấn "+ Lập Hợp Đồng Mới" để tạo mới.</td></tr>`;
             return;
         }
         tbody.innerHTML = list.map((c, i) => {
             const statusBadge = c.status === 'ACTIVE' 
                 ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Đang thực hiện</span>'
-                : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Đã hoàn tất</span>';
+                : (c.status === 'PENDING'
+                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Chờ ký kết</span>'
+                    : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Đã hoàn tất</span>');
             return `
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
@@ -231,8 +359,8 @@
     }
 
     function filterSalesContractsTable() {
-        const kw = (document.getElementById('salesContractSearchInput')?.value || '').toLowerCase().trim();
-        const st = document.getElementById('salesContractStatusFilter')?.value || 'ALL';
+        const kw = (document.getElementById('contractSearchInput')?.value || '').toLowerCase().trim();
+        const st = document.getElementById('contractStatusFilter')?.value || 'ALL';
         const filtered = salesContractsData.filter(c => {
             const matchKw = (c.contractNo || '').toLowerCase().includes(kw) || (c.customer || '').toLowerCase().includes(kw);
             const matchSt = st === 'ALL' || c.status === st;
@@ -242,22 +370,73 @@
     }
 
     function openCreateContractModal() {
-        const no = prompt('Số hợp đồng (VD: HĐ-2026/05-METROPOLE):');
-        if (!no) return;
-        const cust = prompt('Tên khách hàng đối tác:');
-        if (!cust) return;
-        const valStr = prompt('Giá trị hợp đồng (VNĐ):', '500000000') || '0';
-        const val = parseFloat(valStr.replace(/,/g, '')) || 0;
-        const validUntil = prompt('Hiệu lực đến ngày (YYYY-MM-DD):', '2026-12-31') || '2026-12-31';
+        populateSalesCustomerSelects();
+        const nextNum = ('0' + (salesContractsData.length + 1)).slice(-2);
+        const year = new Date().getFullYear();
+        const contractNo = `HĐ-${year}/${nextNum}-METROPOLE`;
+
+        const noEl = document.getElementById('contractFormNo');
+        const signEl = document.getElementById('contractFormSignDate');
+        const validEl = document.getElementById('contractFormValidUntil');
+        const valEl = document.getElementById('contractFormValue');
+        const paidEl = document.getElementById('contractFormPaid');
+        const notesEl = document.getElementById('contractFormNotes');
+
+        if (noEl) noEl.value = contractNo;
+        if (signEl) signEl.value = new Date().toISOString().split('T')[0];
+        if (validEl) validEl.value = `${year}-12-31`;
+        if (valEl) valEl.value = 500000000;
+        if (paidEl) paidEl.value = 0;
+        if (notesEl) notesEl.value = 'Thanh toán chuyển khoản 100% trong vòng 15 ngày kể từ ngày giao hàng và xuất hóa đơn GTGT.';
+
+        openSalesModal('salesCreateContractModal');
+    }
+
+    function onContractCustomerChange() {
+        const select = document.getElementById('contractFormCustomer');
+        if (!select) return;
+        const selectedOpt = select.options[select.selectedIndex];
+        const tax = selectedOpt?.getAttribute('data-tax') || '';
+        const addr = selectedOpt?.getAttribute('data-address') || '';
+
+        const taxInput = document.getElementById('contractFormTaxId');
+        const addrInput = document.getElementById('contractFormAddress');
+        if (taxInput) taxInput.value = tax;
+        if (addrInput) addrInput.value = addr;
+    }
+
+    function saveSalesContractForm() {
+        const no = (document.getElementById('contractFormNo')?.value || '').trim();
+        const title = (document.getElementById('contractFormTitle')?.value || '').trim();
+        const customer = (document.getElementById('contractFormCustomer')?.value || '').trim();
+        const taxId = (document.getElementById('contractFormTaxId')?.value || '').trim();
+        const address = (document.getElementById('contractFormAddress')?.value || '').trim();
+        const signDate = document.getElementById('contractFormSignDate')?.value || new Date().toISOString().split('T')[0];
+        const validUntil = document.getElementById('contractFormValidUntil')?.value || '';
+        const value = parseFloat(document.getElementById('contractFormValue')?.value) || 0;
+        const paid = parseFloat(document.getElementById('contractFormPaid')?.value) || 0;
+        const status = document.getElementById('contractFormStatus')?.value || 'ACTIVE';
+        const notes = (document.getElementById('contractFormNotes')?.value || '').trim();
+
+        if (!no || !customer) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Số hợp đồng và chọn Khách hàng!', 'error');
+            return;
+        }
 
         const contract = {
-            contractNo: no.trim(),
-            customer: cust.trim(),
-            value: val,
-            paid: 0,
-            signDate: new Date().toISOString().split('T')[0],
-            validUntil: validUntil.trim(),
-            status: 'ACTIVE'
+            contractNo: no,
+            title: title,
+            customer: customer,
+            taxId: taxId,
+            address: address,
+            signDate: signDate,
+            validUntil: validUntil,
+            value: value,
+            totalValue: value,
+            paid: paid,
+            paidAmount: paid,
+            status: status,
+            notes: notes
         };
 
         if (isSalesBackendMode()) {
@@ -266,6 +445,7 @@
                 .withSuccessHandler(res => {
                     if (res && res.success) {
                         if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateContractModal');
                         loadSalesContracts();
                     } else {
                         if (typeof showToast === 'function') showToast(res?.message || 'Lỗi lưu hợp đồng.', 'error');
@@ -278,13 +458,19 @@
             return;
         }
 
-        salesContractsData.push(contract);
+        const existingIdx = salesContractsData.findIndex(c => c.contractNo === no);
+        if (existingIdx >= 0) {
+            salesContractsData[existingIdx] = { ...salesContractsData[existingIdx], ...contract };
+        } else {
+            salesContractsData.unshift(contract);
+        }
+        closeSalesModal('salesCreateContractModal');
         renderSalesContractsTable(salesContractsData);
-        if (typeof showToast === 'function') showToast('[PREVIEW] Đã thêm hợp đồng ' + no, 'success');
+        updateSalesContractKpis();
+        if (typeof showToast === 'function') showToast('Đã lưu hợp đồng ' + no, 'success');
     }
 
     function deleteSalesContract(contractNo) {
-        if (!confirm(`Xác nhận xóa hợp đồng ${contractNo}?`)) return;
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
@@ -299,9 +485,13 @@
         }
         salesContractsData = salesContractsData.filter(c => c.contractNo !== contractNo);
         renderSalesContractsTable(salesContractsData);
+        updateSalesContractKpis();
+        if (typeof showToast === 'function') showToast('Đã xóa hợp đồng ' + contractNo, 'info');
     }
 
-    // --- 3. ĐƠN ĐẶT HÀNG BÁN B2B (SALES ORDERS) ---
+    // =========================================================================
+    // 3. ĐƠN ĐẶT HÀNG BÁN B2B (SALES ORDERS - SO)
+    // =========================================================================
     function openSalesOrdersModal(preset) {
         if (preset === 'B2B') {
             const title = document.getElementById('soModalTitle');
@@ -325,6 +515,7 @@
                     }
                     salesOrdersData = Array.isArray(res.data) ? res.data : [];
                     renderSalesOrdersTable(salesOrdersData);
+                    updateSalesOrderKpis();
                 })
                 .withFailureHandler(err => {
                     if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
@@ -335,7 +526,25 @@
 
         setTimeout(() => {
             renderSalesOrdersTable(salesOrdersData);
+            updateSalesOrderKpis();
         }, 150);
+    }
+
+    function updateSalesOrderKpis() {
+        const totalEl = document.getElementById('soKpiTotalCount');
+        const pendingEl = document.getElementById('soKpiPendingCount');
+        const shipEl = document.getElementById('soKpiShippingCount');
+        const amountEl = document.getElementById('soKpiTotalAmount');
+
+        const totalCount = salesOrdersData.length;
+        const pendingCount = salesOrdersData.filter(o => o.status === 'PACKING' || o.status === 'NEW' || o.status === 'DRAFT').length;
+        const shippingCount = salesOrdersData.filter(o => o.status === 'SHIPPING').length;
+        const totalRevenue = salesOrdersData.reduce((sum, o) => sum + (Number(o.total || o.grandTotal) || 0), 0);
+
+        if (totalEl) totalEl.innerText = `${totalCount} đơn hàng`;
+        if (pendingEl) pendingEl.innerText = `${pendingCount} đơn hàng`;
+        if (shipEl) shipEl.innerText = `${shippingCount} đơn hàng`;
+        if (amountEl) amountEl.innerText = fmtVND(totalRevenue);
     }
 
     function renderSalesOrdersTable(data) {
@@ -343,7 +552,7 @@
         if (!tbody) return;
         const list = data || salesOrdersData;
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có đơn hàng bán nào. Nhấn "+ Lập Đơn Hàng SO" để tạo mới.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có đơn hàng bán nào. Nhấn "+ Lập Đơn Đặt Hàng SO" để tạo mới.</td></tr>`;
             return;
         }
         tbody.innerHTML = list.map((o, i) => {
@@ -355,7 +564,7 @@
             return `
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
-                    <td class="p-3 font-mono font-bold text-blue-800">${o.soNo}</td>
+                    <td class="p-3 font-mono font-bold text-blue-800">${o.soNo || o.orderNumber}</td>
                     <td class="p-3 font-mono text-slate-600">${o.date}</td>
                     <td class="p-3 font-bold text-slate-800">${o.customer}</td>
                     <td class="p-3 text-slate-600">${o.branch}</td>
@@ -377,10 +586,10 @@
     }
 
     function filterSalesOrdersTable() {
-        const kw = (document.getElementById('salesOrderSearchInput')?.value || '').toLowerCase().trim();
-        const st = document.getElementById('salesOrderStatusFilter')?.value || 'ALL';
+        const kw = (document.getElementById('soSearchInput')?.value || '').toLowerCase().trim();
+        const st = document.getElementById('soStatusFilter')?.value || 'ALL';
         const filtered = salesOrdersData.filter(o => {
-            const matchKw = (o.soNo || '').toLowerCase().includes(kw) || (o.customer || '').toLowerCase().includes(kw);
+            const matchKw = (o.soNo || o.orderNumber || '').toLowerCase().includes(kw) || (o.customer || '').toLowerCase().includes(kw);
             const matchSt = st === 'ALL' || o.status === st;
             return matchKw && matchSt;
         });
@@ -388,22 +597,204 @@
     }
 
     function openCreateSalesOrderModal() {
-        const cust = prompt('Tên khách hàng đối tác:');
-        if (!cust) return;
-        const totalStr = prompt('Tổng tiền đơn hàng (VNĐ):', '50000000') || '0';
-        const total = parseFloat(totalStr.replace(/,/g, '')) || 0;
-        const branch = prompt('Chi nhánh xuất hàng:', 'Kho RGSTBP - Hà Nội') || 'Kho RGSTBP - Hà Nội';
-        const note = prompt('Ghi chú đơn hàng:') || '';
+        populateSalesCustomerSelects();
+        const nextIdx = salesOrdersData.length + 1;
+        const newSo = 'SO-2026-' + ('0000' + nextIdx).slice(-4);
+        const today = new Date().toISOString().split('T')[0];
+        const next3Days = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString().split('T')[0];
+
+        const noEl = document.getElementById('soFormNo');
+        const dateEl = document.getElementById('soFormDate');
+        const delivEl = document.getElementById('soFormDeliveryDate');
+        const staffEl = document.getElementById('soFormStaff');
+        const noteEl = document.getElementById('soFormNote');
+
+        if (noEl) noEl.value = newSo;
+        if (dateEl) dateEl.value = today;
+        if (delivEl) delivEl.value = next3Days;
+        if (staffEl) staffEl.value = window.currentUser || 'Phú Nguyễn';
+        if (noteEl) noteEl.value = '';
+
+        currentSalesOrderLines = [
+            { code: 'F132080', name: 'Bơ Lạt Tươi Nhập Khẩu 250g', unit: 'Hộp', quantity: 20, unitPrice: 145000, discountPercent: 0, vatPercent: 8, totalAmount: 3132000 },
+            { code: 'CB130313', name: 'Trà Bá Tước Hữu Cơ Anh Quốc', unit: 'Hộp', quantity: 10, unitPrice: 150000, discountPercent: 5, vatPercent: 8, totalAmount: 1539000 }
+        ];
+
+        renderSalesOrderLines();
+        recalcSalesOrderTotals();
+        openSalesModal('salesCreateSalesOrderModal');
+    }
+
+    function onSoCustomerChange() {
+        // Customer change hook
+    }
+
+    function addSalesOrderLine(item) {
+        const line = item || {
+            code: 'M-SP-' + (currentSalesOrderLines.length + 1),
+            name: 'Sản phẩm ' + (currentSalesOrderLines.length + 1),
+            unit: 'Cái',
+            quantity: 1,
+            unitPrice: 100000,
+            discountPercent: 0,
+            vatPercent: 8,
+            totalAmount: 108000
+        };
+        currentSalesOrderLines.push(line);
+        renderSalesOrderLines();
+        recalcSalesOrderTotals();
+    }
+
+    function removeSalesOrderLine(idx) {
+        currentSalesOrderLines.splice(idx, 1);
+        renderSalesOrderLines();
+        recalcSalesOrderTotals();
+    }
+
+    function updateSalesOrderLine(idx, field, val) {
+        const line = currentSalesOrderLines[idx];
+        if (!line) return;
+        if (field === 'quantity') line.quantity = Math.max(0, parseFloat(val) || 0);
+        else if (field === 'unitPrice') line.unitPrice = Math.max(0, parseFloat(val) || 0);
+        else if (field === 'discountPercent') line.discountPercent = Math.max(0, parseFloat(val) || 0);
+        else if (field === 'vatPercent') line.vatPercent = Math.max(0, parseFloat(val) || 0);
+        else line[field] = val;
+
+        const base = (line.quantity || 0) * (line.unitPrice || 0);
+        const disc = base * ((line.discountPercent || 0) / 100);
+        const afterDisc = base - disc;
+        const vat = afterDisc * ((line.vatPercent || 0) / 100);
+        line.totalAmount = afterDisc + vat;
+
+        renderSalesOrderLines();
+        recalcSalesOrderTotals();
+    }
+
+    function renderSalesOrderLines() {
+        const tbody = document.getElementById('soFormLinesBody');
+        if (!tbody) return;
+        if (currentSalesOrderLines.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="10" class="text-center py-4 text-slate-400">Chưa có sản phẩm nào. Nhấn "+ Thêm Mặt Hàng" để thêm dòng.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = currentSalesOrderLines.map((line, idx) => `
+            <tr class="hover:bg-slate-50 border-b border-slate-100">
+                <td class="p-2 text-center text-slate-400 font-mono">${idx + 1}</td>
+                <td class="p-2">
+                    <input type="text" value="${line.code || ''}" onchange="updateSalesOrderLine(${idx}, 'code', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded font-mono font-bold text-blue-700 text-xs">
+                </td>
+                <td class="p-2">
+                    <input type="text" value="${line.name || ''}" onchange="updateSalesOrderLine(${idx}, 'name', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-xs font-semibold">
+                </td>
+                <td class="p-2">
+                    <input type="text" value="${line.unit || 'Cái'}" onchange="updateSalesOrderLine(${idx}, 'unit', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-center text-xs">
+                </td>
+                <td class="p-2">
+                    <input type="number" value="${line.quantity}" onchange="updateSalesOrderLine(${idx}, 'quantity', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-right font-mono font-bold text-xs">
+                </td>
+                <td class="p-2">
+                    <input type="number" value="${line.unitPrice}" onchange="updateSalesOrderLine(${idx}, 'unitPrice', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-right font-mono text-xs">
+                </td>
+                <td class="p-2">
+                    <input type="number" value="${line.discountPercent || 0}" onchange="updateSalesOrderLine(${idx}, 'discountPercent', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-center font-mono text-xs">
+                </td>
+                <td class="p-2">
+                    <input type="number" value="${line.vatPercent || 8}" onchange="updateSalesOrderLine(${idx}, 'vatPercent', this.value)"
+                        class="w-full p-1 border border-slate-200 rounded text-center font-mono text-xs">
+                </td>
+                <td class="p-2 text-right font-mono font-bold text-slate-800">
+                    ${fmtVND(line.totalAmount)}
+                </td>
+                <td class="p-2 text-center">
+                    <button type="button" onclick="removeSalesOrderLine(${idx})" class="w-6 h-6 rounded text-rose-500 hover:bg-rose-50 transition cursor-pointer">
+                        <i class="fa-regular fa-trash-can text-xs"></i>
+                    </button>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    function recalcSalesOrderTotals() {
+        let subtotal = 0;
+        let discount = 0;
+        let vat = 0;
+        let grandTotal = 0;
+
+        currentSalesOrderLines.forEach(line => {
+            const q = Number(line.quantity) || 0;
+            const p = Number(line.unitPrice) || 0;
+            const base = q * p;
+            const d = base * ((Number(line.discountPercent) || 0) / 100);
+            const afterD = base - d;
+            const v = afterD * ((Number(line.vatPercent) || 0) / 100);
+
+            subtotal += base;
+            discount += d;
+            vat += v;
+            grandTotal += (afterD + v);
+        });
+
+        const subEl = document.getElementById('soFormSubtotal');
+        const discEl = document.getElementById('soFormDiscount');
+        const vatEl = document.getElementById('soFormVat');
+        const grandEl = document.getElementById('soFormGrandTotal');
+
+        if (subEl) subEl.innerText = fmtVND(subtotal);
+        if (discEl) discEl.innerText = `-${fmtVND(discount)}`;
+        if (vatEl) vatEl.innerText = `+${fmtVND(vat)}`;
+        if (grandEl) grandEl.innerText = fmtVND(grandTotal);
+
+        return { subtotal, discount, vat, grandTotal };
+    }
+
+    function saveSalesOrderForm() {
+        const soNo = (document.getElementById('soFormNo')?.value || '').trim();
+        const customer = (document.getElementById('soFormCustomer')?.value || '').trim();
+        const orderDate = document.getElementById('soFormDate')?.value || new Date().toISOString().split('T')[0];
+        const deliveryDate = document.getElementById('soFormDeliveryDate')?.value || '';
+        const branch = document.getElementById('soFormBranch')?.value || 'Kho RGSTBP - Hà Nội';
+        const paymentTerm = document.getElementById('soFormPaymentTerm')?.value || 'CREDIT_30';
+        const staff = (document.getElementById('soFormStaff')?.value || '').trim();
+        const note = (document.getElementById('soFormNote')?.value || '').trim();
+
+        if (!customer) {
+            if (typeof showToast === 'function') showToast('Vui lòng chọn Khách hàng đối tác!', 'error');
+            return;
+        }
+
+        if (currentSalesOrderLines.length === 0) {
+            if (typeof showToast === 'function') showToast('Vui lòng thêm ít nhất 1 dòng mặt hàng trong đơn SO!', 'error');
+            return;
+        }
+
+        const totals = recalcSalesOrderTotals();
 
         const order = {
-            customer: cust.trim(),
-            grandTotal: total,
-            total: total,
-            branch: branch.trim(),
-            note: note.trim(),
+            id: soNo,
+            soNo: soNo,
+            orderNumber: soNo,
+            customer: customer,
+            customerName: customer,
+            date: orderDate,
+            deliveryDate: deliveryDate,
+            branch: branch,
+            paymentTerm: paymentTerm,
+            salesStaff: staff,
+            note: note,
             status: 'PACKING',
             statusText: 'Đang đóng gói kho',
-            date: new Date().toISOString().split('T')[0]
+            subtotal: totals.subtotal,
+            totalDiscount: totals.discount,
+            totalVat: totals.vat,
+            grandTotal: totals.grandTotal,
+            total: totals.grandTotal,
+            items: currentSalesOrderLines
         };
 
         if (isSalesBackendMode()) {
@@ -412,6 +803,7 @@
                 .withSuccessHandler(res => {
                     if (res && res.success) {
                         if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateSalesOrderModal');
                         loadSalesOrders();
                     } else {
                         if (typeof showToast === 'function') showToast(res?.message || 'Lỗi lưu đơn hàng.', 'error');
@@ -424,10 +816,17 @@
             return;
         }
 
-        const newSo = 'SO-2026-00' + (salesOrdersData.length + 50);
-        salesOrdersData.unshift({ ...order, soNo: newSo });
+        const existingIdx = salesOrdersData.findIndex(o => o.soNo === soNo || o.id === soNo);
+        if (existingIdx >= 0) {
+            salesOrdersData[existingIdx] = { ...salesOrdersData[existingIdx], ...order };
+        } else {
+            salesOrdersData.unshift(order);
+        }
+
+        closeSalesModal('salesCreateSalesOrderModal');
         renderSalesOrdersTable(salesOrdersData);
-        if (typeof showToast === 'function') showToast('[PREVIEW] Đã tạo đơn hàng ' + newSo, 'success');
+        updateSalesOrderKpis();
+        if (typeof showToast === 'function') showToast('Đã lưu đơn hàng SO ' + soNo, 'success');
     }
 
     function updateOrderStatusAction(orderId, status) {
@@ -448,11 +847,12 @@
             found.status = status;
             found.statusText = status === 'COMPLETED' ? 'Đã hoàn thành' : status;
             renderSalesOrdersTable(salesOrdersData);
+            updateSalesOrderKpis();
+            if (typeof showToast === 'function') showToast('Đã cập nhật trạng thái đơn ' + orderId, 'info');
         }
     }
 
     function deleteSalesOrderAction(orderId) {
-        if (!confirm(`Xác nhận xóa đơn hàng ${orderId}?`)) return;
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
@@ -467,9 +867,13 @@
         }
         salesOrdersData = salesOrdersData.filter(o => o.id !== orderId && o.soNo !== orderId);
         renderSalesOrdersTable(salesOrdersData);
+        updateSalesOrderKpis();
+        if (typeof showToast === 'function') showToast('Đã xóa đơn đặt hàng ' + orderId, 'info');
     }
 
-    // --- 4. ĐƠN TRẢ HÀNG BÁN & RMA ---
+    // =========================================================================
+    // 4. TRẢ LẠI HÀNG BÁN (SALES RETURNS - C41-HD)
+    // =========================================================================
     function openSalesReturnsModal() {
         openSalesModal('salesReturnsModal');
         loadSalesReturns();
@@ -489,6 +893,7 @@
                     }
                     salesReturnsData = Array.isArray(res.data) ? res.data : [];
                     renderSalesReturnsTable(salesReturnsData);
+                    updateSalesReturnKpis();
                 })
                 .withFailureHandler(err => {
                     if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
@@ -499,7 +904,25 @@
 
         setTimeout(() => {
             renderSalesReturnsTable(salesReturnsData);
+            updateSalesReturnKpis();
         }, 150);
+    }
+
+    function updateSalesReturnKpis() {
+        const countEl = document.getElementById('retKpiCount');
+        const amountEl = document.getElementById('retKpiAmount');
+        const restockEl = document.getElementById('retKpiRestock');
+        const scrapEl = document.getElementById('retKpiScrap');
+
+        const totalCount = salesReturnsData.length;
+        const totalAmount = salesReturnsData.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+        const restockCount = salesReturnsData.filter(r => r.status === 'RESTOCKED').length;
+        const scrapCount = salesReturnsData.filter(r => r.status === 'SCRAP').length;
+
+        if (countEl) countEl.innerText = `${totalCount} phiếu`;
+        if (amountEl) amountEl.innerText = fmtVND(totalAmount);
+        if (restockEl) restockEl.innerText = `${restockCount} phiếu (Tốt)`;
+        if (scrapEl) scrapEl.innerText = `${scrapCount} phiếu (Hủy)`;
     }
 
     function renderSalesReturnsTable(data) {
@@ -535,29 +958,56 @@
     }
 
     function filterSalesReturnsTable() {
-        const kw = (document.getElementById('salesReturnSearchInput')?.value || '').toLowerCase().trim();
-        const filtered = salesReturnsData.filter(r => (r.returnNo || '').toLowerCase().includes(kw) || (r.customer || '').toLowerCase().includes(kw));
+        const kw = (document.getElementById('retSearchInput')?.value || '').toLowerCase().trim();
+        const filtered = salesReturnsData.filter(r => (r.returnNo || '').toLowerCase().includes(kw) || (r.customer || '').toLowerCase().includes(kw) || (r.invoiceRef || '').toLowerCase().includes(kw));
         renderSalesReturnsTable(filtered);
     }
 
     function openCreateSalesReturnModal() {
-        const no = prompt('Số phiếu trả hàng (VD: THB-2026-0015):');
-        if (!no) return;
-        const cust = prompt('Tên khách hàng trả hàng:');
-        if (!cust) return;
-        const inv = prompt('Hóa đơn gốc / Mã đơn tham chiếu:', 'INV-2026-0982') || '';
-        const amtStr = prompt('Số tiền trả lại (VNĐ):', '3200000') || '0';
-        const amt = parseFloat(amtStr.replace(/,/g, '')) || 0;
+        populateSalesCustomerSelects();
+        const nextIdx = salesReturnsData.length + 1;
+        const retNo = 'THB-2026-' + ('0000' + nextIdx).slice(-4);
+
+        const noEl = document.getElementById('retFormNo');
+        const dateEl = document.getElementById('retFormDate');
+        const invEl = document.getElementById('retFormInvoiceRef');
+        const amtEl = document.getElementById('retFormAmount');
+        const reasonEl = document.getElementById('retFormReason');
+
+        if (noEl) noEl.value = retNo;
+        if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
+        if (invEl) invEl.value = '';
+        if (amtEl) amtEl.value = 3200000;
+        if (reasonEl) reasonEl.value = '';
+
+        openSalesModal('salesCreateSalesReturnModal');
+    }
+
+    function saveSalesReturnForm() {
+        const no = (document.getElementById('retFormNo')?.value || '').trim();
+        const date = document.getElementById('retFormDate')?.value || new Date().toISOString().split('T')[0];
+        const customer = (document.getElementById('retFormCustomer')?.value || '').trim();
+        const inv = (document.getElementById('retFormInvoiceRef')?.value || '').trim();
+        const amt = parseFloat(document.getElementById('retFormAmount')?.value) || 0;
+        const method = document.getElementById('retFormMethod')?.value || 'Cấn trừ nợ TK 131';
+        const status = document.getElementById('retFormStatus')?.value || 'RESTOCKED';
+        const reason = (document.getElementById('retFormReason')?.value || '').trim();
+
+        if (!no || !customer) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Số phiếu trả và Khách hàng!', 'error');
+            return;
+        }
 
         const ret = {
-            returnNo: no.trim(),
-            customer: cust.trim(),
-            invoiceRef: inv.trim(),
+            returnNo: no,
+            customer: customer,
+            invoiceRef: inv,
             amount: amt,
-            method: 'Cấn trừ nợ TK 131',
-            status: 'RESTOCKED',
-            statusText: 'Đã nhập kho 1561',
-            date: new Date().toISOString().split('T')[0]
+            method: method,
+            status: status,
+            statusText: status === 'RESTOCKED' ? 'Đã nhập kho 1561' : 'Hủy do hỏng',
+            reason: reason,
+            date: date
         };
 
         if (isSalesBackendMode()) {
@@ -566,6 +1016,7 @@
                 .withSuccessHandler(res => {
                     if (res && res.success) {
                         if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateSalesReturnModal');
                         loadSalesReturns();
                     }
                 })
@@ -574,11 +1025,176 @@
         }
 
         salesReturnsData.unshift(ret);
+        closeSalesModal('salesCreateSalesReturnModal');
         renderSalesReturnsTable(salesReturnsData);
-        if (typeof showToast === 'function') showToast('[PREVIEW] Đã tạo phiếu trả hàng ' + no, 'success');
+        updateSalesReturnKpis();
+        if (typeof showToast === 'function') showToast('Đã tạo phiếu trả hàng ' + no, 'success');
     }
 
-    // --- 5. TUỔI NỢ PHẢI THU (AR AGING - TK 131) ---
+    // =========================================================================
+    // 5. ĐƠN HÀNG KHUNG (BLANKET ORDERS)
+    // =========================================================================
+    function openSalesBlanketOrdersModal() {
+        openSalesModal('salesBlanketOrdersModal');
+        loadSalesBlanketOrders();
+    }
+
+    function loadSalesBlanketOrders() {
+        const tbody = document.getElementById('salesBlanketOrdersTableBody');
+        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải đơn hàng khung...</td></tr>`;
+
+        if (isSalesBackendMode()) {
+            const token = getSalesSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có đơn hàng khung.'}</td></tr>`;
+                        return;
+                    }
+                    salesBlanketOrdersData = Array.isArray(res.data) ? res.data : [];
+                    renderSalesBlanketOrdersTable();
+                    updateSalesBlanketOrderKpis();
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
+                })
+                .salesGetBlanketOrders(token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderSalesBlanketOrdersTable();
+            updateSalesBlanketOrderKpis();
+        }, 150);
+    }
+
+    function updateSalesBlanketOrderKpis() {
+        const countEl = document.getElementById('boKpiCount');
+        const targetEl = document.getElementById('boKpiTargetQty');
+        const relEl = document.getElementById('boKpiReleasedQty');
+        const remEl = document.getElementById('boKpiRemainingQty');
+
+        const totalCount = salesBlanketOrdersData.length;
+        const totalTarget = salesBlanketOrdersData.reduce((sum, b) => sum + (Number(b.targetQty) || 0), 0);
+        const totalRel = salesBlanketOrdersData.reduce((sum, b) => sum + (Number(b.releasedQty) || 0), 0);
+        const remQty = Math.max(0, totalTarget - totalRel);
+        const percent = totalTarget > 0 ? Math.round((totalRel / totalTarget) * 100) : 0;
+
+        if (countEl) countEl.innerText = `${totalCount} hợp đồng`;
+        if (targetEl) targetEl.innerText = `${totalTarget.toLocaleString()} sản phẩm`;
+        if (relEl) relEl.innerText = `${totalRel.toLocaleString()} sp (${percent}%)`;
+        if (remEl) remEl.innerText = `${remQty.toLocaleString()} sản phẩm`;
+    }
+
+    function renderSalesBlanketOrdersTable(data) {
+        const tbody = document.getElementById('salesBlanketOrdersTableBody');
+        if (!tbody) return;
+        const list = data || salesBlanketOrdersData;
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có đơn hàng khung (Blanket Order). Nhấn "+ Lập Đơn Khung Mới" để tạo.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = list.map((b, i) => {
+            const percent = b.targetQty > 0 ? Math.round((b.releasedQty / b.targetQty) * 100) : 0;
+            return `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
+                    <td class="p-3 font-mono font-bold text-indigo-800">${b.boNo}</td>
+                    <td class="p-3 font-bold text-slate-800">${b.customer}</td>
+                    <td class="p-3 text-slate-700">${b.item}</td>
+                    <td class="p-3 text-right font-mono font-bold text-slate-800">${fmtVND(b.price)}</td>
+                    <td class="p-3 text-right font-mono font-bold text-slate-700">${(b.targetQty || 0).toLocaleString()}</td>
+                    <td class="p-3 text-right font-mono font-bold text-emerald-700">${(b.releasedQty || 0).toLocaleString()}</td>
+                    <td class="p-3 text-center">
+                        <div class="flex items-center justify-center gap-1.5">
+                            <div class="w-16 h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-indigo-600" style="width: ${percent}%;"></div></div>
+                            <span class="text-[11px] font-bold text-indigo-800 font-mono">${percent}%</span>
+                        </div>
+                    </td>
+                    <td class="p-3 text-center">
+                        <button onclick="if(typeof showToast==='function') showToast('Tạo lệnh Release xuất kho cho ${b.boNo}...', 'success');" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] border border-indigo-200 transition cursor-pointer">
+                            + Release
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function filterSalesBlanketOrdersTable() {
+        const kw = (document.getElementById('boSearchInput')?.value || '').toLowerCase().trim();
+        const filtered = salesBlanketOrdersData.filter(b => (b.boNo || '').toLowerCase().includes(kw) || (b.customer || '').toLowerCase().includes(kw) || (b.item || '').toLowerCase().includes(kw));
+        renderSalesBlanketOrdersTable(filtered);
+    }
+
+    function openCreateBlanketOrderModal() {
+        populateSalesCustomerSelects();
+        const nextIdx = salesBlanketOrdersData.length + 1;
+        const boNo = 'BO-2026-' + ('000' + nextIdx).slice(-3);
+
+        const noEl = document.getElementById('boFormNo');
+        const itemEl = document.getElementById('boFormItem');
+        const priceEl = document.getElementById('boFormPrice');
+        const targetEl = document.getElementById('boFormTargetQty');
+        const relEl = document.getElementById('boFormReleasedQty');
+
+        if (noEl) noEl.value = boNo;
+        if (itemEl) itemEl.value = '';
+        if (priceEl) priceEl.value = 450000;
+        if (targetEl) targetEl.value = 5000;
+        if (relEl) relEl.value = 0;
+
+        openSalesModal('salesCreateBlanketOrderModal');
+    }
+
+    function saveSalesBlanketOrderForm() {
+        const boNo = (document.getElementById('boFormNo')?.value || '').trim();
+        const customer = (document.getElementById('boFormCustomer')?.value || '').trim();
+        const item = (document.getElementById('boFormItem')?.value || '').trim();
+        const price = parseFloat(document.getElementById('boFormPrice')?.value) || 0;
+        const targetQty = parseInt(document.getElementById('boFormTargetQty')?.value, 10) || 0;
+        const releasedQty = parseInt(document.getElementById('boFormReleasedQty')?.value, 10) || 0;
+        const status = document.getElementById('boFormStatus')?.value || 'Đang release';
+
+        if (!boNo || !customer || !item) {
+            if (typeof showToast === 'function') showToast('Vui lòng điền đủ Mã đơn khung, Khách hàng và Mặt hàng!', 'error');
+            return;
+        }
+
+        const payload = {
+            boNo: boNo,
+            customer: customer,
+            item: item,
+            price: price,
+            targetQty: targetQty,
+            releasedQty: releasedQty,
+            status: status
+        };
+
+        if (isSalesBackendMode()) {
+            const token = getSalesSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (res && res.success) {
+                        if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateBlanketOrderModal');
+                        loadSalesBlanketOrders();
+                    }
+                })
+                .salesSaveBlanketOrder(payload, token);
+            return;
+        }
+
+        salesBlanketOrdersData.unshift(payload);
+        closeSalesModal('salesCreateBlanketOrderModal');
+        renderSalesBlanketOrdersTable(salesBlanketOrdersData);
+        updateSalesBlanketOrderKpis();
+        if (typeof showToast === 'function') showToast('Đã lưu đơn hàng khung ' + boNo, 'success');
+    }
+
+    // =========================================================================
+    // 6. TUỔI NỢ PHẢI THU (AR AGING - TK 131)
+    // =========================================================================
     function openSalesArAgingModal() {
         openSalesModal('salesArAgingModal');
         loadSalesArAging();
@@ -586,21 +1202,22 @@
 
     function loadSalesArAging() {
         const tbody = document.getElementById('salesArAgingTableBody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán tuổi nợ TK 131 từ CSDL...</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán tuổi nợ TK 131 từ CSDL...</td></tr>`;
 
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
                 .withSuccessHandler(res => {
                     if (!res || !res.success) {
-                        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải tuổi nợ.'}</td></tr>`;
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải tuổi nợ.'}</td></tr>`;
                         return;
                     }
                     salesArAgingData = Array.isArray(res.data) ? res.data : [];
                     renderSalesArAgingTable();
+                    updateSalesArAgingKpis();
                 })
                 .withFailureHandler(err => {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
                 })
                 .salesGetArAging(token);
             return;
@@ -608,30 +1225,55 @@
 
         setTimeout(() => {
             renderSalesArAgingTable();
+            updateSalesArAgingKpis();
         }, 150);
+    }
+
+    function updateSalesArAgingKpis() {
+        const curEl = document.getElementById('arKpiCurrent');
+        const d30El = document.getElementById('arKpiD30');
+        const d60El = document.getElementById('arKpiD60');
+        const d90El = document.getElementById('arKpiD90');
+
+        const curTotal = salesArAgingData.reduce((sum, a) => sum + (Number(a.current) || 0), 0);
+        const d30Total = salesArAgingData.reduce((sum, a) => sum + (Number(a.d30) || 0), 0);
+        const d60Total = salesArAgingData.reduce((sum, a) => sum + (Number(a.d60) || 0), 0);
+        const d90Total = salesArAgingData.reduce((sum, a) => sum + (Number(a.d90) || 0), 0);
+
+        if (curEl) curEl.innerText = fmtVND(curTotal);
+        if (d30El) d30El.innerText = fmtVND(d30Total);
+        if (d60El) d60El.innerText = fmtVND(d60Total);
+        if (d90El) d90El.innerText = fmtVND(d90Total);
     }
 
     function renderSalesArAgingTable() {
         const tbody = document.getElementById('salesArAgingTableBody');
         if (!tbody) return;
         if (salesArAgingData.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400">Không có khoản nợ phải thu nào đang tồn đọng.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Không có khoản nợ phải thu nào đang tồn đọng.</td></tr>`;
             return;
         }
         tbody.innerHTML = salesArAgingData.map((a, i) => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
-                <td class="p-3 font-mono font-bold text-slate-700">${a.id}</td>
-                <td class="p-3 font-bold text-slate-800">${a.customer}</td>
+                <td class="p-3 font-bold text-slate-800">${a.customer} <span class="text-slate-400 text-[10px] font-mono">(${a.id || a.customerCode})</span></td>
                 <td class="p-3 text-right font-mono font-black text-rose-700">${fmtVND(a.total)}</td>
                 <td class="p-3 text-right font-mono font-bold text-emerald-700">${fmtVND(a.current)}</td>
                 <td class="p-3 text-right font-mono font-bold text-amber-600">${fmtVND(a.d30)}</td>
                 <td class="p-3 text-right font-mono font-bold text-orange-600">${fmtVND(a.d60)}</td>
+                <td class="p-3 text-right font-mono font-bold text-rose-600">${fmtVND(a.d90 || 0)}</td>
+                <td class="p-3 text-center">
+                    <button onclick="if(typeof showToast==='function') showToast('Gửi thư nhắc nợ đối tác ${a.customer}...', 'info');" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] border border-rose-200 transition cursor-pointer">
+                        Đôn đốc nợ
+                    </button>
+                </td>
             </tr>
         `).join('');
     }
 
-    // --- 6. CHIẾT KHẤU THƯƠNG MẠI & REBATES ---
+    // =========================================================================
+    // 7. CHIẾT KHẤU THƯƠNG MẠI & REBATES
+    // =========================================================================
     function openSalesRebateModal() {
         openSalesModal('salesRebateModal');
         loadSalesRebates();
@@ -664,14 +1306,15 @@
         }, 150);
     }
 
-    function renderSalesRebateTable() {
+    function renderSalesRebateTable(data) {
         const tbody = document.getElementById('salesRebateTableBody');
         if (!tbody) return;
-        if (salesRebateData.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400">Chưa có thỏa thuận rebate nào được ghi nhận.</td></tr>`;
+        const list = data || salesRebateData;
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400">Chưa có thỏa thuận rebate nào được ghi nhận. Nhấn "+ Thiết Lập Rebate Mới" để tạo.</td></tr>`;
             return;
         }
-        tbody.innerHTML = salesRebateData.map((r, i) => `
+        tbody.innerHTML = list.map((r, i) => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
                 <td class="p-3 font-mono font-bold text-purple-800">${r.code}</td>
@@ -684,7 +1327,93 @@
         `).join('');
     }
 
-    // --- 7. HÀNG GỬI BÁN & KÝ GỬI ---
+    function filterSalesRebateTable() {
+        const kw = (document.getElementById('rebSearchInput')?.value || '').toLowerCase().trim();
+        const filtered = salesRebateData.filter(r => (r.code || '').toLowerCase().includes(kw) || (r.customer || '').toLowerCase().includes(kw));
+        renderSalesRebateTable(filtered);
+    }
+
+    function openCreateRebateModal() {
+        populateSalesCustomerSelects();
+        const nextIdx = salesRebateData.length + 1;
+        const code = 'REB-2026-Q1-' + ('00' + nextIdx).slice(-2);
+
+        const codeEl = document.getElementById('rebFormCode');
+        const revEl = document.getElementById('rebFormRevenue');
+        if (codeEl) codeEl.value = code;
+        if (revEl) revEl.value = 150000000;
+
+        onRebateTierChange();
+        openSalesModal('salesCreateRebateModal');
+    }
+
+    function onRebateTierChange() {
+        const tierSelect = document.getElementById('rebFormTier');
+        const rateEl = document.getElementById('rebFormRate');
+        if (!tierSelect || !rateEl) return;
+        const selectedOpt = tierSelect.options[tierSelect.selectedIndex];
+        const rate = parseFloat(selectedOpt?.getAttribute('data-rate')) || 2;
+        rateEl.value = rate;
+        calcRebateFormAmount();
+    }
+
+    function calcRebateFormAmount() {
+        const rev = parseFloat(document.getElementById('rebFormRevenue')?.value) || 0;
+        const rate = parseFloat(document.getElementById('rebFormRate')?.value) || 2;
+        const rebate = rev * (rate / 100);
+        const amtEl = document.getElementById('rebFormAmount');
+        if (amtEl) amtEl.value = rebate;
+    }
+
+    function saveSalesRebateForm() {
+        const code = (document.getElementById('rebFormCode')?.value || '').trim();
+        const customer = (document.getElementById('rebFormCustomer')?.value || '').trim();
+        const period = document.getElementById('rebFormPeriod')?.value || 'Quý 1/2026';
+        const tier = document.getElementById('rebFormTier')?.value || 'Bậc 1 (>50M)';
+        const rate = parseFloat(document.getElementById('rebFormRate')?.value) || 2;
+        const revenue = parseFloat(document.getElementById('rebFormRevenue')?.value) || 0;
+        const rebate = parseFloat(document.getElementById('rebFormAmount')?.value) || (revenue * (rate / 100));
+        const status = document.getElementById('rebFormStatus')?.value || 'Đã xuất Credit Memo';
+
+        if (!code || !customer) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Mã thỏa thuận và chọn Khách hàng!', 'error');
+            return;
+        }
+
+        const payload = {
+            code: code,
+            customer: customer,
+            period: period,
+            tier: tier,
+            rate: rate,
+            revenue: revenue,
+            rebate: rebate,
+            status: status
+        };
+
+        if (isSalesBackendMode()) {
+            const token = getSalesSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (res && res.success) {
+                        if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateRebateModal');
+                        loadSalesRebates();
+                    }
+                })
+                .salesSaveRebate(payload, token);
+            return;
+        }
+
+        salesRebateData.unshift(payload);
+        closeSalesModal('salesCreateRebateModal');
+        renderSalesRebateTable(salesRebateData);
+        if (typeof showToast === 'function') showToast('Đã lưu chính sách rebate ' + code, 'success');
+    }
+
+    // =========================================================================
+    // 8. HÀNG GỬI BÁN & KÝ GỬI (CONSIGNMENT)
+    // =========================================================================
     function openSalesConsignmentModal() {
         openSalesModal('salesConsignmentModal');
         loadSalesConsignments();
@@ -692,21 +1421,21 @@
 
     function loadSalesConsignments() {
         const tbody = document.getElementById('salesConsignmentTableBody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu hàng gửi bán...</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu hàng gửi bán...</td></tr>`;
 
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
                 .withSuccessHandler(res => {
                     if (!res || !res.success) {
-                        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có hàng gửi bán.'}</td></tr>`;
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có hàng gửi bán.'}</td></tr>`;
                         return;
                     }
                     salesConsignmentData = Array.isArray(res.data) ? res.data : [];
                     renderSalesConsignmentTable();
                 })
                 .withFailureHandler(err => {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
                 })
                 .salesGetConsignments(token);
             return;
@@ -717,14 +1446,15 @@
         }, 150);
     }
 
-    function renderSalesConsignmentTable() {
+    function renderSalesConsignmentTable(data) {
         const tbody = document.getElementById('salesConsignmentTableBody');
         if (!tbody) return;
-        if (salesConsignmentData.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400">Chưa có hàng gửi bán hoặc ký gửi.</td></tr>`;
+        const list = data || salesConsignmentData;
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-slate-400">Chưa có hàng gửi bán hoặc ký gửi. Nhấn "+ Thêm Lô Hàng Ký Gửi" để khai báo.</td></tr>`;
             return;
         }
-        tbody.innerHTML = salesConsignmentData.map((c, i) => `
+        tbody.innerHTML = list.map((c, i) => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
                 <td class="p-3 font-bold text-slate-800">${c.store}</td>
@@ -732,78 +1462,91 @@
                 <td class="p-3 text-right font-mono font-bold text-slate-700">${c.qty}</td>
                 <td class="p-3 text-right font-mono font-bold text-emerald-700">${c.sold}</td>
                 <td class="p-3 text-right font-mono font-black text-blue-700">${fmtVND(c.amount)}</td>
+                <td class="p-3 text-center">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${c.status || 'Đang bán tốt'}</span>
+                </td>
             </tr>
         `).join('');
     }
 
-    // --- 8. ĐƠN HÀNG KHUNG (BLANKET ORDERS) ---
-    function openSalesBlanketOrdersModal() {
-        openSalesModal('salesBlanketOrdersModal');
-        loadSalesBlanketOrders();
+    function filterSalesConsignmentTable() {
+        const kw = (document.getElementById('csgSearchInput')?.value || '').toLowerCase().trim();
+        const filtered = salesConsignmentData.filter(c => (c.store || '').toLowerCase().includes(kw) || (c.item || '').toLowerCase().includes(kw));
+        renderSalesConsignmentTable(filtered);
     }
 
-    function loadSalesBlanketOrders() {
-        const tbody = document.getElementById('salesBlanketOrdersTableBody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải đơn hàng khung...</td></tr>`;
+    function openCreateConsignmentModal() {
+        const storeEl = document.getElementById('csgFormStore');
+        const itemEl = document.getElementById('csgFormItem');
+        const qtyEl = document.getElementById('csgFormQty');
+        const soldEl = document.getElementById('csgFormSold');
+        const priceEl = document.getElementById('csgFormPrice');
+
+        if (storeEl) storeEl.value = '';
+        if (itemEl) itemEl.value = '';
+        if (qtyEl) qtyEl.value = 100;
+        if (soldEl) soldEl.value = 35;
+        if (priceEl) priceEl.value = 125000;
+
+        calcCsgFormAmount();
+        openSalesModal('salesCreateConsignmentModal');
+    }
+
+    function calcCsgFormAmount() {
+        const sold = parseFloat(document.getElementById('csgFormSold')?.value) || 0;
+        const price = parseFloat(document.getElementById('csgFormPrice')?.value) || 0;
+        const amt = sold * price;
+        const amtEl = document.getElementById('csgFormAmount');
+        if (amtEl) amtEl.value = amt;
+    }
+
+    function saveSalesConsignmentForm() {
+        const store = (document.getElementById('csgFormStore')?.value || '').trim();
+        const item = (document.getElementById('csgFormItem')?.value || '').trim();
+        const qty = parseFloat(document.getElementById('csgFormQty')?.value) || 0;
+        const sold = parseFloat(document.getElementById('csgFormSold')?.value) || 0;
+        const price = parseFloat(document.getElementById('csgFormPrice')?.value) || 0;
+        const amount = parseFloat(document.getElementById('csgFormAmount')?.value) || (sold * price);
+        const status = document.getElementById('csgFormStatus')?.value || 'Đang bán tốt';
+
+        if (!store || !item) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Tên siêu thị và Mặt hàng ký gửi!', 'error');
+            return;
+        }
+
+        const payload = {
+            store: store,
+            item: item,
+            qty: qty,
+            sold: sold,
+            price: price,
+            amount: amount,
+            status: status
+        };
 
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
                 .withSuccessHandler(res => {
-                    if (!res || !res.success) {
-                        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có đơn hàng khung.'}</td></tr>`;
-                        return;
+                    if (res && res.success) {
+                        if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateConsignmentModal');
+                        loadSalesConsignments();
                     }
-                    salesBlanketOrdersData = Array.isArray(res.data) ? res.data : [];
-                    renderSalesBlanketOrdersTable();
                 })
-                .withFailureHandler(err => {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
-                })
-                .salesGetBlanketOrders(token);
+                .salesSaveConsignment(payload, token);
             return;
         }
 
-        setTimeout(() => {
-            renderSalesBlanketOrdersTable();
-        }, 150);
+        salesConsignmentData.unshift(payload);
+        closeSalesModal('salesCreateConsignmentModal');
+        renderSalesConsignmentTable(salesConsignmentData);
+        if (typeof showToast === 'function') showToast('Đã lưu lô hàng ký gửi siêu thị ' + store, 'success');
     }
 
-    function renderSalesBlanketOrdersTable() {
-        const tbody = document.getElementById('salesBlanketOrdersTableBody');
-        if (!tbody) return;
-        if (salesBlanketOrdersData.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có đơn hàng khung (Blanket Order).</td></tr>`;
-            return;
-        }
-        tbody.innerHTML = salesBlanketOrdersData.map((b, i) => {
-            const percent = b.targetQty > 0 ? Math.round((b.releasedQty / b.targetQty) * 100) : 0;
-            return `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
-                    <td class="p-3 font-mono font-bold text-indigo-800">${b.boNo}</td>
-                    <td class="p-3 font-bold text-slate-800">${b.customer}</td>
-                    <td class="p-3 text-slate-700">${b.item}</td>
-                    <td class="p-3 text-right font-mono font-bold text-slate-800">${fmtVND(b.price)}</td>
-                    <td class="p-3 text-right font-mono font-bold text-slate-700">${(b.targetQty || 0).toLocaleString()}</td>
-                    <td class="p-3 text-right font-mono font-bold text-emerald-700">${(b.releasedQty || 0).toLocaleString()}</td>
-                    <td class="p-3 text-center">
-                        <div class="flex items-center justify-center gap-1.5">
-                            <div class="w-16 h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-indigo-600" style="width: ${percent}%;"></div></div>
-                            <span class="text-[11px] font-bold text-indigo-800 font-mono">${percent}%</span>
-                        </div>
-                    </td>
-                    <td class="p-3 text-center">
-                        <button onclick="if(typeof showToast==='function') showToast('Tạo lệnh Release xuất kho cho ${b.boNo}...', 'success');" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] border border-indigo-200 transition cursor-pointer">
-                            + Release
-                        </button>
-                    </td>
-                </tr>
-            `;
-        }).join('');
-    }
-
-    // --- 9. RMA & ĐỔI TRẢ ---
+    // =========================================================================
+    // 9. QUY TRÌNH RMA & ĐỔI TRẢ
+    // =========================================================================
     function openSalesRmaModal() {
         openSalesModal('salesRmaModal');
         loadSalesRma();
@@ -811,21 +1554,21 @@
 
     function loadSalesRma() {
         const tbody = document.getElementById('salesRmaTableBody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu đổi trả RMA...</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu đổi trả RMA...</td></tr>`;
 
         if (isSalesBackendMode()) {
             const token = getSalesSessionToken();
             google.script.run
                 .withSuccessHandler(res => {
                     if (!res || !res.success) {
-                        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có RMA.'}</td></tr>`;
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Chưa có RMA.'}</td></tr>`;
                         return;
                     }
                     salesRmaData = Array.isArray(res.data) ? res.data : [];
                     renderSalesRmaTable();
                 })
                 .withFailureHandler(err => {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
                 })
                 .salesGetRma(token);
             return;
@@ -836,31 +1579,149 @@
         }, 150);
     }
 
-    function renderSalesRmaTable() {
+    function renderSalesRmaTable(data) {
         const tbody = document.getElementById('salesRmaTableBody');
         if (!tbody) return;
-        if (salesRmaData.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400">Không có yêu cầu đổi trả RMA nào.</td></tr>`;
+        const list = data || salesRmaData;
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Không có yêu cầu đổi trả RMA nào. Nhấn "+ Tạo Đề Nghị RMA" để mở hồ sơ.</td></tr>`;
             return;
         }
-        tbody.innerHTML = salesRmaData.map((r, i) => `
+        tbody.innerHTML = list.map((r, i) => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
                 <td class="p-3 font-mono font-bold text-rose-800">${r.rmaNo}</td>
                 <td class="p-3 font-bold text-slate-800">${r.customer}</td>
-                <td class="p-3 font-mono text-slate-600">${r.invoice}</td>
+                <td class="p-3 font-mono text-slate-600">${r.invoice || r.invoiceRef}</td>
+                <td class="p-3 text-right font-mono font-bold text-slate-700">${r.qty || 10}</td>
                 <td class="p-3 text-right font-mono font-bold text-rose-600">${fmtVND(r.amount)}</td>
                 <td class="p-3 text-slate-700 font-semibold">${r.step}</td>
+                <td class="p-3 text-center">
+                    <button onclick="if(typeof showToast==='function') showToast('Xuất Credit Memo cho hồ sơ ${r.rmaNo}...', 'success');" class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold text-[11px] border border-emerald-200 transition cursor-pointer">
+                        Credit Memo
+                    </button>
+                </td>
             </tr>
         `).join('');
     }
 
-    // --- OTHER MODAL OPENERS ---
+    function filterSalesRmaTable() {
+        const kw = (document.getElementById('rmaSearchInput')?.value || '').toLowerCase().trim();
+        const filtered = salesRmaData.filter(r => (r.rmaNo || '').toLowerCase().includes(kw) || (r.customer || '').toLowerCase().includes(kw) || (r.invoice || '').toLowerCase().includes(kw));
+        renderSalesRmaTable(filtered);
+    }
+
+    function openCreateRmaModal() {
+        populateSalesCustomerSelects();
+        const nextIdx = salesRmaData.length + 1;
+        const rmaNo = 'RMA-2026-' + ('0000' + nextIdx).slice(-4);
+
+        const noEl = document.getElementById('rmaFormNo');
+        const invEl = document.getElementById('rmaFormInvoice');
+        const amtEl = document.getElementById('rmaFormAmount');
+        const reasonEl = document.getElementById('rmaFormReason');
+
+        if (noEl) noEl.value = rmaNo;
+        if (invEl) invEl.value = 'INV-2026-0982';
+        if (amtEl) amtEl.value = 3200000;
+        if (reasonEl) reasonEl.value = '';
+
+        openSalesModal('salesCreateRmaModal');
+    }
+
+    function saveSalesRmaForm() {
+        const rmaNo = (document.getElementById('rmaFormNo')?.value || '').trim();
+        const customer = (document.getElementById('rmaFormCustomer')?.value || '').trim();
+        const invoice = (document.getElementById('rmaFormInvoice')?.value || '').trim();
+        const qty = parseFloat(document.getElementById('rmaFormQty')?.value) || 10;
+        const amount = parseFloat(document.getElementById('rmaFormAmount')?.value) || 0;
+        const step = document.getElementById('rmaFormStep')?.value || 'Bước 1: Tiếp nhận yêu cầu';
+        const reason = (document.getElementById('rmaFormReason')?.value || '').trim();
+
+        if (!rmaNo || !customer) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Mã RMA và Khách hàng!', 'error');
+            return;
+        }
+
+        const payload = {
+            rmaNo: rmaNo,
+            customer: customer,
+            invoice: invoice,
+            qty: qty,
+            amount: amount,
+            step: step,
+            reason: reason,
+            status: step.includes('3') ? 'RESTOCKED' : 'INSPECTING'
+        };
+
+        if (isSalesBackendMode()) {
+            const token = getSalesSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (res && res.success) {
+                        if (typeof showToast === 'function') showToast(res.message, 'success');
+                        closeSalesModal('salesCreateRmaModal');
+                        loadSalesRma();
+                    }
+                })
+                .salesSaveRma(payload, token);
+            return;
+        }
+
+        salesRmaData.unshift(payload);
+        closeSalesModal('salesCreateRmaModal');
+        renderSalesRmaTable(salesRmaData);
+        if (typeof showToast === 'function') showToast('Đã lưu hồ sơ RMA ' + rmaNo, 'success');
+    }
+
+    // =========================================================================
+    // 10. BIỂU ĐỒ, PROMOTION ENGINE & CÔNG CỤ TIỆN ÍCH
+    // =========================================================================
     function openSalesChartsModal() { openSalesModal('salesChartsModal'); }
     function openSalesOtherToolsModal() { openSalesModal('salesOtherToolsModal'); }
     function openSalesCreditApprovalModal() { openSalesModal('salesCreditApprovalModal'); }
     function openSalesDomRoutingModal() { openSalesModal('salesDomRoutingModal'); }
     function openSalesPromoEngineModal() { openSalesModal('salesPromoEngineModal'); }
+
+    function runPromotionSimulation() {
+        const amt = parseFloat(document.getElementById('promoEngineAmountInput')?.value) || 0;
+        const resBox = document.getElementById('promoEngineResultsBox');
+        if (!resBox) return;
+
+        const disc = amt >= 1000000 ? Math.round(amt * 0.1) : 0;
+        const points = Math.round(amt / 50000);
+        const finalAmt = amt - disc;
+
+        resBox.innerHTML = `
+            <div class="font-bold text-amber-900 border-b border-amber-200 pb-1">Kết Quả Áp Dụng Promotion Engine Thực Tế:</div>
+            <div class="flex justify-between py-1"><span>• Giảm 10% đơn hàng doanh số trên 1M:</span><b class="text-rose-600">-${fmtVND(disc)}</b></div>
+            <div class="flex justify-between py-1"><span>• Quà tặng đính kèm:</span><b class="text-emerald-700">${amt >= 1500000 ? 'Túi vải Canvas cao cấp (Trị giá 120.000 ₫)' : 'Không có quà tặng'}</b></div>
+            <div class="flex justify-between py-1"><span>• Tích điểm Hội viên VIP:</span><b class="text-blue-700">+${points} Điểm thưởng</b></div>
+            <div class="flex justify-between py-1 pt-2 border-t border-amber-200 font-extrabold text-sm text-slate-800">
+                <span>Tổng tiền thanh toán sau khuyến mãi:</span>
+                <span class="text-emerald-700 font-mono">${fmtVND(finalAmt)}</span>
+            </div>
+        `;
+        if (typeof showToast === 'function') showToast('Đã mô phỏng tính toán khuyến mãi thành công!', 'success');
+    }
+
+    function runQuickBarcodeLookup() {
+        const barcode = (document.getElementById('quickToolBarcode')?.value || '').trim();
+        if (!barcode) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập hoặc quét mã Barcode EAN!', 'error');
+            return;
+        }
+        if (typeof showToast === 'function') showToast(`Barcode [${barcode}]: Tồn kho: 85 ĐVT • Giá bán niêm yết: 145.000 ₫`, 'success');
+    }
+
+    function runQuickReprintBill() {
+        const billNo = (document.getElementById('quickToolBillNo')?.value || '').trim();
+        if (!billNo) {
+            if (typeof showToast === 'function') showToast('Vui lòng nhập Số hóa đơn/bill POS!', 'error');
+            return;
+        }
+        if (typeof showToast === 'function') showToast(`Đang in lại hóa đơn POS [${billNo}] ra máy in nhiệt K80...`, 'info');
+    }
 
     function exportSalesCustomersExcel() {
         if (typeof showToast === 'function') showToast('Đang kết xuất danh sách khách hàng ra file Excel...', 'info');
@@ -965,7 +1826,9 @@
         win.onload = () => { win.focus(); win.print(); };
     }
 
+    // =========================================================================
     // EXPORTS TO WINDOW
+    // =========================================================================
     window.openQuickappModalById = function(modalId) {
         const modal = document.getElementById(modalId);
         if (modal) {
@@ -999,15 +1862,60 @@
     window.filterSalesContractsTable = filterSalesContractsTable;
     window.filterSalesOrdersTable = filterSalesOrdersTable;
     window.filterSalesReturnsTable = filterSalesReturnsTable;
+    window.filterSalesBlanketOrdersTable = filterSalesBlanketOrdersTable;
+    window.filterSalesRebateTable = filterSalesRebateTable;
+    window.filterSalesConsignmentTable = filterSalesConsignmentTable;
+    window.filterSalesRmaTable = filterSalesRmaTable;
     window.exportSalesCustomersExcel = exportSalesCustomersExcel;
     window.exportSalesOrdersExcel = exportSalesOrdersExcel;
+
+    // Customer form
     window.openAddCustomerModal = openAddCustomerModal;
+    window.saveSalesCustomerForm = saveSalesCustomerForm;
+
+    // Contract form
     window.openCreateContractModal = openCreateContractModal;
-    window.openCreateSalesOrderModal = openCreateSalesOrderModal;
-    window.openCreateSalesReturnModal = openCreateSalesReturnModal;
+    window.saveSalesContractForm = saveSalesContractForm;
+    window.onContractCustomerChange = onContractCustomerChange;
     window.deleteSalesContract = deleteSalesContract;
+    window.printSalesContractA4 = printSalesContractA4;
+
+    // Order SO form
+    window.openCreateSalesOrderModal = openCreateSalesOrderModal;
+    window.saveSalesOrderForm = saveSalesOrderForm;
+    window.onSoCustomerChange = onSoCustomerChange;
+    window.addSalesOrderLine = addSalesOrderLine;
+    window.removeSalesOrderLine = removeSalesOrderLine;
+    window.updateSalesOrderLine = updateSalesOrderLine;
     window.updateOrderStatusAction = updateOrderStatusAction;
     window.deleteSalesOrderAction = deleteSalesOrderAction;
-    window.printSalesContractA4 = printSalesContractA4;
+
+    // Return form
+    window.openCreateSalesReturnModal = openCreateSalesReturnModal;
+    window.saveSalesReturnForm = saveSalesReturnForm;
+
+    // Blanket Order form
+    window.openCreateBlanketOrderModal = openCreateBlanketOrderModal;
+    window.saveSalesBlanketOrderForm = saveSalesBlanketOrderForm;
+
+    // Rebate form
+    window.openCreateRebateModal = openCreateRebateModal;
+    window.saveSalesRebateForm = saveSalesRebateForm;
+    window.onRebateTierChange = onRebateTierChange;
+    window.calcRebateFormAmount = calcRebateFormAmount;
+
+    // Consignment form
+    window.openCreateConsignmentModal = openCreateConsignmentModal;
+    window.saveSalesConsignmentForm = saveSalesConsignmentForm;
+    window.calcCsgFormAmount = calcCsgFormAmount;
+
+    // RMA form
+    window.openCreateRmaModal = openCreateRmaModal;
+    window.saveSalesRmaForm = saveSalesRmaForm;
+
+    // Support tools
+    window.runPromotionSimulation = runPromotionSimulation;
+    window.runQuickBarcodeLookup = runQuickBarcodeLookup;
+    window.runQuickReprintBill = runQuickReprintBill;
 })();
 </script>

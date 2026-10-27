@@ -159,6 +159,9 @@ function salesGetCustomers(token) {
       var taxIdx = headers.indexOf('TaxId');
       var sIdx = headers.indexOf('Status');
       var bIdx = headers.indexOf('Branch');
+      if (bIdx === -1) bIdx = headers.indexOf('City');
+      var cpIdx = headers.indexOf('ContactPerson');
+      var limIdx = headers.indexOf('CreditLimit');
 
       if (cIdx !== -1 && nIdx !== -1) {
         var rows = pSheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
@@ -180,10 +183,10 @@ function salesGetCustomers(token) {
                 address: aIdx !== -1 ? String(r[aIdx] || '') : '',
                 phone: pIdx !== -1 ? String(r[pIdx] || '') : '',
                 email: eIdx !== -1 ? String(r[eIdx] || '') : '',
-                contact: (pIdx !== -1 ? String(r[pIdx] || '') : '') + (eIdx !== -1 && r[eIdx] ? ' • ' + String(r[eIdx]) : ''),
+                contact: cpIdx !== -1 && r[cpIdx] ? String(r[cpIdx]) : ((pIdx !== -1 ? String(r[pIdx] || '') : '') + (eIdx !== -1 && r[eIdx] ? ' • ' + String(r[eIdx]) : '')),
                 branch: bIdx !== -1 ? String(r[bIdx] || 'Hà Nội') : 'Hà Nội',
                 tier: 'GOLD',
-                creditLimit: 150000000,
+                creditLimit: limIdx !== -1 && Number(r[limIdx]) ? Number(r[limIdx]) : 150000000,
                 debt: 0
               });
             }
@@ -241,9 +244,16 @@ function salesSaveCustomer(payload, token) {
     }
 
     var lastRow = pSheet.getLastRow();
+    var lastCol = pSheet.getLastColumn();
+    var headers = pSheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
+
+    var cIdx = headers.indexOf('PartnerCode');
+    if (cIdx === -1) cIdx = headers.indexOf('Code');
+    if (cIdx === -1) cIdx = 0;
+
     var foundRow = -1;
     if (lastRow > 1) {
-      var codes = pSheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      var codes = pSheet.getRange(2, cIdx + 1, lastRow - 1, 1).getValues();
       for (var i = 0; i < codes.length; i++) {
         if (String(codes[i][0] || '').trim().toLowerCase() === String(payload.code).trim().toLowerCase()) {
           foundRow = i + 2;
@@ -254,18 +264,38 @@ function salesSaveCustomer(payload, token) {
 
     var now = new Date().toISOString();
     var actor = getSalesActor_(token);
-    var rowData = [
-      String(payload.code).trim().toUpperCase(),
-      String(payload.name).trim(),
-      'KHACH_HANG',
-      payload.taxId || '',
-      payload.address || '',
-      payload.phone || '',
-      payload.email || '',
-      payload.branch || 'Hà Nội',
-      'ACTIVE',
-      now
-    ];
+
+    var rowData = new Array(headers.length);
+    for (var h = 0; h < headers.length; h++) {
+      var col = headers[h];
+      switch (col) {
+        case 'SchemaVersion': rowData[h] = 1; break;
+        case 'PartnerCode':
+        case 'Code': rowData[h] = String(payload.code).trim().toUpperCase(); break;
+        case 'PartnerName':
+        case 'Name': rowData[h] = String(payload.name).trim(); break;
+        case 'PartnerType':
+        case 'Type': rowData[h] = 'KHACH_HANG'; break;
+        case 'PartnerGroup': rowData[h] = payload.group || 'Khách hàng Doanh nghiệp B2B'; break;
+        case 'TaxId': rowData[h] = payload.taxId || ''; break;
+        case 'ContactPerson': rowData[h] = payload.contact || payload.contactPerson || ''; break;
+        case 'Phone': rowData[h] = payload.phone || ''; break;
+        case 'Email': rowData[h] = payload.email || ''; break;
+        case 'Address': rowData[h] = payload.address || ''; break;
+        case 'City':
+        case 'Branch': rowData[h] = payload.branch || 'Hà Nội'; break;
+        case 'PaymentTerms': rowData[h] = payload.paymentTerm ? ('Net ' + payload.paymentTerm) : 'Net 30'; break;
+        case 'CreditLimit': rowData[h] = Number(payload.creditLimit) || 150000000; break;
+        case 'DebtTermDays': rowData[h] = Number(payload.paymentTerm) || 30; break;
+        case 'AccountCode': rowData[h] = '131'; break;
+        case 'Status': rowData[h] = 'ACTIVE'; break;
+        case 'Note': rowData[h] = payload.note || ''; break;
+        case 'CreatedBy': rowData[h] = actor.username; break;
+        case 'CreatedAt': rowData[h] = now; break;
+        case 'UpdatedAt': rowData[h] = now; break;
+        default: rowData[h] = ''; break;
+      }
+    }
 
     if (foundRow > 0) {
       pSheet.getRange(foundRow, 1, 1, rowData.length).setValues([rowData]);
@@ -909,5 +939,152 @@ function salesGetRma(token) {
     return salesResult_(true, 'OK', 'Tải danh sách RMA thành công.', rmaList);
   } catch (e) {
     return salesResult_(false, 'ERROR', 'Lỗi tải RMA: ' + e.message, []);
+  }
+}
+
+function salesSaveBlanketOrder(payload, token) {
+  try {
+    if (!payload || !payload.boNo || !payload.customer) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Mã đơn khung và tên khách hàng là bắt buộc.');
+    }
+    var sheets = salesEnsureSheets_(true);
+    var sheet = sheets.blanketOrders;
+    var now = new Date().toISOString();
+
+    var targetQty = Number(payload.targetQty) || 0;
+    var releasedQty = Number(payload.releasedQty) || 0;
+    var remainingQty = Math.max(0, targetQty - releasedQty);
+    var unitPrice = Number(payload.price || payload.unitPrice) || 0;
+
+    var row = [
+      SALES_SCHEMA_VERSION_,
+      payload.boNo,
+      payload.customerCode || '',
+      payload.customer,
+      payload.itemCode || '',
+      payload.item || payload.itemName || '',
+      unitPrice,
+      targetQty,
+      releasedQty,
+      remainingQty,
+      payload.status || (remainingQty === 0 ? 'Đã hoàn thành' : 'Đang release'),
+      now
+    ];
+
+    var found = -1;
+    if (sheet.getLastRow() > 1) {
+      var nums = sheet.getRange(2, 2, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = 0; i < nums.length; i++) {
+        if (String(nums[i][0] || '').trim().toLowerCase() === String(payload.boNo).trim().toLowerCase()) {
+          found = i + 2;
+          break;
+        }
+      }
+    }
+
+    if (found > 0) {
+      sheet.getRange(found, 1, 1, row.length).setValues([row]);
+    } else {
+      sheet.appendRow(row);
+    }
+    return salesResult_(true, 'OK', 'Đã lưu đơn hàng khung ' + payload.boNo);
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Lỗi lưu đơn hàng khung: ' + e.message);
+  }
+}
+
+function salesSaveRebate(payload, token) {
+  try {
+    if (!payload || !payload.code || !payload.customer) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Mã thỏa thuận và tên khách hàng là bắt buộc.');
+    }
+    var sheets = salesEnsureSheets_(true);
+    var sheet = sheets.rebates;
+    var actor = getSalesActor_(token);
+    var now = new Date().toISOString();
+
+    var targetRev = Number(payload.targetRevenue) || 0;
+    var actualRev = Number(payload.revenue || payload.actualRevenue) || 0;
+    var rate = Number(payload.rate || payload.rebateRate) || 0;
+    var rebateAmt = Number(payload.rebate || payload.rebateAmount) || (actualRev * (rate / 100));
+
+    var row = [
+      SALES_SCHEMA_VERSION_,
+      payload.code || payload.rebateCode,
+      payload.customerCode || '',
+      payload.customer,
+      payload.period || 'Quý 1/2026',
+      targetRev,
+      actualRev,
+      payload.tier || 'Bậc 1 (>50M)',
+      rate,
+      rebateAmt,
+      payload.status || 'Đã xuất Credit Memo',
+      actor.username,
+      now
+    ];
+
+    sheet.appendRow(row);
+    return salesResult_(true, 'OK', 'Đã lưu chính sách chiết khấu rebate ' + (payload.code || payload.rebateCode));
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Lỗi lưu rebate: ' + e.message);
+  }
+}
+
+function salesSaveConsignment(payload, token) {
+  try {
+    if (!payload || !payload.store || !payload.item) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Tên điểm siêu thị và mặt hàng ký gửi là bắt buộc.');
+    }
+    var sheets = salesEnsureSheets_(true);
+    var sheet = sheets.consignments;
+    var now = new Date().toISOString();
+
+    var cId = payload.consignmentId || ('CSG-' + Date.now().toString().slice(-6));
+    var q = Number(payload.qty || payload.consignedQty) || 0;
+    var s = Number(payload.sold || payload.soldQty) || 0;
+    var rem = Math.max(0, q - s);
+    var p = Number(payload.price || payload.unitPrice) || 0;
+    var total = Number(payload.amount || payload.totalAmount) || (s * p);
+
+    var row = [
+      SALES_SCHEMA_VERSION_,
+      cId,
+      payload.store || payload.storeName,
+      payload.itemCode || '',
+      payload.item || payload.itemName,
+      q,
+      s,
+      rem,
+      p,
+      total,
+      payload.status || 'Đang bán tốt',
+      now
+    ];
+
+    sheet.appendRow(row);
+    return salesResult_(true, 'OK', 'Đã lưu lô hàng ký gửi siêu thị ' + payload.store);
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Lỗi lưu hàng ký gửi: ' + e.message);
+  }
+}
+
+function salesSaveRma(payload, token) {
+  try {
+    if (!payload || !payload.rmaNo || !payload.customer) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Mã RMA và khách hàng là bắt buộc.');
+    }
+    return salesSaveReturn({
+      returnNo: payload.rmaNo,
+      customer: payload.customer,
+      invoiceRef: payload.invoice || payload.invoiceRef || '',
+      amount: payload.amount || 0,
+      method: 'Credit Memo giảm nợ 131',
+      status: payload.status || 'RESTOCKED',
+      statusText: payload.step || 'Đã xuất Credit Memo',
+      reason: payload.reason || ''
+    }, token);
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Lỗi lưu hồ sơ RMA: ' + e.message);
   }
 }

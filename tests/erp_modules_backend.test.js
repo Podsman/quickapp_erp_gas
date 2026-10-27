@@ -328,6 +328,109 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     const arRes = context.salesGetArAging(adminToken);
     assert.equal(arRes.success, true);
     assert.ok(Array.isArray(arRes.data));
+
+    // 8. Save Customer to Partners sheet
+    const newCustomer = {
+        code: 'CUS-B2B-002',
+        name: 'Park Hyatt Saigon Hotel',
+        taxId: '0301234567',
+        phone: '02838241234',
+        email: 'procurement@parkhyatt.com',
+        address: '2 Lam Son Square, District 1, HCMC',
+        branch: 'Kho RGSTBP - HCM'
+    };
+    const saveCustRes = context.salesSaveCustomer(newCustomer, adminToken);
+    assert.equal(saveCustRes.success, true);
+    const updatedCusts = context.salesGetCustomers(adminToken);
+    assert.equal(updatedCusts.success, true);
+    assert.equal(updatedCusts.data.length, 2);
+    assert.ok(updatedCusts.data.some(c => c.code === 'CUS-B2B-002'));
+
+    // 9. Blanket Orders CRUD
+    const boPayload = {
+        boNo: 'BO-2026-001',
+        customer: 'Khách Sạn Metropole Hanoi',
+        customerCode: 'KH001',
+        item: 'Bơ Lạt Tươi Nhập Khẩu',
+        itemCode: 'F132080',
+        unitPrice: 140000,
+        targetQty: 500,
+        releasedQty: 50
+    };
+    const saveBoRes = context.salesSaveBlanketOrder(boPayload, adminToken);
+    assert.equal(saveBoRes.success, true);
+    const getBoRes = context.salesGetBlanketOrders(adminToken);
+    assert.equal(getBoRes.success, true);
+    assert.equal(getBoRes.data.length, 1);
+    assert.equal(getBoRes.data[0].boNo, 'BO-2026-001');
+    assert.equal(getBoRes.data[0].targetQty, 500);
+
+    // 10. Rebates CRUD
+    const rebatePayload = {
+        code: 'RBT-2026-Q1',
+        customer: 'Khách Sạn Metropole Hanoi',
+        period: 'Quý 1/2026',
+        targetRevenue: 500000000,
+        revenue: 550000000,
+        tier: 'Bậc 2 (>500M)',
+        rate: 5,
+        rebate: 27500000
+    };
+    const saveRebateRes = context.salesSaveRebate(rebatePayload, adminToken);
+    assert.equal(saveRebateRes.success, true);
+    const getRebatesRes = context.salesGetRebates(adminToken);
+    assert.equal(getRebatesRes.success, true);
+    assert.equal(getRebatesRes.data.length, 1);
+    assert.equal(getRebatesRes.data[0].code, 'RBT-2026-Q1');
+    assert.equal(getRebatesRes.data[0].rebate, 27500000);
+
+    // 11. Consignments CRUD
+    const csgPayload = {
+        consignmentId: 'CSG-2026-01',
+        store: 'Annam Gourmet Saigon Centre',
+        item: 'Trà Bá Tước Hữu Cơ',
+        itemCode: 'CB130313',
+        qty: 100,
+        sold: 25,
+        price: 150000,
+        amount: 3750000
+    };
+    const saveCsgRes = context.salesSaveConsignment(csgPayload, adminToken);
+    assert.equal(saveCsgRes.success, true);
+    const getCsgRes = context.salesGetConsignments(adminToken);
+    assert.equal(getCsgRes.success, true);
+    assert.equal(getCsgRes.data.length, 1);
+    assert.equal(getCsgRes.data[0].store, 'Annam Gourmet Saigon Centre');
+    assert.equal(getCsgRes.data[0].sold, 25);
+
+    // 12. Sales Returns & RMA CRUD
+    const retPayload = {
+        returnNo: 'THB-2026-001',
+        customer: 'Khách Sạn Metropole Hanoi',
+        invoiceRef: 'SO260001',
+        amount: 1450000,
+        method: 'Cấn trừ nợ TK 131',
+        reason: 'Hàng cận date theo thỏa thuận'
+    };
+    const saveRetRes = context.salesSaveReturn(retPayload, adminToken);
+    assert.equal(saveRetRes.success, true);
+    const getRetRes = context.salesGetReturns(adminToken);
+    assert.equal(getRetRes.success, true);
+    assert.equal(getRetRes.data.length, 1);
+    assert.equal(getRetRes.data[0].returnNo, 'THB-2026-001');
+
+    const getRmaRes = context.salesGetRma(adminToken);
+    assert.equal(getRmaRes.success, true);
+    assert.ok(getRmaRes.data.length >= 1);
+
+    // 13. Delete Order & Contract
+    const delOrderRes = context.salesDeleteOrder(saveOrderRes.data.id, adminToken);
+    assert.equal(delOrderRes.success, true);
+    assert.equal(context.salesGetOrders(adminToken).data.length, 0);
+
+    const delContractRes = context.salesDeleteContract('HD-METROPOLE-01', adminToken);
+    assert.equal(delContractRes.success, true);
+    assert.equal(context.salesGetContracts(adminToken).data.length, 0);
 });
 
 test('Accounting & Cash backend: CashBook, Receipts, Payments, and Daily P&L', () => {
@@ -446,6 +549,41 @@ test('Client module scripts (Sales, Accounting, Reports) parse and contain zero 
     assert.ok(!acctScript.includes("const RECEIPTS_DATA = ["), 'Mock receipts array must be eliminated');
     assert.ok(!rptScript.includes("const revenueTimeData = ["), 'Mock revenue time array must be eliminated');
     assert.ok(!rptScript.includes("const topProductsData = ["), 'Mock top products array must be eliminated');
+
+    // Verify modal_sales.html has all 8 new enterprise modals
+    const modalSalesHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_sales.html'), 'utf8');
+    const expectedModals = [
+        'salesAddCustomerModal',
+        'salesCreateContractModal',
+        'salesCreateSalesOrderModal',
+        'salesCreateSalesReturnModal',
+        'salesCreateBlanketOrderModal',
+        'salesCreateRebateModal',
+        'salesCreateConsignmentModal',
+        'salesCreateRmaModal'
+    ];
+    expectedModals.forEach(modalId => {
+        assert.ok(modalSalesHtml.includes(`id="${modalId}"`), `Modal ${modalId} should be defined in modal_sales.html`);
+    });
+
+    // Verify zero prompt() and confirm() dialogs in sales client script
+    assert.ok(!salesScript.match(/\bprompt\s*\(/), 'Browser prompt() dialogs must be completely eliminated');
+    assert.ok(!salesScript.match(/\bconfirm\s*\(/), 'Browser confirm() dialogs must be completely eliminated');
+
+    // Verify window exports for all 8 sub-module openers and savers
+    const expectedExports = [
+        'openAddCustomerModal', 'saveSalesCustomerForm',
+        'openCreateContractModal', 'saveSalesContractForm',
+        'openCreateSalesOrderModal', 'saveSalesOrderForm',
+        'openCreateSalesReturnModal', 'saveSalesReturnForm',
+        'openCreateBlanketOrderModal', 'saveSalesBlanketOrderForm',
+        'openCreateRebateModal', 'saveSalesRebateForm',
+        'openCreateConsignmentModal', 'saveSalesConsignmentForm',
+        'openCreateRmaModal', 'saveSalesRmaForm'
+    ];
+    expectedExports.forEach(fnName => {
+        assert.ok(salesScript.includes(`window.${fnName} = ${fnName}`), `Function ${fnName} should be exported to window`);
+    });
 });
 
 test('Schemas backend: standardized schema registry and table creation across all 5 enterprise modules', () => {
