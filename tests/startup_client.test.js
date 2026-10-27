@@ -680,9 +680,9 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     assert.match(modalHtml, /id="detentionTabBtnTotalProd"/);
     assert.match(modalHtml, /id="detentionTabBtnData"/);
     assert.match(modalHtml, /id="detentionViewOverview"/);
-    assert.match(modalHtml, /id="overviewStoreSelect"/);
-    assert.match(modalHtml, /id="overviewMtcPieSvg"/);
-    assert.match(modalHtml, /id="overviewTotalPieSvg"/);
+    assert.match(modalHtml, /id="overviewStoreFilterSelect"/);
+    assert.match(modalHtml, /id="overviewRegionFilter"/);
+    assert.match(modalHtml, /id="overviewStoreCardsGrid"/);
     assert.match(modalHtml, /id="sohTableBody"/);
     assert.match(modalHtml, /id="sohStoreFilter"/);
     assert.match(modalHtml, /id="sohPaginationBtns"/);

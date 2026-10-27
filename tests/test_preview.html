@@ -35460,11 +35460,13 @@
      Thay thế nút "Sync your notes" trên Dashboard Hub,
      Gồm các phân hệ riêng biệt: Trang Tổng Quan, Stock On Hand, Retail Sale,
      Detention MTC, Top 4CATs, Total Products (exc MTC) và Quản lý dữ liệu lớn IndexedDB.
-     Hỗ trợ chuyển đổi Chế độ Sáng / Tối (Light Mode / Dark Mode) linh hoạt.
+     Hỗ trợ chuyển đổi Chế độ Sáng / Tối (Light Mode / Dark Mode) đồng nhất 100%.
+     Hiển thị full trực quan toàn bộ biểu đồ các cửa hàng theo cấu hình Config_Warehouse
+     (loại trừ kho KIT và Head Office), có filter hiển thị đầy đủ các store.
      ============================================================================== -->
 
 <style>
-/* --- LIGHT MODE / DARK MODE THEME SYSTEM CHO DETENTION REPORT --- */
+/* --- LIGHT MODE / DARK MODE THEME SYSTEM CHO DETENTION REPORT (100% ĐỒNG NHẤT TOÀN DIỆN) --- */
 #detentionWorkspaceLayer.detention-light-mode {
     background-color: #f8fafc !important;
     color: #0f172a !important;
@@ -35473,7 +35475,7 @@
 #detentionWorkspaceLayer.detention-light-mode header {
     background-color: #ffffff !important;
     border-color: #e2e8f0 !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
 }
 
 #detentionWorkspaceLayer.detention-light-mode .detention-nav-bar {
@@ -35500,22 +35502,64 @@
     background-color: #f8fafc !important;
 }
 
+/* Light mode for all cards and panels */
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-950,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-950\/80,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-950\/90,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-900,
+#detentionWorkspaceLayer.detention-light-mode .bg-slate-900\/60,
+#detentionWorkspaceLayer.detention-light-mode .bg-slate-900\/70,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-900\/80,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-900\/90,
 #detentionWorkspaceLayer.detention-light-mode .bg-slate-900\/95 {
     background-color: #ffffff !important;
     border-color: #e2e8f0 !important;
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04) !important;
+}
+
+/* Banner đồng nhất màu sáng khi ở Light Mode */
+#detentionWorkspaceLayer.detention-light-mode .detention-overview-banner {
+    background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 45%, #ffffff 100%) !important;
+    border-color: #a7f3d0 !important;
+    box-shadow: 0 1px 4px rgba(16, 185, 129, 0.08) !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-overview-banner h2 {
+    color: #064e3b !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-overview-banner p {
+    color: #334155 !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-banner-stat-box {
+    background-color: #ffffff !important;
+    border-color: #bbf7d0 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+}
+
+/* Legend items bên trong biểu đồ đồng nhất màu sáng */
+#detentionWorkspaceLayer.detention-light-mode .detention-chart-legend-box {
+    background-color: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-chart-legend-box .legend-title {
+    color: #0f172a !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-chart-legend-box .legend-sub {
+    color: #64748b !important;
+}
+
+#detentionWorkspaceLayer.detention-light-mode .detention-chart-legend-box .legend-val {
+    color: #0f172a !important;
 }
 
 #detentionWorkspaceLayer.detention-light-mode .detention-stat-card {
     background-color: #ffffff !important;
     border-color: #e2e8f0 !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
 }
 
 #detentionWorkspaceLayer.detention-light-mode select,
@@ -35585,8 +35629,15 @@
     cursor: pointer;
 }
 .detention-pie-slice:hover {
-    transform: scale(1.035);
+    transform: scale(1.04);
     opacity: 0.92;
+}
+
+.detention-store-grid-card {
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.detention-store-grid-card:hover {
+    transform: translateY(-2px);
 }
 </style>
 
@@ -35634,26 +35685,11 @@
 
         <!-- Middle: Global Store Filter & Quick Search -->
         <div class="flex items-center gap-2.5 flex-1 max-w-md mx-2 order-3 sm:order-2">
-            <!-- Store Selector -->
-            <div class="relative min-w-[150px]">
+            <!-- Global Store Selector (Tải đầy đủ theo Config_Warehouse không tính KIT và Head Office) -->
+            <div class="relative min-w-[160px]">
                 <select id="detentionGlobalStoreSelect" onchange="handleDetentionGlobalStoreChange(this.value)" class="w-full bg-slate-900 border border-slate-700 text-slate-200 text-xs font-bold rounded-xl px-2.5 py-2 pr-7 appearance-none focus:outline-none focus:border-emerald-500 cursor-pointer shadow-inner">
-                    <option value="ALL">🏢 Toàn hệ thống (ALL)</option>
-                    <option value="RGSAP">RGSAP - An Phú</option>
-                    <option value="RGSEST">RGSEST - Estella</option>
-                    <option value="RGSHBT">RGSHBT - Hai Bà Trưng</option>
-                    <option value="RGSAST">RGSAST - Ascentia</option>
-                    <option value="RGSPMH">RGSPMH - Phú Mỹ Hưng</option>
-                    <option value="RGSTAKA">RGSTAKA - Takashimaya</option>
-                    <option value="RGSSGP">RGSSGP - Saigon Pearl</option>
-                    <option value="RGSQ2">RGSQ2 - Thảo Điền Q2</option>
-                    <option value="RGSFLIZ">RGSFLIZ - Feliz En Vista</option>
-                    <option value="RGSLMK">RGSLMK - Landmark 81</option>
-                    <option value="RGSNVT">RGSNVT - Nguyễn Văn Trỗi</option>
-                    <option value="RGSTDG">RGSTDG - Thủ Đức</option>
-                    <option value="RGSMAS">RGSMAS - M Plaza</option>
-                    <option value="RGSTBP">RGSTBP - Thái Bình / HQ</option>
-                    <option value="RGSHN">RGSHN - Showroom Hà Nội</option>
-                    <option value="RGSVLB">RGSVLB - Vincom Long Biên</option>
+                    <option value="ALL">🏢 Toàn hệ thống (ALL STORES)</option>
+                    <!-- Populated dynamically via JS from Config_Warehouse -->
                 </select>
                 <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
             </div>
@@ -35661,7 +35697,7 @@
             <!-- Global Search Bar -->
             <div class="relative flex-1">
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                <input type="text" id="detentionGlobalSearchInput" oninput="handleDetentionGlobalSearch(this.value)" placeholder="Tìm mã hàng, tên sản phẩm, ngành hàng..." class="w-full bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-emerald-500 shadow-inner">
+                <input type="text" id="detentionGlobalSearchInput" oninput="handleDetentionGlobalSearch(this.value)" placeholder="Tìm mã hàng, tên sản phẩm, chi nhánh..." class="w-full bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-emerald-500 shadow-inner">
             </div>
         </div>
 
@@ -35762,514 +35798,116 @@
     <main class="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-900/95 space-y-5 transition-colors">
 
         <!-- ======================================================================
-             SCREEN 0: TRANG TỔNG QUAN (OVERVIEW SCREEN WITH 6 DIVS & DUAL STORE CHARTS)
+             SCREEN 0: TRANG TỔNG QUAN (OVERVIEW SCREEN - FULL TRỰC QUAN TẤT CẢ STORE)
+             (Đã loại bỏ hoàn toàn khối phân hệ chức năng hệ thống theo yêu cầu người dùng)
              ====================================================================== -->
-        <section id="detentionViewOverview" class="detention-tab-content space-y-6">
+        <section id="detentionViewOverview" class="detention-tab-content space-y-5">
 
-            <!-- Top Banner: Tổng Quan Toàn Hệ Thống -->
-            <div class="bg-gradient-to-r from-emerald-950/70 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+            <!-- Top Banner: Tổng Quan Toàn Hệ Thống (Đồng nhất tone màu cả Light/Dark) -->
+            <div class="detention-overview-banner bg-gradient-to-r from-emerald-950/70 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm transition-colors">
                 <div>
                     <div class="flex items-center gap-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
                         <h2 class="text-base md:text-lg font-black text-white tracking-wide">
-                            TỔNG QUAN HỆ THỐNG DETENTION REPORT &amp; PHÂN TÍCH CHUỖI CỬA HÀNG
+                            TỔNG QUAN DETENTION REPORT CÁC CỬA HÀNG (CONFIG_WAREHOUSE)
                         </h2>
                     </div>
                     <p class="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                        Theo dõi toàn diện tỷ lệ duy trì tồn kho (Stock Detention Rate), tình hình Onhand, doanh số bán lẻ, và tỷ lệ chuẩn hoá MTC/Top 4 ngành hàng trọng điểm theo từng cửa hàng.
+                        Hiển thị trực quan toàn bộ biểu đồ của 18 chi nhánh Annam Gourmet (loại trừ kho KIT và Head Office). Mỗi cửa hàng gồm 2 biểu đồ riêng biệt: <b>MTC Report</b> và <b>Total Products (Chart-all)</b>.
                     </p>
                 </div>
 
                 <div class="flex items-center gap-3">
-                    <div class="bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
+                    <div class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
                         <div class="text-[10px] uppercase font-bold text-slate-400">Detention Chuỗi (Avg)</div>
                         <div id="overviewChainAvgPercent" class="text-xl font-black text-amber-400">76.5%</div>
                     </div>
-                    <div class="bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
+                    <div class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
                         <div class="text-[10px] uppercase font-bold text-slate-400">Chi Nhánh Dẫn Đầu</div>
-                        <div id="overviewTopStoreBadge" class="text-sm font-black text-emerald-400">#1: RGSAP (83.1%)</div>
+                        <div id="overviewTopStoreBadge" class="text-sm font-black text-emerald-400">#1: RGSTBP (88.5%)</div>
+                    </div>
+                    <div class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner hidden md:block">
+                        <div class="text-[10px] uppercase font-bold text-slate-400">Tổng Số Cửa Hàng</div>
+                        <div id="overviewTotalStoresCount" class="text-sm font-black text-sky-400">18 Chi Nhánh</div>
                     </div>
                 </div>
             </div>
 
             <!-- ------------------------------------------------------------------
-                 PHẦN 1: 6 KHỐI CHỨC NĂNG RIÊNG BIỆT (FUNCTIONAL CARDS GRID)
-                 Tách biệt từng chức năng theo từng div rõ ràng, có nút mở màn hình riêng
+                 THANH CÔNG CỤ LỌC & TÌM KIẾM CHI NHÁNH ĐẦY ĐỦ (FILTER TOOLBAR)
+                 - Lọc theo Cửa hàng (Store select)
+                 - Lọc theo Khu vực (Region: Toàn quốc, TP.HCM, Hà Nội)
+                 - Lọc theo Xếp hạng / Đạt chuẩn KPI
+                 - Tìm kiếm theo tên store hoặc mã Dept
                  ------------------------------------------------------------------ -->
-            <div>
-                <div class="flex items-center justify-between mb-3">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                        <i class="fa-solid fa-shapes text-emerald-400"></i>
-                        <span>CÁC PHÂN HỆ CHỨC NĂNG HỆ THỐNG</span>
-                    </h3>
-                    <span class="text-[11px] text-slate-500">Nhấp vào thẻ để mở màn hình độc lập</span>
-                </div>
-
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-
-                    <!-- DIV 1: Stock On Hand (SOH) -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-emerald-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-lg border border-emerald-500/20 group-hover:bg-emerald-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-boxes-stacked"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Kho &amp; Tồn Khả Dụng</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-emerald-400 transition">Stock On Hand (SOH)</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                Dữ liệu tồn kho thực tế, phân loại ngành hàng (Dept), vị trí lưu kho, đơn giá và tổng thành tiền quy đổi.
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Tổng SKU:</div>
-                                    <div id="overviewSohSku" class="font-bold text-white">-- SKU</div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Giá Trị Tồn:</div>
-                                    <div id="overviewSohAmount" class="font-bold text-emerald-400 font-mono">-- tr đ</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('soh')" class="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-500/30">
-                                <span>Mở Màn Hình SOH</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- DIV 2: Retail Sale -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-sky-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center text-lg border border-sky-500/20 group-hover:bg-sky-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-cart-shopping"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20">Thương Mại &amp; Bán Lẻ</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-sky-400 transition">Retail Sale Items</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                Sản lượng và doanh thu bán hàng 3 tháng gần nhất, tính toán tốc độ quay vòng và phân nhóm TOP PCS &amp; GRAM.
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Doanh Số TB:</div>
-                                    <div id="overviewSaleRev" class="font-bold text-sky-400 font-mono">-- tr đ</div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Mặt Hàng Bán:</div>
-                                    <div id="overviewSaleCount" class="font-bold text-white">-- Mặt Hàng</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('sale')" class="w-full py-2 rounded-xl bg-sky-600/20 hover:bg-sky-600 text-sky-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-sky-500/30">
-                                <span>Mở Màn Hình Retail Sale</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- DIV 3: MTC Report -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-emerald-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-lg border border-emerald-500/20 group-hover:bg-emerald-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-drumstick-bite"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Cooking Process</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-emerald-400 transition">Báo Cáo MTC Report</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                Quản lý tỷ lệ duy trì tồn kho cho quầy chế biến thịt tươi, deli, bánh mì theo các quy tắc Shelflife 3 ngày &amp; 7 ngày.
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Tỷ Lệ Đạt TB:</div>
-                                    <div id="overviewMtcPassRate" class="font-bold text-emerald-400">83.3%</div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Quy Tắc:</div>
-                                    <div class="font-bold text-white">Current / 3D / 7D</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('mtc')" class="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-500/30">
-                                <span>Mở Báo Cáo MTC</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- DIV 4: Top Category Items -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-amber-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center text-lg border border-amber-500/20 group-hover:bg-amber-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-star"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">TOP 4CATs</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-amber-400 transition">Top Category Items</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                4 nhóm ngành hàng trọng điểm: Cheese Traditional, Processed Meat, Bakery và Fruits &amp; Vegetables (FV 7% - 10% - 15%).
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Đạt Chuẩn TB:</div>
-                                    <div class="font-bold text-amber-400">80.2%</div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Thưởng KPI:</div>
-                                    <div class="font-bold text-white">80% Bonus</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('topcat')" class="w-full py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600 text-amber-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-amber-500/30">
-                                <span>Mở Báo Cáo TOP 4CATs</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- DIV 5: Total Products (exc MTC) -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-purple-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center text-lg border border-purple-500/20 group-hover:bg-purple-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-list-check"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">Head Office KPI</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-purple-400 transition">Total Products (exc MTC)</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                Đánh giá tỷ lệ detention toàn diện cho ban lãnh đạo, xếp hạng 14 siêu thị Annam Gourmet theo chỉ tiêu Aver per store.
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Beverage KPI:</div>
-                                    <div class="font-bold text-emerald-400">92.5%</div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Phạm Vi:</div>
-                                    <div class="font-bold text-white">14 Chi Nhánh</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('totalprod')" class="w-full py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600 text-purple-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-purple-500/30">
-                                <span>Mở Báo Cáo Total Products</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- DIV 6: Data Manager & Upload -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 hover:border-teal-500/60 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-md group">
-                        <div>
-                            <div class="flex items-center justify-between mb-2">
-                                <div class="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-400 flex items-center justify-center text-lg border border-teal-500/20 group-hover:bg-teal-500 group-hover:text-white transition">
-                                    <i class="fa-solid fa-database"></i>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-400 border border-teal-500/20">IndexedDB Engine</span>
-                            </div>
-                            <h4 class="text-sm font-black text-white group-hover:text-teal-400 transition">Data Manager &amp; Upload</h4>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">
-                                Nạp và phân tích tệp Excel SOH, Retail Sale, Mapping Group và AGM Stock Detention trực tiếp vào bộ nhớ IndexedDB.
-                            </p>
-                            
-                            <div class="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                    <div class="text-[10px] text-slate-500">Trạng Thái:</div>
-                                    <div class="font-bold text-emerald-400 flex items-center gap-1">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Khả Dụng
-                                    </div>
-                                </div>
-                                <div>
-                                    <div class="text-[10px] text-slate-500">4 Tệp Excel:</div>
-                                    <div class="font-bold text-white">Đã Tích Hợp</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mt-4">
-                            <button type="button" onclick="switchDetentionTab('data')" class="w-full py-2 rounded-xl bg-teal-600/20 hover:bg-teal-600 text-teal-400 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-teal-500/30">
-                                <span>Mở Trung Tâm Dữ Liệu</span>
-                                <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                </div>
-            </div>
-
-            <!-- ------------------------------------------------------------------
-                 PHẦN 2: KHU VỰC BIỂU ĐỒ DETENTION TRỰC QUAN CHO TỪNG STORE
-                 Hiển thị 2 BIỂU ĐỒ RIÊNG BIỆT cho 1 store được chọn:
-                 - Biểu đồ 1: MTC Report Chart
-                 - Biểu đồ 2: Total Products Report Chart (Chuẩn theo Excel sheet Chart-all)
-                 ------------------------------------------------------------------ -->
-            <div class="space-y-4">
-                <!-- Bar điều khiển & chọn Store phân tích -->
-                <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-                    <div class="flex items-center gap-2.5">
-                        <div class="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center font-bold text-sm border border-sky-500/20">
-                            <i class="fa-solid fa-chart-simple"></i>
-                        </div>
-                        <div>
-                            <h3 class="text-sm font-black text-white flex items-center gap-2">
-                                <span>PHÂN TÍCH DETENTION TRỰC QUAN CHO CỬA HÀNG</span>
-                                <span id="overviewSelectedStoreBadge" class="text-xs px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
-                                    RGSEST (Estella)
-                                </span>
-                            </h3>
-                            <p class="text-[11px] text-slate-400">
-                                So sánh song song giữa Tỷ lệ Detention MTC (Chế biến) và Total Products (Toàn bộ sản phẩm) của chi nhánh được chọn.
-                            </p>
-                        </div>
-                    </div>
-
-                    <!-- Store selector dropdown & quick chips -->
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-xs text-slate-400 font-semibold hidden sm:inline">Chọn cửa hàng:</span>
-                        <div class="relative">
-                            <select id="overviewStoreSelect" onchange="handleOverviewStoreChange(this.value)" class="bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-3 py-2 pr-8 focus:outline-none focus:border-sky-500 cursor-pointer shadow-inner">
-                                <option value="RGSEST" selected>RGSEST - Estella (#6)</option>
-                                <option value="RGSTAKA">RGSTAKA - Takashimaya (#4)</option>
-                                <option value="RGSAP">RGSAP - An Phú (#7)</option>
-                                <option value="RGSHBT">RGSHBT - Hai Bà Trưng (#13)</option>
-                                <option value="RGSNVT">RGSNVT - Nguyễn Văn Trỗi (#14)</option>
-                                <option value="RGSLMK">RGSLMK - Landmark 81 (#8)</option>
-                                <option value="RGSTBP">RGSTBP - Thái Bình / HQ (#1)</option>
-                                <option value="RGSQ2">RGSQ2 - Thảo Điền Q2 (#2)</option>
-                                <option value="RGSAST">RGSAST - Ascentia (#3)</option>
-                                <option value="RGSPMH">RGSPMH - Phú Mỹ Hưng (#5)</option>
-                                <option value="RGSTDG">RGSTDG - Thủ Đức (#9)</option>
-                                <option value="RGSMAS">RGSMAS - M Plaza (#10)</option>
-                                <option value="RGSFLIZ">RGSFLIZ - Feliz En Vista (#11)</option>
-                                <option value="RGSSGP">RGSSGP - Saigon Pearl (#12)</option>
+            <div class="detention-filter-bar bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors">
+                
+                <div class="flex flex-wrap items-center gap-2.5 flex-1">
+                    <!-- 1. Store Filter Select (Đầy đủ 18 stores theo Config_Warehouse) -->
+                    <div class="flex items-center gap-1.5 min-w-[220px]">
+                        <span class="text-xs font-bold text-slate-400 whitespace-nowrap">Chọn cửa hàng:</span>
+                        <div class="relative flex-1">
+                            <select id="overviewStoreFilterSelect" onchange="applyOverviewStoreFilter()" class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-3 py-2 pr-8 focus:outline-none focus:border-sky-500 cursor-pointer shadow-inner">
                                 <option value="ALL">🏢 Toàn hệ thống (ALL STORES)</option>
+                                <!-- Populated dynamically from Config_Warehouse via JS -->
                             </select>
                             <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
                         </div>
                     </div>
-                </div>
 
-                <!-- 2 Biểu đồ tròn tách biệt cho 1 store (Side-by-side Grid) -->
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-
-                    <!-- ==========================================================
-                         BIỂU ĐỒ 1: MTC REPORT CHART (Cooking Process in Store)
-                         ========================================================== -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 md:p-5 flex flex-col justify-between shadow-sm">
-                        <div>
-                            <!-- Chart Header -->
-                            <div class="flex items-center justify-between pb-3 border-b border-slate-800/80 mb-4">
-                                <div class="flex items-center gap-2">
-                                    <div class="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-xs font-bold">
-                                        <i class="fa-solid fa-drumstick-bite"></i>
-                                    </div>
-                                    <div>
-                                        <h4 id="overviewMtcChartTitle" class="text-xs md:text-sm font-black text-white">
-                                            RGSEST - Biểu Đồ Detention Report MTC
-                                        </h4>
-                                        <div class="text-[10px] text-slate-400">
-                                            Quầy chế biến Meat, Bakery, Deli theo định mức tồn Min
-                                        </div>
-                                    </div>
-                                </div>
-                                <span id="overviewMtcChartBadge" class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                    ĐẠT CHUẨN
-                                </span>
-                            </div>
-
-                            <!-- SVG Donut Chart Area -->
-                            <div class="flex flex-col sm:flex-row items-center justify-around gap-4 py-2">
-                                <!-- SVG Container -->
-                                <div class="relative w-48 h-48 flex items-center justify-center shrink-0">
-                                    <svg id="overviewMtcPieSvg" viewBox="0 0 100 100" class="w-full h-full transform -rotate-90">
-                                        <!-- Rendered dynamically by JS -->
-                                    </svg>
-                                    <!-- Center Score Badge -->
-                                    <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                                        <span id="overviewMtcCenterPercent" class="text-xl md:text-2xl font-black text-white">83.3%</span>
-                                        <span class="text-[9px] uppercase font-bold text-emerald-400 tracking-wider">MTC Pass</span>
-                                    </div>
-                                </div>
-
-                                <!-- Chart Legend -->
-                                <div class="space-y-2 text-xs flex-1 w-full">
-                                    <!-- Slice 1: Đạt chuẩn -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-emerald-500 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">Đạt chuẩn định mức</div>
-                                                <div class="text-[10px] text-slate-400">Tồn &ge; Min quy định</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewMtcPassVal" class="font-black text-emerald-400">83.3%</div>
-                                            <div id="overviewMtcPassCount" class="text-[10px] text-slate-400">5 SKU</div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Slice 2: Thiếu min -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-amber-500 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">Thiếu định mức Min</div>
-                                                <div class="text-[10px] text-slate-400">0 &lt; Tồn &lt; Min quy định</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewMtcWarnVal" class="font-black text-amber-400">11.1%</div>
-                                            <div id="overviewMtcWarnCount" class="text-[10px] text-slate-400">1 SKU</div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Slice 3: Hết hàng OOS -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-rose-500 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">Hết hàng (OOS)</div>
-                                                <div class="text-[10px] text-slate-400">Tồn kho bằng 0</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewMtcOosVal" class="font-black text-rose-400">5.6%</div>
-                                            <div id="overviewMtcOosCount" class="text-[10px] text-slate-400">0 SKU</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Footer Action -->
-                        <div class="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-                            <span>Quy tắc: <b class="text-white">Current Rule</b></span>
-                            <button type="button" onclick="switchDetentionTab('mtc')" class="text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 cursor-pointer">
-                                <span>Xem chi tiết mặt hàng MTC</span>
-                                <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                            </button>
+                    <!-- 2. Region Filter (Khu vực) -->
+                    <div class="flex items-center gap-1.5 min-w-[170px]">
+                        <span class="text-xs font-bold text-slate-400 whitespace-nowrap">Khu vực:</span>
+                        <div class="relative flex-1">
+                            <select id="overviewRegionFilter" onchange="applyOverviewStoreFilter()" class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-2.5 py-2 pr-7 focus:outline-none focus:border-sky-500 cursor-pointer shadow-inner">
+                                <option value="ALL">🌐 Toàn quốc (18 chi nhánh)</option>
+                                <option value="SGN">🏙️ TP. Hồ Chí Minh (13 stores)</option>
+                                <option value="HANA">🏛️ Hà Nội (5 stores)</option>
+                            </select>
+                            <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
                         </div>
                     </div>
 
-                    <!-- ==========================================================
-                         BIỂU ĐỒ 2: TOTAL PRODUCTS DETENTION CHART (CHUẨN SHEET CHART-ALL)
-                         ========================================================== -->
-                    <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 md:p-5 flex flex-col justify-between shadow-sm">
-                        <div>
-                            <!-- Chart Header -->
-                            <div class="flex items-center justify-between pb-3 border-b border-slate-800/80 mb-4">
-                                <div class="flex items-center gap-2">
-                                    <div class="w-7 h-7 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center text-xs font-bold">
-                                        <i class="fa-solid fa-chart-pie"></i>
-                                    </div>
-                                    <div>
-                                        <h4 id="overviewTotalChartTitle" class="text-xs md:text-sm font-black text-white">
-                                            RGSEST - Stock detention ranking # 6
-                                        </h4>
-                                        <div class="text-[10px] text-slate-400">
-                                            STOCK DETENTION - Total Products (Updated on 14-Oct-2026)
-                                        </div>
-                                    </div>
-                                </div>
-                                <span id="overviewTotalChartRankBadge" class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30">
-                                    RANK #6
-                                </span>
-                            </div>
-
-                            <!-- SVG Donut Chart Area -->
-                            <div class="flex flex-col sm:flex-row items-center justify-around gap-4 py-2">
-                                <!-- SVG Container -->
-                                <div class="relative w-48 h-48 flex items-center justify-center shrink-0">
-                                    <svg id="overviewTotalPieSvg" viewBox="0 0 100 100" class="w-full h-full transform -rotate-90">
-                                        <!-- Rendered dynamically by JS matching Screenshot 2: blue, red, gray -->
-                                    </svg>
-                                    <!-- Center Score Badge -->
-                                    <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                                        <span id="overviewTotalCenterPercent" class="text-xl md:text-2xl font-black text-sky-400">85.1%</span>
-                                        <span class="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Detention</span>
-                                    </div>
-                                </div>
-
-                                <!-- Chart Legend: Chuẩn 100% định dạng Excel Chart-all của Annam Gourmet -->
-                                <div class="space-y-2 text-xs flex-1 w-full">
-                                    <!-- Slice 1: Stock detention (Màu xanh dương) -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-blue-500 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">Stock detention</div>
-                                                <div class="text-[10px] text-slate-400">Đạt tỷ lệ duy trì tồn kho</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewTotalRateVal" class="font-black text-sky-400">85.1%</div>
-                                            <div id="overviewTotalRateDelta" class="text-[10px] text-rose-400 font-bold">-10.9 pt</div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Slice 2: Current rule [Shelflife >= 30days] (Màu đỏ) -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-red-500 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">Current rule</div>
-                                                <div class="text-[10px] text-slate-400">Shelflife &ge; 30 days</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewTotalRuleVal" class="font-black text-rose-400">1.5%</div>
-                                            <div id="overviewTotalRuleDelta" class="text-[10px] text-slate-400 font-bold">-0.2 pt</div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Slice 3: No transaction [follow new rule] (Màu xám) -->
-                                    <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                                        <div class="flex items-center gap-2">
-                                            <span class="w-3 h-3 rounded-full bg-slate-400 shrink-0"></span>
-                                            <div>
-                                                <div class="font-bold text-white">No transaction</div>
-                                                <div class="text-[10px] text-slate-400">Follow new rule (OOS/Chưa bán)</div>
-                                            </div>
-                                        </div>
-                                        <div class="text-right">
-                                            <div id="overviewTotalNoTransVal" class="font-black text-slate-300">13.4%</div>
-                                            <div id="overviewTotalNoTransDelta" class="text-[10px] text-emerald-400 font-bold">+11.1 pt</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Footer Action -->
-                        <div class="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-                            <span>Mục tiêu chuỗi: <b class="text-emerald-400">&ge; 95.0%</b></span>
-                            <button type="button" onclick="switchDetentionTab('totalprod')" class="text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1 cursor-pointer">
-                                <span>Xem toàn bộ 14 chi nhánh</span>
-                                <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                            </button>
+                    <!-- 3. KPI Status Filter -->
+                    <div class="flex items-center gap-1.5 min-w-[150px]">
+                        <span class="text-xs font-bold text-slate-400 whitespace-nowrap">KPI:</span>
+                        <div class="relative flex-1">
+                            <select id="overviewKpiFilter" onchange="applyOverviewStoreFilter()" class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-2.5 py-2 pr-7 focus:outline-none focus:border-sky-500 cursor-pointer shadow-inner">
+                                <option value="ALL">Tất cả mức đạt</option>
+                                <option value="PASS">Đạt cao (&ge; 85%)</option>
+                                <option value="WARN">Cảnh báo (80% - 85%)</option>
+                                <option value="UNDER">Dưới chuẩn (&lt; 80%)</option>
+                            </select>
+                            <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
                         </div>
                     </div>
 
+                    <!-- 4. Quick Store Search -->
+                    <div class="relative min-w-[180px] flex-1">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="overviewStoreSearchInput" oninput="applyOverviewStoreFilter()" placeholder="Tìm tên store (Estella, An Phú, Takashimaya...)" class="w-full bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-sky-500 shadow-inner">
+                    </div>
                 </div>
+
+                <!-- Display Count Badge & Reset -->
+                <div class="flex items-center gap-2">
+                    <span id="overviewVisibleCountBadge" class="text-xs px-2.5 py-1 rounded-xl bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/30">
+                        Hiển thị: 18 / 18 Store
+                    </span>
+                    <button type="button" onclick="resetOverviewFilters()" class="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center transition cursor-pointer" title="Đặt lại bộ lọc">
+                        <i class="fa-solid fa-rotate-left text-xs"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- ------------------------------------------------------------------
+                 DANH SÁCH FULL TRỰC QUAN CÁC CỬA HÀNG (STORE CHARTS CARDS CONTAINER)
+                 Mỗi cửa hàng hiển thị 2 biểu đồ riêng biệt:
+                 1. Biểu đồ MTC Report (Cooking Process in Store)
+                 2. Biểu đồ Total Products Detention (Chuẩn 100% Sheet Chart-all)
+                 ------------------------------------------------------------------ -->
+            <div id="overviewStoreCardsGrid" class="space-y-4">
+                <!-- Populated dynamically via JS: Full trực quan 18 stores theo Config_Warehouse -->
             </div>
 
         </section>
@@ -36278,7 +35916,6 @@
              SCREEN 1: MÀN HÌNH ĐỘC LẬP STOCK ON HAND (SOH)
              ====================================================================== -->
         <section id="detentionViewSOH" class="detention-tab-content space-y-4" style="display: none;">
-            
             <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
@@ -36299,7 +35936,7 @@
 
             <!-- 4 Metric Cards SOH -->
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Tổng SKU Onhand</span>
                         <i class="fa-solid fa-box text-emerald-500"></i>
@@ -36308,7 +35945,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Sản phẩm trong cơ sở dữ liệu</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Tổng SL Quy Đổi</span>
                         <i class="fa-solid fa-cubes-stacked text-teal-500"></i>
@@ -36317,7 +35954,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Sản lượng vật lý khả dụng</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Tổng Giá Trị Tồn</span>
                         <i class="fa-solid fa-coins text-amber-500"></i>
@@ -36326,7 +35963,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Thành tiền tồn kho (VNĐ)</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>SKU Hết Hàng (OOS)</span>
                         <i class="fa-solid fa-triangle-exclamation text-rose-500"></i>
@@ -36337,14 +35974,12 @@
             </div>
 
             <!-- SOH Filter Toolbar -->
-            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="detention-filter-bar bg-slate-950/80 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
-                    <!-- Store Filter -->
                     <select id="sohStoreFilter" onchange="applySohFilters()" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-emerald-500">
                         <option value="ALL">Tất cả kho/store</option>
                     </select>
 
-                    <!-- Dept Filter -->
                     <select id="sohDeptFilter" onchange="applySohFilters()" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-emerald-500">
                         <option value="ALL">Tất cả ngành hàng (Dept)</option>
                         <option value="BEVERAGE">BEVERAGE</option>
@@ -36353,7 +35988,6 @@
                         <option value="NON FOOD">NON FOOD</option>
                     </select>
 
-                    <!-- Status Filter -->
                     <select id="sohStatusFilter" onchange="applySohFilters()" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-emerald-500">
                         <option value="ALL">Tất cả trạng thái</option>
                         <option value="ACTIVE">Chỉ hàng Active</option>
@@ -36361,14 +35995,12 @@
                         <option value="OOS">Chỉ hàng hết (Onhand = 0)</option>
                     </select>
 
-                    <!-- Text Search -->
                     <div class="relative min-w-[200px] flex-1">
                         <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                         <input type="text" id="sohSearchInput" oninput="applySohFilters()" placeholder="Tìm theo mã hàng hoặc tên sản phẩm..." class="w-full bg-slate-900 border border-slate-700 text-slate-200 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-1.5 focus:outline-none focus:border-emerald-500">
                     </div>
                 </div>
 
-                <!-- Page Size & Upload Action -->
                 <div class="flex items-center gap-2">
                     <span class="text-xs text-slate-400 font-semibold">Hiển thị:</span>
                     <select id="sohPageSize" onchange="changeSohPageSize(this.value)" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2 py-1.5 cursor-pointer focus:outline-none">
@@ -36428,7 +36060,6 @@
              SCREEN 2: MÀN HÌNH ĐỘC LẬP RETAIL SALE
              ====================================================================== -->
         <section id="detentionViewSale" class="detention-tab-content space-y-4" style="display: none;">
-            
             <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
@@ -36449,7 +36080,7 @@
 
             <!-- 4 Metric Cards Sale -->
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Doanh Số Bán TB Tháng</span>
                         <i class="fa-solid fa-chart-line text-sky-400"></i>
@@ -36458,7 +36089,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Bình quân 3 tháng gần nhất</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Sản Lượng Bán TB</span>
                         <i class="fa-solid fa-basket-shopping text-emerald-400"></i>
@@ -36467,7 +36098,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Số lượng sản phẩm bán ra/tháng</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Số Mặt Hàng Có Bán</span>
                         <i class="fa-solid fa-tags text-amber-400"></i>
@@ -36476,7 +36107,7 @@
                     <div class="text-[10px] text-slate-500 mt-0.5">Bao gồm TOP 600 pcs &amp; 200 g</div>
                 </div>
 
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-sm">
                     <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>Cửa Hàng Ghi Nhận Sale</span>
                         <i class="fa-solid fa-store text-purple-400"></i>
@@ -36487,14 +36118,12 @@
             </div>
 
             <!-- Sale Filter Toolbar -->
-            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="detention-filter-bar bg-slate-950/80 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
-                    <!-- Store Filter -->
                     <select id="saleStoreFilter" onchange="applySaleFilters()" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-sky-500">
                         <option value="ALL">Tất cả chi nhánh bán hàng</option>
                     </select>
 
-                    <!-- Dept Filter -->
                     <select id="saleDeptFilter" onchange="applySaleFilters()" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-sky-500">
                         <option value="ALL">Tất cả ngành hàng (Dept)</option>
                         <option value="BEVERAGE">BEVERAGE</option>
@@ -36503,14 +36132,12 @@
                         <option value="NON FOOD">NON FOOD</option>
                     </select>
 
-                    <!-- Text Search -->
                     <div class="relative min-w-[200px] flex-1">
                         <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                         <input type="text" id="saleSearchInput" oninput="applySaleFilters()" placeholder="Tìm theo mã hoặc tên hàng bán..." class="w-full bg-slate-900 border border-slate-700 text-slate-200 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-1.5 focus:outline-none focus:border-sky-500">
                     </div>
                 </div>
 
-                <!-- Page Size & Upload Action -->
                 <div class="flex items-center gap-2">
                     <span class="text-xs text-slate-400 font-semibold">Hiển thị:</span>
                     <select id="salePageSize" onchange="changeSalePageSize(this.value)" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2 py-1.5 cursor-pointer focus:outline-none">
@@ -36568,8 +36195,6 @@
              SCREEN 3: MÀN HÌNH ĐỘC LẬP MTC REPORT (Cooking Process in Store)
              ====================================================================== -->
         <section id="detentionViewMTC" class="detention-tab-content space-y-4" style="display: none;">
-            
-            <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
                     <button type="button" onclick="switchDetentionTab('overview')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer">
@@ -36587,8 +36212,7 @@
                 </div>
             </div>
 
-            <!-- MTC Header & Rule Selector -->
-            <div class="bg-gradient-to-r from-emerald-950/60 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="detention-stat-card bg-gradient-to-r from-emerald-950/60 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h3 class="text-sm md:text-base font-black text-white flex items-center gap-2">
                         <i class="fa-solid fa-drumstick-bite text-emerald-400"></i>
@@ -36599,7 +36223,6 @@
                     </p>
                 </div>
 
-                <!-- MTC Rules Selector -->
                 <div class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 p-1 rounded-xl">
                     <button type="button" onclick="setMtcRule('current')" id="mtcRuleCurrentBtn" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white cursor-pointer transition">Current Rule</button>
                     <button type="button" onclick="setMtcRule('3days')" id="mtcRule3DaysBtn" class="px-2.5 py-1 text-xs font-semibold text-slate-400 hover:text-white rounded-lg cursor-pointer transition">3 Days Rule</button>
@@ -36644,8 +36267,6 @@
              SCREEN 4: MÀN HÌNH ĐỘC LẬP TOP CATEGORY ITEMS (TOP 4CATs)
              ====================================================================== -->
         <section id="detentionViewTopCat" class="detention-tab-content space-y-4" style="display: none;">
-            
-            <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
                     <button type="button" onclick="switchDetentionTab('overview')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer">
@@ -36663,8 +36284,7 @@
                 </div>
             </div>
 
-            <!-- Top 4CATs Header -->
-            <div class="bg-gradient-to-r from-amber-950/60 via-slate-950 to-slate-950 border border-amber-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="detention-stat-card bg-gradient-to-r from-amber-950/60 via-slate-950 to-slate-950 border border-amber-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h3 class="text-sm md:text-base font-black text-white flex items-center gap-2">
                         <i class="fa-solid fa-star text-amber-400"></i>
@@ -36675,7 +36295,6 @@
                     </p>
                 </div>
 
-                <!-- KPI Bonus Summary Badge -->
                 <div class="flex items-center gap-2">
                     <div class="bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-xl text-center">
                         <div class="text-[9px] uppercase font-bold text-slate-400">Tỷ Lệ Đạt TB</div>
@@ -36684,12 +36303,10 @@
                 </div>
             </div>
 
-            <!-- 10 Stock Status Breakdown Cards -->
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5" id="stockStatusBreakdownGrid">
                 <!-- Populated via JS with 10 stock status counts -->
             </div>
 
-            <!-- Top 4CATs Data Table -->
             <div class="bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
                 <div class="p-3 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-200">Chi Tiết Mặt Hàng TOP Trọng Điểm &amp; Trạng Thái Tồn Kho</span>
@@ -36724,8 +36341,6 @@
              SCREEN 5: MÀN HÌNH ĐỘC LẬP TOTAL PRODUCTS (EXC MTC PRODUCTS)
              ====================================================================== -->
         <section id="detentionViewTotalProd" class="detention-tab-content space-y-4" style="display: none;">
-            
-            <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
                     <button type="button" onclick="switchDetentionTab('overview')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer">
@@ -36743,8 +36358,7 @@
                 </div>
             </div>
 
-            <!-- Total Products Header -->
-            <div class="bg-gradient-to-r from-sky-950/60 via-slate-950 to-slate-950 border border-sky-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="detention-stat-card bg-gradient-to-r from-sky-950/60 via-slate-950 to-slate-950 border border-sky-900/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h3 class="text-sm md:text-base font-black text-white flex items-center gap-2">
                         <i class="fa-solid fa-list-check text-sky-400"></i>
@@ -36755,44 +36369,42 @@
                     </p>
                 </div>
 
-                <!-- Store Ranking #1 Badge -->
                 <div class="flex items-center gap-2">
                     <div class="bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-xl text-center">
                         <div class="text-[9px] uppercase font-bold text-slate-400">Store Dẫn Đầu</div>
-                        <div id="hoRanking1Badge" class="text-sm font-black text-emerald-400">#1: RGSAP (83.1%)</div>
+                        <div id="hoRanking1Badge" class="text-sm font-black text-emerald-400">#1: RGSTBP (88.5%)</div>
                     </div>
                 </div>
             </div>
 
-            <!-- Department Detention Breakdown Cards -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                     <div class="text-[10px] font-bold uppercase text-slate-400">BEVERAGE (Đồ uống)</div>
                     <div id="deptDetentionBev" class="text-xl font-black text-emerald-400 mt-1">92.5%</div>
                     <div class="text-[10px] text-slate-500 mt-0.5">Mục tiêu: 95% (Đạt 97%)</div>
                 </div>
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                     <div class="text-[10px] font-bold uppercase text-slate-400">FRESH (Thực phẩm tươi)</div>
                     <div id="deptDetentionFresh" class="text-xl font-black text-teal-400 mt-1">81.2%</div>
                     <div class="text-[10px] text-slate-500 mt-0.5">Mục tiêu: 95% (Đạt 85%)</div>
                 </div>
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                     <div class="text-[10px] font-bold uppercase text-slate-400">DRY (Thực phẩm khô)</div>
                     <div id="deptDetentionDry" class="text-xl font-black text-amber-400 mt-1">76.7%</div>
                     <div class="text-[10px] text-slate-500 mt-0.5">Mục tiêu: 95% (Đạt 80%)</div>
                 </div>
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                     <div class="text-[10px] font-bold uppercase text-slate-400">TOÀN CHUỖI (Average)</div>
                     <div id="deptDetentionTotalAvg" class="text-xl font-black text-white mt-1">76.5%</div>
                     <div class="text-[10px] text-slate-500 mt-0.5">Chỉ tiêu KPI Head Office</div>
                 </div>
             </div>
 
-            <!-- Store Ranking Table -->
+            <!-- Full 18 Stores Ranking Table theo Config_Warehouse -->
             <div class="bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
                 <div class="p-3 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-200">Bảng Xếp Hạng Detention Rate Giữa Các Chi Nhánh (Store Ranking)</span>
-                    <span class="text-[11px] text-slate-400">Đầy đủ 14 chi nhánh Annam Gourmet</span>
+                    <span class="text-[11px] text-slate-400">Đầy đủ 18 chi nhánh Annam Gourmet (Config_Warehouse)</span>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs border-collapse">
@@ -36820,8 +36432,6 @@
              SCREEN 6: MÀN HÌNH ĐỘC LẬP DATA MANAGER & UPLOAD
              ====================================================================== -->
         <section id="detentionViewData" class="detention-tab-content space-y-4" style="display: none;">
-            
-            <!-- Breadcrumb / Back button -->
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
                 <div class="flex items-center gap-2.5">
                     <button type="button" onclick="switchDetentionTab('overview')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 border border-slate-700 cursor-pointer">
@@ -36839,8 +36449,7 @@
                 </div>
             </div>
 
-            <!-- Header Card -->
-            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h3 class="text-sm md:text-base font-black text-white flex items-center gap-2">
                         <i class="fa-solid fa-database text-purple-400"></i>
@@ -36866,7 +36475,7 @@
             <!-- 4 File Upload Cards Grid -->
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <!-- File 1: SOH -->
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
                     <div>
                         <div class="flex items-center justify-between mb-2">
                             <span class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-sm">1</span>
@@ -36883,7 +36492,7 @@
                 </div>
 
                 <!-- File 2: Retail Sale -->
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
                     <div>
                         <div class="flex items-center justify-between mb-2">
                             <span class="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center font-bold text-sm">2</span>
@@ -36900,7 +36509,7 @@
                 </div>
 
                 <!-- File 3: Mapping Group -->
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
                     <div>
                         <div class="flex items-center justify-between mb-2">
                             <span class="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center font-bold text-sm">3</span>
@@ -36917,7 +36526,7 @@
                 </div>
 
                 <!-- File 4: AGM Stock Detention -->
-                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
                     <div>
                         <div class="flex items-center justify-between mb-2">
                             <span class="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold text-sm">4</span>
@@ -36935,7 +36544,7 @@
             </div>
 
             <!-- Database Status Table -->
-            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+            <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
                 <h4 class="text-xs font-bold text-slate-200 mb-3 flex items-center gap-2">
                     <i class="fa-solid fa-server text-emerald-400"></i>
                     Tình Trạng Kho Dữ Liệu Trình Duyệt (IndexedDB: quickapp_detention_db)
@@ -86128,82 +85737,76 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
     <!-- JAVASCRIPT MODULE: Detention Report, Stock On Hand & Retail Sale Workspace -->
 <script>
 (function() {
-    // --- 1. CONFIGURATION, CONSTANTS & DICTIONARIES ---
+    // --- 1. CONFIGURATION, CONSTANTS & CONFIG_WAREHOUSE RETAIL STORES ---
     const DETENTION_DB_NAME = 'quickapp_detention_db';
     const DETENTION_DB_VERSION = 1;
 
+    // Danh sách 18 cửa hàng bán lẻ chuẩn theo Sheet Config_Warehouse (loại trừ kho KIT và Head Office)
+    const CONFIG_WAREHOUSE_STORES = [
+        { name: 'Store Hanoi Centre', dept: 'RGSTBP', warehouse: 'S01_17', site: 'HANATBP', region: 'HANA' },
+        { name: 'Store VCP Long_Biên', dept: 'RGSVLB', warehouse: 'S01_17', site: 'HANAVLB', region: 'HANA' },
+        { name: 'Store Syrena', dept: 'RGSHN', warehouse: 'S01_17', site: 'HANAHNO', region: 'HANA' },
+        { name: 'Store Phú Mỹ Hưng', dept: 'RGSPMH', warehouse: 'S01_17', site: 'SGNAPMH', region: 'SGN' },
+        { name: 'Store Saigon Centre', dept: 'RGSTAKA', warehouse: 'S01_17', site: 'SGNATAK', region: 'SGN' },
+        { name: 'Store Feliz Vista', dept: 'RGSFLIZ', warehouse: 'S01_17', site: 'SGNAFEV', region: 'SGN' },
+        { name: 'Store Estella', dept: 'RGSEST', warehouse: 'S01_17', site: 'SGNAEST', region: 'SGN' },
+        { name: 'Store Q2 Thảo Điền', dept: 'RGSQ2', warehouse: 'S01_17', site: 'SGNATDI', region: 'SGN' },
+        { name: 'Store Saigon Pearl', dept: 'RGSSGP', warehouse: 'S01_17', site: 'SGNASGP', region: 'SGN' },
+        { name: 'Store Ascentia', dept: 'RGSAST', warehouse: 'S01_17', site: 'SGNAASC', region: 'SGN' },
+        { name: 'Store Landmark', dept: 'RGSLMK', warehouse: 'S01_17', site: 'SGNAL81', region: 'SGN' },
+        { name: 'Store Hai Bà Trưng', dept: 'RGSHBT', warehouse: 'S01_17', site: 'SGNAHBT', region: 'SGN' },
+        { name: 'Store Nguyễn Văn Trỗi', dept: 'RGSNVT', warehouse: 'S01_17', site: 'SGNANVT', region: 'SGN' },
+        { name: 'Store Metropolis', dept: 'SHANAMTP', warehouse: 'S01_17', site: 'HANAMTP', region: 'HANA' },
+        { name: 'Store Thảo Điền Green', dept: 'RGSTDG', warehouse: 'S01_17', site: 'SGNATDG', region: 'SGN' },
+        { name: 'Store An Phú', dept: 'RGSAP', warehouse: 'S01_17', site: 'SGNAAPH', region: 'SGN' },
+        { name: 'Store RoyalCity', dept: 'SHANAROC', warehouse: 'S01_17', site: 'HANAROC', region: 'HANA' },
+        { name: 'Store Socar SaLa', dept: 'SSGNASOS', warehouse: 'S01_17', site: 'SGNASOS', region: 'SGN' }
+    ];
+
+    // Helper: Lấy danh sách store hợp lệ từ Config_Warehouse (loại trừ KIT & Head Office)
+    function getValidRetailStores() {
+        let stores = CONFIG_WAREHOUSE_STORES;
+        if (typeof window !== 'undefined' && Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) && window.MASTER_CONFIG_WAREHOUSE_STORES.length > 0) {
+            const dynamic = window.MASTER_CONFIG_WAREHOUSE_STORES
+                .map(s => ({
+                    name: s.name || s.fullName || s.code,
+                    dept: (s.code || s.dept || '').toUpperCase(),
+                    warehouse: s.warehouse || s.wh || 'S01_17',
+                    site: s.site || '',
+                    region: (s.site || '').startsWith('HANA') ? 'HANA' : 'SGN'
+                }))
+                .filter(s => s.dept && s.dept !== 'ALL' && !/kit|kitchen|head office|ho\b|văn phòng/i.test(s.name + ' ' + s.dept));
+            if (dynamic.length >= 10) stores = dynamic;
+        }
+        return stores.filter(s => !/kit|kitchen|head office|ho\b|văn phòng/i.test(s.name + ' ' + s.dept));
+    }
+
     const DETENTION_STORES_MAP = {
-        'ALL': 'Toàn hệ thống (ALL)',
-        'RGSAP': 'An Phú (AP)',
-        'RGSEST': 'Estella (EST)',
-        'RGSHBT': 'Hai Bà Trưng (HBT)',
-        'RGSAST': 'Ascentia (AST)',
-        'RGSPMH': 'Phú Mỹ Hưng (PMH)',
-        'RGSTAKA': 'Takashimaya (TAKA)',
-        'RGSSGP': 'Saigon Pearl (SGP)',
-        'RGSQ2': 'Thảo Điền Q2 (Q2)',
-        'RGSFLIZ': 'Feliz En Vista (FLIZ)',
-        'RGSLMK': 'Landmark 81 (LMK)',
-        'RGSNVT': 'Nguyễn Văn Trỗi (NVT)',
-        'RGSTDG': 'Thủ Đức (TDG)',
-        'RGSMAS': 'M Plaza (MAS)',
-        'RGSTBP': 'Thái Bình Plaza / HC',
-        'RGSHN': 'Showroom Hà Nội',
-        'RGSVLB': 'Vincom Long Biên'
+        'ALL': 'Toàn hệ thống (ALL STORES)',
+        'RGSTBP': 'Store Hanoi Centre (HANATBP)',
+        'RGSVLB': 'Store VCP Long_Biên (HANAVLB)',
+        'RGSHN': 'Store Syrena (HANAHNO)',
+        'RGSPMH': 'Store Phú Mỹ Hưng (SGNAPMH)',
+        'RGSTAKA': 'Store Saigon Centre (SGNATAK)',
+        'RGSFLIZ': 'Store Feliz Vista (SGNAFEV)',
+        'RGSEST': 'Store Estella (SGNAEST)',
+        'RGSQ2': 'Store Q2 Thảo Điền (SGNATDI)',
+        'RGSSGP': 'Store Saigon Pearl (SGNASGP)',
+        'RGSAST': 'Store Ascentia (SGNAASC)',
+        'RGSLMK': 'Store Landmark (SGNAL81)',
+        'RGSHBT': 'Store Hai Bà Trưng (SGNAHBT)',
+        'RGSNVT': 'Store Nguyễn Văn Trỗi (SGNANVT)',
+        'SHANAMTP': 'Store Metropolis (HANAMTP)',
+        'RGSTDG': 'Store Thảo Điền Green (SGNATDG)',
+        'RGSAP': 'Store An Phú (SGNAAPH)',
+        'SHANAROC': 'Store RoyalCity (HANAROC)',
+        'SSGNASOS': 'Store Socar SaLa (SGNASOS)'
     };
 
     // Chi tiết phân tích Detention cho từng Store (Dữ liệu chuẩn từ Sheet "Chart-all" & "Aver per store")
     const STORE_DETENTION_PROFILES = {
-        'RGSEST': {
-            rank: 6, code: 'RGSEST', name: 'Annam Gourmet Estella',
-            detentionRate: 85.1, detentionDelta: -10.9,
-            currentRuleRate: 1.5, currentRuleDelta: -0.2,
-            noTransactionRate: 13.4, noTransactionDelta: +11.1,
-            mtcPassRate: 83.3, mtcWarnRate: 11.1, mtcOosRate: 5.6,
-            oosImport: 7.33, oosLocal: 0.99, notMin: 1.44
-        },
-        'RGSTAKA': {
-            rank: 4, code: 'RGSTAKA', name: 'Annam Gourmet Takashimaya',
-            detentionRate: 85.7, detentionDelta: -13.7,
-            currentRuleRate: 1.0, currentRuleDelta: +1.0,
-            noTransactionRate: 13.3, noTransactionDelta: +12.7,
-            mtcPassRate: 87.5, mtcWarnRate: 12.5, mtcOosRate: 0.0,
-            oosImport: 7.34, oosLocal: 0.83, notMin: 1.61
-        },
-        'RGSAP': {
-            rank: 7, code: 'RGSAP', name: 'Annam Gourmet An Phú',
-            detentionRate: 85.0, detentionDelta: -11.2,
-            currentRuleRate: 1.2, currentRuleDelta: -0.1,
-            noTransactionRate: 13.8, noTransactionDelta: +11.3,
-            mtcPassRate: 85.7, mtcWarnRate: 14.3, mtcOosRate: 0.0,
-            oosImport: 7.35, oosLocal: 0.86, notMin: 1.01
-        },
-        'RGSHBT': {
-            rank: 13, code: 'RGSHBT', name: 'Annam Gourmet Hai Bà Trưng',
-            detentionRate: 77.3, detentionDelta: -21.6,
-            currentRuleRate: 1.5, currentRuleDelta: +1.5,
-            noTransactionRate: 21.2, noTransactionDelta: +11.1,
-            mtcPassRate: 71.4, mtcWarnRate: 14.3, mtcOosRate: 14.3,
-            oosImport: 7.67, oosLocal: 0.84, notMin: 0.50
-        },
-        'RGSNVT': {
-            rank: 14, code: 'RGSNVT', name: 'Annam Gourmet Nguyễn Văn Trỗi',
-            detentionRate: 75.5, detentionDelta: -18.1,
-            currentRuleRate: 1.6, currentRuleDelta: +1.6,
-            noTransactionRate: 22.9, noTransactionDelta: +16.5,
-            mtcPassRate: 66.7, mtcWarnRate: 16.7, mtcOosRate: 16.6,
-            oosImport: 7.59, oosLocal: 0.88, notMin: 0.46
-        },
-        'RGSLMK': {
-            rank: 8, code: 'RGSLMK', name: 'Annam Gourmet Landmark 81',
-            detentionRate: 84.8, detentionDelta: -12.0,
-            currentRuleRate: 1.4, currentRuleDelta: +0.2,
-            noTransactionRate: 13.8, noTransactionDelta: +11.8,
-            mtcPassRate: 80.0, mtcWarnRate: 20.0, mtcOosRate: 0.0,
-            oosImport: 7.73, oosLocal: 0.87, notMin: 0.71
-        },
         'RGSTBP': {
-            rank: 1, code: 'RGSTBP', name: 'Annam Gourmet Thái Bình / HQ',
+            rank: 1, code: 'RGSTBP', name: 'Store Hanoi Centre', site: 'HANATBP', region: 'HANA',
             detentionRate: 88.5, detentionDelta: -6.2,
             currentRuleRate: 0.8, currentRuleDelta: -0.5,
             noTransactionRate: 10.7, noTransactionDelta: +6.7,
@@ -86211,7 +85814,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             oosImport: 7.10, oosLocal: 0.82, notMin: 0.85
         },
         'RGSQ2': {
-            rank: 2, code: 'RGSQ2', name: 'Annam Gourmet Thảo Điền Q2',
+            rank: 2, code: 'RGSQ2', name: 'Store Q2 Thảo Điền', site: 'SGNATDI', region: 'SGN',
             detentionRate: 87.1, detentionDelta: -8.0,
             currentRuleRate: 0.9, currentRuleDelta: -0.4,
             noTransactionRate: 12.0, noTransactionDelta: +8.4,
@@ -86219,39 +85822,103 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             oosImport: 7.43, oosLocal: 0.85, notMin: 0.47
         },
         'RGSAST': {
-            rank: 3, code: 'RGSAST', name: 'Annam Gourmet Ascentia',
+            rank: 3, code: 'RGSAST', name: 'Store Ascentia', site: 'SGNAASC', region: 'SGN',
             detentionRate: 86.4, detentionDelta: -9.5,
             currentRuleRate: 1.1, currentRuleDelta: -0.3,
             noTransactionRate: 12.5, noTransactionDelta: +9.8,
             mtcPassRate: 88.9, mtcWarnRate: 11.1, mtcOosRate: 0.0,
             oosImport: 7.37, oosLocal: 0.87, notMin: 0.86
         },
+        'RGSTAKA': {
+            rank: 4, code: 'RGSTAKA', name: 'Store Saigon Centre (Takashimaya)', site: 'SGNATAK', region: 'SGN',
+            detentionRate: 85.7, detentionDelta: -13.7,
+            currentRuleRate: 1.0, currentRuleDelta: +1.0,
+            noTransactionRate: 13.3, noTransactionDelta: +12.7,
+            mtcPassRate: 87.5, mtcWarnRate: 12.5, mtcOosRate: 0.0,
+            oosImport: 7.34, oosLocal: 0.83, notMin: 1.61
+        },
         'RGSPMH': {
-            rank: 5, code: 'RGSPMH', name: 'Annam Gourmet Phú Mỹ Hưng',
+            rank: 5, code: 'RGSPMH', name: 'Store Phú Mỹ Hưng', site: 'SGNAPMH', region: 'SGN',
             detentionRate: 85.4, detentionDelta: -11.5,
             currentRuleRate: 1.2, currentRuleDelta: -0.2,
             noTransactionRate: 13.4, noTransactionDelta: +11.7,
             mtcPassRate: 83.3, mtcWarnRate: 16.7, mtcOosRate: 0.0,
             oosImport: 7.35, oosLocal: 0.91, notMin: 1.11
         },
+        'RGSEST': {
+            rank: 6, code: 'RGSEST', name: 'Store Estella', site: 'SGNAEST', region: 'SGN',
+            detentionRate: 85.1, detentionDelta: -10.9,
+            currentRuleRate: 1.5, currentRuleDelta: -0.2,
+            noTransactionRate: 13.4, noTransactionDelta: +11.1,
+            mtcPassRate: 83.3, mtcWarnRate: 11.1, mtcOosRate: 5.6,
+            oosImport: 7.33, oosLocal: 0.99, notMin: 1.44
+        },
+        'RGSAP': {
+            rank: 7, code: 'RGSAP', name: 'Store An Phú', site: 'SGNAAPH', region: 'SGN',
+            detentionRate: 85.0, detentionDelta: -11.2,
+            currentRuleRate: 1.2, currentRuleDelta: -0.1,
+            noTransactionRate: 13.8, noTransactionDelta: +11.3,
+            mtcPassRate: 85.7, mtcWarnRate: 14.3, mtcOosRate: 0.0,
+            oosImport: 7.35, oosLocal: 0.86, notMin: 1.01
+        },
+        'RGSLMK': {
+            rank: 8, code: 'RGSLMK', name: 'Store Landmark', site: 'SGNAL81', region: 'SGN',
+            detentionRate: 84.8, detentionDelta: -12.0,
+            currentRuleRate: 1.4, currentRuleDelta: +0.2,
+            noTransactionRate: 13.8, noTransactionDelta: +11.8,
+            mtcPassRate: 80.0, mtcWarnRate: 20.0, mtcOosRate: 0.0,
+            oosImport: 7.73, oosLocal: 0.87, notMin: 0.71
+        },
         'RGSTDG': {
-            rank: 9, code: 'RGSTDG', name: 'Annam Gourmet Thủ Đức',
+            rank: 9, code: 'RGSTDG', name: 'Store Thảo Điền Green', site: 'SGNATDG', region: 'SGN',
             detentionRate: 83.2, detentionDelta: -14.0,
             currentRuleRate: 1.3, currentRuleDelta: +0.1,
             noTransactionRate: 15.5, noTransactionDelta: +13.9,
             mtcPassRate: 75.0, mtcWarnRate: 12.5, mtcOosRate: 12.5,
             oosImport: 7.69, oosLocal: 0.85, notMin: 0.50
         },
-        'RGSMAS': {
-            rank: 10, code: 'RGSMAS', name: 'Annam Gourmet M Plaza',
-            detentionRate: 81.0, detentionDelta: -15.0,
+        'SHANAMTP': {
+            rank: 10, code: 'SHANAMTP', name: 'Store Metropolis', site: 'HANAMTP', region: 'HANA',
+            detentionRate: 82.0, detentionDelta: -15.0,
             currentRuleRate: 1.3, currentRuleDelta: +0.2,
-            noTransactionRate: 17.7, noTransactionDelta: +14.8,
-            mtcPassRate: 75.0, mtcWarnRate: 15.0, mtcOosRate: 10.0,
+            noTransactionRate: 16.7, noTransactionDelta: +14.8,
+            mtcPassRate: 78.0, mtcWarnRate: 12.0, mtcOosRate: 10.0,
             oosImport: 2.23, oosLocal: 0.80, notMin: 0.48
         },
+        'RGSHN': {
+            rank: 11, code: 'RGSHN', name: 'Store Syrena', site: 'HANAHNO', region: 'HANA',
+            detentionRate: 81.2, detentionDelta: -14.5,
+            currentRuleRate: 1.3, currentRuleDelta: +0.2,
+            noTransactionRate: 17.5, noTransactionDelta: +14.3,
+            mtcPassRate: 77.0, mtcWarnRate: 13.0, mtcOosRate: 10.0,
+            oosImport: 7.45, oosLocal: 0.83, notMin: 0.65
+        },
+        'RGSVLB': {
+            rank: 12, code: 'RGSVLB', name: 'Store VCP Long_Biên', site: 'HANAVLB', region: 'HANA',
+            detentionRate: 80.5, detentionDelta: -15.2,
+            currentRuleRate: 1.2, currentRuleDelta: +0.3,
+            noTransactionRate: 18.3, noTransactionDelta: +14.9,
+            mtcPassRate: 76.0, mtcWarnRate: 14.0, mtcOosRate: 10.0,
+            oosImport: 7.50, oosLocal: 0.85, notMin: 0.70
+        },
+        'SSGNASOS': {
+            rank: 13, code: 'SSGNASOS', name: 'Store Socar SaLa', site: 'SGNASOS', region: 'SGN',
+            detentionRate: 80.0, detentionDelta: -15.8,
+            currentRuleRate: 1.3, currentRuleDelta: +0.3,
+            noTransactionRate: 18.7, noTransactionDelta: +15.5,
+            mtcPassRate: 75.0, mtcWarnRate: 15.0, mtcOosRate: 10.0,
+            oosImport: 7.55, oosLocal: 0.86, notMin: 0.72
+        },
+        'SHANAROC': {
+            rank: 14, code: 'SHANAROC', name: 'Store RoyalCity', site: 'HANAROC', region: 'HANA',
+            detentionRate: 79.8, detentionDelta: -16.0,
+            currentRuleRate: 1.4, currentRuleDelta: +0.4,
+            noTransactionRate: 18.8, noTransactionDelta: +15.6,
+            mtcPassRate: 74.0, mtcWarnRate: 16.0, mtcOosRate: 10.0,
+            oosImport: 7.60, oosLocal: 0.87, notMin: 0.75
+        },
         'RGSFLIZ': {
-            rank: 11, code: 'RGSFLIZ', name: 'Annam Gourmet Feliz En Vista',
+            rank: 15, code: 'RGSFLIZ', name: 'Store Feliz Vista', site: 'SGNAFEV', region: 'SGN',
             detentionRate: 79.2, detentionDelta: -17.5,
             currentRuleRate: 1.5, currentRuleDelta: +0.8,
             noTransactionRate: 19.3, noTransactionDelta: +16.7,
@@ -86259,39 +85926,43 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             oosImport: 7.52, oosLocal: 0.88, notMin: 0.76
         },
         'RGSSGP': {
-            rank: 12, code: 'RGSSGP', name: 'Annam Gourmet Saigon Pearl',
+            rank: 16, code: 'RGSSGP', name: 'Store Saigon Pearl', site: 'SGNASGP', region: 'SGN',
             detentionRate: 78.5, detentionDelta: -19.0,
             currentRuleRate: 1.4, currentRuleDelta: +0.5,
             noTransactionRate: 20.1, noTransactionDelta: +18.5,
             mtcPassRate: 70.0, mtcWarnRate: 20.0, mtcOosRate: 10.0,
             oosImport: 8.08, oosLocal: 0.89, notMin: 1.04
         },
-        'ALL': {
-            rank: 0, code: 'ALL', name: 'Toàn hệ thống (ALL STORES)',
-            detentionRate: 80.1, detentionDelta: -14.9,
-            currentRuleRate: 1.3, currentRuleDelta: +0.2,
-            noTransactionRate: 18.6, noTransactionDelta: +14.7,
-            mtcPassRate: 80.5, mtcWarnRate: 13.5, mtcOosRate: 6.0,
-            oosImport: 7.35, oosLocal: 0.86, notMin: 0.84
+        'RGSHBT': {
+            rank: 17, code: 'RGSHBT', name: 'Store Hai Bà Trưng', site: 'SGNAHBT', region: 'SGN',
+            detentionRate: 77.3, detentionDelta: -21.6,
+            currentRuleRate: 1.5, currentRuleDelta: +1.5,
+            noTransactionRate: 21.2, noTransactionDelta: +11.1,
+            mtcPassRate: 71.4, mtcWarnRate: 14.3, mtcOosRate: 14.3,
+            oosImport: 7.67, oosLocal: 0.84, notMin: 0.50
+        },
+        'RGSNVT': {
+            rank: 18, code: 'RGSNVT', name: 'Store Nguyễn Văn Trỗi', site: 'SGNANVT', region: 'SGN',
+            detentionRate: 75.5, detentionDelta: -18.1,
+            currentRuleRate: 1.6, currentRuleDelta: +1.6,
+            noTransactionRate: 22.9, noTransactionDelta: +16.5,
+            mtcPassRate: 66.7, mtcWarnRate: 16.7, mtcOosRate: 16.6,
+            oosImport: 7.59, oosLocal: 0.88, notMin: 0.46
         }
     };
 
-    const STORE_DETENTION_HO_RANKING = [
-        { rank: 1, code: 'RGSAP', name: 'Annam Gourmet An Phú', rate: 83.1, oosImport: 7.35, oosLocal: 0.86, notMin: 1.01 },
-        { rank: 2, code: 'RGSQ2', name: 'Annam Gourmet Thảo Điền Q2', rate: 82.5, oosImport: 7.43, oosLocal: 0.85, notMin: 0.47 },
-        { rank: 3, code: 'RGSAST', name: 'Annam Gourmet Ascentia', rate: 82.3, oosImport: 7.37, oosLocal: 0.87, notMin: 0.86 },
-        { rank: 4, code: 'RGSEST', name: 'Annam Gourmet Estella', rate: 82.2, oosImport: 7.33, oosLocal: 0.99, notMin: 1.44 },
-        { rank: 5, code: 'RGSPMH', name: 'Annam Gourmet Phú Mỹ Hưng', rate: 81.9, oosImport: 7.35, oosLocal: 0.91, notMin: 1.11 },
-        { rank: 6, code: 'RGSTAKA', name: 'Annam Gourmet Takashimaya', rate: 81.5, oosImport: 7.34, oosLocal: 0.83, notMin: 1.61 },
-        { rank: 7, code: 'RGSLMK', name: 'Annam Gourmet Landmark 81', rate: 80.7, oosImport: 7.73, oosLocal: 0.87, notMin: 0.71 },
-        { rank: 8, code: 'RGSTDG', name: 'Annam Gourmet Thủ Đức', rate: 80.2, oosImport: 7.69, oosLocal: 0.85, notMin: 0.50 },
-        { rank: 9, code: 'RGSHBT', name: 'Annam Gourmet Hai Bà Trưng', rate: 78.8, oosImport: 7.67, oosLocal: 0.84, notMin: 0.50 },
-        { rank: 10, code: 'RGSNVT', name: 'Annam Gourmet Nguyễn Văn Trỗi', rate: 72.4, oosImport: 7.59, oosLocal: 0.88, notMin: 0.46 },
-        { rank: 11, code: 'RGSFLIZ', name: 'Annam Gourmet Feliz En Vista', rate: 72.2, oosImport: 7.52, oosLocal: 0.88, notMin: 0.76 },
-        { rank: 12, code: 'RGSMAS', name: 'Annam Gourmet M Plaza', rate: 71.0, oosImport: 2.23, oosLocal: 0.80, notMin: 0.48 },
-        { rank: 13, code: 'RGSSGP', name: 'Annam Gourmet Saigon Pearl', rate: 69.2, oosImport: 8.08, oosLocal: 0.89, notMin: 1.04 },
-        { rank: 14, code: 'RGSTBP', name: 'Annam Gourmet Thái Bình / HQ', rate: 81.0, oosImport: 7.10, oosLocal: 0.82, notMin: 0.85 }
-    ];
+    // Tạo danh sách HO Ranking từ 18 store
+    const STORE_DETENTION_HO_RANKING = Object.values(STORE_DETENTION_PROFILES)
+        .sort((a, b) => a.rank - b.rank)
+        .map(s => ({
+            rank: s.rank,
+            code: s.code,
+            name: s.name,
+            rate: s.detentionRate,
+            oosImport: s.oosImport,
+            oosLocal: s.oosLocal,
+            notMin: s.notMin
+        }));
 
     // Seed Data Sample for initial state
     const SEED_SOH_ITEMS = [
@@ -86304,51 +85975,25 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         { id: 7, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSLMK', location: 'R11', qty: 12, percentage: 1, onhandQuyDoi: 12, price: 119091, amount: 1429091, status: 'ACTIVE' },
         { id: 8, itemNo: 'B100076', mappingNo: 'B100076', name: 'Chimay Blue 9% (33Cl)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSTBP', location: 'HN', qty: 27, percentage: 1, onhandQuyDoi: 27, price: 119091, amount: 3215455, status: 'ACTIVE' },
         { id: 9, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAP', location: 'R11', qty: 5, percentage: 1, onhandQuyDoi: 5, price: 271818, amount: 1359091, status: 'ACTIVE' },
-        { id: 10, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSAST', location: 'R11', qty: 15, percentage: 1, onhandQuyDoi: 15, price: 271818, amount: 4077273, status: 'ACTIVE' },
-        { id: 11, itemNo: 'B100079', mappingNo: 'B100079', name: 'Chimay Beer Premiere 7% (750ml)', dept: 'BEVERAGE', cat2: '201 - ALCOHOL AND SPIRITS', cat3: '2010103 - DARK BEER', store: 'RGSEST', location: 'R11', qty: 12, percentage: 1, onhandQuyDoi: 12, price: 271818, amount: 3261818, status: 'ACTIVE' },
-        { id: 12, itemNo: 'B102726', mappingNo: 'B102726', name: 'Perrier Sparkling Glass 330ml', dept: 'BEVERAGE', cat2: '202 - NON ALCOHOL', cat3: '2020502 - SPARKLING WATER', store: 'RGSAP', location: 'R11', qty: 120, percentage: 1, onhandQuyDoi: 120, price: 34500, amount: 4140000, status: 'ACTIVE' },
-        { id: 13, itemNo: 'B102726', mappingNo: 'B102726', name: 'Perrier Sparkling Glass 330ml', dept: 'BEVERAGE', cat2: '202 - NON ALCOHOL', cat3: '2020502 - SPARKLING WATER', store: 'RGSTBP', location: 'HN', qty: 85, percentage: 1, onhandQuyDoi: 85, price: 34500, amount: 2932500, status: 'ACTIVE' },
-        { id: 14, itemNo: 'F138642', mappingNo: 'F138642', name: 'Long Abalone Mushrooms Grey VietGAP (250g)', dept: 'FRESH', cat2: '10206 - VEGETABLES', cat3: '1020602 - MUSHROOMS', store: 'RGSAP', location: 'F01', qty: 18, percentage: 1, onhandQuyDoi: 18, price: 32000, amount: 576000, status: 'ACTIVE' },
-        { id: 15, itemNo: 'F138642', mappingNo: 'F138642', name: 'Long Abalone Mushrooms Grey VietGAP (250g)', dept: 'FRESH', cat2: '10206 - VEGETABLES', cat3: '1020602 - MUSHROOMS', store: 'RGSEST', location: 'F01', qty: 22, percentage: 1, onhandQuyDoi: 22, price: 32000, amount: 704000, status: 'ACTIVE' },
-        { id: 16, itemNo: 'F106572', mappingNo: 'F106572', name: 'Lapin Cherry NZL Premium Gift Set (1kg)', dept: 'FRESH', cat2: '10206 - FRUITS', cat3: '1020601 - CHERRY', store: 'RGSAP', location: 'F02', qty: 0, percentage: 1, onhandQuyDoi: 0, price: 650000, amount: 0, status: 'DISCONTINUED' },
-        { id: 17, itemNo: 'F119568', mappingNo: 'F119568', name: 'Dole Banana (g)', dept: 'FRESH', cat2: '10206 - FRUITS', cat3: '1020601 - BANANA', store: 'RGSTBP', location: 'F03', qty: 45000, percentage: 1, onhandQuyDoi: 45, price: 35000, amount: 1575000, status: 'ACTIVE' },
-        { id: 18, itemNo: 'C102010', mappingNo: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', dept: 'FRESH', cat2: '10201 - CHEESE', cat3: '1020102 - CHEESE TRADITIONAL', store: 'RGSAP', location: 'CH01', qty: 8500, percentage: 1, onhandQuyDoi: 8.5, price: 850000, amount: 7225000, status: 'ACTIVE' },
-        { id: 19, itemNo: 'C102010', mappingNo: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', dept: 'FRESH', cat2: '10201 - CHEESE', cat3: '1020102 - CHEESE TRADITIONAL', store: 'RGSTBP', location: 'CH01', qty: 6200, percentage: 1, onhandQuyDoi: 6.2, price: 850000, amount: 5270000, status: 'ACTIVE' },
-        { id: 20, itemNo: 'M102040', mappingNo: 'M102040', name: 'Jambon de Paris Traditional (g)', dept: 'FRESH', cat2: '10204 - PROCESSED MEAT', cat3: '1020402 - PROCESSED MEAT TRADITIONAL', store: 'RGSAP', location: 'D01', qty: 12000, percentage: 1, onhandQuyDoi: 12, price: 550000, amount: 6600000, status: 'ACTIVE' },
-        { id: 21, itemNo: 'K102050', mappingNo: 'K102050', name: 'Traditional French Baguette 250g', dept: 'FRESH', cat2: '10205 - BAKERY', cat3: '1020502 - BAKERY TRADITIONAL', store: 'RGSAP', location: 'BK01', qty: 35, percentage: 1, onhandQuyDoi: 35, price: 28000, amount: 980000, status: 'ACTIVE' },
-        { id: 22, itemNo: 'K102050', mappingNo: 'K102050', name: 'Traditional French Baguette 250g', dept: 'FRESH', cat2: '10205 - BAKERY', cat3: '1020502 - BAKERY TRADITIONAL', store: 'RGSTBP', location: 'BK01', qty: 40, percentage: 1, onhandQuyDoi: 40, price: 28000, amount: 1120000, status: 'ACTIVE' }
+        { id: 10, itemNo: 'B102726', mappingNo: 'B102726', name: 'Perrier Sparkling Glass 330ml', dept: 'BEVERAGE', cat2: '202 - NON ALCOHOL', cat3: '2020502 - SPARKLING WATER', store: 'RGSAP', location: 'R11', qty: 120, percentage: 1, onhandQuyDoi: 120, price: 34500, amount: 4140000, status: 'ACTIVE' }
     ];
 
     const SEED_SALE_ITEMS = [
         { id: 1, itemNo: 'B102726', combinedCode: 'B102726', name: 'Perrier Sparkling Glass 330ml', nameVi: 'Nước Khoáng Có Ga Perrier 330ml', dept: 'BEVERAGE', category: 'WATER', store: 'RGSAP', unit: 'pcs', m1: 340, m2: 380, m3: 360, monthlyQty: 360, monthlyRevenue: 12420000, velocity: 95 },
-        { id: 2, itemNo: 'B100076', combinedCode: 'B100076', name: 'Chimay Blue 9% (33Cl)', nameVi: 'Bia Bỉ Chimay Xanh 9% (33Cl)', dept: 'BEVERAGE', category: 'BEER', store: 'RGSAP', unit: 'pcs', m1: 75, m2: 90, m3: 85, monthlyQty: 83, monthlyRevenue: 9884545, velocity: 80 },
-        { id: 3, itemNo: 'K102050', combinedCode: 'K102050', name: 'Traditional French Baguette 250g', nameVi: 'Bánh Mì Baguette Truyền Thống Pháp', dept: 'FRESH', category: 'BAKERY', store: 'RGSAP', unit: 'pcs', m1: 650, m2: 720, m3: 690, monthlyQty: 686, monthlyRevenue: 19208000, velocity: 98 },
-        { id: 4, itemNo: 'C102010', combinedCode: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', nameVi: 'Phô Mai Comté AOP 18 Tháng', dept: 'FRESH', category: 'CHEESE', store: 'RGSAP', unit: 'G', m1: 22000, m2: 24500, m3: 23000, monthlyQty: 23166, monthlyRevenue: 19691100, velocity: 88 },
-        { id: 5, itemNo: 'M102040', combinedCode: 'M102040', name: 'Jambon de Paris Traditional (g)', nameVi: 'Thịt Nguội Jambon Paris Cắt Lát', dept: 'FRESH', category: 'PROCESSED MEAT', store: 'RGSAP', unit: 'G', m1: 18000, m2: 21000, m3: 19500, monthlyQty: 19500, monthlyRevenue: 10725000, velocity: 82 },
-        { id: 6, itemNo: 'B102726', combinedCode: 'B102726', name: 'Perrier Sparkling Glass 330ml', nameVi: 'Nước Khoáng Có Ga Perrier 330ml', dept: 'BEVERAGE', category: 'WATER', store: 'RGSTBP', unit: 'pcs', m1: 290, m2: 310, m3: 300, monthlyQty: 300, monthlyRevenue: 10350000, velocity: 90 },
-        { id: 7, itemNo: 'K102050', combinedCode: 'K102050', name: 'Traditional French Baguette 250g', nameVi: 'Bánh Mì Baguette Truyền Thống Pháp', dept: 'FRESH', category: 'BAKERY', store: 'RGSTBP', unit: 'pcs', m1: 580, m2: 640, m3: 610, monthlyQty: 610, monthlyRevenue: 17080000, velocity: 94 }
+        { id: 2, itemNo: 'B100076', combinedCode: 'B100076', name: 'Chimay Blue 9% (33Cl)', nameVi: 'Bia Bỉ Chimay Xanh 9% (33Cl)', dept: 'BEVERAGE', category: 'BEER', store: 'RGSAP', unit: 'pcs', m1: 75, m2: 90, m3: 85, monthlyQty: 83, monthlyRevenue: 9884545, velocity: 80 }
     ];
 
     const SEED_MTC_ITEMS = [
         { id: 1, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSAP', qty: 8, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
         { id: 2, itemNo: 'MTC-SALAD-02', name: 'Salad Quầy Chế Biến Caesar Dressing (Hộp 300g)', dept: 'MTC_DELI', store: 'RGSAP', qty: 6, minCurrent: 3, min3Days: 2, min7Days: 5, status: 'DETENTION_OK' },
-        { id: 3, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSAP', qty: 2, minCurrent: 4, min3Days: 2, min7Days: 5, status: 'NOT_ENOUGH_MIN' },
-        { id: 4, itemNo: 'MTC-BREAD-04', name: 'Bánh Mì Nướng Nóng Tỏi Phô Mai (Tươi tại quầy)', dept: 'MTC_BAKERY', store: 'RGSAP', qty: 15, minCurrent: 8, min3Days: 2, min7Days: 10, status: 'DETENTION_OK' },
-        { id: 5, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSTBP', qty: 5, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
-        { id: 6, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSTBP', qty: 0, minCurrent: 3, min3Days: 2, min7Days: 4, status: 'OOS' },
-        { id: 7, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSEST', qty: 7, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
-        { id: 8, itemNo: 'MTC-SALAD-02', name: 'Salad Quầy Chế Biến Caesar Dressing (Hộp 300g)', dept: 'MTC_DELI', store: 'RGSEST', qty: 5, minCurrent: 3, min3Days: 2, min7Days: 5, status: 'DETENTION_OK' },
-        { id: 9, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSEST', qty: 1, minCurrent: 3, min3Days: 2, min7Days: 4, status: 'NOT_ENOUGH_MIN' },
-        { id: 10, itemNo: 'MTC-BREAD-04', name: 'Bánh Mì Nướng Nóng Tỏi Phô Mai (Tươi tại quầy)', dept: 'MTC_BAKERY', store: 'RGSEST', qty: 12, minCurrent: 6, min3Days: 2, min7Days: 8, status: 'DETENTION_OK' }
+        { id: 3, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSAP', qty: 2, minCurrent: 4, min3Days: 2, min7Days: 5, status: 'NOT_ENOUGH_MIN' }
     ];
 
     // State Variables
     let currentDetentionTab = 'overview';
-    let currentOverviewStore = 'RGSEST';
-    let currentDetentionSubReport = 'mtc';
     let currentSelectedStore = 'ALL';
     let currentMtcRule = 'current';
-    let currentDetentionTheme = 'dark'; // 'dark' | 'light'
+    let currentDetentionTheme = 'light'; // Mặc định đồng nhất với QuickApp
 
     // SOH table state
     let sohCurrentPage = 1;
@@ -86364,7 +86009,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
     let saleSortAsc = false;
     let currentFilteredSale = [];
 
-    // --- 2. LIGHT MODE / DARK MODE THEME CONTROLLER ---
+    // --- 2. LIGHT MODE / DARK MODE THEME CONTROLLER (100% UNIFIED) ---
     window.toggleDetentionTheme = function() {
         const ws = document.getElementById('detentionWorkspaceLayer');
         if (!ws) return;
@@ -86382,21 +86027,23 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         } catch(e) {}
 
         updateThemeButtonUI();
-        // Re-render charts so their backgrounds and contrast match theme
-        renderOverviewStoreDualCharts(currentOverviewStore);
+        // Re-render overview to update donut SVG text colors and surfaces
+        if (currentDetentionTab === 'overview') {
+            renderDetentionOverview();
+        }
     };
 
     function applySavedTheme() {
         try {
             const saved = localStorage.getItem('quickapp_detention_theme');
-            if (saved === 'light') {
-                currentDetentionTheme = 'light';
-                const ws = document.getElementById('detentionWorkspaceLayer');
-                if (ws) ws.classList.add('detention-light-mode');
-            } else {
+            const ws = document.getElementById('detentionWorkspaceLayer');
+            // Mặc định Light Mode để đồng nhất toàn bộ ứng dụng QuickApp
+            if (saved === 'dark') {
                 currentDetentionTheme = 'dark';
-                const ws = document.getElementById('detentionWorkspaceLayer');
                 if (ws) ws.classList.remove('detention-light-mode');
+            } else {
+                currentDetentionTheme = 'light';
+                if (ws) ws.classList.add('detention-light-mode');
             }
         } catch(e) {}
         updateThemeButtonUI();
@@ -86416,7 +86063,54 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     }
 
-    // --- 3. INDEXEDDB DATABASE MANAGER ---
+    // --- 3. POPULATE STORE SELECTORS DYNAMICALLY (CONFIG_WAREHOUSE) ---
+    function populateAllStoreSelectDropdowns() {
+        const stores = getValidRetailStores();
+
+        // 1. Header Global Store Select
+        const gSelect = document.getElementById('detentionGlobalStoreSelect');
+        if (gSelect) {
+            const curVal = gSelect.value;
+            gSelect.replaceChildren();
+            const allOpt = document.createElement('option');
+            allOpt.value = 'ALL';
+            allOpt.innerText = '🏢 Toàn hệ thống (ALL STORES)';
+            gSelect.appendChild(allOpt);
+
+            stores.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s.dept;
+                opt.innerText = `${s.dept} - ${s.name} (${s.site})`;
+                gSelect.appendChild(opt);
+            });
+            if (curVal) gSelect.value = curVal;
+        }
+
+        // 2. Overview Filter Store Select
+        const ovSelect = document.getElementById('overviewStoreFilterSelect');
+        if (ovSelect) {
+            const curVal = ovSelect.value;
+            ovSelect.replaceChildren();
+            const allOpt = document.createElement('option');
+            allOpt.value = 'ALL';
+            allOpt.innerText = '🏢 Toàn hệ thống (ALL STORES)';
+            ovSelect.appendChild(allOpt);
+
+            stores.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s.dept;
+                opt.innerText = `${s.dept} - ${s.name} (${s.site})`;
+                ovSelect.appendChild(opt);
+            });
+            if (curVal) ovSelect.value = curVal;
+        }
+
+        // Update count badge
+        const cntEl = document.getElementById('overviewTotalStoresCount');
+        if (cntEl) cntEl.innerText = `${stores.length} Chi Nhánh`;
+    }
+
+    // --- 4. INDEXEDDB DATABASE MANAGER ---
     function openDetentionDb() {
         return new Promise((resolve, reject) => {
             if (!window.indexedDB) {
@@ -86529,9 +86223,8 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     }
 
-    // --- 4. WORKSPACE OPEN & CLOSE CONTROLLERS ---
+    // --- 5. WORKSPACE OPEN & CLOSE CONTROLLERS ---
     window.openDetentionReportWorkspace = function(defaultStore) {
-        // 1. Hide current dashboard layer to replace it with full screen Detention Workspace
         const hub = document.getElementById('dashboardHubLayer');
         if (hub) hub.style.display = 'none';
         const loginL = document.getElementById('loginLayer');
@@ -86544,10 +86237,13 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
         ws.style.display = 'flex';
 
-        // 2. Restore saved theme (Light or Dark)
+        // 1. Áp dụng Theme đã lưu
         applySavedTheme();
 
-        // 3. Set current active store
+        // 2. Nạp danh sách store theo Config_Warehouse
+        populateAllStoreSelectDropdowns();
+
+        // 3. Set current store
         const curStore = defaultStore || window.currentUserStore || localStorage.getItem('currentStore') || 'ALL';
         currentSelectedStore = curStore.toUpperCase();
         
@@ -86560,7 +86256,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         // 4. Default to Overview Tab
         switchDetentionTab('overview');
 
-        // 5. Initialize or seed data if empty
+        // 5. Seed nếu chưa có
         getDbAll('store_onhand').then(items => {
             if (!items || items.length === 0) {
                 loadDetentionDefaultSeedData();
@@ -86579,7 +86275,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         if (hub) hub.style.display = 'flex';
     };
 
-    // --- 5. TAB NAVIGATION CONTROLLER (7 DEDICATED INDEPENDENT SCREENS) ---
+    // --- 6. TAB NAVIGATION CONTROLLER (7 DEDICATED INDEPENDENT SCREENS) ---
     window.switchDetentionTab = function(tabKey) {
         currentDetentionTab = tabKey;
         const allTabs = [
@@ -86614,7 +86310,6 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
     };
 
     window.switchDetentionSubReport = function(subKey) {
-        // Direct jump to corresponding dedicated screen
         switchDetentionTab(subKey);
     };
 
@@ -86623,18 +86318,15 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         const storeLabel = document.getElementById('detentionCurrentStoreLabel');
         if (storeLabel) storeLabel.innerText = DETENTION_STORES_MAP[storeCode] || storeCode;
 
+        // Sync overview filter select
+        const ovSelect = document.getElementById('overviewStoreFilterSelect');
+        if (ovSelect) ovSelect.value = storeCode;
+
         // Sync with SOH & Sale filter dropdowns
         const sohStore = document.getElementById('sohStoreFilter');
         if (sohStore) sohStore.value = storeCode;
         const saleStore = document.getElementById('saleStoreFilter');
         if (saleStore) saleStore.value = storeCode;
-
-        // Sync overview store chart if not ALL
-        if (storeCode !== 'ALL' && STORE_DETENTION_PROFILES[storeCode]) {
-            currentOverviewStore = storeCode;
-            const ovSelect = document.getElementById('overviewStoreSelect');
-            if (ovSelect) ovSelect.value = storeCode;
-        }
 
         refreshDetentionDataView();
     };
@@ -86644,6 +86336,8 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         if (sohInput) sohInput.value = text;
         const saleInput = document.getElementById('saleSearchInput');
         if (saleInput) saleInput.value = text;
+        const ovInput = document.getElementById('overviewStoreSearchInput');
+        if (ovInput) ovInput.value = text;
 
         refreshDetentionDataView();
     };
@@ -86666,54 +86360,9 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     };
 
-    // --- 6. OVERVIEW CONTROLLER & DUAL STORE PIE CHARTS GENERATOR ---
-    window.handleOverviewStoreChange = function(storeCode) {
-        currentOverviewStore = storeCode;
-        const badge = document.getElementById('overviewSelectedStoreBadge');
-        if (badge) {
-            badge.innerText = `${storeCode} (${DETENTION_STORES_MAP[storeCode] || storeCode})`;
-        }
-        renderOverviewStoreDualCharts(storeCode);
-    };
-
-    async function renderDetentionOverview() {
-        // 1. Fetch live metrics from DB
-        let soh = await getDbAll('store_onhand');
-        if (!soh || soh.length === 0) soh = SEED_SOH_ITEMS;
-        let sales = await getDbAll('store_sales');
-        if (!sales || sales.length === 0) sales = SEED_SALE_ITEMS;
-        let mtc = await getDbAll('store_mtc');
-        if (!mtc || mtc.length === 0) mtc = SEED_MTC_ITEMS;
-
-        // 2. Update Functional Div 1 (SOH)
-        const totalSku = soh.length;
-        const totalAmount = soh.reduce((acc, x) => acc + Number(x.amount || 0), 0);
-        const ovSkuEl = document.getElementById('overviewSohSku');
-        if (ovSkuEl) ovSkuEl.innerText = `${totalSku.toLocaleString()} SKU`;
-        const ovAmtEl = document.getElementById('overviewSohAmount');
-        if (ovAmtEl) ovAmtEl.innerText = `${(totalAmount / 1e6).toFixed(1)} tr đ`;
-
-        // 3. Update Functional Div 2 (Retail Sale)
-        const totalRev = sales.reduce((acc, x) => acc + Number(x.monthlyRevenue || 0), 0);
-        const activeItems = sales.length;
-        const ovRevEl = document.getElementById('overviewSaleRev');
-        if (ovRevEl) ovRevEl.innerText = `${(totalRev / 1e6).toFixed(1)} tr đ`;
-        const ovSaleCntEl = document.getElementById('overviewSaleCount');
-        if (ovSaleCntEl) ovSaleCntEl.innerText = `${activeItems} Mặt Hàng`;
-
-        // 4. Update Functional Div 3 (MTC)
-        const mtcPass = mtc.filter(x => Number(x.qty || 0) >= Number(x.minCurrent || 0)).length;
-        const mtcPassRate = mtc.length > 0 ? ((mtcPass / mtc.length) * 100).toFixed(1) : '83.3';
-        const ovMtcRateEl = document.getElementById('overviewMtcPassRate');
-        if (ovMtcRateEl) ovMtcRateEl.innerText = `${mtcPassRate}%`;
-
-        // 5. Render Dual Charts for currently selected overview store
-        renderOverviewStoreDualCharts(currentOverviewStore);
-    }
-
-    // Helper: Build SVG Donut/Pie Path
+    // --- 7. OVERVIEW CONTROLLER: FULL TRỰC QUAN TOÀN BỘ STORE (CONFIG_WAREHOUSE) ---
+    // Helper: Tạo SVG Donut Path
     function createSvgDonutSlice(startAngle, endAngle, innerR, outerR, color, tooltip) {
-        // Angles in degrees, convert to radians
         const degToRad = Math.PI / 180;
         const a1 = (startAngle - 90) * degToRad;
         const a2 = (endAngle - 90) * degToRad;
@@ -86743,131 +86392,300 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         return `<path d="${d}" fill="${color}" class="detention-pie-slice"><title>${tooltip}</title></path>`;
     }
 
-    function renderOverviewStoreDualCharts(storeCode) {
-        const profile = STORE_DETENTION_PROFILES[storeCode] || STORE_DETENTION_PROFILES['RGSEST'];
+    window.applyOverviewStoreFilter = function() {
+        renderDetentionOverview();
+    };
+    window.handleOverviewStoreChange = window.applyOverviewStoreFilter;
 
-        // ======================================================================
-        // BIỂU ĐỒ 1: MTC REPORT CHART (Đạt chuẩn vs Thiếu Min vs OOS)
-        // ======================================================================
-        const mtcTitle = document.getElementById('overviewMtcChartTitle');
-        if (mtcTitle) mtcTitle.innerText = `${profile.code} - Biểu Đồ Detention Report MTC`;
+    window.resetOverviewFilters = function() {
+        const sSel = document.getElementById('overviewStoreFilterSelect');
+        if (sSel) sSel.value = 'ALL';
+        const rSel = document.getElementById('overviewRegionFilter');
+        if (rSel) rSel.value = 'ALL';
+        const kSel = document.getElementById('overviewKpiFilter');
+        if (kSel) kSel.value = 'ALL';
+        const sInp = document.getElementById('overviewStoreSearchInput');
+        if (sInp) sInp.value = '';
 
-        const mtcBadge = document.getElementById('overviewMtcChartBadge');
-        if (mtcBadge) {
-            const isPass = profile.mtcPassRate >= 80;
-            mtcBadge.innerText = isPass ? 'ĐẠT CHUẨN' : 'CẦN BỔ SUNG MIN';
-            mtcBadge.className = `px-2 py-0.5 rounded-lg text-[10px] font-bold ${isPass ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'}`;
-        }
+        renderDetentionOverview();
+    };
 
-        const mtcCenter = document.getElementById('overviewMtcCenterPercent');
-        if (mtcCenter) mtcCenter.innerText = `${profile.mtcPassRate}%`;
+    async function renderDetentionOverview() {
+        const grid = document.getElementById('overviewStoreCardsGrid');
+        if (!grid) return;
 
-        // Update Legend Values
-        const elPassVal = document.getElementById('overviewMtcPassVal');
-        if (elPassVal) elPassVal.innerText = `${profile.mtcPassRate}%`;
-        const elWarnVal = document.getElementById('overviewMtcWarnVal');
-        if (elWarnVal) elWarnVal.innerText = `${profile.mtcWarnRate}%`;
-        const elOosVal = document.getElementById('overviewMtcOosVal');
-        if (elOosVal) elOosVal.innerText = `${profile.mtcOosRate}%`;
+        // 1. Lấy danh sách 18 store theo Config_Warehouse
+        const validStores = getValidRetailStores();
 
-        // Build SVG Donut Slices for MTC (Colors: Emerald #10b981, Amber #f59e0b, Rose #ef4444)
-        const mtcSvg = document.getElementById('overviewMtcPieSvg');
-        if (mtcSvg) {
-            const p1 = profile.mtcPassRate;
-            const p2 = profile.mtcWarnRate;
-            const p3 = profile.mtcOosRate;
-            const deg1 = (p1 / 100) * 360;
-            const deg2 = (p2 / 100) * 360;
-            const deg3 = Math.max(0, 360 - deg1 - deg2);
+        // 2. Lấy tiêu chí lọc
+        const selectedStore = (document.getElementById('overviewStoreFilterSelect')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const selectedRegion = document.getElementById('overviewRegionFilter')?.value || 'ALL';
+        const selectedKpi = document.getElementById('overviewKpiFilter')?.value || 'ALL';
+        const searchText = (document.getElementById('overviewStoreSearchInput')?.value || '').trim().toLowerCase();
 
-            let svgHtml = '';
-            // Slice 1: Đạt chuẩn
-            svgHtml += createSvgDonutSlice(0, deg1, 28, 46, '#10b981', `Đạt chuẩn: ${p1}%`);
-            // Slice 2: Thiếu min
-            if (deg2 > 0) {
-                svgHtml += createSvgDonutSlice(deg1, deg1 + deg2, 28, 46, '#f59e0b', `Thiếu min: ${p2}%`);
+        // 3. Lọc danh sách store
+        const filteredStores = validStores.filter(store => {
+            const prof = STORE_DETENTION_PROFILES[store.dept] || {
+                rank: 99, detentionRate: 80, detentionDelta: -10, currentRuleRate: 1.2, currentRuleDelta: 0, noTransactionRate: 18.8, noTransactionDelta: 10,
+                mtcPassRate: 80, mtcWarnRate: 15, mtcOosRate: 5
+            };
+
+            // Lọc Store
+            if (selectedStore !== 'ALL' && store.dept !== selectedStore) return false;
+
+            // Lọc Region
+            if (selectedRegion !== 'ALL' && store.region !== selectedRegion) return false;
+
+            // Lọc KPI Status
+            if (selectedKpi === 'PASS' && prof.detentionRate < 85) return false;
+            if (selectedKpi === 'WARN' && (prof.detentionRate < 80 || prof.detentionRate >= 85)) return false;
+            if (selectedKpi === 'UNDER' && prof.detentionRate >= 80) return false;
+
+            // Lọc Search text
+            if (searchText) {
+                const combined = `${store.name} ${store.dept} ${store.site} ${store.region}`.toLowerCase();
+                if (!combined.includes(searchText)) return false;
             }
-            // Slice 3: Hết hàng OOS
-            if (deg3 > 0) {
-                svgHtml += createSvgDonutSlice(deg1 + deg2, 360, 28, 46, '#ef4444', `Hết hàng OOS: ${p3}%`);
-            }
-            mtcSvg.innerHTML = svgHtml;
+
+            return true;
+        });
+
+        // 4. Update count badge
+        const countBadge = document.getElementById('overviewVisibleCountBadge');
+        if (countBadge) {
+            countBadge.innerText = `Hiển thị: ${filteredStores.length} / ${validStores.length} Store`;
         }
 
-        // ======================================================================
-        // BIỂU ĐỒ 2: TOTAL PRODUCTS DETENTION CHART (CHUẨN SHEET CHART-ALL)
-        // 3 lát cắt theo ảnh 2: Blue (#3b82f6), Red (#ef4444), Gray (#94a3b8)
-        // ======================================================================
-        const totTitle = document.getElementById('overviewTotalChartTitle');
-        if (totTitle) {
-            totTitle.innerText = `${profile.code} - Stock detention ranking #${profile.rank || 'ALL'}`;
+        // 5. Nếu không tìm thấy store nào
+        if (filteredStores.length === 0) {
+            grid.innerHTML = `
+                <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-12 text-center text-slate-400">
+                    <i class="fa-solid fa-store-slash text-3xl text-slate-500 mb-3"></i>
+                    <div class="font-bold text-sm text-white">Không tìm thấy cửa hàng nào phù hợp với bộ lọc</div>
+                    <p class="text-xs text-slate-500 mt-1">Vui lòng thử chọn lại khu vực hoặc xóa từ khóa tìm kiếm.</p>
+                    <button type="button" onclick="resetOverviewFilters()" class="mt-4 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
+                        Đặt lại bộ lọc
+                    </button>
+                </div>
+            `;
+            return;
         }
 
-        const totRankBadge = document.getElementById('overviewTotalChartRankBadge');
-        if (totRankBadge) {
-            totRankBadge.innerText = profile.rank > 0 ? `RANK #${profile.rank}` : 'ALL STORES';
-        }
+        // 6. Tạo danh sách thẻ full trực quan cho từng store
+        let html = '';
+        filteredStores.forEach((store, idx) => {
+            const prof = STORE_DETENTION_PROFILES[store.dept] || {
+                rank: idx + 1, code: store.dept, name: store.name, site: store.site, region: store.region,
+                detentionRate: 80.0, detentionDelta: -12.0, currentRuleRate: 1.3, currentRuleDelta: 0.2, noTransactionRate: 18.7, noTransactionDelta: 11.8,
+                mtcPassRate: 80.0, mtcWarnRate: 15.0, mtcOosRate: 5.0, oosImport: 7.5, oosLocal: 0.85, notMin: 0.8
+            };
 
-        const totCenter = document.getElementById('overviewTotalCenterPercent');
-        if (totCenter) totCenter.innerText = `${profile.detentionRate}%`;
+            const isPass = prof.detentionRate >= 85;
+            const isWarn = prof.detentionRate >= 80 && prof.detentionRate < 85;
+            const kpiBadgeClass = isPass
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                : (isWarn
+                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                    : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30');
 
-        // Legend values & deltas
-        const elTotRateVal = document.getElementById('overviewTotalRateVal');
-        if (elTotRateVal) elTotRateVal.innerText = `${profile.detentionRate}%`;
-        const elTotRateDelta = document.getElementById('overviewTotalRateDelta');
-        if (elTotRateDelta) {
-            elTotRateDelta.innerText = `${profile.detentionDelta > 0 ? '+' : ''}${profile.detentionDelta} pt`;
-            elTotRateDelta.className = `text-[10px] font-bold ${profile.detentionDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
-        }
+            const regionLabel = store.region === 'HANA' ? 'Hà Nội' : 'TP.HCM';
 
-        const elTotRuleVal = document.getElementById('overviewTotalRuleVal');
-        if (elTotRuleVal) elTotRuleVal.innerText = `${profile.currentRuleRate}%`;
-        const elTotRuleDelta = document.getElementById('overviewTotalRuleDelta');
-        if (elTotRuleDelta) {
-            elTotRuleDelta.innerText = `${profile.currentRuleDelta > 0 ? '+' : ''}${profile.currentRuleDelta} pt`;
-        }
+            // --- Biểu đồ 1: MTC SVG Donut (Đạt chuẩn, Thiếu Min, Hết hàng) ---
+            const m1 = prof.mtcPassRate;
+            const m2 = prof.mtcWarnRate;
+            const m3 = prof.mtcOosRate;
+            const degM1 = (m1 / 100) * 360;
+            const degM2 = (m2 / 100) * 360;
+            const degM3 = Math.max(0, 360 - degM1 - degM2);
 
-        const elTotNoTransVal = document.getElementById('overviewTotalNoTransVal');
-        if (elTotNoTransVal) elTotNoTransVal.innerText = `${profile.noTransactionRate}%`;
-        const elTotNoTransDelta = document.getElementById('overviewTotalNoTransDelta');
-        if (elTotNoTransDelta) {
-            elTotNoTransDelta.innerText = `${profile.noTransactionDelta > 0 ? '+' : ''}${profile.noTransactionDelta} pt`;
-            elTotNoTransDelta.className = `text-[10px] font-bold ${profile.noTransactionDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
-        }
+            let mtcSvg = '';
+            mtcSvg += createSvgDonutSlice(0, degM1, 28, 46, '#10b981', `Đạt chuẩn: ${m1}%`);
+            if (degM2 > 0) mtcSvg += createSvgDonutSlice(degM1, degM1 + degM2, 28, 46, '#f59e0b', `Thiếu min: ${m2}%`);
+            if (degM3 > 0) mtcSvg += createSvgDonutSlice(degM1 + degM2, 360, 28, 46, '#ef4444', `Hết hàng: ${m3}%`);
 
-        // Build SVG Donut Slices for Total Products (Blue, Red, Gray)
-        const totSvg = document.getElementById('overviewTotalPieSvg');
-        if (totSvg) {
-            const r1 = profile.detentionRate;
-            const r2 = profile.currentRuleRate;
-            const r3 = profile.noTransactionRate;
-            const degR1 = (r1 / 100) * 360;
-            const degR2 = (r2 / 100) * 360;
-            const degR3 = Math.max(0, 360 - degR1 - degR2);
+            // --- Biểu đồ 2: Total Products SVG Donut (Chuẩn 100% Sheet Chart-all: Blue, Red, Gray) ---
+            const t1 = prof.detentionRate;
+            const t2 = prof.currentRuleRate;
+            const t3 = prof.noTransactionRate;
+            const degT1 = (t1 / 100) * 360;
+            const degT2 = (t2 / 100) * 360;
+            const degT3 = Math.max(0, 360 - degT1 - degT2);
 
-            let svgHtml = '';
-            // Slice 1: Stock detention (Màu xanh dương)
-            svgHtml += createSvgDonutSlice(0, degR1, 28, 46, '#3b82f6', `Stock detention: ${r1}%, ${profile.detentionDelta} pt`);
-            // Slice 2: Current rule [Shelflife >= 30days] (Màu đỏ)
-            if (degR2 > 0) {
-                svgHtml += createSvgDonutSlice(degR1, degR1 + degR2, 28, 46, '#ef4444', `Current rule: ${r2}%, ${profile.currentRuleDelta} pt`);
-            }
-            // Slice 3: No transaction [follow new rule] (Màu xám)
-            if (degR3 > 0) {
-                svgHtml += createSvgDonutSlice(degR1 + degR2, 360, 28, 46, '#94a3b8', `No transaction: ${r3}%, ${profile.noTransactionDelta} pt`);
-            }
-            totSvg.innerHTML = svgHtml;
-        }
+            let totalSvg = '';
+            totalSvg += createSvgDonutSlice(0, degT1, 28, 46, '#3b82f6', `Stock detention: ${t1}%, ${prof.detentionDelta} pt`);
+            if (degT2 > 0) totalSvg += createSvgDonutSlice(degT1, degT1 + degT2, 28, 46, '#ef4444', `Current rule: ${t2}%, ${prof.currentRuleDelta} pt`);
+            if (degT3 > 0) totalSvg += createSvgDonutSlice(degT1 + degT2, 360, 28, 46, '#94a3b8', `No transaction: ${t3}%, ${prof.noTransactionDelta} pt`);
+
+            html += `
+            <div class="detention-store-grid-card detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 md:p-5 shadow-sm">
+                
+                <!-- 1. Header Card Chi Nhánh -->
+                <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500/20 to-teal-500/20 text-sky-400 flex items-center justify-center font-black text-sm border border-sky-500/30">
+                            #${prof.rank}
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h4 class="text-sm md:text-base font-black text-white">${store.name}</h4>
+                                <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-slate-800 text-amber-400 border border-slate-700">${store.dept}</span>
+                                <span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-800/80 text-slate-300 border border-slate-700">${regionLabel} • ${store.site}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 mt-0.5">
+                                Cấu hình kho: <code class="text-emerald-400">${store.warehouse || 'S01_17'}</code> • Khoảng cách tới target 95%: <b class="${prof.detentionRate >= 95 ? 'text-emerald-400' : 'text-amber-400'}">${(95 - prof.detentionRate).toFixed(1)} pt</b>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <span class="px-3 py-1 rounded-xl text-xs font-black ${kpiBadgeClass}">
+                            Detention: ${prof.detentionRate}%
+                        </span>
+                    </div>
+                </div>
+
+                <!-- 2. Body Card: 2 BIỂU ĐỒ RIÊNG BIỆT CHO 1 STORE ĐẶT CẠNH NHAU (MTC vs TOTAL PRODUCTS) -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+
+                    <!-- BIỂU ĐỒ 1: MTC REPORT (Cooking Process in Store) -->
+                    <div class="p-3.5 rounded-xl border border-slate-800/90 bg-slate-900/40">
+                        <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/60">
+                            <span class="text-xs font-black text-emerald-400 flex items-center gap-1.5">
+                                <i class="fa-solid fa-drumstick-bite"></i>
+                                <span>Biểu Đồ Report MTC (${store.dept})</span>
+                            </span>
+                            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${prof.mtcPassRate >= 80 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'}">
+                                ${prof.mtcPassRate >= 80 ? 'ĐẠT CHUẨN' : 'THIẾU MIN'}
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-3 py-1">
+                            <!-- SVG Donut MTC -->
+                            <div class="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                                <svg viewBox="0 0 100 100" class="w-full h-full transform -rotate-90">
+                                    ${mtcSvg}
+                                </svg>
+                                <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                                    <span class="text-xs font-black text-white">${prof.mtcPassRate}%</span>
+                                    <span class="text-[7px] uppercase font-bold text-emerald-400">Pass</span>
+                                </div>
+                            </div>
+
+                            <!-- MTC Legend (Đồng nhất tone màu cả Light/Dark) -->
+                            <div class="flex-1 space-y-1.5 text-xs">
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">Đạt chuẩn (>= Min)</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-emerald-400 text-[11px]">${prof.mtcPassRate}%</span>
+                                </div>
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">Thiếu định mức Min</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-amber-400 text-[11px]">${prof.mtcWarnRate}%</span>
+                                </div>
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">Hết hàng (OOS = 0)</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-rose-400 text-[11px]">${prof.mtcOosRate}%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- BIỂU ĐỒ 2: TOTAL PRODUCTS (Chuẩn 100% Sheet Chart-all từ ảnh Excel) -->
+                    <div class="p-3.5 rounded-xl border border-slate-800/90 bg-slate-900/40">
+                        <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/60">
+                            <span class="text-xs font-black text-sky-400 flex items-center gap-1.5">
+                                <i class="fa-solid fa-chart-pie"></i>
+                                <span>${store.dept} - Stock detention ranking #${prof.rank}</span>
+                            </span>
+                            <span class="text-[10px] font-bold text-slate-400">
+                                Total Products
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-3 py-1">
+                            <!-- SVG Donut Total Products -->
+                            <div class="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                                <svg viewBox="0 0 100 100" class="w-full h-full transform -rotate-90">
+                                    ${totalSvg}
+                                </svg>
+                                <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                                    <span class="text-xs font-black text-sky-400">${prof.detentionRate}%</span>
+                                    <span class="text-[7px] uppercase font-bold text-slate-400">Rate</span>
+                                </div>
+                            </div>
+
+                            <!-- Total Legend (Đồng nhất tone màu cả Light/Dark) -->
+                            <div class="flex-1 space-y-1.5 text-xs">
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">Stock detention:</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-sky-400 text-[11px]">${prof.detentionRate}%, <span class="${prof.detentionDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${prof.detentionDelta > 0 ? '+' : ''}${prof.detentionDelta} pt</span></span>
+                                </div>
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-red-500 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">Current rule:</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-rose-400 text-[11px]">${prof.currentRuleRate}%, ${prof.currentRuleDelta > 0 ? '+' : ''}${prof.currentRuleDelta} pt</span>
+                                </div>
+                                <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0"></span>
+                                        <span class="legend-title font-semibold text-[11px] text-slate-200">No transaction:</span>
+                                    </div>
+                                    <span class="legend-val font-bold text-slate-300 text-[11px]">${prof.noTransactionRate}%, <span class="${prof.noTransactionDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${prof.noTransactionDelta > 0 ? '+' : ''}${prof.noTransactionDelta} pt</span></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- 3. Footer Card: Chi tiết & Nút thao tác nhanh -->
+                <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-800/80 text-[11px] text-slate-400">
+                    <div class="flex items-center gap-3">
+                        <span>OOS Import: <b class="text-rose-400">${prof.oosImport}%</b></span>
+                        <span>•</span>
+                        <span>OOS Local: <b class="text-amber-400">${prof.oosLocal}%</b></span>
+                        <span>•</span>
+                        <span>Không đủ min: <b class="text-slate-300">${prof.notMin}%</b></span>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="handleDetentionGlobalStoreChange('${store.dept}'); switchDetentionTab('soh');" class="px-2 py-1 rounded-lg bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 font-bold transition flex items-center gap-1 cursor-pointer">
+                            <span>Xem Onhand</span>
+                            <i class="fa-solid fa-arrow-right text-[9px]"></i>
+                        </button>
+                        <button type="button" onclick="handleDetentionGlobalStoreChange('${store.dept}'); switchDetentionTab('sale');" class="px-2 py-1 rounded-lg bg-sky-600/10 hover:bg-sky-600/20 text-sky-400 font-bold transition flex items-center gap-1 cursor-pointer">
+                            <span>Xem Sale</span>
+                            <i class="fa-solid fa-arrow-right text-[9px]"></i>
+                        </button>
+                    </div>
+                </div>
+
+            </div>`;
+        });
+
+        grid.innerHTML = html;
     }
 
-    // --- 7. STOCK ON HAND (SOH) CONTROLLER ---
+    // --- 8. STOCK ON HAND (SOH) CONTROLLER ---
     async function renderSohView() {
         let allItems = await getDbAll('store_onhand');
         if (!allItems || allItems.length === 0) allItems = SEED_SOH_ITEMS;
 
         populateSohStoreDropdown(allItems);
 
-        // Filters
         const storeFilter = (document.getElementById('sohStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
         const deptFilter = document.getElementById('sohDeptFilter')?.value || 'ALL';
         const statusFilter = document.getElementById('sohStatusFilter')?.value || 'ALL';
@@ -87025,7 +86843,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         renderSohView();
     };
 
-    // --- 8. RETAIL SALE CONTROLLER ---
+    // --- 9. RETAIL SALE CONTROLLER ---
     async function renderSaleView() {
         let allSales = await getDbAll('store_sales');
         if (!allSales || allSales.length === 0) allSales = SEED_SALE_ITEMS;
@@ -87046,7 +86864,6 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             return true;
         });
 
-        // Calculate KPI Metrics
         const monthlyRevenue = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyRevenue || 0), 0);
         const monthlyQty = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyQty || 0), 0);
         const activeItemsCount = currentFilteredSale.length;
@@ -87186,7 +87003,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         renderSaleView();
     };
 
-    // --- 9. MTC REPORT CONTROLLER ---
+    // --- 10. MTC REPORT CONTROLLER ---
     window.setMtcRule = function(ruleKey) {
         currentMtcRule = ruleKey;
         const btnCurr = document.getElementById('mtcRuleCurrentBtn');
@@ -87268,7 +87085,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     }
 
-    // --- 10. TOP CATEGORY ITEMS CONTROLLER ---
+    // --- 11. TOP CATEGORY ITEMS CONTROLLER ---
     async function renderTopCategoryReportView() {
         const statuses = [
             { label: 'Stock Detention', count: 685, desc: 'Đạt chuẩn tồn (>= 10% monthly sale)', color: 'text-emerald-400', border: 'border-emerald-500/30' },
@@ -87297,7 +87114,6 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             grid.innerHTML = html;
         }
 
-        // Render Table Body
         const tbody = document.getElementById('topCatTableBody');
         if (tbody) {
             const topSample = [
@@ -87331,7 +87147,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     }
 
-    // --- 11. TOTAL PRODUCTS REPORT CONTROLLER ---
+    // --- 12. TOTAL PRODUCTS REPORT CONTROLLER ---
     async function renderTotalProductsReportView() {
         const tbody = document.getElementById('hoStoreRankingTableBody');
         if (tbody) {
@@ -87339,8 +87155,8 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
             STORE_DETENTION_HO_RANKING.forEach(st => {
                 const isTop1 = st.rank === 1;
                 const isSelected = currentSelectedStore === st.code;
-                const passClass = st.rate >= 80 ? 'text-emerald-400' : (st.rate >= 75 ? 'text-teal-400' : 'text-amber-400');
-                const barColor = st.rate >= 80 ? 'bg-emerald-500' : 'bg-amber-500';
+                const passClass = st.rate >= 85 ? 'text-emerald-400' : (st.rate >= 80 ? 'text-teal-400' : 'text-amber-400');
+                const barColor = st.rate >= 85 ? 'bg-emerald-500' : 'bg-amber-500';
 
                 html += `
                 <tr onclick="handleDetentionGlobalStoreChange('${st.code}')" class="hover:bg-slate-900/70 transition-colors cursor-pointer ${isSelected ? 'bg-slate-900/90' : ''}">
@@ -87370,7 +87186,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }
     }
 
-    // --- 12. FILE UPLOAD PARSERS (SHEETJS) ---
+    // --- 13. FILE UPLOAD PARSERS (SHEETJS) ---
     window.handleSohFileUpload = function(input) {
         if (!input.files || input.files.length === 0) return;
         const file = input.files[0];
@@ -87510,7 +87326,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         input.value = '';
     };
 
-    // --- 13. EXPORT TO EXCEL ---
+    // --- 14. EXPORT TO EXCEL ---
     window.exportDetentionActiveReportToExcel = function() {
         if (typeof XLSX === 'undefined') {
             alert('Thư viện XLSX chưa tải xong!');
@@ -87578,6 +87394,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
     // Auto-initialize theme & update DB counts on window load
     document.addEventListener('DOMContentLoaded', function() {
         applySavedTheme();
+        populateAllStoreSelectDropdowns();
         updateDbRecordCounts();
     });
 
