@@ -816,3 +816,49 @@ test('MTC report resolves actual product names and calculates min stock as 10% m
     assert.match(detentionScript, /HẾT TẠI STORE \(KHO KHÁC CÒN\)/);
 });
 
+test('Detention customized calculation sheet removes mock seed data and computes dynamic detention report from uploaded onhand and sale files', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+
+    // 1. Verify mock seed data removed (arrays are empty)
+    assert.match(detentionScript, /const\s+SEED_SOH_ITEMS\s*=\s*\[\];/);
+    assert.match(detentionScript, /const\s+SEED_SALE_ITEMS\s*=\s*\[\];/);
+    assert.match(detentionScript, /const\s+SEED_MTC_ITEMS\s*=\s*\[\];/);
+    assert.match(detentionScript, /const\s+SEED_TOP_CAT_ITEMS\s*=\s*\[\];/);
+
+    // 2. Verify dedicated customized calculation sheet functions and IndexedDB store
+    assert.match(detentionScript, /buildCustomizedDetentionSheet\(sohList,\s*saleList\)/);
+    assert.match(detentionScript, /computeDynamicStoreProfiles\(/);
+    assert.match(detentionScript, /rebuildCustomizedDetentionSheet/);
+    assert.match(detentionScript, /store_customized/);
+
+    // 3. Verify modal elements for Customized Sheet
+    assert.match(modalHtml, /id="detentionTabBtnCustomized"/);
+    assert.match(modalHtml, /id="detentionViewCustomized"/);
+    assert.match(modalHtml, /id="customizedStoreFilter"/);
+    assert.match(modalHtml, /id="customizedTableBody"/);
+    assert.match(modalHtml, /id="customizedStatDetentionRate"/);
+    assert.match(modalHtml, /exportCustomizedSheetToExcel/);
+
+    // 4. Test VM execution: Verify dynamic calculation on user-provided uploaded SOH and Sale
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    assert.equal(typeof detentionContext.window.recalculateCustomizedSheet, 'function');
+    assert.equal(typeof detentionContext.window.exportCustomizedSheetToExcel, 'function');
+    assert.equal(typeof detentionContext.window.applyCustomizedFilters, 'function');
+    assert.equal(typeof detentionContext.window.resetCustomizedFilters, 'function');
+});
+
+

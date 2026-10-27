@@ -538,7 +538,16 @@
                 <span>Total Products</span>
             </button>
 
-            <!-- Tab 6: Data Manager & Upload -->
+            <!-- Tab 6: Sheet Tính Detention (Customized Detention Sheet) -->
+            <button type="button" id="detentionTabBtnCustomized" onclick="switchDetentionTab('customized')"
+                class="detention-tab-btn px-3 py-2 rounded-t-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer border-b-2 border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/60">
+                <i class="fa-solid fa-table-cells text-emerald-400"></i>
+                <span>Sheet Tính Detention</span>
+                <span id="detentionCustomizedCountBadge"
+                    class="px-1.5 py-0.2 rounded-full text-[9px] bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">0</span>
+            </button>
+
+            <!-- Tab 7: Data Manager & Upload -->
             <button type="button" id="detentionTabBtnData" onclick="switchDetentionTab('data')"
                 class="detention-tab-btn px-3 py-2 rounded-t-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer border-b-2 border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/60">
                 <i class="fa-solid fa-database"></i>
@@ -1466,7 +1475,183 @@
         </section>
 
         <!-- ======================================================================
-             SCREEN 6: MÀN HÌNH ĐỘC LẬP DATA MANAGER & UPLOAD
+             SCREEN 6: SHEET TỔNG HỢP & TÍNH TOÁN DETENTION REPORT (CUSTOMIZED)
+             ====================================================================== -->
+        <section id="detentionViewCustomized" class="detention-tab-content space-y-4" style="display: none;">
+            
+            <!-- 1. Header Banner -->
+            <div class="detention-stat-card bg-gradient-to-r from-emerald-950/70 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm transition-colors">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <h2 class="text-base md:text-lg font-black text-white tracking-wide flex items-center gap-2">
+                            <i class="fa-solid fa-table-cells text-emerald-400"></i>
+                            SHEET TỔNG HỢP &amp; TÍNH TOÁN DETENTION REPORT (CUSTOMIZED)
+                        </h2>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+                        Toàn bộ dữ liệu người dùng nạp vào (Stock On Hand &amp; Retail Sale) được đưa vào Sheet tính toán này để tự động tính định mức Min (10% monthly sale / 3-7 ngày), xác định tỷ lệ Detention và phân loại trạng thái SKU theo từng cửa hàng.
+                    </p>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="exportCustomizedSheetToExcel()"
+                        class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer">
+                        <i class="fa-solid fa-file-excel"></i>
+                        <span>Xuất Excel Sheet Này</span>
+                    </button>
+                    <button type="button" onclick="recalculateCustomizedSheet()"
+                        class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition border border-slate-700 flex items-center gap-1.5 cursor-pointer"
+                        title="Tính toán lại toàn bộ sheet từ dữ liệu Onhand &amp; Sale đã nạp">
+                        <i class="fa-solid fa-arrows-rotate text-emerald-400"></i>
+                        <span>Tính Lại Sheet</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2. KPI Summary Cards Grid -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Tổng SKU Sheet</div>
+                    <div id="customizedStatTotalSku" class="text-lg md:text-xl font-black text-white mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Mã hàng kết hợp</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Tổng Tồn (SOH)</div>
+                    <div id="customizedStatTotalSoh" class="text-lg md:text-xl font-black text-emerald-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Sản lượng tồn kho</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Bán TB Tháng</div>
+                    <div id="customizedStatTotalSales" class="text-lg md:text-xl font-black text-sky-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Sản lượng bán TB</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Detention Toàn Hệ Thống</div>
+                    <div id="customizedStatDetentionRate" class="text-lg md:text-xl font-black text-amber-400 mt-1">0.0%</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Tỷ lệ đạt chuẩn</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Đạt Chuẩn (&ge; Min)</div>
+                    <div id="customizedStatPassCount" class="text-lg md:text-xl font-black text-emerald-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Đạt định mức</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Thiếu Min</div>
+                    <div id="customizedStatWarnCount" class="text-lg md:text-xl font-black text-amber-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Có tồn nhưng thiếu</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Hết Hàng (OOS)</div>
+                    <div id="customizedStatOosCount" class="text-lg md:text-xl font-black text-rose-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Tồn = 0</div>
+                </div>
+                <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+                    <div class="text-[10px] uppercase font-bold text-slate-400 truncate">Kho Khác Còn Tồn</div>
+                    <div id="customizedStatChainStockCount" class="text-lg md:text-xl font-black text-orange-400 mt-1">0</div>
+                    <div class="text-[9px] text-slate-500 mt-0.5">Cần điều chuyển</div>
+                </div>
+            </div>
+
+            <!-- 3. Filter Toolbar -->
+            <div class="detention-filter-bar bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors">
+                <div class="flex flex-wrap items-center gap-2.5 flex-1">
+                    <div class="flex items-center gap-1.5 min-w-[200px]">
+                        <span class="text-xs font-bold text-slate-400">Chi nhánh:</span>
+                        <select id="customizedStoreFilter" onchange="applyCustomizedFilters()"
+                            class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 cursor-pointer">
+                            <option value="ALL">🏢 Toàn hệ thống (ALL STORES)</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 min-w-[170px]">
+                        <span class="text-xs font-bold text-slate-400">Quầy/Ngành:</span>
+                        <select id="customizedDeptFilter" onchange="applyCustomizedFilters()"
+                            class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 cursor-pointer">
+                            <option value="ALL">Tất cả ngành hàng</option>
+                            <option value="10205">10205 - BAKERY</option>
+                            <option value="10207">10207 - BUTCHERY</option>
+                            <option value="10208">10208 - SEAFOOD</option>
+                            <option value="10203">10203 - DELICATESSEN</option>
+                            <option value="10204">10204 - PROCESSED MEAT</option>
+                            <option value="DRY">DRY FOOD</option>
+                            <option value="BEVERAGE">BEVERAGE</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 min-w-[170px]">
+                        <span class="text-xs font-bold text-slate-400">Trạng thái:</span>
+                        <select id="customizedStatusFilter" onchange="applyCustomizedFilters()"
+                            class="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs font-bold rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 cursor-pointer">
+                            <option value="ALL">Tất cả trạng thái</option>
+                            <option value="PASS">Đạt chuẩn (&ge; Min hoặc &ge; 10%)</option>
+                            <option value="WARN">Thiếu định mức Min</option>
+                            <option value="OOS">Hết hàng (OOS)</option>
+                            <option value="CHAIN_HAS">Store hết - Kho khác còn tồn</option>
+                            <option value="NO_TRANSACTION">No transaction (0 bán, 0 tồn)</option>
+                        </select>
+                    </div>
+
+                    <div class="relative flex-1 min-w-[200px]">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="customizedSearchInput" oninput="applyCustomizedFilters()"
+                            placeholder="Tìm mã SKU, barcode, tên sản phẩm, quầy..."
+                            class="w-full bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 text-xs rounded-xl pl-8 pr-3 py-1.5 focus:outline-none focus:border-emerald-500">
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="resetCustomizedFilters()"
+                        class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold border border-slate-700 transition cursor-pointer">
+                        <i class="fa-solid fa-rotate-left mr-1"></i> Đặt Lại
+                    </button>
+                    <span id="customizedItemCountBadge" class="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1.5 rounded-xl border border-emerald-500/20">
+                        0 mặt hàng
+                    </span>
+                </div>
+            </div>
+
+            <!-- 4. Interactive Data Table -->
+            <div class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead>
+                            <tr class="bg-slate-900/90 text-slate-300 border-b border-slate-800 text-[11px] uppercase tracking-wider select-none">
+                                <th class="py-2.5 px-3 font-bold text-center w-12">STT</th>
+                                <th class="py-2.5 px-3 font-bold cursor-pointer" onclick="sortCustomizedTable('itemNo')">Mã Hàng <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold">Mã Phụ / Barcode</th>
+                                <th class="py-2.5 px-3 font-bold cursor-pointer" onclick="sortCustomizedTable('name')">Tên Sản Phẩm <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold">Quầy / Ngành</th>
+                                <th class="py-2.5 px-3 font-bold text-center">Store</th>
+                                <th class="py-2.5 px-3 font-bold text-center w-14">ĐVT</th>
+                                <th class="py-2.5 px-3 font-bold text-right cursor-pointer" onclick="sortCustomizedTable('qty')">Tồn SOH <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold text-right cursor-pointer" onclick="sortCustomizedTable('monthlyQty')">Bán TB Tháng <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold text-right cursor-pointer" onclick="sortCustomizedTable('minStock')">Định Mức Min <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold text-right cursor-pointer" onclick="sortCustomizedTable('ratePercent')">Tỷ Lệ Tồn (%) <i class="fa-solid fa-sort ml-1 text-[9px] text-slate-500"></i></th>
+                                <th class="py-2.5 px-3 font-bold text-center">Trạng Thái Detention</th>
+                            </tr>
+                        </thead>
+                        <tbody id="customizedTableBody" class="divide-y divide-slate-800/60 font-medium">
+                            <!-- Populated via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Pagination Footer -->
+                <div class="px-4 py-3 bg-slate-900/60 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div id="customizedPaginationInfo" class="text-slate-400">
+                        Hiển thị 0 trong tổng số 0 dòng
+                    </div>
+                    <div id="customizedPaginationBtns" class="flex items-center gap-1.5">
+                        <!-- Populated via JS -->
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ======================================================================
+             SCREEN 7: MÀN HÌNH ĐỘC LẬP DATA MANAGER & UPLOAD
              ====================================================================== -->
         <section id="detentionViewData" class="detention-tab-content space-y-4" style="display: none;">
             <div class="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
@@ -1501,10 +1686,10 @@
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="loadDetentionDefaultSeedData()"
+                    <button type="button" onclick="recalculateCustomizedSheet()"
                         class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold transition cursor-pointer flex items-center gap-2 shadow-md">
-                        <i class="fa-solid fa-wand-magic-sparkles"></i>
-                        <span>Nạp Bộ Dữ Liệu Chuẩn Mẫu (Quick Seed)</span>
+                        <i class="fa-solid fa-arrows-rotate"></i>
+                        <span>Tính Toán Lại Sheet Detention</span>
                     </button>
                     <button type="button" onclick="clearDetentionDatabase()"
                         class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-900/40 text-slate-300 hover:text-rose-300 text-xs font-bold transition cursor-pointer border border-slate-700 hover:border-rose-700/50 flex items-center gap-1.5">
@@ -1619,7 +1804,7 @@
                     <i class="fa-solid fa-server text-emerald-400"></i>
                     Tình Trạng Kho Dữ Liệu Trình Duyệt (IndexedDB: quickapp_detention_db)
                 </h4>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                     <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
                         <div class="text-slate-400 text-[10px] uppercase font-bold">Bảng Onhand (store_onhand)</div>
                         <div class="text-base font-bold text-white mt-1" id="dbCountOnhand">0 records</div>
@@ -1627,6 +1812,10 @@
                     <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
                         <div class="text-slate-400 text-[10px] uppercase font-bold">Bảng Bán Hàng (store_sales)</div>
                         <div class="text-base font-bold text-white mt-1" id="dbCountSales">0 records</div>
+                    </div>
+                    <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                        <div class="text-slate-400 text-[10px] uppercase font-bold">Sheet Customized (store_customized)</div>
+                        <div class="text-base font-bold text-emerald-400 mt-1" id="dbCountCustomized">0 records</div>
                     </div>
                     <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
                         <div class="text-slate-400 text-[10px] uppercase font-bold">Bảng MTC &amp; KPI (store_mtc)</div>
