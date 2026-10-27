@@ -743,7 +743,49 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     assert.equal(typeof detentionContext.window.applyTopCatFilters, 'function');
     assert.equal(typeof detentionContext.window.applyTotalProdFilters, 'function');
     assert.equal(typeof detentionContext.window.setMtcRule, 'function');
+    assert.equal(typeof detentionContext.window.handleMtcStoreCardClick, 'function');
     assert.equal(typeof detentionContext.window.exportDetentionActiveReportToExcel, 'function');
 });
 
+test('MTC report retrieves Montclair NCC items with status None, applies Regional exclusion rules (Hanoi excl RHCM, HCM excl RHN), and sorts store pass rates descending', () => {
+    const detentionScript = readScript('js_module_detention.html');
 
+    // 1. Verify Montclair supplier items, Purchasing Status None, and Regional column
+    assert.match(detentionScript, /DEFAULT_MONTCLAIR_MTC_ITEMS/);
+    assert.match(detentionScript, /vendor:\s*['"]Công Ty TNHH Montclair['"]/);
+    assert.match(detentionScript, /status:\s*['"]None['"]/);
+    assert.match(detentionScript, /regional:\s*['"]RHCM['"]/);
+    assert.match(detentionScript, /regional:\s*['"]RHN['"]/);
+
+    // 2. Verify Regional rule: Hanoi excl RHCM, HCM excl RHN
+    assert.match(detentionScript, /isHana\s*\?\s*\(reg\s*!==\s*['"]RHCM['"]\)\s*:\s*\(reg\s*!==\s*['"]RHN['"]\)/);
+
+    // 3. Verify SOH and Sales data join from IndexedDB
+    assert.match(detentionScript, /buildLiveMtcItems\(sohList,\s*saleList\)/);
+    assert.match(detentionScript, /getDbAll\(['"]store_onhand['"]\)/);
+    assert.match(detentionScript, /getDbAll\(['"]store_sales['"]\)/);
+
+    // 4. Verify store pass rates sorted descending (từ cao xuống thấp)
+    assert.match(detentionScript, /storeStats\.sort\(\(a,\s*b\)\s*=>\s*b\.passRate\s*-\s*a\.passRate\)/);
+
+    // 5. Verify store card click handler & Excel export
+    assert.match(detentionScript, /window\.handleMtcStoreCardClick\s*=/);
+    assert.match(detentionScript, /MTC_Montclair_Report/);
+
+    // 6. Test sandbox logic
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    assert.equal(typeof detentionContext.window.handleMtcStoreCardClick, 'function');
+});
