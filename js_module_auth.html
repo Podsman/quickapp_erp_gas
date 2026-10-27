@@ -614,50 +614,312 @@
                     }
                 }
 
-                // 8. REAL TODAY TASKS CONTROLLER
+                // 8. REAL TODAY TASKS CONTROLLER (SWIPE-TO-DELETE & STORE ISOLATION)
                 const DEFAULT_TASKS = [
-                    { id: 1, title: 'Kiểm kê hàng tồn quầy', time: '02h 45m', progress: 90, sub: '4 • 16 sản phẩm' },
-                    { id: 2, title: 'Xử lý đơn giao hàng hôm nay', time: '04h 55m', progress: 50, sub: '4 • 3 đơn chờ' },
-                    { id: 3, title: 'In tem giá các mặt hàng mới', time: '01h 30m', progress: 10, sub: '16 • Kệ thực phẩm' }
+                    { id: 1, title: 'Kiểm kê hàng tồn quầy', time: '02h 45m', progress: 90, sub: '4 • 16 sản phẩm', store: 'RGSTBP' },
+                    { id: 2, title: 'Xử lý đơn giao hàng hôm nay', time: '04h 55m', progress: 50, sub: '4 • 3 đơn chờ', store: 'RGSTBP' },
+                    { id: 3, title: 'In tem giá các mặt hàng mới', time: '01h 30m', progress: 10, sub: '16 • Kệ thực phẩm', store: 'RGSTBP' }
                 ];
 
-                function getStoredTasks() {
+                function getActiveStoreForTasks() {
+                    let s = '';
+                    try {
+                        if (window.currentUser && window.currentUser.store) {
+                            s = window.currentUser.store;
+                        } else if (window.currentUserStore) {
+                            s = window.currentUserStore;
+                        } else if (localStorage.getItem('currentStore')) {
+                            s = localStorage.getItem('currentStore');
+                        } else if (localStorage.getItem('userStore')) {
+                            s = localStorage.getItem('userStore');
+                        }
+                    } catch(e) {}
+                    s = String(s || 'RGSTBP').trim().toUpperCase();
+                    return s;
+                }
+
+                function getAllStoredTasks() {
                     try {
                         const raw = localStorage.getItem('quickapp_hub_tasks');
-                        if (raw) return JSON.parse(raw);
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            if (Array.isArray(parsed)) {
+                                return parsed.map(t => ({
+                                    ...t,
+                                    store: String(t.store || 'RGSTBP').trim().toUpperCase()
+                                }));
+                            }
+                        }
                     } catch(e) {}
                     localStorage.setItem('quickapp_hub_tasks', JSON.stringify(DEFAULT_TASKS));
                     return DEFAULT_TASKS;
+                }
+
+                function getStoredTasks(filterByStore = true) {
+                    const all = getAllStoredTasks();
+                    if (!filterByStore) return all;
+                    const curStore = getActiveStoreForTasks();
+                    if (curStore === 'ALL' || curStore === 'ADMIN') {
+                        return all;
+                    }
+                    return all.filter(t => (t.store || 'RGSTBP').toUpperCase() === curStore);
+                }
+
+                let _isHubTaskSwiping = false;
+
+                function closeAllHubTaskSwipes(exceptId = null) {
+                    document.querySelectorAll('.hub-task-swipe-item').forEach(item => {
+                        const id = Number(item.getAttribute('data-task-id'));
+                        if (id !== exceptId && item.getAttribute('data-swiped') === 'true') {
+                            item.setAttribute('data-swiped', 'false');
+                            const front = item.querySelector('.hub-task-swipe-front');
+                            if (front) {
+                                front.style.transform = 'translateX(0px)';
+                            }
+                        }
+                    });
+                }
+
+                function hubToggleTaskSwipe(id) {
+                    const item = document.querySelector(`.hub-task-swipe-item[data-task-id="${id}"]`);
+                    if (!item) return;
+                    const isSwiped = item.getAttribute('data-swiped') === 'true';
+                    if (isSwiped) {
+                        item.setAttribute('data-swiped', 'false');
+                        const front = item.querySelector('.hub-task-swipe-front');
+                        if (front) front.style.transform = 'translateX(0px)';
+                    } else {
+                        closeAllHubTaskSwipes(id);
+                        item.setAttribute('data-swiped', 'true');
+                        const front = item.querySelector('.hub-task-swipe-front');
+                        if (front) front.style.transform = 'translateX(-72px)';
+                    }
+                }
+
+                function hubHandleTaskClick(event, id) {
+                    const item = document.querySelector(`.hub-task-swipe-item[data-task-id="${id}"]`);
+                    if (item && item.getAttribute('data-swiped') === 'true') {
+                        if (event) event.stopPropagation();
+                        hubToggleTaskSwipe(id);
+                        return;
+                    }
+                    if (_isHubTaskSwiping) return;
+                    if (typeof openHubTaskAudit === 'function') {
+                        openHubTaskAudit(id);
+                    }
+                }
+
+                function attachHubTaskSwipeHandlers() {
+                    const items = document.querySelectorAll('.hub-task-swipe-item');
+                    items.forEach(item => {
+                        const front = item.querySelector('.hub-task-swipe-front');
+                        const id = Number(item.getAttribute('data-task-id'));
+                        if (!front) return;
+
+                        let startX = 0;
+                        let startY = 0;
+                        let currentTranslate = 0;
+                        let isDragging = false;
+                        let isHorizontal = false;
+
+                        // Touch gestures for mobile/tablet
+                        front.addEventListener('touchstart', function(e) {
+                            if (e.touches.length !== 1) return;
+                            startX = e.touches[0].clientX;
+                            startY = e.touches[0].clientY;
+                            const isSwiped = item.getAttribute('data-swiped') === 'true';
+                            currentTranslate = isSwiped ? -72 : 0;
+                            front.classList.add('no-transition');
+                            isDragging = true;
+                            isHorizontal = false;
+                            _isHubTaskSwiping = false;
+                        }, { passive: true });
+
+                        front.addEventListener('touchmove', function(e) {
+                            if (!isDragging || e.touches.length !== 1) return;
+                            const touchX = e.touches[0].clientX;
+                            const touchY = e.touches[0].clientY;
+                            const deltaX = touchX - startX;
+                            const deltaY = touchY - startY;
+
+                            if (!isHorizontal) {
+                                if (Math.abs(deltaX) > 8 && Math.abs(deltaX) > Math.abs(deltaY)) {
+                                    isHorizontal = true;
+                                    _isHubTaskSwiping = true;
+                                    closeAllHubTaskSwipes(id);
+                                } else if (Math.abs(deltaY) > 8) {
+                                    isDragging = false;
+                                    front.classList.remove('no-transition');
+                                    return;
+                                }
+                            }
+
+                            if (isHorizontal) {
+                                let nextX = currentTranslate + deltaX;
+                                if (nextX < -85) nextX = -85;
+                                if (nextX > 15) nextX = 15;
+                                front.style.transform = 'translateX(' + nextX + 'px)';
+                            }
+                        }, { passive: true });
+
+                        const finishTouch = function(e) {
+                            if (!isDragging) return;
+                            isDragging = false;
+                            front.classList.remove('no-transition');
+
+                            const endX = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : startX;
+                            const deltaX = endX - startX;
+                            const effectiveOffset = currentTranslate + deltaX;
+
+                            if (effectiveOffset < -35) {
+                                item.setAttribute('data-swiped', 'true');
+                                front.style.transform = 'translateX(-72px)';
+                            } else {
+                                item.setAttribute('data-swiped', 'false');
+                                front.style.transform = 'translateX(0px)';
+                            }
+                            setTimeout(function() { _isHubTaskSwiping = false; }, 100);
+                        };
+
+                        front.addEventListener('touchend', finishTouch);
+                        front.addEventListener('touchcancel', finishTouch);
+
+                        // Mouse drag for desktop
+                        let mouseStartX = 0;
+                        let isMouseDown = false;
+                        let mouseMoved = false;
+
+                        const onMouseDown = function(e) {
+                            if (e.button !== 0) return;
+                            if (e.target.closest('button')) return;
+                            mouseStartX = e.clientX;
+                            isMouseDown = true;
+                            mouseMoved = false;
+                            const isSwiped = item.getAttribute('data-swiped') === 'true';
+                            currentTranslate = isSwiped ? -72 : 0;
+                            front.classList.add('no-transition');
+
+                            const onMouseMove = function(ev) {
+                                if (!isMouseDown) return;
+                                const deltaX = ev.clientX - mouseStartX;
+                                if (Math.abs(deltaX) > 6) {
+                                    mouseMoved = true;
+                                    _isHubTaskSwiping = true;
+                                    closeAllHubTaskSwipes(id);
+                                    let nextX = currentTranslate + deltaX;
+                                    if (nextX < -85) nextX = -85;
+                                    if (nextX > 15) nextX = 15;
+                                    front.style.transform = 'translateX(' + nextX + 'px)';
+                                }
+                            };
+
+                            const onMouseUp = function(ev) {
+                                window.removeEventListener('mousemove', onMouseMove);
+                                window.removeEventListener('mouseup', onMouseUp);
+                                if (!isMouseDown) return;
+                                isMouseDown = false;
+                                front.classList.remove('no-transition');
+
+                                if (mouseMoved) {
+                                    const deltaX = ev.clientX - mouseStartX;
+                                    const effectiveOffset = currentTranslate + deltaX;
+                                    if (effectiveOffset < -35) {
+                                        item.setAttribute('data-swiped', 'true');
+                                        front.style.transform = 'translateX(-72px)';
+                                    } else {
+                                        item.setAttribute('data-swiped', 'false');
+                                        front.style.transform = 'translateX(0px)';
+                                    }
+                                    setTimeout(function() { _isHubTaskSwiping = false; }, 100);
+                                }
+                            };
+
+                            window.addEventListener('mousemove', onMouseMove);
+                            window.addEventListener('mouseup', onMouseUp);
+                        };
+
+                        front.addEventListener('mousedown', onMouseDown);
+                    });
                 }
 
                 function renderHubTasks() {
                     const container = document.getElementById('hubTasksContainer');
                     if (!container) return;
                     
-                    const list = getStoredTasks();
+                    const curStore = getActiveStoreForTasks();
+                    const badge = document.getElementById('hubTasksStoreBadge');
+                    if (badge) badge.innerText = curStore;
+                    
+                    const list = getStoredTasks(true);
+                    if (!list || list.length === 0) {
+                        container.innerHTML = `
+                            <div class="text-center py-5 px-3 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
+                                <div class="text-xs font-semibold text-slate-500 mb-1">Chưa có công việc cho chi nhánh <span class="text-emerald-700 font-bold">${curStore}</span></div>
+                                <div class="text-[10px] text-slate-400 mb-2.5">Các tài khoản chỉ xem và tương tác với công việc cùng chi nhánh.</div>
+                                <button type="button" onclick="hubAddNewTaskPrompt()" class="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors">
+                                    <i class="fa-solid fa-plus text-[10px]"></i> Thêm công việc
+                                </button>
+                            </div>
+                        `;
+                        return;
+                    }
+                    
                     let html = '';
                     list.forEach(t => {
                         const progColor = t.progress >= 90 ? 'bg-[#047857]' : (t.progress >= 50 ? 'bg-emerald-500' : 'bg-slate-400');
+                        const safeTitle = (t.title || '').replace(/"/g, '&quot;');
+                        const safeSub = (t.sub || 'Hôm nay').replace(/"/g, '&quot;');
                         html += `
-                        <div onclick="openHubTaskAudit(${t.id})" class="hub-task-row cursor-pointer" title="Nhấn để xem Báo Cáo Tiến Độ & Audit">
-                            <div class="w-36 truncate font-bold text-slate-800">
-                                <div class="truncate">${t.title}</div>
-                                <div class="text-[9px] text-slate-400 font-normal">${t.sub || 'Hôm nay'}</div>
+                        <div class="hub-task-swipe-item" data-task-id="${t.id}" data-swiped="false">
+                            <!-- Nút Xóa xuất hiện khi gạt sang trái -->
+                            <div class="hub-task-swipe-action" onclick="event.stopPropagation(); hubDeleteTask(${t.id})" title="Xóa công việc này">
+                                <i class="fa-solid fa-trash-can text-sm mb-0.5"></i>
+                                <span class="text-[9px] font-bold uppercase tracking-wider">Xóa</span>
                             </div>
-                            <div class="text-[10px] text-slate-500 font-semibold w-14 shrink-0">${t.time}</div>
-                            <div class="flex items-center gap-2 flex-1">
-                                <span class="text-[10px] font-bold text-slate-700 w-8">${t.progress}%</span>
-                                <div class="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                    <div class="h-full ${progColor} rounded-full transition-all duration-300" style="width: ${t.progress}%;"></div>
+                            <!-- Khung công việc trượt sang trái -->
+                            <div class="hub-task-swipe-front" data-task-id="${t.id}">
+                                <div onclick="hubHandleTaskClick(event, ${t.id})" class="hub-task-row" title="Nhấn để xem Báo Cáo Tiến Độ (Gạt sang trái hoặc bấm < để xóa)">
+                                    <div class="w-36 min-w-0 truncate font-bold text-slate-800">
+                                        <div class="truncate text-xs text-slate-800">${safeTitle}</div>
+                                        <div class="text-[9px] text-slate-400 font-normal truncate">${safeSub}</div>
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 font-semibold w-14 shrink-0 text-center">${t.time || '01h 00m'}</div>
+                                    <div class="flex items-center gap-2 flex-1 min-w-[65px]">
+                                        <span class="text-[10px] font-bold text-slate-700 w-7 text-right">${t.progress}%</span>
+                                        <div class="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                            <div class="h-full ${progColor} rounded-full transition-all duration-300" style="width: ${t.progress}%;"></div>
+                                        </div>
+                                    </div>
+                                    <!-- Nút gạt / toggle xóa nhanh -->
+                                    <button type="button" class="hub-task-swipe-btn text-slate-300 hover:text-rose-500 px-1 py-0.5 transition-colors shrink-0 text-[10px]"
+                                            onclick="event.stopPropagation(); hubToggleTaskSwipe(${t.id})"
+                                            title="Gạt sang trái để xóa">
+                                        <i class="fa-solid fa-chevron-left text-[9px]"></i>
+                                    </button>
                                 </div>
                             </div>
                         </div>`;
                     });
                     container.innerHTML = html;
+                    attachHubTaskSwipeHandlers();
+                }
+
+                function hubDeleteTask(id) {
+                    const all = getAllStoredTasks();
+                    const task = all.find(x => x.id === id);
+                    const title = task ? `"${task.title}"` : 'công việc này';
+                    if (!confirm(`Bạn có chắc chắn muốn xóa ${title}?`)) return;
+
+                    const next = all.filter(x => x.id !== id);
+                    localStorage.setItem('quickapp_hub_tasks', JSON.stringify(next));
+                    renderHubTasks();
+                    if (typeof showToast === 'function') {
+                        showToast('Đã xóa công việc thành công!', 'success');
+                    }
                 }
 
                 function hubCycleTaskProgress(id) {
-                    const list = getStoredTasks();
+                    const list = getAllStoredTasks();
                     const task = list.find(x => x.id === id);
                     if (task) {
                         if (task.progress === 10) task.progress = 50;
@@ -670,33 +932,49 @@
                 }
 
                 function hubShareTasks() {
-                    const list = getStoredTasks();
-                    const summary = 'BÁO CÁO TIẾN ĐỘ CÔNG VIỆC HÔM NAY:\n' + 
+                    const curStore = getActiveStoreForTasks();
+                    const list = getStoredTasks(true);
+                    const summary = `BÁO CÁO TIẾN ĐỘ CÔNG VIỆC HÔM NAY [Chi nhánh: ${curStore}]:\n` + 
                         list.map(t => `- ${t.title}: ${t.progress}% (${t.time})`).join('\n');
                     if (navigator && navigator.clipboard) {
                         navigator.clipboard.writeText(summary);
                     }
                     if (typeof showToast === 'function') {
-                        showToast('Đã sao chép tiến độ công việc vào clipboard!', 'success');
+                        showToast(`Đã sao chép tiến độ công việc (${curStore}) vào clipboard!`, 'success');
                     }
                 }
 
                 function hubAddNewTaskPrompt() {
-                    const title = prompt('Nhập tên công việc mới:', 'Kiểm tra hạn sử dụng');
+                    const curStore = getActiveStoreForTasks();
+                    const title = prompt(`[Chi nhánh: ${curStore}] Nhập tên công việc mới:`, 'Kiểm tra hạn sử dụng');
                     if (title && title.trim()) {
-                        const list = getStoredTasks();
+                        const list = getAllStoredTasks();
                         list.push({
                             id: Date.now(),
                             title: title.trim(),
                             time: '01h 00m',
                             progress: 10,
-                            sub: 'Mới thêm'
+                            sub: 'Mới thêm',
+                            store: curStore
                         });
                         localStorage.setItem('quickapp_hub_tasks', JSON.stringify(list));
                         renderHubTasks();
-                        if (typeof showToast === 'function') showToast('Đã thêm công việc mới!', 'success');
+                        if (typeof showToast === 'function') {
+                            showToast(`Đã thêm công việc mới cho chi nhánh ${curStore}!`, 'success');
+                        }
                     }
                 }
+
+                window.getActiveStoreForTasks = getActiveStoreForTasks;
+                window.getAllStoredTasks = getAllStoredTasks;
+                window.getStoredTasks = getStoredTasks;
+                window.renderHubTasks = renderHubTasks;
+                window.hubToggleTaskSwipe = hubToggleTaskSwipe;
+                window.hubHandleTaskClick = hubHandleTaskClick;
+                window.hubDeleteTask = hubDeleteTask;
+                window.hubCycleTaskProgress = hubCycleTaskProgress;
+                window.hubShareTasks = hubShareTasks;
+                window.hubAddNewTaskPrompt = hubAddNewTaskPrompt;
 
                 // 9. REAL NOTIFICATIONS DRAWER
                 function openHubNotifications() {
@@ -1807,7 +2085,7 @@ function openHubAssignmentDetail(id) {
 let currentActiveTaskId = null;
 function openHubTaskAudit(id) {
     currentActiveTaskId = id;
-    const list = getStoredTasks();
+    const list = (typeof getAllStoredTasks === 'function') ? getAllStoredTasks() : getStoredTasks();
     const task = list.find(x => x.id === id);
     if (!task) return;
 

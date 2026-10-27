@@ -549,3 +549,114 @@ test('Config_System table and dynamic configuration are referenced on startup, c
     assert.equal(typeof salesContext.window.printSalesContractA4, 'function');
     salesContext.window.printSalesContractA4('HĐ-2026/01-METROPOLE');
 });
+
+test('Today tasks widget isolates tasks by store and provides swipe-to-delete markup and methods', () => {
+    // 1. Verify CSS styles for swipe-to-delete exist
+    const css = fs.readFileSync(path.join(__dirname, '..', 'css_base.html'), 'utf8');
+    assert.match(css, /\.hub-task-swipe-item/);
+    assert.match(css, /\.hub-task-swipe-action/);
+    assert.match(css, /\.hub-task-swipe-front/);
+    assert.match(css, /\.hub-task-swipe-btn/);
+
+    // 2. Verify HTML template contains task container and store badge
+    const hubHtml = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
+    assert.match(hubHtml, /id="hubTasksContainer"/);
+    assert.match(hubHtml, /id="hubTasksStoreBadge"/);
+
+    // 3. Verify JavaScript logic in js_module_auth.html
+    const authScript = readScript('js_module_auth.html');
+    assert.match(authScript, /function getActiveStoreForTasks/);
+    assert.match(authScript, /function getAllStoredTasks/);
+    assert.match(authScript, /function getStoredTasks/);
+    assert.match(authScript, /function renderHubTasks/);
+    assert.match(authScript, /function hubToggleTaskSwipe/);
+    assert.match(authScript, /function hubDeleteTask/);
+
+    // 4. Test logic and store isolation in a VM sandbox
+    const mockStorage = new Map();
+    let innerHtmlWritten = '';
+    const taskContext = {
+        currentUser: 'cashier_01',
+        window: {},
+        localStorage: {
+            getItem: (k) => mockStorage.get(k) || null,
+            setItem: (k, v) => mockStorage.set(k, String(v)),
+            removeItem: (k) => mockStorage.delete(k)
+        },
+        document: {
+            getElementById: (id) => {
+                if (id === 'hubTasksContainer') {
+                    return {
+                        set innerHTML(val) { innerHtmlWritten = val; },
+                        get innerHTML() { return innerHtmlWritten; }
+                    };
+                }
+                if (id === 'hubTasksStoreBadge') {
+                    return { innerText: '' };
+                }
+                return null;
+            },
+            querySelectorAll: () => []
+        },
+        confirm: () => true,
+        showToast: () => {}
+    };
+    taskContext.window = taskContext;
+
+    // Run the Section 8 snippet in VM
+    const match = authScript.match(/\/\/ 8\. REAL TODAY TASKS CONTROLLER[\s\S]*?window\.hubAddNewTaskPrompt = hubAddNewTaskPrompt;/);
+    assert.ok(match, 'Section 8 Today tasks block must be present in js_module_auth.html');
+
+    vm.createContext(taskContext);
+    vm.runInContext(match[0], taskContext);
+
+    // Initial state: default store is RGSTBP
+    assert.equal(taskContext.getActiveStoreForTasks(), 'RGSTBP');
+    const rgstbpTasks = taskContext.getStoredTasks(true);
+    assert.ok(rgstbpTasks.length >= 3);
+    assert.ok(rgstbpTasks.every(t => t.store === 'RGSTBP'));
+
+    // Render for RGSTBP: verify swipe elements are generated
+    taskContext.renderHubTasks();
+    assert.match(innerHtmlWritten, /hub-task-swipe-item/);
+    assert.match(innerHtmlWritten, /hub-task-swipe-action/);
+    assert.match(innerHtmlWritten, /hub-task-swipe-front/);
+    assert.match(innerHtmlWritten, /hubDeleteTask/);
+
+    // Switch store to S01_17
+    taskContext.window.currentUserStore = 'S01_17';
+    assert.equal(taskContext.getActiveStoreForTasks(), 'S01_17');
+
+    // S01_17 currently has 0 tasks: ensure complete isolation from RGSTBP
+    const s01Tasks = taskContext.getStoredTasks(true);
+    assert.equal(s01Tasks.length, 0);
+
+    // Add a task for S01_17
+    const all = taskContext.getAllStoredTasks();
+    all.push({
+        id: 9999,
+        title: 'Nhiệm vụ riêng chi nhánh S01_17',
+        time: '01h 00m',
+        progress: 20,
+        sub: 'Test isolation',
+        store: 'S01_17'
+    });
+    taskContext.localStorage.setItem('quickapp_hub_tasks', JSON.stringify(all));
+
+    // Verify S01_17 now sees only its task
+    const s01Updated = taskContext.getStoredTasks(true);
+    assert.equal(s01Updated.length, 1);
+    assert.equal(s01Updated[0].id, 9999);
+    assert.equal(s01Updated[0].store, 'S01_17');
+
+    // Switch back to RGSTBP: ensure S01_17 task 9999 is NOT visible
+    taskContext.window.currentUserStore = 'RGSTBP';
+    const rgstbpCheck = taskContext.getStoredTasks(true);
+    assert.ok(!rgstbpCheck.some(t => t.id === 9999));
+
+    // Delete task 1 from RGSTBP
+    taskContext.hubDeleteTask(1);
+    const afterDelete = taskContext.getStoredTasks(true);
+    assert.ok(!afterDelete.some(t => t.id === 1));
+});
+
