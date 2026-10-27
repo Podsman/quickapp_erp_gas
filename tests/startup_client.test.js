@@ -671,7 +671,6 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
     assert.match(modalHtml, /id="detentionWorkspaceLayer"/);
     assert.match(modalHtml, /detention-light-mode/);
-    assert.match(modalHtml, /id="detentionThemeToggleBtn"/);
     assert.match(modalHtml, /id="detentionTabBtnOverview"/);
     assert.match(modalHtml, /id="detentionTabBtnSOH"/);
     assert.match(modalHtml, /id="detentionTabBtnSale"/);
@@ -688,17 +687,28 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     assert.match(modalHtml, /id="sohPaginationBtns"/);
     assert.match(modalHtml, /id="saleTableBody"/);
     assert.match(modalHtml, /id="salePaginationBtns"/);
+    assert.match(modalHtml, /id="mtcStoreFilter"/);
+    assert.match(modalHtml, /id="mtcRegionFilter"/);
+    assert.match(modalHtml, /id="mtcOpenFilter"/);
+    assert.match(modalHtml, /id="topCatStoreFilter"/);
+    assert.match(modalHtml, /id="topCatRegionFilter"/);
+    assert.match(modalHtml, /id="topCatOpenFilter"/);
+    assert.match(modalHtml, /id="totalProdStoreFilter"/);
+    assert.match(modalHtml, /id="totalProdRegionFilter"/);
     assert.match(modalHtml, /id="hoStoreRankingTableBody"/);
 
     // 3. Verify js_module_detention.html script parsing and method exports
     const detentionScript = readScript('js_module_detention.html');
     assert.match(detentionScript, /window\.openDetentionReportWorkspace\s*=/);
     assert.match(detentionScript, /window\.closeDetentionReportWorkspace\s*=/);
-    assert.match(detentionScript, /window\.toggleDetentionTheme\s*=/);
+    assert.match(detentionScript, /window\.syncDetentionThemeWithDashboard\s*=/);
     assert.match(detentionScript, /window\.switchDetentionTab\s*=/);
     assert.match(detentionScript, /window\.switchDetentionSubReport\s*=/);
     assert.match(detentionScript, /window\.handleOverviewStoreChange\s*=/);
     assert.match(detentionScript, /window\.handleDetentionGlobalStoreChange\s*=/);
+    assert.match(detentionScript, /window\.applyMtcFilters\s*=/);
+    assert.match(detentionScript, /window\.applyTopCatFilters\s*=/);
+    assert.match(detentionScript, /window\.applyTotalProdFilters\s*=/);
     assert.match(detentionScript, /window\.handleSohFileUpload\s*=/);
     assert.match(detentionScript, /window\.handleSaleFileUpload\s*=/);
     assert.match(detentionScript, /window\.exportDetentionActiveReportToExcel\s*=/);
@@ -722,13 +732,16 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     // Assert exported global functions
     assert.equal(typeof detentionContext.window.openDetentionReportWorkspace, 'function');
     assert.equal(typeof detentionContext.window.closeDetentionReportWorkspace, 'function');
-    assert.equal(typeof detentionContext.window.toggleDetentionTheme, 'function');
+    assert.equal(typeof detentionContext.window.syncDetentionThemeWithDashboard, 'function');
     assert.equal(typeof detentionContext.window.switchDetentionTab, 'function');
     assert.equal(typeof detentionContext.window.switchDetentionSubReport, 'function');
     assert.equal(typeof detentionContext.window.handleOverviewStoreChange, 'function');
     assert.equal(typeof detentionContext.window.handleDetentionGlobalStoreChange, 'function');
     assert.equal(typeof detentionContext.window.applySohFilters, 'function');
     assert.equal(typeof detentionContext.window.applySaleFilters, 'function');
+    assert.equal(typeof detentionContext.window.applyMtcFilters, 'function');
+    assert.equal(typeof detentionContext.window.applyTopCatFilters, 'function');
+    assert.equal(typeof detentionContext.window.applyTotalProdFilters, 'function');
     assert.equal(typeof detentionContext.window.setMtcRule, 'function');
     assert.equal(typeof detentionContext.window.exportDetentionActiveReportToExcel, 'function');
 });

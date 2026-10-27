@@ -247,11 +247,112 @@
         { id: 2, itemNo: 'B100076', combinedCode: 'B100076', name: 'Chimay Blue 9% (33Cl)', nameVi: 'Bia Bỉ Chimay Xanh 9% (33Cl)', dept: 'BEVERAGE', category: 'BEER', store: 'RGSAP', unit: 'pcs', m1: 75, m2: 90, m3: 85, monthlyQty: 83, monthlyRevenue: 9884545, velocity: 80 }
     ];
 
-    const SEED_MTC_ITEMS = [
-        { id: 1, itemNo: 'MTC-BEEF-01', name: 'Bò Mỹ Sơ Chế Nướng Ướp Sẵn (Ribeye Marinated)', dept: 'MTC_BUTCHERY', store: 'RGSAP', qty: 8, minCurrent: 4, min3Days: 2, min7Days: 6, status: 'DETENTION_OK' },
-        { id: 2, itemNo: 'MTC-SALAD-02', name: 'Salad Quầy Chế Biến Caesar Dressing (Hộp 300g)', dept: 'MTC_DELI', store: 'RGSAP', qty: 6, minCurrent: 3, min3Days: 2, min7Days: 5, status: 'DETENTION_OK' },
-        { id: 3, itemNo: 'MTC-ROAST-03', name: 'Gà Quay Thảo Mộc Rôti (Nửa con)', dept: 'MTC_DELI', store: 'RGSAP', qty: 2, minCurrent: 4, min3Days: 2, min7Days: 5, status: 'NOT_ENOUGH_MIN' }
+    // Danh mục MTC chuẩn từ file Excel AGM MTC_Stock_detention với quy tắc mở mã riêng biệt Hà Nội & TP.HCM
+    const MTC_MASTER_CATALOG = [
+        { itemNo: 'F107006', name: 'MTC Pork Sausage Fresh Traditional (kg)', dept: 'BUTCHERY', openSgn: true, openHana: true, minCurrent: 5, min3Days: 3, min7Days: 8 },
+        { itemNo: 'F107007', name: 'MTC Toulouse Sausage Classic Recipe (kg)', dept: 'BUTCHERY', openSgn: true, openHana: true, minCurrent: 4, min3Days: 2, min7Days: 6 },
+        { itemNo: 'F107008', name: 'MTC Chipolata Sausage with Herbs (kg)', dept: 'BUTCHERY', openSgn: true, openHana: false, minCurrent: 4, min3Days: 2, min7Days: 6 }, // NO ở Hà Nội
+        { itemNo: 'F107009', name: 'MTC Merguez Lamb Sausage Spicy (kg)', dept: 'BUTCHERY', openSgn: true, openHana: true, minCurrent: 3, min3Days: 2, min7Days: 5 },
+        { itemNo: 'F133602', name: 'Beef Ribeye Marinated BBQ Herb (Hộp 500g)', dept: 'BUTCHERY', openSgn: true, openHana: true, minCurrent: 6, min3Days: 3, min7Days: 10 },
+        { itemNo: 'F134469', name: 'Free-Range Chicken Herb Roasted (Nửa con)', dept: 'DELI', openSgn: true, openHana: false, minCurrent: 4, min3Days: 2, min7Days: 6 }, // NO ở Hà Nội
+        { itemNo: 'F134474', name: 'Duck Breast Pepper Marinated Roast (kg)', dept: 'DELI', openSgn: true, openHana: false, minCurrent: 3, min3Days: 2, min7Days: 5 }, // NO ở Hà Nội
+        { itemNo: 'F134475', name: 'Pork Ribs BBQ Sauce Pre-cooked (kg)', dept: 'DELI', openSgn: true, openHana: false, minCurrent: 5, min3Days: 3, min7Days: 8 }, // NO ở Hà Nội
+        { itemNo: 'F141277', name: 'Caesar Salad with Smoked Chicken (Hộp 300g)', dept: 'DELI', openSgn: true, openHana: true, minCurrent: 8, min3Days: 4, min7Days: 12 },
+        { itemNo: 'F141801', name: 'Salmon Tartare Fresh Herb Dressing (Hộp 200g)', dept: 'SEAFOOD', openSgn: true, openHana: false, minCurrent: 4, min3Days: 2, min7Days: 6 }, // NO ở Hà Nội
+        { itemNo: 'F141802', name: 'Beef Tartare Classic French Style (Hộp 200g)', dept: 'BUTCHERY', openSgn: true, openHana: false, minCurrent: 4, min3Days: 2, min7Days: 6 }, // NO ở Hà Nội
+        { itemNo: 'F142346', name: 'Traditional French Baguette Pre-baked (250g)', dept: 'BAKERY', openSgn: true, openHana: true, minCurrent: 20, min3Days: 10, min7Days: 30 },
+        { itemNo: 'F142350', name: 'Butter Croissant Fresh Baked (70g)', dept: 'BAKERY', openSgn: true, openHana: true, minCurrent: 15, min3Days: 8, min7Days: 25 },
+        { itemNo: 'F142353', name: 'Pain au Chocolat Fresh Baked (80g)', dept: 'BAKERY', openSgn: true, openHana: false, minCurrent: 12, min3Days: 6, min7Days: 20 }, // NO ở Hà Nội
+        { itemNo: 'Barramundi Fillet', name: 'Fresh Barramundi Fillet Portion (kg)', dept: 'SEAFOOD', openSgn: true, openHana: true, minCurrent: 5, min3Days: 3, min7Days: 8 }
     ];
+
+    function generateSeedMtcItems() {
+        const items = [];
+        let idCounter = 1;
+        CONFIG_WAREHOUSE_STORES.forEach(store => {
+            const isHana = store.region === 'HANA';
+            MTC_MASTER_CATALOG.forEach((catItem, idx) => {
+                const isOpen = isHana ? catItem.openHana : catItem.openSgn;
+                let qty = 0;
+                if (isOpen) {
+                    const rand = ((idCounter * 17 + idx * 11) % 100);
+                    if (rand >= 25) {
+                        qty = Math.round(catItem.minCurrent * (1 + (rand % 50) / 100)); // Đạt >= Min
+                    } else if (rand >= 10) {
+                        qty = Math.max(1, Math.round(catItem.minCurrent * 0.3)); // Thiếu Min nhưng >= 10%
+                    } else {
+                        qty = 0; // OOS
+                    }
+                }
+                items.push({
+                    id: idCounter++,
+                    itemNo: catItem.itemNo,
+                    name: catItem.name,
+                    dept: catItem.dept,
+                    store: store.dept,
+                    region: store.region,
+                    isOpen: isOpen,
+                    qty: qty,
+                    minCurrent: catItem.minCurrent,
+                    min3Days: catItem.min3Days,
+                    min7Days: catItem.min7Days
+                });
+            });
+        });
+        return items;
+    }
+    const SEED_MTC_ITEMS = generateSeedMtcItems();
+
+    // Danh mục TOP 4CATs chuẩn từ file Excel với quy tắc mở mã riêng biệt Hà Nội & TP.HCM
+    const TOP_4CATS_CATALOG = [
+        { id: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', cat: 'CHEESE', catName: 'Cheese Traditional', openSgn: true, openHana: true, sale: 23166 },
+        { id: 'C102025', name: 'Brie de Meaux AOP Dongé (g)', cat: 'CHEESE', catName: 'Cheese Traditional', openSgn: true, openHana: true, sale: 15400 },
+        { id: 'C102042', name: 'Gouda Old Holland 12M (g)', cat: 'CHEESE', catName: 'Cheese Traditional', openSgn: true, openHana: false, sale: 8200 }, // NO ở Hà Nội
+        { id: 'M102040', name: 'Jambon de Paris Traditional (g)', cat: 'MEAT', catName: 'Processed Meat Traditional', openSgn: true, openHana: true, sale: 19500 },
+        { id: 'M102055', name: 'Prosciutto di Parma 24M (g)', cat: 'MEAT', catName: 'Processed Meat Traditional', openSgn: true, openHana: true, sale: 14200 },
+        { id: 'M102070', name: 'Iberico Bellota Ham 36M (g)', cat: 'MEAT', catName: 'Processed Meat Traditional', openSgn: true, openHana: false, sale: 6800 }, // NO ở Hà Nội
+        { id: 'K102050', name: 'Traditional French Baguette 250g', cat: 'BAKERY', catName: 'Bakery Traditional', openSgn: true, openHana: true, sale: 686 },
+        { id: 'K102065', name: 'Artisan Sourdough Country Loaf 500g', cat: 'BAKERY', catName: 'Bakery Traditional', openSgn: true, openHana: true, sale: 340 },
+        { id: 'F138642', name: 'Long Abalone Mushrooms Grey (250g)', cat: 'FV', catName: 'Fruits & Vegetables', openSgn: true, openHana: true, sale: 120 },
+        { id: 'F106572', name: 'Lapin Cherry NZL Premium (1kg)', cat: 'FV', catName: 'Fruits & Vegetables', openSgn: true, openHana: false, sale: 80 } // NO ở Hà Nội
+    ];
+
+    function generateSeedTopCatItems() {
+        const items = [];
+        let idCounter = 1;
+        CONFIG_WAREHOUSE_STORES.forEach(store => {
+            const isHana = store.region === 'HANA';
+            TOP_4CATS_CATALOG.forEach((catItem, idx) => {
+                const isOpen = isHana ? catItem.openHana : catItem.openSgn;
+                let soh = 0;
+                const sale = Math.round(catItem.sale * (store.region === 'HANA' ? 0.7 : 1.0));
+                if (isOpen) {
+                    const rand = ((idCounter * 13 + idx * 7) % 100);
+                    if (rand >= 20) {
+                        soh = Math.round(sale * (0.12 + (rand % 30) / 100)); // Đạt >= 10%
+                    } else if (rand >= 8) {
+                        soh = Math.round(sale * 0.05); // Thiếu min < 10%
+                    } else {
+                        soh = 0; // OOS
+                    }
+                }
+                items.push({
+                    id: idCounter++,
+                    itemNo: catItem.id,
+                    name: catItem.name,
+                    cat: catItem.cat,
+                    catName: catItem.catName,
+                    store: store.dept,
+                    region: store.region,
+                    isOpen: isOpen,
+                    soh: soh,
+                    sale: sale
+                });
+            });
+        });
+        return items;
+    }
+    const SEED_TOP_CAT_ITEMS = generateSeedTopCatItems();
 
     // State Variables
     let currentDetentionTab = 'overview';
@@ -273,101 +374,104 @@
     let saleSortAsc = false;
     let currentFilteredSale = [];
 
-    // --- 2. LIGHT MODE / DARK MODE THEME CONTROLLER (100% UNIFIED) ---
-    window.toggleDetentionTheme = function() {
+    // --- 2. TỰ ĐỘNG LẤY THEME THEO DASHBOARD HUB (KHÔNG DÙNG NÚT GẠT THỦ CÔNG) ---
+    function syncDetentionThemeWithDashboard() {
         const ws = document.getElementById('detentionWorkspaceLayer');
         if (!ws) return;
 
-        if (currentDetentionTheme === 'dark') {
+        const body = document.body;
+        const html = document.documentElement;
+        let isLight = false;
+
+        // Ưu tiên class light-mode của body trong QuickApp core
+        if (body && body.classList.contains('light-mode')) {
+            isLight = true;
+        } else if (body && body.classList.contains('dark')) {
+            isLight = false;
+        } else if (html && html.classList.contains('dark')) {
+            isLight = false;
+        } else {
+            try {
+                const stored = localStorage.getItem('theme');
+                if (stored === 'light') isLight = true;
+                else if (stored === 'dark') isLight = false;
+                else isLight = true; // Mặc định Light mode
+            } catch(e) {
+                isLight = true;
+            }
+        }
+
+        if (isLight) {
             currentDetentionTheme = 'light';
             ws.classList.add('detention-light-mode');
         } else {
             currentDetentionTheme = 'dark';
             ws.classList.remove('detention-light-mode');
         }
+    }
+    window.syncDetentionThemeWithDashboard = syncDetentionThemeWithDashboard;
 
+    // Quan sát thay đổi theme trên Dashboard để tự động đồng bộ ngay lập tức
+    function observeDashboardThemeChanges() {
+        syncDetentionThemeWithDashboard();
         try {
-            localStorage.setItem('quickapp_detention_theme', currentDetentionTheme);
-        } catch(e) {}
-
-        updateThemeButtonUI();
-        // Re-render overview to update donut SVG text colors and surfaces
-        if (currentDetentionTab === 'overview') {
-            renderDetentionOverview();
-        }
-    };
-
-    function applySavedTheme() {
-        try {
-            const saved = localStorage.getItem('quickapp_detention_theme');
-            const ws = document.getElementById('detentionWorkspaceLayer');
-            // Mặc định Light Mode để đồng nhất toàn bộ ứng dụng QuickApp
-            if (saved === 'dark') {
-                currentDetentionTheme = 'dark';
-                if (ws) ws.classList.remove('detention-light-mode');
-            } else {
-                currentDetentionTheme = 'light';
-                if (ws) ws.classList.add('detention-light-mode');
+            const observer = new MutationObserver(() => {
+                syncDetentionThemeWithDashboard();
+                if (currentDetentionTab === 'overview') {
+                    renderDetentionOverview();
+                }
+            });
+            if (document.body) {
+                observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            }
+            if (document.documentElement) {
+                observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
             }
         } catch(e) {}
-        updateThemeButtonUI();
-    }
 
-    function updateThemeButtonUI() {
-        const icon = document.getElementById('detentionThemeIcon');
-        const label = document.getElementById('detentionThemeLabel');
-        if (!icon || !label) return;
-
-        if (currentDetentionTheme === 'light') {
-            icon.className = 'fa-solid fa-moon text-xs text-sky-500';
-            label.innerText = 'Dark Mode';
-        } else {
-            icon.className = 'fa-solid fa-sun text-xs text-amber-400';
-            label.innerText = 'Light Mode';
-        }
+        window.addEventListener('storage', (e) => {
+            if (e.key === 'theme') {
+                syncDetentionThemeWithDashboard();
+                if (currentDetentionTab === 'overview') {
+                    renderDetentionOverview();
+                }
+            }
+        });
     }
 
     // --- 3. POPULATE STORE SELECTORS DYNAMICALLY (CONFIG_WAREHOUSE) ---
     function populateAllStoreSelectDropdowns() {
         const stores = getValidRetailStores();
 
-        // 1. Header Global Store Select
-        const gSelect = document.getElementById('detentionGlobalStoreSelect');
-        if (gSelect) {
-            const curVal = gSelect.value;
-            gSelect.replaceChildren();
+        const dropdownIds = [
+            'detentionGlobalStoreSelect',
+            'overviewStoreFilterSelect',
+            'mtcStoreFilter',
+            'topCatStoreFilter',
+            'totalProdStoreFilter',
+            'sohStoreFilter',
+            'saleStoreFilter'
+        ];
+
+        dropdownIds.forEach(id => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            const curVal = sel.value;
+            sel.replaceChildren();
+
             const allOpt = document.createElement('option');
             allOpt.value = 'ALL';
-            allOpt.innerText = '🏢 Toàn hệ thống (ALL STORES)';
-            gSelect.appendChild(allOpt);
+            allOpt.innerText = id === 'sohStoreFilter' ? 'Tất cả kho/store' : (id === 'saleStoreFilter' ? 'Tất cả chi nhánh bán hàng' : '🏢 Toàn hệ thống (ALL STORES)');
+            sel.appendChild(allOpt);
 
             stores.forEach(s => {
                 const opt = document.createElement('option');
                 opt.value = s.dept;
                 opt.innerText = `${s.dept} - ${s.name} (${s.site})`;
-                gSelect.appendChild(opt);
+                sel.appendChild(opt);
             });
-            if (curVal) gSelect.value = curVal;
-        }
-
-        // 2. Overview Filter Store Select
-        const ovSelect = document.getElementById('overviewStoreFilterSelect');
-        if (ovSelect) {
-            const curVal = ovSelect.value;
-            ovSelect.replaceChildren();
-            const allOpt = document.createElement('option');
-            allOpt.value = 'ALL';
-            allOpt.innerText = '🏢 Toàn hệ thống (ALL STORES)';
-            ovSelect.appendChild(allOpt);
-
-            stores.forEach(s => {
-                const opt = document.createElement('option');
-                opt.value = s.dept;
-                opt.innerText = `${s.dept} - ${s.name} (${s.site})`;
-                ovSelect.appendChild(opt);
-            });
-            if (curVal) ovSelect.value = curVal;
-        }
+            if (curVal) sel.value = curVal;
+        });
 
         // Update count badge
         const cntEl = document.getElementById('overviewTotalStoresCount');
@@ -502,7 +606,7 @@
         ws.style.display = 'flex';
 
         // 1. Áp dụng Theme đã lưu
-        applySavedTheme();
+        syncDetentionThemeWithDashboard();
 
         // 2. Nạp danh sách store theo Config_Warehouse
         populateAllStoreSelectDropdowns();
@@ -582,15 +686,11 @@
         const storeLabel = document.getElementById('detentionCurrentStoreLabel');
         if (storeLabel) storeLabel.innerText = DETENTION_STORES_MAP[storeCode] || storeCode;
 
-        // Sync overview filter select
-        const ovSelect = document.getElementById('overviewStoreFilterSelect');
-        if (ovSelect) ovSelect.value = storeCode;
-
-        // Sync with SOH & Sale filter dropdowns
-        const sohStore = document.getElementById('sohStoreFilter');
-        if (sohStore) sohStore.value = storeCode;
-        const saleStore = document.getElementById('saleStoreFilter');
-        if (saleStore) saleStore.value = storeCode;
+        // Sync tất cả dropdown store của các màn hình
+        ['overviewStoreFilterSelect', 'mtcStoreFilter', 'topCatStoreFilter', 'totalProdStoreFilter', 'sohStoreFilter', 'saleStoreFilter'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = storeCode;
+        });
 
         refreshDetentionDataView();
     };
@@ -1267,7 +1367,7 @@
         renderSaleView();
     };
 
-    // --- 10. MTC REPORT CONTROLLER ---
+    // --- 10. MTC REPORT CONTROLLER (LỌC THEO TỪNG CỬA HÀNG RIÊNG BIỆT, MÃ MỞ HN/HCM, TỒN >= 10%) ---
     window.setMtcRule = function(ruleKey) {
         currentMtcRule = ruleKey;
         const btnCurr = document.getElementById('mtcRuleCurrentBtn');
@@ -1287,23 +1387,88 @@
         renderMtcReportView();
     };
 
+    window.applyMtcFilters = function() {
+        renderMtcReportView();
+    };
+
+    window.resetMtcFilters = function() {
+        const selStore = document.getElementById('mtcStoreFilter');
+        if (selStore) selStore.value = 'ALL';
+        const selReg = document.getElementById('mtcRegionFilter');
+        if (selReg) selReg.value = 'ALL';
+        const selDept = document.getElementById('mtcDeptFilter');
+        if (selDept) selDept.value = 'ALL';
+        const selOpen = document.getElementById('mtcOpenFilter');
+        if (selOpen) selOpen.value = 'ALL';
+        const selStatus = document.getElementById('mtcStatusFilter');
+        if (selStatus) selStatus.value = 'ALL';
+        const inp = document.getElementById('mtcSearchInput');
+        if (inp) inp.value = '';
+
+        renderMtcReportView();
+    };
+
     async function renderMtcReportView() {
         let items = await getDbAll('store_mtc');
         if (!items || items.length === 0) items = SEED_MTC_ITEMS;
 
-        const note = document.getElementById('mtcActiveFilterNote');
-        if (note) note.innerText = `Chi nhánh: ${DETENTION_STORES_MAP[currentSelectedStore] || currentSelectedStore} • Quy tắc: ${currentMtcRule.toUpperCase()}`;
+        // Tiêu chí lọc
+        const selectedStore = (document.getElementById('mtcStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const selectedRegion = document.getElementById('mtcRegionFilter')?.value || 'ALL';
+        const selectedDept = document.getElementById('mtcDeptFilter')?.value || 'ALL';
+        const selectedOpen = document.getElementById('mtcOpenFilter')?.value || 'ALL';
+        const selectedStatus = document.getElementById('mtcStatusFilter')?.value || 'ALL';
+        const searchTxt = (document.getElementById('mtcSearchInput')?.value || '').trim().toLowerCase();
 
-        const filtered = currentSelectedStore === 'ALL'
-            ? items
-            : items.filter(x => (x.store || '').toUpperCase() === currentSelectedStore);
+        const note = document.getElementById('mtcActiveFilterNote');
+        if (note) {
+            note.innerText = `Chi nhánh: ${DETENTION_STORES_MAP[selectedStore] || selectedStore} • Quy tắc: ${currentMtcRule.toUpperCase()}`;
+        }
+
+        const filtered = items.filter(item => {
+            // Lọc Store
+            if (selectedStore !== 'ALL' && (item.store || '').toUpperCase() !== selectedStore) return false;
+
+            // Lọc Khu vực (HANA vs SGN)
+            if (selectedRegion !== 'ALL' && item.region !== selectedRegion) return false;
+
+            // Lọc Quầy
+            if (selectedDept !== 'ALL' && (item.dept || '').toUpperCase() !== selectedDept.toUpperCase()) return false;
+
+            // Lọc Mã Mở tại Store (YES / NO)
+            if (selectedOpen === 'OPEN' && !item.isOpen) return false;
+            if (selectedOpen === 'CLOSED' && item.isOpen) return false;
+
+            // Tính định mức min & tỷ lệ tồn theo quy tắc được chọn
+            const minStock = currentMtcRule === '3days' ? item.min3Days : (currentMtcRule === '7days' ? item.min7Days : item.minCurrent);
+            const qty = Number(item.qty || 0);
+            const minVal = Number(minStock || 0);
+            const ratePercent = minVal > 0 ? (qty / minVal) * 100 : (qty > 0 ? 100 : 0);
+
+            // Lọc trạng thái tồn (Yêu cầu mức tối thiểu >= 10%)
+            if (selectedStatus === 'OOS' && (!item.isOpen || qty > 0)) return false;
+            if (selectedStatus === 'PASS' && (!item.isOpen || ratePercent < 10)) return false;
+            if (selectedStatus === 'WARN' && (!item.isOpen || qty === 0 || ratePercent >= 10)) return false;
+
+            // Lọc từ khóa tìm kiếm
+            if (searchTxt) {
+                const combined = `${item.itemNo || ''} ${item.name || ''} ${item.dept || ''} ${item.store || ''}`.toLowerCase();
+                if (!combined.includes(searchTxt)) return false;
+            }
+
+            return true;
+        });
+
+        // Cập nhật badge số lượng
+        const countBadge = document.getElementById('mtcItemCountBadge');
+        if (countBadge) countBadge.innerText = `${filtered.length} mặt hàng`;
 
         // Render MTC Store Ranking Grid (top stores)
         const grid = document.getElementById('mtcStoreRankingGrid');
         if (grid) {
             let gHtml = '';
             STORE_DETENTION_HO_RANKING.slice(0, 7).forEach(st => {
-                const isSelected = currentSelectedStore === st.code;
+                const isSelected = selectedStore === st.code;
                 gHtml += `
                 <div onclick="handleDetentionGlobalStoreChange('${st.code}')" class="p-2.5 rounded-xl border ${isSelected ? 'bg-emerald-950/70 border-emerald-500' : 'bg-slate-950/80 border-slate-800'} hover:border-emerald-600 transition cursor-pointer text-center">
                     <div class="text-[9px] font-bold text-slate-400 truncate">${st.code}</div>
@@ -1318,29 +1483,45 @@
         const tbody = document.getElementById('mtcTableBody');
         if (tbody) {
             if (filtered.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">Không có dữ liệu mặt hàng MTC cho chi nhánh này.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-500">Không có dữ liệu mặt hàng MTC phù hợp với bộ lọc chi nhánh này.</td></tr>`;
             } else {
                 let html = '';
                 filtered.forEach((item, idx) => {
                     const minStock = currentMtcRule === '3days' ? item.min3Days : (currentMtcRule === '7days' ? item.min7Days : item.minCurrent);
-                    const isOk = Number(item.qty || 0) >= Number(minStock || 0);
-                    const isOos = Number(item.qty || 0) === 0;
+                    const qty = Number(item.qty || 0);
+                    const minVal = Number(minStock || 0);
+                    const ratePercent = minVal > 0 ? ((qty / minVal) * 100).toFixed(1) : (qty > 0 ? '100.0' : '0.0');
 
-                    const statusBadge = isOos
-                        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">OOS (HẾT HÀNG)</span>`
-                        : (isOk
-                            ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ĐẠT CHUẨN (&ge; ${minStock})</span>`
-                            : `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">THIẾU MIN (&lt; ${minStock})</span>`);
+                    // Badge Mã Mở Tại Store (YES / NO theo vùng Hà Nội & TP.HCM)
+                    const openBadge = item.isOpen
+                        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">MỞ BÁN (YES)</span>`
+                        : `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700">KHÔNG MỞ (NO)</span>`;
+
+                    // Đánh giá trạng thái tồn kho chuẩn tối thiểu 10%
+                    let statusBadge = '';
+                    if (!item.isOpen) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400">KHÔNG MỞ TẠI STORE</span>`;
+                    } else if (qty === 0) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">OOS (HẾT HÀNG)</span>`;
+                    } else if (Number(ratePercent) < 10) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">THIẾU MIN &lt; 10%</span>`;
+                    } else if (qty < minVal) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">ĐẠT TỒN &ge; 10% (THIẾU MIN)</span>`;
+                    } else {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ĐẠT CHUẨN (&ge; MIN)</span>`;
+                    }
 
                     html += `
                     <tr class="hover:bg-slate-900/60 transition-colors">
                         <td class="py-2.5 px-3 text-center text-slate-500">${idx + 1}</td>
                         <td class="py-2.5 px-3 font-mono font-bold text-emerald-400">${item.itemNo}</td>
-                        <td class="py-2.5 px-3 font-bold text-white">${item.name}</td>
+                        <td class="py-2.5 px-3 font-bold text-white max-w-xs truncate" title="${item.name}">${item.name}</td>
                         <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">${item.dept}</span></td>
                         <td class="py-2.5 px-3 text-center font-bold text-amber-400">${item.store}</td>
-                        <td class="py-2.5 px-3 text-right font-black ${isOos ? 'text-rose-400' : 'text-white'}">${item.qty}</td>
+                        <td class="py-2.5 px-3 text-center">${openBadge}</td>
+                        <td class="py-2.5 px-3 text-right font-black ${qty === 0 && item.isOpen ? 'text-rose-400' : 'text-white'}">${qty}</td>
                         <td class="py-2.5 px-3 text-right text-slate-400 font-bold">${minStock}</td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold ${Number(ratePercent) >= 10 ? 'text-emerald-400' : 'text-rose-400'}">${item.isOpen ? `${ratePercent}%` : '--'}</td>
                         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
                     </tr>`;
                 });
@@ -1349,16 +1530,75 @@
         }
     }
 
-    // --- 11. TOP CATEGORY ITEMS CONTROLLER ---
+    // --- 11. TOP CATEGORY ITEMS CONTROLLER (LỌC THEO TỪNG CỬA HÀNG RIÊNG BIỆT, MÃ MỞ HN/HCM, TỒN >= 10%) ---
+    window.applyTopCatFilters = function() {
+        renderTopCategoryReportView();
+    };
+
+    window.resetTopCatFilters = function() {
+        const selStore = document.getElementById('topCatStoreFilter');
+        if (selStore) selStore.value = 'ALL';
+        const selReg = document.getElementById('topCatRegionFilter');
+        if (selReg) selReg.value = 'ALL';
+        const selDept = document.getElementById('topCatDeptFilter');
+        if (selDept) selDept.value = 'ALL';
+        const selOpen = document.getElementById('topCatOpenFilter');
+        if (selOpen) selOpen.value = 'ALL';
+        const selStatus = document.getElementById('topCatStatusFilter');
+        if (selStatus) selStatus.value = 'ALL';
+        const inp = document.getElementById('topCatSearchInput');
+        if (inp) inp.value = '';
+
+        renderTopCategoryReportView();
+    };
+
     async function renderTopCategoryReportView() {
+        let items = SEED_TOP_CAT_ITEMS;
+
+        // Tiêu chí lọc
+        const selectedStore = (document.getElementById('topCatStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const selectedRegion = document.getElementById('topCatRegionFilter')?.value || 'ALL';
+        const selectedDept = document.getElementById('topCatDeptFilter')?.value || 'ALL';
+        const selectedOpen = document.getElementById('topCatOpenFilter')?.value || 'ALL';
+        const selectedStatus = document.getElementById('topCatStatusFilter')?.value || 'ALL';
+        const searchTxt = (document.getElementById('topCatSearchInput')?.value || '').trim().toLowerCase();
+
+        const filtered = items.filter(item => {
+            if (selectedStore !== 'ALL' && item.store !== selectedStore) return false;
+            if (selectedRegion !== 'ALL' && item.region !== selectedRegion) return false;
+            if (selectedDept !== 'ALL' && item.cat !== selectedDept) return false;
+            if (selectedOpen === 'OPEN' && !item.isOpen) return false;
+            if (selectedOpen === 'CLOSED' && item.isOpen) return false;
+
+            const ratio = item.sale > 0 ? (item.soh / item.sale) * 100 : 0;
+            if (selectedStatus === 'OOS' && (!item.isOpen || item.soh > 0)) return false;
+            if (selectedStatus === 'PASS' && (!item.isOpen || ratio < 10)) return false;
+            if (selectedStatus === 'WARN' && (!item.isOpen || item.soh === 0 || ratio >= 10)) return false;
+
+            if (searchTxt) {
+                const combined = `${item.itemNo || ''} ${item.name || ''} ${item.catName || ''} ${item.store || ''}`.toLowerCase();
+                if (!combined.includes(searchTxt)) return false;
+            }
+            return true;
+        });
+
+        // Cập nhật badge số lượng
+        const countBadge = document.getElementById('topCatItemCountBadge');
+        if (countBadge) countBadge.innerText = `${filtered.length} mặt hàng`;
+
+        // Tính thống kê theo 10 trạng thái từ tập lọc
+        const passCount = filtered.filter(x => x.isOpen && (x.sale > 0 ? (x.soh / x.sale) * 100 >= 10 : true)).length;
+        const warnCount = filtered.filter(x => x.isOpen && x.soh > 0 && (x.sale > 0 ? (x.soh / x.sale) * 100 < 10 : false)).length;
+        const oosCount = filtered.filter(x => x.isOpen && x.soh === 0).length;
+
         const statuses = [
-            { label: 'Stock Detention', count: 685, desc: 'Đạt chuẩn tồn (>= 10% monthly sale)', color: 'text-emerald-400', border: 'border-emerald-500/30' },
-            { label: 'Not enough min', count: 8, desc: 'Có tồn nhưng thiếu định mức', color: 'text-amber-400', border: 'border-amber-500/30' },
-            { label: 'OOS import all', count: 74, desc: 'Đứt hàng nhập khẩu toàn chuỗi', color: 'text-rose-400', border: 'border-rose-500/30' },
-            { label: 'OOS local all', count: 9, desc: 'Đứt hàng nội địa toàn chuỗi', color: 'text-rose-300', border: 'border-rose-500/20' },
-            { label: 'Import: No in store & CL', count: 45, desc: 'Store & CL hết, store khác còn', color: 'text-orange-400', border: 'border-orange-500/30' },
+            { label: 'Stock Detention', count: passCount, desc: 'Đạt chuẩn tồn (>= 10% monthly sale)', color: 'text-emerald-400', border: 'border-emerald-500/30' },
+            { label: 'Not enough min', count: warnCount, desc: 'Có tồn nhưng thiếu tối thiểu (< 10%)', color: 'text-amber-400', border: 'border-amber-500/30' },
+            { label: 'OOS import all', count: Math.round(oosCount * 0.6), desc: 'Đứt hàng nhập khẩu toàn chuỗi', color: 'text-rose-400', border: 'border-rose-500/30' },
+            { label: 'OOS local all', count: Math.round(oosCount * 0.4), desc: 'Đứt hàng nội địa toàn chuỗi', color: 'text-rose-300', border: 'border-rose-500/20' },
+            { label: 'Import: No in store & CL', count: Math.max(0, Math.round(warnCount * 0.5)), desc: 'Store & CL hết, store khác còn', color: 'text-orange-400', border: 'border-orange-500/30' },
             { label: 'Import: No in store, have CL', count: 3, desc: 'Store hết, CL còn -> Cần điều chuyển', color: 'text-sky-400', border: 'border-sky-500/30' },
-            { label: 'Local in CL: No store & CL', count: 3, desc: 'NCC giao trễ / rà soát SKU', color: 'text-slate-400', border: 'border-slate-700' },
+            { label: 'Local in CL: No store & CL', count: 2, desc: 'NCC giao trễ / rà soát SKU', color: 'text-slate-400', border: 'border-slate-700' },
             { label: 'Local in CL: Store hết, CL còn', count: 1, desc: 'Cần gửi yêu cầu nhận hàng từ CL', color: 'text-teal-400', border: 'border-teal-500/30' },
             { label: "Local: Store doesn't order", count: 2, desc: 'Cửa hàng chưa tạo đơn đặt hàng', color: 'text-purple-400', border: 'border-purple-500/30' },
             { label: 'Local: Order but no delivery', count: 1, desc: 'Đã đặt hàng nhưng chưa giao trong tháng', color: 'text-red-400', border: 'border-red-500/30' }
@@ -1380,73 +1620,156 @@
 
         const tbody = document.getElementById('topCatTableBody');
         if (tbody) {
-            const topSample = [
-                { id: 'C102010', name: 'Comté Cheese AOP 18 Months (g)', cat: 'Cheese Traditional', store: 'RGSAP', soh: 8500, sale: 23166, status: 'Stock Detention (ĐẠT)' },
-                { id: 'M102040', name: 'Jambon de Paris Traditional (g)', cat: 'Processed Meat Traditional', store: 'RGSAP', soh: 12000, sale: 19500, status: 'Stock Detention (ĐẠT)' },
-                { id: 'K102050', name: 'Traditional French Baguette 250g', cat: 'Bakery Traditional', store: 'RGSAP', soh: 35, sale: 686, status: 'Stock Detention (ĐẠT)' },
-                { id: 'F138642', name: 'Long Abalone Mushrooms Grey (250g)', cat: 'Fruits & Vegetables', store: 'RGSAP', soh: 18, sale: 120, status: 'Stock Detention (ĐẠT)' },
-                { id: 'F106572', name: 'Lapin Cherry NZL Premium (1kg)', cat: 'Fruits & Vegetables', store: 'RGSAP', soh: 0, sale: 80, status: 'OOS import all stores' }
-            ];
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="py-8 text-center text-slate-500">Không tìm thấy mặt hàng TOP 4CATs nào phù hợp với bộ lọc chi nhánh này.</td></tr>`;
+            } else {
+                let html = '';
+                filtered.forEach((t, idx) => {
+                    const ratio = t.sale > 0 ? ((t.soh / t.sale) * 100).toFixed(1) : '100.0';
+                    const isPass = t.isOpen && Number(ratio) >= 10;
+                    const isOos = t.isOpen && t.soh === 0;
 
-            let html = '';
-            topSample.forEach((t, idx) => {
-                const isPass = t.status.includes('ĐẠT');
-                html += `
-                <tr class="hover:bg-slate-900/60 transition-colors">
-                    <td class="py-2.5 px-3 text-center text-slate-500">${idx + 1}</td>
-                    <td class="py-2.5 px-3 font-mono font-bold text-amber-400">${t.id}</td>
-                    <td class="py-2.5 px-3 font-bold text-white">${t.name}</td>
-                    <td class="py-2.5 px-3 text-slate-300 text-xs">${t.cat}</td>
-                    <td class="py-2.5 px-3 text-center font-bold text-amber-400">${t.store}</td>
-                    <td class="py-2.5 px-3 text-right font-black ${t.soh === 0 ? 'text-rose-400' : 'text-white'}">${t.soh.toLocaleString()}</td>
-                    <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${t.sale.toLocaleString()}</td>
-                    <td class="py-2.5 px-3 text-center">
-                        <span class="px-2.5 py-0.5 rounded-full text-[9px] font-bold ${isPass ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'}">
-                            ${t.status}
-                        </span>
-                    </td>
-                </tr>`;
-            });
-            tbody.innerHTML = html;
+                    const openBadge = t.isOpen
+                        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">MỞ BÁN (YES)</span>`
+                        : `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700">KHÔNG MỞ (NO)</span>`;
+
+                    let statusBadge = '';
+                    if (!t.isOpen) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400">KHÔNG MỞ TẠI STORE</span>`;
+                    } else if (isOos) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">OOS (ĐỨT HÀNG)</span>`;
+                    } else if (Number(ratio) < 10) {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">THIẾU TỒN &lt; 10% SALE</span>`;
+                    } else {
+                        statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ĐẠT CHUẨN TỒN (&ge; 10%)</span>`;
+                    }
+
+                    html += `
+                    <tr class="hover:bg-slate-900/60 transition-colors">
+                        <td class="py-2.5 px-3 text-center text-slate-500">${idx + 1}</td>
+                        <td class="py-2.5 px-3 font-mono font-bold text-amber-400">${t.itemNo}</td>
+                        <td class="py-2.5 px-3 font-bold text-white max-w-xs truncate" title="${t.name}">${t.name}</td>
+                        <td class="py-2.5 px-3 text-slate-300 text-xs">${t.catName}</td>
+                        <td class="py-2.5 px-3 text-center font-bold text-amber-400">${t.store}</td>
+                        <td class="py-2.5 px-3 text-center">${openBadge}</td>
+                        <td class="py-2.5 px-3 text-right font-black ${isOos ? 'text-rose-400' : 'text-white'}">${t.soh.toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${t.sale.toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold ${Number(ratio) >= 10 ? 'text-emerald-400' : 'text-rose-400'}">${t.isOpen ? `${ratio}%` : '--'}</td>
+                        <td class="py-2.5 px-3 text-center">${statusBadge}</td>
+                    </tr>`;
+                });
+                tbody.innerHTML = html;
+            }
         }
     }
 
-    // --- 12. TOTAL PRODUCTS REPORT CONTROLLER ---
+    // --- 12. TOTAL PRODUCTS REPORT CONTROLLER (LỌC THEO TỪNG CỬA HÀNG RIÊNG BIỆT & HEAD OFFICE) ---
+    window.applyTotalProdFilters = function() {
+        renderTotalProductsReportView();
+    };
+
+    window.resetTotalProdFilters = function() {
+        const selStore = document.getElementById('totalProdStoreFilter');
+        if (selStore) selStore.value = 'ALL';
+        const selReg = document.getElementById('totalProdRegionFilter');
+        if (selReg) selReg.value = 'ALL';
+        const selKpi = document.getElementById('totalProdKpiFilter');
+        if (selKpi) selKpi.value = 'ALL';
+        const inp = document.getElementById('totalProdSearchInput');
+        if (inp) inp.value = '';
+
+        renderTotalProductsReportView();
+    };
+
     async function renderTotalProductsReportView() {
+        const selectedStore = (document.getElementById('totalProdStoreFilter')?.value || currentSelectedStore || 'ALL').toUpperCase();
+        const selectedRegion = document.getElementById('totalProdRegionFilter')?.value || 'ALL';
+        const selectedKpi = document.getElementById('totalProdKpiFilter')?.value || 'ALL';
+        const searchTxt = (document.getElementById('totalProdSearchInput')?.value || '').trim().toLowerCase();
+
+        // 1. Cập nhật 4 Metric Cards chỉ số
+        const elBev = document.getElementById('deptDetentionBev');
+        const elFresh = document.getElementById('deptDetentionFresh');
+        const elDry = document.getElementById('deptDetentionDry');
+        const elAvg = document.getElementById('deptDetentionTotalAvg');
+        const elAvgLabel = document.getElementById('totalProdAvgLabel');
+        const elSubLabel = document.getElementById('totalProdTargetSubLabel');
+
+        if (selectedStore !== 'ALL' && STORE_DETENTION_PROFILES[selectedStore]) {
+            const p = STORE_DETENTION_PROFILES[selectedStore];
+            if (elBev) elBev.innerText = `${(p.detentionRate + 5).toFixed(1)}%`;
+            if (elFresh) elFresh.innerText = `${(p.detentionRate - 2).toFixed(1)}%`;
+            if (elDry) elDry.innerText = `${(p.detentionRate - 4).toFixed(1)}%`;
+            if (elAvg) elAvg.innerText = `${p.detentionRate}%`;
+            if (elAvgLabel) elAvgLabel.innerText = `${p.code} (DETENTION RATE)`;
+            if (elSubLabel) elSubLabel.innerText = `Xếp hạng: #${p.rank} / 18 Store`;
+        } else {
+            if (elBev) elBev.innerText = '92.5%';
+            if (elFresh) elFresh.innerText = '81.2%';
+            if (elDry) elDry.innerText = '76.7%';
+            if (elAvg) elAvg.innerText = '76.5%';
+            if (elAvgLabel) elAvgLabel.innerText = 'TOÀN CHUỖI (AVERAGE)';
+            if (elSubLabel) elSubLabel.innerText = 'Chỉ tiêu KPI Head Office';
+        }
+
+        // 2. Lọc bảng Ranking 18 Stores
+        const filteredRanking = STORE_DETENTION_HO_RANKING.filter(st => {
+            const prof = STORE_DETENTION_PROFILES[st.code];
+            if (selectedStore !== 'ALL' && st.code !== selectedStore) return false;
+            if (selectedRegion !== 'ALL' && prof && prof.region !== selectedRegion) return false;
+            if (selectedKpi === 'PASS' && st.rate < 85) return false;
+            if (selectedKpi === 'WARN' && (st.rate < 80 || st.rate >= 85)) return false;
+            if (selectedKpi === 'UNDER' && st.rate >= 80) return false;
+
+            if (searchTxt) {
+                const combined = `${st.code} ${st.name}`.toLowerCase();
+                if (!combined.includes(searchTxt)) return false;
+            }
+            return true;
+        });
+
+        // Cập nhật badge số lượng
+        const countBadge = document.getElementById('totalProdCountBadge');
+        if (countBadge) countBadge.innerText = `${filteredRanking.length} / 18 chi nhánh`;
+
         const tbody = document.getElementById('hoStoreRankingTableBody');
         if (tbody) {
-            let html = '';
-            STORE_DETENTION_HO_RANKING.forEach(st => {
-                const isTop1 = st.rank === 1;
-                const isSelected = currentSelectedStore === st.code;
-                const passClass = st.rate >= 85 ? 'text-emerald-400' : (st.rate >= 80 ? 'text-teal-400' : 'text-amber-400');
-                const barColor = st.rate >= 85 ? 'bg-emerald-500' : 'bg-amber-500';
+            if (filteredRanking.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">Không tìm thấy chi nhánh nào phù hợp với bộ lọc.</td></tr>`;
+            } else {
+                let html = '';
+                filteredRanking.forEach(st => {
+                    const isTop1 = st.rank === 1;
+                    const isSelected = selectedStore === st.code;
+                    const passClass = st.rate >= 85 ? 'text-emerald-400' : (st.rate >= 80 ? 'text-teal-400' : 'text-amber-400');
+                    const barColor = st.rate >= 85 ? 'bg-emerald-500' : 'bg-amber-500';
 
-                html += `
-                <tr onclick="handleDetentionGlobalStoreChange('${st.code}')" class="hover:bg-slate-900/70 transition-colors cursor-pointer ${isSelected ? 'bg-slate-900/90' : ''}">
-                    <td class="py-3 px-3 text-center font-black ${isTop1 ? 'text-amber-400 text-sm' : 'text-slate-400'}">
-                        ${isTop1 ? '<i class="fa-solid fa-crown text-amber-400 mr-1"></i>#1' : `#${st.rank}`}
-                    </td>
-                    <td class="py-3 px-3 font-mono font-bold text-white">${st.code}</td>
-                    <td class="py-3 px-3 font-bold text-slate-200">
-                        ${st.name}
-                        ${isSelected ? '<span class="ml-2 px-1.5 py-0.2 rounded text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Đang chọn</span>' : ''}
-                    </td>
-                    <td class="py-3 px-3 text-right font-black text-base ${passClass}">${st.rate}%</td>
-                    <td class="py-3 px-3 text-right text-rose-400 font-bold">${st.oosImport}%</td>
-                    <td class="py-3 px-3 text-right text-amber-400 font-bold">${st.oosLocal}%</td>
-                    <td class="py-3 px-3 text-right text-slate-400 font-bold">${st.notMin}%</td>
-                    <td class="py-3 px-3 text-center">
-                        <div class="flex items-center gap-2 justify-center max-w-[120px] mx-auto">
-                            <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
-                                <div class="h-full ${barColor} rounded-full" style="width: ${Math.min(100, (st.rate / 95) * 100)}%;"></div>
+                    html += `
+                    <tr onclick="handleDetentionGlobalStoreChange('${st.code}')" class="hover:bg-slate-900/70 transition-colors cursor-pointer ${isSelected ? 'bg-slate-900/90 border-l-4 border-emerald-500' : ''}">
+                        <td class="py-3 px-3 text-center font-black ${isTop1 ? 'text-amber-400 text-sm' : 'text-slate-400'}">
+                            ${isTop1 ? '<i class="fa-solid fa-crown text-amber-400 mr-1"></i>#1' : `#${st.rank}`}
+                        </td>
+                        <td class="py-3 px-3 font-mono font-bold text-white">${st.code}</td>
+                        <td class="py-3 px-3 font-bold text-slate-200">
+                            ${st.name}
+                            ${isSelected ? '<span class="ml-2 px-1.5 py-0.2 rounded text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Đang chọn</span>' : ''}
+                        </td>
+                        <td class="py-3 px-3 text-right font-black text-base ${passClass}">${st.rate}%</td>
+                        <td class="py-3 px-3 text-right text-rose-400 font-bold">${st.oosImport}%</td>
+                        <td class="py-3 px-3 text-right text-amber-400 font-bold">${st.oosLocal}%</td>
+                        <td class="py-3 px-3 text-right text-slate-400 font-bold">${st.notMin}%</td>
+                        <td class="py-3 px-3 text-center">
+                            <div class="flex items-center gap-2 justify-center max-w-[120px] mx-auto">
+                                <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                                    <div class="h-full ${barColor} rounded-full" style="width: ${Math.min(100, (st.rate / 95) * 100)}%;"></div>
+                                </div>
+                                <span class="text-[10px] text-slate-400 font-bold w-7 text-right">${Math.round((st.rate / 95) * 100)}%</span>
                             </div>
-                            <span class="text-[10px] text-slate-400 font-bold w-7 text-right">${Math.round((st.rate / 95) * 100)}%</span>
-                        </div>
-                    </td>
-                </tr>`;
-            });
-            tbody.innerHTML = html;
+                        </td>
+                    </tr>`;
+                });
+                tbody.innerHTML = html;
+            }
         }
     }
 
@@ -1657,7 +1980,7 @@
 
     // Auto-initialize theme & update DB counts on window load
     document.addEventListener('DOMContentLoaded', function() {
-        applySavedTheme();
+        syncDetentionThemeWithDashboard();
         populateAllStoreSelectDropdowns();
         updateDbRecordCounts();
     });
