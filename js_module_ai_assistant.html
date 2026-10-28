@@ -1357,8 +1357,11 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
       if (launcher) launcher.classList.toggle('is-open', state.isOpen);
       if (panel) {
         panel.classList.toggle('is-open', state.isOpen);
-        if (state.isOpen && state.isExpanded) {
-          panel.classList.add('is-expanded');
+        if (state.isOpen) {
+          alignPanelToLauncher();
+          if (state.isExpanded) {
+            panel.classList.add('is-expanded');
+          }
         }
         updateExpandButtonUI();
       }
@@ -1370,6 +1373,188 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         }, 350);
       }
     };
+
+    // -------------------------------------------------------------
+    // DRAG-AND-DROP SYSTEM FOR FLOATING AI LAUNCHER
+    // -------------------------------------------------------------
+    function alignPanelToLauncher() {
+      const launcher = document.getElementById('agAiLauncher');
+      const panel = document.getElementById('agAiPanel');
+      if (!launcher || !panel || typeof launcher.getBoundingClientRect !== 'function' || typeof window === 'undefined' || (window.innerWidth && window.innerWidth <= 540)) return;
+
+      const rect = launcher.getBoundingClientRect();
+      const isLeft = (rect.left + rect.width / 2) < (window.innerWidth / 2);
+      const isTop = (rect.top + rect.height / 2) < (window.innerHeight / 2);
+
+      const panelWidth = Math.min(440, (window.innerWidth || 1024) - 32);
+
+      // Căn ngang theo nửa màn hình của launcher
+      if (isLeft) {
+        const leftVal = Math.min(Math.max(16, rect.left), (window.innerWidth || 1024) - panelWidth - 16);
+        panel.style.left = leftVal + 'px';
+        panel.style.right = 'auto';
+      } else {
+        const rightVal = Math.min(Math.max(16, (window.innerWidth || 1024) - rect.right), (window.innerWidth || 1024) - panelWidth - 16);
+        panel.style.right = rightVal + 'px';
+        panel.style.left = 'auto';
+      }
+
+      // Căn dọc theo nửa trên / nửa dưới màn hình của launcher
+      if (isTop) {
+        const topVal = Math.min(Math.max(16, rect.bottom + 12), (window.innerHeight || 768) - 300);
+        panel.style.top = topVal + 'px';
+        panel.style.bottom = 'auto';
+      } else {
+        const bottomVal = Math.min(Math.max(16, (window.innerHeight || 768) - rect.top + 12), (window.innerHeight || 768) - 300);
+        panel.style.bottom = bottomVal + 'px';
+        panel.style.top = 'auto';
+      }
+    }
+
+    function initAgAiDraggable() {
+      const launcher = document.getElementById('agAiLauncher');
+      if (!launcher || typeof launcher.addEventListener !== 'function' || typeof launcher.getBoundingClientRect !== 'function' || typeof window === 'undefined') return;
+
+      let isPointerDown = false;
+      let isDragging = false;
+      let wasDragged = false;
+      let startX = 0;
+      let startY = 0;
+      let initialLeft = 0;
+      let initialTop = 0;
+      const DRAG_THRESHOLD = 6;
+
+      function applyPosition(left, top) {
+        const launcherW = launcher.offsetWidth || 64;
+        const launcherH = launcher.offsetHeight || 64;
+        const maxLeft = Math.max(0, window.innerWidth - launcherW - 8);
+        const maxTop = Math.max(0, window.innerHeight - launcherH - 8);
+
+        const clampedLeft = Math.min(Math.max(8, left), maxLeft);
+        const clampedTop = Math.min(Math.max(8, top), maxTop);
+
+        launcher.style.left = clampedLeft + 'px';
+        launcher.style.top = clampedTop + 'px';
+        launcher.style.right = 'auto';
+        launcher.style.bottom = 'auto';
+
+        // Đổi hướng tooltip nếu launcher nằm sát mép trái
+        const isNearLeftEdge = (clampedLeft + launcherW / 2) < 140;
+        launcher.classList.toggle('tooltip-on-right', isNearLeftEdge);
+
+        return { left: clampedLeft, top: clampedTop };
+      }
+
+      function restoreSavedPosition() {
+        try {
+          const saved = localStorage.getItem('quickapp_ag_ai_launcher_pos');
+          if (saved) {
+            const pos = JSON.parse(saved);
+            if (typeof pos.left === 'number' && typeof pos.top === 'number') {
+              applyPosition(pos.left, pos.top);
+            }
+          }
+        } catch (e) {
+          console.warn('[Annam AI] Không đọc được vị trí launcher đã lưu:', e);
+        }
+      }
+
+      function onPointerDown(e) {
+        if (e.type === 'mousedown' && e.button !== 0) return;
+
+        isPointerDown = true;
+        isDragging = false;
+        wasDragged = false;
+
+        const clientX = e.type.startsWith('touch') ? e.touches[0].clientX : e.clientX;
+        const clientY = e.type.startsWith('touch') ? e.touches[0].clientY : e.clientY;
+
+        startX = clientX;
+        startY = clientY;
+
+        const rect = launcher.getBoundingClientRect();
+        initialLeft = rect.left;
+        initialTop = rect.top;
+
+        window.addEventListener('mousemove', onPointerMove, { passive: false });
+        window.addEventListener('mouseup', onPointerUp, { passive: false });
+        window.addEventListener('touchmove', onPointerMove, { passive: false });
+        window.addEventListener('touchend', onPointerUp, { passive: false });
+      }
+
+      function onPointerMove(e) {
+        if (!isPointerDown) return;
+
+        const clientX = e.type.startsWith('touch') ? e.touches[0].clientX : e.clientX;
+        const clientY = e.type.startsWith('touch') ? e.touches[0].clientY : e.clientY;
+
+        const dx = clientX - startX;
+        const dy = clientY - startY;
+
+        if (!isDragging && Math.hypot(dx, dy) > DRAG_THRESHOLD) {
+          isDragging = true;
+          wasDragged = true;
+          launcher.classList.add('is-dragging');
+        }
+
+        if (isDragging) {
+          if (e.cancelable) e.preventDefault();
+          applyPosition(initialLeft + dx, initialTop + dy);
+        }
+      }
+
+      function onPointerUp() {
+        if (!isPointerDown) return;
+        isPointerDown = false;
+
+        window.removeEventListener('mousemove', onPointerMove);
+        window.removeEventListener('mouseup', onPointerUp);
+        window.removeEventListener('touchmove', onPointerMove);
+        window.removeEventListener('touchend', onPointerUp);
+
+        if (isDragging) {
+          isDragging = false;
+          launcher.classList.remove('is-dragging');
+
+          const rect = launcher.getBoundingClientRect();
+          const pos = applyPosition(rect.left, rect.top);
+          try {
+            localStorage.setItem('quickapp_ag_ai_launcher_pos', JSON.stringify(pos));
+          } catch (err) {}
+
+          if (state.isOpen) {
+            alignPanelToLauncher();
+          }
+
+          setTimeout(() => {
+            wasDragged = false;
+          }, 150);
+        }
+      }
+
+      // Chặn click mở panel nếu vừa kết thúc kéo thả
+      launcher.addEventListener('click', (e) => {
+        if (wasDragged) {
+          e.preventDefault();
+          e.stopPropagation();
+          wasDragged = false;
+          return false;
+        }
+      }, true);
+
+      launcher.addEventListener('mousedown', onPointerDown);
+      launcher.addEventListener('touchstart', onPointerDown, { passive: true });
+
+      window.addEventListener('resize', () => {
+        const rect = launcher.getBoundingClientRect();
+        if (launcher.style.left && launcher.style.top) {
+          applyPosition(rect.left, rect.top);
+          if (state.isOpen) alignPanelToLauncher();
+        }
+      });
+
+      restoreSavedPosition();
+    }
 
     function updateExpandButtonUI() {
       const btn = document.getElementById('agAiExpandBtn');
@@ -1511,6 +1696,8 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
           panel.style.setProperty('display', 'none', 'important');
         }
       }
+
+      initAgAiDraggable();
 
       console.log('[Annam AI Assistant] Đã khởi tạo Bản Doanh Nghiệp.');
     }

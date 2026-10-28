@@ -64,6 +64,54 @@ class RetailPosPreviewSmokeTest(unittest.TestCase):
             "none",
         )
 
+    def test_catalog_product_without_cached_stock_can_be_added_to_cart(self):
+        stored_carts = self.driver.execute_script("""
+            return Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .reduce((carts, key) => {
+                    carts[key] = localStorage.getItem(key);
+                    return carts;
+                }, {});
+        """)
+        self.addCleanup(self.driver.refresh)
+        self.addCleanup(self.driver.execute_script, """
+            Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .forEach(key => localStorage.removeItem(key));
+            Object.entries(arguments[0]).forEach(([key, value]) => localStorage.setItem(key, value));
+        """, stored_carts)
+        self.driver.execute_script("""
+            window.localProductCache = [{
+                i: 'F132065',
+                b: 'F132065',
+                v: 'Test product without cached stock',
+                u: 'EA',
+                pHN: 1200,
+                pHCM: 1200,
+                c2: 'Test category'
+            }];
+            window.filterRposCatalogProducts('F132065');
+        """)
+        WebDriverWait(self.driver, 5).until(
+            lambda driver: "Test product without cached stock" in driver.execute_script(
+                "return document.getElementById('rposCatalogProductGrid').textContent;"
+            )
+        )
+        self.assertIn(
+            "Tồn: —",
+            self.driver.execute_script(
+                "return document.getElementById('rposCatalogProductGrid').textContent;"
+            ),
+        )
+
+        self.driver.execute_script("window.handleRposSearch('F132065');")
+        WebDriverWait(self.driver, 5).until(
+            lambda driver: "Test product without cached stock"
+            in driver.execute_script(
+                "return document.getElementById('rposTableBody').textContent;"
+            )
+        )
+
     def test_e_invoice_controls_do_not_claim_provider_issuance(self):
         self.driver.execute_script("window.rposSignAndIssueVatInvoice();")
         self.assertIn("Chưa kết nối nhà cung cấp HĐĐT", self.driver.find_element("id", "toast").text)

@@ -857,8 +857,196 @@ test('Detention customized calculation sheet removes mock seed data and computes
 
     assert.equal(typeof detentionContext.window.recalculateCustomizedSheet, 'function');
     assert.equal(typeof detentionContext.window.exportCustomizedSheetToExcel, 'function');
+    assert.equal(typeof detentionContext.window.renderCustomizedDetentionSheetView, 'function');
     assert.equal(typeof detentionContext.window.applyCustomizedFilters, 'function');
     assert.equal(typeof detentionContext.window.resetCustomizedFilters, 'function');
 });
+
+test('Total Products report retrieves Master Data (Purchasing Status = None), excludes Montclair and Service, links to SOH and Sales, and prevents undefined% / NaN%', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+
+    // 1. Verify getMasterTotalProductsExcMtc and filter rules
+    assert.match(detentionScript, /getMasterTotalProductsExcMtc/);
+    assert.match(detentionScript, /status\s*===\s*['"]none['"]\s*\|\|\s*status\s*===\s*['"]['"]/);
+    assert.match(detentionScript, /vendor\.includes\(['"]montclair['"]\)/);
+    assert.match(detentionScript, /prodType\.includes\(['"]service['"]\)/);
+
+    // 2. Verify modal elements for Total Products detailed SKU table
+    assert.match(modalHtml, /id="totalProdSkuTableBody"/);
+    assert.match(modalHtml, /id="totalProdSkuCountBadge"/);
+    assert.match(modalHtml, /id="totalProdDetailDeptFilter"/);
+    assert.match(modalHtml, /id="totalProdDetailStatusFilter"/);
+    assert.match(modalHtml, /exportTotalProductsToExcel/);
+
+    // 3. Test VM execution: Verify window functions and profile rates
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    assert.equal(typeof detentionContext.window.exportTotalProductsToExcel, 'function');
+    assert.equal(typeof detentionContext.window.changeTotalProdPageSize, 'function');
+    assert.equal(typeof detentionContext.window.goToTotalProdPage, 'function');
+    assert.equal(typeof detentionContext.window.changeTotalProdDetailDept, 'function');
+    assert.equal(typeof detentionContext.window.changeTotalProdDetailStatus, 'function');
+
+    // 4. Verify initial store profiles have numeric rate, avoiding undefined% and NaN%
+    const profiles = detentionContext.window.STORE_DETENTION_PROFILES || {};
+    const sample = Object.values(profiles)[0];
+    assert.ok(sample);
+    assert.equal(typeof sample.rate, 'number');
+    assert.equal(typeof sample.detentionRate, 'number');
+    assert.equal(typeof sample.bevRate, 'number');
+    assert.equal(typeof sample.freshRate, 'number');
+    assert.equal(typeof sample.dryRate, 'number');
+});
+
+test('Overview tab includes 18 stores from Config_Warehouse, createSvgDonutSlice draws complete 360-deg donut without arc collapse, and normalizeStoreCode resolves warehouse/site codes', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+
+    // 1. Verify modal elements for overview
+    assert.match(modalHtml, /id="overviewStoreCardsGrid"/);
+    assert.match(modalHtml, /id="overviewChainAvgPercent"/);
+    assert.match(modalHtml, /id="overviewTopStoreBadge"/);
+    assert.match(modalHtml, /id="overviewTotalStoresCount"/);
+
+    // 2. VM execution
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    // 3. Verify createSvgDonutSlice
+    assert.equal(typeof detentionContext.window.createSvgDonutSlice, 'function');
+    const fullSlice = detentionContext.window.createSvgDonutSlice(0, 360, 28, 46, '#10b981', 'Đạt chuẩn: 100%');
+    assert.ok(fullSlice.length > 0, 'Full 360 slice should not be empty');
+    assert.match(fullSlice, /fill="#10b981"/);
+    assert.match(fullSlice, /<path d="M 50/);
+    // Arc start and end must not be identical zero-distance singularity
+    assert.doesNotMatch(fullSlice, /M 50\.00 4\.00 A 46 46 0 1 1 50\.00 4\.00/);
+
+    const emptySlice = detentionContext.window.createSvgDonutSlice(0, 0, 28, 46, '#ef4444', '0%');
+    assert.equal(emptySlice, '', '0-degree slice should return empty string');
+
+    // 4. Verify 18 stores in store profiles
+    const profiles = detentionContext.window.STORE_DETENTION_PROFILES || {};
+    const keys = Object.keys(profiles);
+    assert.equal(keys.length, 18, `Should contain exactly 18 stores, got ${keys.length}`);
+    assert.ok(profiles['SHANAMTP'], 'Should contain Store Metropolis SHANAMTP');
+    assert.ok(profiles['SHANAROC'], 'Should contain Store RoyalCity SHANAROC');
+    assert.ok(profiles['RGSTBP'], 'Should contain Store Hanoi Centre RGSTBP');
+    assert.ok(profiles['SSGNASOS'], 'Should contain Store Socar Sala SSGNASOS');
+});
+
+test('Stock On Hand retrieves selling prices according to store region (Hanoi -> Hanoi Sales Price, HCM -> Hcm Sales Price) and auto-calculates total amount', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+
+    // 1. Verify modal elements for Master Data File 5 & DB status
+    assert.match(modalHtml, /id="badgeFileMasterStatus"/);
+    assert.match(modalHtml, /id="mgrMasterDataFileInput"/);
+    assert.match(modalHtml, /id="dbCountMaster"/);
+
+    // 2. VM execution
+    const mockWindow = {};
+    const detentionContext = {
+        window: mockWindow,
+        document: {
+            addEventListener: () => {},
+            getElementById: () => null
+        },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null,
+        localStorage: {
+            getItem: () => null,
+            setItem: () => {}
+        }
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    // 3. Verify helper functions are exposed
+    assert.equal(typeof detentionContext.window.isHanoiStore, 'function');
+    assert.equal(typeof detentionContext.window.parseMasterPrice, 'function');
+    assert.equal(typeof detentionContext.window.getItemPriceForStore, 'function');
+    assert.equal(typeof detentionContext.window.registerMasterDataItem, 'function');
+    assert.equal(typeof detentionContext.window.handleMasterDataFileUpload, 'function');
+    assert.equal(typeof detentionContext.window.handleSohFileUpload, 'function');
+
+    // 4. Verify region detection
+    assert.equal(detentionContext.window.isHanoiStore('RGSTBP'), true, 'RGSTBP should be Hanoi');
+    assert.equal(detentionContext.window.isHanoiStore('SHANAMTP'), true, 'SHANAMTP should be Hanoi');
+    assert.equal(detentionContext.window.isHanoiStore('RGSAP'), false, 'RGSAP should be HCM');
+    assert.equal(detentionContext.window.isHanoiStore('RGSPMH'), false, 'RGSPMH should be HCM');
+
+    // 5. Verify price string parsing
+    assert.equal(detentionContext.window.parseMasterPrice('150.000'), 150000);
+    assert.equal(detentionContext.window.parseMasterPrice('1,500,000'), 1500000);
+    assert.equal(detentionContext.window.parseMasterPrice('47.000 VND'), 47000);
+    assert.equal(detentionContext.window.parseMasterPrice('INVALID'), 0);
+
+    // 6. Register a test product with distinct Hanoi and HCM prices
+    detentionContext.window.registerMasterDataItem(
+        'B121884',
+        'Nespresso Espresso Forte (x50)',
+        '1 - FOOD',
+        '101010401040101 - B2B',
+        'box',
+        0,
+        185000, // Hanoi Sales Price
+        165000  // Hcm Sales Price
+    );
+
+    // 7. Verify price lookup resolves Hanoi vs HCM correctly
+    const priceHanoi = detentionContext.window.getItemPriceForStore('B121884', 'RGSTBP');
+    assert.equal(priceHanoi, 185000, 'Hanoi store should retrieve Hanoi Sales Price (185,000)');
+
+    const priceHcm = detentionContext.window.getItemPriceForStore('B121884', 'RGSAP');
+    assert.equal(priceHcm, 165000, 'HCM store should retrieve Hcm Sales Price (165,000)');
+
+    // 8. Verify auto-enrichment and amount calculation for SOH row
+    const sohItemHanoi = {
+        itemNo: 'B121884',
+        store: 'RGSTBP',
+        qty: 15,
+        price: 0
+    };
+    detentionContext.window.enrichItemFromMasterData(sohItemHanoi);
+    assert.equal(sohItemHanoi.price, 185000);
+    assert.equal(sohItemHanoi.amount, 15 * 185000); // 2,775,000
+
+    const sohItemHcm = {
+        itemNo: 'B121884',
+        store: 'RGSAP',
+        qty: 25,
+        price: 0
+    };
+    detentionContext.window.enrichItemFromMasterData(sohItemHcm);
+    assert.equal(sohItemHcm.price, 165000);
+    assert.equal(sohItemHcm.amount, 25 * 165000); // 4,125,000
+});
+
+
 
 

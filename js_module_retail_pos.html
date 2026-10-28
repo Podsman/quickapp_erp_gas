@@ -145,8 +145,11 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                 const brand = String(p.br || '').trim();
                 let price = isHanoi ? (p.pHN || p.pHCM || 0) : (p.pHCM || p.pHN || 0);
                 if (typeof price === 'string') price = parseFloat(price.replace(/,/g, '')) || 0;
-                const stock = Number(p.stock ?? p.quantity);
-                if (!id || !name || !Number.isFinite(Number(price)) || Number(price) <= 0 || !Number.isFinite(stock)) continue;
+                const stockValue = p.stock ?? p.quantity;
+                const stock = stockValue === '' || stockValue === undefined || stockValue === null
+                    ? null
+                    : Number(stockValue);
+                if (!id || !name || !Number.isFinite(Number(price)) || Number(price) <= 0) continue;
                 res.push({
                     id: id,
                     barcode: p.b || id,
@@ -157,7 +160,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                     sector: p.sector || 'in_stock',
                     price: Number(price),
                     unit: unit,
-                    stock: stock,
+                    stock: Number.isFinite(stock) ? stock : null,
                     loc: `Kho ${storeDisplayName}`
                 });
             }
@@ -1071,12 +1074,15 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
         pageItems.forEach(p => {
             const qrText = p.barcode || p.code || p.id;
             const qrSvg = generateSimpleQrSvg(qrText);
+            const stockIsKnown = Number.isFinite(p.stock);
+            const stockLabel = stockIsKnown ? p.stock : '—';
+            const stockTitle = stockIsKnown ? 'Tồn kho' : 'Chưa đồng bộ tồn kho';
             html += `
                 <div class="rpos-prod-card" onclick="window.rposAddProductToCart('${p.id}')" title="Bấm để thêm vào giỏ hàng">
                     <div class="rpos-prod-qr-box" title="Mã sản phẩm: ${qrText}">
                         ${qrSvg}
                         <div class="rpos-prod-loc-badge" title="${p.loc}">${p.loc}</div>
-                        <div class="rpos-prod-stock-badge">Tồn: ${p.stock}</div>
+                        <div class="rpos-prod-stock-badge" title="${stockTitle}">Tồn: ${stockLabel}</div>
                     </div>
                     <div class="rpos-prod-code">${p.code || 'AG'}</div>
                     <div class="rpos-prod-title" title="${p.name}">${p.name}</div>

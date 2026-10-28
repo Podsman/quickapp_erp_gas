@@ -32,11 +32,22 @@
     function openReportsModal(id) {
         const el = document.getElementById(id);
         if (el) el.style.display = 'flex';
+
+        // Đảm bảo các bảng dữ liệu báo cáo & thuế trong Google Sheets đã được khởi tạo
+        if (isReportsBackendMode() && !window._reportsSheetsInitialized) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(() => { window._reportsSheetsInitialized = true; })
+                .setupReportsBackend(token);
+        }
     }
 
     function closeReportsModal(id) {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
+        if (window.SequentialModalManager && typeof window.SequentialModalManager.notifyClosed === 'function') {
+            window.SequentialModalManager.notifyClosed(id);
+        }
     }
 
     // --- 1. BÁO CÁO DOANH THU THEO MỐC THỜI GIAN ---
@@ -272,8 +283,18 @@
         if (!tbody) return;
         if (slowInventoryData.length === 0) {
             tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Kho hàng hiện tại an toàn, không có mã cận date hoặc đọng vốn nghiêm trọng.</td></tr>`;
+            if (document.getElementById('reportsSlowNearExpKpi')) document.getElementById('reportsSlowNearExpKpi').innerText = '0 mặt hàng (0 ₫)';
+            if (document.getElementById('reportsSlowDeadStockKpi')) document.getElementById('reportsSlowDeadStockKpi').innerText = '0 mặt hàng (0 ₫)';
             return;
         }
+        const redItems = slowInventoryData.filter(s => s.level === 'RED');
+        const redCapital = redItems.reduce((a, b) => a + (Number(b.capital) || 0), 0);
+        const amberItems = slowInventoryData.filter(s => s.level !== 'RED');
+        const amberCapital = amberItems.reduce((a, b) => a + (Number(b.capital) || 0), 0);
+
+        if (document.getElementById('reportsSlowNearExpKpi')) document.getElementById('reportsSlowNearExpKpi').innerText = `${redItems.length} mặt hàng (${fmtVND(redCapital)})`;
+        if (document.getElementById('reportsSlowDeadStockKpi')) document.getElementById('reportsSlowDeadStockKpi').innerText = `${amberItems.length} mặt hàng (${fmtVND(amberCapital)})`;
+
         tbody.innerHTML = slowInventoryData.map((s, i) => {
             const badge = s.level === 'RED'
                 ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Cực kỳ khẩn cấp</span>'
@@ -365,15 +386,1097 @@
 
     function exportUnifiedEnterpriseExcel() {
         if (typeof showToast === 'function') {
-            showToast('Đang kết xuất toàn bộ Workbook Báo Cáo Doanh Thu, Lãi Gộp & Chi Nhánh ra file Excel...', 'info');
+            showToast('Đang kết xuất toàn bộ Workbook Báo Cáo Doanh Thu, Lãi Gộp, Tài Chính & Thuế ra file Excel...', 'info');
         }
         setTimeout(() => {
             if (typeof downloadExcel === 'function') {
                 downloadExcel();
+            } else if (typeof XLSX !== 'undefined') {
+                const wb = XLSX.utils.book_new();
+                const ws = XLSX.utils.aoa_to_sheet([
+                    ['CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE'],
+                    ['TRUNG TÂM BÁO CÁO & PHÂN TÍCH ERP TOÀN DIỆN'],
+                    ['Mã số thuế: 0102345678'],
+                    ['Ngày xuất:', new Date().toLocaleString('vi-VN')],
+                    [],
+                    ['Hệ thống gồm: Báo cáo Doanh thu, Lãi gộp, Tồn kho, BCTC Mẫu B01, B02, B03 và Tờ khai thuế TT80']
+                ]);
+                XLSX.utils.book_append_sheet(wb, ws, 'TongHop_ERP');
+                XLSX.writeFile(wb, 'Annam_BaoCao_ERP_TaiChinh_' + new Date().toISOString().split('T')[0] + '.xlsx');
+                if (typeof showToast === 'function') showToast('Đã tải xuống file Excel Báo Cáo Phân Tích Toàn Diện!', 'success');
             } else if (typeof showToast === 'function') {
                 showToast('Đã tải xuống file Excel Báo Cáo Phân Tích Toàn Diện!', 'success');
             }
         }, 600);
+    }
+
+    // --- 6. BÁO CÁO DOANH THU ĐA KÊNH & THU NGÂN ---
+    function openReportsOmnichannelModal() {
+        openReportsModal('reportsOmnichannelModal');
+        loadOmnichannelData();
+    }
+
+    function loadOmnichannelData() {
+        const branch = document.getElementById('omniBranchFilter')?.value || 'ALL';
+        const period = document.getElementById('omniPeriodFilter')?.value || 'MONTH';
+        const pContainer = document.getElementById('omniPaymentBreakdown');
+        const cTbody = document.getElementById('omniCashierTableBody');
+
+        if (pContainer) pContainer.innerHTML = '<div class="text-center py-6 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang phân tích cơ cấu kênh thanh toán...</div>';
+        if (cTbody) cTbody.innerHTML = '<tr><td colspan="4" class="text-center py-6 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp doanh số thu ngân...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (cTbody) cTbody.innerHTML = `<tr><td colspan="4" class="text-center py-6 text-rose-500">${res?.message || 'Không thể tải báo cáo.'}</td></tr>`;
+                        return;
+                    }
+                    renderOmnichannelData(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (cTbody) cTbody.innerHTML = `<tr><td colspan="4" class="text-center py-6 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .reportsGetOmnichannelRevenue(period, branch, token);
+            return;
+        }
+
+        // Preview fallback
+        setTimeout(() => {
+            renderOmnichannelData({
+                grandTotal: 0,
+                channels: [
+                    { name: 'Bán lẻ tại quầy POS', orders: 0, revenue: 0, pct: '0.0%' },
+                    { name: 'Bán sỉ & Hợp đồng B2B', orders: 0, revenue: 0, pct: '0.0%' },
+                    { name: 'Giao hàng Hotline & Online', orders: 0, revenue: 0, pct: '0.0%' }
+                ],
+                payments: [
+                    { name: 'Tiền mặt tại két (TK 111)', amount: 0, count: 0, pct: '0.0%' },
+                    { name: 'Chuyển khoản VietQR (TK 112)', amount: 0, count: 0, pct: '0.0%' },
+                    { name: 'Thẻ POS / Visa / Master', amount: 0, count: 0, pct: '0.0%' },
+                    { name: 'Công nợ gối đầu (TK 131)', amount: 0, count: 0, pct: '0.0%' }
+                ],
+                cashiers: []
+            });
+        }, 200);
+    }
+
+    function renderOmnichannelData(data) {
+        if (!data) return;
+        if (document.getElementById('omniKpiTotal')) document.getElementById('omniKpiTotal').innerText = fmtVND(data.grandTotal);
+        const posChan = data.channels?.find(c => c.name.includes('POS')) || { revenue: 0, pct: '0%' };
+        const b2bChan = data.channels?.find(c => c.name.includes('B2B')) || { revenue: 0, pct: '0%' };
+        const qrPay = data.payments?.find(p => p.name.includes('QR')) || { amount: 0, pct: '0%' };
+        const cardPay = data.payments?.find(p => p.name.includes('Thẻ')) || { amount: 0, pct: '0%' };
+
+        if (document.getElementById('omniKpiPos')) document.getElementById('omniKpiPos').innerText = `${fmtVND(posChan.revenue)} (${posChan.pct})`;
+        if (document.getElementById('omniKpiB2b')) document.getElementById('omniKpiB2b').innerText = `${fmtVND(b2bChan.revenue)} (${b2bChan.pct})`;
+        if (document.getElementById('omniKpiDigital')) document.getElementById('omniKpiDigital').innerText = `${fmtVND(qrPay.amount + cardPay.amount)} (${(Math.round(((qrPay.amount + cardPay.amount) / (data.grandTotal || 1)) * 1000) / 10)}%)`;
+
+        const pContainer = document.getElementById('omniPaymentBreakdown');
+        if (pContainer) {
+            if (!Array.isArray(data.payments) || data.payments.length === 0) {
+                pContainer.innerHTML = '<div class="text-center py-6 text-slate-400">Chưa có dữ liệu kênh thanh toán trong kỳ.</div>';
+            } else {
+                pContainer.innerHTML = data.payments.map(p => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="flex items-center justify-between text-xs mb-1">
+                        <span class="font-bold text-slate-800">${p.name}</span>
+                        <span class="font-mono font-bold text-emerald-700">${fmtVND(p.amount)} (${p.pct})</span>
+                    </div>
+                    <div class="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                        <div class="bg-emerald-600 h-2 rounded-full" style="width: ${p.pct};"></div>
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-1 flex justify-between">
+                        <span>Số giao dịch: ${(p.count || 0).toLocaleString()} đơn</span>
+                        <span>Tỷ trọng: ${p.pct}</span>
+                    </div>
+                </div>
+            `).join('');
+            }
+        }
+
+        const cTbody = document.getElementById('omniCashierTableBody');
+        if (cTbody) {
+            if (!Array.isArray(data.cashiers) || data.cashiers.length === 0) {
+                cTbody.innerHTML = '<tr><td colspan="4" class="text-center py-6 text-slate-400">Chưa có giao dịch thu ngân trong kỳ.</td></tr>';
+            } else {
+                cTbody.innerHTML = data.cashiers.map((c, i) => `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="p-2.5 font-bold text-slate-800 flex items-center gap-2">
+                        <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-black">${i + 1}</span>
+                        <span>${c.staff}</span>
+                    </td>
+                    <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${c.branch === 'Hà Nội' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-cyan-50 text-cyan-700 border border-cyan-200'}">${c.branch}</span></td>
+                    <td class="p-2.5 text-right font-mono font-bold text-slate-700">${(c.orders || 0).toLocaleString()}</td>
+                    <td class="p-2.5 text-right font-mono font-black text-emerald-700">${fmtVND(c.revenue)}</td>
+                </tr>
+            `).join('');
+        }
+    }
+
+    function exportOmnichannelExcel() {
+        if (typeof XLSX === 'undefined') {
+            if (typeof showToast === 'function') showToast('Thư viện ExcelJS đang nạp...', 'info');
+            return;
+        }
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('omniCashierTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'DoanhThu_ThuNgan');
+        XLSX.writeFile(wb, 'BaoCao_DoanhThu_DaKenh_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Báo Cáo Doanh Thu Đa Kênh!', 'success');
+    }
+
+    // --- 7. BÁO CÁO TUỔI NỢ (AGING REPORT) ---
+    function openReportsDebtAgingModal() {
+        openReportsModal('reportsDebtAgingModal');
+        loadDebtAgingData();
+    }
+
+    function loadDebtAgingData() {
+        const partnerType = document.getElementById('debtPartnerFilter')?.value || 'CUSTOMER';
+        const tbody = document.getElementById('debtAgingTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán phân loại tuổi nợ đối tác...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải tuổi nợ.'}</td></tr>`;
+                        return;
+                    }
+                    renderDebtAgingTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .reportsGetDebtAging(partnerType, token);
+            return;
+        }
+
+        // Preview fallback
+        setTimeout(() => {
+            renderDebtAgingTable({
+                kpis: { totalReceivable: 0, totalPayable: 0, totalOverdue: 0, totalDebtors: 0 },
+                items: []
+            });
+        }, 200);
+    }
+
+    function renderDebtAgingTable(data) {
+        if (!data) return;
+        if (document.getElementById('debtKpiReceivable')) document.getElementById('debtKpiReceivable').innerText = fmtVND(data.kpis?.totalReceivable);
+        if (document.getElementById('debtKpiCurrent')) document.getElementById('debtKpiCurrent').innerText = fmtVND(data.items?.reduce((a, b) => a + (b.current || 0), 0));
+        if (document.getElementById('debtKpiOverdue3090')) document.getElementById('debtKpiOverdue3090').innerText = fmtVND(data.items?.reduce((a, b) => a + (b.overdue30 || 0) + (b.overdue60 || 0), 0));
+        if (document.getElementById('debtKpiBadDebt')) document.getElementById('debtKpiBadDebt').innerText = fmtVND(data.items?.reduce((a, b) => a + (b.overdue90 || 0), 0));
+
+        const tbody = document.getElementById('debtAgingTableBody');
+        if (!tbody) return;
+        if (!data.items || data.items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-8 text-slate-400">Không có công nợ đối tác nào trong danh mục này.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = data.items.map((it, idx) => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
+                <td class="p-3 font-mono font-bold text-blue-800">${it.code}</td>
+                <td class="p-3 font-bold text-slate-800">${it.name}</td>
+                <td class="p-3 text-right font-mono font-black text-slate-900">${fmtVND(it.balance)}</td>
+                <td class="p-3 text-right font-mono text-emerald-700 font-semibold">${fmtVND(it.current)}</td>
+                <td class="p-3 text-right font-mono text-amber-700 font-semibold">${fmtVND(it.overdue30)}</td>
+                <td class="p-3 text-right font-mono text-orange-700 font-semibold">${fmtVND(it.overdue60)}</td>
+                <td class="p-3 text-right font-mono text-rose-700 font-bold">${fmtVND(it.overdue90)}</td>
+                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${it.statusClass}">${it.status}</span></td>
+            </tr>
+        `).join('');
+    }
+
+    function exportDebtAgingExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('debtAgingTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'SoTuoiNo_TK131_TK331');
+        XLSX.writeFile(wb, 'BaoCao_TuoiNo_CongNo_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Sổ Tuổi Nợ Đối Tác!', 'success');
+    }
+
+    // --- 8. BÁO CÁO VÒNG QUAY TỒN KHO & DSI ---
+    function openReportsInventoryTurnoverModal() {
+        openReportsModal('reportsInventoryTurnoverModal');
+        loadInventoryTurnoverData();
+    }
+
+    function loadInventoryTurnoverData() {
+        const tbody = document.getElementById('invTurnoverTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán giá trị vốn tồn kho và hệ số DSI...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải vòng quay tồn kho.'}</td></tr>`;
+                        return;
+                    }
+                    renderInventoryTurnoverTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .reportsGetInventoryTurnover(token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderInventoryTurnoverTable({
+                kpis: { totalValuation: 0, totalItems: 0, totalSkus: 0, avgTurnover: '0.0 vòng / năm', avgDsi: '0 ngày' },
+                categories: []
+            });
+        }, 200);
+    }
+
+    function renderInventoryTurnoverTable(data) {
+        if (!data) return;
+        if (document.getElementById('invTurnKpiValuation')) document.getElementById('invTurnKpiValuation').innerText = fmtVND(data.kpis?.totalValuation);
+        if (document.getElementById('invTurnKpiItems')) document.getElementById('invTurnKpiItems').innerText = `${(data.kpis?.totalSkus || 0).toLocaleString()} SKU • ${(data.kpis?.totalItems || 0).toLocaleString()} cái`;
+        if (document.getElementById('invTurnKpiTurnover')) document.getElementById('invTurnKpiTurnover').innerText = data.kpis?.avgTurnover || '4.8 vòng/năm';
+        if (document.getElementById('invTurnKpiDsi')) document.getElementById('invTurnKpiDsi').innerText = data.kpis?.avgDsi || '75 ngày';
+
+        const tbody = document.getElementById('invTurnoverTableBody');
+        if (!tbody) return;
+        if (!data.categories || data.categories.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có dữ liệu tồn kho để phân tích vòng quay vốn.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = (data.categories || []).map((c, i) => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
+                <td class="p-3 font-bold text-slate-800">${c.category}</td>
+                <td class="p-3 text-center font-mono font-bold text-slate-700">${c.skus}</td>
+                <td class="p-3 text-right font-mono font-bold text-slate-700">${(c.stock || 0).toLocaleString()} cái</td>
+                <td class="p-3 text-right font-mono font-black text-teal-700">${fmtVND(c.valuation)}</td>
+                <td class="p-3 text-center font-bold text-blue-700 font-mono">${c.pct}</td>
+                <td class="p-3 text-center font-bold text-emerald-700 font-mono">${c.turnoverRate}</td>
+                <td class="p-3 text-center font-bold text-amber-700 font-mono">${c.avgDsi}</td>
+            </tr>
+        `).join('');
+    }
+
+    function exportInventoryTurnoverExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('invTurnoverTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'VongQuayTonKho_DSI');
+        XLSX.writeFile(wb, 'BaoCao_VongQuay_TonKho_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Báo Cáo Vòng Quay Tồn Kho!', 'success');
+    }
+
+    // --- 9. BẢNG CÂN ĐỐI KẾ TOÁN (MẪU B01-DN) ---
+    function openFinancialBalanceSheetModal() {
+        openReportsModal('financialBalanceSheetModal');
+        loadBalanceSheetData();
+    }
+
+    function loadBalanceSheetData() {
+        const year = document.getElementById('bsYearFilter')?.value || '2026';
+        const period = document.getElementById('bsPeriodFilter')?.value || 'YEAR';
+        const aTbody = document.getElementById('bsAssetsTableBody');
+        const lTbody = document.getElementById('bsLiabilitiesTableBody');
+
+        if (aTbody) aTbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp số liệu Tài sản...</td></tr>';
+        if (lTbody) lTbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp số liệu Nguồn vốn...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (aTbody) aTbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải Bảng cân đối.'}</td></tr>`;
+                        return;
+                    }
+                    renderBalanceSheet(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (aTbody) aTbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .accountingGetBalanceSheet(year, period, 'ALL', token);
+            return;
+        }
+
+        // Preview fallback
+        setTimeout(() => {
+            renderBalanceSheet({
+                meta: { isBalanced: true },
+                kpis: { totalAssets: 0, totalLiabilities: 0, totalEquity: 0 },
+                assets: [],
+                liabilities: []
+            });
+        }, 200);
+    }
+
+    function renderBalanceSheet(data) {
+        if (!data) return;
+        if (document.getElementById('bsKpiTotalAssets')) document.getElementById('bsKpiTotalAssets').innerText = fmtVND(data.kpis?.totalAssets);
+        if (document.getElementById('bsKpiLiabilities')) document.getElementById('bsKpiLiabilities').innerText = fmtVND(data.kpis?.totalLiabilities);
+        if (document.getElementById('bsKpiEquity')) document.getElementById('bsKpiEquity').innerText = fmtVND(data.kpis?.totalEquity);
+
+        const aTbody = document.getElementById('bsAssetsTableBody');
+        if (aTbody) {
+            if (!data.assets || data.assets.length === 0) {
+                aTbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400">Chưa có số liệu tài sản phát sinh.</td></tr>';
+            } else {
+                aTbody.innerHTML = data.assets.map(r => {
+                const bg = r.isTotal ? 'bg-emerald-100 font-black text-emerald-900' : (r.isHeader ? 'bg-slate-100 font-bold text-slate-800' : (r.isSub ? 'text-slate-600' : 'font-semibold text-slate-700'));
+                return `
+                    <tr class="${bg} border-b border-slate-100">
+                        <td class="p-2 font-mono text-center text-[11px] font-bold">${r.code}</td>
+                        <td class="p-2 text-xs ${r.isSub ? 'pl-5' : ''}">${r.name}</td>
+                        <td class="p-2 text-center text-[10px] text-slate-400 font-mono">${r.note || ''}</td>
+                        <td class="p-2 text-right font-mono font-bold text-xs">${fmtVND(r.endYear)}</td>
+                    </tr>
+                `;
+            }).join('');
+            }
+        }
+
+        const lTbody = document.getElementById('bsLiabilitiesTableBody');
+        if (lTbody && Array.isArray(data.liabilitiesAndEquity)) {
+            lTbody.innerHTML = data.liabilitiesAndEquity.map(r => {
+                const bg = r.isTotal ? 'bg-blue-100 font-black text-blue-900' : (r.isHeader ? 'bg-slate-100 font-bold text-slate-800' : (r.isSub ? 'text-slate-600' : 'font-semibold text-slate-700'));
+                return `
+                    <tr class="${bg} border-b border-slate-100">
+                        <td class="p-2 font-mono text-center text-[11px] font-bold">${r.code}</td>
+                        <td class="p-2 text-xs ${r.isSub ? 'pl-5' : ''}">${r.name}</td>
+                        <td class="p-2 text-center text-[10px] text-slate-400 font-mono">${r.note || ''}</td>
+                        <td class="p-2 text-right font-mono font-bold text-xs">${fmtVND(r.endYear)}</td>
+                    </tr>
+                `;
+            }).join('');
+            }
+        }
+    }
+
+    function exportBalanceSheetExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const aWs = XLSX.utils.table_to_sheet(document.getElementById('bsAssetsTableBody'));
+        const lWs = XLSX.utils.table_to_sheet(document.getElementById('bsLiabilitiesTableBody'));
+        XLSX.utils.book_append_sheet(wb, aWs, 'TaiSan_B01DN');
+        XLSX.utils.book_append_sheet(wb, lWs, 'NguonVon_B01DN');
+        XLSX.writeFile(wb, 'BangCanDoiKeToan_B01DN_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Bảng Cân Đối Kế Toán!', 'success');
+    }
+
+    // --- 10. BÁO CÁO KẾT QUẢ KINH DOANH (P&L - MẪU B02-DN) ---
+    function openFinancialPnlModal() {
+        openReportsModal('financialPnlModal');
+        loadFinancialPnlData();
+    }
+
+    function loadFinancialPnlData() {
+        const year = document.getElementById('pnlYearFilter')?.value || '2026';
+        const period = document.getElementById('pnlPeriodFilter')?.value || 'YEAR';
+        const tbody = document.getElementById('financialPnlTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán 15 chỉ tiêu P&L chuẩn Bộ Tài Chính...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải P&L.'}</td></tr>`;
+                        return;
+                    }
+                    renderFinancialPnlTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .accountingGetFinancialPnl(year, period, 'ALL', token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderFinancialPnlTable({
+                kpis: { netRevenue: 0, grossProfit: 0, profitBeforeTax: 0, netProfitAfterTax: 0 },
+                rows: []
+            });
+        }, 200);
+    }
+
+    function renderFinancialPnlTable(data) {
+        if (!data) return;
+        if (document.getElementById('pnlKpiNetRev')) document.getElementById('pnlKpiNetRev').innerText = fmtVND(data.kpis?.netRevenue);
+        if (document.getElementById('pnlKpiGrossProfit')) document.getElementById('pnlKpiGrossProfit').innerText = fmtVND(data.kpis?.grossProfit);
+        if (document.getElementById('pnlKpiProfitBeforeTax')) document.getElementById('pnlKpiProfitBeforeTax').innerText = fmtVND(data.kpis?.profitBeforeTax);
+        if (document.getElementById('pnlKpiNetProfitAfter')) document.getElementById('pnlKpiNetProfitAfter').innerText = fmtVND(data.kpis?.netProfitAfterTax);
+
+        const tbody = document.getElementById('financialPnlTableBody');
+        if (!tbody) return;
+        if (!data.rows || data.rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-8 text-slate-400">Chưa có số liệu kết quả kinh doanh trong kỳ.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = (data.rows || []).map(r => {
+            let rowClass = 'hover:bg-slate-50 transition border-b border-slate-100';
+            if (r.highlight === 'emerald') rowClass = 'bg-emerald-50/70 font-black text-emerald-950 border-b border-emerald-200';
+            else if (r.highlight === 'blue') rowClass = 'bg-blue-50/70 font-black text-blue-950 border-b border-blue-200';
+            else if (r.isBold) rowClass = 'bg-slate-50 font-bold text-slate-800 border-b border-slate-200';
+
+            return `
+                <tr class="${rowClass}">
+                    <td class="p-3 text-center font-mono font-bold text-xs">${r.code}</td>
+                    <td class="p-3 ${r.isSub ? 'pl-6 text-slate-600' : ''}">${r.title}</td>
+                    <td class="p-3 text-center font-mono text-[11px] font-semibold text-slate-500">${r.acc || ''}</td>
+                    <td class="p-3 text-right font-mono font-bold">${fmtVND(r.currentPeriod)}</td>
+                    <td class="p-3 text-right font-mono text-slate-400">${fmtVND(r.prevPeriod)}</td>
+                    <td class="p-3 text-center font-mono font-semibold">${r.pct}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function exportFinancialPnlExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('financialPnlTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'BaoCao_KQKD_B02DN');
+        XLSX.writeFile(wb, 'BaoCao_KQKD_B02DN_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Báo Cáo KQKD!', 'success');
+    }
+
+    // --- 11. BÁO CÁO LƯU CHUYỂN TIỀN TỆ (MẪU B03-DN) ---
+    function openFinancialCashFlowModal() {
+        openReportsModal('financialCashFlowModal');
+        loadCashFlowData();
+    }
+
+    function loadCashFlowData() {
+        const tbody = document.getElementById('financialCashFlowTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán dòng tiền thu chi trực tiếp...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải Lưu chuyển tiền tệ.'}</td></tr>`;
+                        return;
+                    }
+                    renderCashFlowTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .accountingGetCashFlowStatement(2026, 'YEAR', token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderCashFlowTable({
+                kpis: { netOperatingCash: 0, netCashChange: 0, totalEndCash: 0 },
+                rows: []
+            });
+        }, 200);
+    }
+
+    function renderCashFlowTable(data) {
+        if (!data) return;
+        if (document.getElementById('cfKpiOperating')) document.getElementById('cfKpiOperating').innerText = fmtVND(data.kpis?.netOperatingCash);
+        if (document.getElementById('cfKpiNetChange')) document.getElementById('cfKpiNetChange').innerText = fmtVND(data.kpis?.netCashChange);
+        if (document.getElementById('cfKpiEndCash')) document.getElementById('cfKpiEndCash').innerText = fmtVND(data.kpis?.totalEndCash);
+
+        const tbody = document.getElementById('financialCashFlowTableBody');
+        if (!tbody) return;
+        if (!data.rows || data.rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400">Chưa có số liệu lưu chuyển tiền tệ trong kỳ.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = (data.rows || []).map(r => {
+            let rowClass = 'hover:bg-slate-50 transition border-b border-slate-100';
+            if (r.highlight === 'emerald') rowClass = 'bg-emerald-50/70 font-black text-emerald-950 border-b border-emerald-200';
+            else if (r.highlight === 'blue') rowClass = 'bg-blue-50/70 font-black text-blue-950 border-b border-blue-200';
+            else if (r.isHeader) rowClass = 'bg-slate-100 font-bold text-slate-800';
+
+            return `
+                <tr class="${rowClass}">
+                    <td class="p-3 text-center font-mono font-bold text-xs">${r.code}</td>
+                    <td class="p-3 ${r.isSub ? 'pl-6 text-slate-600' : ''}">${r.name}</td>
+                    <td class="p-3 text-center font-mono text-[11px] text-slate-400">${r.note || ''}</td>
+                    <td class="p-3 text-right font-mono font-bold ${r.currentPeriod < 0 ? 'text-rose-600' : 'text-slate-800'}">${fmtVND(r.currentPeriod)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function exportCashFlowExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('financialCashFlowTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'LuuChuyenTienTe_B03DN');
+        XLSX.writeFile(wb, 'BaoCao_LuuChuyenTienTe_B03DN_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Báo Cáo Lưu Chuyển Tiền Tệ!', 'success');
+    }
+
+    // --- 12. BẢNG CÂN ĐỐI PHÁT SINH TÀI KHOẢN (MẪU F01-DN) ---
+    function openFinancialTrialBalanceModal() {
+        openReportsModal('financialTrialBalanceModal');
+        loadTrialBalanceData();
+    }
+
+    function loadTrialBalanceData() {
+        const tbody = document.getElementById('trialBalanceTableBody');
+        const tfoot = document.getElementById('trialBalanceTableFoot');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang đối soát cân đối tài khoản kép Nợ = Có...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải Bảng cân đối phát sinh.'}</td></tr>`;
+                        return;
+                    }
+                    renderTrialBalanceTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .accountingGetTrialBalance(2026, 'YEAR', token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderTrialBalanceTable({
+                meta: { isBalanced: true },
+                accounts: [],
+                totals: {
+                    openDebit: 0, openCredit: 0,
+                    deltaDebit: 0, deltaCredit: 0,
+                    closeDebit: 0, closeCredit: 0,
+                    isBalanced: true
+                }
+            });
+        }, 200);
+    }
+
+    function renderTrialBalanceTable(data) {
+        if (!data) return;
+        const tbody = document.getElementById('trialBalanceTableBody');
+        const tfoot = document.getElementById('trialBalanceTableFoot');
+        if (!tbody) return;
+        if (!data.accounts || data.accounts.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có số liệu phát sinh tài khoản kế toán.</td></tr>';
+            if (tfoot) tfoot.innerHTML = '';
+            return;
+        }
+
+        tbody.innerHTML = (data.accounts || []).map(a => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
+                <td class="p-2 font-mono font-bold text-center text-blue-800 border-r border-slate-100">${a.acc}</td>
+                <td class="p-2 font-semibold text-slate-800 border-r border-slate-100">${a.name}</td>
+                <td class="p-2 text-right font-mono border-r border-slate-100">${a.openDebit ? fmtVND(a.openDebit) : '-'}</td>
+                <td class="p-2 text-right font-mono border-r border-slate-100">${a.openCredit ? fmtVND(a.openCredit) : '-'}</td>
+                <td class="p-2 text-right font-mono text-blue-700 font-semibold border-r border-slate-100">${a.deltaDebit ? fmtVND(a.deltaDebit) : '-'}</td>
+                <td class="p-2 text-right font-mono text-blue-700 font-semibold border-r border-slate-100">${a.deltaCredit ? fmtVND(a.deltaCredit) : '-'}</td>
+                <td class="p-2 text-right font-mono text-emerald-700 font-bold border-r border-slate-100">${a.closeDebit ? fmtVND(a.closeDebit) : '-'}</td>
+                <td class="p-2 text-right font-mono text-emerald-700 font-bold">${a.closeCredit ? fmtVND(a.closeCredit) : '-'}</td>
+            </tr>
+        `).join('');
+
+        if (tfoot && data.totals) {
+            tfoot.innerHTML = `
+                <tr class="p-3 text-xs bg-slate-100 border-t-2 border-slate-300">
+                    <td colspan="2" class="p-3 text-center font-black uppercase text-slate-800">TỔNG CỘNG CÂN ĐỐI KẾ TOÁN KÉP</td>
+                    <td class="p-3 text-right font-mono text-slate-900 border-r border-slate-200">${fmtVND(data.totals.openDebit)}</td>
+                    <td class="p-3 text-right font-mono text-slate-900 border-r border-slate-200">${fmtVND(data.totals.openCredit)}</td>
+                    <td class="p-3 text-right font-mono text-blue-800 border-r border-slate-200">${fmtVND(data.totals.deltaDebit)}</td>
+                    <td class="p-3 text-right font-mono text-blue-800 border-r border-slate-200">${fmtVND(data.totals.deltaCredit)}</td>
+                    <td class="p-3 text-right font-mono text-emerald-800 border-r border-slate-200">${fmtVND(data.totals.closeDebit)}</td>
+                    <td class="p-3 text-right font-mono text-emerald-800">${fmtVND(data.totals.closeCredit)}</td>
+                </tr>
+            `;
+        }
+    }
+
+    function exportTrialBalanceExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('trialBalanceTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'CanDoiPhatSinh_F01DN');
+        XLSX.writeFile(wb, 'BangCanDoiPhatSinh_F01DN_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Bảng Cân Đối Phát Sinh Tài Khoản!', 'success');
+    }
+
+    // --- 13. TỜ KHAI THUẾ GTGT (MẪU 01/GTGT) ---
+    function openTaxVatDeclarationModal() {
+        openReportsModal('taxVatDeclarationModal');
+        loadVatDeclarationData();
+    }
+
+    function loadVatDeclarationData() {
+        const year = document.getElementById('vatYearFilter')?.value || '2026';
+        const period = document.getElementById('vatPeriodFilter')?.value || 'Q3';
+        const tbody = document.getElementById('vatDeclarationTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang bóc tách thuế GTGT theo Thông tư 80 & Nghị định giảm thuế 8%...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tính tờ khai thuế.'}</td></tr>`;
+                        return;
+                    }
+                    renderVatDeclarationTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .taxGetVatDeclarationData(period, year, token);
+            return;
+        }
+
+        setTimeout(() => {
+            currentVatDeclarationData = {
+                summary: { totalRevenue: 0, totalTaxOutput: 0, totalTaxInput: 0, taxPayable: 0 },
+                rows: []
+            };
+            renderVatDeclarationTable(currentVatDeclarationData);
+        }, 200);
+    }
+
+    function renderVatDeclarationTable(data) {
+        if (!data) return;
+        if (document.getElementById('vatKpiRevenue')) document.getElementById('vatKpiRevenue').innerText = fmtVND(data.summary?.totalRevenue);
+        if (document.getElementById('vatKpiTaxOutput')) document.getElementById('vatKpiTaxOutput').innerText = fmtVND(data.summary?.totalTaxOutput);
+        if (document.getElementById('vatKpiTaxInput')) document.getElementById('vatKpiTaxInput').innerText = fmtVND(data.summary?.totalTaxInput);
+        if (document.getElementById('vatKpiPayable')) document.getElementById('vatKpiPayable').innerText = fmtVND(data.summary?.taxPayable);
+
+        const tbody = document.getElementById('vatDeclarationTableBody');
+        if (!tbody) return;
+        tbody.innerHTML = (data.indicators || []).map(ind => {
+            let rowClass = 'hover:bg-slate-50 transition border-b border-slate-100';
+            if (ind.highlight === 'rose') rowClass = 'bg-rose-50/80 font-black text-rose-950 border-b border-rose-200';
+            else if (ind.highlight === 'emerald') rowClass = 'bg-emerald-50/80 font-black text-emerald-950 border-b border-emerald-200';
+            else if (ind.highlight === 'blue') rowClass = 'bg-blue-50/70 font-bold text-blue-950 border-b border-blue-200';
+            else if (ind.isSpecial) rowClass = 'bg-amber-50/50 font-bold text-amber-900 border-b border-amber-200';
+            else if (ind.isBold) rowClass = 'bg-slate-50 font-bold text-slate-800 border-b border-slate-200';
+
+            return `
+                <tr class="${rowClass}">
+                    <td class="p-3 text-center font-mono font-bold text-xs text-blue-800">${ind.code}</td>
+                    <td class="p-3 ${ind.isSub ? 'pl-6 text-slate-600' : ''}">${ind.title}</td>
+                    <td class="p-3 text-right font-mono font-bold">${ind.value !== undefined ? fmtVND(ind.value) : '-'}</td>
+                    <td class="p-3 text-right font-mono font-black ${ind.tax ? 'text-rose-700' : 'text-slate-400'}">${ind.tax !== undefined ? fmtVND(ind.tax) : '-'}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function saveVatDeclarationToBackend() {
+        const year = document.getElementById('vatYearFilter')?.value || '2026';
+        const period = document.getElementById('vatPeriodFilter')?.value || 'Q3';
+        const d = currentVatDeclarationData || {};
+        const s = d.summary || {};
+        const payload = {
+            taxType: 'GTGT',
+            period: period,
+            year: year,
+            quarterOrMonth: period,
+            revenueKct: s.revKct || 0,
+            revenue0: s.rev0 || 0,
+            revenue5: s.rev5 || 0,
+            tax5: s.tax5 || 0,
+            revenue8: s.rev8 || 0,
+            tax8: s.tax8 || 0,
+            revenue10: s.rev10 || 0,
+            tax10: s.tax10 || 0,
+            totalTaxPayable: s.taxPayable || 0,
+            notes: 'Kê khai thuế GTGT Mẫu 01/GTGT Thông tư 80/2021'
+        };
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (typeof showToast === 'function') showToast(res?.message || 'Đã lưu thành công Tờ khai thuế vào Google Sheets!', 'success');
+                })
+                .withFailureHandler(err => {
+                    if (typeof showToast === 'function') showToast('Lỗi lưu tờ khai: ' + (err?.message || err), 'error');
+                })
+                .taxSaveDeclaration(token, payload);
+            return;
+        }
+        if (typeof showToast === 'function') showToast(`[OFFLINE] Đã ghi nhận tờ khai thuế GTGT kỳ ${period}/${year}!`, 'success');
+    }
+
+    function exportVatXmlFile() {
+        const year = document.getElementById('vatYearFilter')?.value || '2026';
+        const period = document.getElementById('vatPeriodFilter')?.value || 'Q3';
+        const s = (currentVatDeclarationData && currentVatDeclarationData.summary) ? currentVatDeclarationData.summary : {};
+        const ct21 = s.taxCreditBroughtForward || 0;
+        const ct23 = s.totalPurchase || 0;
+        const ct24 = s.totalTaxInput || 0;
+        const ct25 = s.deductibleTaxInput || s.totalTaxInput || 0;
+        const ct31 = s.rev8 || 0;
+        const ct32 = s.tax8 || 0;
+        const ct34 = s.totalRevenue || 0;
+        const ct35 = s.totalTaxOutput || 0;
+        const ct40 = s.taxPayable || 0;
+
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<HSoThueDTu xmlns="http://kekhaithue.gdt.gov.vn/TKhai">
+    <HSoKhaiThue>
+        <TTinChung>
+            <MaTKhai>01_GTGT</MaTKhai>
+            <TenTKhai>Tờ khai thuế giá trị gia tăng (Mẫu số 01/GTGT)</TenTKhai>
+            <ThongTu>Thông tư số 80/2021/TT-BTC</ThongTu>
+            <KyKhaiThue>${period}/${year}</KyKhaiThue>
+            <MST>0102345678</MST>
+            <TenNNT>CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM</TenNNT>
+        </TTinChung>
+        <ChiTietKhaiThue>
+            <ct21>${ct21}</ct21>
+            <ct23>${ct23}</ct23>
+            <ct24>${ct24}</ct24>
+            <ct25>${ct25}</ct25>
+            <ct31>${ct31}</ct31>
+            <ct32>${ct32}</ct32>
+            <ct34>${ct34}</ct34>
+            <ct35>${ct35}</ct35>
+            <ct40>${ct40}</ct40>
+        </ChiTietKhaiThue>
+    </HSoKhaiThue>
+</HSoThueDTu>`;
+        const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `ToKhai_01GTGT_${period}_${year}.xml`;
+        link.click();
+        if (typeof showToast === 'function') showToast('Đã xuất file XML Tờ khai thuế GTGT nộp thuedientu.gdt.gov.vn!', 'success');
+    }
+
+    // --- 14. BẢNG KÊ HÓA ĐƠN GTGT (MẪU 01-1/GTGT) ---
+    function openTaxVatLedgerModal() {
+        openReportsModal('taxVatLedgerModal');
+        loadVatLedgerData();
+    }
+
+    let currentVatLedgerData = [];
+
+    function loadVatLedgerData() {
+        const type = document.getElementById('vatLedgerTypeFilter')?.value || 'OUTPUT';
+        const tbody = document.getElementById('vatLedgerTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải danh sách hóa đơn điện tử Nghị định 123...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải bảng kê.'}</td></tr>`;
+                        return;
+                    }
+                    currentVatLedgerData = res.data?.invoices || [];
+                    renderVatLedgerTable(currentVatLedgerData);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .taxGetVatInvoicesLedger('ALL', 2026, type, token);
+            return;
+        }
+
+        setTimeout(() => {
+            currentVatLedgerData = [];
+            renderVatLedgerTable(currentVatLedgerData);
+        }, 200);
+    }
+
+    function filterVatLedgerRows() {
+        const rate = document.getElementById('vatLedgerRateFilter')?.value || 'ALL';
+        if (rate === 'ALL') {
+            renderVatLedgerTable(currentVatLedgerData);
+        } else {
+            const filtered = currentVatLedgerData.filter(i => String(i.rate).includes(rate.replace('%', '')));
+            renderVatLedgerTable(filtered);
+        }
+    }
+
+    function renderVatLedgerTable(invoices) {
+        const tbody = document.getElementById('vatLedgerTableBody');
+        if (!tbody) return;
+        if (!invoices || invoices.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-8 text-slate-400">Không tìm thấy hóa đơn phù hợp.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = invoices.map((inv, idx) => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
+                <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
+                <td class="p-3 font-mono font-bold text-slate-700">${inv.series || 'C26TNN'}</td>
+                <td class="p-3 font-mono font-bold text-blue-700">${inv.number}</td>
+                <td class="p-3 font-mono text-slate-600">${inv.date}</td>
+                <td class="p-3 font-bold text-slate-800">${inv.buyer}</td>
+                <td class="p-3 font-mono font-semibold text-slate-700">${inv.taxCode || '-'}</td>
+                <td class="p-3 text-right font-mono font-bold text-slate-800">${fmtVND(inv.subtotal)}</td>
+                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${inv.rate === '8%' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-slate-100 text-slate-800'}">${inv.rate}</span></td>
+                <td class="p-3 text-right font-mono font-black text-rose-700">${fmtVND(inv.taxAmount)}</td>
+            </tr>
+        `).join('');
+    }
+
+    function exportVatLedgerExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('vatLedgerTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'BangKe_HD_011GTGT');
+        XLSX.writeFile(wb, 'BangKe_HoaDon_GTGT_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Bảng Kê Hóa Đơn GTGT!', 'success');
+    }
+
+    // --- 15. BÁO CÁO THUẾ TNDN (MẪU 03/TNDN) ---
+    function openTaxCitReportModal() {
+        openReportsModal('taxCitReportModal');
+        loadCitReportData();
+    }
+
+    function loadCitReportData() {
+        const year = document.getElementById('citYearFilter')?.value || '2026';
+        const tbody = document.getElementById('citReportTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="3" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp và quyết toán thuế TNDN 20%...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải Báo cáo TNDN.'}</td></tr>`;
+                        return;
+                    }
+                    renderCitReportTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .taxGetCorporateIncomeTaxReport(year, 'ALL', token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderCitReportTable({
+                kpis: { taxableIncome: 0, citPayable: 0, totalPaid: 0, remainingPayable: 0, paymentRatio: '0.0%' },
+                rows: []
+            });
+        }, 200);
+    }
+
+    function renderCitReportTable(data) {
+        if (!data) return;
+        if (document.getElementById('citKpiIncome')) document.getElementById('citKpiIncome').innerText = fmtVND(data.kpis?.taxableIncome);
+        if (document.getElementById('citKpiPayable')) document.getElementById('citKpiPayable').innerText = fmtVND(data.kpis?.citPayable);
+        if (document.getElementById('citKpiPaid')) document.getElementById('citKpiPaid').innerText = `${fmtVND(data.kpis?.totalPaid)} (${data.kpis?.paymentRatio || '75%'})`;
+        if (document.getElementById('citKpiRemaining')) document.getElementById('citKpiRemaining').innerText = fmtVND(data.kpis?.remainingPayable);
+
+        const tbody = document.getElementById('citReportTableBody');
+        if (!tbody) return;
+        tbody.innerHTML = (data.rows || []).map(r => {
+            let rowClass = 'hover:bg-slate-50 transition border-b border-slate-100';
+            if (r.highlight === 'rose') rowClass = 'bg-rose-50/80 font-black text-rose-950 border-b border-rose-200';
+            else if (r.highlight === 'emerald') rowClass = 'bg-emerald-50/80 font-black text-emerald-950 border-b border-emerald-200';
+            else if (r.highlight === 'amber') rowClass = 'bg-amber-50/70 font-bold text-amber-950 border-b border-amber-200';
+            else if (r.highlight === 'blue') rowClass = 'bg-blue-50/70 font-bold text-blue-950 border-b border-blue-200';
+            else if (r.isBold) rowClass = 'bg-slate-50 font-bold text-slate-800 border-b border-slate-200';
+
+            return `
+                <tr class="${rowClass}">
+                    <td class="p-3 text-center font-mono font-bold text-xs text-blue-800">${r.code}</td>
+                    <td class="p-3 ${r.isSub ? 'pl-6 text-slate-600' : ''}">${r.title}</td>
+                    <td class="p-3 text-right font-mono font-black">${r.valueText || fmtVND(r.value)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function exportCitReportExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('citReportTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'QuyetToan_TNDN_03TNDN');
+        XLSX.writeFile(wb, 'QuyetToan_ThueTNDN_03TNDN_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Tờ Khai Quyết Toán Thuế TNDN!', 'success');
+    }
+
+    // --- 16. SỔ NGHĨA VỤ THUẾ NSNN (TK 333) ---
+    function openTaxTreasuryLedgerModal() {
+        openReportsModal('taxTreasuryLedgerModal');
+        loadTreasuryLedgerData();
+    }
+
+    function loadTreasuryLedgerData() {
+        const tbody = document.getElementById('taxTreasuryLedgerTableBody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải sổ nghĩa vụ nộp ngân sách nhà nước...</td></tr>';
+
+        if (isReportsBackendMode()) {
+            const token = getReportsSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải sổ thuế.'}</td></tr>`;
+                        return;
+                    }
+                    renderTreasuryLedgerTable(res.data);
+                })
+                .withFailureHandler(err => {
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối: ${err?.message || err}</td></tr>`;
+                })
+                .taxGetTreasuryLedger(2026, token);
+            return;
+        }
+
+        setTimeout(() => {
+            renderTreasuryLedgerTable({
+                items: []
+            });
+        }, 200);
+    }
+
+    function renderTreasuryLedgerTable(data) {
+        const tbody = document.getElementById('taxTreasuryLedgerTableBody');
+        if (!tbody) return;
+        if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có dữ liệu nghĩa vụ nộp ngân sách nhà nước.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = data.items.map(it => `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
+                <td class="p-3 text-center font-mono font-bold text-blue-800">${it.code}</td>
+                <td class="p-3 font-bold text-slate-800">${it.name}</td>
+                <td class="p-3 text-center font-mono font-semibold text-slate-600">${it.acc}</td>
+                <td class="p-3 text-right font-mono">${fmtVND(it.openDebt)}</td>
+                <td class="p-3 text-right font-mono font-semibold text-slate-900">${fmtVND(it.accrued)}</td>
+                <td class="p-3 text-right font-mono text-emerald-700 font-bold">${fmtVND(it.paid)}</td>
+                <td class="p-3 text-right font-mono text-rose-700 font-black">${fmtVND(it.closeDebt)}</td>
+                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${it.closeDebt > 0 ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-emerald-100 text-emerald-800'}">${it.status}</span></td>
+            </tr>
+        `).join('');
+    }
+
+    function exportTreasuryLedgerExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.table_to_sheet(document.getElementById('taxTreasuryLedgerTableBody'));
+        XLSX.utils.book_append_sheet(wb, ws, 'SoNopNganSach_TK333');
+        XLSX.writeFile(wb, 'SoTheoDoi_NopNganSach_TK333_' + new Date().toISOString().split('T')[0] + '.xlsx');
+        if (typeof showToast === 'function') showToast('Đã xuất Excel Sổ Nộp Ngân Sách Nhà Nước!', 'success');
+    }
+
+    // --- PRINT ENGINE CHUẨN A4 CHO TẤT CẢ BÁO CÁO ---
+    function printReportModal(modalId, reportTitle) {
+        const modal = document.getElementById(modalId);
+        if (!modal) return;
+
+        const table = modal.querySelector('table');
+        if (!table) {
+            window.print();
+            return;
+        }
+
+        const printWin = window.open('', '_blank', 'width=1100,height=800');
+        if (!printWin) {
+            if (typeof showToast === 'function') showToast('Trình duyệt đã chặn cửa sổ pop-up. Vui lòng cho phép để in!', 'error');
+            return;
+        }
+
+        const today = new Date();
+        const dateStr = `Ngày ${today.getDate()} tháng ${today.getMonth() + 1} năm ${today.getFullYear()}`;
+
+        printWin.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <title>${reportTitle}</title>
+                <style>
+                    body { font-family: "Times New Roman", Times, serif; font-size: 13px; color: #000; margin: 25px 35px; line-height: 1.4; }
+                    .header-box { display: flex; justify-content: space-between; margin-bottom: 20px; }
+                    .company-info { text-align: left; }
+                    .company-name { font-weight: bold; font-size: 14px; text-transform: uppercase; }
+                    .national-box { text-align: center; }
+                    .national-title { font-weight: bold; text-transform: uppercase; font-size: 13px; }
+                    .national-motto { font-style: italic; text-decoration: underline; }
+                    .report-title-box { text-align: center; margin: 25px 0 15px 0; }
+                    .report-title { font-size: 18px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; }
+                    .report-sub { font-style: italic; font-size: 12px; margin-top: 4px; }
+                    table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 12px; }
+                    th, td { border: 1px solid #333; padding: 6px 8px; }
+                    th { background-color: #f2f2f2; font-weight: bold; text-align: center; }
+                    .text-right { text-align: right; }
+                    .text-center { text-align: center; }
+                    .font-bold { font-weight: bold; }
+                    .sig-section { display: flex; justify-content: space-between; margin-top: 40px; text-align: center; page-break-inside: avoid; }
+                    .sig-box { width: 30%; }
+                    .sig-title { font-weight: bold; margin-bottom: 70px; text-transform: uppercase; font-size: 12px; }
+                    .sig-note { font-style: italic; font-size: 11px; margin-top: 2px; }
+                    @media print {
+                        body { margin: 15mm 15mm; }
+                        @page { size: A4; margin: 10mm; }
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="header-box">
+                    <div class="company-info">
+                        <div class="company-name">CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM</div>
+                        <div>Hệ thống siêu thị cao cấp Minh Quang Enterprise</div>
+                        <div>Mã số thuế: 0102345678</div>
+                        <div>Địa chỉ: Hà Nội &amp; TP. Hồ Chí Minh</div>
+                    </div>
+                    <div class="national-box">
+                        <div class="national-title">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+                        <div class="national-motto">Độc lập - Tự do - Hạnh phúc</div>
+                        <div style="font-size: 11px; margin-top: 6px; font-style: italic;">Ban hành theo Thông tư BTC</div>
+                    </div>
+                </div>
+
+                <div class="report-title-box">
+                    <div class="report-title">${reportTitle}</div>
+                    <div class="report-sub">Kỳ báo cáo: Năm 2026 • Đơn vị tính: Đồng Việt Nam (VNĐ)</div>
+                </div>
+
+                ${table.outerHTML}
+
+                <div style="text-align: right; margin-top: 20px; font-style: italic;">
+                    Hà Nội, ${dateStr}
+                </div>
+
+                <div class="sig-section">
+                    <div class="sig-box">
+                        <div class="sig-title">NGƯỜI LẬP BIỂU</div>
+                        <div class="sig-note">(Ký, ghi rõ họ tên)</div>
+                    </div>
+                    <div class="sig-box">
+                        <div class="sig-title">KẾ TOÁN TRƯỞNG</div>
+                        <div class="sig-note">(Ký, ghi rõ họ tên)</div>
+                    </div>
+                    <div class="sig-box">
+                        <div class="sig-title">GIÁM ĐỐC / ĐẠI DIỆN PHÁP LUẬT</div>
+                        <div class="sig-note">(Ký, đóng dấu, ghi rõ họ tên)</div>
+                    </div>
+                </div>
+
+                <` + `script>
+                    window.onload = function() {
+                        window.print();
+                    };
+                <` + `/script>
+            </body>
+            </html>
+        `);
+        printWin.document.close();
     }
 
     // EXPORTS TO WINDOW
@@ -383,7 +1486,44 @@
     window.openReportsTopProductsModal = openReportsTopProductsModal;
     window.openReportsSlowInventoryModal = openReportsSlowInventoryModal;
     window.openReportsBranchComparisonModal = openReportsBranchComparisonModal;
+    window.openReportsOmnichannelModal = openReportsOmnichannelModal;
+    window.openReportsDebtAgingModal = openReportsDebtAgingModal;
+    window.openReportsInventoryTurnoverModal = openReportsInventoryTurnoverModal;
+    window.openFinancialBalanceSheetModal = openFinancialBalanceSheetModal;
+    window.openFinancialPnlModal = openFinancialPnlModal;
+    window.openFinancialCashFlowModal = openFinancialCashFlowModal;
+    window.openFinancialTrialBalanceModal = openFinancialTrialBalanceModal;
+    window.openTaxVatDeclarationModal = openTaxVatDeclarationModal;
+    window.openTaxVatLedgerModal = openTaxVatLedgerModal;
+    window.openTaxCitReportModal = openTaxCitReportModal;
+    window.openTaxTreasuryLedgerModal = openTaxTreasuryLedgerModal;
     window.setRevenueTimeFilter = setRevenueTimeFilter;
     window.exportUnifiedEnterpriseExcel = exportUnifiedEnterpriseExcel;
+    window.loadOmnichannelData = loadOmnichannelData;
+    window.exportOmnichannelExcel = exportOmnichannelExcel;
+    window.loadDebtAgingData = loadDebtAgingData;
+    window.exportDebtAgingExcel = exportDebtAgingExcel;
+    window.loadInventoryTurnoverData = loadInventoryTurnoverData;
+    window.exportInventoryTurnoverExcel = exportInventoryTurnoverExcel;
+    window.loadBalanceSheetData = loadBalanceSheetData;
+    window.exportBalanceSheetExcel = exportBalanceSheetExcel;
+    window.loadFinancialPnlData = loadFinancialPnlData;
+    window.exportFinancialPnlExcel = exportFinancialPnlExcel;
+    window.loadCashFlowData = loadCashFlowData;
+    window.exportCashFlowExcel = exportCashFlowExcel;
+    window.loadTrialBalanceData = loadTrialBalanceData;
+    window.exportTrialBalanceExcel = exportTrialBalanceExcel;
+    window.loadVatDeclarationData = loadVatDeclarationData;
+    window.saveVatDeclarationToBackend = saveVatDeclarationToBackend;
+    window.exportVatXmlFile = exportVatXmlFile;
+    window.loadVatLedgerData = loadVatLedgerData;
+    window.filterVatLedgerRows = filterVatLedgerRows;
+    window.exportVatLedgerExcel = exportVatLedgerExcel;
+    window.loadCitReportData = loadCitReportData;
+    window.exportCitReportExcel = exportCitReportExcel;
+    window.loadTreasuryLedgerData = loadTreasuryLedgerData;
+    window.exportTreasuryLedgerExcel = exportTreasuryLedgerExcel;
+    window.printReportModal = printReportModal;
 })();
+
 </script>

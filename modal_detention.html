@@ -599,13 +599,12 @@
                     <div
                         class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
                         <div class="text-[10px] uppercase font-bold text-slate-400">Detention Chuỗi (Avg)</div>
-                        <div id="overviewChainAvgPercent" class="text-xl font-black text-amber-400">76.5%</div>
+                        <div id="overviewChainAvgPercent" class="text-xl font-black text-amber-400">--</div>
                     </div>
                     <div
                         class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner">
                         <div class="text-[10px] uppercase font-bold text-slate-400">Chi Nhánh Dẫn Đầu</div>
-                        <div id="overviewTopStoreBadge" class="text-sm font-black text-emerald-400">#1: RGSTBP (88.5%)
-                        </div>
+                        <div id="overviewTopStoreBadge" class="text-sm font-black text-emerald-400">--</div>
                     </div>
                     <div
                         class="detention-banner-stat-box bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 rounded-xl text-center shadow-inner hidden md:block">
@@ -1472,6 +1471,100 @@
                     </table>
                 </div>
             </div>
+
+            <!-- BẢNG CHI TIẾT SẢN PHẨM TOTAL PRODUCTS (EXC MTC) LIÊN KẾT MASTER DATA & SOH / SALE -->
+            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden shadow-sm mt-4">
+                <div class="p-3 bg-slate-900/80 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+                        <span class="text-xs font-bold text-slate-200">
+                            Danh Sách Chi Tiết Sản Phẩm (Total Products exc MTC)
+                        </span>
+                        <span id="totalProdSkuCountBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                            0 mã
+                        </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <!-- Bộ lọc ngành hàng nhanh cho bảng chi tiết -->
+                        <select id="totalProdDetailDeptFilter" onchange="changeTotalProdDetailDept(this.value)" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-purple-500">
+                            <option value="ALL">📦 Tất cả ngành hàng</option>
+                            <option value="BEVERAGE">🍷 Beverage (Đồ uống)</option>
+                            <option value="FRESH">🥩 Fresh (Tươi sống)</option>
+                            <option value="DRY">🥫 Dry (Thực phẩm khô)</option>
+                        </select>
+
+                        <!-- Bộ lọc trạng thái tồn kho -->
+                        <select id="totalProdDetailStatusFilter" onchange="changeTotalProdDetailStatus(this.value)" class="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 cursor-pointer focus:outline-none focus:border-purple-500">
+                            <option value="ALL">🎯 Tất cả trạng thái</option>
+                            <option value="PASS">✅ Đạt chuẩn (&ge; Min)</option>
+                            <option value="WARN">⚠️ Thiếu Min (0 &lt; Tồn &lt; Min)</option>
+                            <option value="OOS">❌ OOS (Hết hàng toàn chuỗi/store)</option>
+                            <option value="NO_TRANSACTION">⚪ No Transaction (0 Bán, 0 Tồn)</option>
+                        </select>
+
+                        <!-- Nút Xuất Excel -->
+                        <button type="button" onclick="exportTotalProductsToExcel()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 transition shadow-sm cursor-pointer">
+                            <i class="fa-solid fa-file-excel"></i>
+                            <span>Xuất Excel</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs border-collapse">
+                        <thead class="bg-slate-900/90 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800 select-none">
+                            <tr>
+                                <th class="py-2.5 px-3 font-bold text-center w-12">#</th>
+                                <th class="py-2.5 px-3 font-bold w-28">Mã Hàng</th>
+                                <th class="py-2.5 px-3 font-bold min-w-[220px]">Tên Sản Phẩm (Master Data)</th>
+                                <th class="py-2.5 px-3 font-bold w-32">Ngành / Quầy</th>
+                                <th class="py-2.5 px-3 font-bold w-24 text-center">Store</th>
+                                <th class="py-2.5 px-3 font-bold w-16 text-center">ĐVT</th>
+                                <th class="py-2.5 px-3 font-bold text-right w-24">Tồn SOH</th>
+                                <th class="py-2.5 px-3 font-bold text-right w-24">Bán Tháng</th>
+                                <th class="py-2.5 px-3 font-bold text-right w-24">Định Mức Min</th>
+                                <th class="py-2.5 px-3 font-bold text-right w-24">Tỷ Lệ Tồn</th>
+                                <th class="py-2.5 px-3 font-bold text-center w-36">Trạng Thái Detention</th>
+                            </tr>
+                        </thead>
+                        <tbody id="totalProdSkuTableBody" class="divide-y divide-slate-800/60 font-medium">
+                            <tr><td colspan="11" class="py-8 text-center text-slate-500">Đang tải danh sách sản phẩm...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Phân trang -->
+                <div class="p-3 bg-slate-900/80 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div class="flex items-center gap-2">
+                        <span class="text-slate-400" id="totalProdShowingInfo">Hiển thị 0 - 0 / 0 sản phẩm</span>
+                        <div class="flex items-center gap-1 ml-3">
+                            <span class="text-slate-400">Hiển thị:</span>
+                            <select id="totalProdPageSizeSelect" onchange="changeTotalProdPageSize(this.value)" class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2 py-1 focus:outline-none">
+                                <option value="25">25 dòng</option>
+                                <option value="50" selected>50 dòng</option>
+                                <option value="100">100 dòng</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="goToTotalProdPage('first')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border border-slate-700 transition" title="Trang đầu">
+                            <i class="fa-solid fa-angles-left"></i>
+                        </button>
+                        <button type="button" onclick="goToTotalProdPage('prev')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border border-slate-700 transition" title="Trang trước">
+                            <i class="fa-solid fa-chevron-left"></i>
+                        </button>
+                        <span id="totalProdPageInfo" class="px-3 py-1 font-mono font-bold text-slate-300 bg-slate-800/80 border border-slate-700 rounded-lg">Trang 1 / 1</span>
+                        <button type="button" onclick="goToTotalProdPage('next')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border border-slate-700 transition" title="Trang sau">
+                            <i class="fa-solid fa-chevron-right"></i>
+                        </button>
+                        <button type="button" onclick="goToTotalProdPage('last')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border border-slate-700 transition" title="Trang cuối">
+                            <i class="fa-solid fa-angles-right"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
         </section>
 
         <!-- ======================================================================
@@ -1479,8 +1572,8 @@
              ====================================================================== -->
         <section id="detentionViewCustomized" class="detention-tab-content space-y-4" style="display: none;">
             
-            <!-- 1. Header Banner -->
-            <div class="detention-stat-card bg-gradient-to-r from-emerald-950/70 via-slate-950 to-slate-950 border border-emerald-900/40 rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm transition-colors">
+            <!-- 1. Header (Bỏ màu nền để hiển thị rõ ràng, khớp hoàn hảo với cả Dark Mode và Light Mode) -->
+            <div class="flex flex-wrap items-center justify-between gap-4 py-1">
                 <div>
                     <div class="flex items-center gap-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -1501,7 +1594,7 @@
                         <span>Xuất Excel Sheet Này</span>
                     </button>
                     <button type="button" onclick="recalculateCustomizedSheet()"
-                        class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition border border-slate-700 flex items-center gap-1.5 cursor-pointer"
+                        class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 theme-btn-surface text-xs font-bold transition border border-slate-700 flex items-center gap-1.5 cursor-pointer"
                         title="Tính toán lại toàn bộ sheet từ dữ liệu Onhand &amp; Sale đã nạp">
                         <i class="fa-solid fa-arrows-rotate text-emerald-400"></i>
                         <span>Tính Lại Sheet</span>
@@ -1699,8 +1792,8 @@
                 </div>
             </div>
 
-            <!-- 4 File Upload Cards Grid -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- 5 File Upload Cards Grid -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                 <!-- File 1: SOH -->
                 <div
                     class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
@@ -1796,6 +1889,30 @@
                     <input type="file" id="mgrDetentionFileInput" accept=".xlsx,.xls,.csv"
                         onchange="handleDetentionFileUpload(this)" class="hidden">
                 </div>
+
+                <!-- File 5: Master Data Product & Pricing -->
+                <div
+                    class="detention-stat-card bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <span
+                                class="w-8 h-8 rounded-lg bg-pink-500/10 text-pink-400 flex items-center justify-center font-bold text-sm">5</span>
+                            <span id="badgeFileMasterStatus"
+                                class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400">Chưa
+                                nạp</span>
+                        </div>
+                        <h4 class="text-xs font-bold text-white mb-1">File Master Data Product</h4>
+                        <p class="text-[10px] text-slate-400 mb-3">Tệp: <code
+                                class="text-pink-400">Master Data of Product.xlsx</code> (Giá HN &amp; HCM)</p>
+                    </div>
+                    <label for="mgrMasterDataFileInput"
+                        class="w-full py-2 rounded-xl bg-slate-900 hover:bg-pink-600/30 text-pink-400 text-xs font-bold border border-slate-700 hover:border-pink-500/50 flex items-center justify-center gap-1.5 transition cursor-pointer">
+                        <i class="fa-solid fa-cloud-arrow-up"></i>
+                        <span>Chọn File Master Data</span>
+                    </label>
+                    <input type="file" id="mgrMasterDataFileInput" accept=".xlsx,.xls,.csv"
+                        onchange="handleMasterDataFileUpload(this)" class="hidden">
+                </div>
             </div>
 
             <!-- Database Status Table -->
@@ -1804,7 +1921,7 @@
                     <i class="fa-solid fa-server text-emerald-400"></i>
                     Tình Trạng Kho Dữ Liệu Trình Duyệt (IndexedDB: quickapp_detention_db)
                 </h4>
-                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                     <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
                         <div class="text-slate-400 text-[10px] uppercase font-bold">Bảng Onhand (store_onhand)</div>
                         <div class="text-base font-bold text-white mt-1" id="dbCountOnhand">0 records</div>
@@ -1820,6 +1937,10 @@
                     <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
                         <div class="text-slate-400 text-[10px] uppercase font-bold">Bảng MTC &amp; KPI (store_mtc)</div>
                         <div class="text-base font-bold text-white mt-1" id="dbCountMtc">0 records</div>
+                    </div>
+                    <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
+                        <div class="text-slate-400 text-[10px] uppercase font-bold">Master Data (Giá HN &amp; HCM)</div>
+                        <div class="text-base font-bold text-pink-400 mt-1" id="dbCountMaster">0 products</div>
                     </div>
                 </div>
             </div>
