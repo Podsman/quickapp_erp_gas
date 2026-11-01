@@ -12,14 +12,33 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
     if (modal) modal.classList.add('hidden');
 };
 
+function translatePrintDocument(printDocument) {
+    if (!printDocument || !printDocument.body || typeof i18n === 'undefined' || !i18n.translateMessage) return;
+
+    const walker = printDocument.createTreeWalker(printDocument.body, 4);
+    let node;
+    while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest('script, style, noscript, textarea, code, pre')) continue;
+        node.nodeValue = i18n.translateMessage(node.nodeValue);
+    }
+
+    printDocument.querySelectorAll('[placeholder], [title], [aria-label], [alt], [value]')
+        .forEach(element => {
+            ['placeholder', 'title', 'aria-label', 'alt', 'value'].forEach(attribute => {
+                if (!element.hasAttribute(attribute)) return;
+                element.setAttribute(attribute, i18n.translateMessage(element.getAttribute(attribute)));
+            });
+        });
+}
+
 // --- PHẦN 1: XUẤT EXCEL GỘP (STACKED LAYOUT) ---
                 // --- HÀM XUẤT EXCEL GỘP 1 SHEET (STACKED LAYOUT) ---
                 async function downloadExcel() {
                     closeExportModal();
 
                     // 1. Kiểm tra dữ liệu
-                    if (!sessions || sessions.length === 0) return showToast("Không có dữ liệu báo giá!", "error");
-                    showToast("Đang tạo file Excel tổng hợp...", "info");
+                    if (!sessions || sessions.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_du_lieu_bao_gia') : 'Không có dữ liệu báo giá!', 'error');
+                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_tao_file_excel_tong_hop') : 'Đang tạo file Excel tổng hợp...', 'info');
 
                     // 2. Lấy thông tin chung
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
@@ -290,7 +309,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     const fileName = `BaoGia_TongHop_${custName.replace(/ /g, '_')}_${new Date().getTime()}.xlsx`;
                     saveAs(new Blob([buffer]), fileName);
 
-                    showToast("Xuất Excel thành công!", "success");
+                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xuat_excel_thanh_cong') : 'Xuất Excel thành công!', 'success');
                 }
 
 
@@ -309,7 +328,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                 // 2. Hàm mở Modal nhập thông tin và reset ô nhập
                 function printQuote() {
                     closeExportModal();
-                    if (tableData.length === 0) return showToast("Chưa có dữ liệu để in!", "error");
+                    if (tableData.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chua_co_du_lieu_de_in') : 'Chưa có dữ liệu để in!', 'error');
 
                     // Mở modal và reset các ô nhập
                     document.getElementById('customerModal').style.display = 'flex';
@@ -331,7 +350,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     closeExportModal();
 
                     if (!tableData || tableData.length === 0) {
-                        return showToast("Giỏ hàng trống! Không thể in.", "error");
+                        return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('gio_hang_trong_khong_the_in') : 'Giỏ hàng trống! Không thể in.', 'error');
                     }
 
                     // Reset form (Kiểm tra tồn tại trước khi reset để tránh lỗi)
@@ -392,7 +411,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     }
 
                     // 2. Kiểm tra dữ liệu
-                    if (!sessions || sessions.length === 0) return showToast("Không có dữ liệu!", "error");
+                    if (!sessions || sessions.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_du_lieu_chung') : 'Không có dữ liệu!', 'error');
 
                     // ========================================================================
                     // [LOGIC MỚI] XÁC ĐỊNH THÔNG TIN CỬA HÀNG/KHO ĐỂ IN
@@ -426,7 +445,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                     const date = new Date().toLocaleDateString('vi-VN');
                     const w = window.open('', '_blank', 'width=1200,height=900');
-                    if (!w) { if (typeof ui !== 'undefined') ui.alert("Vui lòng cho phép Pop-up!"); else alert("Vui lòng cho phép Pop-up!"); return; }
+                    if (!w) { if (typeof ui !== 'undefined') ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); return; }
 
                     // 4. CSS STYLE
                     let css = `
@@ -577,7 +596,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
         </div>`;
                     });
 
-                    if (!hasData) { w.close(); return showToast("Trống!", "error"); }
+                    if (!hasData) { w.close(); return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('du_lieu_trong') : 'Trống!', 'error'); }
 
                     // 6. TRANG TỔNG HỢP THANH TOÁN
                     if (sessions.length > 1) {
@@ -626,6 +645,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     htmlContent += `</body></html>`;
                     w.document.write(htmlContent);
                     w.document.close();
+                    translatePrintDocument(w.document);
                     w.onload = () => { w.focus(); setTimeout(() => w.print(), 1000); };
                 }
 
@@ -684,9 +704,9 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                 // --- HÀM XỬ LÝ LƯU & IN BILL POS (CẬP NHẬT: LƯU LINE DISCOUNT) ---
                 function executePOSPrint(custName, cardRef) {
-                    if (!tableData || tableData.length === 0) return showToast("Giỏ hàng trống!", "error");
+                    if (!tableData || tableData.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('gio_hang_trong') : 'Giỏ hàng trống!', 'error');
 
-                    showToast("Đang xử lý hóa đơn...", "info");
+                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xu_ly_hoa_don') : 'Đang xử lý hóa đơn...', 'info');
 
                     let totalValCalc = 0;
 
@@ -786,7 +806,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                                 btnPos.style.pointerEvents = 'auto';
                                 btnPos.style.opacity = '1';
                             }
-                            showToast("Lỗi kết nối Server!", "error");
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_chung') : 'Lỗi kết nối Server!', 'error');
                         })
                         .saveInvoiceToSheet(invoicePayload);
                 }
@@ -795,7 +815,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                 // --- HÀM VẼ CỬA SỔ IN (PDF/REPRINT) - CÓ LINE DISCOUNT ---
                 function doPrintWindow(invoiceId, data, itemsList) {
                     const w = window.open('', '_blank', 'width=450,height=600,top=50,left=50');
-                    if (!w) { return showToast("Vui lòng cho phép Pop-up để in!", "error"); }
+                    if (!w) { return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up để in!', 'error'); }
 
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
                         branchName: "ANNAM GOURMET", address: "Hanoi", hotline: "..."
@@ -907,6 +927,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
     </html>
     `);
                     w.document.close();
+                    translatePrintDocument(w.document);
                     w.onload = () => { w.focus(); setTimeout(() => w.print(), 500); };
                 }
 
@@ -1026,7 +1047,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                 function openTagModal() {
                     closeExportModal(); // Đóng menu export chính
-                    if (!tableData || tableData.length === 0) return showToast("Giỏ hàng trống!", "error");
+                    if (!tableData || tableData.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('gio_hang_trong') : 'Giỏ hàng trống!', 'error');
                     document.getElementById('tagModal').style.display = 'flex';
                 }
 
@@ -1237,6 +1258,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                     w.document.write(html);
                     w.document.close();
+                    translatePrintDocument(w.document);
                 }
 
                 /* =========================================================
@@ -1247,12 +1269,12 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                   ========================================= */
                 function saveToDailyLog() {
                     if (window._isSavingDailyLog) {
-                        if (typeof showToast === 'function') showToast("⏳ Đang xử lý lưu sổ, vui lòng chờ...", "warning");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xu_ly_luu_so_vui_long_cho') : '⏳ Đang xử lý lưu sổ, vui lòng chờ...', 'warning');
                         return;
                     }
 
                     if (!tableData || tableData.length === 0) {
-                        if (typeof showToast === 'function') showToast("Chưa có sản phẩm nào trong danh sách!", "warning");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chua_co_san_pham_trong_danh_sach') : 'Chưa có sản phẩm nào trong danh sách!', 'warning');
                         return;
                     }
 
@@ -1292,16 +1314,16 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     });
 
                     confirmAction(
-                        `Lưu <b>${dataToSave.length}</b> dòng vào Sổ 3 Bước?`,
+                        (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_luu_dong_so_3_buoc', { count: dataToSave.length }) : `Lưu <b>${dataToSave.length}</b> dòng vào Sổ 3 Bước?`,
                         function () {
                             if (window._isSavingDailyLog) return;
                             window._isSavingDailyLog = true;
-                            if (typeof showToast === 'function') showToast("⏳ Đang lưu sổ nhật ký...", "info");
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_luu_so_nhat_ky') : '⏳ Đang lưu sổ nhật ký...', 'info');
 
                             const token = sessionStorage.getItem('purchaseSession');
                             if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
                                 window._isSavingDailyLog = false;
-                                if (typeof showToast === 'function') showToast('Cần phiên Apps Script hợp lệ; dữ liệu chưa được lưu.', 'error');
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('can_phien_apps_script_hop_le_chua_luu_nhan_su') : 'Cần phiên Apps Script hợp lệ; dữ liệu chưa được lưu.', 'error');
                                 return;
                             }
 
@@ -1309,15 +1331,15 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                                 .withSuccessHandler(res => {
                                     window._isSavingDailyLog = false;
                                     if (res && res.success) {
-                                        if (typeof showToast === 'function') showToast(`✅ Đã lưu thành công ${res.count || dataToSave.length} dòng!`, "success");
+                                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_thanh_cong_so_dong', { count: res.count || dataToSave.length }) : `✅ Đã lưu thành công ${res.count || dataToSave.length} dòng!`, 'success');
                                         if (typeof clearTable === 'function') clearTable();
                                     } else {
-                                        if (typeof showToast === 'function') showToast("Lỗi: " + (res ? (res.message || res.error) : "Không thể lưu"), "error");
+                                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: res ? (res.message || res.error) : 'Không thể lưu' }) : ('Lỗi: ' + (res ? (res.message || res.error) : 'Không thể lưu')), 'error');
                                     }
                                 })
                                 .withFailureHandler(err => {
                                     window._isSavingDailyLog = false;
-                                    if (typeof showToast === 'function') showToast("Lỗi: " + (err.message || err), "error");
+                                    if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: err.message || err }) : ('Lỗi: ' + (err.message || err)), 'error');
                                 })
                                 .saveItemsToFoodSafetyLog(token, dataToSave);
                         },
@@ -1336,10 +1358,10 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                     // Nếu giỏ hàng có hàng -> Lưu trước rồi in
                     if (typeof tableData !== 'undefined' && tableData && tableData.length > 0) {
-                        if (typeof showToast === 'function') showToast("Đang lưu dữ liệu vào sổ nhật ký...", "info");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_luu_so_nhat_ky') : 'Đang lưu dữ liệu vào sổ nhật ký...', 'info');
                         const token = sessionStorage.getItem('purchaseSession');
                         if (!token) {
-                            showToast('Cần phiên đăng nhập hợp lệ để ghi sổ.', 'error');
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('can_phien_dang_nhap_hop_le_va_kho') : 'Cần phiên đăng nhập hợp lệ để ghi sổ.', 'error');
                             return;
                         }
                         google.script.run
@@ -1347,18 +1369,19 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                                 if (res && res.success) {
                                     fetchAndPrintDailyLog(cfg); // Lưu xong thì lấy dữ liệu và in
                                 } else {
-                                    if (typeof showToast === 'function') showToast("Lỗi lưu log: " + (res ? res.error : "Unknown"), "error");
-                                    else alert("Lỗi lưu log: " + (res ? res.error : "Unknown"));
+                                    if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_log', { error: res ? res.error : 'Unknown' }) : ('Lỗi lưu log: ' + (res ? res.error : 'Unknown')), 'error');
+                                    else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_log', { error: res ? res.error : 'Unknown' }) : ('Lỗi lưu log: ' + (res ? res.error : 'Unknown')));
                                 }
                             })
                             .withFailureHandler(err => {
-                                if (typeof showToast === 'function') showToast("Lỗi kết nối: " + (err.message || err), "error");
-                                else alert("Lỗi kết nối: " + (err.message || err));
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: err.message || err }) : ('Lỗi kết nối: ' + (err.message || err)), 'error');
+                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: err.message || err }) : ('Lỗi kết nối: ' + (err.message || err)));
                             })
                             .saveBatchFoodSafetyLog(token, tableData);
                     } else {
                         // Nếu giỏ hàng trống -> Chỉ in dữ liệu cũ trong ngày đã lưu trong sheet
-                        if (confirm("Giỏ hàng trống. In lại dữ liệu đã lưu trong ngày từ Sheet?")) {
+                        const confirmReprintDaily = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_in_lai_du_lieu_sheet') : 'Giỏ hàng trống. In lại dữ liệu đã lưu trong ngày từ Sheet?';
+    if (confirm(confirmReprintDaily)) {
                             fetchAndPrintDailyLog(cfg);
                         }
                     }
@@ -1372,18 +1395,18 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                         branchName: "ANNAM GOURMET", address: ""
                     });
 
-                    if (typeof showToast === 'function') showToast("Đang lấy dữ liệu Sổ 3 Bước từ Sheet...", "info");
+                    if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_lay_du_lieu_so_3_buoc') : 'Đang lấy dữ liệu Sổ 3 Bước từ Sheet...', 'info');
 
                     google.script.run
                         .withSuccessHandler(res => {
                             if (!res) {
-                                if (typeof showToast === 'function') showToast("Lỗi: Máy chủ trả về dữ liệu rỗng", "error");
-                                else alert("Lỗi: Máy chủ trả về dữ liệu rỗng");
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_may_chu_tra_ve_du_lieu_rong') : 'Lỗi: Máy chủ trả về dữ liệu rỗng', 'error');
+                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_may_chu_tra_ve_du_lieu_rong') : 'Lỗi: Máy chủ trả về dữ liệu rỗng');
                                 return;
                             }
                             if (res.error) {
-                                if (typeof showToast === 'function') showToast("Lỗi Server: " + res.error, "error");
-                                else alert("Lỗi Server: " + res.error);
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: res.error }) : ('Lỗi Server: ' + res.error), 'error');
+                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: res.error }) : ('Lỗi Server: ' + res.error));
                                 return;
                             }
 
@@ -1394,10 +1417,13 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                         .withFailureHandler(err => {
                             console.error("Lỗi lấy dữ liệu Sổ 3 Bước:", err);
                             const msg = err.message || err;
-                            if (typeof showToast === 'function') showToast("Lỗi kết nối Server: " + msg, "error");
-                            else alert("Lỗi kết nối Server: " + msg);
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối Server: ' + msg), 'error');
+                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối Server: ' + msg));
                         })
-                        .getDailyFoodSafetyData(dateVal);
+                        .getDailyFoodSafetyData(dateVal, {
+                            token: (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || ''),
+                            store: localStorage.getItem('currentStore') || window.currentUserStore || ''
+                        });
                 }
 
                 // 3. HÀM XỬ LÝ IN CHO MODAL CÀI ĐẶT / NHẬT KÝ (HÔM NAY HOẶC LỊCH SỬ CHỌN NGÀY)
@@ -1409,8 +1435,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                         const picker = document.getElementById('logPickerDate');
                         dateVal = picker ? picker.value : '';
                         if (!dateVal) {
-                            if (typeof showToast === 'function') showToast("Vui lòng chọn ngày muốn in lại!", "warning");
-                            else alert("Vui lòng chọn ngày muốn in lại!");
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_chon_ngay_in_lai') : 'Vui lòng chọn ngày muốn in lại!', 'warning');
+                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_chon_ngay_in_lai') : 'Vui lòng chọn ngày muốn in lại!');
                             return;
                         }
                     }
@@ -1419,7 +1445,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     if (modal) modal.style.display = 'none';
 
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        branchName: "ANNAM GOURMET", address: ""
+                        branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET", address: ""
                     };
                     fetchAndPrintDailyLog(cfg, dateVal);
                 }
@@ -1467,22 +1493,25 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                 function confirmDynamicPrintDate() {
                     const dateVal = document.getElementById('dynamicPrintDateInput') ? document.getElementById('dynamicPrintDateInput').value : '';
                     if (!dateVal) { 
-                        if (typeof showToast === 'function') showToast("Chọn ngày trước!", "warning");
-                        else alert("Chọn ngày trước!");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!', 'warning');
+                        else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!');
                         return; 
                     }
 
                     const btn = document.querySelector('#dynamicDateSelectModal button:last-child');
                     if (btn) { btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang tải...'; btn.disabled = true; }
 
+                    const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
+                    const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
+
                     google.script.run
                         .withSuccessHandler(res => {
                             const modal = document.getElementById('dynamicDateSelectModal');
                             if (modal) modal.remove();
 
                             if (!res) { 
-                                if (typeof showToast === 'function') showToast("Lỗi Server Null", "error"); 
-                                else alert("Lỗi Server Null");
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null', 'error'); 
+                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null');
                                 return; 
                             }
                             if (res.error) { 
@@ -1493,7 +1522,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                             const staffList = res.staffList || [];
                             const activeCfg = (res && res.storeConfig) ? res.storeConfig : ((typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                                branchName: "ANNAM GOURMET HANOI CENTRE", address: "Quầy chế biến - Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội"
+                                branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET",
+                                address: "Quầy chế biến"
                             });
                             render3StepPages(res.data, staffList, activeCfg, res.displayDate || dateVal);
                         })
@@ -1502,23 +1532,26 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                             if (modal) modal.remove();
                             console.error("Lỗi getDailyFoodSafetyData:", err);
                             const msg = err.message || err;
-                            if (typeof showToast === 'function') showToast("Lỗi kết nối: " + msg, "error");
-                            else alert("Lỗi kết nối: " + msg);
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg), 'error');
+                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg));
                         })
-                        .getDailyFoodSafetyData(dateVal);
+                        .getDailyFoodSafetyData(dateVal, { token: token, store: currentStore });
                 }
 
                 // 6. HÀM XÁC NHẬN IN CHO MODAL CỐ ĐỊNH (dateSelectModal)
                 function confirmPrintDate() {
                     const dateVal = document.getElementById('printDateInput') ? document.getElementById('printDateInput').value : '';
                     if (!dateVal) { 
-                        if (typeof showToast === 'function') showToast("Chọn ngày trước!", "warning");
-                        else alert("Chọn ngày trước!");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!', 'warning');
+                        else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!');
                         return; 
                     }
 
                     const btn = document.querySelector('#dateSelectModal button:last-child');
                     if (btn) { btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang tải...'; btn.disabled = true; }
+
+                    const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
+                    const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
 
                     google.script.run
                         .withSuccessHandler(res => {
@@ -1526,8 +1559,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                             if (modal) modal.classList.add('hidden');
 
                             if (!res) { 
-                                if (typeof showToast === 'function') showToast("Lỗi Server Null", "error"); 
-                                else alert("Lỗi Server Null");
+                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null', 'error'); 
+                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null');
                                 return; 
                             }
                             if (res.error) { 
@@ -1538,7 +1571,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                             const staffList = res.staffList || [];
                             const activeCfg = (res && res.storeConfig) ? res.storeConfig : ((typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                                branchName: "ANNAM GOURMET HANOI CENTRE", address: "Quầy chế biến - Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội"
+                                branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET",
+                                address: "Quầy chế biến"
                             });
                             render3StepPages(res.data, staffList, activeCfg, res.displayDate || dateVal);
                         })
@@ -1547,10 +1581,10 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                             if (modal) modal.classList.add('hidden');
                             console.error("Lỗi getDailyFoodSafetyData:", err);
                             const msg = err.message || err;
-                            if (typeof showToast === 'function') showToast("Lỗi kết nối: " + msg, "error");
-                            else alert("Lỗi kết nối: " + msg);
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg), 'error');
+                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg));
                         })
-                        .getDailyFoodSafetyData(dateVal);
+                        .getDailyFoodSafetyData(dateVal, { token: token, store: currentStore });
                 }
 
                 /* =========================================
@@ -1570,7 +1604,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                 // Tham số thứ 2 đổi tên thành staffList cho rõ nghĩa
                 function render3StepPages(data, staffList, cfg, reportDate) {
                     if (!data || data.length === 0) {
-                        if (!confirm("Không có dữ liệu. In mẫu trắng?")) return;
+                        const confirmPrintBlank = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_in_mau_trang') : 'Không có dữ liệu. In mẫu trắng?';
+        if (!confirm(confirmPrintBlank)) return;
                     }
 
                     const dateFull = reportDate || new Date().toLocaleDateString('vi-VN');
@@ -1595,8 +1630,8 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                     const w = window.open('', '_blank', 'width=1200,height=900');
                     if (!w) { 
-                        if (typeof showToast === 'function') showToast("Vui lòng cho phép Pop-up trên trình duyệt để mở trang in!", "warning");
-                        else alert("Vui lòng cho phép Pop-up trên trình duyệt để mở trang in!");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_trang_in') : 'Vui lòng cho phép Pop-up trên trình duyệt để mở trang in!', 'warning');
+                        else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_trang_in') : 'Vui lòng cho phép Pop-up trên trình duyệt để mở trang in!');
                         return; 
                     }
 
@@ -1643,6 +1678,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     html += `</body></html>`;
                     w.document.write(html);
                     w.document.close();
+                    translatePrintDocument(w.document);
                 }
 
                 // --- HELPER: TẠO KHUNG TRANG HTML ---
@@ -2431,7 +2467,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     updatePrintLabelPreview();
 
                     if (typeof showToast === 'function') {
-                        showToast("Đã nạp mẫu biển tên chuẩn: Mathieu Teisseire (196.000 VNĐ)", "success");
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_nap_mau_bien_ten_chuan') : 'Đã nạp mẫu biển tên chuẩn: Mathieu Teisseire (196.000 VNĐ)', 'success');
                     }
                 }
 
@@ -2640,7 +2676,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     renderPrintLabelBatchList();
                     updatePrintLabelPreview();
                     if (typeof showToast === 'function') {
-                        showToast("Đã xóa toàn bộ danh sách sản phẩm in tem", "info");
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xoa_toan_bo_danh_sach_in_tem') : 'Đã xóa toàn bộ danh sách sản phẩm in tem', 'info');
                     }
                 }
 
@@ -2824,7 +2860,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     }
 
                     if (!items || items.length === 0) {
-                        if (typeof showToast === 'function') showToast("Giỏ hàng POS hiện đang trống!", "warning");
+                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('gio_hang_pos_hien_dang_trong') : 'Giỏ hàng POS hiện đang trống!', 'warning');
                         return;
                     }
 
@@ -2841,7 +2877,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                     updatePrintLabelPreview();
 
                     if (typeof showToast === 'function') {
-                        showToast(`Đã lấy toàn bộ ${items.length} sản phẩm từ giỏ hàng vào danh sách in tem!`, "success");
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lay_san_pham_gio_hang_in_tem', { count: items.length }) : `Đã lấy toàn bộ ${items.length} sản phẩm từ giỏ hàng vào danh sách in tem!`, 'success');
                     }
                 }
 
@@ -3285,7 +3321,7 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
 
                     if (filteredUnits.length === 0) {
                         if (typeof showToast === 'function') {
-                            showToast("Không có tem nào được chọn theo khoảng trang đã chỉ định!", "warning");
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_tem_nao_duoc_chon') : 'Không có tem nào được chọn theo khoảng trang đã chỉ định!', 'warning');
                         }
                         return;
                     }
@@ -3605,8 +3641,9 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                             doc.open();
                             doc.write(printHtml);
                             doc.close();
+                            translatePrintDocument(doc);
                             if (typeof showToast === 'function') {
-                                showToast(`Đang mở lệnh in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})...`, "info");
+                                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_mo_lenh_in_tem_nhan', { count: totalPrintedCount, type: currentPrintLabelType }) : `Đang mở lệnh in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})...`, 'info');
                             }
                             return;
                         } catch (e) {
@@ -3622,12 +3659,13 @@ window.closePrintLabelModal = window.closePrintLabelModal || function() {
                         win.document.open();
                         win.document.write(printHtml);
                         win.document.close();
+                        translatePrintDocument(win.document);
                         if (typeof showToast === 'function') {
-                            showToast(`Đã mở cửa sổ in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})!`, "success");
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_mo_cua_so_in_tem_nhan', { count: totalPrintedCount, type: currentPrintLabelType }) : `Đã mở cửa sổ in ${totalPrintedCount} tem nhãn (${currentPrintLabelType})!`, 'success');
                         }
                     } else {
                         if (typeof showToast === 'function') {
-                            showToast("Trình duyệt chặn mở popup. Vui lòng cho phép popup để in!", "error");
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Trình duyệt chặn mở popup. Vui lòng cho phép popup để in!', 'error');
                         }
                     }
                 }

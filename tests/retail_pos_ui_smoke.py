@@ -47,12 +47,31 @@ class RetailPosPreviewSmokeTest(unittest.TestCase):
             cls.temp_dir.cleanup()
 
     def test_checkout_without_backend_keeps_cart_and_does_not_claim_success(self):
+        stored_carts = self.driver.execute_script("""
+            return Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .reduce((carts, key) => {
+                    carts[key] = localStorage.getItem(key);
+                    return carts;
+                }, {});
+        """)
+        self.addCleanup(self.driver.refresh)
+        self.addCleanup(self.driver.execute_script, """
+            Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .forEach(key => localStorage.removeItem(key));
+            Object.entries(arguments[0]).forEach(([key, value]) => localStorage.setItem(key, value));
+        """, stored_carts)
         self.driver.execute_script(
-            "window.localProductCache = []; window.rposAddProductToCart('AG-WIN-01', 1, true);"
+            "window.clearAllPosOldData(); window.localProductCache = []; "
+            "window.rposAddProductToCart('AG-WIN-01', 1, true);"
         )
         self.driver.execute_script("window.rposProcessPayment('CASH');")
-        toast = self.driver.find_element("id", "toast").text
-        self.assertIn("không được ghi nhận", toast)
+        WebDriverWait(self.driver, 5).until(
+            lambda driver: "không được ghi nhận" in driver.execute_script(
+                "return document.getElementById('toast').textContent.toLowerCase();"
+            )
+        )
         stored_carts = self.driver.execute_script(
             "return Object.keys(localStorage)"
             ".filter(key => key.startsWith('rpos_cart_'))"
@@ -111,6 +130,127 @@ class RetailPosPreviewSmokeTest(unittest.TestCase):
                 "return document.getElementById('rposTableBody').textContent;"
             )
         )
+
+    def test_cart_keeps_vat_inclusive_price_and_extracts_vat(self):
+        stored_carts = self.driver.execute_script("""
+            return Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .reduce((carts, key) => {
+                    carts[key] = localStorage.getItem(key);
+                    return carts;
+                }, {});
+        """)
+        self.addCleanup(self.driver.refresh)
+        self.addCleanup(self.driver.execute_script, """
+            Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .forEach(key => localStorage.removeItem(key));
+            Object.entries(arguments[0]).forEach(([key, value]) => localStorage.setItem(key, value));
+        """, stored_carts)
+        self.driver.execute_script("""
+            window.clearAllPosOldData();
+            window.localProductCache = [{
+                i: 'VAT-INCLUDED-13000',
+                b: 'VAT-INCLUDED-13000',
+                v: 'Price includes VAT',
+                u: 'PCS',
+                pHN: 13000,
+                pHCM: 13000
+            }];
+            window.rposAddProductToCart('VAT-INCLUDED-13000', 1, true);
+        """)
+
+        totals = self.driver.execute_script("return window.rposCalculateCurrentOrderTotals();")
+        self.assertEqual(totals["grossSubtotal"], 13000)
+        self.assertEqual(totals["totalTax"], 963)
+        self.assertEqual(totals["due"], 13000)
+        self.assertIn("13.000 đ", self.driver.execute_script(
+            "return document.getElementById('rposTableBody').textContent;"
+        ))
+        self.assertIn("963 đ", self.driver.execute_script(
+            "return document.getElementById('rposTaxVal').textContent;"
+        ))
+        self.assertIn("13.000 đ", self.driver.execute_script(
+            "return document.getElementById('rposAmountDueVal').textContent;"
+        ))
+
+        discount_preview = self.driver.execute_script("""
+            window.rposApplyDiscountLineAmount();
+            document.getElementById('rposDiscLineAmountInput').value = '1000';
+            window.recalcRposDiscLinePreview();
+            const preview = {
+                net: document.getElementById('rposDiscLinePreviewNet').textContent,
+                total: document.getElementById('rposDiscLinePreviewTotal').textContent
+            };
+            window.rposConfirmLineDiscount();
+            return {preview, totals: window.rposCalculateCurrentOrderTotals()};
+        """)
+        self.assertIn("11.111 đ", discount_preview["preview"]["net"])
+        self.assertIn("12.000 đ", discount_preview["preview"]["total"])
+        self.assertEqual(discount_preview["totals"]["totalTax"], 889)
+        self.assertEqual(discount_preview["totals"]["due"], 12000)
+
+    def test_quantity_edits_use_separate_modal_and_scale_scan_only_adds_product(self):
+        stored_carts = self.driver.execute_script("""
+            return Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .reduce((carts, key) => {
+                    carts[key] = localStorage.getItem(key);
+                    return carts;
+                }, {});
+        """)
+        self.addCleanup(self.driver.refresh)
+        self.addCleanup(self.driver.execute_script, """
+            Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .forEach(key => localStorage.removeItem(key));
+            Object.entries(arguments[0]).forEach(([key, value]) => localStorage.setItem(key, value));
+        """, stored_carts)
+
+        self.driver.execute_script("""
+            window.clearAllPosOldData();
+            window.localProductCache = [
+                {i: 'SKU-UNIT-1', b: 'SKU-UNIT-1', v: 'Unit product', u: 'PCS', pHN: 10000, pHCM: 10000},
+                {i: 'SKU-123456', b: 'SKU-123456', v: 'Weight product', u: 'KG', pHN: 200000, pHCM: 200000}
+            ];
+            window.rposAddProductToCart('SKU-UNIT-1', 1, true);
+            const scanInput = document.getElementById('rposNumpadInput');
+            scanInput.value = '3';
+            window.rposApplyNumpadQuantity();
+        """)
+        self.assertIn("1 PCS", self.driver.execute_script(
+            "return document.getElementById('rposTableBody').textContent;"
+        ))
+
+        edit_modal = self.driver.execute_script("""
+            window.rposOpenQuantityEditModal();
+            return {
+                display: document.getElementById('rposQuantityEditModal').style.display,
+                value: document.getElementById('rposQuantityEditInput').value
+            };
+        """)
+        self.assertEqual(edit_modal["display"], "flex")
+        self.assertEqual(edit_modal["value"], "1")
+        self.driver.execute_script("""
+            document.getElementById('rposQuantityEditInput').value = '5';
+            window.rposConfirmQuantityEdit();
+        """)
+
+        self.driver.execute_script("""
+            const scanInput = document.getElementById('rposNumpadInput');
+            scanInput.value = '2012345605000';
+            window.rposApplyNumpadQuantity();
+        """)
+        cart = self.driver.execute_script("""
+            return Object.keys(localStorage)
+                .filter(key => key.startsWith('rpos_cart_'))
+                .flatMap(key => JSON.parse(localStorage.getItem(key) || '[]'));
+        """)
+        self.assertEqual(len(cart), 2)
+        unit_line = next(line for line in cart if line["sku"] == "SKU-UNIT-1")
+        scale_line = next(line for line in cart if line["sku"] == "SKU-123456")
+        self.assertEqual(unit_line["qty"], 5)
+        self.assertEqual(scale_line["qty"], 0.5)
 
     def test_e_invoice_controls_do_not_claim_provider_issuance(self):
         self.driver.execute_script("window.rposSignAndIssueVatInvoice();")

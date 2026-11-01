@@ -475,10 +475,8 @@ function productionCompleteOrder(token, orderNo, actualQty) {
   const ss = getPurchaseSpreadsheet_();
   const orderSheet = ss.getSheetByName('ProductionOrders');
   const lineSheet = ss.getSheetByName('ProductionOrderLines');
-  const whSheet = ss.getSheetByName('WarehouseLog');
 
   if (!orderSheet) throw new Error('Bảng ProductionOrders chưa tồn tại.');
-  if (!whSheet) throw new Error('Bảng WarehouseLog chưa tồn tại.');
 
   const code = String(orderNo).trim();
   const orders = orderSheet.getDataRange().getValues();
@@ -509,6 +507,16 @@ function productionCompleteOrder(token, orderNo, actualQty) {
   if (order.status === 'CANCELLED') {
     throw new Error('Lệnh sản xuất ' + code + ' đã bị hủy, không thể nghiệm thu.');
   }
+  const requestedProductionWarehouse = String(order.branch || actor.store || '').trim();
+  const configuredProductionBranch = warehouseConfiguredBranches_().find(function(branch) {
+    return branch.code === requestedProductionWarehouse.toUpperCase() ||
+      branch.name.toUpperCase() === requestedProductionWarehouse.toUpperCase();
+  });
+  const productionWarehouse = warehouseResolveAuthorizedWarehouse_(
+    actor,
+    configuredProductionBranch ? configuredProductionBranch.code : requestedProductionWarehouse
+  );
+  const whSheet = warehouseLedgerSheetForCode_(ss, productionWarehouse.code);
 
   const finishedQty = Number(actualQty) > 0 ? Number(actualQty) : (order.plannedQty || 1);
   const now = new Date();
@@ -536,7 +544,7 @@ function productionCompleteOrder(token, orderNo, actualQty) {
           unit,
           reqQty,
           actor.name || actor.email || 'Admin',
-          order.branch || 'RGSTBP',
+          productionWarehouse.code,
           'Sản xuất chế biến',
           'Xuất vật tư cho Lệnh sản xuất ' + code,
           dateStr,
@@ -557,7 +565,7 @@ function productionCompleteOrder(token, orderNo, actualQty) {
     'PCS',
     finishedQty,
     actor.name || actor.email || 'Admin',
-    order.branch || 'RGSTBP',
+    productionWarehouse.code,
     'Phân xưởng sản xuất',
     'Nhập kho thành phẩm từ Lệnh sản xuất ' + code,
     dateStr,
@@ -656,8 +664,7 @@ function productionCalculateMrp(token, params) {
   const bom = boms[0];
 
   // Tính tồn kho hiện tại của từng nguyên vật liệu từ WarehouseLog
-  const whSheet = ss.getSheetByName('WarehouseLog');
-  const whData = whSheet ? whSheet.getDataRange().getValues() : [];
+  const whData = warehouseLedgerDataForScope_(ss, 'ALL');
   const currentStockMap = {};
 
   for (let w = 1; w < whData.length; w++) {

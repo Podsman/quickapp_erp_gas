@@ -338,7 +338,7 @@ function retailPosCalculateLines_(items, billDiscount, businessDate, branchConfi
       quantity: quantity,
       unitPrice: product.price,
       lineDiscount: discount,
-      netBeforeBillDiscount: grossBeforeDiscount - discount,
+      grossBeforeBillDiscount: grossBeforeDiscount - discount,
       billDiscount: 0,
       taxRuleId: taxRule.id,
       taxRate: taxRule.rate
@@ -359,13 +359,15 @@ function retailPosCalculateLines_(items, billDiscount, businessDate, branchConfi
     var allocated = taxableBase && billDiscount
       ? (index === lines.length - 1
         ? billDiscount - allocatedDiscount
-        : Math.round(billDiscount * line.netBeforeBillDiscount / taxableBase))
+        : Math.round(billDiscount * line.grossBeforeBillDiscount / taxableBase))
       : 0;
     allocatedDiscount += allocated;
     line.billDiscount = allocated;
-    line.taxableAmount = line.netBeforeBillDiscount - allocated;
-    line.vatAmount = Math.round(line.taxableAmount * line.taxRate);
-    line.grossAmount = line.taxableAmount + line.vatAmount;
+    line.grossAmount = line.grossBeforeBillDiscount - allocated;
+    line.vatAmount = line.taxRate > 0
+      ? Math.round(line.grossAmount * line.taxRate / (1 + line.taxRate))
+      : 0;
+    line.taxableAmount = line.grossAmount - line.vatAmount;
     tax += line.vatAmount;
   });
   return {
@@ -902,4 +904,3 @@ function getRetailPosDailyReport(token, date, branch) {
     return retailPosResult_(false, 'DAILY_REPORT_FAILED', String(error && error.message || error));
   }
 }
-

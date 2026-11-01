@@ -144,6 +144,7 @@ test('branch network module in js_module_settings.html references Google Sheets 
     mockElement('editBranchWarehouse').value = 'S02_14';
     mockElement('editBranchSite').value = 'SGNATEST';
     mockElement('editWarehouseMJ').value = 'S02_99';
+    mockElement('editFestiveWarehouse').value = 'SGNATEST_FESTIVE';
     mockElement('editBranchType').value = 'POS_RETAIL';
     mockElement('editBranchAddress').value = '123 Đường Test, Quận 1';
     mockElement('editBranchCity').value = 'TP. Hồ Chí Minh';
@@ -155,6 +156,7 @@ test('branch network module in js_module_settings.html references Google Sheets 
     const added = savedBranches.find(b => b.code === 'CN-TEST-01');
     assert.ok(added, 'New branch should be saved to branches list');
     assert.equal(added.detailsStore, 'Store Test HCM');
+    assert.equal(added.festiveWarehouse, 'SGNATEST_FESTIVE');
 
     // Test edit branch
     const addedIdx = savedBranches.findIndex(b => b.code === 'CN-TEST-01');
@@ -204,6 +206,7 @@ test('modal_settings.html contains 10 aligned table columns and preset dropdown 
     assert.match(html, /id="editBranchWarehouse"/);
     assert.match(html, /id="editBranchSite"/);
     assert.match(html, /id="editWarehouseMJ"/);
+    assert.match(html, /id="editFestiveWarehouse"/);
     assert.match(html, /id="editBranchName"/);
     assert.match(html, /id="editBranchType"/);
     assert.match(html, /id="btnRefreshBranches"/);

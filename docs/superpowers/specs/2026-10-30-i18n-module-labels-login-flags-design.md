@@ -21,7 +21,8 @@ three language buttons, but each displays both a flag and a language code.
   unchanged.
 - Resolve translations when rendering the submodule view. Translate the module
   title, subtitle, badge, header action, visible/total function count, card
-  title, description, lock indicator, start action, and report filter labels.
+  title, description, optional card badge, lock indicator, start action, and
+  report filter labels.
 - Keep report counts and existing filtering behavior dynamic. Preserve current
   Vietnamese strings as fallback only when a translation key is absent.
 - Re-render the active submodule view when `i18n:changed` fires so changing

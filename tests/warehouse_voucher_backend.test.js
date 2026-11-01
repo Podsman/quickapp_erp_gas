@@ -149,6 +149,7 @@ function createHarness() {
     };
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'warehouse_voucher_backend.gs'), 'utf8'), context);
     context.warehouseResolveAuthorizedBranch_ = (actor, requestedCode) => {
         const code = String(requestedCode || '').trim().toUpperCase();
@@ -225,6 +226,7 @@ test('warehouse setup adds versioned tables and append-only ledger metadata', ()
     assert.equal(spreadsheet.getSheetByName('WarehouseVouchers').values[0][0], 'SchemaVersion');
     assert.equal(spreadsheet.getSheetByName('WarehouseVoucherLines').values[0][1], 'VoucherId');
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').values[0][13], 'VoucherId');
+    assert.equal(spreadsheet.getSheetByName('FestiveWarehouseLog').values[0][15], 'LedgerLineId');
     assert.equal(context.setupPurchaseBackend(session(context, 'warehouse')).code, 'FORBIDDEN');
 });
 
@@ -239,6 +241,32 @@ test('ordinary voucher reads do not initialize warehouse metadata implicitly', (
         /SCHEMA_NOT_INITIALIZED/
     );
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastColumn(), 13);
+});
+
+test('Festive import posts to FestiveWarehouseLog and inventory reads the new ledger', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    assert.equal(setup(context).success, true);
+
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        voucherNumber: 'PNK-FESTIVE-001',
+        warehouse: 'SITE-1_FESTIVE',
+        items: [{ code: 'FEST-ITEM', name: 'Festive item', unit: 'PCS', quantity: 6, price: 2 }]
+    }));
+    assert.equal(draft.success, true, JSON.stringify(draft));
+    const posted = transition(context, 'manager-a', draft.data, 'POST');
+    assert.equal(posted.success, true, JSON.stringify(posted));
+
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), 1);
+    const festiveRows = spreadsheet.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    assert.equal(festiveRows.length, 1);
+    assert.equal(festiveRows[0][1], 'IMPORT');
+    assert.equal(festiveRows[0][7], 'SITE-1_FESTIVE');
+    assert.equal(festiveRows[0][15], draft.data.items[0].lineId);
+    const inventory = context.getSimpleInventoryFromLog(session(context, 'warehouse'), 'SITE-1_FESTIVE');
+    assert.equal(inventory[0].qty, 6);
 });
 
 test('normal voucher saves as a draft, posts once, and rejects idempotency conflicts', () => {
@@ -320,6 +348,90 @@ test('transfer needs both branch scopes, another manager, and balanced ledger pa
     assert.equal(rows[0][14], rows[1][14]);
     assert.equal(rows[0][15], `${approved.data.items[0].lineId}:OUT`);
     assert.equal(rows[1][15], `${approved.data.items[0].lineId}:IN`);
+});
+
+test('regular-to-Festive transfer recovers across separate ledgers without duplicate legs', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    setup(context);
+
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'TRANSFER',
+        voucherNumber: 'PCK-FESTIVE-001',
+        warehouse: 'S01',
+        destinationWarehouse: 'SITE-1_FESTIVE'
+    })).data;
+    const submitted = transition(context, 'manager-a', draft, 'SUBMIT');
+    const approveKey = newKey();
+    const request = {
+        voucherId: submitted.data.id,
+        expectedVersion: submitted.data.version,
+        action: 'APPROVE',
+        idempotencyKey: approveKey
+    };
+    const festiveLog = spreadsheet.getSheetByName('FestiveWarehouseLog');
+    festiveLog.failAfterRowsOnNextWrite = 0;
+    const interrupted = context.warehouseVoucherTransition(session(context, 'manager-b'), request);
+    assert.equal(interrupted.code, 'RECOVERY_REQUIRED');
+    assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), 2);
+    assert.equal(festiveLog.getLastRow(), 1);
+
+    const recovered = context.warehouseVoucherTransition(session(context, 'manager-b'), request);
+    assert.equal(recovered.success, true, JSON.stringify(recovered));
+    assert.equal(recovered.data.status, 'POSTED');
+    const outbound = spreadsheet.getSheetByName('WarehouseLog').values.slice(1);
+    const inbound = festiveLog.values.slice(1);
+    assert.equal(outbound.length, 1);
+    assert.equal(inbound.length, 1);
+    assert.equal(outbound[0][1], 'TRANSFER_OUT');
+    assert.equal(inbound[0][1], 'TRANSFER_IN');
+    assert.equal(outbound[0][7], 'S01');
+    assert.equal(inbound[0][7], 'SITE-1_FESTIVE');
+    assert.equal(outbound[0][14], inbound[0][14]);
+});
+
+test('Festive-to-regular transfer recovers across separate ledgers without duplicate legs', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    setup(context);
+
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'TRANSFER',
+        voucherNumber: 'PCK-FESTIVE-002',
+        warehouse: 'SITE-1_FESTIVE',
+        destinationWarehouse: 'S01'
+    })).data;
+    const submitted = transition(context, 'manager-a', draft, 'SUBMIT');
+    const approveKey = newKey();
+    const request = {
+        voucherId: submitted.data.id,
+        expectedVersion: submitted.data.version,
+        action: 'APPROVE',
+        idempotencyKey: approveKey
+    };
+    const warehouseLog = spreadsheet.getSheetByName('WarehouseLog');
+    warehouseLog.failAfterRowsOnNextWrite = 0;
+    const interrupted = context.warehouseVoucherTransition(session(context, 'manager-b'), request);
+    assert.equal(interrupted.code, 'RECOVERY_REQUIRED');
+    assert.equal(spreadsheet.getSheetByName('FestiveWarehouseLog').getLastRow(), 2);
+    assert.equal(warehouseLog.getLastRow(), 1);
+
+    const recovered = context.warehouseVoucherTransition(session(context, 'manager-b'), request);
+    assert.equal(recovered.success, true, JSON.stringify(recovered));
+    assert.equal(recovered.data.status, 'POSTED');
+    const outbound = spreadsheet.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    const inbound = warehouseLog.values.slice(1);
+    assert.equal(outbound.length, 1);
+    assert.equal(inbound.length, 1);
+    assert.equal(outbound[0][1], 'TRANSFER_OUT');
+    assert.equal(inbound[0][1], 'TRANSFER_IN');
+    assert.equal(outbound[0][7], 'SITE-1_FESTIVE');
+    assert.equal(inbound[0][7], 'S01');
+    assert.equal(outbound[0][14], inbound[0][14]);
 });
 
 test('returned draft can be edited and resubmitted with a fresh version', () => {

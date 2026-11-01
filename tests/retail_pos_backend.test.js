@@ -205,21 +205,41 @@ test('branch configuration is admin-only and validates register scope', () => {
     assert.equal(spreadsheet.getSheetByName('RetailPOSBranches').getLastRow(), 2);
 });
 
-test('checkout recalculates tax and cash change from server-side price', () => {
+test('checkout extracts included VAT and cash change from server-side price', () => {
     const { context, cashierToken, spreadsheet } = createHarness();
     const result = context.submitRetailPosSale(checkoutPayload(), cashierToken);
     assert.equal(result.success, true);
     assert.equal(result.data.subtotal, 2400);
-    assert.equal(result.data.tax, 240);
-    assert.equal(result.data.total, 2640);
-    assert.equal(result.data.change, 60);
+    assert.equal(result.data.tax, 218);
+    assert.equal(result.data.total, 2400);
+    assert.equal(result.data.change, 300);
+    assert.equal(result.data.lines[0].total, 2400);
+    assert.equal(result.data.lines[0].vat, 218);
 
     const sale = spreadsheet.getSheetByName('RetailPOSSales').values[1];
     assert.equal(sale[9], 'COMPLETED');
     assert.equal(sale[10], 2400);
-    assert.equal(sale[12], 240);
+    assert.equal(sale[12], 218);
+    const saleLine = spreadsheet.getSheetByName('RetailPOSSaleLines').values[1];
+    assert.equal(saleLine[12] + saleLine[13], saleLine[14]);
+    assert.equal(saleLine[13], 218);
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').values[2][1], 'EXPORT');
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').values[2][5], 2);
+});
+
+test('checkout extracts VAT after applying a gross line discount', () => {
+    const { context, adminToken } = createHarness();
+    const result = context.submitRetailPosSale(checkoutPayload({
+        items: [{ sku: 'SKU-1', quantity: 2, discountAmount: 100 }]
+    }), adminToken);
+
+    assert.equal(result.success, true);
+    assert.equal(result.data.subtotal, 2400);
+    assert.equal(result.data.discount, 100);
+    assert.equal(result.data.tax, 209);
+    assert.equal(result.data.total, 2300);
+    assert.equal(result.data.lines[0].total, 2300);
+    assert.equal(result.data.lines[0].vat, 209);
 });
 
 test('checkout stores an e-invoice request as pending without treating it as issued', () => {
@@ -269,19 +289,19 @@ test('server quote returns authoritative amounts without posting a sale', () => 
     const beforeWarehouse = spreadsheet.getSheetByName('WarehouseLog').getLastRow();
     const quote = context.quoteRetailPosSale(checkoutPayload(), cashierToken);
     assert.equal(quote.success, true);
-    assert.equal(quote.data.total, 2640);
-    assert.equal(quote.data.tax, 240);
+    assert.equal(quote.data.total, 2400);
+    assert.equal(quote.data.tax, 218);
     assert.equal(spreadsheet.getSheetByName('RetailPOSSales').getLastRow(), beforeSales);
     assert.equal(spreadsheet.getSheetByName('WarehouseLog').getLastRow(), beforeWarehouse);
 });
 
 test('cash shortfall returns the authoritative amount and does not create a sale', () => {
     const { context, cashierToken, spreadsheet } = createHarness();
-    const payload = checkoutPayload({ payment: { method: 'CASH', amountReceived: 2500 } });
+    const payload = checkoutPayload({ payment: { method: 'CASH', amountReceived: 2300 } });
     const result = context.submitRetailPosSale(payload, cashierToken);
     assert.equal(result.success, false);
     assert.equal(result.code, 'PAYMENT_AMOUNT');
-    assert.equal(result.data.requiredAmount, 2640);
+    assert.equal(result.data.requiredAmount, 2400);
     assert.equal(spreadsheet.getSheetByName('RetailPOSSales').getLastRow(), 1);
 });
 
@@ -360,7 +380,7 @@ test('tax rules cannot overlap and use an exclusive end date', () => {
     assert.equal(nextRule.success, true);
     const result = context.submitRetailPosSale(checkoutPayload(), cashierToken);
     assert.equal(result.success, true);
-    assert.equal(result.data.tax, 192);
+    assert.equal(result.data.tax, 178);
 });
 
 test('partial writes remain visible as reconciliation-required and cannot be replayed', () => {

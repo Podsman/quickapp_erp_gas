@@ -80,6 +80,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(auth, /\.getLoginUserOptions\(\)/);
     assert.match(auth, /function loadLoginUserOptions\(\)/);
     assert.doesNotMatch(auth, /populateHubPermTargetUserDropdown\(\);/);
+    assert.match(settings, /window\.openSettings\s*=\s*openSettings/);
     assert.match(settings, /clearProductCacheFromIndexedDB\(\)[\s\S]*location\.reload\(\)/);
 
     const startup = core.slice(core.indexOf('window.onload = () => {'), core.indexOf('// 3. Khôi phục giao diện người dùng'));
@@ -275,6 +276,7 @@ test('dashboard original layout restored and AI Assistant high stacking context'
     const cssBase = fs.readFileSync(path.join(__dirname, '..', 'css_base.html'), 'utf8');
     assert.match(cssBase, /\.hub-3col-grid\b/);
     assert.match(cssBase, /#dashboardHubLayer\s*\{[^}]*z-index:\s*99990;/);
+    assert.match(cssBase, /#dashboardHubLayer\s+\.hub-calendar-days\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)/);
 
     const cssAi = fs.readFileSync(path.join(__dirname, '..', 'css_ai_assistant.html'), 'utf8');
     assert.match(cssAi, /#agAiLauncher\s*\{[^}]*z-index:\s*999999\s*!important;/);
@@ -331,8 +333,8 @@ test('dashboard original layout restored and AI Assistant high stacking context'
     assert.ok(match, 'Widget controller block must be present');
     vm.runInContext(match[0], sandbox);
 
-    // Validate 12 available visual widgets
-    assert.equal(sandbox.DASHBOARD_AVAILABLE_WIDGETS.length, 12);
+    // Validate available visual widgets (original 12 + new ERP report widgets)
+    assert.ok(sandbox.DASHBOARD_AVAILABLE_WIDGETS.length >= 12, 'Must provide at least 12 dashboard widgets');
     const widgetIds = sandbox.DASHBOARD_AVAILABLE_WIDGETS.map(w => w.id);
     assert.ok(widgetIds.includes('notifications'));
     assert.ok(widgetIds.includes('today_tasks'));
@@ -345,6 +347,7 @@ test('dashboard original layout restored and AI Assistant high stacking context'
     assert.ok(widgetIds.includes('inventory_stock'));
     assert.ok(widgetIds.includes('food_safety_fast'));
     assert.ok(widgetIds.includes('lounge_hero'));
+    assert.ok(widgetIds.includes('festive_warehouse'));
     assert.ok(widgetIds.includes('assignments'));
 
     // Test account 1 customization
@@ -359,17 +362,29 @@ test('dashboard original layout restored and AI Assistant high stacking context'
 
     // Check account 1 remains unchanged (isolated)
     sandbox.currentUser = 'store_hanoi_center';
-    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['notifications', 'today_tasks', 'fefo_expiry']);
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['notifications', 'today_tasks', 'fefo_expiry', 'festive_warehouse']);
 
     // Check account 2 remains unchanged (isolated)
     sandbox.currentUser = 'store_syrena';
-    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['quick_pos', 'lounge_hero', 'food_safety_fast']);
+    assert.deepEqual(Array.from(sandbox.getAccountDashboardWidgets()), ['quick_pos', 'lounge_hero', 'food_safety_fast', 'festive_warehouse']);
 
     // Test add and remove for store_syrena
     sandbox.hubAddWidget('minmax_po');
     assert.ok(sandbox.getAccountDashboardWidgets().includes('minmax_po'));
     sandbox.hubRemoveWidget('quick_pos');
     assert.ok(!sandbox.getAccountDashboardWidgets().includes('quick_pos'));
+
+    // Test new ERP report widgets are registered
+    assert.ok(widgetIds.includes('report_revenue_mini'), 'Revenue mini widget must be registered');
+    assert.ok(widgetIds.includes('report_margin_mini'), 'Margin mini widget must be registered');
+    assert.ok(widgetIds.includes('report_top_products'), 'Top products mini widget must be registered');
+    assert.ok(widgetIds.includes('report_cash_flow'), 'Cash flow mini widget must be registered');
+
+    // Test 3s long-press & rearrange controllers are exported
+    assert.match(authScript, /function initDashboardLongPressAndDrag\(/);
+    assert.match(authScript, /function enterDashboardRearrangeMode\(/);
+    assert.match(authScript, /function exitDashboardRearrangeMode\(/);
+    assert.match(authScript, /function saveCurrentDomCardOrder\(/);
 });
 
 test('retail POS client script parses cleanly, exports all window functions, and avoids Apps Script HTML Service truncation traps', () => {
@@ -449,6 +464,36 @@ test('retail POS client script parses cleanly, exports all window functions, and
     expectedFunctions.forEach(fnName => {
         assert.equal(typeof sandbox[fnName], 'function', `${fnName} must be defined as a function on window`);
     });
+
+    const gasCalls = [];
+    const gasRunner = {
+        withSuccessHandler(handler) {
+            gasCalls.push({ type: 'success-handler', handler });
+            return this;
+        },
+        salesGetCustomers(token) {
+            gasCalls.push({ type: 'salesGetCustomers', token });
+        }
+    };
+    mockStorage.set('purchaseSession', 'test-session');
+    sandbox.google = { script: { run: gasRunner } };
+    sandbox.openRposCustomerModal();
+    assert.deepEqual(gasCalls.map(({ type }) => type), ['success-handler', 'salesGetCustomers']);
+    assert.equal(gasCalls[1].token, 'test-session');
+
+    gasCalls.length = 0;
+    sandbox.google.script.run = {
+        withSuccessHandler(handler) {
+            gasCalls.push({ type: 'success-handler', handler });
+            return this;
+        },
+        getPartnersList(token) {
+            gasCalls.push({ type: 'getPartnersList', token });
+        }
+    };
+    sandbox.openRposCustomerModal();
+    assert.deepEqual(gasCalls.map(({ type }) => type), ['success-handler', 'getPartnersList']);
+    assert.equal(gasCalls[1].token, 'test-session');
 
     // Verify buildVietQrImageUrl constructs a valid VietQR endpoint without raw // in source
     const qrUrl = sandbox.buildVietQrImageUrl('970422', '123456789', 500000, 'POS TEST', 'ANNAM GOURMET');
@@ -1046,7 +1091,3 @@ test('Stock On Hand retrieves selling prices according to store region (Hanoi ->
     assert.equal(sohItemHcm.price, 165000);
     assert.equal(sohItemHcm.amount, 25 * 165000); // 4,125,000
 });
-
-
-
-

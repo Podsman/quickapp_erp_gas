@@ -521,7 +521,10 @@
                 // --------------------------------------------------------------------------
                 // 3. MODAL LIFECYCLE & INITIALIZATION
                 // --------------------------------------------------------------------------
-                function loadWarehouseVoucherOptions(selectedCode, selectedDestinationCode) {
+                var currentWarehouseFestiveMode = false;
+                var currentStockTakeFestiveMode = false;
+
+                function loadWarehouseVoucherOptions(selectedCode, selectedDestinationCode, festiveMode) {
                     const source = document.getElementById('voucherWarehouseSelect');
                     const destination = document.getElementById('voucherDestinationWarehouseSelect');
                     const token = sessionStorage.getItem('purchaseSession');
@@ -532,37 +535,41 @@
                         showToast('Đăng nhập hệ thống để tải danh sách kho.', 'error');
                         return;
                     }
-                    google.script.run
-                        .withSuccessHandler(function(config) {
-                            if (!config || !Array.isArray(config.warehouses)) {
-                                showToast('Cấu hình kho từ Sheet không hợp lệ.', 'error');
-                                return;
-                            }
-                            [source, destination].forEach(function(select) {
-                                select.innerHTML = '';
-                                config.warehouses.forEach(function(warehouse) {
-                                    const option = document.createElement('option');
-                                    option.value = warehouse.code;
-                                    option.textContent = warehouse.label + ' (' + warehouse.code + ')';
-                                    select.appendChild(option);
-                                });
+                    const successHandler = function(config) {
+                        if (!config || !Array.isArray(config.warehouses)) {
+                            showToast('Cấu hình kho từ Sheet không hợp lệ.', 'error');
+                            return;
+                        }
+                        [source, destination].forEach(function(select) {
+                            select.innerHTML = '';
+                            config.warehouses.forEach(function(warehouse) {
+                                const option = document.createElement('option');
+                                option.value = warehouse.code;
+                                option.textContent = warehouse.label + ' (' + warehouse.code + ')';
+                                select.appendChild(option);
                             });
-                            const preferred = selectedCode || window.currentUserStore || '';
-                            if (preferred && Array.from(source.options).some(function(option) { return option.value === preferred; })) {
-                                source.value = preferred;
-                            } else if (source.options.length) {
-                                source.selectedIndex = 0;
-                            }
-                            if (selectedDestinationCode && Array.from(destination.options).some(function(option) { return option.value === selectedDestinationCode; })) {
-                                destination.value = selectedDestinationCode;
-                            }
-                            source.disabled = source.options.length === 0;
-                            destination.disabled = destination.options.length < 2;
+                        });
+                        const preferred = selectedCode || window.currentUserStore || '';
+                        if (preferred && Array.from(source.options).some(function(option) { return option.value === preferred; })) {
+                            source.value = preferred;
+                        } else if (source.options.length) {
+                            source.selectedIndex = 0;
+                        }
+                        if (selectedDestinationCode && Array.from(destination.options).some(function(option) { return option.value === selectedDestinationCode; })) {
+                            destination.value = selectedDestinationCode;
+                        }
+                        source.disabled = source.options.length === 0;
+                        destination.disabled = destination.options.length < 2;
+                    };
+                    const runner = google.script.run
+                        .withSuccessHandler(function(config) {
+                            successHandler(config);
                         })
                         .withFailureHandler(function(error) {
                             showToast('Không tải được cấu hình kho: ' + (error.message || error), 'error');
-                        })
-                        .getMovementConfig(token);
+                        });
+                    if (festiveMode) runner.getFestiveMovementConfig(token);
+                    else runner.getWarehouseVoucherMovementConfig(token);
                 }
 
                 // ==========================================================================
@@ -934,7 +941,16 @@
                     }
                 }
 
-                function openWarehouseVoucherModal(mode, selectedWarehouse, selectedDestinationWarehouse) {
+                function warehouseVoucherT(key, fallback) {
+                    if (typeof i18n !== 'undefined' && typeof i18n.t === 'function') {
+                        const translated = i18n.t(key);
+                        if (translated !== key) return translated;
+                    }
+                    return fallback;
+                }
+
+                function openWarehouseVoucherModal(mode, selectedWarehouse, selectedDestinationWarehouse, festiveMode) {
+                    currentWarehouseFestiveMode = festiveMode === true;
                     currentVoucherMode = (mode || 'IMPORT').toUpperCase();
                     currentWarehouseEditingVoucher = null;
                     currentWarehouseVoucherReadOnly = false;
@@ -982,7 +998,7 @@
                     if (orgInput) {
                         orgInput.value = window.currentCompanyName || '';
                     }
-                    loadWarehouseVoucherOptions(selectedWarehouse || window.currentUserStore, selectedDestinationWarehouse);
+                    loadWarehouseVoucherOptions(selectedWarehouse || window.currentUserStore, selectedDestinationWarehouse, currentWarehouseFestiveMode);
                     const destinationWrap = document.getElementById('voucherDestinationWarehouseWrap');
                     if (destinationWrap) destinationWrap.classList.toggle('hidden', currentVoucherMode !== 'TRANSFER');
 
@@ -992,45 +1008,45 @@
                     if (voucherNumInput) {
                         voucherNumInput.value = vCode;
                         voucherNumInput.readOnly = true;
-                        voucherNumInput.title = "Số phiếu được hệ thống cấp tự động tăng theo thứ tự chứng từ";
+                        voucherNumInput.title = warehouseVoucherT('wh_voucher_number_tooltip', 'Số phiếu được hệ thống cấp tự động tăng theo thứ tự chứng từ');
                     }
 
                     if (currentVoucherMode === 'IMPORT') {
-                        if (titleEl) titleEl.innerText = "PHIẾU NHẬP KHO VẬT TƯ / THÀNH PHẨM (GRN)";
-                        if (subtitleEl) subtitleEl.innerText = "Ghi nhận và hạch toán chứng từ kho đa ngành hàng theo thời gian thực";
-                        if (industryBadgeEl) industryBadgeEl.innerText = "Cơ khí & Chế tạo máy (Discrete)";
+                        if (titleEl) titleEl.innerText = warehouseVoucherT('wh_import_title', 'PHIẾU NHẬP KHO VẬT TƯ / THÀNH PHẨM (GRN)');
+                        if (subtitleEl) subtitleEl.innerText = warehouseVoucherT('wh_import_subtitle', 'Ghi nhận và hạch toán chứng từ kho đa ngành hàng theo thời gian thực');
+                        if (industryBadgeEl) industryBadgeEl.innerText = warehouseVoucherT('wh_industry_discrete', 'Cơ khí & Chế tạo máy (Discrete)');
                         if (iconEl) iconEl.className = "fa-solid fa-box text-emerald-700";
-                        if (reasonEl) reasonEl.value = "Nhập kho hàng hóa vật tư";
+                        if (reasonEl) reasonEl.value = warehouseVoucherT('wh_import_reason', 'Nhập kho hàng hóa vật tư');
                         if (bizTypeEl) bizTypeEl.value = "Nhập mới hoàn toàn";
-                        if (accountsSummaryEl) accountsSummaryEl.innerText = "Nợ 1561, 1331 / Có 331";
-                        if (partnerNameEl) partnerNameEl.placeholder = "Tên Nhà Cung Cấp / Đơn Vị Giao Hàng";
+                        if (accountsSummaryEl) accountsSummaryEl.innerText = warehouseVoucherT('wh_import_accounts', 'Nợ 1561, 1331 / Có 331');
+                        if (partnerNameEl) partnerNameEl.placeholder = warehouseVoucherT('wh_supplier_name_placeholder', 'Tên Nhà Cung Cấp / Đơn Vị Giao Hàng');
                     } else if (currentVoucherMode === 'EXPORT') {
-                        if (titleEl) titleEl.innerText = "PHIẾU XUẤT KHO KIÊM BẢN VẬN CHUYỂN (GIN)";
-                        if (subtitleEl) subtitleEl.innerText = "Lập lệnh xuất kho, bàn giao vật tư và khấu trừ tồn kho thực tế";
-                        if (industryBadgeEl) industryBadgeEl.innerText = "Thương mại & Bán buôn (Wholesale)";
+                        if (titleEl) titleEl.innerText = warehouseVoucherT('wh_export_title', 'PHIẾU XUẤT KHO KIÊM BẢN VẬN CHUYỂN (GIN)');
+                        if (subtitleEl) subtitleEl.innerText = warehouseVoucherT('wh_export_subtitle', 'Lập lệnh xuất kho, bàn giao vật tư và khấu trừ tồn kho thực tế');
+                        if (industryBadgeEl) industryBadgeEl.innerText = warehouseVoucherT('wh_industry_wholesale', 'Thương mại & Bán buôn (Wholesale)');
                         if (iconEl) iconEl.className = "fa-solid fa-truck-ramp-box text-blue-700";
-                        if (reasonEl) reasonEl.value = "Xuất kho bán hàng / Giao khách";
+                        if (reasonEl) reasonEl.value = warehouseVoucherT('wh_export_reason', 'Xuất kho bán hàng / Giao khách');
                         if (bizTypeEl) bizTypeEl.value = "Xuất bán buôn";
-                        if (accountsSummaryEl) accountsSummaryEl.innerText = "Nợ 632 / Có 1561";
-                        if (partnerNameEl) partnerNameEl.placeholder = "Tên Khách Hàng / Đơn Vị Tiếp Nhận";
+                        if (accountsSummaryEl) accountsSummaryEl.innerText = warehouseVoucherT('wh_export_accounts', 'Nợ 632 / Có 1561');
+                        if (partnerNameEl) partnerNameEl.placeholder = warehouseVoucherT('wh_customer_name_placeholder', 'Tên Khách Hàng / Đơn Vị Tiếp Nhận');
                     } else if (currentVoucherMode === 'RETURN') {
-                        if (titleEl) titleEl.innerText = "PHIẾU NHẬP HÀNG TRẢ LẠI / THU HỒI (GRN-RET)";
-                        if (subtitleEl) subtitleEl.innerText = "Thu hồi hàng hóa đổi trả, kiểm đếm chất lượng và nhập hoàn kho";
-                        if (industryBadgeEl) industryBadgeEl.innerText = "Bán lẻ & Chuỗi F&B";
+                        if (titleEl) titleEl.innerText = warehouseVoucherT('wh_return_title', 'PHIẾU NHẬP HÀNG TRẢ LẠI / THU HỒI (GRN-RET)');
+                        if (subtitleEl) subtitleEl.innerText = warehouseVoucherT('wh_return_subtitle', 'Thu hồi hàng hóa đổi trả, kiểm đếm chất lượng và nhập hoàn kho');
+                        if (industryBadgeEl) industryBadgeEl.innerText = warehouseVoucherT('wh_industry_retail_food', 'Bán lẻ & Chuỗi F&B');
                         if (iconEl) iconEl.className = "fa-solid fa-rotate-left text-amber-600";
-                        if (reasonEl) reasonEl.value = "Khách đổi trả hàng hóa / Hoàn kho";
+                        if (reasonEl) reasonEl.value = warehouseVoucherT('wh_return_reason', 'Khách đổi trả hàng hóa / Hoàn kho');
                         if (bizTypeEl) bizTypeEl.value = "Nhập trả hàng";
-                        if (accountsSummaryEl) accountsSummaryEl.innerText = "Nợ 1561 / Có 632";
-                        if (partnerNameEl) partnerNameEl.placeholder = "Tên Khách Hàng Trả Hàng / NCC";
+                        if (accountsSummaryEl) accountsSummaryEl.innerText = warehouseVoucherT('wh_return_accounts', 'Nợ 1561 / Có 632');
+                        if (partnerNameEl) partnerNameEl.placeholder = warehouseVoucherT('wh_customer_return_placeholder', 'Tên Khách Hàng Trả Hàng / NCC');
                     } else if (currentVoucherMode === 'TRANSFER') {
-                        if (titleEl) titleEl.innerText = "PHIẾU ĐIỀU CHUYỂN KHO NỘI BỘ (TRN)";
-                        if (subtitleEl) subtitleEl.innerText = "Điều chuyển luân chuyển kho hàng giữa các chi nhánh HN & HCM";
-                        if (industryBadgeEl) industryBadgeEl.innerText = "Kho vận & Chuỗi cung ứng";
+                        if (titleEl) titleEl.innerText = warehouseVoucherT('wh_transfer_title', 'PHIẾU ĐIỀU CHUYỂN KHO NỘI BỘ (TRN)');
+                        if (subtitleEl) subtitleEl.innerText = warehouseVoucherT('wh_transfer_subtitle', 'Điều chuyển luân chuyển kho hàng giữa các chi nhánh HN & HCM');
+                        if (industryBadgeEl) industryBadgeEl.innerText = warehouseVoucherT('wh_industry_logistics', 'Kho vận & Chuỗi cung ứng');
                         if (iconEl) iconEl.className = "fa-solid fa-truck-moving text-cyan-700";
-                        if (reasonEl) reasonEl.value = "Điều chuyển tồn kho nội bộ";
+                        if (reasonEl) reasonEl.value = warehouseVoucherT('wh_transfer_reason', 'Điều chuyển tồn kho nội bộ');
                         if (bizTypeEl) bizTypeEl.value = "Nhập điều chuyển";
-                        if (accountsSummaryEl) accountsSummaryEl.innerText = "Nợ 1561 (Kho đến) / Có 1561 (Kho đi)";
-                        if (partnerNameEl) partnerNameEl.placeholder = "Kho bãi nhận điều chuyển";
+                        if (accountsSummaryEl) accountsSummaryEl.innerText = warehouseVoucherT('wh_transfer_accounts', 'Nợ 1561 (Kho đến) / Có 1561 (Kho đi)');
+                        if (partnerNameEl) partnerNameEl.placeholder = warehouseVoucherT('wh_transfer_warehouse_placeholder', 'Kho bãi nhận điều chuyển');
                     }
 
                     // Populate rows
@@ -1060,16 +1076,22 @@
                     const commitButton = document.getElementById('btnCommitVoucher');
                     const draftButton = document.getElementById('btnSaveVoucherDraft');
                     const commitLabel = commitButton ? commitButton.querySelector('span') : null;
-                    if (commitLabel) commitLabel.innerText = currentVoucherMode === 'TRANSFER' ? 'Gửi duyệt chuyển kho' : 'Ghi sổ';
+                    if (commitLabel) commitLabel.innerText = currentVoucherMode === 'TRANSFER'
+                        ? warehouseVoucherT('wh_transfer_approval', 'Gửi duyệt chuyển kho')
+                        : warehouseVoucherT('wh_post', 'Ghi sổ');
                     if (commitButton) commitButton.style.display = '';
                     if (draftButton) draftButton.style.display = '';
                     modal.style.setProperty('z-index', '100080', 'important');
                     modal.style.display = 'flex';
+                    if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                        i18n.applyTranslations(modal);
+                    }
                 }
 
                 function closeWarehouseVoucherModal() {
                     const modal = document.getElementById('warehouseVoucherModal');
                     if (modal) modal.style.display = 'none';
+                    currentWarehouseFestiveMode = false;
                     currentWarehousePendingTransition = null;
                 }
 
@@ -1652,6 +1674,7 @@
                         destinationWarehouse: destinationWarehouse,
                         reason: reason,
                         status: intent === 'DRAFT' ? 'DRAFT' : chosenStatus,
+                        warehouseProfile: currentWarehouseFestiveMode ? 'FESTIVE' : '',
                         items: items
                     };
 
@@ -3362,12 +3385,13 @@
                 var currentStockTakeVoucher = null;
                 var currentStockTakeEditable = false;
 
-                function openStockTakeModal(existingVoucherId) {
+                function openStockTakeModal(existingVoucherId, selectedWarehouse, festiveMode) {
                     // Xóa modal cũ để tránh trùng lặp
                     const idsToRemove = ['inventoryReportModal', 'dynamic_wh_modal', 'dynamic_action_modal', 'stockTakeModal'];
                     idsToRemove.forEach(id => { const el = document.getElementById(id); if (el) el.remove(); });
                     currentStockTakeVoucher = null;
                     currentStockTakeEditable = false;
+                    currentStockTakeFestiveMode = !!festiveMode;
                     stockTakeData = [];
                     stockTake_FilteredData = [];
 
@@ -3441,10 +3465,10 @@
     </div>`;
 
                     document.body.insertAdjacentHTML('beforeend', html);
-                    loadStockTakeData(existingVoucherId || '');
+                    loadStockTakeData(existingVoucherId || '', selectedWarehouse || '', currentStockTakeFestiveMode);
                 }
 
-                function loadStockTakeData(existingVoucherId) {
+                function loadStockTakeData(existingVoucherId, selectedWarehouse, festiveMode) {
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
                         stockTakeData = [];
@@ -3453,7 +3477,7 @@
                         showToast('Cần phiên Apps Script hợp lệ để tải dữ liệu kiểm kê.', 'error');
                         return;
                     }
-                    google.script.run.withSuccessHandler(config => {
+                    const handleConfig = config => {
                         const select = document.getElementById('stockTakeBranchSelect');
                         const branches = config && Array.isArray(config.warehouses) ? config.warehouses : [];
                         if (!select || !branches.length) {
@@ -3467,7 +3491,7 @@
                             option.textContent = branch.label + ' (' + branch.code + ')';
                             select.appendChild(option);
                         });
-                        const preferred = String(window.currentSelectedBranch || window.currentUserStore || '').toUpperCase();
+                        const preferred = String(selectedWarehouse || window.currentSelectedBranch || window.currentUserStore || '').toUpperCase();
                         if (preferred && preferred !== 'ALL' && branches.some(branch => branch.code === preferred)) {
                             select.value = preferred;
                         } else if (branches.length === 1) {
@@ -3510,9 +3534,14 @@
                         } else if (select.value) {
                             startStockTakeSnapshot();
                         }
-                    }).withFailureHandler(err => {
-                        showToast('Không tải được danh sách kho: ' + (err.message || err), 'error');
-                    }).getMovementConfig(token);
+                    };
+                    const runner = google.script.run
+                        .withSuccessHandler(handleConfig)
+                        .withFailureHandler(err => {
+                            showToast('Không tải được danh sách kho: ' + (err.message || err), 'error');
+                        });
+                    if (festiveMode) runner.getFestiveMovementConfig(token);
+                    else runner.getMovementConfig(token);
                 }
 
                 function startStockTakeSnapshot() {
@@ -3937,8 +3966,10 @@
                 // ==========================================================================
                 var currentHamperBomsList = [];
                 var currentActiveHamperBom = null;
+                var currentFestiveHamperWarehouse = '';
 
-                function openHamperModal() {
+                function openHamperModal(festiveWarehouseCode) {
+                    currentFestiveHamperWarehouse = String(festiveWarehouseCode || '').trim().toUpperCase();
                     const modal = document.getElementById('hubHamperModal');
                     if (!modal) return;
                     modal.style.display = 'flex';
@@ -3961,6 +3992,63 @@
                     }
 
                     const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (currentFestiveHamperWarehouse) {
+                        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                            if (btn) btn.disabled = true;
+                            showToast('Cần phiên Apps Script hợp lệ để tải dữ liệu kho Festive.', 'error');
+                            return;
+                        }
+                        google.script.run
+                            .withSuccessHandler(function(result) {
+                                if (!result || !Array.isArray(result.bom) || !Array.isArray(result.stock)) {
+                                    if (btn) btn.disabled = true;
+                                    showToast('Không tải được dữ liệu BOM/tồn cho kho Festive.', 'error');
+                                    return;
+                                }
+                                window.localProductCache = result.stock.map(function(item) {
+                                    return { i: item.code, id: item.code, code: item.code, v: item.name, u: item.unit, stock: item.qty };
+                                });
+                                var grouped = {};
+                                result.bom.forEach(function(line) {
+                                    if (!grouped[line.parent]) {
+                                        grouped[line.parent] = {
+                                            bomCode: 'FESTIVE-' + line.parent,
+                                            productSku: line.parent,
+                                            productName: 'Giỏ quà ' + line.parent,
+                                            lines: []
+                                        };
+                                    }
+                                    grouped[line.parent].lines.push({
+                                        materialSku: line.child,
+                                        materialName: 'Vật tư ' + line.child,
+                                        materialQty: line.qty,
+                                        unit: 'PCS'
+                                    });
+                                });
+                                currentHamperBomsList = Object.keys(grouped).map(function(key) { return grouped[key]; });
+                                if (select) {
+                                    select.innerHTML = currentHamperBomsList.length
+                                        ? '<option value="">-- Chọn gói quà --</option>' +
+                                            currentHamperBomsList.map(function(bom) {
+                                                return '<option value="' + warehouseEscapeHtml(bom.productSku) + '">' +
+                                                    warehouseEscapeHtml(bom.productName) + '</option>';
+                                            }).join('')
+                                        : '<option value="">Kho Festive chưa có BOM</option>';
+                                    select.disabled = !currentHamperBomsList.length;
+                                }
+                                if (btn) btn.disabled = !currentHamperBomsList.length;
+                                if (currentHamperBomsList.length && select) {
+                                    select.value = currentHamperBomsList[0].productSku;
+                                    loadHamperBOMDetail(select.value);
+                                }
+                            })
+                            .withFailureHandler(function(error) {
+                                if (btn) btn.disabled = true;
+                                showToast('Không tải được BOM/tồn kho Festive: ' + (error.message || error), 'error');
+                            })
+                            .getFestiveInventoryData(token, currentFestiveHamperWarehouse);
+                        return;
+                    }
                     if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.productionGetBoms === 'function') {
                         google.script.run
                             .withSuccessHandler(function(res) {
@@ -4021,6 +4109,7 @@
                 function closeHamperModalDirect() {
                     const modal = document.getElementById('hubHamperModal');
                     if (modal) modal.style.display = 'none';
+                    currentFestiveHamperWarehouse = '';
                 }
 
                 function loadHamperBOMDetail(parentCode) {
@@ -4062,7 +4151,7 @@
                     bom.lines.forEach((l, idx) => {
                         const requiredForBatch = (l.materialQty || l.qty || 1) * assembleQty;
                         const prod = pCache.find(p => (p.i || p.id || p.code || p.b) === l.materialSku) || {};
-                        const onHand = Number(prod.stock !== undefined ? prod.stock : (prod.quantity !== undefined ? prod.quantity : 999));
+                        const onHand = Number(prod.stock !== undefined ? prod.stock : (prod.quantity !== undefined ? prod.quantity : (currentFestiveHamperWarehouse ? 0 : 999)));
                         const isShort = onHand < requiredForBatch;
                         if (isShort) hasShortage = true;
 
@@ -4111,6 +4200,36 @@
                     const token = sessionStorage.getItem('purchaseSession') || '';
                     if (!token) {
                         if (typeof showToast === 'function') showToast('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.', 'error');
+                        return;
+                    }
+
+                    if (currentFestiveHamperWarehouse) {
+                        const festiveButton = document.querySelector('button[onclick="executeHamperAssembly()"]');
+                        if (festiveButton) {
+                            festiveButton.disabled = true;
+                            festiveButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang gửi duyệt...';
+                        }
+                        google.script.run
+                            .withSuccessHandler(function(result) {
+                                if (festiveButton) {
+                                    festiveButton.disabled = false;
+                                    festiveButton.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                                }
+                                if (!result || !result.success) {
+                                    showToast((result && result.message) || 'Không thể gửi phiếu đóng gói Festive.', 'error');
+                                    return;
+                                }
+                                showToast('Đã gửi phiếu đóng gói kho Festive chờ duyệt; tồn chỉ thay đổi sau khi được duyệt.', 'success');
+                                closeHamperModalDirect();
+                            })
+                            .withFailureHandler(function(error) {
+                                if (festiveButton) {
+                                    festiveButton.disabled = false;
+                                    festiveButton.innerHTML = '<i class="fa-solid fa-box-archive mr-1"></i> Đóng Gói';
+                                }
+                                showToast('Lỗi gửi phiếu đóng gói Festive: ' + (error.message || error), 'error');
+                            })
+                            .createFestiveHamperAssemblyVoucher(token, currentFestiveHamperWarehouse, parentCode, qty);
                         return;
                     }
 
@@ -4198,6 +4317,7 @@
                 var currentVouchersListMode = 'IMPORT';
                 var currentWhListIndustryFilter = 'all';
                 var currentWhListVouchers = [];
+                var currentVouchersListBranchFilter = 'ALL';
 
                 const WH_LIST_INDUSTRIES = [
                     { id: 'all', label: 'Tất cả ngành nghề', color: '#1a4d2e', bg: '#e8f5e9' },
@@ -4209,8 +4329,10 @@
                     { id: 'CHEMICAL_PROCESS', label: 'Hóa chất & Dược phẩm', color: '#8b5cf6', bg: '#f3e8ff' }
                 ];
 
-                function openWarehouseVoucherListView(mode) {
+                function openWarehouseVoucherListView(mode, branchFilter, festiveMode) {
                     currentVouchersListMode = (mode || 'IMPORT').toUpperCase();
+                    currentVouchersListBranchFilter = String(branchFilter || 'ALL').trim().toUpperCase();
+                    currentWarehouseFestiveMode = !!festiveMode;
                     if (currentVouchersListMode === 'PNK') currentVouchersListMode = 'IMPORT';
                     else if (currentVouchersListMode === 'PXK') currentVouchersListMode = 'EXPORT';
                     else if (currentVouchersListMode === 'PCK') currentVouchersListMode = 'TRANSFER';
@@ -4287,11 +4409,17 @@
                 function closeWarehouseVoucherListView() {
                     const listView = document.getElementById('warehouseVoucherListView');
                     if (listView) listView.style.display = 'none';
+                    currentWarehouseFestiveMode = false;
                 }
 
                 function openCreateVoucherFromList() {
                     if (typeof openWarehouseVoucherModal === 'function') {
-                        openWarehouseVoucherModal(currentVouchersListMode);
+                        openWarehouseVoucherModal(
+                            currentVouchersListMode,
+                            currentVouchersListBranchFilter === 'ALL' ? undefined : currentVouchersListBranchFilter,
+                            undefined,
+                            currentWarehouseFestiveMode
+                        );
                         const modal = document.getElementById('warehouseVoucherModal');
                         if (modal) {
                             modal.style.setProperty('z-index', '100080', 'important');
@@ -4350,7 +4478,7 @@
                                 showToast('Không tải được sổ kho: ' + errMsg, 'error');
                             }
                         })
-                        .getWarehouseVouchersList(token, currentVouchersListMode, 'ALL');
+                        .getWarehouseVouchersList(token, currentVouchersListMode, currentVouchersListBranchFilter);
                 }
 
                 function refreshWarehouseVouchersList() {

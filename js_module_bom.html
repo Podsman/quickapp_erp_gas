@@ -5,11 +5,13 @@
 
                 // 1. Biến toàn cục lưu danh sách
                 var currentBOMList = [];
+                var currentBOMWarehouseScope = '';
 
                 // --- CẬP NHẬT UI BOM (GIAO DIỆN CÓ NÚT THÊM THÀNH PHẦN RÕ RÀNG) ---
                 // --- QUẢN LÝ UI BOM (DARK MODE & TREE VIEW) ---
 
-                function openBOMModal() {
+                function openBOMModal(festiveWarehouseCode) {
+                    currentBOMWarehouseScope = String(festiveWarehouseCode || '').trim().toUpperCase();
                     // Xóa modal cũ
                     var oldModal = document.getElementById('bomConfigModal');
                     if (oldModal) oldModal.remove();
@@ -22,7 +24,7 @@
                 <h3 class="font-black text-lg text-gray-800 dark:text-white uppercase tracking-tight flex items-center gap-2">
                     <i class="fa-solid fa-sitemap text-pink-500"></i> CẤU HÌNH ĐỊNH MỨC (BOM)
                 </h3>
-                <button onclick="document.getElementById('bomConfigModal').remove()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 transition-colors">
+                <button onclick="closeBOMModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 transition-colors">
                     <i class="fa-solid fa-times text-xl"></i>
                 </button>
             </div>
@@ -80,21 +82,36 @@
     </div>`;
 
                     document.body.insertAdjacentHTML('beforeend', html);
+                    if (currentBOMWarehouseScope) {
+                        var title = document.querySelector('#bomConfigModal h3');
+                        if (title) {
+                            var scopeBadge = document.createElement('span');
+                            scopeBadge.className = 'ml-2 rounded-full bg-emerald-100 px-2 py-1 text-[10px] text-emerald-800';
+                            scopeBadge.textContent = currentBOMWarehouseScope;
+                            title.appendChild(scopeBadge);
+                        }
+                    }
                     loadBOMList();
+                }
+                function closeBOMModal() {
+                    var modal = document.getElementById('bomConfigModal');
+                    if (modal) modal.remove();
+                    currentBOMWarehouseScope = '';
                 }
                 // 3. Hàm tải danh sách
                 function loadBOMList() {
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!token) {
-                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("phien_dang_nhap_het_han") : "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
                         return;
                     }
-                    google.script.run
+                    const runner = google.script.run
                         .withSuccessHandler(renderBOMList)
                         .withFailureHandler(function (err) {
-                            showToast("Không tải được cấu hình BOM: " + err.message, "error");
-                        })
-                        .getBOMList(token);
+                            showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("khong_tai_duoc_cau_hinh_bom", { error: err.message }) : ("Không tải được cấu hình BOM: " + err.message), "error");
+                        });
+                    if (currentBOMWarehouseScope) runner.getFestiveBOMList(token, currentBOMWarehouseScope);
+                    else runner.getBOMList(token);
                 }
                 // --- RENDER DẠNG CÂY (TREE VIEW) ---
 
@@ -180,18 +197,18 @@
                     var c = document.getElementById('bomChild').value.trim();
                     var q = document.getElementById('bomQty').value;
 
-                    if (!p) { document.getElementById('bomParent').focus(); return showToast("Chưa nhập Mã Cha!", "warning"); }
-                    if (!c) { document.getElementById('bomChild').focus(); return showToast("Chưa nhập Mã Con!", "warning"); }
+                    if (!p) { document.getElementById('bomParent').focus(); return showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("chua_nhap_ma_cha") : "Chưa nhập Mã Cha!", "warning"); }
+                    if (!c) { document.getElementById('bomChild').focus(); return showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("chua_nhap_ma_con") : "Chưa nhập Mã Con!", "warning"); }
 
                     // UI Loading giả
                     document.getElementById('bomTableBody').insertAdjacentHTML('afterbegin', `<tr class="bg-pink-50"><td colspan="4" class="text-center text-pink-500 p-2"><i class="fa-solid fa-spinner fa-spin"></i> Đang thêm ${c}...</td></tr>`);
 
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!token) {
-                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("phien_dang_nhap_het_han") : "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
                         return;
                     }
-                    google.script.run.withSuccessHandler(function (newList) {
+                    const runner = google.script.run.withSuccessHandler(function (newList) {
                         renderBOMList(newList);
 
                         // --- LOGIC GIỮ MÃ CHA ---
@@ -202,8 +219,10 @@
                         // Trỏ chuột ngay vào ô Mã Con để nhập tiếp
                         document.getElementById('bomChild').focus();
                     }).withFailureHandler(function (err) {
-                        showToast("Không lưu được cấu hình BOM: " + err.message, "error");
-                    }).saveBOMItem(token, p, c, q);
+                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("khong_luu_duoc_cau_hinh_bom", { error: err.message }) : ("Không lưu được cấu hình BOM: " + err.message), "error");
+                    });
+                    if (currentBOMWarehouseScope) runner.saveFestiveBOMItem(token, currentBOMWarehouseScope, p, c, q);
+                    else runner.saveBOMItem(token, p, c, q);
                 }
 
                 // Hàm reset form để nhập Mã Cha mới
@@ -216,18 +235,19 @@
 
                 // 6. Hàm xóa
                 function removeBOMEntry(p, c) {
-                    if (!confirm("Xóa cấu hình này?")) return;
+                    if (!confirm((typeof i18n !== "undefined" && i18n.t) ? i18n.t("xac_nhan_xoa_cau_hinh_bom") : "Xóa cấu hình này?")) return;
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!token) {
-                        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
+                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("phien_dang_nhap_het_han") : "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", "error");
                         return;
                     }
-                    google.script.run
+                    const runner = google.script.run
                         .withSuccessHandler(renderBOMList)
                         .withFailureHandler(function (err) {
-                            showToast("Không xóa được cấu hình BOM: " + err.message, "error");
-                        })
-                        .deleteBOMItem(token, p, c);
+                            showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("khong_xoa_duoc_cau_hinh_bom", { error: err.message }) : ("Không xóa được cấu hình BOM: " + err.message), "error");
+                        });
+                    if (currentBOMWarehouseScope) runner.deleteFestiveBOMItem(token, currentBOMWarehouseScope, p, c);
+                    else runner.deleteBOMItem(token, p, c);
                 }
                 // --- QUẢN LÝ MODAL XÁC NHẬN (CUSTOM CONFIRM) ---
 
@@ -248,8 +268,14 @@
                     if (!modal) return console.error("Chưa có HTML customConfirmModal!");
 
                     // Cập nhật nội dung
-                    titleEl.innerText = title;
-                    msgEl.innerText = message;
+                    const translatedTitle = typeof i18n !== 'undefined' && i18n.translateMessage
+                        ? i18n.translateMessage(title)
+                        : title;
+                    const translatedMessage = typeof i18n !== 'undefined' && i18n.translateMessage
+                        ? i18n.translateMessage(message)
+                        : message;
+                    titleEl.innerText = translatedTitle;
+                    msgEl.innerText = translatedMessage;
 
                     // Lưu callback
                     confirmCallback = onYes;
@@ -281,18 +307,18 @@
                 // --- LOGIC XEM LỊCH GIAO HAMPER ---
 
 
-                function openHamperScheduleModal() {
+                function openHamperScheduleModal(festiveWarehouseCode) {
                     // Đóng modal kho cũ
                     if (document.getElementById('dynamic_wh_modal')) document.getElementById('dynamic_wh_modal').remove();
 
-                    showToast("⏳ Đang tải lịch giao hàng...", "info");
+                    showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("dang_tai_lich_giao_hang") : "⏳ Đang tải lịch giao hàng...", "info");
 
                     google.script.run
                         .withSuccessHandler(renderHamperSchedule)
                         .withFailureHandler(err => {
-                            alert("Lỗi tải dữ liệu: " + err.message);
+                            alert((typeof i18n !== "undefined" && i18n.t) ? i18n.t("loi_tai_du_lieu", { error: err.message }) : ("Lỗi tải dữ liệu: " + err.message));
                         })
-                        .getHamperSchedule(sessionStorage.getItem('purchaseSession'));
+                        .getHamperSchedule(sessionStorage.getItem('purchaseSession'), festiveWarehouseCode || undefined);
                 }
 
                 // --- BIẾN TOÀN CỤC CHO HAMPER SCHEDULE ---

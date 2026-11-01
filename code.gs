@@ -33,6 +33,7 @@ function doGet() {
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
       .setTitle('Annam Gourmet Distribution System')
+      .setFaviconUrl('https://iili.io/nSmjCOP.png')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
@@ -1783,11 +1784,13 @@ function saveEmployeeFullData(empData, operatorUser, token) {
     }
 
     if (targetRowIndex < 0) {
-      const maxId = data.slice(1).reduce(function(max, row) {
-        const match = String(row[6] || '').match(/^NV(\d+)$/i);
-        return match ? Math.max(max, Number(match[1])) : max;
-      }, 0);
-      empData.empId = 'NV' + String(maxId + 1).padStart(6, '0');
+      if (!empData.empId) {
+        const maxId = data.slice(1).reduce(function(max, row) {
+          const match = String(row[6] || '').match(/^NV(\d+)$/i);
+          return match ? Math.max(max, Number(match[1])) : max;
+        }, 0);
+        empData.empId = 'NV' + String(maxId + 1).padStart(6, '0');
+      }
     }
     if (!empData.username || !empData.store) {
       throw new Error('INVALID_USER: Tài khoản và chi nhánh phải được nhập từ dữ liệu thật.');
@@ -2568,12 +2571,16 @@ function getBranchNetworkFullData(token) {
     var branches = [];
     var reasonCodes = [];
 
-    // 1. Đọc sheet Config_Warehouse (Cột A: Details Store, B: Dept, C: Warehouse, D: Site, E: Details, F: Reason Code, G: Warehouse_MJ)
+    // 1. Đọc sheet Config_Warehouse; Festive Warehouse là cột tùy chọn theo tiêu đề.
     var whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
     var whRows = [];
     if (whSheet && whSheet.getLastRow() > 1) {
       whRows = whSheet.getDataRange().getValues();
     }
+    var festiveWarehouseColumn = whRows.length
+      ? whRows[0].map(function(value) { return String(value || '').trim().toUpperCase(); }).indexOf('FESTIVE WAREHOUSE')
+      : -1;
+    if (festiveWarehouseColumn < 0 && whRows.length && whRows[0].length >= 8) festiveWarehouseColumn = 7;
 
     // 2. Đọc sheet StoreConfigs (Cột A: Username, B: CompanyName, C: Address, D: BranchName, E: MST, F: Hotline, G: FooterText, H: BankName, I: BankAccount, J: AccountHolder, K: BankBin)
     var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
@@ -2600,6 +2607,9 @@ function getBranchNetworkFullData(token) {
       var reason = String(whRows[i][4] || '').trim();
       var rCode = String(whRows[i][5] || '').trim();
       var whMJ = String(whRows[i][6] || '').trim();
+      var festiveWarehouse = festiveWarehouseColumn >= 0
+        ? String(whRows[i][festiveWarehouseColumn] || '').trim()
+        : '';
 
       if (reason && rCode && !reasonCodes.some(function(r) { return r.code === rCode; })) {
         reasonCodes.push({ name: reason, code: rCode });
@@ -2641,6 +2651,7 @@ function getBranchNetworkFullData(token) {
         warehouseCode: whCode || 'S01_17',
         site: siteCode,
         warehouseMJ: whMJ,
+        festiveWarehouse: festiveWarehouse,
         name: scRow ? String(scRow[3] || detailsStore) : detailsStore,
         companyName: scRow ? String(scRow[1] || 'Công Ty TNHH Phân Phối Sành Điệu') : 'Công Ty TNHH Phân Phối Sành Điệu',
         type: type,
@@ -2678,6 +2689,7 @@ function getBranchNetworkFullData(token) {
           warehouseCode: 'S01_17',
           site: 'HANATBP',
           warehouseMJ: '',
+          festiveWarehouse: '',
           name: bName,
           companyName: String(cfgRows[k][1] || 'Công Ty TNHH Phân Phối Sành Điệu'),
           type: uStore.toLowerCase().indexOf('office') !== -1 ? 'HEAD_OFFICE' : 'POS_RETAIL',
@@ -2713,6 +2725,7 @@ function getBranchNetworkFullData(token) {
 
 function saveBranchNetworkItem(token, branch) {
   try {
+    purchaseRequireActor_(token, ['admin', 'superadmin']);
     if (!branch || !branch.code) {
       throw new Error('VALIDATION: Mã chi nhánh (Dept) không được để trống.');
     }
@@ -2723,6 +2736,7 @@ function saveBranchNetworkItem(token, branch) {
     var warehouse = String(branch.warehouseCode || 'S01_17').trim();
     var site = String(branch.site || '').trim();
     var warehouseMJ = String(branch.warehouseMJ || '').trim();
+    var festiveWarehouse = String(branch.festiveWarehouse || '').trim().toUpperCase();
     var oldCode = branch.oldCode ? String(branch.oldCode).trim().toUpperCase() : null;
     var oldDetailsStore = branch.oldDetailsStore ? String(branch.oldDetailsStore).trim() : null;
 
@@ -2734,6 +2748,18 @@ function saveBranchNetworkItem(token, branch) {
     }
 
     var whData = whSheet.getDataRange().getValues();
+    var whHeaders = whData.length ? whData[0].map(function(value) { return String(value || '').trim(); }) : [];
+    var festiveWarehouseColumn = whHeaders.findIndex(function(value) {
+      return value.toUpperCase() === 'FESTIVE WAREHOUSE';
+    });
+    if (festiveWarehouseColumn < 0) {
+      if (whSheet.getLastColumn() >= 8 && whHeaders[7]) {
+        throw new Error('SCHEMA_MISMATCH: Cột H đã được sử dụng; không thể thêm Festive Warehouse.');
+      }
+      festiveWarehouseColumn = 7;
+      whSheet.getRange(1, festiveWarehouseColumn + 1).setValue("Festive Warehouse");
+    }
+
     var whTargetRow = -1;
     for (var i = 1; i < whData.length; i++) {
       var rDept = String(whData[i][1] || '').trim().toUpperCase();
@@ -2754,9 +2780,12 @@ function saveBranchNetworkItem(token, branch) {
       whSheet.getRange(whTargetRow, 3).setValue(warehouse);
       whSheet.getRange(whTargetRow, 4).setValue(site);
       whSheet.getRange(whTargetRow, 7).setValue(warehouseMJ);
+      whSheet.getRange(whTargetRow, festiveWarehouseColumn + 1).setValue(festiveWarehouse);
     } else {
       // Thêm dòng mới
-      whSheet.appendRow([detailsStore, deptCode, warehouse, site, "", "", warehouseMJ]);
+      var newWarehouseRow = [detailsStore, deptCode, warehouse, site, "", "", warehouseMJ];
+      newWarehouseRow[festiveWarehouseColumn] = festiveWarehouse;
+      whSheet.appendRow(newWarehouseRow);
     }
 
     // 2. Cập nhật Sheet StoreConfigs
@@ -2810,6 +2839,7 @@ function saveBranchNetworkItem(token, branch) {
 
 function deleteBranchNetworkItem(token, branchCode, detailsStore) {
   try {
+    purchaseRequireActor_(token, ['admin', 'superadmin']);
     var ss = getPurchaseSpreadsheet_();
     var bCode = String(branchCode || '').trim().toUpperCase();
     var bStore = String(detailsStore || '').trim().toLowerCase();
@@ -2827,6 +2857,7 @@ function deleteBranchNetworkItem(token, branchCode, detailsStore) {
           if (rowNum <= 9 && (whData[i][4] || whData[i][5])) {
             whSheet.getRange(rowNum, 1, 1, 4).setValues([["", "", "", ""]]);
             whSheet.getRange(rowNum, 7).setValue("");
+            if (whSheet.getLastColumn() >= 8) whSheet.getRange(rowNum, 8).setValue("");
           } else {
             whSheet.deleteRow(rowNum);
           }
@@ -2902,8 +2933,33 @@ function getNextDeliveryId() {
   } catch(e) { return "DN-ERROR"; }
 }
 
+function getNextFestiveDeliveryId(token, festiveWarehouse) {
+  var actor = purchaseRequireActor_(token);
+  warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  return getNextDeliveryId();
+}
+
 // 2. Save Delivery Note (Saves Items as JSON string)
 function saveDeliveryNote(data) {
+  if (data && warehouseIsFestiveWarehouseCode_(data.store)) {
+    return { success: false, error: 'FORBIDDEN: Phiếu giao hàng Festive cần được lưu bằng phiên đăng nhập và API Festive.' };
+  }
+  return saveDeliveryNote_(data);
+}
+
+function saveFestiveDeliveryNote(token, data) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!data || typeof data !== 'object') throw new Error('VALIDATION: Thiếu dữ liệu phiếu giao hàng.');
+    var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, data.store || data.festiveWarehouse);
+    var festiveData = Object.assign({}, data, { store: warehouse.code });
+    return saveDeliveryNote_(festiveData);
+  } catch (error) {
+    return { success: false, error: String(error && error.message || error) };
+  }
+}
+
+function saveDeliveryNote_(data) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(5000);
@@ -2961,7 +3017,7 @@ function saveDeliveryNote(data) {
 }
 
 // 3. Get Delivery Note Detail (For Re-printing)
-function getDeliveryNoteDetail(dnId) {
+function getDeliveryNoteDetail(dnId, token) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(DELIVERY_SHEET);
   if (!sheet) return { success: false, message: "Chưa có dữ liệu!" };
@@ -2973,6 +3029,11 @@ function getDeliveryNoteDetail(dnId) {
   for (let i = data.length - 1; i >= 1; i--) {
     if (String(data[i][1]).trim().toUpperCase() === searchKey) {
       const row = data[i];
+      var rowStore = String(row[9] || '').trim().toUpperCase();
+      if (warehouseIsFestiveWarehouseCode_(rowStore)) {
+        if (!token) return { success: false, message: 'FORBIDDEN: Cần phiên đăng nhập để xem phiếu giao hàng Festive.' };
+        warehouseResolveAuthorizedFestiveWarehouse_(purchaseRequireActor_(token), rowStore);
+      }
       let items = [];
       
       try {
@@ -3002,6 +3063,55 @@ function getDeliveryNoteDetail(dnId) {
   return { success: false, message: "Không tìm thấy phiếu: " + dnId };
 }
 
+function getFestiveDeliveryList(token, festiveWarehouse) {
+  var actor = purchaseRequireActor_(token);
+  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELIVERY_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const lastRow = sheet.getLastRow();
+  const startRow = Math.max(2, lastRow - 199);
+  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, Math.max(sheet.getLastColumn(), 10)).getValues();
+  return data.slice().reverse().filter(function(row) {
+    return String(row[9] || '').trim().toUpperCase() === warehouse.code;
+  }).map(function(row) {
+    return {
+      date: String(row[0] || '').replace(/'/g, ''),
+      id: row[1],
+      customer: row[2],
+      total: row[3],
+      deposit: row[4],
+      createdBy: row[5],
+      contact: String(row[6] || '').replace(/'/g, ''),
+      discount: row[7],
+      store: warehouse.code
+    };
+  });
+}
+
+function getFestiveDeliveryNoteDetail(token, dnId) {
+  var actor = purchaseRequireActor_(token);
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELIVERY_SHEET);
+  if (!sheet) return { success: false, message: 'Chưa có dữ liệu!' };
+  var values = sheet.getDataRange().getValues();
+  var target = String(dnId || '').trim().toUpperCase();
+  for (var i = values.length - 1; i >= 1; i--) {
+    var row = values[i];
+    if (String(row[1] || '').trim().toUpperCase() !== target) continue;
+    var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, row[9]);
+    var items = [];
+    if (row[8]) items = JSON.parse(String(row[8]));
+    return {
+      success: true,
+      data: {
+        date: row[0], id: row[1], customerName: row[2], grandTotal: row[3],
+        deposit: row[4], deliverer: row[5], contact: row[6], discPercent: row[7],
+        items: items, store: warehouse.code
+      }
+    };
+  }
+  return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
+}
+
 // 4. Get Delivery List (Multi-store isolation)
 function getDeliveryList(userStore, userRole) {
   try {
@@ -3016,11 +3126,13 @@ function getDeliveryList(userStore, userRole) {
 
     const isSuperAdmin = (userRole === 'admin' || !userStore || userStore === 'ALL');
     const targetStore = String(userStore || '').trim().toUpperCase();
+    const festiveMappings = warehouseFestiveMappingsOrEmpty_();
 
     const list = [];
     for (let i = data.length - 1; i >= 0; i--) {
       const r = data[i];
       const rowStore = String(r[9] || "").trim().toUpperCase(); // Cột J: Store (index 9)
+      if (festiveMappings.some(function(item) { return item.code === rowStore; })) continue;
       if (!isSuperAdmin && rowStore && rowStore !== targetStore) {
         continue;
       }
@@ -3343,13 +3455,26 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
       return { success: false, message: "Ngày không hợp lệ" };
     }
 
+    const opts = options || {};
+    let storeCode = String(opts.store || actor.store || '').trim().toUpperCase();
+    if (storeCode && storeCode !== 'ALL') {
+      warehouseResolveAuthorizedBranch_(actor, storeCode);
+    }
+
     const lastRow = sheetLog.getLastRow();
     if (lastRow > 1) {
       const data = sheetLog.getRange(2, 1, lastRow - 1, 12).getValues();
       const remainingRows = [];
       for (let i = 0; i < data.length; i++) {
         const rowDateComp = normalizeDateToYMD_(data[i][0], tz);
-        if (rowDateComp !== targetComp) {
+        const rowStore = String(data[i][11] || '').trim().toUpperCase();
+
+        // CHỈ XÓA DÒNG CỦA CHÍNH STORE NÀY TRONG NGÀY ĐÓ ĐỂ CẬP NHẬT LẠI
+        // Giữ nguyên 100% dữ liệu của các Store khác cùng ngày
+        const isSameDate = (rowDateComp === targetComp);
+        const isSameStore = (!storeCode || storeCode === 'ALL' || rowStore === storeCode);
+
+        if (!(isSameDate && isSameStore)) {
           remainingRows.push(data[i]);
         }
       }
@@ -3360,7 +3485,7 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
     }
 
     if (items.length > 0) {
-      return saveItemsToFoodSafetyLog(token, items, Object.assign({}, options, { date: dateStr }));
+      return saveItemsToFoodSafetyLog(token, items, Object.assign({}, opts, { date: dateStr, store: storeCode }));
     }
     return { success: true, count: 0 };
   } catch (err) {
@@ -3369,13 +3494,165 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
   }
 }
 
+// Helper: Tra cứu cấu hình StoreConfigs động theo Account người dùng và phân quyền Store
+function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
+  const storeSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+  let storeConfig = {
+    branchName: "ANNAM GOURMET",
+    address: "Quầy chế biến",
+    companyName: "Công Ty TNHH Phân Phối Sành Điệu",
+    checker: "Bếp Trưởng/Quản Lý"
+  };
+
+  if (!storeSheet || storeSheet.getLastRow() < 2) {
+    return storeConfig;
+  }
+
+  const storeRows = storeSheet.getDataRange().getValues();
+  let targetUser = actor ? String(actor.username || '').trim().toLowerCase() : '';
+  let targetStoreCode = String(requestedStore || (actor ? actor.store : '') || '').trim().toUpperCase();
+
+  // 1. Tra cứu tên Store từ Config_Warehouse nếu có targetStoreCode
+  let warehouseBranchName = '';
+  try {
+    const whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
+    if (whSheet && whSheet.getLastRow() > 1 && targetStoreCode && targetStoreCode !== 'ALL') {
+      const whRows = whSheet.getDataRange().getValues();
+      for (let w = 1; w < whRows.length; w++) {
+        const cCode = String(whRows[w][1] || '').trim().toUpperCase();
+        if (cCode === targetStoreCode) {
+          warehouseBranchName = String(whRows[w][0] || '').trim().toLowerCase();
+          break;
+        }
+      }
+    }
+  } catch (eWh) {
+    Logger.log("resolveStoreConfig Config_Warehouse lookup error: " + eWh);
+  }
+
+  // 2. Tra cứu trong Users để tìm username liên kết với targetStoreCode nếu chưa có targetUser
+  if (!targetUser && targetStoreCode && targetStoreCode !== 'ALL') {
+    try {
+      const usersSheet = ss.getSheetByName("Users");
+      if (usersSheet && usersSheet.getLastRow() > 1) {
+        const uRows = usersSheet.getDataRange().getValues();
+        for (let u = 1; u < uRows.length; u++) {
+          const uStore = String(uRows[u][4] || '').trim().toUpperCase();
+          if (uStore === targetStoreCode) {
+            targetUser = String(uRows[u][0] || '').trim().toLowerCase();
+            break;
+          }
+        }
+      }
+    } catch (eU) {}
+  }
+
+  // 3. Tìm dòng khớp trong StoreConfigs theo thứ tự ưu tiên chính xác nhất:
+  let matchedRow = null;
+
+  // Ưu tiên 1: Khớp chính xác Username trong StoreConfigs (Cột A)
+  if (targetUser) {
+    matchedRow = storeRows.slice(1).find(r => String(r[0] || '').trim().toLowerCase() === targetUser);
+  }
+
+  // Ưu tiên 2: Khớp với tên chi nhánh lấy từ Config_Warehouse (so với Cột A Username hoặc Cột D BranchName)
+  if (!matchedRow && warehouseBranchName) {
+    matchedRow = storeRows.slice(1).find(r => {
+      const uCol = String(r[0] || '').trim().toLowerCase();
+      const bCol = String(r[3] || '').trim().toLowerCase();
+      return uCol === warehouseBranchName || bCol === warehouseBranchName ||
+             uCol.includes(warehouseBranchName) || warehouseBranchName.includes(uCol) ||
+             bCol.includes(warehouseBranchName) || warehouseBranchName.includes(bCol);
+    });
+  }
+
+  // Ưu tiên 3: Khớp theo targetStoreCode (nếu trong StoreConfigs có chứa mã store như RGSHN, RGSTBP...)
+  if (!matchedRow && targetStoreCode && targetStoreCode !== 'ALL') {
+    const scLower = targetStoreCode.toLowerCase();
+    matchedRow = storeRows.slice(1).find(r => {
+      const uCol = String(r[0] || '').trim().toLowerCase();
+      const bCol = String(r[3] || '').trim().toLowerCase();
+      const aCol = String(r[2] || '').trim().toLowerCase();
+      return uCol.includes(scLower) || bCol.includes(scLower) || aCol.includes(scLower);
+    });
+  }
+
+  // Ưu tiên 4: Khớp tương đối targetUser chứa Cột A/D hoặc ngược lại
+  if (!matchedRow && targetUser) {
+    matchedRow = storeRows.slice(1).find(r => {
+      const uCol = String(r[0] || '').trim().toLowerCase();
+      const bCol = String(r[3] || '').trim().toLowerCase();
+      return (uCol && (targetUser.includes(uCol) || uCol.includes(targetUser))) ||
+             (bCol && (targetUser.includes(bCol) || bCol.includes(targetUser)));
+    });
+  }
+
+  // Ưu tiên 5: Nếu không tìm thấy, lấy dòng cấu hình đầu tiên (trừ tiêu đề)
+  if (!matchedRow && storeRows.length > 1) {
+    matchedRow = storeRows[1];
+  }
+
+  if (matchedRow) {
+    storeConfig = {
+      companyName: matchedRow[1] || storeConfig.companyName,
+      address: matchedRow[2] || storeConfig.address,
+      branchName: matchedRow[3] || matchedRow[0] || storeConfig.branchName,
+      mst: matchedRow[4] || "",
+      hotline: matchedRow[5] || "",
+      checker: "Bếp Trưởng/Quản Lý"
+    };
+  }
+
+  return storeConfig;
+}
+
 /* =========================================
    BACKEND: LẤY DỮ LIỆU IN SỔ 3 BƯỚC ĐẦY ĐỦ DỮ LIỆU THẬT
+   TỰ ĐỘNG BẮT ACCOUNT & STORE ĐƯỢC PHÂN QUYỀN
    ========================================= */
-function getDailyFoodSafetyData(dateStr) {
+function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+
+    // 0. BÓC TÁCH TOKEN & STORE CODE TỪ CLIENT
+    let token = '';
+    let requestedStore = '';
+    if (typeof tokenOrOptions === 'string') {
+      if (/^[a-f0-9]{64}$/i.test(tokenOrOptions.trim())) {
+        token = tokenOrOptions.trim();
+        if (optionalStoreCode) requestedStore = String(optionalStoreCode).trim().toUpperCase();
+      } else {
+        requestedStore = tokenOrOptions.trim().toUpperCase();
+      }
+    } else if (tokenOrOptions && typeof tokenOrOptions === 'object') {
+      token = String(tokenOrOptions.token || '').trim();
+      requestedStore = String(tokenOrOptions.store || tokenOrOptions.storeCode || '').trim().toUpperCase();
+    }
+
+    let actor = null;
+    if (token) {
+      try {
+        const resolved = getPurchaseActor_(token);
+        if (resolved && resolved.actor) {
+          actor = resolved.actor;
+        }
+      } catch (errActor) {
+        Logger.log("getDailyFoodSafetyData actor lookup err: " + errActor);
+      }
+    }
+
+    // Xác định storeCode mục tiêu
+    let targetStoreCode = '';
+    if (actor) {
+      if (actor.isGlobal) {
+        targetStoreCode = (requestedStore && requestedStore !== 'ALL') ? requestedStore : '';
+      } else {
+        targetStoreCode = actor.store || (actor.allowedStores && actor.allowedStores[0]) || '';
+      }
+    } else if (requestedStore && requestedStore !== 'ALL') {
+      targetStoreCode = requestedStore;
+    }
     
     // 1. XỬ LÝ NGÀY AN TOÀN
     let targetDate = new Date();
@@ -3396,37 +3673,8 @@ function getDailyFoodSafetyData(dateStr) {
     const targetComp = Utilities.formatDate(targetDate, tz, "yyyyMMdd");
     const displayDateStr = Utilities.formatDate(targetDate, tz, "dd/MM/yyyy");
 
-    // 2. TÌM THÔNG TIN CỬA HÀNG (Store Config)
-    let storeConfig = {
-      branchName: "ANNAM GOURMET HANOI CENTRE",
-      address: "Quầy chế biến - Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
-      companyName: "Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội",
-      checker: "Bếp Trưởng/Quản Lý"
-    };
-    
-    try {
-      const storeSheet = ss.getSheetByName(CONFIG_SHEET);
-      if (storeSheet && storeSheet.getLastRow() > 1) {
-        const storeRows = storeSheet.getDataRange().getValues();
-        // Ưu tiên dòng có Hanoi Centre hoặc Phú Nguyễn
-        const matched = storeRows.slice(1).find(r => 
-          String(r[0] || '').toLowerCase().includes('hanoi centre') || 
-          String(r[3] || '').toLowerCase().includes('hanoi centre') ||
-          String(r[0] || '').toLowerCase().includes('phú nguyễn')
-        ) || storeRows[1];
-        
-        if (matched) {
-          storeConfig = {
-            companyName: matched[1] || storeConfig.companyName,
-            address: matched[2] || storeConfig.address,
-            branchName: matched[3] || storeConfig.branchName,
-            checker: "Bếp Trưởng/Quản Lý"
-          };
-        }
-      }
-    } catch(errCfg) {
-      Logger.log("storeConfig read error: " + errCfg.toString());
-    }
+    // 2. TÌM THÔNG TIN CỬA HÀNG (Store Config) CHUẨN XÁC THEO ACCOUNT / STORE
+    const storeConfig = resolveStoreConfigForAccount_(actor, targetStoreCode, ss);
 
     // 3. TẢI MASTER DATA LOOKUP (Lazy load - chỉ tải nếu dòng trong FoodSafetyLog bị thiếu thông tin)
     let masterMap = null;
@@ -3437,7 +3685,7 @@ function getDailyFoodSafetyData(dateStr) {
       return masterMap[code] || {};
     };
 
-    // 4. LẤY DỮ LIỆU THỰC TẾ TỪ FoodSafetyLog
+    // 4. LẤY DỮ LIỆU THỰC TẾ TỪ FoodSafetyLog (LỌC CHUẨN XÁC THEO STORE VÀ NGÀY)
     const sheetLog = ss.getSheetByName("FoodSafetyLog");
     const logFreshItems = [];
     const logDryItems = [];
@@ -3456,6 +3704,14 @@ function getDailyFoodSafetyData(dateStr) {
 
         const rowComp = normalizeDateToYMD_(row[0], tz);
         if (rowComp === targetComp) {
+          // LỌC CHUẨN XÁC THEO STORE ĐƯỢC PHÂN QUYỀN
+          const rowStore = String(row[11] || '').trim().toUpperCase();
+          if (targetStoreCode && targetStoreCode !== 'ALL') {
+            if (rowStore && rowStore !== targetStoreCode) {
+              continue; // Bỏ qua dữ liệu của Store khác để không bị chồng chéo
+            }
+          }
+
           let timeStr = "";
           if (row[1] instanceof Date) {
             timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
@@ -3512,7 +3768,8 @@ function getDailyFoodSafetyData(dateStr) {
             origin: origin,
             expiry: expiryStr,
             isCert: isCert,
-            type: isFresh ? "FRESH" : "DRY"
+            type: isFresh ? "FRESH" : "DRY",
+            store: rowStore || targetStoreCode
           };
 
           if (isFresh) {
@@ -3766,7 +4023,8 @@ function getDailyFoodSafetyData(dateStr) {
       displayDate: displayDateStr,
       data: result,
       staffList: staffList,
-      storeConfig: storeConfig
+      storeConfig: storeConfig,
+      storeCode: targetStoreCode
     };
 
   } catch (e) {
@@ -3949,6 +4207,176 @@ function warehouseResolveAuthorizedBranch_(actor, requestedCode) {
   return branch;
 }
 
+function warehouseFestiveMappings_() {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName('Config_Warehouse');
+  if (!sheet || sheet.getLastRow() < 2) {
+    throw new Error('FESTIVE_CONFIG_MISSING: Chưa có dữ liệu chi nhánh trong Config_Warehouse.');
+  }
+  var values = sheet.getDataRange().getValues();
+  var headers = values[0].map(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var branchColumn = headers.indexOf('DEPT');
+  var festiveColumn = headers.indexOf('FESTIVEWAREHOUSE');
+  var nameColumn = headers.indexOf('DETAILSSTORE');
+  if (branchColumn < 0 || festiveColumn < 0) {
+    throw new Error('FESTIVE_CONFIG_MISSING: Cần có cột Dept và Festive Warehouse trong Config_Warehouse.');
+  }
+  var byCode = {};
+  var mappings = [];
+  values.slice(1).forEach(function(row) {
+    var branch = String(row[branchColumn] || '').trim().toUpperCase();
+    var code = String(row[festiveColumn] || '').trim().toUpperCase();
+    if (!branch || !code) return;
+    if (byCode[code] && byCode[code].branch !== branch) {
+      throw new Error('FESTIVE_CONFIG_AMBIGUOUS: Mã kho Festive ' + code + ' được gán cho nhiều chi nhánh.');
+    }
+    if (byCode[code]) return;
+    var mapping = {
+      code: code,
+      branch: branch,
+      name: String(nameColumn < 0 ? branch : row[nameColumn] || branch).trim()
+    };
+    byCode[code] = mapping;
+    mappings.push(mapping);
+  });
+  return mappings;
+}
+
+function warehouseFestiveMappingsOrEmpty_() {
+  try {
+    return warehouseFestiveMappings_();
+  } catch (error) {
+    if (String(error && error.message || error).indexOf('FESTIVE_CONFIG_MISSING:') === 0) return [];
+    throw error;
+  }
+}
+
+function warehouseResolveAuthorizedFestiveWarehouse_(actor, requestedCode) {
+  var code = String(requestedCode || '').trim().toUpperCase();
+  if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một kho Festive cụ thể.');
+  var mapping = warehouseFestiveMappings_().find(function(item) { return item.code === code; });
+  if (!mapping) throw new Error('INVALID_BRANCH: Mã kho Festive không có trong Config_Warehouse.');
+  if (!purchaseBranchAllowed_(actor, mapping.branch)) {
+    throw new Error('FORBIDDEN: Không có quyền thao tác tại kho Festive này.');
+  }
+  return mapping;
+}
+
+function warehouseIsFestiveWarehouseCode_(warehouseCode) {
+  var code = String(warehouseCode || '').trim().toUpperCase();
+  if (!code) return false;
+  try {
+    return warehouseFestiveMappings_().some(function(item) { return item.code === code; });
+  } catch (error) {
+    if (String(error && error.message || error).indexOf('FESTIVE_CONFIG_MISSING:') === 0) return false;
+    throw error;
+  }
+}
+
+function warehouseResolveAuthorizedWarehouse_(actor, requestedCode, knownFestiveMappings) {
+  var code = String(requestedCode || '').trim().toUpperCase();
+  if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một mã chi nhánh/kho cụ thể.');
+  var mappings = knownFestiveMappings || warehouseFestiveMappingsOrEmpty_();
+  var festiveMapping = mappings.find(function(item) { return item.code === code; });
+  if (festiveMapping) {
+    if (!purchaseBranchAllowed_(actor, festiveMapping.branch)) {
+      throw new Error('FORBIDDEN: Không có quyền thao tác tại kho Festive này.');
+    }
+    return {
+      code: festiveMapping.code,
+      branchCode: festiveMapping.branch,
+      name: festiveMapping.name,
+      isFestive: true
+    };
+  }
+  var branch = warehouseResolveAuthorizedBranch_(actor, code);
+  return {
+    code: branch.code,
+    branchCode: branch.code,
+    name: branch.name,
+    isFestive: false
+  };
+}
+
+function warehouseActorCanAccessWarehouse_(actor, warehouseCode, knownFestiveMappings) {
+  try {
+    warehouseResolveAuthorizedWarehouse_(actor, warehouseCode, knownFestiveMappings);
+    return true;
+  } catch (error) {
+    if (String(error && error.message || error).indexOf('FESTIVE_CONFIG_AMBIGUOUS:') === 0) throw error;
+    return false;
+  }
+}
+
+function warehouseLedgerSheetForCode_(spreadsheet, warehouseCode, knownFestiveMappings) {
+  var code = String(warehouseCode || '').trim().toUpperCase();
+  var mappings = knownFestiveMappings || warehouseFestiveMappingsOrEmpty_();
+  var isFestive = mappings.some(function(mapping) { return mapping.code === code; });
+  var sheetName = isFestive ? 'FestiveWarehouseLog' : 'WarehouseLog';
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) {
+    throw new Error('SCHEMA_NOT_INITIALIZED: Không tìm thấy ' + sheetName + '. Admin cần chạy setupWarehouseVoucherBackend.');
+  }
+  return sheet;
+}
+
+function warehouseLedgerSheetsForScope_(spreadsheet, warehouseCode) {
+  var code = String(warehouseCode || '').trim().toUpperCase();
+  if (code && code !== 'ALL') {
+    return [warehouseLedgerSheetForCode_(spreadsheet, code)];
+  }
+  var regular = spreadsheet.getSheetByName('WarehouseLog');
+  if (!regular) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+  var sheets = [regular];
+  if (warehouseFestiveMappingsOrEmpty_().length) {
+    var festive = spreadsheet.getSheetByName('FestiveWarehouseLog');
+    if (!festive) {
+      throw new Error('SCHEMA_NOT_INITIALIZED: Không tìm thấy FestiveWarehouseLog. Admin cần chạy setupWarehouseVoucherBackend.');
+    }
+    sheets.push(festive);
+  }
+  return sheets;
+}
+
+function warehouseLedgerRowsForScope_(spreadsheet, warehouseCode) {
+  var rows = [];
+  warehouseLedgerSheetsForScope_(spreadsheet, warehouseCode).forEach(function(sheet) {
+    var data = warehouseLedgerReadSheetData_(sheet);
+    if (data.length > 1) Array.prototype.push.apply(rows, data.slice(1));
+  });
+  return rows;
+}
+
+function warehouseLedgerReadSheetData_(sheet) {
+  return sheet.getDataRange().getValues().map(function(row) {
+    var normalized = row.slice(0, 16);
+    while (normalized.length < 16) normalized.push('');
+    return normalized;
+  });
+}
+
+function warehouseLedgerDataForScope_(spreadsheet, warehouseCode) {
+  var sheets = warehouseLedgerSheetsForScope_(spreadsheet, warehouseCode);
+  var firstSheetData = warehouseLedgerReadSheetData_(sheets[0]);
+  var data = firstSheetData.length ? [firstSheetData[0]] : [Array(16).fill('')];
+  sheets.forEach(function(sheet) {
+    var sheetData = sheet === sheets[0] ? firstSheetData : warehouseLedgerReadSheetData_(sheet);
+    if (sheetData.length > 1) Array.prototype.push.apply(data, sheetData.slice(1));
+  });
+  return data;
+}
+
+function getFestiveMovementConfig(token) {
+  var actor = purchaseRequireActor_(token);
+  var warehouses = warehouseFestiveMappings_().filter(function(item) {
+    return purchaseBranchAllowed_(actor, item.branch);
+  }).map(function(item) {
+    return { label: item.name, code: item.code, branchCode: item.branch, festiveWarehouse: item.code };
+  });
+  return { warehouses: warehouses, reasons: [] };
+}
+
 function getMovementConfig(token) {
   const actor = purchaseRequireActor_(token);
   const branches = warehouseConfiguredBranches_().filter(function(branch) {
@@ -3970,6 +4398,18 @@ function getMovementConfig(token) {
     }),
     reasons: reasons
   };
+}
+
+function getWarehouseVoucherMovementConfig(token) {
+  var actor = purchaseRequireActor_(token);
+  var config = getMovementConfig(token);
+  var festiveWarehouses = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
+    return purchaseBranchAllowed_(actor, item.branch);
+  }).map(function(item) {
+    return { label: item.name + ' (Festive)', code: item.code, festiveWarehouse: item.code };
+  });
+  config.warehouses = config.warehouses.concat(festiveWarehouses);
+  return config;
 }
 
 /* =========================================================
@@ -4006,18 +4446,21 @@ function processWarehouseAction_Dyn(token, payload) {
     if (!/^[A-Za-z0-9_-]{3,50}$/.test(vNum) || !supportedActions.includes(action)) {
       throw new Error('VALIDATION: Mã chứng từ hoặc nghiệp vụ kho không hợp lệ.');
     }
-    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+    var spreadsheet = getPurchaseSpreadsheet_();
+    var requestedWarehouse = payload && (payload.warehouse || payload.branch) || actor.store;
+    var warehouse = warehouseResolveAuthorizedWarehouse_(actor, requestedWarehouse);
+    var sheet = warehouseLedgerSheetForCode_(spreadsheet, warehouse.code);
     if (!sheet || sheet.getLastColumn() < 13) throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa được cấu hình đủ cột.');
     var transfer = action === 'TRANSFER' || action === 'PCK';
     var sourceBranch;
     var destinationBranch;
     var branch;
     if (transfer) {
-      sourceBranch = warehouseResolveAuthorizedBranch_(actor, payload.sourceWarehouse);
-      destinationBranch = warehouseResolveAuthorizedBranch_(actor, payload.destinationWarehouse);
+      sourceBranch = warehouseResolveAuthorizedWarehouse_(actor, payload.sourceWarehouse);
+      destinationBranch = warehouseResolveAuthorizedWarehouse_(actor, payload.destinationWarehouse);
       if (sourceBranch.code === destinationBranch.code) throw new Error('VALIDATION: Kho đi và kho nhận phải khác nhau.');
     } else {
-      branch = warehouseResolveAuthorizedBranch_(actor, payload.warehouse || payload.branch || actor.store);
+      branch = warehouse;
     }
 
     var timestamp = new Date();
@@ -4070,16 +4513,14 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
   var actor = purchaseRequireActor_(token);
   try {
     var ss = getPurchaseSpreadsheet_();
-    var sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
-    var data = sheet.getDataRange().getValues();
-
     var requestedBranch = String(branchFilter || 'ALL').trim().toUpperCase();
-    if (requestedBranch !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedBranch);
+    var festiveMappings = warehouseFestiveMappingsOrEmpty_();
+    if (requestedBranch !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedBranch, festiveMappings);
+    var data = warehouseLedgerRowsForScope_(ss, requestedBranch);
     var targetMode = (mode || 'ALL').toUpperCase();
     var vouchersMap = {};
 
-    for (var i = data.length - 1; i >= 1; i--) {
+    for (var i = data.length - 1; i >= 0; i--) {
       var row = data[i];
       if (String(row[13] || '').trim()) continue;
       var rawAction = String(row[1] || '').trim().toUpperCase();
@@ -4090,16 +4531,16 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
         if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC' && rawAction !== 'TRANSFER_OUT' && rawAction !== 'TRANSFER_IN') continue;
         if (targetMode === 'RETURN' && rawAction !== 'RETURN' && rawAction !== 'PRT') continue;
       }
-      var rowBranch = String(row[7] || '').trim();
-      if (!purchaseBranchAllowed_(actor, rowBranch)) continue;
-      if (requestedBranch !== 'ALL' && rowBranch.toUpperCase() !== requestedBranch) continue;
+      var rowBranch = String(row[7] || '').trim().toUpperCase();
+      if (!warehouseActorCanAccessWarehouse_(actor, rowBranch, festiveMappings)) continue;
+      if (requestedBranch !== 'ALL' && rowBranch !== requestedBranch) continue;
 
       var note = String(row[9] || '');
       var transferDestination = note.match(/\|\s*Đến kho:\s*([^|]+)/i);
       var transferSource = note.match(/\|\s*Từ kho:\s*([^|]+)/i);
       var isTransferIn = rawAction === 'TRANSFER_IN';
       if (isTransferIn && requestedBranch === 'ALL' && transferSource &&
-          purchaseBranchAllowed_(actor, transferSource[1].trim())) continue;
+          warehouseActorCanAccessWarehouse_(actor, transferSource[1].trim(), festiveMappings)) continue;
       var vNum = "";
       var m = note.match(/^\[([^\]]+)\]/);
       if (m && m[1]) {
@@ -4472,10 +4913,10 @@ function warehouseApplyStockTake_(token, payload) {
     if (!payload || !Array.isArray(payload.items) || !payload.items.length || payload.items.length > 1000) {
       throw new Error('VALIDATION: Dữ liệu kiểm kê không hợp lệ.');
     }
-    var branch = warehouseResolveAuthorizedBranch_(actor, payload.branch || actor.store);
-    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
+    var branch = warehouseResolveAuthorizedWarehouse_(actor, payload.branch || actor.store);
+    var sheet = warehouseLedgerSheetForCode_(getPurchaseSpreadsheet_(), branch.code);
     if (!sheet || sheet.getLastColumn() < 13) {
-      throw new Error('SCHEMA_MISMATCH: WarehouseLog chưa được cấu hình đủ cột.');
+      throw new Error('SCHEMA_MISMATCH: Sổ kho chưa được cấu hình đủ cột.');
     }
 
     lock.waitLock(15000);
@@ -4585,7 +5026,7 @@ function updateOrderStatus(token, payload) {
   try {
     const actor = purchaseRequireActor_(token);
     if (!payload) throw new Error('VALIDATION: Thiếu dữ liệu cập nhật trạng thái.');
-    const branch = warehouseResolveAuthorizedBranch_(actor, payload.branch);
+    const branch = warehouseResolveAuthorizedWarehouse_(actor, payload.branch);
     const status = String(payload.status || '').trim().toUpperCase();
     if (!['DONE', 'DELIVERED', 'COMPLETED'].includes(status)) {
       throw new Error('VALIDATION: Trạng thái đơn hàng không hợp lệ.');
@@ -4593,8 +5034,7 @@ function updateOrderStatus(token, payload) {
     lock.waitLock(10000);
     lockAcquired = true;
     const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+    const sheet = warehouseLedgerSheetForCode_(ss, branch.code);
 
     const data = sheet.getDataRange().getValues();
     // Giả sử: Col 8=Partner, Col 10=DeliveryDate, Col 11=Status (Cột Mới - Index 11)
@@ -4642,12 +5082,9 @@ function updateOrderStatus(token, payload) {
 function getOrderTimelineData(token, requestUserStore) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
   var ss = getPurchaseSpreadsheet_();
-  var sheetLog = ss.getSheetByName("WarehouseLog");
-  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
-
-  var data = sheetLog.getDataRange().getValues();
+  var data = warehouseLedgerDataForScope_(ss, requestedStore);
   if (data.length < 2) return { stock: {}, orders: [] };
 
   var stockMap = {};
@@ -4662,7 +5099,9 @@ function getOrderTimelineData(token, requestUserStore) {
     var row = data[i];
     var branch = String(row[IDX_BRANCH] || "").trim();
 
-    if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, branch) : branch.toUpperCase() === requestedStore) {
+    if (requestedStore === 'ALL'
+      ? warehouseActorCanAccessWarehouse_(actor, branch)
+      : branch.toUpperCase() === requestedStore) {
       
       var action = String(row[IDX_ACTION]).toUpperCase().trim();
       var code   = String(row[IDX_CODE]).trim();
@@ -5037,10 +5476,15 @@ function getBOMList(token) {
   }
   const data = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
+  var headers = data[0].map(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var festiveColumn = headers.indexOf('FESTIVEWAREHOUSE');
   
   // Trả về dạng mảng object
   let list = [];
   for (let i = 1; i < data.length; i++) {
+    if (festiveColumn >= 0 && String(data[i][festiveColumn] || '').trim()) continue;
     list.push({
       parent: data[i][0],
       child: data[i][1],
@@ -5048,6 +5492,61 @@ function getBOMList(token) {
     });
   }
   return list;
+}
+
+function getFestiveBOMList(token, festiveWarehouse) {
+  var actor = purchaseRequireActor_(token);
+  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  var sheet = getBOMSheet_();
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var warehouseColumn = headers.findIndex(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '') === 'FESTIVEWAREHOUSE';
+  });
+  if (warehouseColumn < 0) {
+    if (sheet.getLastColumn() >= 4) {
+      throw new Error('SCHEMA_MISMATCH: Cột D của BOM_Config đã được sử dụng.');
+    }
+    sheet.getRange(1, 4).setValue('Festive Warehouse');
+    warehouseColumn = 3;
+  }
+  if (sheet.getLastRow() < 2) return [];
+  return sheet.getDataRange().getValues().slice(1).filter(function(row) {
+    return String(row[warehouseColumn] || '').trim().toUpperCase() === warehouse.code;
+  }).map(function(row) {
+    return { parent: row[0], child: row[1], qty: Number(row[2]), festiveWarehouse: warehouse.code };
+  });
+}
+
+function saveFestiveBOMItem(token, festiveWarehouse, parent, child, qty) {
+  var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  var quantity = Number(qty);
+  if (!String(parent || '').trim() || !String(child || '').trim() || !isFinite(quantity) || quantity <= 0) {
+    throw new Error('VALIDATION: Mã BOM và định mức phải hợp lệ.');
+  }
+  getFestiveBOMList(token, warehouse.code);
+  var sheet = getBOMSheet_();
+  sheet.appendRow([String(parent).trim(), String(child).trim(), quantity, warehouse.code]);
+  return getFestiveBOMList(token, warehouse.code);
+}
+
+function deleteFestiveBOMItem(token, festiveWarehouse, parent, child) {
+  var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  var sheet = getBOMSheet_();
+  var values = sheet.getDataRange().getValues();
+  var headers = values[0].map(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var warehouseColumn = headers.indexOf('FESTIVEWAREHOUSE');
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(parent) && String(values[i][1]) === String(child) &&
+        String(values[i][warehouseColumn] || '').trim().toUpperCase() === warehouse.code) {
+      sheet.deleteRow(i + 1);
+      break;
+    }
+  }
+  return getFestiveBOMList(token, warehouse.code);
 }
 
 function saveBOMItem(token, parent, child, qty) {
@@ -5062,8 +5561,13 @@ function deleteBOMItem(token, parent, child) {
   purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
   const sheet = getBOMSheet_();
   const data = sheet.getDataRange().getValues();
+  var headers = data[0].map(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var festiveColumn = headers.indexOf('FESTIVEWAREHOUSE');
   for (let i = 1; i < data.length; i++) {
-    if (data[i][0] == parent && data[i][1] == child) {
+    if (data[i][0] == parent && data[i][1] == child &&
+        (festiveColumn < 0 || !String(data[i][festiveColumn] || '').trim())) {
       sheet.deleteRow(i + 1);
       break;
     }
@@ -5082,17 +5586,16 @@ function deleteBOMItem(token, parent, child) {
 function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
   var ss = getPurchaseSpreadsheet_();
-  var sheetLog = ss.getSheetByName("WarehouseLog");
-  if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+  var sheetLog = warehouseLedgerSheetsForScope_(ss, requestedStore)[0];
+  var logData = warehouseLedgerDataForScope_(ss, requestedStore);
   
   // Map chính để tính toán
   var stockMap = {};      // { code: { name, unit, totalImport, totalExportDone } }
   var pendingOrders = {}; // { orderKey: { deliveryDate, items: {code: qty} } }
 
   if (sheetLog) {
-    var logData = sheetLog.getDataRange().getValues();
     
     if (logData.length > 1) {
       // --- Cấu hình cột ---
@@ -5106,7 +5609,9 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
         var rowBranch = String(row[IDX_BRANCH] || "").trim();
         
         // Lọc theo kho người dùng yêu cầu
-        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
+        if (requestedStore === 'ALL'
+          ? warehouseActorCanAccessWarehouse_(actor, rowBranch)
+          : rowBranch.toUpperCase() === requestedStore) {
            var code = String(row[IDX_CODE]).trim();
            if (!code) continue;
 
@@ -5248,14 +5753,13 @@ function completeExportTransaction(token, itemCode, qty, branch) {
   var lockAcquired = false;
   try {
     var actor = purchaseRequireActor_(token);
-    var authorizedBranch = warehouseResolveAuthorizedBranch_(actor, branch);
+    var authorizedBranch = warehouseResolveAuthorizedWarehouse_(actor, branch);
     var code = String(itemCode || '').trim();
     var quantity = Number(qty);
     if (!code || !isFinite(quantity) || quantity <= 0) {
       throw new Error('VALIDATION: Mã hàng hoặc số lượng không hợp lệ.');
     }
-    var sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
-    if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+    var sheet = warehouseLedgerSheetForCode_(getPurchaseSpreadsheet_(), authorizedBranch.code);
 
     lock.waitLock(10000);
     lockAcquired = true;
@@ -5285,7 +5789,7 @@ function completeExportTransaction(token, itemCode, qty, branch) {
 function getInventoryDataWithBOM(token, requestUserStore) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
   var ss = getPurchaseSpreadsheet_();
   
   // ---------------------------------------------------------
@@ -5293,7 +5797,9 @@ function getInventoryDataWithBOM(token, requestUserStore) {
   // ---------------------------------------------------------
   var sheetBOM = ss.getSheetByName("BOM_Config");
   var bomData = [];
-  if (sheetBOM) {
+  if (warehouseIsFestiveWarehouseCode_(requestedStore)) {
+    bomData = getFestiveBOMList(token, requestedStore);
+  } else if (sheetBOM) {
     var rawBOM = sheetBOM.getDataRange().getValues();
     if (rawBOM.length > 1) {
       for (var i = 1; i < rawBOM.length; i++) {
@@ -5309,12 +5815,12 @@ function getInventoryDataWithBOM(token, requestUserStore) {
   // ---------------------------------------------------------
   // 2. TÍNH TỒN KHO TỪ LOG (QUAN TRỌNG: LỌC THEO MÃ KHO)
   // ---------------------------------------------------------
-  var sheetLog = ss.getSheetByName("WarehouseLog");
+  var sheetLog = warehouseLedgerSheetsForScope_(ss, requestedStore)[0];
   if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   var stockMap = {};
 
   if (sheetLog) {
-    var logData = sheetLog.getDataRange().getValues();
+    var logData = warehouseLedgerDataForScope_(ss, requestedStore);
     if (logData.length > 1) {
       
       // === CẤU HÌNH CỘT (Theo ảnh image_923dcb.jpg) ===
@@ -5330,7 +5836,9 @@ function getInventoryDataWithBOM(token, requestUserStore) {
         var rowBranch = String(row[IDX_BRANCH] || "").trim(); 
 
         // ==> LOGIC LỌC: So sánh mã kho
-        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
+        if (requestedStore === 'ALL'
+          ? warehouseActorCanAccessWarehouse_(actor, rowBranch)
+          : rowBranch.toUpperCase() === requestedStore) {
            
            var code = String(row[IDX_CODE]).trim();
            var action = String(row[IDX_ACTION]).toUpperCase().trim();
@@ -5389,6 +5897,18 @@ function getInventoryDataWithBOM(token, requestUserStore) {
   }
 
   return { stock: stockMap, bom: bomData, orders: ordersList };
+}
+
+function getFestiveInventoryData(token, festiveWarehouse) {
+  var actor = purchaseRequireActor_(token);
+  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
+  var stock = getSimpleInventoryFromLog(token, warehouse.code);
+  var bom = getFestiveBOMList(token, warehouse.code);
+  return {
+    warehouse: warehouse.code,
+    stock: stock,
+    bom: bom
+  };
 }
 // --- QUẢN LÝ CẤU HÌNH GIẢM GIÁ (DISCOUNT CONFIG) ---
 
@@ -6130,16 +6650,16 @@ function deleteRoiCampaignItem(token, name) {
 function getSimpleInventoryFromLog(token, requestUserStore) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
   var ss = getPurchaseSpreadsheet_();
-  var sheetLog = ss.getSheetByName("WarehouseLog");
+  var sheetLog = warehouseLedgerSheetsForScope_(ss, requestedStore)[0];
   if (!sheetLog) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
   
   // Map lưu kết quả: { "Mã hàng": { tên, đvt, số_lượng } }
   var stockMap = {};
 
   if (sheetLog) {
-    var logData = sheetLog.getDataRange().getValues();
+    var logData = warehouseLedgerDataForScope_(ss, requestedStore);
     
     // Bỏ dòng tiêu đề (Dòng 1)
     if (logData.length > 1) {
@@ -6158,7 +6678,9 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
         
         // 1. Lọc theo Kho (Branch)
         var rowBranch = String(row[IDX_BRANCH] || "").trim(); 
-        if (requestedStore === 'ALL' ? purchaseBranchAllowed_(actor, rowBranch) : rowBranch.toUpperCase() === requestedStore) {
+        if (requestedStore === 'ALL'
+          ? warehouseActorCanAccessWarehouse_(actor, rowBranch)
+          : rowBranch.toUpperCase() === requestedStore) {
            
            var code = String(row[IDX_CODE]).trim();
            var action = String(row[IDX_ACTION]).toUpperCase().trim();
@@ -6217,10 +6739,10 @@ function getSimpleInventoryFromLog(token, requestUserStore) {
 function getExportDataWithSortingAndVendor(token, requestUserStore) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
+  var festiveMappings = warehouseFestiveMappingsOrEmpty_();
   var ss = getPurchaseSpreadsheet_();
-  var logSheet = ss.getSheetByName("WarehouseLog");
-  if (!logSheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
+  var logData = warehouseLedgerDataForScope_(ss, requestedStore);
   var masterSheet = ss.getSheetByName("query result"); 
   
   // -----------------------------------------------------------------------
@@ -6253,7 +6775,7 @@ function getExportDataWithSortingAndVendor(token, requestUserStore) {
   var productMap = {}; // Lưu số lượng chi tiết
 
   {
-    var data = logSheet.getDataRange().getValues();
+    var data = logData;
     
     const COL_ACTION   = 1;  // B
     const COL_SKU      = 2;  // C
@@ -6266,7 +6788,7 @@ function getExportDataWithSortingAndVendor(token, requestUserStore) {
     for (var i = 1; i < data.length; i++) {
       var row = data[i];
       var rowBranch = String(row[7] || '').trim().toUpperCase();
-      if (requestedStore === 'ALL' ? !purchaseBranchAllowed_(actor, rowBranch) : rowBranch !== requestedStore) continue;
+      if (requestedStore === 'ALL' ? !warehouseActorCanAccessWarehouse_(actor, rowBranch, festiveMappings) : rowBranch !== requestedStore) continue;
       var skuRaw = row[COL_SKU];
       if (!skuRaw) continue;
 
@@ -6325,18 +6847,10 @@ function getExportDataWithSortingAndVendor(token, requestUserStore) {
 function getWarehouseLogHistory(token, filterStore, fromDateStr, toDateStr) {
   var actor = purchaseRequireActor_(token);
   var requestedBranch = String(filterStore || 'ALL').trim().toUpperCase();
-  if (requestedBranch !== 'ALL' && !purchaseBranchAllowed_(actor, requestedBranch)) {
-    throw new Error('FORBIDDEN: Không có quyền xem chi nhánh/kho này.');
-  }
+  if (requestedBranch !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedBranch);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName("WarehouseLog");
-    if (!sheet) {
-      Logger.log("Lỗi: Không tìm thấy sheet WarehouseLog");
-      return [];
-    }
-
-    var data = sheet.getDataRange().getValues();
+    var data = warehouseLedgerDataForScope_(ss, requestedBranch);
     
     // Nếu chỉ có header (ít hơn 2 dòng) thì trả về rỗng
     if (data.length < 2) return [];
@@ -6370,7 +6884,7 @@ function getWarehouseLogHistory(token, filterStore, fromDateStr, toDateStr) {
       
       // 1. Lọc theo Kho (Cột H - Index 7)
       var rowBranch = String(row[7] || "").trim();
-      if (!actor.isGlobal && !purchaseBranchAllowed_(actor, rowBranch)) {
+      if (!warehouseActorCanAccessWarehouse_(actor, rowBranch)) {
         continue;
       }
       if (requestedBranch !== 'ALL' && rowBranch.toUpperCase() !== requestedBranch) {
@@ -6501,7 +7015,7 @@ function getWarehouseLogHistoryDiagnostic_() {
       return info;
     }
 
-    var data = sheet.getDataRange().getValues();
+    var data = warehouseLedgerDataForScope_(ss, 'ALL');
     // Prepare same mapping as getWarehouseLogHistory
     data.shift();
     data.reverse();
@@ -6552,15 +7066,13 @@ function getCurrentUserBranchDetails(token) {
 function updateOrderDeliveryDate(token, payload) {
   // payload: { customer: "Tên Khách", oldDate: "yyyy-MM-dd", newDate: "yyyy-MM-dd", storeCode: "MãKho" }
   var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
-  var branch = warehouseResolveAuthorizedBranch_(actor, payload && payload.storeCode);
+  var branch = warehouseResolveAuthorizedWarehouse_(actor, payload && payload.storeCode);
   if (!payload || !String(payload.customer || '').trim()) throw new Error('VALIDATION: Thiếu khách hàng của đơn.');
   purchaseValidateDate_(payload.oldDate, 'Ngày giao cũ');
   purchaseValidateDate_(payload.newDate, 'Ngày giao mới');
   var ss = getPurchaseSpreadsheet_();
-  var sheet = ss.getSheetByName("WarehouseLog");
-  
-  if (!sheet) return { success: false, message: "Không tìm thấy dữ liệu kho." };
-  
+  var sheet = warehouseLedgerSheetForCode_(ss, branch.code);
+
   var data = sheet.getDataRange().getValues();
   var updatedCount = 0;
   
@@ -6617,11 +7129,8 @@ function updateOrderDeliveryDate(token, payload) {
 function getHamperSchedule(token, requestUserStore) {
   var actor = purchaseRequireActor_(token);
   var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
-  const sheet = getPurchaseSpreadsheet_().getSheetByName('WarehouseLog');
-  if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy WarehouseLog.');
-
-  const data = sheet.getDataRange().getValues();
+  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
+  const data = warehouseLedgerDataForScope_(getPurchaseSpreadsheet_(), requestedStore);
   if (data.length < 2) return []; 
 
   const result = [];
@@ -6642,7 +7151,7 @@ function getHamperSchedule(token, requestUserStore) {
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     const branch = String(row[7] || '').trim().toUpperCase();
-    if (requestedStore === 'ALL' ? !purchaseBranchAllowed_(actor, branch) : branch !== requestedStore) continue;
+    if (requestedStore === 'ALL' ? !warehouseActorCanAccessWarehouse_(actor, branch) : branch !== requestedStore) continue;
     
     // Chuyển về chuỗi và viết hoa để so sánh không phân biệt hoa thường
     const action = String(row[IDX_ACTION] || "").toUpperCase().trim();
@@ -6712,11 +7221,12 @@ function getDashboardStats(token, storeCode) {
   try {
     const actor = purchaseRequireActor_(token);
     const requestedStore = String(storeCode || actor.store || '').trim().toUpperCase();
-    if (requestedStore !== 'ALL') warehouseResolveAuthorizedBranch_(actor, requestedStore);
+    if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
+    const festiveMappings = warehouseFestiveMappingsOrEmpty_();
     const branchAllowed = function(value) {
       const branch = String(value || '').trim().toUpperCase();
       return requestedStore === 'ALL'
-        ? purchaseBranchAllowed_(actor, branch)
+        ? warehouseActorCanAccessWarehouse_(actor, branch, festiveMappings)
         : branch === requestedStore;
     };
     const ss = getPurchaseSpreadsheet_();
@@ -7055,6 +7565,17 @@ function setupErpMasterSheets(token) {
       results.schemas = setupSchemasBackend(token);
     }
 
+    var failedModules = Object.keys(results).filter(function(moduleName) {
+      return results[moduleName] && results[moduleName].success === false;
+    });
+    if (failedModules.length) {
+      return {
+        success: false,
+        message: 'Khởi tạo chưa hoàn tất: ' + failedModules.join(', ') + '.',
+        results: results
+      };
+    }
+
     return {
       success: true,
       message: 'Đã hoàn tất cấu trúc dữ liệu toàn bộ phân hệ ERP trên Google Sheets.',
@@ -7069,3 +7590,328 @@ function setupErpMasterSheets(token) {
 }
 
 
+// ==========================================================================
+// PHÂN HỆ QUẢN LÝ HẠN SỬ DỤNG & XUẤT KHO THEO CHUẨN FEFO (FIRST EXPIRED, FIRST OUT)
+// Hỗ trợ tự động tạo sheet FEFO_Inventory, phân quyền theo kho và nhập lẻ / nhập hàng loạt
+// ==========================================================================
+
+function initOrGetFefoSheet_(ss) {
+  const sheetName = "FEFO_Inventory";
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    const headers = [
+      "ID",
+      "Mã SKU",
+      "Mã Barcode",
+      "Tên Hàng Hóa",
+      "Đơn Vị Tính",
+      "Ngành Hàng",
+      "Nhà Cung Cấp",
+      "Số Lô (Lot/Batch)",
+      "Mã Kho Lưu Trữ",
+      "Vị Trí Kệ / Bin",
+      "Ngày Sản Xuất (NSX)",
+      "Hạn Sử Dụng (HSD)",
+      "Số Lượng Tồn Lô",
+      "Đơn Giá Tham Chiếu",
+      "Thành Tiền Ước Tính",
+      "Ghi Chú Kiểm Tra",
+      "Ngày Kiểm Kê Gần Nhất",
+      "Người Kiểm Kê",
+      "Người Tạo",
+      "Ngày Tạo",
+      "Trạng Thái"
+    ];
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length)
+      .setBackground("#064e3b")
+      .setFontColor("#ffffff")
+      .setFontWeight("bold")
+      .setFontSize(10)
+      .setHorizontalAlignment("center");
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getFefoBatchesData(token, filterBranch) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = initOrGetFefoSheet_(ss);
+    const data = sheet.getDataRange().getValues();
+    const batches = [];
+    const requestedBranch = String(filterBranch || 'ALL').trim().toUpperCase();
+
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (!r[0] && !r[1]) continue;
+      const branch = String(r[8] || '').trim().toUpperCase();
+
+      // Phân quyền theo kho cho tài khoản được gán
+      if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+        continue;
+      }
+      if (requestedBranch !== 'ALL' && branch !== requestedBranch) {
+        continue;
+      }
+
+      batches.push({
+        id: String(r[0] || ''),
+        sku: String(r[1] || ''),
+        barcode: String(r[2] || ''),
+        name: String(r[3] || ''),
+        unit: String(r[4] || 'Cái'),
+        category: String(r[5] || 'Khác'),
+        supplier: String(r[6] || ''),
+        lot: String(r[7] || ''),
+        branch: branch,
+        location: String(r[9] || ''),
+        mfgDate: r[10] instanceof Date ? Utilities.formatDate(r[10], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[10] || ''),
+        expDate: r[11] instanceof Date ? Utilities.formatDate(r[11], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[11] || ''),
+        quantity: Number(r[12]) || 0,
+        price: Number(r[13]) || 0,
+        totalVal: Number(r[14]) || 0,
+        notes: String(r[15] || ''),
+        lastAuditDate: r[16] instanceof Date ? Utilities.formatDate(r[16], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[16] || ''),
+        lastAuditBy: String(r[17] || ''),
+        createdBy: String(r[18] || ''),
+        createdDate: r[19] instanceof Date ? Utilities.formatDate(r[19], Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(r[19] || ''),
+        status: String(r[20] || 'ACTIVE')
+      });
+    }
+
+    const allowedStores = getStoreListFromConfig(token);
+
+    return {
+      success: true,
+      batches: batches,
+      stores: allowedStores,
+      actor: {
+        username: actor.username,
+        role: actor.role,
+        isGlobal: actor.isGlobal,
+        allowedStores: actor.allowedStores
+      }
+    };
+  } catch (err) {
+    Logger.log("getFefoBatchesData error: " + err);
+    return { success: false, message: err.toString(), batches: [], stores: [] };
+  }
+}
+
+function saveFefoBatchEntry(token, batchData) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!batchData) throw new Error('Dữ liệu lô hàng không hợp lệ.');
+    
+    const branch = String(batchData.branch || '').trim().toUpperCase();
+    if (!branch) throw new Error('Vui lòng chọn Kho / Chi nhánh lưu trữ.');
+    
+    // Kiểm tra phân quyền kho
+    if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+      throw new Error('FORBIDDEN: Tài khoản của bạn không có quyền lưu vào kho [' + branch + '].');
+    }
+
+    const sku = String(batchData.sku || '').trim().toUpperCase();
+    const lot = String(batchData.lot || '').trim();
+    const expDate = String(batchData.expDate || '').trim();
+    if (!sku) throw new Error('Mã SKU không được để trống.');
+    if (!lot) throw new Error('Số Lô (Lot/Batch) không được để trống.');
+    if (!expDate) throw new Error('Hạn sử dụng (HSD) không được để trống.');
+
+    const qty = Number(batchData.quantity) || 0;
+    const price = Number(batchData.price) || 0;
+    const totalVal = qty * price;
+
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = initOrGetFefoSheet_(ss);
+    const data = sheet.getDataRange().getValues();
+
+    let targetRowIndex = -1;
+    let batchId = String(batchData.id || '').trim();
+
+    if (batchId) {
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][0] || '').trim() === batchId) {
+          targetRowIndex = i + 1;
+          break;
+        }
+      }
+    }
+
+    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    if (!batchId) {
+      batchId = 'LOT-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyMM') + '-' + Math.floor(1000 + Math.random() * 9000);
+    }
+
+    const row = [
+      batchId,                                                 // 0: ID
+      sku,                                                     // 1: SKU
+      String(batchData.barcode || sku).trim(),                 // 2: Barcode
+      String(batchData.name || '').trim(),                     // 3: Tên hàng hóa
+      String(batchData.unit || 'Cái').trim(),                  // 4: ĐVT
+      String(batchData.category || 'Khác').trim(),             // 5: Ngành hàng
+      String(batchData.supplier || '').trim(),                 // 6: Nhà cung cấp
+      lot,                                                     // 7: Số Lô
+      branch,                                                  // 8: Kho
+      String(batchData.location || '').trim(),                 // 9: Kệ
+      String(batchData.mfgDate || ''),                         // 10: NSX
+      expDate,                                                 // 11: HSD
+      qty,                                                     // 12: Số lượng
+      price,                                                   // 13: Đơn giá
+      totalVal,                                                // 14: Thành tiền
+      String(batchData.notes || '').trim(),                    // 15: Ghi chú
+      String(batchData.lastAuditDate || ''),                   // 16: Ngày kiểm kê
+      String(batchData.lastAuditBy || ''),                     // 17: Người kiểm kê
+      targetRowIndex > 0 ? (data[targetRowIndex - 1][18] || actor.username) : actor.username, // 18: Người tạo
+      targetRowIndex > 0 ? (data[targetRowIndex - 1][19] || nowStr) : nowStr,                 // 19: Ngày tạo
+      String(batchData.status || 'ACTIVE')                     // 20: Trạng thái
+    ];
+
+    if (targetRowIndex > 0) {
+      sheet.getRange(targetRowIndex, 1, 1, row.length).setValues([row]);
+      return { success: true, message: 'Đã cập nhật số lô ' + lot + ' thành công!', id: batchId };
+    } else {
+      sheet.appendRow(row);
+      return { success: true, message: 'Đã lưu mới số lô ' + lot + ' vào kho ' + branch + '!', id: batchId };
+    }
+  } catch (err) {
+    Logger.log("saveFefoBatchEntry error: " + err);
+    return { success: false, message: err.message || err.toString() };
+  }
+}
+
+function saveFefoBatchList(token, batchList) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!Array.isArray(batchList) || batchList.length === 0) {
+      throw new Error('Danh sách lô hàng trống.');
+    }
+
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = initOrGetFefoSheet_(ss);
+    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    const rowsToAppend = [];
+    let savedCount = 0;
+
+    batchList.forEach(function(item, idx) {
+      const sku = String(item.sku || '').trim().toUpperCase();
+      const lot = String(item.lot || '').trim();
+      const expDate = String(item.expDate || '').trim();
+      const branch = String(item.branch || '').trim().toUpperCase();
+      if (!sku || !lot || !expDate || !branch) return;
+
+      // Phân quyền kho
+      if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+        return; // Bỏ qua dòng không có quyền
+      }
+
+      const qty = Number(item.quantity) || 0;
+      const price = Number(item.price) || 0;
+      const totalVal = qty * price;
+      const batchId = String(item.id || '').trim() || ('LOT-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyMM') + '-' + Math.floor(1000 + Math.random() * 9000));
+
+      rowsToAppend.push([
+        batchId,
+        sku,
+        String(item.barcode || sku).trim(),
+        String(item.name || '').trim(),
+        String(item.unit || 'Cái').trim(),
+        String(item.category || 'Khác').trim(),
+        String(item.supplier || '').trim(),
+        lot,
+        branch,
+        String(item.location || '').trim(),
+        String(item.mfgDate || ''),
+        expDate,
+        qty,
+        price,
+        totalVal,
+        String(item.notes || '').trim(),
+        '',
+        '',
+        actor.username,
+        nowStr,
+        'ACTIVE'
+      ]);
+      savedCount++;
+    });
+
+    if (rowsToAppend.length === 0) {
+      throw new Error('Không có dòng hợp lệ hoặc không có quyền lưu vào kho đã chọn.');
+    }
+
+    sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, rowsToAppend[0].length).setValues(rowsToAppend);
+
+    return {
+      success: true,
+      count: savedCount,
+      message: 'Đã lưu thành công ' + savedCount + ' lô hàng vào hệ thống FEFO!'
+    };
+  } catch (err) {
+    Logger.log("saveFefoBatchList error: " + err);
+    return { success: false, message: err.message || err.toString() };
+  }
+}
+
+function deleteFefoBatchEntry(token, batchId) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!batchId) throw new Error('Thiếu mã số lô cần xóa.');
+
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = initOrGetFefoSheet_(ss);
+    const data = sheet.getDataRange().getValues();
+
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0] || '').trim() === String(batchId).trim()) {
+        const branch = String(data[i][8] || '').trim().toUpperCase();
+        if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+          throw new Error('FORBIDDEN: Không có quyền xóa lô hàng tại kho [' + branch + '].');
+        }
+        sheet.deleteRow(i + 1);
+        return { success: true, message: 'Đã xóa số lô khỏi hệ thống!' };
+      }
+    }
+    return { success: false, message: 'Không tìm thấy số lô cần xóa.' };
+  } catch (err) {
+    return { success: false, message: err.message || err.toString() };
+  }
+}
+
+function auditFefoBatchEntry(token, payload) {
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!payload || !payload.id) throw new Error('Thiếu thông tin kiểm kê.');
+
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = initOrGetFefoSheet_(ss);
+    const data = sheet.getDataRange().getValues();
+    const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0] || '').trim() === String(payload.id).trim()) {
+        const branch = String(data[i][8] || '').trim().toUpperCase();
+        if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+          throw new Error('FORBIDDEN: Không có quyền kiểm kê tại kho [' + branch + '].');
+        }
+        const rowIdx = i + 1;
+        const actualQty = Number(payload.actualQty) || 0;
+        const price = Number(data[i][13]) || 0;
+        sheet.getRange(rowIdx, 13).setValue(actualQty); // Cột M: Số lượng
+        sheet.getRange(rowIdx, 15).setValue(actualQty * price); // Cột O: Thành tiền
+        sheet.getRange(rowIdx, 17).setValue(todayStr); // Cột Q: Ngày kiểm kê
+        sheet.getRange(rowIdx, 18).setValue(actor.username); // Cột R: Người kiểm kê
+        if (payload.notes) {
+          sheet.getRange(rowIdx, 16).setValue(String(payload.notes).trim());
+        }
+        return { success: true, message: 'Đã hoàn tất đối soát kiểm kê lô hàng!' };
+      }
+    }
+    return { success: false, message: 'Không tìm thấy lô hàng.' };
+  } catch (err) {
+    return { success: false, message: err.message || err.toString() };
+  }
+}

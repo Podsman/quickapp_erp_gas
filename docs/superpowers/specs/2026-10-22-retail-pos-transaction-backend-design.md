@@ -64,6 +64,8 @@ Add an effective-dated tax rate table keyed by item code. Keep the browser as th
 
 Tax rules are explicit configuration, not inferred from product names or a default rate. For a sale date, exactly one active rule must match each SKU. Missing or overlapping rules reject checkout. The system stores the applied rule ID/rate on each immutable sale line so later rule changes do not rewrite historical transactions. Rule maintenance is restricted to authorized administrators and must reject overlapping effective periods for the same SKU.
 
+Master Data branch prices are VAT-inclusive. Apply line and bill discounts to the VAT-inclusive amount, extract VAT per line as `round(grossAfterDiscount * rate / (1 + rate))`, and keep the payable total equal to the VAT-inclusive amount less discounts. Report the extracted VAT as an included component; persist the taxable base as gross less VAT.
+
 ## Authorization and validation
 
 - Require the login-issued purchase session on every POS read/configuration/mutation API. Resolve current role and allowed branches again from the `Users` sheet.

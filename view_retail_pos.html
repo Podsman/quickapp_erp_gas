@@ -576,7 +576,7 @@
                             <span id="rposTotalLinesCount" class="font-bold text-slate-900">0</span>
                         </div>
                         <div class="rpos-financial-item">
-                            <span class="text-slate-500 font-medium">Tạm tính</span>
+                            <span class="text-slate-500 font-medium">Tạm tính (đã gồm VAT)</span>
                             <span id="rposSubtotalVal" class="font-bold text-slate-900">0 đ</span>
                         </div>
                         <div class="rpos-financial-item text-red">
@@ -584,7 +584,7 @@
                             <span id="rposDiscountVal">0 đ</span>
                         </div>
                         <div class="rpos-financial-item">
-                            <span class="text-slate-500 font-medium">Thuế</span>
+                            <span class="text-slate-500 font-medium">Trong đó VAT</span>
                             <span id="rposTaxVal" class="font-bold text-slate-900">0 đ</span>
                         </div>
                         <div class="rpos-financial-item text-red">
@@ -666,7 +666,7 @@
                         <i class="fa-solid fa-magnifying-glass rpos-numpad-icon"></i>
                         <input type="text" id="rposNumpadInput"
                             class="rpos-numpad-input border-0 border-none outline-none ring-0 focus:ring-0 focus:outline-none focus:border-0 bg-transparent"
-                            placeholder="Tìm kiếm hoặc thêm số lượng" autocomplete="off" spellcheck="false"
+                            placeholder="Tìm SKU, barcode hoặc quét tem cân" autocomplete="off" spellcheck="false"
                             style="border: none !important; outline: none !important; box-shadow: none !important; background: transparent !important; background-color: transparent !important; -webkit-appearance: none !important;"
                             oninput="rposOnNumpadInputChange(this.value)"
                             onkeydown="if(event.key === 'Enter') rposApplyNumpadQuantity()">
@@ -754,8 +754,8 @@
                                             title="Số lượng">
                                             <div class="rpos-tile-lock-badge" title="Yêu cầu quyền Quản trị (Admin)"><i
                                                     class="fa-solid fa-lock"></i></div>
-                                            <i class="fa-solid fa-plus"></i>
-                                            <span>Số lượng:</span>
+                                            <i class="fa-solid fa-pen-to-square"></i>
+                                            <span>Sửa số lượng</span>
                                         </button>
                                         <button class="rpos-tile tile-brown" onclick="rposCheckManagerAuth('hold_bill')"
                                             title="Tạm lưu hóa đơn">
@@ -4328,6 +4328,63 @@
             </div>
         </div>
     </div>
+    <div id="rposQuantityEditModal" class="rpos-modal-overlay" style="display: none;"
+        onclick="if(event.target === this) closeRposQuantityEditModal()">
+        <div class="rpos-modal-box" style="max-width: 440px;">
+            <div class="rpos-modal-header bg-white pb-3 border-b border-slate-100 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 flex items-center justify-center text-lg">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-black text-slate-800 text-sm">SỬA SỐ LƯỢNG TRONG GIỎ</h3>
+                        <p class="text-[11px] text-slate-500">Chỉ cập nhật sau khi xác nhận</p>
+                    </div>
+                </div>
+                <button type="button" onclick="closeRposQuantityEditModal()"
+                    class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition"
+                    aria-label="Đóng màn hình sửa số lượng">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="rpos-modal-body p-4 space-y-4 bg-slate-50/60">
+                <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-1">
+                    <div id="rposQuantityEditProductName" class="font-extrabold text-slate-900 text-sm"></div>
+                    <div class="flex items-center gap-2 text-xs text-slate-500">
+                        <span id="rposQuantityEditProductSku" class="font-mono"></span>
+                        <span>•</span>
+                        <span>ĐVT: <b id="rposQuantityEditUnit"></b></span>
+                    </div>
+                </div>
+                <div>
+                    <label for="rposQuantityEditInput" class="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                        Số lượng mới
+                    </label>
+                    <input type="number" id="rposQuantityEditInput" min="1" step="1" inputmode="decimal"
+                        class="w-full bg-white border-2 border-sky-500 text-slate-900 text-3xl font-black text-center py-3 px-4 rounded-xl shadow-inner focus:outline-none focus:ring-4 focus:ring-sky-100"
+                        oninput="rposUpdateQuantityEditPreview()"
+                        onkeydown="if(event.key === 'Enter') { event.preventDefault(); rposConfirmQuantityEdit(); } else if(event.key === 'Escape') { event.preventDefault(); closeRposQuantityEditModal(); }">
+                    <p class="text-[10px] text-slate-500 mt-1">Hàng cân hỗ trợ tối đa 3 chữ số thập phân.</p>
+                </div>
+                <div class="flex items-center justify-between p-3 bg-sky-50 border border-sky-200 rounded-xl">
+                    <span class="text-xs font-bold text-slate-700">Thành tiền sau khi sửa:</span>
+                    <span id="rposQuantityEditLineTotal" class="text-lg font-black text-sky-800 font-mono">0 đ</span>
+                </div>
+            </div>
+            <div class="rpos-modal-footer p-3.5 bg-white border-t border-slate-100 flex items-center justify-between">
+                <button type="button" onclick="closeRposQuantityEditModal()"
+                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition">
+                    Hủy (Esc)
+                </button>
+                <button type="button" onclick="rposConfirmQuantityEdit()"
+                    class="px-6 py-2.5 bg-sky-700 hover:bg-sky-800 text-white font-black rounded-xl text-xs shadow-md transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-check"></i>
+                    <span>XÁC NHẬN SỐ LƯỢNG</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- 16. WEIGHT & QUANTITY INPUT MODAL (HÀNG CÂN KG / G / GR - KHÔNG CỘNG DỒN, HIỂN THỊ TRÊN CÙNG) -->
     <div id="rposWeightQtyModal" class="rpos-modal-overlay" style="display: none;"
         onclick="if(event.target === this) closeRposWeightQtyModal()">

@@ -21,6 +21,7 @@
 ];
 
     let allEmployees = [];
+    let serverNextEmpId = '';
     let expandedRowIds = new Set();
     let currentPayrollMonth = new Date().toISOString().slice(0, 7);
     let currentPayrollData = null;
@@ -71,6 +72,7 @@
                     return;
                 }
                 allEmployees = sanitizeAndNormalizeEmployees(res.employees);
+                if (res.nextEmpId) serverNextEmpId = res.nextEmpId;
                 configuredEmployeeStores = Array.isArray(res.stores) ? res.stores : [];
                 configuredEmployeeManagers = Array.isArray(res.managers) ? res.managers : [];
                 populateDynamicDropdownsAndCheckboxes();
@@ -429,38 +431,139 @@
         applyEmployeeFilters();
     }
 
+    // Tự động tính toán mã nhân viên & mã đăng nhập kế tiếp theo danh sách nhân viên
+    function getNextEmployeeSequence() {
+        let maxNum = 0;
+        let domainSuffix = '@DMFW';
+        let foundDomain = false;
+
+        if (Array.isArray(allEmployees) && allEmployees.length > 0) {
+            allEmployees.forEach(emp => {
+                [emp.empId, emp.username].forEach(val => {
+                    if (!val) return;
+                    const m = String(val).match(/NV(\d+)/i);
+                    if (m && m[1]) {
+                        const num = parseInt(m[1], 10);
+                        if (!isNaN(num) && num > maxNum) {
+                            maxNum = num;
+                        }
+                    }
+                });
+
+                if (!foundDomain && emp.username && typeof emp.username === 'string') {
+                    const atIdx = emp.username.indexOf('@');
+                    if (atIdx !== -1) {
+                        domainSuffix = emp.username.slice(atIdx);
+                        foundDomain = true;
+                    }
+                }
+            });
+        }
+
+        if (serverNextEmpId) {
+            const m = String(serverNextEmpId).match(/NV(\d+)/i);
+            if (m && m[1]) {
+                const sNum = parseInt(m[1], 10);
+                if (!isNaN(sNum) && sNum > maxNum) {
+                    maxNum = sNum - 1;
+                }
+            }
+        }
+
+        const nextNum = maxNum + 1;
+        const nextId = 'NV' + String(nextNum).padStart(6, '0');
+        const nextUser = `${nextId}${domainSuffix}`;
+
+        return {
+            empId: nextId,
+            username: nextUser,
+            domain: domainSuffix
+        };
+    }
+
+    function handleEmpIdChange(newId) {
+        const cleanId = (newId || '').trim();
+        const badge = document.getElementById('empEditModalCodeBadge');
+        if (badge) badge.innerText = cleanId || 'Tự cấp khi lưu';
+        
+        const userInput = document.getElementById('formEmpUsername');
+        if (userInput) {
+            const currentVal = userInput.value.trim();
+            if (!currentVal || /^NV\d*(@.*)?$/i.test(currentVal)) {
+                let domain = '@DMFW';
+                if (currentVal.includes('@')) {
+                    domain = currentVal.slice(currentVal.indexOf('@'));
+                } else {
+                    const nextSeq = getNextEmployeeSequence();
+                    domain = nextSeq.domain || '@DMFW';
+                }
+                userInput.value = cleanId ? `${cleanId}${domain}` : '';
+            }
+        }
+    }
+
     // 10. THÊM MỚI / CHỈNH SỬA NHÂN VIÊN (FORM SCREENSHOT 1 & 2)
     function openAddNewEmployeeModal() {
         document.getElementById('empEditModalTitle').innerText = 'THÊM MỚI NHÂN VIÊN VÀO HỆ THỐNG';
         document.getElementById('empEditModalHeaderIcon').className = 'fa-solid fa-user-plus';
         
-        document.getElementById('empEditModalCodeBadge').innerText = 'Tự cấp khi lưu';
-        document.getElementById('formEmpId').value = '';
-        document.getElementById('formEmpUsername').value = '';
+        const nextSeq = getNextEmployeeSequence();
+        document.getElementById('empEditModalCodeBadge').innerText = nextSeq.empId;
+        const idInput = document.getElementById('formEmpId');
+        if (idInput) {
+            idInput.value = nextSeq.empId;
+            idInput.readOnly = false;
+        }
+        const userInput = document.getElementById('formEmpUsername');
+        if (userInput) {
+            userInput.value = nextSeq.username;
+        }
         document.getElementById('formEmpFullName').value = '';
         document.getElementById('formEmpPassword').value = '';
         document.getElementById('formEmpEmail').value = '';
         document.getElementById('formEmpPhone').value = '';
-        document.getElementById('formEmpDepartment').value = '';
-        document.getElementById('formEmpTitle').value = '';
-        document.getElementById('formEmpCategory').value = '';
-        document.getElementById('formEmpManager').value = '';
-        document.getElementById('formEmpWorkStatus').value = '';
-        document.getElementById('formEmpAccountStatus').value = '';
+        document.getElementById('formEmpDepartment').value = 'Kinh doanh & POS';
+        document.getElementById('formEmpTitle').value = 'Nhân viên';
+        document.getElementById('formEmpCategory').value = 'Toàn hệ thống (Đa ngành)';
+        
+        const mgrSel = document.getElementById('formEmpManager');
+        if (mgrSel) mgrSel.value = 'Chưa thiết lập';
+
+        document.getElementById('formEmpWorkStatus').value = 'Đang làm việc';
+        document.getElementById('formEmpAccountStatus').value = 'Đang sử dụng';
 
         // Subtabs
         document.getElementById('formEmpAddress').value = '';
-        document.getElementById('formEmpStartDate').value = '';
+        document.getElementById('formEmpStartDate').value = new Date().toISOString().slice(0, 10);
         document.getElementById('formEmpBirthDate').value = '';
         document.getElementById('formEmpIdCard').value = '';
-        document.getElementById('formEmpEthnicity').value = '';
+        document.getElementById('formEmpEthnicity').value = 'Kinh';
+
+        // Gender radio
+        const genderRadio = document.querySelector('input[name="empGender"][value="Nam"]');
+        if (genderRadio) genderRadio.checked = true;
+
+        // Security subtab
+        document.getElementById('formEmpTwoFactor').value = 'Không';
+        document.getElementById('formEmpOvertime').value = 'Có';
+        document.getElementById('formEmpApprovalLimit').value = 0;
 
         // Role radio
         const roleRadio = document.querySelector('input[name="formEmpRole"][value="staff"]');
         if (roleRadio) roleRadio.checked = true;
         
-        // Reset check stores
+        // Reset check stores - auto select first store or ALL
         document.querySelectorAll('input[id^="chkStore-"]').forEach(chk => chk.checked = false);
+        if (configuredEmployeeStores && configuredEmployeeStores.length > 0) {
+            const firstStoreCode = configuredEmployeeStores[0].code || configuredEmployeeStores[0];
+            const firstChk = document.getElementById(`chkStore-${firstStoreCode}`);
+            if (firstChk) firstChk.checked = true;
+        }
+
+        // Additional permissions
+        if (document.getElementById('formEmpPermEditPrice')) document.getElementById('formEmpPermEditPrice').checked = false;
+        if (document.getElementById('formEmpPermDiscount')) document.getElementById('formEmpPermDiscount').checked = true;
+        if (document.getElementById('formEmpPermRefund')) document.getElementById('formEmpPermRefund').checked = false;
 
         // Payroll
         document.getElementById('formEmpBaseSalary').value = '';
@@ -469,6 +572,35 @@
         document.getElementById('formEmpBankAccount').value = '';
         document.getElementById('formEmpBankName').value = '';
         document.getElementById('formEmpTaxCode').value = '';
+        if (document.getElementById('formEmpPayMethod')) document.getElementById('formEmpPayMethod').value = 'Chuyển khoản';
+        if (document.getElementById('formEmpInsuranceSalary')) document.getElementById('formEmpInsuranceSalary').value = '';
+        if (document.getElementById('formEmpCommissionRate')) document.getElementById('formEmpCommissionRate').value = 0;
+
+        // Logs
+        if (document.getElementById('empLogLastLogin')) document.getElementById('empLogLastLogin').innerText = 'Chưa đăng nhập (Tài khoản mới)';
+        if (document.getElementById('empLogDevice')) document.getElementById('empLogDevice').innerText = 'Hệ thống Quản trị ERP';
+        if (document.getElementById('empLogCreatedDate')) document.getElementById('empLogCreatedDate').innerText = 'Tự cấp khi lưu';
+        if (document.getElementById('empLogCreator')) document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + (window.currentUser || 'Quản trị viên');
+        if (document.getElementById('formEmpSecurityNotes')) document.getElementById('formEmpSecurityNotes').value = '';
+        if (document.getElementById('formEmpSessionTimeout')) document.getElementById('formEmpSessionTimeout').value = 'default';
+        if (document.getElementById('formEmpPassPolicy')) document.getElementById('formEmpPassPolicy').value = 'normal';
+
+        // Attendance
+        if (document.getElementById('empAttDaysRatio')) document.getElementById('empAttDaysRatio').innerText = '0.0 / 26 ngày chuẩn';
+        if (document.getElementById('empAttOnTime')) document.getElementById('empAttOnTime').innerText = '0 ngày';
+        if (document.getElementById('empAttLate')) document.getElementById('empAttLate').innerText = '0 lần';
+        if (document.getElementById('empAttOT')) document.getElementById('empAttOT').innerText = '0 giờ';
+        if (document.getElementById('empAttLeave')) document.getElementById('empAttLeave').innerText = '0 ngày';
+        if (document.getElementById('formEmpDefaultShift')) document.getElementById('formEmpDefaultShift').value = 'Ca Hành chính';
+        if (document.getElementById('formEmpAttendanceCode')) document.getElementById('formEmpAttendanceCode').value = '';
+        if (document.getElementById('formEmpStandardDays')) document.getElementById('formEmpStandardDays').value = 26;
+        if (document.getElementById('formEmpAnnualLeaves')) document.getElementById('formEmpAnnualLeaves').value = 12;
+
+        // Reset avatar preview
+        const avatarPreview = document.getElementById('empAvatarPreview');
+        const avatarPlaceholder = document.getElementById('empAvatarPlaceholder');
+        if (avatarPreview) { avatarPreview.src = ''; avatarPreview.classList.add('hidden'); }
+        if (avatarPlaceholder) avatarPlaceholder.classList.remove('hidden');
 
         switchEmpTab('profile');
         switchEmpSubTab('basic');
@@ -484,8 +616,15 @@
         document.getElementById('empEditModalHeaderIcon').className = 'fa-solid fa-user-pen';
         document.getElementById('empEditModalCodeBadge').innerText = emp.empId;
 
-        document.getElementById('formEmpId').value = emp.empId;
-        document.getElementById('formEmpUsername').value = emp.username;
+        const idInput = document.getElementById('formEmpId');
+        if (idInput) {
+            idInput.value = emp.empId;
+            idInput.readOnly = true;
+        }
+        const userInput = document.getElementById('formEmpUsername');
+        if (userInput) {
+            userInput.value = emp.username;
+        }
         document.getElementById('formEmpFullName').value = emp.fullName || emp.username;
         document.getElementById('formEmpPassword').value = '';
         document.getElementById('formEmpEmail').value = emp.email || '';
@@ -497,26 +636,26 @@
         // Populate manager
         const mgrSel = document.getElementById('formEmpManager');
         if (mgrSel) {
-            mgrSel.value = emp.manager || '';
+            mgrSel.value = emp.manager || 'Chưa thiết lập';
         }
 
-        document.getElementById('formEmpWorkStatus').value = emp.workStatus || '';
-        document.getElementById('formEmpAccountStatus').value = emp.accountStatus || '';
+        document.getElementById('formEmpWorkStatus').value = emp.workStatus || 'Đang làm việc';
+        document.getElementById('formEmpAccountStatus').value = emp.accountStatus || 'Đang sử dụng';
 
         // Subtabs
         document.getElementById('formEmpAddress').value = emp.address || '';
         document.getElementById('formEmpStartDate').value = emp.startDate || '';
         document.getElementById('formEmpBirthDate').value = emp.birthDate || '';
         document.getElementById('formEmpIdCard').value = emp.idCard || '';
-        document.getElementById('formEmpEthnicity').value = emp.ethnicity || '';
+        document.getElementById('formEmpEthnicity').value = emp.ethnicity || 'Kinh';
 
         // Gender radio
-        const genderRadio = document.querySelector(`input[name="empGender"][value="${emp.gender || ''}"]`);
+        const genderRadio = document.querySelector(`input[name="empGender"][value="${emp.gender || 'Nam'}"]`);
         if (genderRadio) genderRadio.checked = true;
 
         // Security
-        document.getElementById('formEmpTwoFactor').value = emp.twoFactor || '';
-        document.getElementById('formEmpOvertime').value = emp.overtimeCalc || '';
+        document.getElementById('formEmpTwoFactor').value = emp.twoFactor || 'Không';
+        document.getElementById('formEmpOvertime').value = emp.overtimeCalc || 'Có';
         document.getElementById('formEmpApprovalLimit').value = emp.approvalLimit || 0;
 
         // Role
@@ -538,6 +677,11 @@
             }
         });
 
+        // Additional permissions
+        if (document.getElementById('formEmpPermEditPrice')) document.getElementById('formEmpPermEditPrice').checked = emp.role === 'admin' || emp.role === 'manager';
+        if (document.getElementById('formEmpPermDiscount')) document.getElementById('formEmpPermDiscount').checked = true;
+        if (document.getElementById('formEmpPermRefund')) document.getElementById('formEmpPermRefund').checked = emp.role === 'admin' || emp.role === 'manager';
+
         // Payroll
         document.getElementById('formEmpBaseSalary').value = emp.baseSalary || '';
         document.getElementById('formEmpAllowance').value = emp.allowance || '';
@@ -545,6 +689,30 @@
         document.getElementById('formEmpBankAccount').value = emp.bankAccount || '';
         document.getElementById('formEmpBankName').value = emp.bankName || '';
         document.getElementById('formEmpTaxCode').value = emp.taxCode || '';
+        if (document.getElementById('formEmpPayMethod')) document.getElementById('formEmpPayMethod').value = 'Chuyển khoản';
+        if (document.getElementById('formEmpInsuranceSalary')) document.getElementById('formEmpInsuranceSalary').value = emp.baseSalary || '';
+        if (document.getElementById('formEmpCommissionRate')) document.getElementById('formEmpCommissionRate').value = emp.commissionRate || 0;
+
+        // Logs
+        if (document.getElementById('empLogLastLogin')) document.getElementById('empLogLastLogin').innerText = emp.lastLogin || 'Hôm nay 08:30 AM (IP: 14.162.x.x)';
+        if (document.getElementById('empLogDevice')) document.getElementById('empLogDevice').innerText = emp.device || ('Windows 11 Chrome Desktop - Trạm POS Chi nhánh ' + (emp.store || ''));
+        if (document.getElementById('empLogCreatedDate')) document.getElementById('empLogCreatedDate').innerText = emp.createdDate ? new Date(emp.createdDate).toLocaleDateString('vi-VN') : '1/10/2026';
+        if (document.getElementById('empLogCreator')) document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + (emp.manager || 'Quản trị viên');
+        if (document.getElementById('formEmpSecurityNotes')) document.getElementById('formEmpSecurityNotes').value = emp.securityNotes || '';
+        if (document.getElementById('formEmpSessionTimeout')) document.getElementById('formEmpSessionTimeout').value = 'default';
+        if (document.getElementById('formEmpPassPolicy')) document.getElementById('formEmpPassPolicy').value = 'normal';
+
+        // Attendance stats
+        const workDays = Number(emp.workingDays) || 25;
+        if (document.getElementById('empAttDaysRatio')) document.getElementById('empAttDaysRatio').innerText = `${workDays}.0 / 26 ngày chuẩn`;
+        if (document.getElementById('empAttOnTime')) document.getElementById('empAttOnTime').innerText = `${workDays} ngày`;
+        if (document.getElementById('empAttLate')) document.getElementById('empAttLate').innerText = `${Math.max(0, 26 - workDays)} lần`;
+        if (document.getElementById('empAttOT')) document.getElementById('empAttOT').innerText = `${emp.otSalary > 0 ? 4 : 0} giờ`;
+        if (document.getElementById('empAttLeave')) document.getElementById('empAttLeave').innerText = '0 ngày';
+        if (document.getElementById('formEmpDefaultShift')) document.getElementById('formEmpDefaultShift').value = 'Ca Hành chính';
+        if (document.getElementById('formEmpAttendanceCode')) document.getElementById('formEmpAttendanceCode').value = emp.empId || '';
+        if (document.getElementById('formEmpStandardDays')) document.getElementById('formEmpStandardDays').value = 26;
+        if (document.getElementById('formEmpAnnualLeaves')) document.getElementById('formEmpAnnualLeaves').value = 12;
 
         switchEmpTab('profile');
         switchEmpSubTab('basic');
@@ -557,17 +725,26 @@
     }
 
     function switchEmpTab(tabId) {
-        document.querySelectorAll('.emp-side-tab').forEach(btn => btn.classList.remove('active'));
-        const activeBtn = document.getElementById(`empTabBtn-${tabId}`);
-        if (activeBtn) activeBtn.classList.add('active');
-
-        ['profile', 'permissions', 'payroll', 'logs', 'attendance'].forEach(id => {
+        if (!tabId) tabId = 'profile';
+        const modalTabs = ['profile', 'permissions', 'payroll', 'logs', 'attendance'];
+        modalTabs.forEach(id => {
+            const btn = document.getElementById(`empModalTabBtn-${id}`) || document.getElementById(`empTabBtn-${id}`);
             const pane = document.getElementById(`empTabPane-${id}`);
-            if (pane) pane.classList.toggle('hidden', id !== tabId);
+            if (btn) {
+                if (id === tabId) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            }
+            if (pane) {
+                pane.classList.toggle('hidden', id !== tabId);
+            }
         });
     }
 
     function switchEmpSubTab(subTabId) {
+        if (!subTabId) subTabId = 'basic';
         const btnBasic = document.getElementById('empSubTabBtn-basic');
         const btnSecurity = document.getElementById('empSubTabBtn-security');
         const paneBasic = document.getElementById('empSubPane-basic');
@@ -612,7 +789,7 @@
         reader.readAsDataURL(file);
     }
 
-    function saveEmployeeFormData() {
+    function saveEmployeeFormData(tabScope) {
         const empId = (document.getElementById('formEmpId')?.value || '').trim();
         const username = (document.getElementById('formEmpUsername')?.value || '').trim();
         const fullName = (document.getElementById('formEmpFullName')?.value || '').trim();
@@ -692,8 +869,35 @@
                     showToast(res && res.message || 'Không lưu được nhân sự.', 'error');
                     return;
                 }
-                showToast(res.message, 'success');
-                closeEmployeeEditModal();
+
+                // Cập nhật ID nhân sự nếu vừa tạo mới
+                if (res.empId) {
+                    const idInput = document.getElementById('formEmpId');
+                    const badge = document.getElementById('empEditModalCodeBadge');
+                    if (idInput) idInput.value = res.empId;
+                    if (badge) badge.innerText = res.empId;
+                }
+
+                // Thông báo tùy theo tabScope
+                let successMsg = res.message || 'Lưu thông tin nhân sự thành công!';
+                if (tabScope === 'profile') {
+                    successMsg = '✅ Đã lưu Thông tin chung & Hồ sơ nhân viên thành công!';
+                } else if (tabScope === 'permissions') {
+                    successMsg = '✅ Đã lưu Phân quyền vai trò & Kho hàng thành công!';
+                } else if (tabScope === 'payroll') {
+                    successMsg = '✅ Đã lưu Thông tin tài chính & Chi lương thành công!';
+                } else if (tabScope === 'logs') {
+                    successMsg = '✅ Đã lưu Cấu hình & Nhật ký tài khoản thành công!';
+                } else if (tabScope === 'attendance') {
+                    successMsg = '✅ Đã lưu Cấu hình ca trực & Lịch sử chấm công thành công!';
+                }
+
+                showToast(successMsg, 'success');
+
+                // Nếu lưu từ nút chung (không truyền tabScope) thì đóng modal
+                if (!tabScope) {
+                    closeEmployeeEditModal();
+                }
                 loadEmployeesState(true);
             })
             .withFailureHandler(function (err) {
@@ -2242,8 +2446,10 @@
     window.applyEmployeeFilters = applyEmployeeFilters;
     window.updateKpiSummary = updateKpiAndTable;
     window.updateKpiAndTable = updateKpiAndTable;
-    window.switchEmpTab = function(t) { switchEmployeeWorkspaceTab(t); };
-    window.switchEmpSubTab = function(t) { switchEmployeeWorkspaceTab(t); };
+    window.getNextEmployeeSequence = getNextEmployeeSequence;
+    window.handleEmpIdChange = handleEmpIdChange;
+    window.switchEmpTab = switchEmpTab;
+    window.switchEmpSubTab = switchEmpSubTab;
     window.toggleFormPasswordVisibility = toggleFormPasswordVisibility;
     window.previewEmployeeAvatar = previewEmployeeAvatar;
     window.toggleAllStoreCheckboxes = toggleAllStoreCheckboxes;

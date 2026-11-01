@@ -13,6 +13,9 @@ def bundle():
                 content = inc_file.read()
                 # recursively resolve includes if any
                 return re.sub(r'<\?!=\s*include\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, content)
+        elif os.path.exists(filename):
+            with open(filename, 'r', encoding='utf-8') as inc_file:
+                return inc_file.read()
         else:
             print(f"Warning: file {filepath} not found for include!")
             return f"<!-- Include {filename} missing -->"
