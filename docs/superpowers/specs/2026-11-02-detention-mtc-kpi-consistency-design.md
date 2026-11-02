@@ -26,6 +26,12 @@ deploy Apps Script.
 - Test coverage will check formula boundaries, mask-less stores, and missing
   non-MTC data. Existing assertions tied to obsolete static source patterns
   should be updated to validate behavior.
+- Detention MTC and customized KPIs require both usable Onhand rows and a
+  sufficiently recent dated sales window (20 days preferred, 10-day fallback).
+  Missing either source must remain visibly unavailable, never be interpreted
+  as zero stock or a failed KPI.
+- Imported Onhand and sales are session-only inputs. Closing the page clears
+  them so the next session starts without stale inventory or sales data.
 
 ## Data flow
 
@@ -35,7 +41,9 @@ minimum-stock and pass-status helpers. Dynamic store profiles will build the
 Total Products denominator only from eligible non-MTC rows and keep MTC
 statistics separate. A store missing a mask mapping remains present in general
 store configuration but is excluded from mask-derived MTC/Top Category
-evaluation until an authoritative mapping is supplied.
+evaluation until an authoritative mapping is supplied. The generated sheet is
+a versioned derived cache: a calculation-version mismatch rebuilds it from SOH
+and Sales before reports use it, while current-version results remain cached.
 
 ## Error and data handling
 

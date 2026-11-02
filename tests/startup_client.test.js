@@ -792,32 +792,11 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     assert.equal(typeof detentionContext.window.exportDetentionActiveReportToExcel, 'function');
 });
 
-test('MTC report retrieves Montclair NCC items with status None, applies Regional exclusion rules (Hanoi excl RHCM, HCM excl RHN), and sorts store pass rates descending', () => {
+test('MTC masks only evaluate explicitly mapped stores while custom regional rules remain supported', () => {
     const detentionScript = readScript('js_module_detention.html');
-
-    // 1. Verify Montclair supplier items, Purchasing Status None, and Regional column
-    assert.match(detentionScript, /DEFAULT_MONTCLAIR_MTC_ITEMS/);
-    assert.match(detentionScript, /vendor:\s*['"]Công Ty TNHH Montclair['"]/);
-    assert.match(detentionScript, /status:\s*['"]None['"]/);
-    assert.match(detentionScript, /regional:\s*['"]RHCM['"]/);
-    assert.match(detentionScript, /regional:\s*['"]RHN['"]/);
-
-    // 2. Verify Regional rule: Hanoi excl RHCM, HCM excl RHN
-    assert.match(detentionScript, /isHana\s*\?\s*\(reg\s*!==\s*['"]RHCM['"]\)\s*:\s*\(reg\s*!==\s*['"]RHN['"]\)/);
-
-    // 3. Verify SOH and Sales data join from IndexedDB
     assert.match(detentionScript, /buildLiveMtcItems\(sohList,\s*saleList\)/);
-    assert.match(detentionScript, /getDbAll\(['"]store_onhand['"]\)/);
-    assert.match(detentionScript, /getDbAll\(['"]store_sales['"]\)/);
+    assert.match(detentionScript, /storeStats\.sort\(\(a,\s*b\)\s*=>\s*\(b\.passRate\s*\|\|\s*-1\)\s*-\s*\(a\.passRate\s*\|\|\s*-1\)\)/);
 
-    // 4. Verify store pass rates sorted descending (từ cao xuống thấp)
-    assert.match(detentionScript, /storeStats\.sort\(\(a,\s*b\)\s*=>\s*b\.passRate\s*-\s*a\.passRate\)/);
-
-    // 5. Verify store card click handler & Excel export
-    assert.match(detentionScript, /window\.handleMtcStoreCardClick\s*=/);
-    assert.match(detentionScript, /MTC_Montclair_Report/);
-
-    // 6. Test sandbox logic
     const mockWindow = {};
     const detentionContext = {
         window: mockWindow,
@@ -832,33 +811,375 @@ test('MTC report retrieves Montclair NCC items with status None, applies Regiona
     vm.createContext(detentionContext);
     vm.runInContext(detentionScript, detentionContext);
 
+    assert.equal(detentionContext.window.isStoreOpenByMask(1, 'RGSAP'), true);
+    assert.equal(detentionContext.window.isStoreOpenByMask(1, 'SSGNASOS'), false);
+    assert.equal(detentionContext.window.isMtcItemOpenAtStore(
+        { openByStore: { RGSAP: true } },
+        { dept: 'SSGNASOS', region: 'SGN' }
+    ), false);
+    assert.equal(detentionContext.window.isMtcItemOpenAtStore(
+        { regional: 'RHCM' },
+        { dept: 'RGSAP', region: 'SGN' }
+    ), true);
+    assert.equal(detentionContext.window.isMtcItemOpenAtStore(
+        { regional: 'RHCM' },
+        { dept: 'RGSTBP', region: 'HANA' }
+    ), false);
     assert.equal(typeof detentionContext.window.handleMtcStoreCardClick, 'function');
 });
 
-test('MTC report resolves actual product names and calculates min stock as 10% monthly sale with KPI bonus rules', () => {
+test('MTC detail and KPI use identical rule minimums and pass thresholds', () => {
     const detentionScript = readScript('js_module_detention.html');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
 
-    // 1. Verify MTC known dictionary and actual names
-    assert.match(detentionScript, /MTC_KNOWN_PRODUCT_NAMES/);
-    assert.match(detentionScript, /F107006/);
-    assert.match(detentionScript, /Xúc Xích Heo Tươi Truyền Thống Montclair/);
-    assert.match(detentionScript, /F142349/);
-    assert.match(detentionScript, /Bánh Sừng Trâu Bơ Pháp Mini/);
+    const getMinimum = detentionContext.window.getMtcMinimumStock;
+    const isPass = detentionContext.window.isMtcStockPass;
+    const currentItem = { unit: 'pcs', cat5Pct: 0.1, ruleType: 'current' };
+    const threeDayItem = { unit: 'pcs', ruleType: '3days' };
+    const gramItem = { unit: 'g', ruleType: '7days' };
 
-    // 2. Verify 10% monthly sale min stock formula & conditions
-    assert.match(detentionScript, /monthlyQty\s*\*\s*0\.10/);
-    assert.match(detentionScript, /Math\.max\(100,\s*Math\.round/);
-    assert.match(detentionScript, /Math\.max\(1,\s*Math\.round/);
+    assert.equal(getMinimum(currentItem, 100, 'current', 0), 10);
+    assert.equal(getMinimum(threeDayItem, 30, '3days', 0), 3);
+    assert.equal(getMinimum({ unit: 'g' }, 30, '3days', 0), 100);
+    assert.equal(getMinimum(gramItem, 3000, '7days', 0), 700);
+    assert.equal(getMinimum({ unit: 'g' }, 0, 'current', 120), 100);
+    assert.equal(isPass(currentItem, 100, 9.9, 'current'), false);
+    assert.equal(isPass(currentItem, 100, 10, 'current'), true);
+    assert.equal(isPass(gramItem, 3000, 699, '7days'), false);
+    assert.equal(isPass(gramItem, 3000, 700, '7days'), true);
+    assert.equal(isPass(currentItem, 0, 1, 'current'), true);
+    assert.equal(isPass(currentItem, 0, 0, 'current'), false);
+    assert.match(detentionScript, /const storeOnhandDataAvailable = storesWithSoh\.has\(store\.dept\)/);
+    assert.match(detentionScript, /const onhandDataAvailable = storesWithSoh\.has\(store\.dept\)/);
+    assert.match(detentionScript, /const storeSalesSourceAvailable = storesWithSale\.has\(store\.dept\)/);
+    assert.match(detentionScript, /const salesSourceAvailable = storesWithSale\.has\(store\.dept\)/);
+    assert.match(detentionScript, /const salesDataAvailable = storeOnhandDataAvailable \|\| storeSalesSourceAvailable/);
+    assert.match(detentionScript, /const salesDataAvailable = onhandDataAvailable \|\| salesSourceAvailable/);
+    assert.match(detentionScript, /selectedStatus !== 'ALL' && item\.salesDataAvailable === false/);
+    assert.match(detentionScript, /const qtyLabel = item\.salesDataAvailable === false \? '—'/);
+    assert.match(detentionScript, /const monthlyQtyLabel = row\.salesSourceAvailable === false \? '—'/);
+    assert.match(detentionScript, /'Tồn Khả Dụng \(SOH\)': x\.onhandDataAvailable === false \? '' : x\.onhandQty/);
+    assert.match(detentionScript, /'Quantity report \(SOH \+ Sale\)': x\.qty/);
+    assert.doesNotMatch(detentionScript, /KPI chỉ được tính sau khi import Onhand cùng Retail Sales Report/);
+});
 
-    // 3. Verify KPI bonus formula
-    assert.match(detentionScript, /getMtcKpiBonus/);
-    assert.match(detentionScript, /100%\s*Bonus/);
-    assert.match(detentionScript, /80%\s*Bonus/);
+test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day fallback', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
 
-    // 4. Verify stock status conditions (with stock, other stores stock, no transaction)
-    assert.match(detentionScript, /WITH STOCK/);
-    assert.match(detentionScript, /NO TRANSACTION/);
-    assert.match(detentionScript, /HẾT TẠI STORE \(KHO KHÁC CÒN\)/);
+    const detectHeaders = detentionContext.window.detectDetentionFileHeaders;
+    const onhandHeaders = detectHeaders([[
+        'Warehouse ID', 'Product ID', 'Product Name', 'Available Physical Quantity'
+    ]], 'soh');
+    assert.equal(onhandHeaders.colMap.store, 0);
+    assert.equal(onhandHeaders.colMap.itemNo, 1);
+    assert.equal(onhandHeaders.colMap.qty, 3);
+
+    const uploadedOnhandHeaders = detectHeaders([[
+        'Item number', 'Product name', 'Search name', 'Configuration', 'Warehouse', 'Batch number',
+        'Physical inventory', 'Physical reserved', 'Available physical', 'Shelf-life days'
+    ]], 'soh');
+    assert.equal(uploadedOnhandHeaders.colMap.itemNo, 0);
+    assert.equal(uploadedOnhandHeaders.colMap.store, 4);
+    assert.equal(uploadedOnhandHeaders.colMap.qty, 8);
+
+    const saleHeaders = detectHeaders([
+        ['AGM-Retail Sales Report'],
+        ['Receipt date', 'Store', 'Item number ', 'Quantity ']
+    ], 'sale');
+    assert.equal(saleHeaders.headerRowIdx, 1);
+    assert.equal(saleHeaders.colMap.saleDate, 0);
+    assert.equal(saleHeaders.colMap.store, 1);
+    assert.equal(saleHeaders.colMap.itemNo, 2);
+    assert.equal(saleHeaders.colMap.qty, 3);
+
+    const matrixSaleHeaders = detectHeaders([
+        ['Retail Sales By Item'],
+        ['ItemID', 'Item Name', 'Section', 'Department', 'Sub Department', null, 'Category', 'Sub Category', 'Type', 'Sub Type', 'unit', 'RGSTBP', null]
+    ], 'sale');
+    assert.equal(matrixSaleHeaders.headerRowIdx, 1);
+    assert.equal(matrixSaleHeaders.colMap.itemNo, 0);
+    assert.equal(matrixSaleHeaders.colMap.store, undefined);
+    assert.equal(matrixSaleHeaders.colMap.qty, undefined);
+
+    const asOf = new Date('2026-11-02T12:00:00Z');
+    const asOfDay = Date.UTC(2026, 10, 2);
+    const makeDailySales = (days, quantity) => Array.from({ length: days }, (_, index) => ({
+        itemNo: 'F123456',
+        store: 'RGSAP',
+        saleDate: new Date(asOfDay - index * 86400000).toISOString().slice(0, 10),
+        quantity
+    }));
+
+    const fullWindow = detentionContext.window.buildDetentionSalesLookup(makeDailySales(20, 1), asOf);
+    const fullWindowRow = fullWindow.lookup.get('RGSAP__F123456');
+    assert.equal(fullWindow.status.baselineDays, 20);
+    assert.equal(fullWindowRow.monthlyQty, 30);
+    assert.equal(fullWindowRow.sales3DayQty, 3);
+    assert.equal(fullWindowRow.sales7DayQty, 7);
+    assert.equal(fullWindow.quantityLookup.get('RGSAP__F123456'), 20);
+    const sameSkuOtherWarehouse = fullWindow.lookup.get('RGSHN__F123456');
+    assert.equal(sameSkuOtherWarehouse, undefined);
+    assert.equal(fullWindow.quantityLookup.get('RGSHN__F123456'), undefined);
+    const groupedRows = detentionContext.window.buildDetentionSalesLookup([
+        ...makeDailySales(20, 1),
+        {
+            itemNo: 'F123456',
+            store: 'RGSHN',
+            saleDate: '2026-11-02',
+            quantity: 4
+        },
+        {
+            itemNo: 'F123456',
+            store: 'RGSAP',
+            saleDate: '2026-11-02',
+            quantity: 2
+        }
+    ], asOf);
+    assert.equal(groupedRows.lookup.get('RGSAP__F123456').sales3DayQty, 5);
+    assert.equal(groupedRows.lookup.get('RGSHN__F123456').sales3DayQty, 4);
+    assert.equal(groupedRows.lookup.get('RGSAP__F123456').monthlyQty, 33);
+
+    const fallbackWindow = detentionContext.window.buildDetentionSalesLookup(makeDailySales(10, 2), asOf);
+    assert.equal(fallbackWindow.status.baselineDays, 10);
+    assert.equal(fallbackWindow.lookup.get('RGSAP__F123456').monthlyQty, 60);
+    assert.equal(fallbackWindow.lookup.get('RGSAP__F123456').sales3DayQty, 6);
+
+    const insufficientWindow = detentionContext.window.buildDetentionSalesLookup(makeDailySales(9, 2), asOf);
+    assert.equal(insufficientWindow.status.available, false);
+    assert.equal(insufficientWindow.status.baselineDays, 0);
+    assert.equal(detentionContext.window.isMtcStockPass(
+        { unit: 'pcs', salesDataAvailable: false }, 0, 8, '3days'
+    ), false);
+
+    const staleSales = detentionContext.window.buildDetentionSalesLookup([{
+        itemNo: 'F123456',
+        store: 'RGSAP',
+        saleDate: '2021-09-25',
+        quantity: 3
+    }], asOf);
+    assert.equal(staleSales.status.available, false);
+    assert.equal(staleSales.status.coverageDays, 0);
+    assert.equal(staleSales.lookup.size, 0);
+    assert.equal(staleSales.quantityLookup.get('RGSAP__F123456'), 3);
+    assert.match(detentionScript, /window\.addEventListener\('pagehide'/);
+});
+
+test('Detention report adds all-date sales by warehouse and SKU while allowing onhand-only calculation', async () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__buildCustomizedDetentionSheet = buildCustomizedDetentionSheet; window.__buildLiveMtcItems = buildLiveMtcItems; window.__renderTopCategoryReportView = renderTopCategoryReportView; window.__getCurrentTopCategoryRows = function () { return currentFilteredTopCat; }; window.__getDetentionTodayKey = function () { return detentionDateKey(new Date()); };\n    })();');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const build = detentionContext.window.__buildCustomizedDetentionSheet;
+    const onhand = [{
+        store: 'RGSAP',
+        itemNo: 'F123456',
+        mappingNo: 'F123456',
+        name: 'Test fresh item',
+        dept: 'FRESH',
+        onhandQuyDoi: 12,
+        purchStatus: 'None'
+    }];
+    const sales = [
+        { store: 'RGSAP', itemNo: 'F123456', combinedCode: 'F123456', quantity: 4, saleDate: '2021-09-25' },
+        { store: 'RGSAP', itemNo: 'F123456', combinedCode: 'F123456', quantity: 3, saleDate: '2021-09-26' },
+        { store: 'RGSTBP', itemNo: 'F123456', combinedCode: 'F123456', quantity: 8, saleDate: '2021-09-25' }
+    ];
+
+    const onhandOnlyRow = build(onhand, []).find(row => row.store === 'RGSAP' && row.itemNo === 'F123456');
+    assert.equal(onhandOnlyRow.qty, 12);
+    assert.equal(onhandOnlyRow.onhandQty, 12);
+    assert.equal(onhandOnlyRow.salesDataAvailable, true);
+
+    const combinedRows = build(onhand, sales);
+    const combinedRow = combinedRows.find(row => row.store === 'RGSAP' && row.itemNo === 'F123456');
+    const salesOnlyRow = combinedRows.find(row => row.store === 'RGSTBP' && row.itemNo === 'F123456');
+    assert.equal(combinedRow.qty, 19);
+    assert.equal(combinedRow.onhandQty, 12);
+    assert.equal(combinedRow.salesQtyTotal, 7);
+    assert.equal(combinedRow.monthlyQty, 0);
+    assert.equal(salesOnlyRow.qty, 8);
+    assert.equal(salesOnlyRow.onhandQty, 0);
+    assert.equal(salesOnlyRow.salesDataAvailable, true);
+
+    const mtcOnhand = [{
+        store: 'RGSAP',
+        itemNo: 'F145184',
+        mappingNo: 'F145184',
+        name: 'MTC Toulouse Sausage (g)',
+        dept: 'FRESH',
+        onhandQuyDoi: 12,
+        purchStatus: 'None'
+    }];
+    const mtcOnhandOnly = detentionContext.window.__buildLiveMtcItems(mtcOnhand, [])
+        .find(row => row.store === 'RGSAP' && row.itemNo === 'F145184');
+    assert.equal(mtcOnhandOnly.qty, 12);
+    assert.equal(mtcOnhandOnly.salesDataAvailable, true);
+
+    const asOfDay = Date.parse(`${detentionContext.window.__getDetentionTodayKey()}T00:00:00Z`);
+    const mtcSales = Array.from({ length: 20 }, (_, index) => {
+        const saleDate = new Date(asOfDay - index * 86400000);
+        return {
+            store: 'RGSAP',
+            itemNo: 'F145184',
+            combinedCode: 'F145184',
+            quantity: 1,
+            saleDate: saleDate.toISOString().slice(0, 10)
+        };
+    });
+    mtcSales.push({
+        store: 'RGSAP',
+        itemNo: 'F145184',
+        combinedCode: 'F145184',
+        quantity: 5,
+        saleDate: '2021-09-25'
+    });
+    const mtcCombined = detentionContext.window.__buildLiveMtcItems(mtcOnhand, mtcSales)
+        .find(row => row.store === 'RGSAP' && row.itemNo === 'F145184');
+    assert.equal(mtcCombined.qty, 37);
+    assert.equal(mtcCombined.monthlyQty, 30);
+    assert.equal(mtcCombined.sales3DayQty, 3);
+    assert.equal(mtcCombined.sales7DayQty, 7);
+
+    detentionContext._detentionMemCache.store_onhand = [{
+        store: 'RGSAP',
+        itemNo: 'C102010',
+        mappingNo: 'C102010',
+        onhandQuyDoi: 5,
+        purchStatus: 'None'
+    }];
+    detentionContext._detentionMemCache.store_sales = [{
+        store: 'RGSAP',
+        itemNo: 'C102010',
+        combinedCode: 'C102010',
+        quantity: 2,
+        monthlyQty: 2
+    }];
+    await detentionContext.window.__renderTopCategoryReportView();
+    const topCategoryRow = detentionContext.window.__getCurrentTopCategoryRows()
+        .find(row => row.store === 'RGSAP' && row.itemNo === 'C102010');
+    assert.equal(topCategoryRow.soh, 5);
+    assert.equal(topCategoryRow.sale, 2);
+    assert.equal(topCategoryRow.reportQty, 7);
+    assert.equal(topCategoryRow.detailedStatus, 'Stock detention');
+});
+
+test('Detention clears uploaded data from memory when the session is closed', async () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null,
+        localStorage: {},
+        sessionStorage: {
+            getItem: () => 'active',
+            setItem: () => {},
+            removeItem: () => {}
+        }
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    detentionContext._detentionMemCache.store_onhand = [{ itemNo: 'F123456' }];
+    detentionContext._detentionMemCache.store_sales = [{ itemNo: 'F123456', saleDate: '2026-11-02' }];
+    detentionContext._detentionMemCache.store_customized = [{ itemNo: 'F123456' }];
+    detentionContext._detentionSalesWindowStatus = { available: true };
+
+    await detentionContext.window.clearDetentionSessionData(false);
+
+    assert.equal(detentionContext._detentionMemCache.store_onhand.length, 0);
+    assert.equal(detentionContext._detentionMemCache.store_sales.length, 0);
+    assert.equal(detentionContext._detentionMemCache.store_customized.length, 0);
+    assert.equal(detentionContext._detentionSalesWindowStatus, null);
+});
+
+test('Detention discards legacy customized cache without the current calculation version', async () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__loadCurrentCustomizedDetentionSheet = loadCurrentCustomizedDetentionSheet;\n    })();');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    detentionContext._detentionMemCache.store_customized = [{
+        store: 'RGSAP',
+        isOpen: true,
+        isMtc: true,
+        statusCode: 'PASS',
+        qty: 100,
+        monthlyQty: 100,
+        ruleType: 'current',
+        dept: 'FRESH'
+    }];
+
+    const rebuilt = await detentionContext.__loadCurrentCustomizedDetentionSheet();
+    assert.equal(rebuilt.length, 0);
+    assert.equal(detentionContext._detentionMemCache.store_customized.length, 0);
+    assert.equal(detentionContext.window.currentDynamicStoreProfiles.RGSAP.hasTotalProductsData, false);
+});
+
+test('MTC-only records remain available to MTC views but not overview Total Products metrics', () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__resolveOverviewMetric = resolveOverviewStoreMetricForCategory;\n    })();');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const profile = detentionContext.window.computeDynamicStoreProfiles([{
+        store: 'RGSAP',
+        isOpen: true,
+        isMtc: true,
+        statusCode: 'PASS',
+        qty: 100,
+        monthlyQty: 100,
+        ruleType: 'current',
+        dept: '10207'
+    }]).profiles.RGSAP;
+
+    const totalProductsMetric = detentionContext.__resolveOverviewMetric(profile, 'ALL');
+    const mtcMetric = detentionContext.__resolveOverviewMetric(profile, 'MTC:10207');
+    assert.equal(profile.hasMtcData, true);
+    assert.equal(profile.hasTotalProductsData, false);
+    assert.equal(totalProductsMetric.hasData, false);
+    assert.equal(mtcMetric.hasData, true);
+    assert.equal(mtcMetric.rate, 100);
 });
 
 test('Detention customized calculation sheet removes mock seed data and computes dynamic detention report from uploaded onhand and sale files', () => {
@@ -913,9 +1234,10 @@ test('Total Products report retrieves Master Data (Purchasing Status = None), ex
 
     // 1. Verify getMasterTotalProductsExcMtc and filter rules
     assert.match(detentionScript, /getMasterTotalProductsExcMtc/);
-    assert.match(detentionScript, /status\s*===\s*['"]none['"]\s*\|\|\s*status\s*===\s*['"]['"]/);
+    assert.match(detentionScript, /if \(status && status !== ['"]none['"] && status !== ['"]active['"]\) return;/);
     assert.match(detentionScript, /vendor\.includes\(['"]montclair['"]\)/);
     assert.match(detentionScript, /prodType\.includes\(['"]service['"]\)/);
+    assert.match(detentionScript, /const evalRows = totalProdRows;/);
 
     // 2. Verify modal elements for Total Products detailed SKU table
     assert.match(modalHtml, /id="totalProdSkuTableBody"/);
@@ -945,9 +1267,27 @@ test('Total Products report retrieves Master Data (Purchasing Status = None), ex
     assert.equal(typeof detentionContext.window.changeTotalProdDetailDept, 'function');
     assert.equal(typeof detentionContext.window.changeTotalProdDetailStatus, 'function');
 
+    const profiles = detentionContext.window.computeDynamicStoreProfiles([
+        {
+            store: 'RGSAP',
+            isOpen: true,
+            isMtc: true,
+            statusCode: 'PASS',
+            qty: 100,
+            monthlyQty: 100,
+            ruleType: 'current',
+            ratePercent: '100',
+            dept: 'FRESH'
+        }
+    ]).profiles;
+    assert.equal(profiles.RGSAP.mtcPassRate, 100);
+    assert.equal(profiles.RGSAP.hasTotalProductsData, false);
+    assert.equal(profiles.RGSAP.detentionRate, 0);
+    assert.equal(profiles.RGSAP.totalProdRank, undefined);
+
     // 4. Verify initial store profiles have numeric rate, avoiding undefined% and NaN%
-    const profiles = detentionContext.window.STORE_DETENTION_PROFILES || {};
-    const sample = Object.values(profiles)[0];
+    const initialProfiles = detentionContext.window.STORE_DETENTION_PROFILES || {};
+    const sample = Object.values(initialProfiles)[0];
     assert.ok(sample);
     assert.equal(typeof sample.rate, 'number');
     assert.equal(typeof sample.detentionRate, 'number');
@@ -956,7 +1296,7 @@ test('Total Products report retrieves Master Data (Purchasing Status = None), ex
     assert.equal(typeof sample.dryRate, 'number');
 });
 
-test('Overview tab includes 18 stores from Config_Warehouse, createSvgDonutSlice draws complete 360-deg donut without arc collapse, and normalizeStoreCode resolves warehouse/site codes', () => {
+test('Overview includes 20 configured stores while mask data remains limited to its 17 defined stores', () => {
     const detentionScript = readScript('js_module_detention.html');
     const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
 
@@ -993,14 +1333,18 @@ test('Overview tab includes 18 stores from Config_Warehouse, createSvgDonutSlice
     const emptySlice = detentionContext.window.createSvgDonutSlice(0, 0, 28, 46, '#ef4444', '0%');
     assert.equal(emptySlice, '', '0-degree slice should return empty string');
 
-    // 4. Verify 18 stores in store profiles
+    // 4. Store configuration and mask indices are intentionally separate.
     const profiles = detentionContext.window.STORE_DETENTION_PROFILES || {};
     const keys = Object.keys(profiles);
-    assert.equal(keys.length, 18, `Should contain exactly 18 stores, got ${keys.length}`);
+    assert.equal(keys.length, 20, `Should contain exactly 20 configured stores, got ${keys.length}`);
     assert.ok(profiles['SHANAMTP'], 'Should contain Store Metropolis SHANAMTP');
     assert.ok(profiles['SHANAROC'], 'Should contain Store RoyalCity SHANAROC');
     assert.ok(profiles['RGSTBP'], 'Should contain Store Hanoi Centre RGSTBP');
     assert.ok(profiles['SSGNASOS'], 'Should contain Store Socar Sala SSGNASOS');
+    const maskStores = detentionScript.match(/const DETENTION_17_ACTIVE_STORES = \[([\s\S]*?)\];/);
+    assert.ok(maskStores, 'The bitmask store mapping should be explicitly declared');
+    assert.equal(Array.from(maskStores[1].matchAll(/'[^']+'/g)).length, 17);
+    assert.equal(detentionContext.window.isStoreOpenByMask(131071, 'SHANAMTP'), false);
 });
 
 test('Stock On Hand retrieves selling prices according to store region (Hanoi -> Hanoi Sales Price, HCM -> Hcm Sales Price) and auto-calculates total amount', () => {

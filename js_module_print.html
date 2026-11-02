@@ -1454,52 +1454,455 @@ function translatePrintDocument(printDocument) {
                   CORE LOGIC & RENDER PDF (FINAL VERSION)
                   ========================================= */
 
-                // 4. HÀM GỌI TỪ NÚT IN (TRIGGER POPUP CHỌN NGÀY)
+                // 4. HÀM GỌI TỪ NÚT IN (TRIGGER POPUP CHỌN NGÀY & TÙY CHỌN NÂNG CAO)
                 function openPrintLogSelector() {
                     // Xóa modal cũ nếu có (để tránh trùng lặp)
                     const oldModal = document.getElementById('dynamicDateSelectModal');
                     if (oldModal) oldModal.remove();
 
-                    // Tạo popup chọn ngày nhanh
-                    const overlay = document.createElement('div');
-                    overlay.id = 'dynamicDateSelectModal';
-                    overlay.className = 'fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center';
-                    overlay.style.cssText = 'z-index: 100060 !important;';
+                    // Lấy cấu hình Store hiện tại (chỉ view)
+                    const curStoreCode = localStorage.getItem('currentStore') || window.currentUserStore || 'CHÍNH';
+                    const activeCfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : (window.storeConfig || {});
+                    const curStoreName = activeCfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || 'ANNAM GOURMET';
+                    const curAddress = activeCfg.address || 'Quầy chế biến - Khu vực pha chế & bếp';
+                    const curChecker = activeCfg.checker || 'Bếp Trưởng/Quản Lý';
 
-                    // Mặc định lấy ngày hôm nay
+                    // Xác định ngày mặc định
                     const today = new Date().toISOString().split('T')[0];
 
+                    // Tạo popup chọn ngày & tùy chọn in nâng cao
+                    const overlay = document.createElement('div');
+                    overlay.id = 'dynamicDateSelectModal';
+                    overlay.className = 'fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4';
+                    overlay.style.cssText = 'z-index: 100060 !important;';
+
                     overlay.innerHTML = `
-          <div class="bg-slate-900 p-6 rounded-2xl shadow-2xl border border-slate-700/80 w-84 max-w-[92vw] text-center text-slate-100" style="background: #0f172a !important; color: #f8fafc !important;">
-              <div class="w-12 h-12 rounded-2xl bg-blue-500/20 text-blue-400 flex items-center justify-center mx-auto mb-3 text-xl border border-blue-400/30">
-                  <i class="fa-solid fa-print"></i>
-              </div>
-              <h3 class="text-lg font-black text-white mb-1">In Sổ Kiểm Thực 3 Bước</h3>
-              <p class="text-xs text-slate-400 mb-4">Chọn ngày cần lấy dữ liệu từ Sheet &amp; xuất bản in ATTP:</p>
-              <input type="date" id="dynamicPrintDateInput" value="${today}" 
-                    class="w-full bg-slate-800 text-white border border-slate-600 rounded-xl px-3 py-2.5 mb-5 focus:outline-none focus:border-blue-500 font-semibold text-center text-sm shadow-inner">
-              <div class="flex gap-2.5 justify-center">
-                  <button onclick="this.closest('#dynamicDateSelectModal').remove()" class="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold border border-slate-700 transition">Hủy Bỏ</button>
-                  <button onclick="confirmDynamicPrintDate()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-lg shadow-blue-600/30">
-                      <i class="fa-solid fa-file-export"></i> Xem &amp; In
+          <style>
+            #dynamicDateSelectModal {
+              --s3b-bg: #0f172a;
+              --s3b-card: #1e293b;
+              --s3b-card-sub: #172033;
+              --s3b-text-main: #f8fafc;
+              --s3b-text-sub: #94a3b8;
+              --s3b-border: #334155;
+              --s3b-input-bg: #1e293b;
+              --s3b-input-border: #475569;
+              --s3b-badge-bg: rgba(59, 130, 246, 0.15);
+              --s3b-badge-text: #93c5fd;
+            }
+            body.light-mode #dynamicDateSelectModal {
+              --s3b-bg: #ffffff;
+              --s3b-card: #f8fafc;
+              --s3b-card-sub: #f1f5f9;
+              --s3b-text-main: #0f172a;
+              --s3b-text-sub: #64748b;
+              --s3b-border: #e2e8f0;
+              --s3b-input-bg: #ffffff;
+              --s3b-input-border: #cbd5e1;
+              --s3b-badge-bg: rgba(37, 99, 235, 0.1);
+              --s3b-badge-text: #1d4ed8;
+            }
+          </style>
+
+          <div class="s3b-modal-container w-full max-w-xl max-h-[92vh] flex flex-col rounded-3xl shadow-2xl border transition-colors animate-[scaleIn_0.2s_ease-out]"
+               style="background-color: var(--s3b-bg); color: var(--s3b-text-main); border-color: var(--s3b-border);">
+              
+              <!-- HEADER -->
+              <div class="px-5 py-4 border-b flex items-center justify-between" style="border-color: var(--s3b-border);">
+                  <div class="flex items-center gap-3">
+                      <div class="w-10 h-10 rounded-2xl flex items-center justify-center text-lg shadow-sm"
+                           style="background-color: var(--s3b-badge-bg); color: var(--s3b-badge-text);">
+                          <i class="fa-solid fa-print"></i>
+                      </div>
+                      <div>
+                          <div class="flex items-center gap-2">
+                              <h3 class="text-base font-black tracking-tight" style="color: var(--s3b-text-main);">In Sổ Kiểm Thực 3 Bước</h3>
+                              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase" style="background-color: var(--s3b-badge-bg); color: var(--s3b-badge-text);">ATTP QĐ 1246</span>
+                          </div>
+                          <p class="text-xs" style="color: var(--s3b-text-sub);">Xuất dữ liệu hồ sơ kiểm thực Bộ Y Tế phục vụ thanh tra &amp; lưu trữ</p>
+                      </div>
+                  </div>
+                  <button type="button" onclick="document.getElementById('dynamicDateSelectModal').remove()" 
+                          class="w-8 h-8 rounded-full flex items-center justify-center text-sm transition hover:opacity-80"
+                          style="background-color: var(--s3b-card-sub); color: var(--s3b-text-sub);" title="Đóng">
+                      <i class="fa-solid fa-xmark"></i>
                   </button>
               </div>
+
+              <!-- BODY SCROLLABLE -->
+              <div class="p-5 space-y-4 overflow-y-auto flex-1 text-left custom-scroll">
+                  
+                  <!-- 1. CẤU HÌNH STORE (CHỈ VIEW) -->
+                  <div class="p-3.5 rounded-2xl border" style="background-color: var(--s3b-card); border-color: var(--s3b-border);">
+                      <div class="flex items-center justify-between mb-2">
+                          <span class="text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 text-blue-500">
+                              <i class="fa-solid fa-store"></i> Cơ sở cấu hình bản in
+                          </span>
+                          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                              <i class="fa-solid fa-lock text-[9px]"></i> Chỉ xem
+                          </span>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          <div>
+                              <span style="color: var(--s3b-text-sub);">Cơ sở kinh doanh:</span>
+                              <div class="font-bold truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curStoreName}">${curStoreName}</div>
+                          </div>
+                          <div>
+                              <span style="color: var(--s3b-text-sub);">Mã Store / Kho:</span>
+                              <div class="mt-0.5">
+                                  <span class="font-mono font-bold px-2 py-0.5 rounded text-[11px]" style="background-color: var(--s3b-card-sub); color: var(--s3b-badge-text); border: 1px solid var(--s3b-border);">${curStoreCode}</span>
+                              </div>
+                          </div>
+                          <div class="sm:col-span-2">
+                              <span style="color: var(--s3b-text-sub);">Địa điểm kiểm tra:</span>
+                              <div class="text-[11px] font-medium truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curAddress}">${curAddress}</div>
+                          </div>
+                          <div class="sm:col-span-2 flex items-center justify-between pt-1 border-t" style="border-color: var(--s3b-border);">
+                              <span class="text-[11px]" style="color: var(--s3b-text-sub);">Người kiểm tra:</span>
+                              <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400">${curChecker}</span>
+                          </div>
+                      </div>
+                  </div>
+
+                  <!-- 2. TÙY CHỌN THỜI GIAN: IN 1 NGÀY HOẶC KHOẢNG NGÀY -->
+                  <div class="p-3.5 rounded-2xl border" style="background-color: var(--s3b-card); border-color: var(--s3b-border);">
+                      <div class="flex items-center justify-between mb-3">
+                          <span class="text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 text-blue-500">
+                              <i class="fa-solid fa-calendar-days"></i> Khoảng thời gian in
+                          </span>
+                          <!-- SEGMENTED TABS -->
+                          <div class="inline-flex p-0.5 rounded-xl border text-xs font-bold" style="background-color: var(--s3b-card-sub); border-color: var(--s3b-border);">
+                              <button type="button" id="btnModeSingle" onclick="window.s3bSetDateMode('single')" 
+                                      class="px-3 py-1 rounded-lg transition s3b-mode-btn active shadow-sm"
+                                      style="background-color: var(--s3b-bg); color: var(--s3b-badge-text);">
+                                  1 Ngày
+                              </button>
+                              <button type="button" id="btnModeRange" onclick="window.s3bSetDateMode('range')" 
+                                      class="px-3 py-1 rounded-lg transition s3b-mode-btn"
+                                      style="color: var(--s3b-text-sub);">
+                                  Khoảng Ngày
+                              </button>
+                          </div>
+                      </div>
+
+                      <!-- SINGLE DATE INPUT -->
+                      <div id="s3bSingleDateBox" class="space-y-2">
+                          <div class="flex items-center gap-2">
+                              <div class="relative flex-1">
+                                  <input type="date" id="dynamicPrintDateInput" value="${today}"
+                                         class="w-full text-center font-bold text-sm px-3 py-2.5 rounded-xl border outline-none transition focus:ring-2 focus:ring-blue-500/30"
+                                         style="background-color: var(--s3b-input-bg); color: var(--s3b-text-main); border-color: var(--s3b-input-border);">
+                              </div>
+                              <div class="flex gap-1.5">
+                                  <button type="button" onclick="window.s3bSetQuickSingle(0)" class="px-2.5 py-2 rounded-xl text-xs font-semibold border transition hover:opacity-80"
+                                          style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">Hôm nay</button>
+                                  <button type="button" onclick="window.s3bSetQuickSingle(-1)" class="px-2.5 py-2 rounded-xl text-xs font-semibold border transition hover:opacity-80"
+                                          style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">Hôm qua</button>
+                              </div>
+                          </div>
+                      </div>
+
+                      <!-- RANGE DATE INPUT -->
+                      <div id="s3bRangeDateBox" class="hidden space-y-2.5">
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                  <label class="block text-[11px] font-semibold mb-1" style="color: var(--s3b-text-sub);">Từ ngày:</label>
+                                  <input type="date" id="dynamicPrintStartDateInput" value="${today}" onchange="window.s3bUpdateRangeCount()"
+                                         class="w-full text-center font-bold text-sm px-3 py-2 rounded-xl border outline-none transition focus:ring-2 focus:ring-blue-500/30"
+                                         style="background-color: var(--s3b-input-bg); color: var(--s3b-text-main); border-color: var(--s3b-input-border);">
+                              </div>
+                              <div>
+                                  <label class="block text-[11px] font-semibold mb-1" style="color: var(--s3b-text-sub);">Đến ngày:</label>
+                                  <input type="date" id="dynamicPrintEndDateInput" value="${today}" onchange="window.s3bUpdateRangeCount()"
+                                         class="w-full text-center font-bold text-sm px-3 py-2 rounded-xl border outline-none transition focus:ring-2 focus:ring-blue-500/30"
+                                         style="background-color: var(--s3b-input-bg); color: var(--s3b-text-main); border-color: var(--s3b-input-border);">
+                              </div>
+                          </div>
+                          
+                          <!-- PRESETS -->
+                          <div class="flex flex-wrap gap-1.5 pt-1">
+                              <span class="text-[11px] self-center mr-1" style="color: var(--s3b-text-sub);">Chọn nhanh:</span>
+                              <button type="button" onclick="window.s3bSetQuickRange('3days')" class="px-2 py-1 rounded-lg text-[11px] font-semibold border hover:opacity-80 transition"
+                                      style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">3 ngày gần nhất</button>
+                              <button type="button" onclick="window.s3bSetQuickRange('7days')" class="px-2 py-1 rounded-lg text-[11px] font-semibold border hover:opacity-80 transition"
+                                      style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">7 ngày qua</button>
+                              <button type="button" onclick="window.s3bSetQuickRange('thisWeek')" class="px-2 py-1 rounded-lg text-[11px] font-semibold border hover:opacity-80 transition"
+                                      style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">Tuần này</button>
+                              <button type="button" onclick="window.s3bSetQuickRange('thisMonth')" class="px-2 py-1 rounded-lg text-[11px] font-semibold border hover:opacity-80 transition"
+                                      style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">Tháng này</button>
+                          </div>
+
+                          <div class="text-[11px] px-3 py-1.5 rounded-xl flex items-center justify-between"
+                               style="background-color: var(--s3b-card-sub); border: 1px solid var(--s3b-border);">
+                              <span style="color: var(--s3b-text-sub);"><i class="fa-solid fa-file-lines mr-1.5 text-blue-500"></i>Số ngày in dự kiến:</span>
+                              <span id="s3bDayCountBadge" class="font-bold" style="color: var(--s3b-badge-text);">1 ngày (mỗi ngày 1 bộ biên bản)</span>
+                          </div>
+                      </div>
+                  </div>
+
+                  <!-- 3. CHỌN BƯỚC ĐỂ IN (MẶC ĐỊNH IN TẤT CẢ) -->
+                  <div class="p-3.5 rounded-2xl border" style="background-color: var(--s3b-card); border-color: var(--s3b-border);">
+                      <div class="flex items-center justify-between mb-2.5">
+                          <span class="text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 text-blue-500">
+                              <i class="fa-solid fa-list-check"></i> Các bước kiểm thực cần in
+                          </span>
+                          <button type="button" id="btnToggleAllSteps" onclick="window.s3bToggleSelectAllSteps()" 
+                                  class="text-[11px] font-bold text-blue-500 hover:underline cursor-pointer">
+                              Bỏ chọn tất cả
+                          </button>
+                      </div>
+
+                      <div class="space-y-2">
+                          <!-- BƯỚC 1 -->
+                          <label for="s3bStep1" class="flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition hover:opacity-90"
+                                 style="background-color: var(--s3b-card-sub); border-color: var(--s3b-border);">
+                              <input type="checkbox" id="s3bStep1" checked onchange="window.s3bUpdateStepUI()"
+                                     class="mt-1 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer accent-blue-600">
+                              <div class="flex-1">
+                                  <div class="flex items-center justify-between">
+                                      <span class="text-xs font-bold" style="color: var(--s3b-text-main);">Bước 1: Kiểm tra trước khi chế biến</span>
+                                      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">Mẫu 1</span>
+                                  </div>
+                                  <p class="text-[11px] mt-0.5" style="color: var(--s3b-text-sub);">Kiểm tra thực phẩm tươi sống, đông lạnh, đồ khô, gia vị &amp; hạn sử dụng</p>
+                              </div>
+                          </label>
+
+                          <!-- BƯỚC 2 -->
+                          <label for="s3bStep2" class="flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition hover:opacity-90"
+                                 style="background-color: var(--s3b-card-sub); border-color: var(--s3b-border);">
+                              <input type="checkbox" id="s3bStep2" checked onchange="window.s3bUpdateStepUI()"
+                                     class="mt-1 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer accent-blue-600">
+                              <div class="flex-1">
+                                  <div class="flex items-center justify-between">
+                                      <span class="text-xs font-bold" style="color: var(--s3b-text-main);">Bước 2: Kiểm tra khi chế biến thức ăn</span>
+                                      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">Mẫu 2</span>
+                                  </div>
+                                  <p class="text-[11px] mt-0.5" style="color: var(--s3b-text-sub);">Kiểm soát nhiệt độ nấu, quy trình chế biến, người thực hiện &amp; thời gian</p>
+                              </div>
+                          </label>
+
+                          <!-- BƯỚC 3 -->
+                          <label for="s3bStep3" class="flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition hover:opacity-90"
+                                 style="background-color: var(--s3b-card-sub); border-color: var(--s3b-border);">
+                              <input type="checkbox" id="s3bStep3" checked onchange="window.s3bUpdateStepUI()"
+                                     class="mt-1 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer accent-blue-600">
+                              <div class="flex-1">
+                                  <div class="flex items-center justify-between">
+                                      <span class="text-xs font-bold" style="color: var(--s3b-text-main);">Bước 3: Kiểm tra trước khi ăn &amp; Lưu mẫu</span>
+                                      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">Mẫu 3</span>
+                                  </div>
+                                  <p class="text-[11px] mt-0.5" style="color: var(--s3b-text-sub);">Đánh giá cảm quan thức ăn trước phục vụ &amp; hồ sơ lưu mẫu thức ăn 24 giờ</p>
+                              </div>
+                          </label>
+                      </div>
+
+                      <div id="s3bStepSelectionSummary" class="text-[11px] font-medium text-right mt-2 text-blue-500">
+                          Mặc định: In toàn bộ 3 bước (Mẫu 1, 2, 3)
+                      </div>
+                  </div>
+
+              </div>
+
+              <!-- FOOTER ACTION BUTTONS -->
+              <div class="px-5 py-3.5 border-t flex items-center justify-between gap-3"
+                   style="background-color: var(--s3b-card); border-color: var(--s3b-border);">
+                  <button type="button" onclick="document.getElementById('dynamicDateSelectModal').remove()" 
+                          class="px-4 py-2.5 rounded-xl text-xs font-bold transition border hover:opacity-80"
+                          style="background-color: var(--s3b-card-sub); color: var(--s3b-text-main); border-color: var(--s3b-border);">
+                      Hủy Bỏ
+                  </button>
+
+                  <button type="button" onclick="confirmDynamicPrintDate()" id="btnConfirmPrintS3B"
+                          class="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-lg shadow-blue-500/25 transition active:scale-95 flex items-center gap-2 cursor-pointer">
+                      <i class="fa-solid fa-file-export"></i>
+                      <span>Xem &amp; In Sổ</span>
+                  </button>
+              </div>
+
           </div>
       `;
+
                     document.body.appendChild(overlay);
+
+                    // Helper logic cho modal S3B
+                    window.s3bDateMode = 'single';
+
+                    window.s3bSetDateMode = function(mode) {
+                        window.s3bDateMode = mode;
+                        const btnSingle = document.getElementById('btnModeSingle');
+                        const btnRange = document.getElementById('btnModeRange');
+                        const boxSingle = document.getElementById('s3bSingleDateBox');
+                        const boxRange = document.getElementById('s3bRangeDateBox');
+                        if (!btnSingle || !btnRange) return;
+
+                        if (mode === 'single') {
+                            btnSingle.style.backgroundColor = 'var(--s3b-bg)';
+                            btnSingle.style.color = 'var(--s3b-badge-text)';
+                            btnRange.style.backgroundColor = 'transparent';
+                            btnRange.style.color = 'var(--s3b-text-sub)';
+                            boxSingle.classList.remove('hidden');
+                            boxRange.classList.add('hidden');
+                        } else {
+                            btnRange.style.backgroundColor = 'var(--s3b-bg)';
+                            btnRange.style.color = 'var(--s3b-badge-text)';
+                            btnSingle.style.backgroundColor = 'transparent';
+                            btnSingle.style.color = 'var(--s3b-text-sub)';
+                            boxSingle.classList.add('hidden');
+                            boxRange.classList.remove('hidden');
+                            window.s3bUpdateRangeCount();
+                        }
+                    };
+
+                    window.s3bSetQuickSingle = function(dayOffset) {
+                        const d = new Date();
+                        d.setDate(d.getDate() + dayOffset);
+                        const str = d.toISOString().split('T')[0];
+                        const inp = document.getElementById('dynamicPrintDateInput');
+                        if (inp) inp.value = str;
+                    };
+
+                    window.s3bSetQuickRange = function(preset) {
+                        const end = new Date();
+                        const start = new Date();
+                        if (preset === '3days') {
+                            start.setDate(end.getDate() - 2);
+                        } else if (preset === '7days') {
+                            start.setDate(end.getDate() - 6);
+                        } else if (preset === 'thisWeek') {
+                            const day = end.getDay() || 7;
+                            start.setDate(end.getDate() - day + 1);
+                        } else if (preset === 'thisMonth') {
+                            start.setDate(1);
+                        }
+                        const inpStart = document.getElementById('dynamicPrintStartDateInput');
+                        const inpEnd = document.getElementById('dynamicPrintEndDateInput');
+                        if (inpStart) inpStart.value = start.toISOString().split('T')[0];
+                        if (inpEnd) inpEnd.value = end.toISOString().split('T')[0];
+                        window.s3bUpdateRangeCount();
+                    };
+
+                    window.s3bUpdateRangeCount = function() {
+                        const inpStart = document.getElementById('dynamicPrintStartDateInput');
+                        const inpEnd = document.getElementById('dynamicPrintEndDateInput');
+                        const badge = document.getElementById('s3bDayCountBadge');
+                        if (!inpStart || !inpEnd || !badge) return;
+
+                        const sVal = inpStart.value;
+                        const eVal = inpEnd.value;
+                        if (!sVal || !eVal) {
+                            badge.innerText = 'Chưa chọn ngày';
+                            return;
+                        }
+
+                        const dStart = new Date(sVal);
+                        const dEnd = new Date(eVal);
+                        if (dStart > dEnd) {
+                            badge.innerHTML = '<span class="text-rose-500">Lỗi: Từ ngày lớn hơn Đến ngày</span>';
+                            return;
+                        }
+
+                        const diffDays = Math.round((dEnd - dStart) / (1000 * 3600 * 24)) + 1;
+                        if (diffDays > 31) {
+                            badge.innerHTML = `<span class="text-amber-500 font-bold">${diffDays} ngày (khuyến nghị tối đa 31 ngày)</span>`;
+                        } else {
+                            badge.innerText = `${diffDays} ngày (${diffDays} bộ biên bản riêng)`;
+                        }
+                    };
+
+                    window.s3bToggleSelectAllSteps = function() {
+                        const c1 = document.getElementById('s3bStep1');
+                        const c2 = document.getElementById('s3bStep2');
+                        const c3 = document.getElementById('s3bStep3');
+                        const btn = document.getElementById('btnToggleAllSteps');
+                        if (!c1 || !c2 || !c3) return;
+
+                        const allChecked = c1.checked && c2.checked && c3.checked;
+                        c1.checked = !allChecked;
+                        c2.checked = !allChecked;
+                        c3.checked = !allChecked;
+                        if (btn) btn.innerText = allChecked ? 'Chọn tất cả' : 'Bỏ chọn tất cả';
+                        window.s3bUpdateStepUI();
+                    };
+
+                    window.s3bUpdateStepUI = function() {
+                        const c1 = document.getElementById('s3bStep1');
+                        const c2 = document.getElementById('s3bStep2');
+                        const c3 = document.getElementById('s3bStep3');
+                        const summary = document.getElementById('s3bStepSelectionSummary');
+                        const btn = document.getElementById('btnToggleAllSteps');
+                        if (!c1 || !c2 || !c3 || !summary) return;
+
+                        const selected = [];
+                        if (c1.checked) selected.push('Mẫu 1');
+                        if (c2.checked) selected.push('Mẫu 2');
+                        if (c3.checked) selected.push('Mẫu 3');
+
+                        if (selected.length === 3) {
+                            summary.innerText = 'Mặc định: In toàn bộ 3 bước (Mẫu 1, 2, 3)';
+                            if (btn) btn.innerText = 'Bỏ chọn tất cả';
+                        } else if (selected.length === 0) {
+                            summary.innerHTML = '<span class="text-rose-500 font-bold">Cảnh báo: Chưa chọn bước nào! Vui lòng chọn ít nhất 1 bước.</span>';
+                            if (btn) btn.innerText = 'Chọn tất cả';
+                        } else {
+                            summary.innerText = `Đang chọn: ${selected.join(', ')}`;
+                            if (btn) btn.innerText = 'Chọn tất cả';
+                        }
+                    };
                 }
 
-                // 5. HÀM XỬ LÝ IN CHO MODAL ĐỘNG
+                // 5. HÀM XỬ LÝ IN CHO MODAL ĐỘNG (HỖ TRỢ KHOẢNG NGÀY & LỌC BƯỚC)
                 function confirmDynamicPrintDate() {
-                    const dateVal = document.getElementById('dynamicPrintDateInput') ? document.getElementById('dynamicPrintDateInput').value : '';
-                    if (!dateVal) { 
-                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!', 'warning');
-                        else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!');
-                        return; 
+                    const isRange = window.s3bDateMode === 'range';
+                    let startDate = '';
+                    let endDate = '';
+
+                    if (isRange) {
+                        startDate = document.getElementById('dynamicPrintStartDateInput') ? document.getElementById('dynamicPrintStartDateInput').value : '';
+                        endDate = document.getElementById('dynamicPrintEndDateInput') ? document.getElementById('dynamicPrintEndDateInput').value : '';
+                        if (!startDate || !endDate) {
+                            if (typeof showToast === 'function') showToast('Vui lòng chọn đầy đủ Từ ngày và Đến ngày!', 'warning');
+                            else alert('Vui lòng chọn đầy đủ Từ ngày và Đến ngày!');
+                            return;
+                        }
+                        if (new Date(startDate) > new Date(endDate)) {
+                            if (typeof showToast === 'function') showToast('Ngày bắt đầu không được lớn hơn ngày kết thúc!', 'warning');
+                            else alert('Ngày bắt đầu không được lớn hơn ngày kết thúc!');
+                            return;
+                        }
+                        const countDays = Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 3600 * 24)) + 1;
+                        if (countDays > 31) {
+                            if (typeof showToast === 'function') showToast('Khoảng ngày quá lớn! Vui lòng chọn tối đa 31 ngày để đảm bảo tốc độ in.', 'warning');
+                            else alert('Khoảng ngày quá lớn! Vui lòng chọn tối đa 31 ngày để đảm bảo tốc độ in.');
+                            return;
+                        }
+                    } else {
+                        startDate = document.getElementById('dynamicPrintDateInput') ? document.getElementById('dynamicPrintDateInput').value : '';
+                        endDate = startDate;
+                        if (!startDate) {
+                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!', 'warning');
+                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!');
+                            return;
+                        }
                     }
 
-                    const btn = document.querySelector('#dynamicDateSelectModal button:last-child');
-                    if (btn) { btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang tải...'; btn.disabled = true; }
+                    // Đọc các bước đã chọn
+                    const step1 = document.getElementById('s3bStep1') ? document.getElementById('s3bStep1').checked : true;
+                    const step2 = document.getElementById('s3bStep2') ? document.getElementById('s3bStep2').checked : true;
+                    const step3 = document.getElementById('s3bStep3') ? document.getElementById('s3bStep3').checked : true;
+
+                    if (!step1 && !step2 && !step3) {
+                        if (typeof showToast === 'function') showToast('Vui lòng chọn ít nhất 1 bước kiểm thực để in!', 'warning');
+                        else alert('Vui lòng chọn ít nhất 1 bước kiểm thực để in!');
+                        return;
+                    }
+
+                    const printSteps = { step1: step1, step2: step2, step3: step3 };
+
+                    const btn = document.getElementById('btnConfirmPrintS3B') || document.querySelector('#dynamicDateSelectModal button:last-child');
+                    if (btn) { 
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang tải dữ liệu...'; 
+                        btn.disabled = true; 
+                    }
 
                     const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
                     const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
@@ -1525,7 +1928,10 @@ function translatePrintDocument(printDocument) {
                                 branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET",
                                 address: "Quầy chế biến"
                             });
-                            render3StepPages(res.data, staffList, activeCfg, res.displayDate || dateVal);
+
+                            // Nếu là in khoảng ngày có res.days, truyền toàn bộ mảng ngày
+                            const dataPayload = (res.isRange && res.days && res.days.length > 0) ? res.days : (res.data || []);
+                            render3StepPages(dataPayload, staffList, activeCfg, res.displayDate || startDate, printSteps, res.isRange);
                         })
                         .withFailureHandler(err => {
                             const modal = document.getElementById('dynamicDateSelectModal');
@@ -1535,56 +1941,18 @@ function translatePrintDocument(printDocument) {
                             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg), 'error');
                             else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg));
                         })
-                        .getDailyFoodSafetyData(dateVal, { token: token, store: currentStore });
+                        .getDailyFoodSafetyData(startDate, { 
+                            token: token, 
+                            store: currentStore,
+                            endDate: endDate 
+                        });
                 }
 
-                // 6. HÀM XÁC NHẬN IN CHO MODAL CỐ ĐỊNH (dateSelectModal)
+                // 6. HÀM XÁC NHẬN IN CHO MODAL CỐ ĐỊNH (dateSelectModal) - Chuyển tiếp sang confirmDynamicPrintDate
                 function confirmPrintDate() {
-                    const dateVal = document.getElementById('printDateInput') ? document.getElementById('printDateInput').value : '';
-                    if (!dateVal) { 
-                        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!', 'warning');
-                        else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chon_ngay_truoc') : 'Chọn ngày trước!');
-                        return; 
+                    if (typeof confirmDynamicPrintDate === 'function') {
+                        confirmDynamicPrintDate();
                     }
-
-                    const btn = document.querySelector('#dateSelectModal button:last-child');
-                    if (btn) { btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang tải...'; btn.disabled = true; }
-
-                    const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
-                    const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
-
-                    google.script.run
-                        .withSuccessHandler(res => {
-                            const modal = document.getElementById('dateSelectModal');
-                            if (modal) modal.classList.add('hidden');
-
-                            if (!res) { 
-                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null', 'error'); 
-                                else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_server_null') : 'Lỗi Server Null');
-                                return; 
-                            }
-                            if (res.error) { 
-                                if (typeof showToast === 'function') showToast(res.error, "error"); 
-                                else alert(res.error);
-                                return; 
-                            }
-
-                            const staffList = res.staffList || [];
-                            const activeCfg = (res && res.storeConfig) ? res.storeConfig : ((typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                                branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET",
-                                address: "Quầy chế biến"
-                            });
-                            render3StepPages(res.data, staffList, activeCfg, res.displayDate || dateVal);
-                        })
-                        .withFailureHandler(err => {
-                            const modal = document.getElementById('dateSelectModal');
-                            if (modal) modal.classList.add('hidden');
-                            console.error("Lỗi getDailyFoodSafetyData:", err);
-                            const msg = err.message || err;
-                            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg), 'error');
-                            else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: msg }) : ('Lỗi kết nối: ' + msg));
-                        })
-                        .getDailyFoodSafetyData(dateVal, { token: token, store: currentStore });
                 }
 
                 /* =========================================
@@ -1599,34 +1967,29 @@ function translatePrintDocument(printDocument) {
                   ========================================= */
 
                 /* =========================================
-                  HÀM RENDER CHÍNH (FIX LỖI NHẬN STAFF)
+                  HÀM RENDER CHÍNH (HỖ TRỢ LỌC BƯỚC & KHOẢNG NGÀY)
                   ========================================= */
-                // Tham số thứ 2 đổi tên thành staffList cho rõ nghĩa
-                function render3StepPages(data, staffList, cfg, reportDate) {
-                    if (!data || data.length === 0) {
-                        const confirmPrintBlank = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_in_mau_trang') : 'Không có dữ liệu. In mẫu trắng?';
-        if (!confirm(confirmPrintBlank)) return;
+                // Tham số: data, staffList, cfg, reportDate, stepOptions, isMultiDays
+                function render3StepPages(data, staffList, cfg, reportDate, stepOptions, isMultiDays) {
+                    const opt = Object.assign({ step1: true, step2: true, step3: true }, stepOptions || {});
+
+                    // Chuẩn hóa mảng các ngày cần render
+                    let daysToRender = [];
+                    if (Array.isArray(data) && data.length > 0 && data[0] && typeof data[0] === 'object' && ('displayDate' in data[0]) && ('data' in data[0])) {
+                        daysToRender = data;
+                    } else {
+                        daysToRender = [{
+                            displayDate: reportDate || new Date().toLocaleDateString('vi-VN'),
+                            data: Array.isArray(data) ? data : []
+                        }];
                     }
 
-                    const dateFull = reportDate || new Date().toLocaleDateString('vi-VN');
-                    let d, m, y;
-                    if (dateFull.includes('/')) { [d, m, y] = dateFull.split('/'); }
-                    else if (dateFull.includes('-')) { const p = dateFull.split('-'); y = p[0]; m = p[1]; d = p[2]; }
-
-                    // 1. Phân loại dữ liệu
-                    const listFresh = Array.isArray(data) ? data.filter(i => i.type === "FRESH") : [];
-                    const listDry = Array.isArray(data) ? data.filter(i => i.type === "DRY") : [];
-                    let listCooking = Array.isArray(data) ? data.filter(i => i.type === "COOKING") : [];
-
-                    // Fallback nếu không có dữ liệu nấu (phòng hờ)
-                    if (listCooking.length === 0 && (listFresh.length > 0 || listDry.length > 0)) {
-                        listCooking = listFresh.concat(listDry);
+                    // Kiểm tra nếu tất cả các ngày đều không có dữ liệu
+                    const hasAnyData = daysToRender.some(d => Array.isArray(d.data) && d.data.length > 0);
+                    if (!hasAnyData) {
+                        const confirmPrintBlank = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_in_mau_trang') : 'Không có dữ liệu kiểm thực trong thời gian đã chọn. Bạn có muốn in biểu mẫu trắng?';
+                        if (!confirm(confirmPrintBlank)) return;
                     }
-
-                    // 2. TẠO DỮ LIỆU NẤU ĂN (TRUYỀN STAFF LIST VÀO ĐÂY)
-                    // --- FIX QUAN TRỌNG: Truyền staffList vào hàm generate ---
-                    const finalCookingData = generateCookingData(listCooking, Array.isArray(staffList) ? staffList : []);
-                    // ---------------------------------------------------------
 
                     const w = window.open('', '_blank', 'width=1200,height=900');
                     if (!w) { 
@@ -1652,28 +2015,62 @@ function translatePrintDocument(printDocument) {
           .tr-h { height: 25px; }
       `;
 
-                    let html = `<html><head><title>S3B_${d}_${m}_${y}</title><style>${css}</style></head><body>`;
+                    const firstDateStr = String(daysToRender[0].displayDate || '').replace(/\//g, '_');
+                    const lastDateStr = String(daysToRender[daysToRender.length - 1].displayDate || '').replace(/\//g, '_');
+                    const titleStr = daysToRender.length > 1 ? `S3B_${firstDateStr}_den_${lastDateStr}` : `S3B_${firstDateStr}`;
 
-                    // Hàm render trang con
-                    const renderSection = (items, title, subTitle, tableGeneratorFunc) => {
-                        if (!items || items.length === 0) {
-                            html += createPageHtml(cfg, d, m, y, title, subTitle, tableGeneratorFunc([], 0));
-                            return;
-                        }
-                        const totalPages = Math.ceil(items.length / ROWS_PER_PAGE);
-                        for (let i = 0; i < totalPages; i++) {
-                            const start = i * ROWS_PER_PAGE;
-                            const end = start + ROWS_PER_PAGE;
-                            const pageItems = items.slice(start, end);
-                            html += createPageHtml(cfg, d, m, y, title, subTitle, tableGeneratorFunc(pageItems, start));
-                        }
-                    };
+                    let html = `<html><head><title>${titleStr}</title><style>${css}</style></head><body>`;
 
-                    // 4. Render lần lượt
-                    renderSection(listFresh, "Mẫu số 1: Kiểm tra trước khi chế biến thức ăn (Bước 1)", "I. Thực phẩm tươi sống, đông lạnh: thịt, cá, rau, củ, quả...", generateTableStep1Fresh);
-                    renderSection(listDry, "Mẫu số 1: Kiểm tra trước khi chế biến (Bước 1 - Tiếp)", "II. Thực phẩm khô và thực phẩm bao gói sẵn, phụ gia thực phẩm:", generateTableStep1Dry);
-                    renderSection(finalCookingData, "Mẫu số 2: Kiểm tra khi chế biến thức ăn (Bước 2)", "KIỂM TRA KHI CHẾ BIẾN", generateTableStep2);
-                    renderSection(finalCookingData, "Mẫu số 3: Kiểm tra trước khi ăn (Bước 3)", "KIỂM TRA TRƯỚC KHI ĂN", generateTableStep3);
+                    // Lặp qua từng ngày để kết xuất trang in
+                    daysToRender.forEach(dayItem => {
+                        const dateFull = dayItem.displayDate || new Date().toLocaleDateString('vi-VN');
+                        let d = '01', m = '01', y = '2026';
+                        if (dateFull.includes('/')) { 
+                            [d, m, y] = dateFull.split('/'); 
+                        } else if (dateFull.includes('-')) { 
+                            const p = dateFull.split('-'); 
+                            y = p[0]; m = p[1]; d = p[2]; 
+                        }
+
+                        const dayData = dayItem.data || [];
+                        const listFresh = Array.isArray(dayData) ? dayData.filter(i => i.type === "FRESH") : [];
+                        const listDry = Array.isArray(dayData) ? dayData.filter(i => i.type === "DRY") : [];
+                        let listCooking = Array.isArray(dayData) ? dayData.filter(i => i.type === "COOKING") : [];
+
+                        // Fallback nếu không có dữ liệu nấu (phòng hờ)
+                        if (listCooking.length === 0 && (listFresh.length > 0 || listDry.length > 0)) {
+                            listCooking = listFresh.concat(listDry);
+                        }
+
+                        const finalCookingData = generateCookingData(listCooking, Array.isArray(staffList) ? staffList : []);
+
+                        // Hàm render trang con cho ngày hiện tại
+                        const renderSection = (items, title, subTitle, tableGeneratorFunc) => {
+                            if (!items || items.length === 0) {
+                                html += createPageHtml(cfg, d, m, y, title, subTitle, tableGeneratorFunc([], 0));
+                                return;
+                            }
+                            const totalPages = Math.ceil(items.length / ROWS_PER_PAGE);
+                            for (let i = 0; i < totalPages; i++) {
+                                const start = i * ROWS_PER_PAGE;
+                                const end = start + ROWS_PER_PAGE;
+                                const pageItems = items.slice(start, end);
+                                html += createPageHtml(cfg, d, m, y, title, subTitle, tableGeneratorFunc(pageItems, start));
+                            }
+                        };
+
+                        // Render theo các bước được chọn (Mặc định in tất cả)
+                        if (opt.step1) {
+                            renderSection(listFresh, "Mẫu số 1: Kiểm tra trước khi chế biến thức ăn (Bước 1)", "I. Thực phẩm tươi sống, đông lạnh: thịt, cá, rau, củ, quả...", generateTableStep1Fresh);
+                            renderSection(listDry, "Mẫu số 1: Kiểm tra trước khi chế biến (Bước 1 - Tiếp)", "II. Thực phẩm khô và thực phẩm bao gói sẵn, phụ gia thực phẩm:", generateTableStep1Dry);
+                        }
+                        if (opt.step2) {
+                            renderSection(finalCookingData, "Mẫu số 2: Kiểm tra khi chế biến thức ăn (Bước 2)", "KIỂM TRA KHI CHẾ BIẾN", generateTableStep2);
+                        }
+                        if (opt.step3) {
+                            renderSection(finalCookingData, "Mẫu số 3: Kiểm tra trước khi ăn (Bước 3)", "KIỂM TRA TRƯỚC KHI ĂN", generateTableStep3);
+                        }
+                    });
 
                     html += `</body></html>`;
                     w.document.write(html);
@@ -2460,6 +2857,7 @@ function translatePrintDocument(printDocument) {
 
                 function loadSampleMathieuLabel() {
                     const item = normalizeProductToBatchItem(SAMPLE_MATHIEU_LABEL);
+                    item.isSample = true;
                     printLabelBatchItems = [item];
                     currentActiveLabelIndex = 0;
                     syncHiddenInputsWithActiveItem();
@@ -2468,6 +2866,16 @@ function translatePrintDocument(printDocument) {
 
                     if (typeof showToast === 'function') {
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_nap_mau_bien_ten_chuan') : 'Đã nạp mẫu biển tên chuẩn: Mathieu Teisseire (196.000 VNĐ)', 'success');
+                    }
+                }
+
+                function clearSampleBatchItemIfAny() {
+                    if (!printLabelBatchItems || printLabelBatchItems.length === 0) return;
+                    const hasSampleOnly = printLabelBatchItems.length === 1 && (printLabelBatchItems[0].isSample || printLabelBatchItems[0].sku === SAMPLE_MATHIEU_LABEL.sku);
+                    if (hasSampleOnly) {
+                        printLabelBatchItems = [];
+                    } else {
+                        printLabelBatchItems = printLabelBatchItems.filter(it => !it.isSample);
                     }
                 }
 
@@ -2495,6 +2903,7 @@ function translatePrintDocument(printDocument) {
 
                 function populatePrintLabelForm(item) {
                     if (!item) return;
+                    clearSampleBatchItemIfAny();
                     const norm = normalizeProductToBatchItem(item);
                     const existingIdx = printLabelBatchItems.findIndex(it =>
                         (it.sku && it.sku === norm.sku) ||
@@ -2582,7 +2991,10 @@ function translatePrintDocument(printDocument) {
                         <tr class="${activeRowClass} cursor-pointer" onclick="selectBatchItemForPreview(${idx})">
                             <td class="py-2.5 px-3 text-center text-slate-400 font-mono text-[11px]">${idx + 1}</td>
                             <td class="py-2.5 px-3">
-                                <div class="font-bold text-slate-800 font-mono uppercase">${escapeHtml(item.sku || 'N/A')}</div>
+                                <div class="font-bold text-slate-800 font-mono uppercase flex items-center gap-1.5 flex-wrap">
+                                    <span>${escapeHtml(item.sku || 'N/A')}</span>
+                                    ${item.isSample ? '<span class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-700 text-[9px] font-semibold tracking-normal normal-case border border-amber-200">Mẫu demo</span>' : ''}
+                                </div>
                                 <div class="text-[10px] text-slate-400 font-mono">${escapeHtml(item.barcode || '')}</div>
                             </td>
                             <td class="py-2.5 px-3 max-w-[220px]">
@@ -2688,6 +3100,8 @@ function translatePrintDocument(printDocument) {
                         .filter(t => t.length > 0);
 
                     if (tokens.length === 0) return;
+
+                    clearSampleBatchItemIfAny();
 
                     const list = getAllAvailableProductsList();
                     let addedCount = 0;

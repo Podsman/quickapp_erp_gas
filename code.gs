@@ -3618,6 +3618,7 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     // 0. BÓC TÁCH TOKEN & STORE CODE TỪ CLIENT
     let token = '';
     let requestedStore = '';
+    let endDateStr = '';
     if (typeof tokenOrOptions === 'string') {
       if (/^[a-f0-9]{64}$/i.test(tokenOrOptions.trim())) {
         token = tokenOrOptions.trim();
@@ -3628,6 +3629,7 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     } else if (tokenOrOptions && typeof tokenOrOptions === 'object') {
       token = String(tokenOrOptions.token || '').trim();
       requestedStore = String(tokenOrOptions.store || tokenOrOptions.storeCode || '').trim().toUpperCase();
+      endDateStr = String(tokenOrOptions.endDate || tokenOrOptions.toDate || '').trim();
     }
 
     let actor = null;
@@ -3654,24 +3656,42 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
       targetStoreCode = requestedStore;
     }
     
-    // 1. XỬ LÝ NGÀY AN TOÀN
-    let targetDate = new Date();
-    if (dateStr) {
-      const s = String(dateStr).trim().replace(/'/g, '');
+    // 1. XỬ LÝ NGÀY AN TOÀN (HỖ TRỢ 1 NGÀY HOẶC KHOẢNG NGÀY)
+    const parseSafeDate_ = (dInput, fallback) => {
+      let d = fallback || new Date();
+      if (!dInput) return d;
+      const s = String(dInput).trim().replace(/'/g, '');
       const ddmmyyyy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
       const yyyymmdd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
       if (ddmmyyyy) {
-        targetDate = new Date(parseInt(ddmmyyyy[3]), parseInt(ddmmyyyy[2]) - 1, parseInt(ddmmyyyy[1]), 8, 0, 0);
+        return new Date(parseInt(ddmmyyyy[3]), parseInt(ddmmyyyy[2]) - 1, parseInt(ddmmyyyy[1]), 8, 0, 0);
       } else if (yyyymmdd) {
-        targetDate = new Date(parseInt(yyyymmdd[1]), parseInt(yyyymmdd[2]) - 1, parseInt(yyyymmdd[3]), 8, 0, 0);
+        return new Date(parseInt(yyyymmdd[1]), parseInt(yyyymmdd[2]) - 1, parseInt(yyyymmdd[3]), 8, 0, 0);
       } else {
         const tryD = new Date(s);
-        if (!isNaN(tryD.getTime())) targetDate = tryD;
+        if (!isNaN(tryD.getTime())) return tryD;
       }
+      return d;
+    };
+
+    let startDate = parseSafeDate_(dateStr, new Date());
+    let endDate = endDateStr ? parseSafeDate_(endDateStr, startDate) : startDate;
+    if (startDate.getTime() > endDate.getTime()) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
     }
-    
-    const targetComp = Utilities.formatDate(targetDate, tz, "yyyyMMdd");
-    const displayDateStr = Utilities.formatDate(targetDate, tz, "dd/MM/yyyy");
+
+    const dateList = [];
+    const curD = new Date(startDate.getTime());
+    curD.setHours(8, 0, 0, 0);
+    const endLimit = new Date(endDate.getTime());
+    endLimit.setHours(23, 59, 59, 999);
+    while (curD.getTime() <= endLimit.getTime() && dateList.length < 31) {
+      dateList.push(new Date(curD.getTime()));
+      curD.setDate(curD.getDate() + 1);
+    }
+    if (dateList.length === 0) dateList.push(startDate);
 
     // 2. TÌM THÔNG TIN CỬA HÀNG (Store Config) CHUẨN XÁC THEO ACCOUNT / STORE
     const storeConfig = resolveStoreConfigForAccount_(actor, targetStoreCode, ss);
@@ -3685,113 +3705,15 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
       return masterMap[code] || {};
     };
 
-    // 4. LẤY DỮ LIỆU THỰC TẾ TỪ FoodSafetyLog (LỌC CHUẨN XÁC THEO STORE VÀ NGÀY)
+    // 4. TẢI DỮ LIỆU TỪ SHEET FoodSafetyLog VÀ AutomateConfig (TẢI 1 LẦN CHO CẢ KHOẢNG NGÀY)
     const sheetLog = ss.getSheetByName("FoodSafetyLog");
-    const logFreshItems = [];
-    const logDryItems = [];
-    const step1Stats = {};
-    const addToStats = (code, qty) => {
-      if (!code) return;
-      const c = String(code).toUpperCase().trim();
-      step1Stats[c] = (step1Stats[c] || 0) + (parseFloat(qty) || 0);
-    };
-
-    if (sheetLog && sheetLog.getLastRow() > 1) {
-      const dataLog = sheetLog.getDataRange().getValues();
-      for (let i = 1; i < dataLog.length; i++) {
-        const row = dataLog[i];
-        if (!row[0] && !row[2]) continue;
-
-        const rowComp = normalizeDateToYMD_(row[0], tz);
-        if (rowComp === targetComp) {
-          // LỌC CHUẨN XÁC THEO STORE ĐƯỢC PHÂN QUYỀN
-          const rowStore = String(row[11] || '').trim().toUpperCase();
-          if (targetStoreCode && targetStoreCode !== 'ALL') {
-            if (rowStore && rowStore !== targetStoreCode) {
-              continue; // Bỏ qua dữ liệu của Store khác để không bị chồng chéo
-            }
-          }
-
-          let timeStr = "";
-          if (row[1] instanceof Date) {
-            timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
-          } else {
-            timeStr = String(row[1] || "").substring(0, 5);
-          }
-          if (!timeStr || timeStr === "") timeStr = "08:03";
-
-          const rawCode = String(row[2] || "").trim();
-          const codeUpper = rawCode.toUpperCase();
-          
-          let rawName = String(row[3] || "").trim();
-          let unit = String(row[4] || "").trim();
-          const qty = parseFloat(row[5]) || 0;
-
-          let cat2 = String(row[6] || "").trim().toUpperCase();
-          let cat3 = String(row[7] || "").trim().toUpperCase();
-          let brand = String(row[8] || "").trim();
-          let origin = String(row[9] || "").trim();
-          let cat5 = String(row[10] || "").trim().toUpperCase();
-
-          if (!rawName || !cat2) {
-            const master = getMaster(codeUpper);
-            if (!rawName) rawName = master.nameVn || master.nameEn || rawCode;
-            if (!unit) unit = master.unit || "g";
-            if (!cat2) cat2 = (master.cat2 || "").toUpperCase();
-            if (!cat3) cat3 = (master.cat3 || "").toUpperCase();
-            if (!cat5) cat5 = (master.cat5 || "").toUpperCase();
-            if (!brand) brand = master.brand || "";
-            if (!origin) origin = master.origin || "";
-          }
-
-          const isFresh = isFreshFood_(cat2, cat3, rawName);
-          const isCert = isQuarantineCertRequired_(cat2, cat3, rawName);
-          const expiryStr = getExpiryDisplay_(isFresh, rawName);
-
-          // Chuẩn hóa đơn vị tránh hiển thị 'vnd'
-          if (unit.toLowerCase() === 'vnd' || !unit) {
-            unit = (qty > 10 || isFresh) ? "g" : "Pcs";
-          }
-
-          addToStats(codeUpper, qty);
-
-          const itemObj = {
-            code: rawCode,
-            name: rawName,
-            unit: unit,
-            qty: qty,
-            time: timeStr,
-            cat2: cat2,
-            cat3: cat3,
-            cat5: cat5,
-            brand: brand,
-            origin: origin,
-            expiry: expiryStr,
-            isCert: isCert,
-            type: isFresh ? "FRESH" : "DRY",
-            store: rowStore || targetStoreCode
-          };
-
-          if (isFresh) {
-            logFreshItems.push(itemObj);
-          } else {
-            logDryItems.push(itemObj);
-          }
-        }
-      }
-    }
-
-    // 5. LẤY DỮ LIỆU TỪ SHEET AutomateConfig & ĐẢM BẢO NGUYÊN LIỆU BƯỚC 1
-    const configFreshItems = [];
-    const configDryItems = [];
-    const rawStep2Dishes = [];
-    let staffList = ["Mạnh Cường", "Thu Hương"];
+    const dataLog = (sheetLog && sheetLog.getLastRow() > 1) ? sheetLog.getDataRange().getValues() : [];
 
     const sheetConfig = ss.getSheetByName("AutomateConfig");
-    if (sheetConfig && sheetConfig.getLastRow() > 1) {
-      const cfgData = sheetConfig.getDataRange().getValues();
+    const cfgData = (sheetConfig && sheetConfig.getLastRow() > 1) ? sheetConfig.getDataRange().getValues() : [];
 
-      // Đọc nhân viên cột K (K2..K10)
+    let staffList = ["Mạnh Cường", "Thu Hương"];
+    if (cfgData.length > 1) {
       try {
         const staffFound = [];
         for (let r = 1; r < Math.min(15, cfgData.length); r++) {
@@ -3804,224 +3726,33 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
       } catch (errStaff) {
         Logger.log("Read staff error: " + errStaff.toString());
       }
-
-      // Đọc các section trong AutomateConfig
-      let currentSection = "";
-      for (let r = 0; r < cfgData.length; r++) {
-        const row = cfgData[r];
-        const col0 = String(row[0] || "").trim();
-        const col0Low = col0.toLowerCase();
-
-        if (col0Low.includes("bước 1.1") || col0Low.includes("tươi sống")) {
-          currentSection = "STEP_1_1";
-          continue;
-        } else if (col0Low.includes("bước 1.2") || col0Low.includes("đồ khô")) {
-          currentSection = "STEP_1_2";
-          continue;
-        } else if (col0Low.includes("bước 2") || col0Low.includes("chế biến")) {
-          currentSection = "STEP_2";
-          continue;
-        }
-
-        // Bỏ qua dòng tiêu đề cột
-        if (col0Low.includes("product id") || col0Low.includes("mã hàng") || !col0) {
-          continue;
-        }
-
-        const code = col0;
-        const name = String(row[1] || "").trim();
-        const qtyRaw = row[2];
-        const unit = String(row[3] || "g").trim();
-        const cat2 = String(row[4] || "").trim();
-        const cat3 = String(row[5] || "").trim();
-        const brand = String(row[6] || "").trim();
-        const origin = String(row[7] || "").trim();
-        const expDate = String(row[8] || "").trim();
-        const details = String(row[4] || "").trim();
-
-        if (currentSection === "STEP_1_1") {
-          const qty = parseRandomQty(qtyRaw);
-          addToStats(code, qty);
-          configFreshItems.push({
-            code: code,
-            name: name,
-            unit: unit,
-            qty: qty,
-            time: randomTime(8, 9),
-            cat2: cat2,
-            cat3: cat3,
-            brand: brand,
-            origin: origin,
-            expiry: expDate || getExpiryDisplay_(true, name),
-            isCert: isQuarantineCertRequired_(cat2, cat3, name),
-            type: "FRESH"
-          });
-        } else if (currentSection === "STEP_1_2") {
-          const qty = parseRandomQty(qtyRaw);
-          addToStats(code, qty);
-          configDryItems.push({
-            code: code,
-            name: name,
-            unit: unit,
-            qty: qty,
-            time: randomTime(8, 10),
-            cat2: cat2,
-            cat3: cat3,
-            brand: brand,
-            origin: origin,
-            expiry: expDate || "Xem trên bao bì sản phẩm",
-            isCert: false,
-            type: "DRY"
-          });
-        } else if (currentSection === "STEP_2") {
-          rawStep2Dishes.push({
-            code: code,
-            name: name,
-            qtyRaw: qtyRaw,
-            unit: unit,
-            brand: brand,
-            origin: origin,
-            details: details
-          });
-        }
-      }
     }
 
-    // ĐẢM BẢO NGUYÊN LIỆU TƯƠI SỐNG Ở BƯỚC 1 PHẢI ĐẦY ĐỦ CHO CÁC MÓN CHẾ BIẾN
-    // Kiểm tra các nhóm nguyên liệu trong logFreshItems
-    const initialGroupTotals = {
-      chicken_parts: 0,
-      chicken_whole: 0,
-      pork: 0,
-      beef: 0,
-      sausage: 0,
-      salmon: 0,
-      fish_other: 0,
-      seafood: 0
-    };
-    logFreshItems.forEach(it => {
-      const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
-      if (initialGroupTotals.hasOwnProperty(g)) initialGroupTotals[g] += (parseFloat(it.qty) || 0);
-    });
-
-    // Nếu chưa có gà sống cho món gà nướng -> bổ sung các phần gà sống chuẩn vào Bước 1
-    if (initialGroupTotals['chicken_parts'] <= 0) {
-      configFreshItems.push(
-        { code: "F158994", name: "Má đùi gà Ogari (g)", unit: "g", qty: 2628, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F158993", name: "Đùi tỏi gà Ogari (g)", unit: "g", qty: 2028, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F158992", name: "Đùi gà tháo khớp Ogari (g)", unit: "g", qty: 1622, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F158995", name: "Ức gà phile Ogari (g)", unit: "g", qty: 1550, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Gà nguyên con cho món Gà quay nguyên con
-    if (initialGroupTotals['chicken_whole'] <= 0) {
-      configFreshItems.push(
-        { code: "F158986", name: "Gà CN Ogari (bỏ đầu chân)", unit: "g", qty: 2148, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Thịt heo cho món Thịt heo nướng BBQ
-    if (initialGroupTotals['pork'] <= 0) {
-      configFreshItems.push(
-        { code: "F207649", name: "Sườn non heo Meat Deli (g)", unit: "g", qty: 836, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F207652", name: "Nạc dăm heo Meat Deli (g)", unit: "g", qty: 804, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F207653", name: "Ba rọi heo rút sườn Meat Deli (g)", unit: "g", qty: 492, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F207656", name: "Thịt vai heo Meat Deli (g)", unit: "g", qty: 398, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Xúc xích
-    if (initialGroupTotals['sausage'] <= 0) {
-      configFreshItems.push(
-        { code: "F160901", name: "Xúc xích Đức xông khói (g)", unit: "g", qty: 900, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F145180", name: "MTC Xúc xích Đức (g)", unit: "g", qty: 870, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Thịt bò
-    if (initialGroupTotals['beef'] <= 0) {
-      configFreshItems.push(
-        { code: "F105159", name: "Thịt bò xông khói Pastrami (g)", unit: "g", qty: 166, time: randomTime(8, 9), brand: "Le Cochon D'Or", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-        { code: "F105160", name: "Thịt thăn bò Úc tươi (g)", unit: "g", qty: 1850, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Cá hồi fillet
-    if (initialGroupTotals['salmon'] <= 0) {
-      configFreshItems.push(
-        { code: "F202396", name: "AG Cá hồi Fillet Vimex (g)", unit: "g", qty: 908, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Cá phi lê khác
-    if (initialGroupTotals['fish_other'] <= 0) {
-      configFreshItems.push(
-        { code: "F205748", name: "Cá basa fillet tươi (g)", unit: "g", qty: 1250, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-    // Hải sản / Tôm
-    if (initialGroupTotals['seafood'] <= 0) {
-      configFreshItems.push(
-        { code: "F166144", name: "Tôm sú biển tươi (g)", unit: "g", qty: 1150, time: randomTime(8, 9), brand: "Seafood VNM", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-      );
-    }
-
-    // Ghép Tươi sống và tính chính xác tổng số gram từng nhóm nguyên liệu
-    const finalFresh = logFreshItems.concat(configFreshItems);
-    finalFresh.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
-
-    const finalGroupTotals = {
-      chicken_parts: 0,
-      chicken_whole: 0,
-      pork: 0,
-      beef: 0,
-      sausage: 0,
-      salmon: 0,
-      fish_other: 0,
-      seafood: 0
-    };
-    finalFresh.forEach(it => {
-      const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
-      if (finalGroupTotals.hasOwnProperty(g)) finalGroupTotals[g] += (parseFloat(it.qty) || 0);
-    });
-
-    // 6. XÂY DỰNG DANH SÁCH MÓN ĂN BƯỚC 2 LINK CHẶT CHẼ VỚI BƯỚC 1
-    const cookingDishes = [];
-    rawStep2Dishes.forEach(d => {
-      let finalQty = 1;
-      const isLinkedStep1 = String(d.qtyRaw).toLowerCase().includes("bước 1") || 
-                            String(d.qtyRaw).toLowerCase().includes("step 1");
-
-      if (isLinkedStep1) {
-        // Link trực tiếp với tổng số gram nguyên liệu sống tương ứng ở Bước 1
-        finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals);
-        if (!finalQty || finalQty <= 0) {
-          finalQty = 2500; // Fallback an toàn
-        }
-      } else {
-        const baseQty = parseRandomQty(d.qtyRaw);
-        finalQty = Math.round(baseQty * 2); // Nhân đôi mẻ chế biến chuẩn
-      }
-
-      cookingDishes.push({
-        code: d.code,
-        name: d.name,
-        unit: d.unit,
-        qty: finalQty,
-        brand: d.brand,
-        origin: d.origin,
-        details: d.details,
-        expiry: "Sử dụng trong ngày",
-        type: "COOKING"
+    // 5. TRÍCH XUẤT DỮ LIỆU CHO TỪNG NGÀY TRONG KHOẢNG
+    const daysArray = [];
+    dateList.forEach(tDate => {
+      const tComp = Utilities.formatDate(tDate, tz, "yyyyMMdd");
+      const dispDate = Utilities.formatDate(tDate, tz, "dd/MM/yyyy");
+      const isoDate = Utilities.formatDate(tDate, tz, "yyyy-MM-dd");
+      const dayData = buildSingleDayFoodSafetyData_(tComp, dispDate, targetStoreCode, dataLog, cfgData, getMaster, tz);
+      daysArray.push({
+        displayDate: dispDate,
+        dateStr: isoDate,
+        data: dayData
       });
     });
 
-    // Đồ khô: Xáo trộn ngẫu nhiên 14 món mặc định từ AutomateConfig, sau đó ghép thêm các món khô từ log (nếu có)
-    const shuffledConfigDry = shuffleArray_(configDryItems);
-    const finalDry = shuffledConfigDry.concat(logDryItems);
-
-    // Ghép tất cả vào mảng trả về
-    const result = finalFresh.concat(finalDry).concat(cookingDishes);
+    const isRange = daysArray.length > 1;
+    const finalDisplayDate = isRange ? `${daysArray[0].displayDate} - ${daysArray[daysArray.length - 1].displayDate}` : daysArray[0].displayDate;
 
     return {
       success: true,
-      displayDate: displayDateStr,
-      data: result,
+      isRange: isRange,
+      displayDate: finalDisplayDate,
+      startDate: daysArray[0].displayDate,
+      endDate: daysArray[daysArray.length - 1].displayDate,
+      days: daysArray,
+      data: (daysArray[0] && daysArray[0].data) ? daysArray[0].data : [],
       staffList: staffList,
       storeConfig: storeConfig,
       storeCode: targetStoreCode
@@ -4031,6 +3762,305 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     Logger.log("getDailyFoodSafetyData error: " + e.toString());
     return { error: "Lỗi Server: " + e.toString() };
   }
+}
+
+// Helper: Trích xuất dữ liệu Sổ 3 bước cho 1 ngày cụ thể
+function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCode, dataLog, cfgData, getMaster, tz) {
+  const logFreshItems = [];
+  const logDryItems = [];
+  const step1Stats = {};
+  const addToStats = (code, qty) => {
+    if (!code) return;
+    const c = String(code).toUpperCase().trim();
+    step1Stats[c] = (step1Stats[c] || 0) + (parseFloat(qty) || 0);
+  };
+
+  if (dataLog && dataLog.length > 1) {
+    for (let i = 1; i < dataLog.length; i++) {
+      const row = dataLog[i];
+      if (!row[0] && !row[2]) continue;
+
+      const rowComp = normalizeDateToYMD_(row[0], tz);
+      if (rowComp === targetComp) {
+        // LỌC CHUẨN XÁC THEO STORE ĐƯỢC PHÂN QUYỀN
+        const rowStore = String(row[11] || '').trim().toUpperCase();
+        if (targetStoreCode && targetStoreCode !== 'ALL') {
+          if (rowStore && rowStore !== targetStoreCode) {
+            continue; // Bỏ qua dữ liệu của Store khác để không bị chồng chéo
+          }
+        }
+
+        let timeStr = "";
+        if (row[1] instanceof Date) {
+          timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
+        } else {
+          timeStr = String(row[1] || "").substring(0, 5);
+        }
+        if (!timeStr || timeStr === "") timeStr = "08:03";
+
+        const rawCode = String(row[2] || "").trim();
+        const codeUpper = rawCode.toUpperCase();
+        
+        let rawName = String(row[3] || "").trim();
+        let unit = String(row[4] || "").trim();
+        const qty = parseFloat(row[5]) || 0;
+
+        let cat2 = String(row[6] || "").trim().toUpperCase();
+        let cat3 = String(row[7] || "").trim().toUpperCase();
+        let brand = String(row[8] || "").trim();
+        let origin = String(row[9] || "").trim();
+        let cat5 = String(row[10] || "").trim().toUpperCase();
+
+        if (!rawName || !cat2) {
+          const master = getMaster(codeUpper);
+          if (!rawName) rawName = master.nameVn || master.nameEn || rawCode;
+          if (!unit) unit = master.unit || "g";
+          if (!cat2) cat2 = (master.cat2 || "").toUpperCase();
+          if (!cat3) cat3 = (master.cat3 || "").toUpperCase();
+          if (!cat5) cat5 = (master.cat5 || "").toUpperCase();
+          if (!brand) brand = master.brand || "";
+          if (!origin) origin = master.origin || "";
+        }
+
+        const isFresh = isFreshFood_(cat2, cat3, rawName);
+        const isCert = isQuarantineCertRequired_(cat2, cat3, rawName);
+        const expiryStr = getExpiryDisplay_(isFresh, rawName);
+
+        // Chuẩn hóa đơn vị tránh hiển thị 'vnd'
+        if (unit.toLowerCase() === 'vnd' || !unit) {
+          unit = (qty > 10 || isFresh) ? "g" : "Pcs";
+        }
+
+        addToStats(codeUpper, qty);
+
+        const itemObj = {
+          code: rawCode,
+          name: rawName,
+          unit: unit,
+          qty: qty,
+          time: timeStr,
+          cat2: cat2,
+          cat3: cat3,
+          cat5: cat5,
+          brand: brand,
+          origin: origin,
+          expiry: expiryStr,
+          isCert: isCert,
+          type: isFresh ? "FRESH" : "DRY",
+          store: rowStore || targetStoreCode
+        };
+
+        if (isFresh) {
+          logFreshItems.push(itemObj);
+        } else {
+          logDryItems.push(itemObj);
+        }
+      }
+    }
+  }
+
+  // Lấy danh mục cấu hình từ AutomateConfig
+  const configFreshItems = [];
+  const configDryItems = [];
+  const rawStep2Dishes = [];
+
+  if (cfgData && cfgData.length > 0) {
+    let currentSection = "";
+    for (let r = 0; r < cfgData.length; r++) {
+      const row = cfgData[r];
+      const col0 = String(row[0] || "").trim();
+      const col0Low = col0.toLowerCase();
+
+      if (col0Low.includes("bước 1.1") || col0Low.includes("tươi sống")) {
+        currentSection = "STEP_1_1";
+        continue;
+      } else if (col0Low.includes("bước 1.2") || col0Low.includes("đồ khô")) {
+        currentSection = "STEP_1_2";
+        continue;
+      } else if (col0Low.includes("bước 2") || col0Low.includes("chế biến")) {
+        currentSection = "STEP_2";
+        continue;
+      }
+
+      if (col0Low.includes("product id") || col0Low.includes("mã hàng") || !col0) {
+        continue;
+      }
+
+      const code = col0;
+      const name = String(row[1] || "").trim();
+      const qtyRaw = row[2];
+      const unit = String(row[3] || "g").trim();
+      const cat2 = String(row[4] || "").trim();
+      const cat3 = String(row[5] || "").trim();
+      const brand = String(row[6] || "").trim();
+      const origin = String(row[7] || "").trim();
+      const expDate = String(row[8] || "").trim();
+      const details = String(row[4] || "").trim();
+
+      if (currentSection === "STEP_1_1") {
+        const qty = parseRandomQty(qtyRaw);
+        addToStats(code, qty);
+        configFreshItems.push({
+          code: code,
+          name: name,
+          unit: unit,
+          qty: qty,
+          time: randomTime(8, 9),
+          cat2: cat2,
+          cat3: cat3,
+          brand: brand,
+          origin: origin,
+          expiry: expDate || getExpiryDisplay_(true, name),
+          isCert: isQuarantineCertRequired_(cat2, cat3, name),
+          type: "FRESH"
+        });
+      } else if (currentSection === "STEP_1_2") {
+        const qty = parseRandomQty(qtyRaw);
+        addToStats(code, qty);
+        configDryItems.push({
+          code: code,
+          name: name,
+          unit: unit,
+          qty: qty,
+          time: randomTime(8, 10),
+          cat2: cat2,
+          cat3: cat3,
+          brand: brand,
+          origin: origin,
+          expiry: expDate || "Xem trên bao bì sản phẩm",
+          isCert: false,
+          type: "DRY"
+        });
+      } else if (currentSection === "STEP_2") {
+        rawStep2Dishes.push({
+          code: code,
+          name: name,
+          qtyRaw: qtyRaw,
+          unit: unit,
+          brand: brand,
+          origin: origin,
+          details: details
+        });
+      }
+    }
+  }
+
+  // Đảm bảo nguyên liệu tươi sống ở Bước 1
+  const initialGroupTotals = {
+    chicken_parts: 0,
+    chicken_whole: 0,
+    pork: 0,
+    beef: 0,
+    sausage: 0,
+    salmon: 0,
+    fish_other: 0,
+    seafood: 0
+  };
+  logFreshItems.forEach(it => {
+    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
+    if (initialGroupTotals.hasOwnProperty(g)) initialGroupTotals[g] += (parseFloat(it.qty) || 0);
+  });
+
+  if (initialGroupTotals['chicken_parts'] <= 0) {
+    configFreshItems.push(
+      { code: "F158994", name: "Má đùi gà Ogari (g)", unit: "g", qty: 2628, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F158993", name: "Đùi tỏi gà Ogari (g)", unit: "g", qty: 2028, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F158992", name: "Đùi gà tháo khớp Ogari (g)", unit: "g", qty: 1622, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F158995", name: "Ức gà phile Ogari (g)", unit: "g", qty: 1550, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['chicken_whole'] <= 0) {
+    configFreshItems.push(
+      { code: "F158986", name: "Gà CN Ogari (bỏ đầu chân)", unit: "g", qty: 2148, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['pork'] <= 0) {
+    configFreshItems.push(
+      { code: "F207649", name: "Sườn non heo Meat Deli (g)", unit: "g", qty: 836, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F207652", name: "Nạc dăm heo Meat Deli (g)", unit: "g", qty: 804, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F207653", name: "Ba rọi heo rút sườn Meat Deli (g)", unit: "g", qty: 492, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F207656", name: "Thịt vai heo Meat Deli (g)", unit: "g", qty: 398, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['sausage'] <= 0) {
+    configFreshItems.push(
+      { code: "F160901", name: "Xúc xích Đức xông khói (g)", unit: "g", qty: 900, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F145180", name: "MTC Xúc xích Đức (g)", unit: "g", qty: 870, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['beef'] <= 0) {
+    configFreshItems.push(
+      { code: "F105159", name: "Thịt bò xông khói Pastrami (g)", unit: "g", qty: 166, time: randomTime(8, 9), brand: "Le Cochon D'Or", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
+      { code: "F105160", name: "Thịt thăn bò Úc tươi (g)", unit: "g", qty: 1850, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['salmon'] <= 0) {
+    configFreshItems.push(
+      { code: "F202396", name: "AG Cá hồi Fillet Vimex (g)", unit: "g", qty: 908, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['fish_other'] <= 0) {
+    configFreshItems.push(
+      { code: "F205748", name: "Cá basa fillet tươi (g)", unit: "g", qty: 1250, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+  if (initialGroupTotals['seafood'] <= 0) {
+    configFreshItems.push(
+      { code: "F166144", name: "Tôm sú biển tươi (g)", unit: "g", qty: 1150, time: randomTime(8, 9), brand: "Seafood VNM", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
+    );
+  }
+
+  const finalFresh = logFreshItems.concat(configFreshItems);
+  finalFresh.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+
+  const finalGroupTotals = {
+    chicken_parts: 0,
+    chicken_whole: 0,
+    pork: 0,
+    beef: 0,
+    sausage: 0,
+    salmon: 0,
+    fish_other: 0,
+    seafood: 0
+  };
+  finalFresh.forEach(it => {
+    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
+    if (finalGroupTotals.hasOwnProperty(g)) finalGroupTotals[g] += (parseFloat(it.qty) || 0);
+  });
+
+  const cookingDishes = [];
+  rawStep2Dishes.forEach(d => {
+    let finalQty = 1;
+    const isLinkedStep1 = String(d.qtyRaw).toLowerCase().includes("bước 1") || 
+                          String(d.qtyRaw).toLowerCase().includes("step 1");
+
+    if (isLinkedStep1) {
+      finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals);
+      if (!finalQty || finalQty <= 0) {
+        finalQty = 2500;
+      }
+    } else {
+      const baseQty = parseRandomQty(d.qtyRaw);
+      finalQty = Math.round(baseQty * 2);
+    }
+
+    cookingDishes.push({
+      code: d.code,
+      name: d.name,
+      unit: d.unit,
+      qty: finalQty,
+      brand: d.brand,
+      origin: d.origin,
+      details: d.details,
+      expiry: "Sử dụng trong ngày",
+      type: "COOKING"
+    });
+  });
+
+  const shuffledConfigDry = shuffleArray_(configDryItems);
+  const finalDry = shuffledConfigDry.concat(logDryItems);
+
+  return finalFresh.concat(finalDry).concat(cookingDishes);
 }
 
 // Phân loại nhóm nguyên liệu tươi sống ở Bước 1
@@ -4188,12 +4218,27 @@ function getYesterdayStatsByCat5(ss, today) {
 function warehouseConfiguredBranches_() {
   const sheet = getPurchaseSpreadsheet_().getSheetByName(WAREHOUSE_CONFIG);
   if (!sheet || sheet.getLastRow() < 2) throw new Error('SCHEMA_MISMATCH: Config_Warehouse chưa có dữ liệu kho.');
-  return sheet.getDataRange().getValues().slice(1).map(function(row) {
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(function(value) {
+    return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+  });
+  var deptCol = headers.indexOf('DEPT');
+  var nameCol = headers.indexOf('DETAILSSTORE');
+  if (nameCol < 0) nameCol = headers.indexOf('NAME');
+  if (nameCol < 0) nameCol = headers.indexOf('STORE');
+  var whCol = headers.indexOf('WAREHOUSE');
+  var siteCol = headers.indexOf('SITE');
+
+  return values.slice(1).map(function(row) {
+    var code = String((deptCol >= 0 ? row[deptCol] : row[1]) || '').trim().toUpperCase();
+    var name = String((nameCol >= 0 ? row[nameCol] : row[0]) || '').trim();
+    var warehouse = String((whCol >= 0 ? row[whCol] : row[2]) || '').trim();
+    var site = String((siteCol >= 0 ? row[siteCol] : row[3]) || '').trim();
     return {
-      name: String(row[0] || '').trim(),
-      code: String(row[1] || '').trim().toUpperCase(),
-      warehouse: String(row[2] || '').trim(),
-      site: String(row[3] || '').trim()
+      name: name || code,
+      code: code || name.toUpperCase(),
+      warehouse: warehouse,
+      site: site
     };
   }).filter(function(branch) { return branch.name && branch.code; });
 }
@@ -4202,8 +4247,24 @@ function warehouseResolveAuthorizedBranch_(actor, requestedCode) {
   const code = String(requestedCode || '').trim().toUpperCase();
   if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một mã chi nhánh/kho cụ thể.');
   if (!purchaseBranchAllowed_(actor, code)) throw new Error('FORBIDDEN: Không có quyền thao tác tại chi nhánh/kho này.');
-  const branch = warehouseConfiguredBranches_().find(function(item) { return item.code === code; });
-  if (!branch) throw new Error('INVALID_BRANCH: Mã chi nhánh không có trong Config_Warehouse.');
+  var configured = [];
+  try {
+    configured = warehouseConfiguredBranches_();
+  } catch (e) {
+    if (actor && actor.isGlobal) {
+      return { code: code, name: code, warehouse: code, site: '' };
+    }
+    throw e;
+  }
+  const branch = configured.find(function(item) {
+    return item.code === code || item.name.toUpperCase() === code || item.warehouse.toUpperCase() === code;
+  });
+  if (!branch) {
+    if (actor && actor.isGlobal) {
+      return { code: code, name: code, warehouse: code, site: '' };
+    }
+    throw new Error('INVALID_BRANCH: Mã chi nhánh không có trong Config_Warehouse.');
+  }
   return branch;
 }
 
@@ -4300,6 +4361,12 @@ function warehouseResolveAuthorizedWarehouse_(actor, requestedCode, knownFestive
 }
 
 function warehouseActorCanAccessWarehouse_(actor, warehouseCode, knownFestiveMappings) {
+  var code = String(warehouseCode || '').trim().toUpperCase();
+  if (!code) return false;
+  if (actor && actor.isGlobal) return true;
+  if (actor && Array.isArray(actor.allowedStores) && (actor.allowedStores.includes('ALL') || actor.allowedStores.includes(code))) {
+    return true;
+  }
   try {
     warehouseResolveAuthorizedWarehouse_(actor, warehouseCode, knownFestiveMappings);
     return true;
@@ -4515,88 +4582,12 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
     var ss = getPurchaseSpreadsheet_();
     var requestedBranch = String(branchFilter || 'ALL').trim().toUpperCase();
     var festiveMappings = warehouseFestiveMappingsOrEmpty_();
-    if (requestedBranch !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedBranch, festiveMappings);
-    var data = warehouseLedgerRowsForScope_(ss, requestedBranch);
+    if (requestedBranch !== 'ALL' && !(actor && actor.isGlobal)) {
+      warehouseResolveAuthorizedWarehouse_(actor, requestedBranch, festiveMappings);
+    }
     var targetMode = (mode || 'ALL').toUpperCase();
-    var vouchersMap = {};
 
-    for (var i = data.length - 1; i >= 0; i--) {
-      var row = data[i];
-      if (String(row[13] || '').trim()) continue;
-      var rawAction = String(row[1] || '').trim().toUpperCase();
-      
-      if (targetMode !== 'ALL') {
-        if (targetMode === 'IMPORT' && rawAction !== 'IMPORT' && rawAction !== 'PNK') continue;
-        if (targetMode === 'EXPORT' && rawAction !== 'EXPORT' && rawAction !== 'PXK') continue;
-        if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC' && rawAction !== 'TRANSFER_OUT' && rawAction !== 'TRANSFER_IN') continue;
-        if (targetMode === 'RETURN' && rawAction !== 'RETURN' && rawAction !== 'PRT') continue;
-      }
-      var rowBranch = String(row[7] || '').trim().toUpperCase();
-      if (!warehouseActorCanAccessWarehouse_(actor, rowBranch, festiveMappings)) continue;
-      if (requestedBranch !== 'ALL' && rowBranch !== requestedBranch) continue;
-
-      var note = String(row[9] || '');
-      var transferDestination = note.match(/\|\s*Đến kho:\s*([^|]+)/i);
-      var transferSource = note.match(/\|\s*Từ kho:\s*([^|]+)/i);
-      var isTransferIn = rawAction === 'TRANSFER_IN';
-      if (isTransferIn && requestedBranch === 'ALL' && transferSource &&
-          warehouseActorCanAccessWarehouse_(actor, transferSource[1].trim(), festiveMappings)) continue;
-      var vNum = "";
-      var m = note.match(/^\[([^\]]+)\]/);
-      if (m && m[1]) {
-        vNum = m[1].trim();
-      } else {
-        vNum = (rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'PCK' ? 'PCK' : 'PNK')) + (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "yyMMdd") : "");
-      }
-
-      var ts = row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm") : "";
-      var dateStr = row[10] ? (row[10] instanceof Date ? Utilities.formatDate(row[10], Session.getScriptTimeZone(), "dd/MM/yyyy") : String(row[10])) : (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy") : "");
-
-      var qty = Number(row[5]) || 0;
-      var itemPrice = 0;
-      var amount = qty * itemPrice;
-
-      if (!vouchersMap[vNum]) {
-        vouchersMap[vNum] = {
-          voucherNumber: vNum,
-          code: vNum,
-          action: isTransferIn ? 'TRANSFER' : rawAction,
-          type: rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'TRANSFER' || rawAction === 'PCK' ? 'PCK' : 'PNK'),
-          date: dateStr,
-          timestamp: ts,
-          partner: String(row[8] || ''),
-          warehouse: rowBranch,
-          sourceWarehouse: isTransferIn && transferSource ? transferSource[1].trim() : rowBranch,
-          destWarehouse: isTransferIn ? rowBranch : (transferDestination ? transferDestination[1].trim() : ''),
-          reason: note.replace(/^\[[^\]]+\]\s*/, ''),
-          status: String(row[11] || 'Đã ghi sổ'),
-          user: String(row[6] || ''),
-          industryProfile: '',
-          items: [],
-          itemsCount: 0,
-          totalQuantity: 0,
-          grandTotal: 0
-        };
-      }
-
-      vouchersMap[vNum].items.push({
-        code: String(row[2] || ''),
-        name: String(row[3] || ''),
-        unit: String(row[4] || 'Cái'),
-        quantity: qty,
-        price: itemPrice,
-        amount: amount,
-        vendor: String(row[12] || '')
-      });
-      vouchersMap[vNum].itemsCount++;
-      vouchersMap[vNum].totalQuantity += qty;
-      vouchersMap[vNum].grandTotal += amount;
-    }
-
-    var list = [];
-    for (var key in vouchersMap) {
-      list.push(vouchersMap[key]);
-    }
+    // 1. Fetch ERP workflow vouchers from WarehouseVouchers
     var workflowList = [];
     try {
       if (typeof warehouseVoucherListForActor_ === 'function') {
@@ -4604,7 +4595,99 @@ function getWarehouseVouchersList(token, mode, branchFilter) {
       }
     } catch (wfErr) {
       Logger.log("getWarehouseVouchersList workflow error: " + wfErr.toString());
+      var errStr = String(wfErr && wfErr.message || wfErr);
+      if (errStr.indexOf('SCHEMA_NOT_INITIALIZED') !== -1 || errStr.indexOf('setupWarehouseVoucherBackend') !== -1) {
+        throw wfErr;
+      }
     }
+
+    // 2. Fetch legacy vouchers from WarehouseLog / FestiveWarehouseLog
+    var list = [];
+    try {
+      var data = warehouseLedgerRowsForScope_(ss, requestedBranch);
+      var vouchersMap = {};
+
+      for (var i = data.length - 1; i >= 0; i--) {
+        var row = data[i];
+        if (String(row[13] || '').trim()) continue; // Skip lines linked to ERP workflow
+        var rawAction = String(row[1] || '').trim().toUpperCase();
+        
+        if (targetMode !== 'ALL') {
+          if (targetMode === 'IMPORT' && rawAction !== 'IMPORT' && rawAction !== 'PNK') continue;
+          if (targetMode === 'EXPORT' && rawAction !== 'EXPORT' && rawAction !== 'PXK') continue;
+          if (targetMode === 'TRANSFER' && rawAction !== 'TRANSFER' && rawAction !== 'PCK' && rawAction !== 'PDC' && rawAction !== 'TRANSFER_OUT' && rawAction !== 'TRANSFER_IN') continue;
+          if (targetMode === 'RETURN' && rawAction !== 'RETURN' && rawAction !== 'PRT') continue;
+        }
+        var rowBranch = String(row[7] || '').trim().toUpperCase();
+        if (!(actor && actor.isGlobal) && !warehouseActorCanAccessWarehouse_(actor, rowBranch, festiveMappings)) continue;
+        if (requestedBranch !== 'ALL' && rowBranch !== requestedBranch) continue;
+
+        var note = String(row[9] || '');
+        var transferDestination = note.match(/\|\s*Đến kho:\s*([^|]+)/i);
+        var transferSource = note.match(/\|\s*Từ kho:\s*([^|]+)/i);
+        var isTransferIn = rawAction === 'TRANSFER_IN';
+        if (isTransferIn && requestedBranch === 'ALL' && transferSource &&
+            !(actor && actor.isGlobal) && warehouseActorCanAccessWarehouse_(actor, transferSource[1].trim(), festiveMappings)) continue;
+        var vNum = "";
+        var m = note.match(/^\[([^\]]+)\]/);
+        if (m && m[1]) {
+          vNum = m[1].trim();
+        } else {
+          vNum = (rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'PCK' ? 'PCK' : 'PNK')) + (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "yyMMdd") : "");
+        }
+
+        var ts = row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm") : "";
+        var dateStr = row[10] ? (row[10] instanceof Date ? Utilities.formatDate(row[10], Session.getScriptTimeZone(), "dd/MM/yyyy") : String(row[10])) : (row[0] ? Utilities.formatDate(new Date(row[0]), Session.getScriptTimeZone(), "dd/MM/yyyy") : "");
+
+        var qty = Number(row[5]) || 0;
+        var itemPrice = 0;
+        var amount = qty * itemPrice;
+
+        if (!vouchersMap[vNum]) {
+          vouchersMap[vNum] = {
+            voucherNumber: vNum,
+            code: vNum,
+            action: isTransferIn ? 'TRANSFER' : rawAction,
+            type: rawAction === 'EXPORT' || rawAction === 'PXK' ? 'PXK' : (rawAction.indexOf('TRANSFER') === 0 || rawAction === 'TRANSFER' || rawAction === 'PCK' ? 'PCK' : 'PNK'),
+            date: dateStr,
+            postingDate: dateStr,
+            timestamp: ts,
+            partner: String(row[8] || ''),
+            warehouse: rowBranch,
+            sourceWarehouse: isTransferIn && transferSource ? transferSource[1].trim() : rowBranch,
+            destWarehouse: isTransferIn ? rowBranch : (transferDestination ? transferDestination[1].trim() : ''),
+            reason: note.replace(/^\[[^\]]+\]\s*/, ''),
+            status: String(row[11] || 'Đã ghi sổ'),
+            user: String(row[6] || ''),
+            industryProfile: '',
+            items: [],
+            itemsCount: 0,
+            totalQuantity: 0,
+            grandTotal: 0
+          };
+        }
+
+        vouchersMap[vNum].items.push({
+          code: String(row[2] || ''),
+          name: String(row[3] || ''),
+          unit: String(row[4] || 'Cái'),
+          quantity: qty,
+          price: itemPrice,
+          amount: amount,
+          vendor: String(row[12] || '')
+        });
+        vouchersMap[vNum].itemsCount++;
+        vouchersMap[vNum].totalQuantity += qty;
+        vouchersMap[vNum].grandTotal += amount;
+      }
+
+      for (var key in vouchersMap) {
+        list.push(vouchersMap[key]);
+      }
+    } catch (legacyErr) {
+      Logger.log("getWarehouseVouchersList legacy error: " + legacyErr.toString());
+    }
+
     return workflowList.concat(list);
   } catch (err) {
     Logger.log("getWarehouseVouchersList error: " + err.toString());

@@ -518,3 +518,71 @@ test('Festive modules use scoped server APIs for BOM, inventory, delivery, and s
     assert.match(bomUi, /runner\.getFestiveBOMList\(token, currentBOMWarehouseScope\)/);
     assert.match(deliveryUi, /saveRunner\.saveFestiveDeliveryNote\(sessionStorage\.getItem\('purchaseSession'\), data\)/);
 });
+
+test('getWarehouseVouchersList successfully retrieves PNK goods receipt notes for branch RGSTBP and global admin', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Kho RGSTBP - Ha Noi', 'RGSTBP', 'RGSTBP_WH', 'SITE-RG', '', '', 'MJ-RG', 'RGSTBP_FESTIVE']);
+    spreadsheet.addUser('phunguyen', 'admin', 'RGSTBP', 'active', 'ALL');
+
+    const adminToken = session(context, 'phunguyen');
+    assert.equal(context.setupPurchaseBackend(adminToken).success, true);
+    assert.equal(context.setupWarehouseVoucherBackend(adminToken).success, true);
+
+    // Save and Post a PNK voucher for branch RGSTBP
+    const draftResult = context.warehouseSaveVoucher(adminToken, {
+        voucher: voucherPayload({
+            voucherNumber: 'PNK-20261101-001',
+            warehouse: 'RGSTBP',
+            action: 'IMPORT',
+            partner: 'Cong Ty Cung Ung Thuc Pham',
+            reason: 'Nhap kho nguyen lieu dinh ky',
+            items: [
+                { code: 'NL-01', name: 'Nguyen lieu cao cap', unit: 'Hop', quantity: 25, price: 100000 }
+            ]
+        }),
+        idempotencyKey: newKey()
+    });
+    assert.equal(draftResult.success, true);
+
+    const postResult = transition(context, 'phunguyen', draftResult.data, 'POST');
+    assert.equal(postResult.success, true);
+    assert.equal(postResult.data.status, 'POSTED');
+
+    // Call getWarehouseVouchersList with mode = 'IMPORT', branchFilter = 'ALL'
+    const listAll = context.getWarehouseVouchersList(adminToken, 'IMPORT', 'ALL');
+    assert.ok(Array.isArray(listAll));
+    assert.equal(listAll.length, 1);
+    const voucher = listAll[0];
+    assert.equal(voucher.voucherNumber, 'PNK-20261101-001');
+    assert.equal(voucher.action, 'IMPORT');
+    assert.equal(voucher.type, 'PNK');
+    assert.equal(voucher.warehouse, 'RGSTBP');
+    assert.equal(voucher.status, 'POSTED');
+    assert.equal(voucher.grandTotal, 2500000);
+    assert.equal(voucher.items.length, 1);
+
+    // Call with branchFilter = 'RGSTBP'
+    const listBranch = context.getWarehouseVouchersList(adminToken, 'IMPORT', 'RGSTBP');
+    assert.equal(listBranch.length, 1);
+    assert.equal(listBranch[0].voucherNumber, 'PNK-20261101-001');
+
+    // Simulate frontend filtering from filterWarehouseVouchersTable() in js_module_warehouse.html
+    const currentVouchersListMode = 'IMPORT';
+    const currentWhListIndustryFilter = 'all';
+    const q = '';
+    const storeVal = 'all';
+    const statusVal = 'all';
+
+    let filtered = listAll.filter(v => {
+        const act = String(v.action || v.type || '').toUpperCase();
+        const code = String(v.voucherNumber || v.code || '').toUpperCase();
+        if (currentVouchersListMode === 'IMPORT') {
+            return act === 'IMPORT' || act === 'PNK' || code.startsWith('PNK');
+        }
+        return true;
+    });
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].voucherNumber, 'PNK-20261101-001');
+});

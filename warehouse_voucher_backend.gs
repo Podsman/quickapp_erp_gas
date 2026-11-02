@@ -728,19 +728,45 @@ function warehouseVoucherAudit_(sheets, actor, voucher, action, fromStatus, toSt
   });
 }
 
-function warehouseVoucherRecordToObject_(record, sheets) {
-  var lines = warehouseVoucherLineRecords_(sheets, record.Id);
+function warehouseVoucherRecordToObject_(record, sheets, preloadedLines) {
+  var lines = [];
+  if (Array.isArray(preloadedLines)) {
+    var targetVersion = preloadedLines.reduce(function(maximum, line) {
+      return Math.max(maximum, Number(line.Version) || 0);
+    }, 0);
+    lines = preloadedLines.filter(function(line) {
+      return Number(line.Version) === Number(targetVersion);
+    }).map(function(line) {
+      return {
+        lineId: String(line.LineId),
+        code: String(line.Code),
+        name: String(line.Name),
+        unit: String(line.Unit),
+        quantity: Number(line.Quantity) || 0,
+        price: Number(line.Price) || 0,
+        note: String(line.Note || ''),
+        ledgerAction: String(line.LedgerAction || ''),
+        snapshotQty: line.SnapshotQty === '' ? null : Number(line.SnapshotQty),
+        actualQty: line.ActualQty === '' ? null : Number(line.ActualQty),
+        variance: line.Variance === '' ? null : Number(line.Variance)
+      };
+    });
+  } else {
+    lines = warehouseVoucherLineRecords_(sheets, record.Id);
+  }
   var totalQuantity = lines.reduce(function(total, line) { return total + Number(line.quantity || 0); }, 0);
   var amount = lines.reduce(function(total, line) {
     return total + Number(line.quantity || 0) * Number(line.price || 0);
   }, 0);
   var typeMap = { IMPORT: 'PNK', EXPORT: 'PXK', TRANSFER: 'PCK', RETURN: 'PRT', ADJUSTMENT: 'DC', STOCKTAKE: 'STK' };
+  var rawType = String(record.Type || '').toUpperCase();
+  var normalizedType = typeMap[rawType] || rawType;
   return {
     id: String(record.Id),
     voucherNumber: String(record.VoucherNumber),
     code: String(record.VoucherNumber),
-    action: String(record.Type),
-    type: typeMap[record.Type] || String(record.Type),
+    action: rawType,
+    type: normalizedType,
     date: record.VoucherDate,
     postingDate: record.VoucherDate,
     partner: String(record.Partner || ''),
@@ -756,6 +782,7 @@ function warehouseVoucherRecordToObject_(record, sheets) {
     reversedFromVoucherId: String(record.ReversedFromVoucherId || ''),
     recoveryError: String(record.RecoveryError || ''),
     readOnlyLegacy: false,
+    industryProfile: '',
     items: lines,
     itemsCount: lines.length,
     totalQuantity: totalQuantity,
@@ -1856,24 +1883,43 @@ function warehouseVoucherListForActor_(actor, mode, branchFilter) {
   if (modeValue === 'PRT') modeValue = 'RETURN';
   var branch = String(branchFilter || 'ALL').trim().toUpperCase();
   var festiveMappings = warehouseFestiveMappingsOrEmpty_();
-  if (branch !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, branch, festiveMappings);
-  return warehouseVoucherRows_(sheets.vouchers, 'vouchers').filter(function(record) {
-    if (!warehouseActorCanAccessWarehouse_(actor, record.SourceBranch, festiveMappings)) return false;
-    if (String(record.Type).toUpperCase() === 'TRANSFER' &&
-        !warehouseActorCanAccessWarehouse_(actor, record.DestinationBranch, festiveMappings)) return false;
-    warehouseVoucherRequireBranchAccess_(actor, record, festiveMappings);
+  if (branch !== 'ALL' && !(actor && actor.isGlobal)) {
+    try {
+      warehouseResolveAuthorizedWarehouse_(actor, branch, festiveMappings);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  var allVouchers = warehouseVoucherRows_(sheets.vouchers, 'vouchers');
+  var matching = allVouchers.filter(function(record) {
+    if (!(actor && actor.isGlobal)) {
+      if (!warehouseActorCanAccessWarehouse_(actor, record.SourceBranch, festiveMappings)) return false;
+      if (String(record.Type).toUpperCase() === 'TRANSFER' &&
+          !warehouseActorCanAccessWarehouse_(actor, record.DestinationBranch, festiveMappings)) return false;
+    }
     if (branch !== 'ALL' && String(record.SourceBranch).toUpperCase() !== branch &&
         String(record.DestinationBranch).toUpperCase() !== branch) return false;
     var type = String(record.Type || '').toUpperCase();
-    if (modeValue === 'IMPORT' && type !== 'IMPORT') return false;
-    if (modeValue === 'EXPORT' && type !== 'EXPORT') return false;
-    if (modeValue === 'TRANSFER' && type !== 'TRANSFER') return false;
-    if (modeValue === 'RETURN' && type !== 'RETURN') return false;
-    if (modeValue === 'ADJUSTMENT' && type !== 'ADJUSTMENT') return false;
-    if (modeValue === 'STOCKTAKE' && type !== 'STOCKTAKE') return false;
+    if (modeValue === 'IMPORT' && type !== 'IMPORT' && type !== 'PNK') return false;
+    if (modeValue === 'EXPORT' && type !== 'EXPORT' && type !== 'PXK') return false;
+    if (modeValue === 'TRANSFER' && type !== 'TRANSFER' && type !== 'PCK') return false;
+    if (modeValue === 'RETURN' && type !== 'RETURN' && type !== 'PRT') return false;
+    if (modeValue === 'ADJUSTMENT' && type !== 'ADJUSTMENT' && type !== 'DC') return false;
+    if (modeValue === 'STOCKTAKE' && type !== 'STOCKTAKE' && type !== 'STK') return false;
     return true;
-  }).map(function(record) {
-    return warehouseVoucherRecordToObject_(record, sheets);
+  });
+
+  var allLines = warehouseVoucherRows_(sheets.lines, 'lines');
+  var linesByVoucher = {};
+  allLines.forEach(function(line) {
+    var vId = String(line.VoucherId || '');
+    if (!linesByVoucher[vId]) linesByVoucher[vId] = [];
+    linesByVoucher[vId].push(line);
+  });
+
+  return matching.map(function(record) {
+    return warehouseVoucherRecordToObject_(record, sheets, linesByVoucher[String(record.Id)]);
   });
 }
 

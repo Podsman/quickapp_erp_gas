@@ -25,6 +25,7 @@ function createDashboardContext(response) {
                 textContent: '',
                 innerHTML: '',
                 className: '',
+                style: { display: '' },
                 classList: {
                     add(value) { classes.add(value); },
                     remove(value) { classes.delete(value); },
@@ -141,8 +142,44 @@ test('dashboard launcher and application include Festive workspace resources', (
     assert.match(authController, /id: 'festive_warehouse'/);
     assert.match(warehouseController, /function openWarehouseVoucherListView\(mode, branchFilter, festiveMode\)/);
     assert.match(warehouseController, /\.getWarehouseVouchersList\(token, currentVouchersListMode, currentVouchersListBranchFilter\)/);
-    for (const action of ['IMPORT', 'EXPORT', 'TRANSFER', 'DELIVERY', 'SCHEDULE', 'STOCKTAKE', 'BOM', 'HAMPER', 'HISTORY']) {
+    for (const action of ['IMPORT', 'EXPORT', 'TRANSFER', 'DELIVERY', 'SCHEDULE', 'STOCKTAKE', 'BOM', 'HAMPER', 'HISTORY', 'FEFO', 'RESERVATION']) {
         assert.match(workspace, new RegExp(`launchFestiveWarehouseAction\\('${action}'\\)`));
     }
+    assert.match(workspace, /class="hub-submodules-grid"/);
+    assert.match(workspace, /id="fefoOrderModal"/);
+    assert.match(workspace, /id="orderReservationModal"/);
     assert.doesNotThrow(() => new Function(script));
+});
+
+test('FEFO and Order Reservation modals operate correctly in Festive warehouse controller', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
+    });
+
+    // Test FEFO Action
+    context.launchFestiveWarehouseAction('FEFO');
+    assert.equal(element('fefoOrderModal').style.display, 'flex');
+    assert.match(element('fefoOrderSelect').innerHTML, /DH-2026-F01/);
+    assert.match(element('fefoTableBody').innerHTML, /R-CHIVAS18/);
+    context.closeFefoOrderModal();
+    assert.equal(element('fefoOrderModal').style.display, 'none');
+
+    // Test Reservation Action
+    context.launchFestiveWarehouseAction('RESERVATION');
+    assert.equal(element('orderReservationModal').style.display, 'flex');
+    assert.match(element('reservationTableBody').innerHTML, /SO-FESTIVE-001/);
+    
+    // Test reserving an order
+    context.reserveOrderStock('DH-2026-RES01');
+    assert.match(element('reservationTableBody').innerHTML, /Đã giữ chỗ \(Allocated\)/);
+
+    // Test deducting an order
+    context.deductOrderStock('DH-2026-RES01');
+    assert.match(element('reservationTableBody').innerHTML, /Đã trừ tồn \(Shipped\)/);
+
+    context.closeOrderReservationModal();
+    assert.equal(element('orderReservationModal').style.display, 'none');
 });

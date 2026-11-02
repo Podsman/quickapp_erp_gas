@@ -3425,10 +3425,38 @@
                      <button onclick="document.getElementById('stockTakeModal').remove()" style="border: none; background: transparent; color: ${textColor}; font-size: 24px; cursor: pointer; opacity: 0.7;">&times;</button>
                 </div>
             </div>
-                        <!-- Search Bar -->
-            <div style="padding: 10px 15px; background-color: ${headerBg}; border-bottom: 1px solid ${borderColor}; display: flex; gap: 10px;">
+            
+            <!-- Stocktake KPI Summary Ribbon -->
+            <div style="padding: 10px 15px; background: ${isLightMode ? '#f8fafc' : '#1e293b'}; border-bottom: 1px solid ${borderColor}; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
+                <div style="padding: 8px 12px; border-radius: 8px; border: 1px solid ${borderColor}; background: ${bgModal};">
+                    <div style="font-size: 10px; font-weight: bold; opacity: 0.6; text-transform: uppercase;">Tổng mã kiểm kê</div>
+                    <div style="font-size: 16px; font-weight: 800; color: #3b82f6;" id="stKpiTotal">0</div>
+                </div>
+                <div style="padding: 8px 12px; border-radius: 8px; border: 1px solid #bbf7d0; background: ${isLightMode ? '#f0fdf4' : '#14532d33'};">
+                    <div style="font-size: 10px; font-weight: bold; color: #16a34a; text-transform: uppercase;">Số mã khớp</div>
+                    <div style="font-size: 16px; font-weight: 800; color: #16a34a;" id="stKpiMatch">0</div>
+                </div>
+                <div style="padding: 8px 12px; border-radius: 8px; border: 1px solid #fecdd3; background: ${isLightMode ? '#fff1f2' : '#88133733'};">
+                    <div style="font-size: 10px; font-weight: bold; color: #e11d48; text-transform: uppercase;">Lệch thiếu (-)</div>
+                    <div style="font-size: 16px; font-weight: 800; color: #e11d48;" id="stKpiShort">0</div>
+                </div>
+                <div style="padding: 8px 12px; border-radius: 8px; border: 1px solid #fed7aa; background: ${isLightMode ? '#fff7ed' : '#7c2d1233'};">
+                    <div style="font-size: 10px; font-weight: bold; color: #ea580c; text-transform: uppercase;">Lệch thừa (+)</div>
+                    <div style="font-size: 16px; font-weight: 800; color: #ea580c;" id="stKpiSurplus">0</div>
+                </div>
+            </div>
+
+            <!-- Search & Actions Bar -->
+            <div style="padding: 10px 15px; background-color: ${headerBg}; border-bottom: 1px solid ${borderColor}; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
                 <input type="text" id="stSearchInput" onkeyup="filterStockTake()" placeholder="Tìm mã hoặc tên sản phẩm..." 
-                       style="flex: 1; padding: 8px 12px; border: 1px solid ${borderColor}; border-radius: 6px; background-color: ${inputBg}; color: ${textColor}; outline: none;">
+                       style="flex: 1; min-width: 200px; padding: 8px 12px; border: 1px solid ${borderColor}; border-radius: 6px; background-color: ${inputBg}; color: ${textColor}; outline: none;">
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" onclick="filterStockTakeDiff('ALL')" class="btn-st-filter" style="padding: 6px 12px; border: 1px solid ${borderColor}; background: ${inputBg}; color: ${textColor}; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">Tất cả</button>
+                    <button type="button" onclick="filterStockTakeDiff('DIFF')" class="btn-st-filter" style="padding: 6px 12px; border: 1px solid #fecdd3; background: ${isLightMode ? '#fff1f2' : '#88133733'}; color: #e11d48; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer;">Chỉ mã lệch</button>
+                    <button type="button" onclick="quickMatchAllStockTake()" style="padding: 6px 14px; background: #059669; color: white; border: none; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 5px;" title="Điền số thực tế = số hệ thống cho các mã chưa nhập">
+                        <i class="fa-solid fa-check-double"></i> Khớp nhanh TT = HT
+                    </button>
+                </div>
             </div>
 
 
@@ -3630,6 +3658,7 @@
                 }
 
                 function renderStockTakeTable() {
+                    updateStockTakeKpis();
                     const tbody = document.getElementById('stockTakeTableBody');
                     if (!tbody) return;
                     tbody.innerHTML = '';
@@ -3722,7 +3751,60 @@
                             else diffCell.style.color = 'inherit';
                         }
                     }
+                    updateStockTakeKpis();
                 }
+
+                function updateStockTakeKpis() {
+                    const elTotal = document.getElementById('stKpiTotal');
+                    const elMatch = document.getElementById('stKpiMatch');
+                    const elShort = document.getElementById('stKpiShort');
+                    const elSurplus = document.getElementById('stKpiSurplus');
+                    if (!elTotal) return;
+
+                    let match = 0, shortage = 0, surplus = 0;
+                    stockTakeData.forEach(item => {
+                        const sys = Number(item.realQty) || 0;
+                        const act = (item.actualQty !== undefined && !isNaN(item.actualQty)) ? Number(item.actualQty) : sys;
+                        const d = act - sys;
+                        if (d === 0) match++;
+                        else if (d < 0) shortage++;
+                        else surplus++;
+                    });
+
+                    elTotal.textContent = String(stockTakeData.length);
+                    if (elMatch) elMatch.textContent = String(match);
+                    if (elShort) elShort.textContent = String(shortage);
+                    if (elSurplus) elSurplus.textContent = String(surplus);
+                }
+
+                function quickMatchAllStockTake() {
+                    stockTakeData.forEach(item => {
+                        if (item.actualQty === undefined || isNaN(item.actualQty)) {
+                            item.actualQty = Number(item.realQty) || 0;
+                        }
+                    });
+                    renderStockTakeTable();
+                    updateStockTakeKpis();
+                    if (typeof showToast === 'function') showToast('Đã điền số thực tế = số hệ thống cho toàn bộ danh mục kiểm kê.', 'success');
+                }
+
+                let currentStockTakeFilterMode = 'ALL';
+                function filterStockTakeDiff(mode) {
+                    currentStockTakeFilterMode = mode;
+                    const term = document.getElementById('stSearchInput') ? document.getElementById('stSearchInput').value.toLowerCase().trim() : '';
+                    stockTake_FilteredData = stockTakeData.filter(item => {
+                        const sys = Number(item.realQty) || 0;
+                        const act = (item.actualQty !== undefined && !isNaN(item.actualQty)) ? Number(item.actualQty) : sys;
+                        const d = act - sys;
+                        if (mode === 'DIFF' && d === 0) return false;
+                        if (!term) return true;
+                        return (item.code && String(item.code).toLowerCase().includes(term)) ||
+                               (item.name && String(item.name).toLowerCase().includes(term));
+                    });
+                    stockTake_CurrentPage = 1;
+                    renderStockTakeTable();
+                }
+
                 function handleStockNote(index, val) {
                     const item = stockTakeData[Number(index)];
                     if (item) item.note = val;
@@ -4452,7 +4534,7 @@
                 }
 
                 function loadAndRenderWarehouseVouchers() {
-                    const token = sessionStorage.getItem('purchaseSession');
+                    const token = sessionStorage.getItem('purchaseSession') || localStorage.getItem('purchaseSession') || (typeof currentToken !== 'undefined' ? currentToken : '');
                     const icon = document.getElementById('whRefreshIcon');
                     if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
                         currentWhListVouchers = [];

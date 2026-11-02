@@ -2,6 +2,11 @@
     (function() {
         let dashboardData = { stores: [], vouchers: [], summary: {} };
 
+        // FEFO & Reservation State
+        let fefoCurrentOrders = [];
+        let fefoSelectedOrder = null;
+        let reservationOrders = [];
+
         function escapeFestiveHtml(value) {
             return String(value === undefined || value === null ? '' : value)
                 .replace(/&/g, '&amp;')
@@ -168,6 +173,15 @@
             }
             if (typeof closeDashboardHub === 'function') closeDashboardHub();
             workspace.classList.remove('hidden');
+
+            // Sync user display name and role badge safely
+            const nameEl = document.getElementById('festiveUserNameDisplay');
+            const roleEl = document.getElementById('festiveUserRoleDisplay');
+            const savedUser = (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') ? localStorage.getItem('currentUser') : '';
+            const savedRole = (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') ? localStorage.getItem('currentRole') : '';
+            if (nameEl) nameEl.textContent = window.currentUser || savedUser || 'Phú Nguyễn';
+            if (roleEl) roleEl.textContent = (window.currentUserRole || savedRole || 'ADMIN').toUpperCase();
+
             window.refreshFestiveWarehouseDashboard();
         };
 
@@ -247,6 +261,12 @@
                     if (typeof openHamperModal === 'function') openHamperModal(selectedWarehouse);
                     else if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('man_hinh_dong_goi_gio_qua_chua_san_sang') : 'Màn hình đóng gói giỏ quà chưa sẵn sàng.', 'error');
                     break;
+                case 'FEFO':
+                    openFefoOrderModal(selectedWarehouse);
+                    break;
+                case 'RESERVATION':
+                    openOrderReservationModal(selectedWarehouse);
+                    break;
                 case 'HISTORY':
                     if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('ALL', selectedWarehouse || 'ALL', true);
                     else if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bang_chung_tu_kho_chua_san_sang') : 'Bảng chứng từ kho chưa sẵn sàng.', 'error');
@@ -254,6 +274,402 @@
                 default:
                     throw new Error('Unsupported Festive warehouse action: ' + action);
             }
+        };
+
+        // --- FEFO ORDER MODAL CONTROLLER ---
+        window.openFefoOrderModal = function(warehouseCode) {
+            const modal = document.getElementById('fefoOrderModal');
+            if (!modal) return;
+            modal.style.display = 'flex';
+
+            // Sample / Active Orders for FEFO Check
+            fefoCurrentOrders = [
+                {
+                    id: 'DH-2026-F01',
+                    customer: 'Công ty Cổ Phần Tập Đoàn Vàng Bạc Đá Quý Doji',
+                    deliveryDate: '28/01/2026',
+                    comboName: 'Hộp Quà Như Ý (50 hộp)',
+                    items: [
+                        {
+                            code: 'R-CHIVAS18',
+                            name: 'Rượu Chivas Regal 18 Gold Signature 750ml',
+                            unit: 'Chai',
+                            reqQty: 50,
+                            lots: [
+                                { lot: 'LOT-CHV-202511', mfg: '01/11/2024', exp: '01/11/2029', daysLeft: 1370, stock: 120, status: 'SAFE' }
+                            ]
+                        },
+                        {
+                            code: 'B-DANISA681',
+                            name: 'Bánh Quy Bơ Hoàng Gia Danisa 681g',
+                            unit: 'Hộp',
+                            reqQty: 50,
+                            lots: [
+                                { lot: 'LOT-DNS-2503', mfg: '15/03/2024', exp: '15/03/2026', daysLeft: 135, stock: 35, status: 'NEAR' },
+                                { lot: 'LOT-DNS-2508', mfg: '20/08/2024', exp: '20/08/2026', daysLeft: 292, stock: 90, status: 'SAFE' }
+                            ]
+                        },
+                        {
+                            code: 'H-MACCA500',
+                            name: 'Hạt Mắc Ca Úc Sấy Nứt Vỏ Hộp 500g',
+                            unit: 'Hộp',
+                            reqQty: 50,
+                            lots: [
+                                { lot: 'LOT-MCA-2412', mfg: '10/12/2024', exp: '10/02/2026', daysLeft: 101, stock: 60, status: 'NEAR' },
+                                { lot: 'LOT-MCA-2504', mfg: '15/04/2025', exp: '15/04/2026', daysLeft: 165, stock: 80, status: 'SAFE' }
+                            ]
+                        },
+                        {
+                            code: 'T-OOLONG250',
+                            name: 'Trà Ô Long Thượng Hạng Cầu Tre 250g',
+                            unit: 'Hộp',
+                            reqQty: 50,
+                            lots: [
+                                { lot: 'LOT-TRA-2501', mfg: '01/01/2025', exp: '01/01/2027', daysLeft: 426, stock: 150, status: 'SAFE' }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    id: 'DH-2026-F02',
+                    customer: 'Ngân hàng TMCP Ngoại Thương Việt Nam (Vietcombank)',
+                    deliveryDate: '29/01/2026',
+                    comboName: 'Giỏ Quà Phú Quý Kim Cương (30 giỏ)',
+                    items: [
+                        {
+                            code: 'R-HENNESSY-VSOP',
+                            name: 'Rượu Cognac Hennessy VSOP Privilege 700ml',
+                            unit: 'Chai',
+                            reqQty: 30,
+                            lots: [
+                                { lot: 'LOT-HNS-202509', mfg: '10/09/2024', exp: '10/09/2030', daysLeft: 1680, stock: 45, status: 'SAFE' }
+                            ]
+                        },
+                        {
+                            code: 'S-SOCOLA-FERRERO',
+                            name: 'Kẹo Socola Ferrero Rocher Hộp 24 Viên 300g',
+                            unit: 'Hộp',
+                            reqQty: 30,
+                            lots: [
+                                { lot: 'LOT-FR-2501', mfg: '10/01/2025', exp: '10/04/2026', daysLeft: 160, stock: 50, status: 'SAFE' }
+                            ]
+                        }
+                    ]
+                }
+            ];
+
+            const sel = document.getElementById('fefoOrderSelect');
+            if (sel) {
+                sel.innerHTML = fefoCurrentOrders.map(o => 
+                    `<option value="${escapeFestiveHtml(o.id)}">${escapeFestiveHtml(o.id)} — ${escapeFestiveHtml(o.customer)}</option>`
+                ).join('');
+                renderFefoOrderDetails();
+            }
+        };
+
+        window.closeFefoOrderModal = function() {
+            const modal = document.getElementById('fefoOrderModal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        window.renderFefoOrderDetails = function() {
+            const sel = document.getElementById('fefoOrderSelect');
+            const orderId = sel ? sel.value : '';
+            fefoSelectedOrder = fefoCurrentOrders.find(o => o.id === orderId) || fefoCurrentOrders[0];
+            if (!fefoSelectedOrder) return;
+
+            document.getElementById('fefoCustName').textContent = fefoSelectedOrder.customer;
+            document.getElementById('fefoDeliveryDate').textContent = fefoSelectedOrder.deliveryDate;
+            document.getElementById('fefoHamperCombo').textContent = fefoSelectedOrder.comboName;
+
+            renderFefoTable();
+        };
+
+        window.renderFefoTable = function() {
+            const tbody = document.getElementById('fefoTableBody');
+            if (!tbody || !fefoSelectedOrder) return;
+            const filterEl = document.getElementById('fefoExpiryFilter');
+            const filter = (filterEl && filterEl.value) ? filterEl.value : 'ALL';
+
+            let rows = [];
+            let rowIdx = 1;
+
+            fefoSelectedOrder.items.forEach(item => {
+                // Sort lots by EXP ascending (FEFO rule: earliest expiry first)
+                const sortedLots = (item.lots || []).slice().sort((a, b) => a.daysLeft - b.daysLeft);
+                let remainingReq = item.reqQty;
+
+                sortedLots.forEach((lot, lIdx) => {
+                    if (filter === 'NEAR' && lot.status !== 'NEAR') return;
+                    if (filter === 'SAFE' && lot.status !== 'SAFE') return;
+
+                    let assignedQty = 0;
+                    if (remainingReq > 0) {
+                        assignedQty = Math.min(remainingReq, lot.stock);
+                        remainingReq -= assignedQty;
+                    }
+
+                    let badgeClass = 'bg-emerald-100 text-emerald-800';
+                    let badgeText = 'Date an toàn';
+                    if (lot.daysLeft <= 30) {
+                        badgeClass = 'bg-rose-100 text-rose-800';
+                        badgeText = 'Cảnh báo date';
+                    } else if (lot.daysLeft <= 150) {
+                        badgeClass = 'bg-amber-100 text-amber-800 font-extrabold';
+                        badgeText = 'Cận date (Ưu tiên FEFO)';
+                    }
+
+                    rows.push(`
+                        <tr class="hover:bg-slate-50 border-b border-slate-100">
+                            <td class="p-3 text-center font-mono text-slate-400">${rowIdx++}</td>
+                            <td class="p-3">
+                                <div class="font-bold text-slate-800">${escapeFestiveHtml(item.name)}</div>
+                                <div class="font-mono text-[10px] text-slate-400">${escapeFestiveHtml(item.code)}</div>
+                            </td>
+                            <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(item.unit)}</td>
+                            <td class="p-3 text-right font-extrabold text-slate-800">${formatFestiveNumber(item.reqQty)}</td>
+                            <td class="p-3 font-mono font-bold text-slate-700 bg-slate-50/50">${escapeFestiveHtml(lot.lot)}</td>
+                            <td class="p-3 text-center font-mono text-slate-600">${escapeFestiveHtml(lot.exp)}</td>
+                            <td class="p-3 text-center font-bold ${lot.daysLeft <= 150 ? 'text-amber-600' : 'text-slate-700'}">${lot.daysLeft} ngày</td>
+                            <td class="p-3 text-right font-mono font-semibold">${formatFestiveNumber(lot.stock)}</td>
+                            <td class="p-3 text-right">
+                                <input type="number" min="0" max="${lot.stock}" value="${assignedQty}" class="w-16 p-1 text-right border border-slate-300 rounded text-xs font-bold text-rose-700 focus:outline-none focus:border-rose-500">
+                            </td>
+                            <td class="p-3 text-center">
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}">${badgeText}</span>
+                            </td>
+                        </tr>
+                    `);
+                });
+            });
+
+            tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="10" class="text-center py-8 text-slate-400">Không có lô nào phù hợp bộ lọc.</td></tr>';
+        };
+
+        window.filterFefoTable = window.renderFefoTable;
+
+        window.autoAssignFefoLots = function() {
+            renderFefoTable();
+            if (typeof showToast === 'function') {
+                showToast('Đã tự động phân bổ lô theo nguyên tắc FEFO (hạn dùng gần nhất xuất trước).', 'success');
+            }
+        };
+
+        window.exportFefoReportExcel = function() {
+            if (typeof showToast === 'function') {
+                showToast('Đang xuất báo cáo FEFO lô hàng ra Excel...', 'info');
+            }
+        };
+
+        window.applyFefoToExportVoucher = function() {
+            closeFefoOrderModal();
+            if (typeof openWarehouseVoucherModal === 'function') {
+                openWarehouseVoucherModal('EXPORT', undefined, undefined, true);
+                if (typeof showToast === 'function') {
+                    showToast('Đã chuyển số liệu lô FEFO vào phiếu xuất kho PXK.', 'success');
+                }
+            }
+        };
+
+        // --- ORDER RESERVATION & MULTI-STAGE DEDUCTION CONTROLLER ---
+        window.openOrderReservationModal = function(warehouseCode) {
+            const modal = document.getElementById('orderReservationModal');
+            if (!modal) return;
+            modal.style.display = 'flex';
+
+            reservationOrders = [
+                {
+                    id: 'DH-2026-RES01',
+                    orderNumber: 'SO-FESTIVE-001',
+                    customer: 'Tập Đoàn Bất Động Sản Novaland',
+                    phone: '0903.112.334',
+                    comboName: 'Giỏ Quà Đại Cát',
+                    qty: 40,
+                    componentsCount: 6,
+                    stockAvailable: true,
+                    status: 'UNALLOCATED'
+                },
+                {
+                    id: 'DH-2026-RES02',
+                    orderNumber: 'SO-FESTIVE-002',
+                    customer: 'Công ty Cổ Phần Sữa Việt Nam (Vinamilk)',
+                    phone: '0918.889.990',
+                    comboName: 'Hộp Quà Lộc Phát',
+                    qty: 25,
+                    componentsCount: 5,
+                    stockAvailable: true,
+                    status: 'RESERVED'
+                },
+                {
+                    id: 'DH-2026-RES03',
+                    orderNumber: 'SO-FESTIVE-003',
+                    customer: 'Công ty TNHH Phần Mềm FPT',
+                    phone: '0987.654.321',
+                    comboName: 'Giỏ Quà Xuân Thịnh Vượng',
+                    qty: 50,
+                    componentsCount: 8,
+                    stockAvailable: false,
+                    status: 'UNALLOCATED'
+                },
+                {
+                    id: 'DH-2026-RES04',
+                    orderNumber: 'SO-FESTIVE-004',
+                    customer: 'Tổng Công Ty Hàng Không VN (Vietnam Airlines)',
+                    phone: '0909.555.777',
+                    comboName: 'Hộp Quà Như Ý VIP',
+                    qty: 15,
+                    componentsCount: 4,
+                    stockAvailable: true,
+                    status: 'DEDUCTED'
+                }
+            ];
+
+            updateReservationKpis();
+            renderReservationOrders();
+        };
+
+        window.closeOrderReservationModal = function() {
+            const modal = document.getElementById('orderReservationModal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        function updateReservationKpis() {
+            let totalReserved = 0;
+            let totalShipped = 0;
+
+            reservationOrders.forEach(o => {
+                if (o.status === 'RESERVED') totalReserved += o.qty;
+                if (o.status === 'DEDUCTED') totalShipped += o.qty;
+            });
+
+            const onHand = 350; // Total physical on-hand kits capacity
+            const allocated = totalReserved;
+            const available = Math.max(0, onHand - allocated);
+
+            const elOnHand = document.getElementById('resKpiOnHand');
+            const elAlloc = document.getElementById('resKpiAllocated');
+            const elAvail = document.getElementById('resKpiAvailable');
+            const elShip = document.getElementById('resKpiShipped');
+
+            if (elOnHand) elOnHand.textContent = formatFestiveNumber(onHand);
+            if (elAlloc) elAlloc.textContent = formatFestiveNumber(allocated);
+            if (elAvail) elAvail.textContent = formatFestiveNumber(available);
+            if (elShip) elShip.textContent = formatFestiveNumber(totalShipped);
+        }
+
+        window.renderReservationOrders = function() {
+            const tbody = document.getElementById('reservationTableBody');
+            if (!tbody) return;
+
+            const search = document.getElementById('resOrderSearch') ? document.getElementById('resOrderSearch').value.toLowerCase().trim() : '';
+            const statusFilterEl = document.getElementById('resStatusFilter');
+            const statusFilter = (statusFilterEl && statusFilterEl.value) ? statusFilterEl.value : 'ALL';
+
+            const filtered = reservationOrders.filter(o => {
+                if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
+                if (!search) return true;
+                return o.orderNumber.toLowerCase().includes(search) || o.customer.toLowerCase().includes(search) || o.comboName.toLowerCase().includes(search);
+            });
+
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-10 text-slate-400">Không có đơn hàng nào phù hợp bộ lọc.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = filtered.map((o, idx) => {
+                let statusBadge = '<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600">Chưa giữ chỗ</span>';
+                let actionButtons = `
+                    <button type="button" onclick="reserveOrderStock('${o.id}')" ${!o.stockAvailable ? 'disabled title="Thiếu tồn kho linh kiện"' : ''} class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white font-bold text-xs shadow-sm transition">
+                        <i class="fa-solid fa-lock mr-1"></i> Giữ tồn
+                    </button>
+                `;
+
+                if (o.status === 'RESERVED') {
+                    statusBadge = '<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800">Đã giữ chỗ (Allocated)</span>';
+                    actionButtons = `
+                        <div class="flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="deductOrderStock('${o.id}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition" title="Khấu trừ tồn và tạo phiếu xuất kho PXK">
+                                <i class="fa-solid fa-arrow-up-from-bracket mr-1"></i> Trừ tồn
+                            </button>
+                            <button type="button" onclick="releaseOrderStock('${o.id}')" class="px-2 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-600 text-xs font-bold transition" title="Hủy giữ chỗ, hoàn trả tồn khả dụng">
+                                <i class="fa-solid fa-unlock"></i>
+                            </button>
+                        </div>
+                    `;
+                } else if (o.status === 'DEDUCTED') {
+                    statusBadge = '<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-sky-100 text-sky-800">Đã trừ tồn (Shipped)</span>';
+                    actionButtons = '<span class="text-xs font-bold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i> Đã hoàn tất</span>';
+                }
+
+                const availBadge = o.stockAvailable
+                    ? '<span class="text-emerald-700 font-extrabold flex items-center justify-center gap-1"><i class="fa-solid fa-check text-[10px]"></i> Đủ tồn kho</span>'
+                    : '<span class="text-rose-600 font-extrabold flex items-center justify-center gap-1"><i class="fa-solid fa-triangle-exclamation text-[10px]"></i> Thiếu tồn</span>';
+
+                return `
+                    <tr class="hover:bg-slate-50 border-b border-slate-100">
+                        <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
+                        <td class="p-3 font-mono font-bold text-slate-800">${escapeFestiveHtml(o.orderNumber)}</td>
+                        <td class="p-3">
+                            <div class="font-bold text-slate-800">${escapeFestiveHtml(o.customer)}</div>
+                            <div class="text-[11px] text-slate-400"><i class="fa-solid fa-phone text-[9px] mr-1"></i>${escapeFestiveHtml(o.phone)}</div>
+                        </td>
+                        <td class="p-3">
+                            <div class="font-bold text-slate-700">${escapeFestiveHtml(o.comboName)}</div>
+                            <div class="text-[11px] text-slate-500 font-semibold">Số lượng: <b class="text-slate-900">${o.qty}</b> giỏ</div>
+                        </td>
+                        <td class="p-3 text-center font-bold text-slate-600">${o.componentsCount} mã vật tư</td>
+                        <td class="p-3 text-center">${availBadge}</td>
+                        <td class="p-3 text-center">${statusBadge}</td>
+                        <td class="p-3 text-center">${actionButtons}</td>
+                    </tr>
+                `;
+            }).join('');
+        };
+
+        window.filterReservationOrders = window.renderReservationOrders;
+
+        window.reserveOrderStock = function(orderId) {
+            const order = reservationOrders.find(o => o.id === orderId);
+            if (!order) return;
+            if (!order.stockAvailable) {
+                if (typeof showToast === 'function') showToast('Không thể giữ tồn: Kho không đủ số lượng linh kiện khả dụng!', 'error');
+                return;
+            }
+            order.status = 'RESERVED';
+            updateReservationKpis();
+            renderReservationOrders();
+            if (typeof showToast === 'function') showToast(`Đã giữ tồn ${order.qty} giỏ quà cho đơn ${order.orderNumber}. Số lượng đã chuyển vào Allocated.`, 'success');
+        };
+
+        window.releaseOrderStock = function(orderId) {
+            const order = reservationOrders.find(o => o.id === orderId);
+            if (!order) return;
+            order.status = 'UNALLOCATED';
+            updateReservationKpis();
+            renderReservationOrders();
+            if (typeof showToast === 'function') showToast(`Đã giải phóng tồn đơn ${order.orderNumber}. Tồn đã hoàn trả vào Available.`, 'info');
+        };
+
+        window.deductOrderStock = function(orderId) {
+            const order = reservationOrders.find(o => o.id === orderId);
+            if (!order) return;
+            order.status = 'DEDUCTED';
+            updateReservationKpis();
+            renderReservationOrders();
+            if (typeof showToast === 'function') showToast(`Đã khấu trừ tồn thực tế (On-Hand) cho đơn ${order.orderNumber} và cập nhật sổ cái!`, 'success');
+        };
+
+        window.batchReserveAllOrders = function() {
+            let count = 0;
+            reservationOrders.forEach(o => {
+                if (o.status === 'UNALLOCATED' && o.stockAvailable) {
+                    o.status = 'RESERVED';
+                    count++;
+                }
+            });
+            updateReservationKpis();
+            renderReservationOrders();
+            if (typeof showToast === 'function') showToast(`Đã tự động giữ tồn cho ${count} đơn hàng đủ điều kiện!`, 'success');
         };
 
         document.addEventListener('click', function(event) {

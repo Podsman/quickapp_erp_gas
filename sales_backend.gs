@@ -206,6 +206,7 @@ function salesGetCustomers(token) {
 
       if (custIdx !== -1 && totalIdx !== -1) {
         var debtMap = {};
+        var revenueMap = {};
         for (var j = 1; j < oData.length; j++) {
           var cCode = String(oData[j][custIdx] || '').trim().toLowerCase();
           var oStatus = String(oData[j][stIdx] || '').toUpperCase();
@@ -213,10 +214,14 @@ function salesGetCustomers(token) {
           if (oStatus !== 'COMPLETED' && oStatus !== 'CANCELLED') {
             debtMap[cCode] = (debtMap[cCode] || 0) + gTotal;
           }
+          if (oStatus !== 'CANCELLED') {
+            revenueMap[cCode] = (revenueMap[cCode] || 0) + gTotal;
+          }
         }
         customers.forEach(function(cust) {
-          var d = debtMap[cust.code.toLowerCase()];
-          if (d) cust.debt = d;
+          var normCode = cust.code.toLowerCase();
+          cust.debt = debtMap[normCode] || 0;
+          cust.revenue = revenueMap[normCode] || 0;
         });
       }
     }
