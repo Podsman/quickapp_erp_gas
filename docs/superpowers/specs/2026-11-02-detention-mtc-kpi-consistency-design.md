@@ -1,0 +1,54 @@
+# Detention MTC and Store KPI Consistency
+
+## Scope
+
+Correct the Detention application's generated calculation sheet and reports so MTC
+stock rules, Total Products KPIs, and store mask coverage produce consistent,
+non-fabricated results. The application stores uploaded and generated data in
+browser IndexedDB. This change does not write to a production Google Sheet or
+deploy Apps Script.
+
+## Decisions
+
+- The 17 entries in `DETENTION_17_ACTIVE_STORES` are the only stores with
+  authoritative MTC and Top Category bitmask positions. Keep the 20-store
+  configuration for other reports, but do not infer mask bits or regional
+  availability for stores without an explicit mapping.
+- MTC minimum-stock calculation and pass/fail evaluation must be shared by the
+  detailed MTC report and generated Detention/KPI sheet. Preserve the detailed
+  report's current rule semantics: a store with zero monthly sales passes when
+  it has stock; otherwise stock must meet the applicable minimum. Current,
+  3-day, and 7-day rule minimums retain the unit-specific floor for gram and
+  piece items.
+- Total Products KPIs must only evaluate open non-MTC rows. If none are
+  available for a store, expose no Total Products data instead of treating MTC
+  rows as a substitute.
+- Test coverage will check formula boundaries, mask-less stores, and missing
+  non-MTC data. Existing assertions tied to obsolete static source patterns
+  should be updated to validate behavior.
+
+## Data flow
+
+Uploaded SOH and sales records continue to feed the Detention IndexedDB stores.
+The MTC detail report and generated calculation sheet will use the same pure
+minimum-stock and pass-status helpers. Dynamic store profiles will build the
+Total Products denominator only from eligible non-MTC rows and keep MTC
+statistics separate. A store missing a mask mapping remains present in general
+store configuration but is excluded from mask-derived MTC/Top Category
+evaluation until an authoritative mapping is supplied.
+
+## Error and data handling
+
+Do not fabricate mask assignments or convert missing non-MTC data into a
+zero-performance KPI. Preserve uploaded source data and report data absence as
+such. No production spreadsheet mutation is part of this change because no
+authoritative spreadsheet identifier or live access is available in the
+repository.
+
+## Verification
+
+Add targeted tests for shared MTC minimums and pass/fail behavior across rule
+types, ensure a mask-less configured store is not implicitly opened by a bit
+mask, and ensure MTC-only rows do not populate Total Products KPIs. Run the
+Detention/Lounge smoke and food-safety render tests, including the updated
+Detention assertions.
