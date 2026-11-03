@@ -20,11 +20,13 @@ function createFakeIndexedDB() {
         },
         transaction(name) {
             const transaction = { error: null, oncomplete: null, onerror: null, onabort: null };
-            transaction.objectStore = () => ({
+            transaction.objectStore = objectStoreName => {
+                const storeName = objectStoreName || (Array.isArray(name) ? name[0] : name);
+                return {
                 get(key) {
                     const request = { error: null, onsuccess: null, onerror: null };
                     queueMicrotask(() => {
-                        request.result = stores.get(name).get(key);
+                        request.result = stores.get(storeName).get(key);
                         if (request.onsuccess) request.onsuccess();
                         if (transaction.oncomplete) transaction.oncomplete();
                     });
@@ -32,17 +34,33 @@ function createFakeIndexedDB() {
                 },
                 put(value) {
                     queueMicrotask(() => {
-                        stores.get(name).set(value.key, value);
+                        stores.get(storeName).set(value.key, value);
                         if (transaction.oncomplete) transaction.oncomplete();
                     });
                 },
+                clear() {
+                    queueMicrotask(() => {
+                        stores.get(storeName).clear();
+                        if (transaction.oncomplete) transaction.oncomplete();
+                    });
+                },
+                getAll() {
+                    const request = { error: null, onsuccess: null, onerror: null };
+                    queueMicrotask(() => {
+                        request.result = Array.from(stores.get(storeName).values());
+                        if (request.onsuccess) request.onsuccess();
+                        if (transaction.oncomplete) transaction.oncomplete();
+                    });
+                    return request;
+                },
                 delete(key) {
                     queueMicrotask(() => {
-                        stores.get(name).delete(key);
+                        stores.get(storeName).delete(key);
                         if (transaction.oncomplete) transaction.oncomplete();
                     });
                 }
-            });
+                };
+            };
             return transaction;
         },
         close() {}
@@ -50,12 +68,13 @@ function createFakeIndexedDB() {
 
     let initialized = false;
     return {
+        stores,
         open() {
             const request = { result: database, onupgradeneeded: null, onsuccess: null, onerror: null };
             queueMicrotask(() => {
                 if (!initialized) {
                     initialized = true;
-                    if (request.onupgradeneeded) request.onupgradeneeded();
+                    if (request.onupgradeneeded) request.onupgradeneeded({ target: { result: database } });
                 }
                 if (request.onsuccess) request.onsuccess();
             });
@@ -857,6 +876,13 @@ test('MTC detail and KPI use identical rule minimums and pass thresholds', () =>
     assert.equal(isPass(gramItem, 3000, 700, '7days'), true);
     assert.equal(isPass(currentItem, 0, 1, 'current'), true);
     assert.equal(isPass(currentItem, 0, 0, 'current'), false);
+    assert.equal(isPass({ unit: 'pcs', ruleType: '3days', salesDataAvailable: true }, 0, 1, 'all'), true);
+    assert.equal(isPass({
+        unit: 'pcs',
+        ruleType: '3days',
+        salesDataAvailable: true,
+        salesWindowAvailable: false
+    }, 0, 1, 'all'), false);
     assert.match(detentionScript, /const storeOnhandDataAvailable = storesWithSoh\.has\(store\.dept\)/);
     assert.match(detentionScript, /const onhandDataAvailable = storesWithSoh\.has\(store\.dept\)/);
     assert.match(detentionScript, /const storeSalesSourceAvailable = storesWithSale\.has\(store\.dept\)/);
@@ -867,7 +893,7 @@ test('MTC detail and KPI use identical rule minimums and pass thresholds', () =>
     assert.match(detentionScript, /const qtyLabel = item\.salesDataAvailable === false \? '—'/);
     assert.match(detentionScript, /const monthlyQtyLabel = row\.salesSourceAvailable === false \? '—'/);
     assert.match(detentionScript, /'Tồn Khả Dụng \(SOH\)': x\.onhandDataAvailable === false \? '' : x\.onhandQty/);
-    assert.match(detentionScript, /'Quantity report \(SOH \+ Sale\)': x\.qty/);
+    assert.match(detentionScript, /'On-hand \(SOH\)': x\.qty/);
     assert.doesNotMatch(detentionScript, /KPI chỉ được tính sau khi import Onhand cùng Retail Sales Report/);
 });
 
@@ -901,13 +927,14 @@ test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day f
 
     const saleHeaders = detectHeaders([
         ['AGM-Retail Sales Report'],
-        ['Receipt date', 'Store', 'Item number ', 'Quantity ']
+        ['Receipt date', 'Retail Store ID', 'Item number ', 'Quantity ', 'Posting Status']
     ], 'sale');
     assert.equal(saleHeaders.headerRowIdx, 1);
     assert.equal(saleHeaders.colMap.saleDate, 0);
     assert.equal(saleHeaders.colMap.store, 1);
     assert.equal(saleHeaders.colMap.itemNo, 2);
     assert.equal(saleHeaders.colMap.qty, 3);
+    assert.equal(saleHeaders.colMap.postingStatus, 4);
 
     const matrixSaleHeaders = detectHeaders([
         ['Retail Sales By Item'],
@@ -978,7 +1005,111 @@ test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day f
     assert.equal(staleSales.status.coverageDays, 0);
     assert.equal(staleSales.lookup.size, 0);
     assert.equal(staleSales.quantityLookup.get('RGSAP__F123456'), 3);
+    detentionContext.window._detentionSnapshotDate = '2026-11-01';
+    const snapshotSales = detentionContext.window.buildDetentionSalesLookup(makeDailySales(20, 1));
+    assert.equal(detentionContext.window.getDetentionSalesEndDate([]), '2026-10-31');
+    assert.equal(snapshotSales.status.asOfDate, '2026-10-31');
+    const monthlyAverage = detentionContext.window.buildDetentionSalesLookup([{
+        itemNo: 'F123456',
+        store: 'RGSAP',
+        monthlyQty: 12,
+        salesBasis: 'monthly-average'
+    }], asOf);
+    assert.equal(monthlyAverage.lookup.get('RGSAP__F123456').monthlyQty, 12);
+    assert.equal(monthlyAverage.quantityLookup.has('RGSAP__F123456'), false);
+    assert.equal(monthlyAverage.storeCoverage.get('RGSAP').sales3DayAvailable, false);
     assert.match(detentionScript, /window\.addEventListener\('pagehide'/);
+});
+
+test('Detention matrix workbooks retain reported units and monthly average revenue without inventing dates', () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__extractMatrixSalesFromWorkbook = extractMatrixSalesFromWorkbook;\n    })();');
+    const matrixRows = [
+        ['Product ID', 'Product Name', 'Unit', 'RGSTBP', null],
+        ['', '', '', 'Average sale', 'Average revenue'],
+        ['F123456', 'Matrix product', 'kg', 30, 900000]
+    ];
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        XLSX: { utils: { sheet_to_json: () => matrixRows } }
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const extracted = detentionContext.window.__extractMatrixSalesFromWorkbook({
+        SheetNames: ['Sale'],
+        Sheets: { Sale: {} }
+    });
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0].store, 'RGSTBP');
+    assert.equal(extracted[0].unit, 'kg');
+    assert.equal(extracted[0].monthlyQty, 10);
+    assert.equal(extracted[0].monthlyRevenue, 300000);
+    assert.equal(extracted[0].salesBasis, 'monthly-average');
+    assert.equal(extracted[0].saleDate, undefined);
+});
+
+test('Detention transaction upload filters Posted rows, preserves sale dates, replaces old data, and keeps old data on parse failure', async () => {
+    let saleRows = [
+        ['Transaction Date', 'Retail Store ID', 'Product ID', 'Quantity', 'Posting Status'],
+        ['2026-10-27', 'RGSTBP', 'F123456', 2, 'Posted'],
+        ['2026-10-28', 'RGSTBP', 'F123456', 3, 'Posted'],
+        ['2026-10-29', 'RGSTBP', 'F123456', 50, 'Voided']
+    ];
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/(await setDbBatch\('store_sales', parsedSales\);[\s\S]*?)await rebuildCustomizedDetentionSheet\(\);/, '$1await Promise.resolve();');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null,
+        XLSX: {
+            read: () => ({ SheetNames: ['Sales'], Sheets: { Sales: {} } }),
+            utils: { sheet_to_json: () => saleRows }
+        }
+    };
+    detentionContext.FileReader = function () {
+        this.readAsArrayBuffer = () => {
+            detentionContext.fileTask = this.onload({ target: { result: new Uint8Array([1]) } });
+        };
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+    detentionContext._detentionMemCache.store_sales = [{ store: 'RGSAP', itemNo: 'OLD-SKU' }];
+
+    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'transactions.xlsx' }], value: 'selected' });
+    await detentionContext.fileTask;
+    const uploaded = detentionContext._detentionMemCache.store_sales;
+    assert.equal(uploaded.length, 2);
+    assert.deepEqual(Array.from(uploaded, row => row.quantity), [2, 3]);
+    assert.deepEqual(Array.from(uploaded, row => row.saleDate), ['2026-10-27', '2026-10-28']);
+
+    saleRows = [
+        ['Transaction Date', 'Retail Store ID', 'Product ID', 'Quantity', 'Posting Status'],
+        ['2026-10-29', 'RGSTBP', 'F123456', 50, 'Voided']
+    ];
+    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'invalid-transactions.xlsx' }], value: 'selected' });
+    await detentionContext.fileTask;
+    assert.equal(detentionContext._detentionMemCache.store_sales, uploaded);
+
+    saleRows = [
+        ['ItemID', 'Item Name', 'Section', 'Department', 'Sub Department', null, 'Category', 'Sub Category', 'Type', 'Sub Type', 'unit', 'RGSTBP', null],
+        ['F123456', 'Matrix item', 'FRESH', 'FRESH', 'FRESH', null, 'Produce', 'Fruit', 'Item', 'Item', 'pcs', 12, 340000]
+    ];
+    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'retail-sales-by-item.xlsx' }], value: 'selected' });
+    await detentionContext.fileTask;
+    const matrixSale = detentionContext._detentionMemCache.store_sales;
+    assert.equal(matrixSale.length, 1);
+    assert.equal(matrixSale[0].store, 'RGSTBP');
+    assert.equal(matrixSale[0].quantity, 12);
+    assert.equal(matrixSale[0].monthlyQty, 0);
+    assert.equal(matrixSale[0].monthlyRevenue, 340000);
+    assert.equal(matrixSale[0].salesBasis, 'aggregate');
+    assert.equal(matrixSale[0].saleDate, undefined);
 });
 
 test('Detention report adds all-date sales by warehouse and SKU while allowing onhand-only calculation', async () => {
@@ -1018,11 +1149,13 @@ test('Detention report adds all-date sales by warehouse and SKU while allowing o
     const combinedRows = build(onhand, sales);
     const combinedRow = combinedRows.find(row => row.store === 'RGSAP' && row.itemNo === 'F123456');
     const salesOnlyRow = combinedRows.find(row => row.store === 'RGSTBP' && row.itemNo === 'F123456');
-    assert.equal(combinedRow.qty, 19);
+    assert.equal(combinedRow.qty, 12);
     assert.equal(combinedRow.onhandQty, 12);
     assert.equal(combinedRow.salesQtyTotal, 7);
+    assert.equal(combinedRow.reportQty, 19);
     assert.equal(combinedRow.monthlyQty, 0);
-    assert.equal(salesOnlyRow.qty, 8);
+    assert.equal(salesOnlyRow.qty, 0);
+    assert.equal(salesOnlyRow.reportQty, 8);
     assert.equal(salesOnlyRow.onhandQty, 0);
     assert.equal(salesOnlyRow.salesDataAvailable, true);
 
@@ -1060,7 +1193,8 @@ test('Detention report adds all-date sales by warehouse and SKU while allowing o
     });
     const mtcCombined = detentionContext.window.__buildLiveMtcItems(mtcOnhand, mtcSales)
         .find(row => row.store === 'RGSAP' && row.itemNo === 'F145184');
-    assert.equal(mtcCombined.qty, 37);
+    assert.equal(mtcCombined.qty, 12);
+    assert.equal(mtcCombined.salesQtyTotal, 25);
     assert.equal(mtcCombined.monthlyQty, 30);
     assert.equal(mtcCombined.sales3DayQty, 3);
     assert.equal(mtcCombined.sales7DayQty, 7);
@@ -1083,9 +1217,11 @@ test('Detention report adds all-date sales by warehouse and SKU while allowing o
     const topCategoryRow = detentionContext.window.__getCurrentTopCategoryRows()
         .find(row => row.store === 'RGSAP' && row.itemNo === 'C102010');
     assert.equal(topCategoryRow.soh, 5);
-    assert.equal(topCategoryRow.sale, 2);
-    assert.equal(topCategoryRow.reportQty, 7);
-    assert.equal(topCategoryRow.detailedStatus, 'Stock detention');
+    assert.equal(topCategoryRow.sale, 0);
+    assert.equal(topCategoryRow.salesQtyTotal, 2);
+    assert.equal(topCategoryRow.reportQty, 5);
+    assert.equal(topCategoryRow.quantityWithSale, 7);
+    assert.equal(topCategoryRow.detailedStatus, 'Sales period incomplete');
 });
 
 test('Detention clears uploaded data from memory when the session is closed', async () => {
@@ -1117,6 +1253,65 @@ test('Detention clears uploaded data from memory when the session is closed', as
     assert.equal(detentionContext._detentionMemCache.store_sales.length, 0);
     assert.equal(detentionContext._detentionMemCache.store_customized.length, 0);
     assert.equal(detentionContext._detentionSalesWindowStatus, null);
+});
+
+test('Detention Clear Cache removes imported and derived persistence but preserves shared browser data', async () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__setDbBatch = setDbBatch; window.__setDbMeta = setDbMeta;\n    })();');
+    const localStorage = {
+        quickapp_detention_master_custom: 'detention master',
+        detention_file_sale: 'sale file',
+        localProductCache: 'shared product cache',
+        theme: 'dark'
+    };
+    localStorage.removeItem = key => { delete localStorage[key]; };
+    const fakeIndexedDB = createFakeIndexedDB();
+    const uiElements = new Map();
+    ['mgrSohFileInput', 'mgrSaleFileInput', 'mgrMappingFileInput', 'mgrDetentionFileInput',
+        'mgrMasterDataFileInput', 'sohFileInput', 'saleFileInput', 'detentionSnapshotDate']
+        .forEach(id => uiElements.set(id, { value: 'uploaded' }));
+    ['badgeFileSohStatus', 'badgeFileSaleStatus', 'badgeFileMappingStatus',
+        'badgeFileDetentionStatus', 'badgeFileMasterStatus']
+        .forEach(id => uiElements.set(id, { innerText: 'Uploaded', className: 'uploaded' }));
+    uiElements.set('detentionSalesWindowStatus', { textContent: '', className: '' });
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: id => uiElements.get(id) || null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: fakeIndexedDB,
+        localStorage
+    };
+    detentionContext.window = detentionContext;
+    detentionContext.window.indexedDB = fakeIndexedDB;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+    detentionContext.window.refreshDetentionDataView = () => {};
+
+    await detentionContext.window.__setDbBatch('store_onhand', [{ id: 1, itemNo: 'F123456' }]);
+    await detentionContext.window.__setDbBatch('store_sales', [{ id: 1, itemNo: 'F123456' }]);
+    await detentionContext.window.__setDbBatch('store_customized', [{ id: 1, itemNo: 'F123456' }]);
+    await detentionContext.window.__setDbMeta('custom_master_products', [{ itemNo: 'F123456' }]);
+    await detentionContext.window.__setDbMeta('detention_snapshot_date', '2026-10-30');
+    detentionContext._detentionSnapshotDate = '2026-10-30';
+
+    await detentionContext.window.clearDetentionSessionData();
+
+    for (const store of ['store_onhand', 'store_sales', 'store_mtc', 'store_customized', 'store_meta']) {
+        assert.equal(fakeIndexedDB.stores.get(store).size, 0, `${store} should be empty`);
+    }
+    assert.equal(detentionContext._detentionSnapshotDate, '');
+    assert.equal(uiElements.get('detentionSnapshotDate').value, '');
+    assert.equal(uiElements.get('mgrSohFileInput').value, '');
+    assert.equal(uiElements.get('mgrSaleFileInput').value, '');
+    assert.equal(uiElements.get('badgeFileSohStatus').innerText, 'Chưa nạp');
+    assert.equal(uiElements.get('badgeFileSaleStatus').innerText, 'Chưa nạp');
+    assert.equal(localStorage.quickapp_detention_master_custom, undefined);
+    assert.equal(localStorage.detention_file_sale, undefined);
+    assert.equal(localStorage.localProductCache, 'shared product cache');
+    assert.equal(localStorage.theme, 'dark');
+    assert.equal(detentionContext._detentionMemCache.store_onhand.length, 0);
+    assert.equal(detentionContext._detentionMemCache.store_sales.length, 0);
+    assert.equal(detentionContext._detentionMemCache.store_customized.length, 0);
 });
 
 test('Detention discards legacy customized cache without the current calculation version', async () => {

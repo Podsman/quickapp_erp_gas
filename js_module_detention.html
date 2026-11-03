@@ -144,7 +144,7 @@
         const MTC_CATALOG_BY_CODE = {};
 
         function getMtcMinimumStock(item, monthlyQty, ruleMode, qty) {
-            const rule = ruleMode || item.ruleType || '3days';
+            const rule = !ruleMode || ruleMode === 'all' ? (item.ruleType || '3days') : ruleMode;
             const monthly = Math.max(0, Number(monthlyQty) || 0);
             const onhand = Math.max(0, Number(qty) || 0);
             const unit = String(item.unit || '').trim().toLowerCase();
@@ -171,7 +171,9 @@
             const onhand = Math.max(0, Number(qty) || 0);
             if (item.salesDataAvailable === false) return false;
             if (onhand <= 0) return false;
-            if (monthly === 0) return true;
+            const rule = !ruleMode || ruleMode === 'all' ? (item.ruleType || '3days') : ruleMode;
+            if (rule === 'current' && monthly === 0) return true;
+            if (rule !== 'current' && item.salesWindowAvailable === false) return false;
             const minStock = getMtcMinimumStock(item, monthly, ruleMode, onhand);
             return minStock > 0 && onhand >= minStock;
         }
@@ -194,14 +196,61 @@
             return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
         }
 
+        function parseDetentionSnapshotDate(...values) {
+            const monthNames = {
+                jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+                may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9,
+                sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11,
+                dec: 12, december: 12
+            };
+            for (const value of values) {
+                const text = String(value || '').trim();
+                if (!text) continue;
+                const iso = text.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+                if (iso) return detentionDateKey(`${iso[1]}-${iso[2]}-${iso[3]}`);
+                const named = text.match(/\b(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s,-]+(20\d{2})\b/i);
+                if (named) {
+                    const month = monthNames[named[2].toLowerCase()];
+                    if (month) return detentionDateKey(`${named[3]}-${month}-${named[1]}`);
+                }
+            }
+            return '';
+        }
+
+        function getDetentionSalesEndDate(salesList) {
+            const snapshotDate = detentionDateKey(window._detentionSnapshotDate);
+            if (snapshotDate) {
+                const snapshotDay = Date.parse(`${snapshotDate}T00:00:00Z`);
+                return new Date(snapshotDay - 86400000).toISOString().slice(0, 10);
+            }
+            const latestSaleDate = (Array.isArray(salesList) ? salesList : [])
+                .reduce((latest, row) => {
+                    const date = detentionDateKey(row && (row.saleDate || row.receiptDate || row.date));
+                    return date && (!latest || date > latest) ? date : latest;
+                }, '');
+            if (latestSaleDate) return latestSaleDate;
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        }
+
         function buildDetentionSalesLookup(salesList, asOf) {
-            const asOfKey = detentionDateKey(asOf || new Date());
+            const rows = Array.isArray(salesList) ? salesList : [];
+            const asOfKey = detentionDateKey(asOf || getDetentionSalesEndDate(rows));
             const asOfDay = Date.parse(`${asOfKey}T00:00:00Z`);
             const start20Key = new Date(asOfDay - 19 * 86400000).toISOString().slice(0, 10);
             const start10Key = new Date(asOfDay - 9 * 86400000).toISOString().slice(0, 10);
             const start3Key = new Date(asOfDay - 2 * 86400000).toISOString().slice(0, 10);
-            const rows = Array.isArray(salesList) ? salesList : [];
             const quantityLookup = new Map();
+            const storeCoverage = new Map();
+            const datedRows = rows.filter(row => row && detentionDateKey(row.saleDate || row.receiptDate || row.date));
+            const observedStart = datedRows.reduce((start, row) => {
+                const date = detentionDateKey(row.saleDate || row.receiptDate || row.date);
+                return !start || date < start ? date : start;
+            }, '');
+            const observedEnd = datedRows.reduce((end, row) => {
+                const date = detentionDateKey(row.saleDate || row.receiptDate || row.date);
+                return !end || date > end ? date : end;
+            }, '');
             rows.forEach(row => {
                 if (!row) return;
                 const store = normalizeStoreCode(row.store || row.warehouseId || row.warehouse || '');
@@ -211,28 +260,60 @@
                 ].filter(Boolean)));
                 if (!store || !codes.length) return;
 
-                const qty = Number(row.quantity !== undefined ? row.quantity : row.monthlyQty) || 0;
+                const declaredStart = detentionDateKey(row.sourceCoverageStart);
+                const declaredEnd = detentionDateKey(row.sourceCoverageEnd);
+                const rowDate = detentionDateKey(row.saleDate || row.receiptDate || row.date);
+                const coverage = storeCoverage.get(store) || {
+                    startDate: '',
+                    endDate: '',
+                    sourceImported: true,
+                    hasDatedRows: false,
+                    hasMonthlyAverage: false,
+                    monthlyBaselineAvailable: false,
+                    sales3DayAvailable: false,
+                    sales7DayAvailable: false
+                };
+                const coverageStart = declaredStart || observedStart || rowDate;
+                const coverageEnd = declaredEnd || observedEnd || rowDate;
+                if (coverageStart && (!coverage.startDate || coverageStart < coverage.startDate)) coverage.startDate = coverageStart;
+                if (coverageEnd && (!coverage.endDate || coverageEnd > coverage.endDate)) coverage.endDate = coverageEnd;
+                coverage.hasDatedRows = coverage.hasDatedRows || Boolean(rowDate);
+                coverage.hasMonthlyAverage = coverage.hasMonthlyAverage || row.salesBasis === 'monthly-average';
+                storeCoverage.set(store, coverage);
+
+                const qty = Number(row.salesBasis === 'monthly-average'
+                    ? 0
+                    : (row.quantity !== undefined ? row.quantity : row.monthlyQty)) || 0;
                 codes.forEach(code => {
                     const key = `${store}__${code}`;
-                    quantityLookup.set(key, (quantityLookup.get(key) || 0) + qty);
+                    if (row.salesBasis !== 'monthly-average') {
+                        quantityLookup.set(key, (quantityLookup.get(key) || 0) + qty);
+                    }
                 });
             });
             const hasDatedRows = rows.some(row => row && detentionDateKey(row.saleDate || row.receiptDate || row.date));
+            const coveredDays = (start, end) => {
+                if (!start || !end || start > end) return 0;
+                return Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+            };
+            storeCoverage.forEach(coverage => {
+                coverage.coverageDays = coveredDays(coverage.startDate, coverage.endDate);
+                coverage.monthlyBaselineDays = coverage.endDate >= asOfKey && coverage.startDate <= start20Key
+                    ? 20
+                    : (coverage.endDate >= asOfKey && coverage.startDate <= start10Key ? 10 : 0);
+                coverage.monthlyBaselineAvailable = coverage.monthlyBaselineDays > 0 || coverage.hasMonthlyAverage;
+                coverage.sales3DayAvailable = coverage.hasDatedRows && coverage.endDate >= asOfKey && coverage.startDate <= start3Key;
+                coverage.sales7DayAvailable = coverage.hasDatedRows && coverage.endDate >= asOfKey && coverage.startDate <= new Date(asOfDay - 6 * 86400000).toISOString().slice(0, 10);
+            });
             const recentRows = hasDatedRows
                 ? rows.filter(row => {
                     const date = detentionDateKey(row.saleDate || row.receiptDate || row.date);
                     return date && date >= start20Key && date <= asOfKey;
                 })
                 : rows;
-            const activeDays = new Set(recentRows.map(row => detentionDateKey(row.saleDate || row.receiptDate || row.date)).filter(Boolean));
-            const activeDays10 = new Set(recentRows
-                .map(row => detentionDateKey(row.saleDate || row.receiptDate || row.date))
-                .filter(date => date && date >= start10Key && date <= asOfKey));
-            const coverageDays = hasDatedRows ? activeDays.size : 0;
-            const baselineDays = hasDatedRows
-                ? (coverageDays >= 20 ? 20 : (activeDays10.size >= 10 ? 10 : 0))
-                : 0;
-            const baselineStartKey = baselineDays === 20 ? start20Key : start10Key;
+            const overlapStart = observedStart && observedStart > start20Key ? observedStart : start20Key;
+            const overlapEnd = observedEnd && observedEnd < asOfKey ? observedEnd : asOfKey;
+            const coverageDays = hasDatedRows ? coveredDays(overlapStart, overlapEnd) : 0;
             const lookup = new Map();
 
             recentRows.forEach(row => {
@@ -245,23 +326,31 @@
                 ].filter(Boolean)));
                 if (!store || !codes.length) return;
 
-                const qty = Number(row.quantity !== undefined ? row.quantity : row.monthlyQty) || 0;
+                const coverage = storeCoverage.get(store);
+                const monthlyAverageRow = !date && row.salesBasis === 'monthly-average';
+                const qty = Number(monthlyAverageRow
+                    ? row.monthlyQty
+                    : (row.quantity !== undefined ? row.quantity : row.monthlyQty)) || 0;
                 const isIn3Days = hasDatedRows && date >= start3Key && date <= asOfKey;
-                const isInBaseline = !hasDatedRows || (baselineDays > 0 && date >= baselineStartKey && date <= asOfKey);
+                const isInBaseline = monthlyAverageRow || (hasDatedRows && coverage && coverage.monthlyBaselineAvailable &&
+                    date >= (coverage.monthlyBaselineDays === 20 ? start20Key : start10Key) && date <= asOfKey);
                 codes.forEach(code => {
                     const key = `${store}__${code}`;
                     const entry = lookup.get(key) || {
                         monthlyQty: 0,
-                        sales3DayQty: hasDatedRows ? 0 : undefined,
-                        sales7DayQty: hasDatedRows ? 0 : undefined,
+                        sales3DayQty: coverage && coverage.sales3DayAvailable ? 0 : undefined,
+                        sales7DayQty: coverage && coverage.sales7DayAvailable ? 0 : undefined,
                         monthlyRevenue: 0
                     };
                     if (isInBaseline) {
-                        entry.monthlyQty += hasDatedRows ? (qty * 30 / baselineDays) : qty;
-                        entry.monthlyRevenue += Number(row.monthlyRevenue || 0) * (hasDatedRows ? 30 / baselineDays : 1);
+                        const baselineDays = monthlyAverageRow ? 30 : coverage.monthlyBaselineDays;
+                        entry.monthlyQty += hasDatedRows && !monthlyAverageRow ? (qty * 30 / baselineDays) : qty;
+                        entry.monthlyRevenue += Number(row.monthlyRevenue || 0) *
+                            (hasDatedRows && !monthlyAverageRow ? 30 / baselineDays : 1);
                     }
-                    if (isIn3Days) entry.sales3DayQty += qty;
-                    if (hasDatedRows && date >= new Date(asOfDay - 6 * 86400000).toISOString().slice(0, 10) && date <= asOfKey) {
+                    if (isIn3Days && entry.sales3DayQty !== undefined) entry.sales3DayQty += qty;
+                    if (hasDatedRows && coverage && coverage.sales7DayAvailable &&
+                        date >= new Date(asOfDay - 6 * 86400000).toISOString().slice(0, 10) && date <= asOfKey) {
                         entry.sales7DayQty += qty;
                     }
                     lookup.set(key, entry);
@@ -272,51 +361,86 @@
                 const date = detentionDateKey(row && (row.saleDate || row.receiptDate || row.date));
                 return date && (!latest || date > latest) ? date : latest;
             }, '');
+            const activeStoreCoverage = Array.from(storeCoverage.entries())
+                .filter(([store]) => DETENTION_17_ACTIVE_STORES.includes(store))
+                .map(([, coverage]) => coverage);
             const status = {
                 hasDatedRows,
                 coverageDays,
-                baselineDays: hasDatedRows ? baselineDays : null,
+                baselineDays: hasDatedRows ? Math.max(0, ...Array.from(storeCoverage.values()).map(item => item.monthlyBaselineDays)) : null,
                 latestDate,
                 asOfDate: asOfKey,
+                coverageStart: observedStart,
+                coverageEnd: observedEnd,
                 sourceImported: rows.length > 0,
-                available: hasDatedRows ? baselineDays > 0 : rows.length > 0,
-                quantityAvailable: rows.length > 0
+                available: Array.from(storeCoverage.values()).some(item => item.monthlyBaselineAvailable),
+                salesSourceStores: activeStoreCoverage.length,
+                storesWithMonthlyCoverage: activeStoreCoverage.filter(item => item.monthlyBaselineAvailable).length,
+                quantityAvailable: rows.some(row => row && row.salesBasis !== 'monthly-average' && Number(row.quantity || 0) > 0),
+                storesWith3DayCoverage: activeStoreCoverage.filter(item => item.sales3DayAvailable).length,
+                storesWith7DayCoverage: activeStoreCoverage.filter(item => item.sales7DayAvailable).length
             };
             window._detentionSalesWindowStatus = status;
-            return { lookup, quantityLookup, status };
+            return { lookup, quantityLookup, storeCoverage, status };
         }
 
         window.getMtcMinimumStock = getMtcMinimumStock;
         window.isMtcStockPass = isMtcStockPass;
         window.detentionDateKey = detentionDateKey;
+        window.parseDetentionSnapshotDate = parseDetentionSnapshotDate;
+        window.getDetentionSalesEndDate = getDetentionSalesEndDate;
         window.buildDetentionSalesLookup = buildDetentionSalesLookup;
+
+        window.handleDetentionSnapshotDateChange = async function (value) {
+            const snapshotDate = detentionDateKey(value);
+            window._detentionSnapshotDate = snapshotDate;
+            await setDbMeta('detention_snapshot_date', snapshotDate);
+            const sales = await getDbAll('store_sales') || [];
+            buildDetentionSalesLookup(sales);
+            renderDetentionSalesWindowStatus();
+            await rebuildCustomizedDetentionSheet();
+        };
 
         function renderDetentionSalesWindowStatus() {
             const element = document.getElementById('detentionSalesWindowStatus');
             if (!element) return;
             const status = window._detentionSalesWindowStatus;
             if (!status) {
-                element.textContent = 'Import Onhand và Retail Sales Report để tạo báo cáo trong phiên này.';
+                element.textContent = 'Báo cáo dùng tồn On-hand; Sale bổ sung dữ liệu bán theo kho và mã hàng.';
                 element.className = 'rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3 text-xs text-slate-300';
                 return;
             }
             if (status.onhandAvailable === false && !status.sourceImported) {
-                element.textContent = 'Chưa có On-hand hoặc Sale trong phiên này; hãy tải lên ít nhất một nguồn dữ liệu để tính report.';
+                element.textContent = 'Chưa có On-hand hoặc Sale trong phiên này; hãy tải lên ít nhất một nguồn dữ liệu để tính báo cáo.';
                 element.className = 'rounded-xl border border-amber-700/60 bg-amber-950/30 px-4 py-3 text-xs text-amber-200';
                 return;
             }
             if (!status.sourceImported) {
-                element.textContent = 'Đang tính từ On-hand. Sale là tùy chọn; khi có, tổng quantity Sale theo kho và mã sản phẩm sẽ được cộng vào quantity report, không lọc ngày.';
+                element.textContent = 'Đang tính tồn và KPI từ On-hand. Sale là tùy chọn; Sale không được cộng vào tồn vật lý.';
                 element.className = 'rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3 text-xs text-slate-300';
                 return;
             }
             if (status.onhandAvailable === false) {
-                element.textContent = 'Chưa có On-hand; report dùng tổng quantity Sale theo kho và mã sản phẩm, không lọc ngày.';
+                element.textContent = 'Chưa có On-hand; dữ liệu Sale chỉ được dùng cho các chỉ số doanh số, không thay thế tồn vật lý.';
                 element.className = 'rounded-xl border border-amber-700/60 bg-amber-950/30 px-4 py-3 text-xs text-amber-200';
                 return;
             }
-            element.textContent = `Report cộng tổng quantity Sale theo kho và mã sản phẩm, không lọc ngày • Ngày cuối trong dữ liệu: ${status.latestDate || '—'}`;
-            element.className = 'rounded-xl border border-emerald-700/50 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-200';
+            const snapshotDate = detentionDateKey(window._detentionSnapshotDate);
+            const cutoff = status.asOfDate || status.latestDate || '—';
+            const incompleteRules = [];
+            if (status.storesWithMonthlyCoverage < status.salesSourceStores) incompleteRules.push('bình quân tháng');
+            if (status.storesWith3DayCoverage < status.salesSourceStores) incompleteRules.push('3 ngày');
+            if (status.storesWith7DayCoverage < status.salesSourceStores) incompleteRules.push('7 ngày');
+            const coverageText = status.hasDatedRows
+                ? `Sale có dữ liệu tại ${status.salesSourceStores} store; kỳ bình quân tháng: ${status.storesWithMonthlyCoverage}, 3 ngày: ${status.storesWith3DayCoverage}, 7 ngày: ${status.storesWith7DayCoverage} store. Ngày giao dịch quan sát được: ${status.coverageStart || '—'} đến ${status.coverageEnd || '—'}`
+                : 'Nguồn Sale không có ngày giao dịch; không thể xác định kỳ 3/7 ngày.';
+            const warningText = incompleteRules.length
+                ? ` Kỳ ${incompleteRules.join('/')} ngày chưa đủ dữ liệu.`
+                : ' Ngày không có giao dịch trong khoảng quan sát không thể xác minh từ file.';
+            element.textContent = `Tồn và KPI dựa trên On-hand; Sale không làm tăng tồn vật lý. Ngày chốt tồn: ${snapshotDate || '—'} • Kỳ Sale tính đến: ${cutoff}. ${coverageText}.${warningText}`;
+            element.className = incompleteRules.length === 0
+                ? 'rounded-xl border border-emerald-700/50 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-200'
+                : 'rounded-xl border border-amber-700/60 bg-amber-950/30 px-4 py-3 text-xs text-amber-200';
         }
         window.isStoreOpenByMask = isStoreOpenByMask;
 
@@ -647,9 +771,9 @@
             const onhandDataAvailable = storesWithSoh.size > 0;
             salesLookup.status.onhandAvailable = onhandDataAvailable;
             const saleQuantityMap = {};
+            salesLookup.storeCoverage.forEach((coverage, store) => storesWithSale.add(store));
             salesLookup.quantityLookup.forEach((quantity, key) => {
                 saleQuantityMap[key] = quantity;
-                storesWithSale.add(key.slice(0, key.indexOf('__')));
             });
             salesLookup.lookup.forEach((value, key) => {
                 saleMap[key] = value.monthlyQty;
@@ -703,6 +827,23 @@
                         monthlyQty = saleMap[k2];
                     }
                     const salePeriod = salePeriods[k1] || (k2 ? salePeriods[k2] : null);
+                    const saleCoverage = salesLookup.storeCoverage.get(store.dept);
+                    const sales3DayQty = salePeriod
+                        ? salePeriod.sales3DayQty
+                        : (saleCoverage && saleCoverage.sales3DayAvailable ? 0 : undefined);
+                    const sales7DayQty = salePeriod
+                        ? salePeriod.sales7DayQty
+                        : (saleCoverage && saleCoverage.sales7DayAvailable ? 0 : undefined);
+                    const salesWindowAvailable = !storeSalesSourceAvailable
+                        ? undefined
+                        : (ruleType === '7days'
+                            ? Boolean(saleCoverage && saleCoverage.sales7DayAvailable)
+                            : (ruleType === '3days' ? Boolean(saleCoverage && saleCoverage.sales3DayAvailable) : undefined));
+                    const monthlyBaselineAvailable = !storeSalesSourceAvailable
+                        ? undefined
+                        : Boolean(saleCoverage && saleCoverage.monthlyBaselineAvailable);
+                    const calculationAvailable = !storeSalesSourceAvailable ||
+                        (ruleType === 'current' ? monthlyBaselineAvailable !== false : salesWindowAvailable !== false);
 
                     // Tra cứu tồn kho thực tế từ SOH upload
                     let qty = 0;
@@ -720,7 +861,6 @@
                         const amtVal = sohAmountMap[k1] || (k2 ? sohAmountMap[k2] : 0) || 0;
                         if (amtVal > 0) qty = amtVal;
                     }
-                    qty += salesQty;
 
                     qty = Math.round(qty * 100) / 100;
                     monthlyQty = Math.round(monthlyQty * 10) / 10;
@@ -734,8 +874,9 @@
                         isGram,
                         cat5Pct,
                         salesDataAvailable,
-                        sales3DayQty: salePeriod && salePeriod.sales3DayQty,
-                        sales7DayQty: salePeriod && salePeriod.sales7DayQty
+                        salesWindowAvailable,
+                        sales3DayQty,
+                        sales7DayQty
                     };
                     const minCurrent = getMtcMinimumStock(saleRuleItem, monthlyQty, 'current', qty);
                     const min3Days = getMtcMinimumStock(saleRuleItem, monthlyQty, '3days', qty);
@@ -763,11 +904,15 @@
                         region: isHana ? 'HANA' : 'SGN',
                         isOpen: isOpen,
                         qty: qty,
+                        salesQtyTotal: salesQty,
                         onhandDataAvailable: storeOnhandDataAvailable,
                         salesSourceAvailable: storeSalesSourceAvailable,
                         monthlyQty: monthlyQty,
-                        sales3DayQty: salePeriod && salePeriod.sales3DayQty,
-                        sales7DayQty: salePeriod && salePeriod.sales7DayQty,
+                        monthlyBaselineAvailable,
+                        salesWindowAvailable,
+                        calculationAvailable,
+                        sales3DayQty,
+                        sales7DayQty,
                         salesDataAvailable,
                         chainTotalQty: chainTotalQty,
                         minCurrent: minCurrent,
@@ -1250,7 +1395,7 @@
                     }
 
                     // 2. Kho / Store / Warehouse ID (Luôn ưu tiên cột Warehouse hơn cột Site)
-                    if (/^(warehouse\s*id|warehouse|store|kho|kho\s*store|chi\s*nhánh|mã\s*kho|mã\s*cửa\s*hàng)$/i.test(hClean)) {
+                    if (/^(warehouse\s*id|warehouse|store|retail\s*store\s*id|kho|kho\s*store|chi\s*nhánh|mã\s*kho|mã\s*cửa\s*hàng)$/i.test(hClean)) {
                         colMap.store = cIdx;
                         score += 30;
                     } else if (/^(site|mã\s*site)$/i.test(hClean)) {
@@ -1301,7 +1446,9 @@
                     // 5. Ngành hàng / Quầy / Department / Group (Col 4 in OH file: Dept) & Purchasing Status (Col 5)
                     if (/^(purchasing\s*status|trạng\s*thái\s*mua|status)$/i.test(hClean)) {
                         if (colMap.purchStatus === undefined) { colMap.purchStatus = cIdx; score += 10; }
-                    } else if (/^(dept|group|department\s*name|category\s*name\s*level\s*1|dept\s*name|ngành\s*hàng|section\s*name|quầy)$/i.test(hClean)) {
+                    } else if (fileType === 'sale' && /^(posting\s*status|transaction\s*status)$/i.test(hClean)) {
+                        if (colMap.postingStatus === undefined) { colMap.postingStatus = cIdx; score += 10; }
+                    } else if (/^(dept|department|group|department\s*name|category\s*name\s*level\s*1|dept\s*name|ngành\s*hàng|section\s*name|quầy)$/i.test(hClean)) {
                         if (colMap.dept === undefined) { colMap.dept = cIdx; score += 12; }
                     } else if ((hClean.includes('department name') || hClean.includes('ngành hàng') || hClean.includes('section name')) && !isCustOrTrans) {
                         if (colMap.dept === undefined) { colMap.dept = cIdx; score += 6; }
@@ -1663,7 +1810,7 @@
             store_mtc: null,
             store_customized: null
         };
-        const DETENTION_CUSTOMIZED_CALCULATION_VERSION = '2026-11-02-sales-quantity-v4';
+        const DETENTION_CUSTOMIZED_CALCULATION_VERSION = '2026-11-04-detention-source-separation-v5';
         let customizedSheetLoadPromise = null;
 
         function openDetentionDb() {
@@ -1783,11 +1930,11 @@
 
         async function setDbBatch(storeName, items) {
             const arr = Array.isArray(items) ? items : [];
-            if (window._detentionMemCache) {
-                window._detentionMemCache[storeName] = arr;
-            }
             const db = await openDetentionDb();
-            if (!db) return true;
+            if (!db) {
+                if (window._detentionMemCache) window._detentionMemCache[storeName] = arr;
+                return true;
+            }
 
             // Lưu theo chunk 25,000 bản ghi vào store_meta để tốc độ lưu 190,000 dòng < 0.5 giây
             if (db.objectStoreNames.contains('store_meta')) {
@@ -1806,7 +1953,10 @@
                         const slice = arr.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
                         metaStore.put({ key: `chunk_data__${storeName}__${c}`, items: slice });
                     }
-                    tx.oncomplete = () => resolve(true);
+                    tx.oncomplete = () => {
+                        if (window._detentionMemCache) window._detentionMemCache[storeName] = arr;
+                        resolve(true);
+                    };
                     tx.onerror = () => reject(tx.error);
                 });
             }
@@ -1816,7 +1966,10 @@
                 const store = tx.objectStore(storeName);
                 store.clear();
                 arr.forEach(item => store.add(item));
-                tx.oncomplete = () => resolve(true);
+                tx.oncomplete = () => {
+                    if (window._detentionMemCache) window._detentionMemCache[storeName] = arr;
+                    resolve(true);
+                };
                 tx.onerror = () => reject(tx.error);
             });
         }
@@ -1871,12 +2024,15 @@
             if (typeof DETENTION_MASTER_CATALOG === 'object' && DETENTION_MASTER_CATALOG !== null) {
                 Object.keys(DETENTION_MASTER_CATALOG).forEach(key => delete DETENTION_MASTER_CATALOG[key]);
             }
+            window._detentionSnapshotDate = '';
 
             if (updateUi) {
                 ['mgrSohFileInput', 'mgrSaleFileInput', 'mgrMappingFileInput', 'mgrDetentionFileInput', 'mgrMasterDataFileInput', 'sohFileInput', 'saleFileInput'].forEach(id => {
                     const input = document.getElementById(id);
                     if (input) input.value = '';
                 });
+                const snapshotInput = document.getElementById('detentionSnapshotDate');
+                if (snapshotInput) snapshotInput.value = '';
                 ['badgeFileSohStatus', 'badgeFileSaleStatus', 'badgeFileMappingStatus', 'badgeFileDetentionStatus', 'badgeFileMasterStatus'].forEach(id => {
                     const badge = document.getElementById(id);
                     if (badge) {
@@ -1889,28 +2045,27 @@
 
             const db = await openDetentionDb();
             if (db) {
-                const stores = ['store_onhand', 'store_sales', 'store_mtc', 'store_customized', 'store_meta']
-                    .filter(name => db.objectStoreNames.contains(name));
-                if (stores.length) {
-                    await new Promise((resolve, reject) => {
-                        const tx = db.transaction(stores, 'readwrite');
-                        stores.forEach(name => tx.objectStore(name).clear());
-                        tx.oncomplete = () => resolve();
-                        tx.onerror = () => reject(tx.error || new Error('Unable to clear Detention session data.'));
-                        tx.onabort = () => reject(tx.error || new Error('Clearing Detention session data was aborted.'));
-                    });
+                try {
+                    const stores = ['store_onhand', 'store_sales', 'store_mtc', 'store_customized', 'store_meta']
+                        .filter(name => db.objectStoreNames.contains(name));
+                    if (stores.length) {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction(stores, 'readwrite');
+                            stores.forEach(name => tx.objectStore(name).clear());
+                            tx.oncomplete = () => resolve();
+                            tx.onerror = () => reject(tx.error || new Error('Unable to clear Detention session data.'));
+                            tx.onabort = () => reject(tx.error || new Error('Clearing Detention session data was aborted.'));
+                        });
+                    }
+                } finally {
                     db.close();
                 }
             }
-            try {
-                Object.keys(localStorage).forEach(key => {
-                    if (key.startsWith('quickapp_detention_') || key.startsWith('detention_file_')) {
-                        localStorage.removeItem(key);
-                    }
-                });
-            } catch (error) {
-                console.error('Unable to clear legacy Detention browser data:', error);
-            }
+            Object.keys(localStorage).forEach(key => {
+                if (key.startsWith('quickapp_detention_') || key.startsWith('detention_file_')) {
+                    localStorage.removeItem(key);
+                }
+            });
             computeDynamicStoreProfiles([]);
             if (updateUi) {
                 await updateDbRecordCounts();
@@ -1925,7 +2080,13 @@
             } catch (error) {
                 console.error('Unable to inspect Detention session state:', error);
             }
-            if (active) return;
+            if (active) {
+                const savedSnapshot = await getDbMeta('detention_snapshot_date');
+                window._detentionSnapshotDate = detentionDateKey(savedSnapshot && savedSnapshot.value);
+                const snapshotInput = document.getElementById('detentionSnapshotDate');
+                if (snapshotInput) snapshotInput.value = window._detentionSnapshotDate;
+                return;
+            }
             await clearDetentionSessionData();
             try {
                 sessionStorage.setItem(DETENTION_SESSION_KEY, 'active');
@@ -2872,10 +3033,11 @@
             const saleQuantityMap = {};
             const salesLookup = buildDetentionSalesLookup(saleList);
             salesLookup.status.onhandAvailable = storesWithSoh.size > 0;
+            const salesSourceImported = salesLookup.status.sourceImported;
 
+            salesLookup.storeCoverage.forEach((coverage, store) => storesWithSale.add(store));
             salesLookup.quantityLookup.forEach((quantity, key) => {
                 saleQuantityMap[key] = quantity;
-                storesWithSale.add(key.slice(0, key.indexOf('__')));
             });
             salesLookup.lookup.forEach((sale, key) => {
                 const store = key.slice(0, key.indexOf('__'));
@@ -3022,7 +3184,18 @@
                     const salesQtyTotal = saleQuantityMap[k1] !== undefined
                         ? saleQuantityMap[k1]
                         : (k2 && saleQuantityMap[k2] !== undefined ? saleQuantityMap[k2] : 0);
-                    qty += salesQtyTotal;
+                    const saleCoverage = salesLookup.storeCoverage.get(store.dept);
+                    const monthlyBaselineAvailable = !salesSourceImported
+                        ? undefined
+                        : Boolean(saleCoverage && saleCoverage.monthlyBaselineAvailable);
+                    const ruleType = itemDef.ruleType || '';
+                    const salesWindowAvailable = !salesSourceImported
+                        ? undefined
+                        : (ruleType === '3days'
+                            ? Boolean(saleCoverage && saleCoverage.sales3DayAvailable)
+                            : (ruleType === '7days'
+                                ? Boolean(saleCoverage && saleCoverage.sales7DayAvailable)
+                                : undefined));
 
                     let monthlyQty = 0;
                     let monthlyRev = 0;
@@ -3035,10 +3208,14 @@
                     }
                     const sales3DayQty = sale3DayMap[k1] !== undefined
                         ? sale3DayMap[k1]
-                        : (k2 ? sale3DayMap[k2] : undefined);
+                        : (k2 && sale3DayMap[k2] !== undefined
+                            ? sale3DayMap[k2]
+                            : (salesWindowAvailable === true && ruleType === '3days' ? 0 : undefined));
                     const sales7DayQty = sale7DayMap[k1] !== undefined
                         ? sale7DayMap[k1]
-                        : (k2 ? sale7DayMap[k2] : undefined);
+                        : (k2 && sale7DayMap[k2] !== undefined
+                            ? sale7DayMap[k2]
+                            : (salesWindowAvailable === true && ruleType === '7days' ? 0 : undefined));
 
                     const hasStoreRecord = (sohMap[k1] !== undefined || (k2 && sohMap[k2] !== undefined) || saleQuantityMap[k1] !== undefined || (k2 && saleQuantityMap[k2] !== undefined));
                     const chainTotalQty = (sohChainTotalMap[itmKey] || 0) + (aliasKey && aliasKey !== itmKey ? (sohChainTotalMap[aliasKey] || 0) : 0);
@@ -3101,7 +3278,8 @@
                                 cat5Pct: itemDef.cat5Pct,
                                 sales3DayQty,
                                 sales7DayQty,
-                                salesDataAvailable
+                                salesDataAvailable,
+                                salesWindowAvailable
                             },
                             monthlyQty,
                             itemDef.ruleType || '3days',
@@ -3117,6 +3295,10 @@
                     const ratePercent = salesDataAvailable
                         ? (minStock > 0 ? ((qty / minStock) * 100).toFixed(1) : (qty > 0 ? '100.0' : '0.0'))
                         : '—';
+                    const calculationAvailable = !salesSourceAvailable ||
+                        (itemDef.isMtc
+                            ? (ruleType === 'current' ? monthlyBaselineAvailable !== false : salesWindowAvailable !== false)
+                            : monthlyBaselineAvailable !== false);
                     const isImportVendor = /import|nhập khẩu|wine|cheese|europe|france|australia/i.test(`${sohMeta.cat2 || ''} ${sohMeta.cat3 || ''} ${resolvedName}`);
 
                     let statusCode = '';
@@ -3134,12 +3316,18 @@
                         statusLabel = 'THIẾU DỮ LIỆU ONHAND/SALE';
                         detailedStatus = 'Missing Onhand or recent sales data';
                         badgeClass = 'bg-slate-800 text-slate-400 border border-slate-700';
+                    } else if (!calculationAvailable) {
+                        statusCode = 'SALES_PERIOD_INCOMPLETE';
+                        statusLabel = 'KỲ SALE CHƯA ĐỦ DỮ LIỆU';
+                        detailedStatus = 'Sales period incomplete';
+                        badgeClass = 'bg-amber-500/20 text-amber-400 border border-amber-500/30';
                     } else if (itemDef.isMtc
                         ? isMtcStockPass({
                             ...itemDef,
                             sales3DayQty,
                             sales7DayQty,
-                            salesDataAvailable
+                            salesDataAvailable,
+                            salesWindowAvailable
                         }, monthlyQty, qty, itemDef.ruleType || '3days')
                         : qty > 0 && (monthlyQty === 0 || qty >= minStock)) {
                         statusCode = 'PASS';
@@ -3200,13 +3388,16 @@
                         qty: qty,
                         onhandQty: onhandQty,
                         salesQtyTotal: salesQtyTotal,
+                        reportQty: onhandQty + salesQtyTotal,
                         onhandDataAvailable,
                         salesSourceAvailable,
                         clQty: clQty,
                         monthlyQty: monthlyQty,
                         sales3DayQty,
                         sales7DayQty,
+                        salesWindowAvailable,
                         salesDataAvailable,
+                        calculationAvailable,
                         monthlyRevenue: monthlyRev,
                         chainTotalQty: chainTotalQty,
                         minStock: minStock,
@@ -3229,7 +3420,7 @@
             retailStores.forEach(st => {
                 const isHana = st.region === 'HANA' || /RGSTBP|RGSVLB|RGSHN|SHANAMTP|SHANAROC/i.test(st.dept);
                 const storeRows = (customizedSheet || []).filter(r => r.store === st.dept);
-                const openRows = storeRows.filter(r => r.isOpen);
+                const openRows = storeRows.filter(r => r.isOpen && r.calculationAvailable !== false);
 
                 if (openRows.length === 0 || openRows.every(r => r.salesDataAvailable === false)) {
                     profiles[st.dept] = {
@@ -3545,11 +3736,12 @@
             const totalSku = currentFilteredCustomized.length;
             const totalSoh = currentFilteredCustomized.reduce((acc, x) => acc + Number(x.qty || 0), 0);
             const totalSales = currentFilteredCustomized.reduce((acc, x) => acc + Number(x.monthlyQty || 0), 0);
-            const passCount = currentFilteredCustomized.filter(x => x.statusCode === 'PASS').length;
+            const evaluableRows = currentFilteredCustomized.filter(x => x.calculationAvailable !== false);
+            const passCount = evaluableRows.filter(x => x.statusCode === 'PASS').length;
             const warnCount = currentFilteredCustomized.filter(x => x.statusCode === 'WARN').length;
             const oosCount = currentFilteredCustomized.filter(x => x.statusCode === 'OOS').length;
             const chainStockCount = currentFilteredCustomized.filter(x => x.statusCode === 'CHAIN_HAS').length;
-            const detentionRate = totalSku > 0 ? ((passCount / totalSku) * 100).toFixed(1) : '0.0';
+            const detentionRate = evaluableRows.length > 0 ? ((passCount / evaluableRows.length) * 100).toFixed(1) : '0.0';
 
             const elSku = document.getElementById('customizedStatTotalSku');
             if (elSku) elSku.innerText = totalSku.toLocaleString();
@@ -3601,8 +3793,8 @@
                         const salesQtyLabel = row.salesSourceAvailable === false ? '—' : Number(row.salesQtyTotal || 0).toLocaleString();
                         const reportQtyLabel = Number(row.qty || 0).toLocaleString();
                         const monthlyQtyLabel = row.salesSourceAvailable === false ? '—' : Number(row.monthlyQty || 0).toLocaleString();
-                        const minStockLabel = row.salesDataAvailable === false ? '—' : Number(row.minStock || 0).toLocaleString();
-                        const rateLabel = row.salesDataAvailable === false ? '—' : `${row.ratePercent}%`;
+                        const minStockLabel = row.salesDataAvailable === false || row.calculationAvailable === false ? '—' : Number(row.minStock || 0).toLocaleString();
+                        const rateLabel = row.salesDataAvailable === false || row.calculationAvailable === false ? '—' : `${row.ratePercent}%`;
                         html += `
                     <tr class="hover:bg-slate-900/60 transition-colors">
                         <td class="py-2.5 px-3 text-center text-slate-500 font-mono">${rowNum}</td>
@@ -3617,7 +3809,7 @@
                         <td class="py-2.5 px-3 text-right font-black ${row.qty === 0 ? 'text-rose-400' : 'text-white'}">${reportQtyLabel}</td>
                         <td class="py-2.5 px-3 text-right font-bold ${row.salesSourceAvailable === false ? 'text-slate-400' : 'text-sky-400'}">${monthlyQtyLabel}</td>
                         <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${minStockLabel}</td>
-                        <td class="py-2.5 px-3 text-right font-mono font-bold ${row.salesDataAvailable === false ? 'text-slate-400' : (row.statusCode === 'PASS' ? 'text-emerald-400' : (row.statusCode === 'NO_TRANSACTION' || row.statusCode === 'NOT_OPEN' ? 'text-slate-400' : 'text-rose-400'))}">${rateLabel}</td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold ${row.salesDataAvailable === false || row.calculationAvailable === false ? 'text-slate-400' : (row.statusCode === 'PASS' ? 'text-emerald-400' : (row.statusCode === 'NO_TRANSACTION' || row.statusCode === 'NOT_OPEN' ? 'text-slate-400' : 'text-rose-400'))}">${rateLabel}</td>
                         <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[9px] font-bold ${row.badgeClass}">${row.statusLabel}</span></td>
                     </tr>`;
                     });
@@ -3749,11 +3941,12 @@
                 'ĐVT': x.unit,
                 'Tồn Khả Dụng (SOH)': x.onhandDataAvailable === false ? '' : x.onhandQty,
                 'Tồn Kho Trung Tâm (CL)': x.onhandDataAvailable === false ? '' : (x.clQty || 0),
-                'Sale quantity (all dates)': x.salesSourceAvailable === false ? '' : x.salesQtyTotal,
-                'Quantity report (SOH + Sale)': x.qty,
-                'Bán TB Tháng': x.salesSourceAvailable === false ? '' : x.monthlyQty,
-                'Định Mức Min': x.salesDataAvailable === false ? '' : x.minStock,
-                'Tỷ Lệ Tồn (%)': x.salesDataAvailable === false ? '' : x.ratePercent,
+                'Sale quantity (source units; informational)': x.salesSourceAvailable === false ? '' : x.salesQtyTotal,
+                'Quantity including Sale (reference only)': x.reportQty,
+                'Bán TB Tháng': x.monthlyBaselineAvailable === false ? '' : x.monthlyQty,
+                'Kỳ tính Sale khả dụng': x.calculationAvailable === false ? 'NO' : 'YES',
+                'Định Mức Min': x.salesDataAvailable === false || x.calculationAvailable === false ? '' : x.minStock,
+                'Tỷ Lệ Tồn (%)': x.salesDataAvailable === false || x.calculationAvailable === false ? '' : x.ratePercent,
                 'Phân Loại 10 Trạng Thái': x.detailedStatus || x.statusLabel,
                 'Trạng Thái Detention': x.statusLabel
             }));
@@ -3989,9 +4182,23 @@
             });
 
             const monthlyRevenue = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyRevenue || 0), 0);
-            const monthlyQty = currentFilteredSale.reduce((acc, x) => acc + Number(x.monthlyQty || 0), 0);
+            const monthlyQty = currentFilteredSale.reduce((acc, x) => acc +
+                Number(x.salesBasis === 'monthly-average' ? x.monthlyQty : (x.quantity !== undefined ? x.quantity : x.monthlyQty)), 0);
             const activeItemsCount = currentFilteredSale.length;
             const activeStoresCount = Array.from(new Set(currentFilteredSale.map(x => x.store).filter(Boolean))).length;
+            const qtyLabel = document.getElementById('saleStatQtyLabel');
+            const revenueLabel = document.getElementById('saleStatRevenueLabel');
+            const usesSourceAmounts = currentFilteredSale.some(x => x.salesBasis && x.salesBasis !== 'monthly-average');
+            if (qtyLabel) {
+                qtyLabel.innerText = usesSourceAmounts
+                    ? 'Sản lượng theo dữ liệu nguồn'
+                    : 'Sản lượng bán trung bình tháng';
+            }
+            if (revenueLabel) {
+                revenueLabel.innerText = usesSourceAmounts
+                    ? 'Doanh số theo dữ liệu nguồn'
+                    : 'Doanh số bán trung bình tháng';
+            }
 
             // Update Stat Cards
             const elRev = document.getElementById('saleStatMonthlyRevenue');
@@ -4040,7 +4247,7 @@
                         <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">${item.dept || 'N/A'}</span></td>
                         <td class="py-2.5 px-3 text-center font-bold text-amber-400">${item.store || '--'}</td>
                         <td class="py-2.5 px-3 text-center text-slate-400 uppercase text-[10px]">${item.unit || 'PCS'}</td>
-                        <td class="py-2.5 px-3 text-right font-black text-white">${Number(item.monthlyQty || 0).toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right font-black text-white">${Number(item.salesBasis === 'monthly-average' ? item.monthlyQty : (item.quantity !== undefined ? item.quantity : item.monthlyQty)).toLocaleString()}</td>
                         <td class="py-2.5 px-3 text-right font-bold text-sky-400 font-mono">${Number(item.monthlyRevenue || 0).toLocaleString()} đ</td>
                         <td class="py-2.5 px-3 text-center">
                             <div class="flex items-center gap-1.5 justify-center">
@@ -4230,10 +4437,11 @@
                     return true;
                 });
                 const openItems = storeItems.filter(it => it.isOpen);
-                const hasSalesData = openItems.length > 0 && openItems.every(it => it.salesDataAvailable !== false);
+                const evaluableItems = openItems.filter(it => it.calculationAvailable !== false);
+                const hasSalesData = evaluableItems.length > 0 && evaluableItems.every(it => it.salesDataAvailable !== false);
 
                 let passCount = 0;
-                openItems.forEach(it => {
+                evaluableItems.forEach(it => {
                     const qty = Number(it.qty || 0);
                     // Chuẩn công thức Excel AGM MTC: IF(SOH >= Min_Stock, "Stock detention") hoặc hàng mới sale=0 có tồn
                     const isPass = isMtcStockPass(it, it.monthlyQty, qty, currentMtcRule);
@@ -4242,7 +4450,7 @@
                     }
                 });
 
-                const passRate = hasSalesData ? Number(((passCount / openItems.length) * 100).toFixed(1)) : null;
+                const passRate = hasSalesData ? Number(((passCount / evaluableItems.length) * 100).toFixed(1)) : null;
                 const kpi = hasSalesData ? getMtcKpiBonus(passRate) : { bonus: 'Thiếu dữ liệu Onhand/sale', color: 'text-slate-400' };
 
                 return {
@@ -4251,7 +4459,7 @@
                     region: isHana ? 'HANA' : 'SGN',
                     passRate: passRate,
                     passCount: passCount,
-                    openCount: openItems.length,
+                    openCount: evaluableItems.length,
                     kpiBonus: kpi.bonus,
                     kpiColor: kpi.color
                 };
@@ -4324,11 +4532,11 @@
                         const minStock = resolveMtcMinStockForItem(item, currentMtcRule);
                         const qty = Number(item.qty || 0);
                         const minVal = Number(minStock || 0);
-                        const ratePercent = item.salesDataAvailable === false
+                        const ratePercent = item.salesDataAvailable === false || item.calculationAvailable === false
                             ? '—'
                             : (minVal > 0 ? ((qty / minVal) * 100).toFixed(1) : (qty > 0 ? '100.0' : '0.0'));
                         const qtyLabel = item.salesDataAvailable === false ? '—' : qty.toLocaleString();
-                        const minStockLabel = item.salesDataAvailable === false ? '—' : Number(minStock).toLocaleString();
+                        const minStockLabel = item.salesDataAvailable === false || item.calculationAvailable === false ? '—' : Number(minStock).toLocaleString();
 
                         const openBadge = item.isOpen
                             ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">MỞ BÁN (YES)</span>`
@@ -4345,6 +4553,9 @@
                         } else if (item.salesDataAvailable === false) {
                             statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700">Thiếu dữ liệu Onhand/sale</span>`;
                             statusText = 'Missing Onhand or recent sales data';
+                        } else if (item.calculationAvailable === false) {
+                            statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">Kỳ Sale chưa đủ dữ liệu</span>`;
+                            statusText = 'Sales period incomplete';
                         } else if (item.monthlyQty === 0 && qty === 0) {
                             statusBadge = `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700">No transaction</span>`;
                             statusText = 'No transaction';
@@ -4379,7 +4590,7 @@
                         <td class="py-2.5 px-3 text-center">${openBadge}</td>
                         <td class="py-2.5 px-3 text-right font-black ${item.salesDataAvailable === false ? 'text-slate-400' : (qty === 0 && item.isOpen ? 'text-rose-500' : 'text-slate-900 dark:text-white')}">${qtyLabel} <span class="text-[9px] font-normal text-slate-400 uppercase">${item.unit}</span></td>
                         <td class="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400 font-bold">${minStockLabel}</td>
-                        <td class="py-2.5 px-3 text-right font-mono font-bold ${item.salesDataAvailable === false ? 'text-slate-400' : (isPass ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500')}">${item.isOpen ? (item.salesDataAvailable === false ? '—' : `${ratePercent}%`) : '--'}</td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold ${item.salesDataAvailable === false || item.calculationAvailable === false ? 'text-slate-400' : (isPass ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500')}">${item.isOpen ? (item.salesDataAvailable === false || item.calculationAvailable === false ? '—' : `${ratePercent}%`) : '--'}</td>
                         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
                     </tr>`;
                     });
@@ -4486,20 +4697,14 @@
                 }
             });
 
+            const salesLookup = buildDetentionSalesLookup(saleList);
             const saleMap = {};
-            (saleList || []).forEach(r => {
-                const st = normalizeStoreCode(r.store);
-                const codes = Array.from(new Set([
-                    String(r.itemNo || '').trim().toUpperCase(),
-                    String(r.combinedCode || r.mappingNo || '').trim().toUpperCase()
-                ].filter(Boolean)));
-                if (st && codes.length && !CENTRAL_WAREHOUSES.has(st)) {
-                    const quantity = Number(r.quantity !== undefined ? r.quantity : r.monthlyQty) || 0;
-                    codes.forEach(code => {
-                        const key = `${st}__${code}`;
-                        saleMap[key] = (saleMap[key] || 0) + quantity;
-                    });
-                }
+            const saleQuantityMap = {};
+            salesLookup.lookup.forEach((value, key) => {
+                saleMap[key] = value.monthlyQty;
+            });
+            salesLookup.quantityLookup.forEach((value, key) => {
+                saleQuantityMap[key] = value;
             });
 
             const items = [];
@@ -4512,12 +4717,17 @@
                 const storeIdx = DETENTION_17_ACTIVE_STORES.indexOf(store.dept);
                 catalogList.forEach(catItem => {
                     const k = `${store.dept}__${catItem.id}`;
-                    const hasStoreRecord = (sohMap[k] !== undefined || saleMap[k] !== undefined);
+                    const hasStoreRecord = (sohMap[k] !== undefined || saleQuantityMap[k] !== undefined);
                     const soh = sohMap[k] || 0;
                     const sale = saleMap[k] || 0;
-                    const reportQty = soh + sale;
+                    const totalSaleQty = saleQuantityMap[k] || 0;
+                    const reportQty = soh;
+                    const quantityWithSale = soh + totalSaleQty;
                     const clQty = clQtyMap[catItem.id] || 0;
                     const chainQty = chainQtyMap[catItem.id] || 0;
+                    const saleCoverage = salesLookup.storeCoverage.get(store.dept);
+                    const monthlyBaselineAvailable = Boolean(saleCoverage && saleCoverage.monthlyBaselineAvailable);
+                    const salesSourceAvailable = Boolean(saleCoverage);
 
                     const isBaseline = TOP_4CATS_CATALOG.some(b => b.id.toUpperCase() === catItem.id);
                     const tcMask = TC_OPEN_MASK_BY_CODE[catItem.id];
@@ -4538,6 +4748,7 @@
 
                     let detailedStatus = 'No transaction';
                     if (!isOpen) detailedStatus = 'Not open';
+                    else if (salesSourceAvailable && !monthlyBaselineAvailable) detailedStatus = 'Sales period incomplete';
                     else if (reportQty > 0 && (sale === 0 || reportQty >= minStock || ratioNum >= (cat5Pct * 100))) detailedStatus = 'Stock detention';
                     else if (reportQty > 0) detailedStatus = 'Not enough min';
                     else if (reportQty === 0 && (clQty > 0 || chainQty > 0)) {
@@ -4558,8 +4769,11 @@
                         isOpen: isOpen,
                         soh: soh,
                         reportQty: reportQty,
+                        quantityWithSale: quantityWithSale,
                         clQty: clQty,
                         sale: sale,
+                        salesQtyTotal: totalSaleQty,
+                        monthlyBaselineAvailable,
                         minStock: minStock,
                         ratioNum: ratioNum,
                         detailedStatus: detailedStatus
@@ -4580,12 +4794,18 @@
             const storeRankingEl = document.getElementById('topCatStoreRankingGrid');
             if (storeRankingEl) {
                 const stStats = retailStores.map(st => {
-                    const stOpen = items.filter(x => x.store === st.dept && x.isOpen && (selectedDept === 'ALL' || x.cat === selectedDept));
+                    const stOpen = items.filter(x => x.store === st.dept && x.isOpen && x.detailedStatus !== 'Sales period incomplete' && (selectedDept === 'ALL' || x.cat === selectedDept));
                     const stPass = stOpen.filter(x => x.detailedStatus === 'Stock detention').length;
-                    const rate = stOpen.length > 0 ? Number(((stPass / stOpen.length) * 100).toFixed(1)) : 0;
-                    const kpi = getStoreTopCatKpiBonus(rate);
+                    const rate = stOpen.length > 0 ? Number(((stPass / stOpen.length) * 100).toFixed(1)) : null;
+                    const kpi = rate === null
+                        ? { bonus: 'Unavailable', color: 'text-slate-400' }
+                        : getStoreTopCatKpiBonus(rate);
                     return { code: st.dept, name: st.name, region: st.region, rate, pass: stPass, total: stOpen.length, kpi };
-                }).sort((a, b) => b.rate - a.rate);
+                }).sort((a, b) => {
+                    if (a.rate === null) return b.rate === null ? 0 : 1;
+                    if (b.rate === null) return -1;
+                    return b.rate - a.rate;
+                });
 
                 let cardsHtml = '';
                 stStats.filter(s => selectedRegion === 'ALL' || s.region === selectedRegion).forEach(s => {
@@ -4593,9 +4813,9 @@
                     cardsHtml += `
                     <div onclick="handleTopCatStoreCardClick('${s.code}')"
                          class="mtc-store-card ${isSel ? 'active' : ''}"
-                         title="${s.name}: ${s.rate}% (${s.pass}/${s.total} SKU đạt) • Store KPI: ${s.kpi.bonus}">
+                         title="${s.name}: ${s.rate === null ? 'Kỳ Sale chưa đủ dữ liệu' : `${s.rate}% (${s.pass}/${s.total} SKU đạt)`} • Store KPI: ${s.kpi.bonus}">
                         <div class="text-[10px] font-black tracking-tight text-slate-800 dark:text-slate-200 truncate">${s.code}</div>
-                        <div class="text-sm font-black text-amber-500 dark:text-amber-400 mt-0.5">${s.rate}%</div>
+                        <div class="text-sm font-black text-amber-500 dark:text-amber-400 mt-0.5">${s.rate === null ? '—' : `${s.rate}%`}</div>
                         <div class="text-[8.5px] font-bold ${s.kpi.color}">${s.kpi.bonus}</div>
                     </div>`;
                 });
@@ -4701,9 +4921,9 @@
                         <td class="py-2.5 px-3 text-center font-bold text-amber-400">${t.store}</td>
                         <td class="py-2.5 px-3 text-center">${openBadge}</td>
                         <td class="py-2.5 px-3 text-right font-black ${isOos ? 'text-rose-400' : 'text-white'}">${t.soh.toLocaleString()}</td>
-                        <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${t.sale.toLocaleString()}</td>
+                        <td class="py-2.5 px-3 text-right text-slate-300 font-bold">${t.monthlyBaselineAvailable ? t.sale.toLocaleString() : '—'}</td>
                         <td class="py-2.5 px-3 text-right font-black ${t.reportQty === 0 ? 'text-rose-400' : 'text-white'}">${t.reportQty.toLocaleString()}</td>
-                        <td class="py-2.5 px-3 text-right font-mono font-bold ${isPass ? 'text-emerald-400' : 'text-rose-400'}">${t.isOpen ? `${ratio}%` : '--'}</td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold ${isPass ? 'text-emerald-400' : 'text-rose-400'}">${t.isOpen && t.detailedStatus !== 'Sales period incomplete' ? `${ratio}%` : '--'}</td>
                         <td class="py-2.5 px-3 text-center">${statusBadge}</td>
                     </tr>`;
                     });
@@ -5421,6 +5641,7 @@
                     const workbook = XLSX.read(data, { type: 'array' });
                     // Prefer sheet named 'SOH' if uploading a multi-sheet workbook, otherwise first sheet
                     const targetSheetName = workbook.SheetNames.find(n => /^soh$/i.test(n.trim())) || workbook.SheetNames[0];
+                    const snapshotDate = parseDetentionSnapshotDate(file.name, targetSheetName);
                     const worksheet = workbook.Sheets[targetSheetName];
                     const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
 
@@ -5561,17 +5782,19 @@
                     // Also check if the uploaded workbook has a Sale / Total Products / TOP-4CATs sheet with sales data!
                     const extractedSales = extractMatrixSalesFromWorkbook(workbook);
                     if (extractedSales.length > 0) {
-                        const existingSales = await getDbAll('store_sales') || [];
-                        const mergedSales = mergeSalesRecords(existingSales, extractedSales);
-                        await setDbBatch('store_sales', mergedSales);
+                        await setDbBatch('store_sales', extractedSales);
                         const bSale = document.getElementById('badgeFileSaleStatus');
                         if (bSale) {
-                            bSale.innerText = `Đã nạp (${mergedSales.length.toLocaleString()})`;
+                            bSale.innerText = `Đã nạp (${extractedSales.length.toLocaleString()})`;
                             bSale.className = 'px-2 py-0.5 rounded-full text-[9px] font-bold bg-sky-500/20 text-sky-300';
                         }
                     }
 
                     await setDbBatch('store_onhand', parsedItems);
+                    window._detentionSnapshotDate = snapshotDate;
+                    await setDbMeta('detention_snapshot_date', snapshotDate);
+                    const snapshotInput = document.getElementById('detentionSnapshotDate');
+                    if (snapshotInput) snapshotInput.value = snapshotDate;
                     const bSoh = document.getElementById('badgeFileSohStatus');
                     if (bSoh) {
                         bSoh.innerText = `Đã nạp (${parsedItems.length.toLocaleString()})`;
@@ -5608,17 +5831,20 @@
 
                 let headerIdx = -1;
                 let storeCols = {};
+                let storeRevenueCols = {};
                 let itemCol = -1;
                 let combinedCol = -1;
                 let nameCol = -1;
                 let deptCol = -1;
                 let cat4Col = -1;
+                let unitCol = -1;
 
                 for (let r = 0; r < Math.min(10, rows.length); r++) {
                     const row = rows[r];
                     const nextRow = rows[r + 1] || [];
                     if (!Array.isArray(row)) continue;
                     const foundStores = {};
+                    const foundRevenue = {};
                     row.forEach((cell, cIdx) => {
                         const txt = String(cell || '').trim().toUpperCase();
                         const subTxt = String(nextRow[cIdx] || '').trim().toLowerCase();
@@ -5630,12 +5856,18 @@
                                     foundStores[txt] = cIdx;
                                 }
                             }
+                            if (/average revenue|revenue|amount|sales value/i.test(subTxt)) foundRevenue[txt] = cIdx;
+                            const adjacentSubTxt = String(nextRow[cIdx + 1] || '').trim().toLowerCase();
+                            if (!foundRevenue[txt] && /average revenue|revenue|amount|sales value/i.test(adjacentSubTxt)) {
+                                foundRevenue[txt] = cIdx + 1;
+                            }
                         }
                         if (/^item number$|^mã hàng$|^product id$/i.test(txt) && itemCol === -1) itemCol = cIdx;
                         if (/^combined code$|^item mapping$/i.test(txt) && combinedCol === -1) combinedCol = cIdx;
                         if (/^product name$|^combined name$|^tên|^name$/i.test(txt) && nameCol === -1) nameCol = cIdx;
                         if (/^sub-dept$|^dept$|^group$/i.test(txt) && deptCol === -1) deptCol = cIdx;
                         if (/^category name level 4$|^category$/i.test(txt) && cat4Col === -1) cat4Col = cIdx;
+                        if (/^unit$|^uom$|^đvt$/i.test(txt) && unitCol === -1) unitCol = cIdx;
                     });
                     // Also check nextRow for metadata headers (Combined code, Name, Group, etc.)
                     nextRow.forEach((cell, cIdx) => {
@@ -5645,10 +5877,12 @@
                         if (/^product name$|^combined name$|^tên|^name$/i.test(txt) && nameCol === -1) nameCol = cIdx;
                         if (/^group$|^dept$/i.test(txt) && deptCol === -1) deptCol = cIdx;
                         if (/^category name level 4$|^category$/i.test(txt) && cat4Col === -1) cat4Col = cIdx;
+                        if (/^unit$|^uom$|^đvt$/i.test(txt) && unitCol === -1) unitCol = cIdx;
                     });
-                    if (Object.keys(foundStores).length >= 5) {
+                    if (Object.keys(foundStores).length >= 1 && itemCol !== -1) {
                         headerIdx = Array.isArray(nextRow) && nextRow.some(c => /average sale|combined code/i.test(String(c || ''))) ? r + 1 : r;
                         storeCols = foundStores;
+                        storeRevenueCols = foundRevenue;
                         break;
                     }
                 }
@@ -5669,12 +5903,18 @@
                     const name = nameCol !== -1 && r[nameCol] ? String(r[nameCol]).trim() : itemNo;
                     const dept = deptCol !== -1 && r[deptCol] ? String(r[deptCol]).trim() : 'DRY';
                     const cat4 = cat4Col !== -1 && r[cat4Col] ? String(r[cat4Col]).trim() : '';
+                    const unit = unitCol !== -1 && r[unitCol]
+                        ? String(r[unitCol]).trim().toLowerCase()
+                        : (/gram|\(g\)|\(kg\)/i.test(name) ? 'g' : 'pcs');
 
                     Object.keys(storeCols).forEach(st => {
                         const cIdx = storeCols[st];
                         const rawVal = Number(r[cIdx]) || 0;
                         if (rawVal > 0) {
                             const monthlyQty = Number((rawVal / divisor).toFixed(2));
+                            const rawRevenue = storeRevenueCols[st] !== undefined
+                                ? Number(r[storeRevenueCols[st]]) || 0
+                                : 0;
                             results.push({
                                 itemNo: rawItemNo,
                                 combinedCode: itemNo,
@@ -5683,9 +5923,10 @@
                                 dept: dept,
                                 category: cat4 || dept,
                                 store: st,
-                                unit: /gram|\(g\)|\(kg\)/i.test(name) ? 'g' : 'pcs',
+                                unit,
                                 monthlyQty: monthlyQty,
-                                monthlyRevenue: Math.round(monthlyQty * 50000),
+                                monthlyRevenue: Number((rawRevenue / divisor).toFixed(2)),
+                                salesBasis: 'monthly-average',
                                 velocity: 85
                             });
                         }
@@ -5733,17 +5974,15 @@
                     // 1. Check if this workbook has Matrix-style sales sheets (Sale, Total Products, TOP-4CATs)
                     const matrixSales = extractMatrixSalesFromWorkbook(workbook);
                     if (matrixSales.length > 0) {
-                        const existingSales = await getDbAll('store_sales') || [];
-                        const merged = mergeSalesRecords(existingSales, matrixSales);
-                        await setDbBatch('store_sales', merged);
+                        await setDbBatch('store_sales', matrixSales);
                         const bSale = document.getElementById('badgeFileSaleStatus');
                         if (bSale) {
-                            bSale.innerText = `Đã nạp (${merged.length.toLocaleString()})`;
+                            bSale.innerText = `Đã nạp (${matrixSales.length.toLocaleString()})`;
                             bSale.className = 'px-2 py-0.5 rounded-full text-[9px] font-bold bg-sky-500/20 text-sky-300';
                         }
                         await rebuildCustomizedDetentionSheet();
                         if (typeof showToast === 'function') {
-                            showToast(`Đã trích xuất & nạp thành công ${merged.length.toLocaleString()} dòng dữ liệu Bán hàng theo Store!`, 'success');
+                            showToast(`Đã trích xuất & thay thế bằng ${matrixSales.length.toLocaleString()} dòng dữ liệu Bán hàng theo Store!`, 'success');
                         }
                         return;
                     }
@@ -5762,48 +6001,66 @@
                     if (colMap.saleDate !== undefined && colMap.store === undefined) {
                         throw new Error('File Retail Sales có ngày giao dịch nhưng thiếu cột Store/Warehouse ID.');
                     }
+                    const matrixHeader = rows[headerRowIdx] || [];
+                    const matrixStoreColumns = matrixHeader
+                        .map((cell, index) => ({ code: String(cell || '').trim().toUpperCase(), index }))
+                        .filter(cell => DETENTION_17_ACTIVE_STORES.includes(cell.code));
+                    if (colMap.store === undefined && colMap.saleDate === undefined && matrixStoreColumns.length === 0) {
+                        throw new Error('Không tìm thấy cột Retail Store ID/Store hoặc cột cửa hàng dạng ma trận.');
+                    }
 
                     const aggMap = new Map();
                     for (let i = headerRowIdx + 1; i < rows.length; i++) {
                         const r = rows[i];
                         if (!r || !Array.isArray(r)) continue;
+                        if (colMap.postingStatus !== undefined &&
+                            String(r[colMap.postingStatus] || '').trim().toLowerCase() !== 'posted') continue;
 
                         const rawItem = colMap.itemNo !== undefined ? r[colMap.itemNo] : r[colMap.mappingNo];
                         if (isInvalidItemCode(rawItem)) continue;
                         const itemNo = String(rawItem).trim().toUpperCase();
                         const combinedCode = (colMap.mappingNo !== undefined && r[colMap.mappingNo]) ? String(r[colMap.mappingNo]).trim().toUpperCase() : itemNo;
 
-                        // Check if header row itself has store columns RGSAP..RGSHN
-                        if (colMap.store === undefined) {
-                            const headerRow = rows[headerRowIdx] || [];
+                        if (colMap.store === undefined && matrixStoreColumns.length > 0) {
                             let matchedMatrix = false;
-                            headerRow.forEach((hCell, cIdx) => {
-                                const stCode = String(hCell || '').trim().toUpperCase();
-                                if (DETENTION_17_ACTIVE_STORES.includes(stCode)) {
-                                    matchedMatrix = true;
-                                    const qVal = Number(r[cIdx]) || 0;
-                                    if (qVal > 0) {
-                                        const k = `${stCode}__${combinedCode}`;
-                                        aggMap.set(k, {
-                                            itemNo: itemNo,
-                                            combinedCode: combinedCode,
-                                            name: (colMap.name !== undefined && r[colMap.name]) ? String(r[colMap.name]).trim() : itemNo,
-                                            nameVi: (colMap.name !== undefined && r[colMap.name]) ? String(r[colMap.name]).trim() : itemNo,
-                                            dept: (colMap.dept !== undefined && r[colMap.dept]) ? String(r[colMap.dept]).trim() : 'DRY',
-                                            category: (colMap.cat4 !== undefined && r[colMap.cat4]) ? String(r[colMap.cat4]).trim() : '',
-                                            store: stCode,
-                                            unit: 'pcs',
-                                            monthlyQty: qVal,
-                                            monthlyRevenue: qVal * 50000,
-                                            velocity: 85
-                                        });
-                                    }
+                            matrixStoreColumns.forEach(({ code, index: storeColumn }) => {
+                                matchedMatrix = true;
+                                const qVal = Number(r[storeColumn]) || 0;
+                                if (qVal <= 0) return;
+                                const nextHeader = String(matrixHeader[storeColumn + 1] || '').trim();
+                                const revenueValue = (!nextHeader || /amount|revenue|sales value/i.test(nextHeader))
+                                    ? Number(r[storeColumn + 1]) || 0
+                                    : 0;
+                                const key = `${code}__${combinedCode}`;
+                                const existing = aggMap.get(key);
+                                const rawName = (colMap.name !== undefined && r[colMap.name]) ? String(r[colMap.name]).trim() : itemNo;
+                                const rawDept = (colMap.dept !== undefined && r[colMap.dept]) ? String(r[colMap.dept]).trim() : 'DRY';
+                                const rawUnit = (colMap.unit !== undefined && r[colMap.unit]) ? String(r[colMap.unit]).trim().toLowerCase() : 'pcs';
+                                if (existing) {
+                                    existing.quantity += qVal;
+                                    existing.monthlyRevenue += revenueValue;
+                                } else {
+                                    aggMap.set(key, {
+                                        itemNo,
+                                        combinedCode,
+                                        name: rawName,
+                                        nameVi: rawName,
+                                        dept: rawDept,
+                                        category: (colMap.cat4 !== undefined && r[colMap.cat4]) ? String(r[colMap.cat4]).trim() : '',
+                                        store: code,
+                                        unit: rawUnit,
+                                        quantity: qVal,
+                                        monthlyQty: 0,
+                                        monthlyRevenue: revenueValue,
+                                        salesBasis: 'aggregate',
+                                        velocity: 85
+                                    });
                                 }
                             });
                             if (matchedMatrix) continue;
                         }
 
-                        const rawStore = (colMap.store !== undefined && r[colMap.store]) ? r[colMap.store] : (colMap.saleDate === undefined ? 'RGSAP' : '');
+                        const rawStore = colMap.store !== undefined ? r[colMap.store] : '';
                         if (isInvalidItemCode(rawStore)) continue;
                         const store = normalizeStoreCode(rawStore);
 
@@ -5840,21 +6097,29 @@
                                 unit: unit,
                                 saleDate: saleDate || undefined,
                                 quantity: qty,
-                                monthlyQty: qty,
+                                monthlyQty: saleDate ? qty : 0,
                                 monthlyRevenue: rev,
+                                salesBasis: saleDate ? 'transaction' : 'aggregate',
                                 velocity: Math.min(100, Math.floor(Math.random() * 40 + 60))
                             });
                         }
                     }
 
+                    const datedSales = Array.from(aggMap.values()).filter(item => item.saleDate);
+                    const sourceCoverageStart = datedSales.reduce((start, item) => !start || item.saleDate < start ? item.saleDate : start, '');
+                    const sourceCoverageEnd = datedSales.reduce((end, item) => !end || item.saleDate > end ? item.saleDate : end, '');
                     let rowId = 1;
                     const parsedSales = Array.from(aggMap.values()).map(item => {
                         item.id = rowId++;
+                        if (item.saleDate) {
+                            item.sourceCoverageStart = sourceCoverageStart;
+                            item.sourceCoverageEnd = sourceCoverageEnd;
+                        }
                         enrichItemFromMasterData(item);
                         return item;
                     });
                     if (colMap.saleDate !== undefined && parsedSales.length === 0) {
-                        throw new Error('Không có giao dịch sale hợp lệ có đủ mã hàng, mã kho và Receipt date.');
+                        throw new Error('Không có giao dịch sale hợp lệ có đủ mã hàng, mã kho và trạng thái Posted.');
                     }
 
                     await setDbBatch('store_sales', parsedSales);
@@ -5866,7 +6131,7 @@
                     await rebuildCustomizedDetentionSheet();
 
                     if (typeof showToast === 'function') {
-                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_nap_cong_don_sale_tu_file', { count: parsedSales.length.toLocaleString() }) : `Đã nạp & cộng dồn thành công ${parsedSales.length.toLocaleString()} dòng dữ liệu Sale!`, 'success');
+                        showToast(`Đã thay thế dữ liệu Sale bằng ${parsedSales.length.toLocaleString()} dòng đã phân tích.`, 'success');
                     }
                 } catch (err) {
                     console.error('Lỗi đọc file Sale:', err);
@@ -6061,6 +6326,8 @@
                     'Category': x.category || '',
                     'Chi Nhánh': x.store,
                     'ĐVT': x.unit,
+                    'Loại dữ liệu Sale': x.salesBasis || 'legacy',
+                    'Quantity nguồn': x.salesBasis === 'monthly-average' ? '' : (x.quantity !== undefined ? x.quantity : x.monthlyQty),
                     'Bán TB Tháng': x.monthlyQty,
                     'Doanh Số TB': x.monthlyRevenue
                 }));
@@ -6076,9 +6343,11 @@
                     'Store': x.store,
                     'Mã Mở Tại Store': x.isOpen ? 'YES' : 'NO',
                     'Bán TB Tháng': x.monthlyQty || 0,
-                    'Quantity report (SOH + Sale)': x.qty,
-                    'Định Mức Min': resolveMtcMinStockForItem(x, currentMtcRule),
-                    'Tỷ Lệ Tồn (%)': x.isOpen ? `${x.ratePercent}%` : 'N/A',
+                    'On-hand (SOH)': x.qty,
+                    'Sale quantity (source total; informational)': x.salesQtyTotal,
+                    'Kỳ Sale khả dụng': x.calculationAvailable === false ? 'NO' : 'YES',
+                    'Định Mức Min': x.calculationAvailable === false ? '' : resolveMtcMinStockForItem(x, currentMtcRule),
+                    'Tỷ Lệ Tồn (%)': x.isOpen && x.calculationAvailable !== false ? `${x.ratePercent}%` : 'N/A',
                     'Trạng Thái Detention': x.statusText
                 }));
             } else if (currentDetentionTab === 'topcat') {
@@ -6092,8 +6361,10 @@
                     'Vùng': x.region,
                     'Mã Mở Tại Store': x.isOpen ? 'YES' : 'NO',
                     'Tồn Tại Store (SOH)': x.soh,
-                    'Sale quantity (all dates)': x.sale,
-                    'Quantity report (SOH + Sale)': x.reportQty,
+                    'Bán TB tháng': x.sale,
+                    'Quantity report (SOH)': x.reportQty,
+                    'Sale quantity (all dated transactions)': x.salesQtyTotal,
+                    'Quantity including Sale (reference only)': x.quantityWithSale,
                     'Tồn Kho Trung Tâm (CL)': x.clQty || 0,
                     'Định Mức Min': x.minStock || 0,
                     'Tỷ Lệ Tồn (%)': x.isOpen ? `${x.ratioNum.toFixed(1)}%` : 'N/A',
