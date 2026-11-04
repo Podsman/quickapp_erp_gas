@@ -3286,6 +3286,37 @@ function doesRowDateMatch_(rawDateVal, targetComp, tz, displayDateVal) {
   return false;
 }
 
+// Helper: Chuẩn hóa giờ về dạng HH:mm (ưu tiên chuỗi hiển thị từ getDisplayValues để tránh lệch ~17 phút do múi giờ lịch sử 1899-12-30 trên Google Sheet)
+function normalizeTimeToHHMM_(rawTimeVal, displayTimeVal) {
+  if (displayTimeVal !== undefined && displayTimeVal !== null && String(displayTimeVal).trim() !== '') {
+    const dispStr = String(displayTimeVal).trim().replace(/^'/, '');
+    const mDisp = dispStr.match(/^(\d{1,2}):(\d{2})/);
+    if (mDisp) {
+      return mDisp[1].padStart(2, '0') + ':' + mDisp[2];
+    }
+  }
+  if (rawTimeVal instanceof Date || (rawTimeVal && typeof rawTimeVal.getTime === 'function')) {
+    if (!isNaN(rawTimeVal.getTime())) {
+      try {
+        if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+          const actSs = SpreadsheetApp.getActiveSpreadsheet();
+          const sheetTz = actSs && typeof actSs.getSpreadsheetTimeZone === 'function' ? actSs.getSpreadsheetTimeZone() : '';
+          if (sheetTz) {
+            return Utilities.formatDate(rawTimeVal, sheetTz, "HH:mm");
+          }
+        }
+      } catch (eTz) {}
+      return `${String(rawTimeVal.getHours()).padStart(2, '0')}:${String(rawTimeVal.getMinutes()).padStart(2, '0')}`;
+    }
+  }
+  const rawStr = String(rawTimeVal || '').trim().replace(/^'/, '');
+  const mRaw = rawStr.match(/^(\d{1,2}):(\d{2})/);
+  if (mRaw) {
+    return mRaw[1].padStart(2, '0') + ':' + mRaw[2];
+  }
+  return rawStr.substring(0, 5);
+}
+
 // Helper: Phân loại thực phẩm tươi sống vs thực phẩm khô
 function isFreshFood_(cat2, cat3, name) {
   const c2 = String(cat2 || '').toUpperCase();
@@ -3440,7 +3471,7 @@ function saveItemsToFoodSafetyLog(token, items, logOptions) {
       const lastRow = sheetLog.getLastRow();
       const targetRange = sheetLog.getRange(lastRow + 1, 1, rows.length, rows[0].length);
       try {
-        sheetLog.getRange(lastRow + 1, 1, rows.length, 1).setNumberFormat('@');
+        sheetLog.getRange(lastRow + 1, 1, rows.length, 2).setNumberFormat('@');
       } catch (eFmt) {}
       targetRange.setValues(rows);
       SpreadsheetApp.flush();
@@ -3521,11 +3552,19 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
         const isSameStore = (!storeCode || storeCode === 'ALL' || rowStore === storeCode);
 
         if (!(isSameDate && isSameStore)) {
-          remainingRows.push(data[i]);
+          const preservedRow = data[i].slice();
+          if (displayData && displayData[i]) {
+            if (displayData[i][0]) preservedRow[0] = displayData[i][0];
+            if (displayData[i][1]) preservedRow[1] = normalizeTimeToHHMM_(data[i][1], displayData[i][1]);
+          }
+          remainingRows.push(preservedRow);
         }
       }
       logRange.clearContent();
       if (remainingRows.length > 0) {
+        try {
+          sheetLog.getRange(2, 1, remainingRows.length, 2).setNumberFormat('@');
+        } catch (eFmtRem) {}
         sheetLog.getRange(2, 1, remainingRows.length, 12).setValues(remainingRows);
       }
     }
@@ -3828,12 +3867,6 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
 function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCode, dataLog, cfgData, getMaster, tz, displayLog) {
   const logFreshItems = [];
   const logDryItems = [];
-  const step1Stats = {};
-  const addToStats = (code, qty) => {
-    if (!code) return;
-    const c = String(code).toUpperCase().trim();
-    step1Stats[c] = (step1Stats[c] || 0) + (parseFloat(qty) || 0);
-  };
 
   if (dataLog && dataLog.length > 1) {
     for (let i = 1; i < dataLog.length; i++) {
@@ -3850,16 +3883,8 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
           }
         }
 
-        let timeStr = "";
-        if (row[1] instanceof Date || (row[1] && typeof row[1].getTime === 'function')) {
-          if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
-            timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
-          } else {
-            timeStr = `${String(row[1].getHours()).padStart(2, '0')}:${String(row[1].getMinutes()).padStart(2, '0')}`;
-          }
-        } else {
-          timeStr = String(row[1] || "").substring(0, 5);
-        }
+        const dispTimeVal = (displayLog && displayLog[i]) ? displayLog[i][1] : '';
+        let timeStr = normalizeTimeToHHMM_(row[1], dispTimeVal);
         if (!timeStr || timeStr === "") timeStr = "08:03";
 
         const rawCode = String(row[2] || "").trim();
@@ -3894,8 +3919,6 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
         if (unit.toLowerCase() === 'vnd' || !unit) {
           unit = (qty > 10 || isFresh) ? "g" : "Pcs";
         }
-
-        addToStats(codeUpper, qty);
 
         const itemObj = {
           code: rawCode,
@@ -3963,7 +3986,6 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
 
       if (currentSection === "STEP_1_1") {
         const qty = parseRandomQty(qtyRaw);
-        addToStats(code, qty);
         configFreshItems.push({
           code: code,
           name: name,
@@ -3980,7 +4002,6 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
         });
       } else if (currentSection === "STEP_1_2") {
         const qty = parseRandomQty(qtyRaw);
-        addToStats(code, qty);
         configDryItems.push({
           code: code,
           name: name,
@@ -4022,8 +4043,16 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
     return true;
   });
 
-  // Giữ nguyên thứ tự các dòng từ FoodSafetyLog và bổ sung các mã cấu hình còn thiếu từ AutomateConfig (Bước 1.1)
+  // Giữ nguyên thứ tự các dòng từ FoodSafetyLog và bổ sung các mã cấu hình còn thiếu từ AutomateConfig (Bước 1.1 & Bước 1.2)
   const finalFresh = logFreshItems.concat(appendOnlyMissingStep1Codes(configFreshItems));
+  const finalDry = logDryItems.concat(appendOnlyMissingStep1Codes(configDryItems));
+
+  // Tính tổng số lượng Bước 1 chính xác theo các dòng thực tế xuất hiện ở Bước 1.1 & 1.2
+  const step1Stats = {};
+  finalFresh.concat(finalDry).forEach(it => {
+    const c = String(it.code || '').trim().toUpperCase();
+    if (c) step1Stats[c] = (step1Stats[c] || 0) + (parseFloat(it.qty) || 0);
+  });
 
   const finalGroupTotals = {
     chicken_parts: 0,
@@ -4033,22 +4062,31 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
     sausage: 0,
     salmon: 0,
     fish_other: 0,
-    seafood: 0
+    seafood: 0,
+    bread_baguette: 0,
+    bread_croissant: 0,
+    bread_panini: 0
   };
   finalFresh.forEach(it => {
-    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3, it.cat5);
+    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3, it.cat5, it.code);
     if (finalGroupTotals.hasOwnProperty(g)) finalGroupTotals[g] += (parseFloat(it.qty) || 0);
   });
 
   const cookingDishes = [];
   rawStep2Dishes.forEach(d => {
     let finalQty = 1;
-    const isLinkedStep1 = String(d.qtyRaw || '').toLowerCase().includes("bước 1") || 
+    const linkedTargetCode = resolveStep1LinkedTargetCode_(d.code, d.name, d.qtyRaw);
+    const isLinkedStep1 = Boolean(linkedTargetCode) ||
+                          String(d.qtyRaw || '').toLowerCase().includes("bước 1") || 
                           String(d.qtyRaw || '').toLowerCase().includes("step 1");
     const codeKey = String(d.code || '').toUpperCase().trim();
 
     if (isLinkedStep1) {
-      finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals) || step1Stats[codeKey] || 0;
+      if (linkedTargetCode && step1Stats[linkedTargetCode] !== undefined && step1Stats[linkedTargetCode] > 0) {
+        finalQty = step1Stats[linkedTargetCode];
+      } else {
+        finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals) || step1Stats[codeKey] || 0;
+      }
       if (!finalQty || finalQty <= 0) {
         return; // Không có nguyên liệu tương ứng ở Bước 1 trong ngày
       }
@@ -4069,22 +4107,56 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
       details: d.details,
       expiry: d.expiry || "Sử dụng trong ngày",
       isLinkedStep1: isLinkedStep1,
+      linkedStep1Code: linkedTargetCode || '',
       type: "COOKING"
     });
   });
 
-  // Giữ các dòng đồ khô từ FoodSafetyLog và kết hợp thêm danh mục Bước 1.2 từ AutomateConfig
-  const finalDry = logDryItems.concat(appendOnlyMissingStep1Codes(configDryItems));
-
   return finalFresh.concat(finalDry).concat(cookingDishes);
 }
 
+// Trích xuất mã hàng Bước 1 được liên kết trực tiếp cho món Bước 2 (VD: "Theo số lượng bước 1 của mã F160001" hoặc nhóm Combo bánh mì, bánh kẹp, sừng trâu/sừng bò)
+function resolveStep1LinkedTargetCode_(dishCode, dishName, qtyRaw) {
+  const rawStr = String(qtyRaw || '').trim();
+  const mExplicit = rawStr.match(/(?:của\s+mã|mã|code|sku)\s*[:#-]?\s*([A-Za-z0-9_-]+)/i);
+  if (mExplicit && mExplicit[1]) {
+    return mExplicit[1].trim().toUpperCase();
+  }
+  if (/bước\s*1|step\s*1/i.test(rawStr)) {
+    const mSku = rawStr.match(/\b(F\d{4,}|\d{5,})\b/i);
+    if (mSku && mSku[1]) return mSku[1].trim().toUpperCase();
+  }
+
+  const code = String(dishCode || '').trim().toUpperCase();
+  const name = String(dishName || '').trim().toLowerCase();
+
+  // Combo bánh mì nguội kẹp (F167398) -> khớp với Bánh Mì Baguette Artisane Nửa Ổ (F160001) ở Bước 1
+  if (code === 'F167398' || name.includes('bánh mì nguội kẹp')) {
+    return 'F160001';
+  }
+  // Combo bánh sừng trâu lạnh (F202375) -> khớp với Bánh Sừng Trâu (F205705) ở Bước 1
+  if (code === 'F202375' || name.includes('sừng trâu') || name.includes('sừng bò')) {
+    return 'F205705';
+  }
+  // Combo bánh mì kẹp nướng (F169024) -> khớp với Bánh Panini (F142349) ở Bước 1
+  if (code === 'F169024' || name.includes('bánh mì kẹp nướng') || (name.includes('combo') && name.includes('panini'))) {
+    return 'F142349';
+  }
+  return '';
+}
+
 // Phân loại nhóm nguyên liệu tươi sống ở Bước 1
-function classifyRawIngredientGroup_(name, cat2, cat3, cat5) {
+function classifyRawIngredientGroup_(name, cat2, cat3, cat5, code) {
   const n = String(name || '').toLowerCase();
   const c2 = String(cat2 || '').toLowerCase();
   const c3 = String(cat3 || '').toLowerCase();
   const c5 = String(cat5 || '').toLowerCase();
+  const cd = String(code || '').trim().toUpperCase();
+
+  // Nhóm bánh Bước 1.1 liên kết sang Combo Bước 2
+  if (cd === 'F160001' || n.includes('baguette')) return 'bread_baguette';
+  if (cd === 'F205705' || n.includes('sừng trâu') || n.includes('sừng bò') || n.includes('croissant')) return 'bread_croissant';
+  if (cd === 'F142349' || n.includes('panini')) return 'bread_panini';
 
   // Trứng -> không gộp vào thịt gà
   if (n.includes('trứng') || n.includes('egg') || c5.includes('102011001')) return 'egg';
@@ -4144,11 +4216,23 @@ function classifyRawIngredientGroup_(name, cat2, cat3, cat5) {
   return 'other';
 }
 
-// Link số lượng món chế biến Bước 2 với tổng số gram nguyên liệu sống tương ứng ở Bước 1
+// Link số lượng món chế biến Bước 2 với tổng số lượng nguyên liệu tương ứng ở Bước 1
 function getStep1LinkedQty_(dishCode, dishName, groupTotals) {
   const code = String(dishCode || '').toUpperCase().trim();
   const name = String(dishName || '').toLowerCase().trim();
 
+  // Combo bánh mì nguội kẹp -> khớp với Bánh Mì Baguette (F160001) ở Bước 1
+  if (code === 'F167398' || name.includes('bánh mì nguội kẹp')) {
+    return groupTotals['bread_baguette'] || 0;
+  }
+  // Combo bánh sừng trâu lạnh -> khớp với Bánh Sừng Trâu (F205705) ở Bước 1
+  if (code === 'F202375' || name.includes('sừng trâu') || name.includes('sừng bò')) {
+    return groupTotals['bread_croissant'] || 0;
+  }
+  // Combo bánh mì kẹp nướng -> khớp với Bánh Panini (F142349) ở Bước 1
+  if (code === 'F169024' || name.includes('bánh mì kẹp nướng') || (name.includes('combo') && name.includes('panini'))) {
+    return groupTotals['bread_panini'] || 0;
+  }
   // Món thịt gà (tất cả gà nướng) -> link với tổng số gram gà sống ở Bước 1
   if (code === 'F166135' || (name.includes('gà') && !name.includes('nguyên con'))) {
     return groupTotals['chicken_parts'] || 0;

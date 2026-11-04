@@ -2037,6 +2037,27 @@ function translatePrintDocument(printDocument) {
                         const listDry = Array.isArray(dayData) ? dayData.filter(i => i.type === "DRY") : [];
                         let listCooking = Array.isArray(dayData) ? dayData.filter(i => i.type === "COOKING") : [];
 
+                        // Đồng bộ số lượng Bước 2 & 3 cho các món liên kết mã Bước 1 (Combo bánh mì, bánh kẹp, sừng trâu/bò...)
+                        const step1ByCode = {};
+                        listFresh.concat(listDry).forEach(it => {
+                            const c = String(it.code || '').trim().toUpperCase();
+                            if (c) step1ByCode[c] = (step1ByCode[c] || 0) + (parseFloat(it.qty) || 0);
+                        });
+                        listCooking = listCooking.map(dish => {
+                            const code = String(dish.code || '').trim().toUpperCase();
+                            const nm = String(dish.name || '').trim().toLowerCase();
+                            let targetStep1Code = String(dish.linkedStep1Code || '').trim().toUpperCase();
+                            if (!targetStep1Code) {
+                                if (code === 'F167398' || nm.includes('bánh mì nguội kẹp')) targetStep1Code = 'F160001';
+                                else if (code === 'F202375' || nm.includes('sừng trâu') || nm.includes('sừng bò')) targetStep1Code = 'F205705';
+                                else if (code === 'F169024' || nm.includes('bánh mì kẹp nướng')) targetStep1Code = 'F142349';
+                            }
+                            if (targetStep1Code && step1ByCode[targetStep1Code] > 0) {
+                                return Object.assign({}, dish, { qty: Math.round(step1ByCode[targetStep1Code]) });
+                            }
+                            return dish;
+                        });
+
                         // Fallback nếu không có dữ liệu nấu (phòng hờ)
                         if (listCooking.length === 0 && (listFresh.length > 0 || listDry.length > 0)) {
                             listCooking = listFresh.concat(listDry);
@@ -2175,6 +2196,7 @@ function translatePrintDocument(printDocument) {
                             qty: finalQty,
                             details: item.details,
                             isLinkedStep1: !!item.isLinkedStep1,
+                            linkedStep1Code: item.linkedStep1Code || '',
                             _sortTime: prepTime.getTime(),
                             tPrep: fmt(prepTime),
                             tCook: fmt(cookDoneTime),
@@ -2215,6 +2237,7 @@ function translatePrintDocument(printDocument) {
                             qty: finalQty,
                             details: item.details,
                             isLinkedStep1: !!item.isLinkedStep1,
+                            linkedStep1Code: item.linkedStep1Code || '',
                             _sortTime: prepTime.getTime(),
                             tPrep: fmt(prepTime),
                             tCook: fmt(cookDoneTime),

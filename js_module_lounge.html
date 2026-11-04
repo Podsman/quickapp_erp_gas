@@ -2292,9 +2292,12 @@
                 generatedDishes = window.generateCookingData(rawStep2, foodSafetyState.staffList);
             } else {
                 generatedDishes = rawStep2.map((item, i) => ({
+                    code: item.code || '',
                     name: item.name,
                     qty: item.qty,
                     details: item.details || item.name,
+                    isLinkedStep1: !!item.isLinkedStep1,
+                    linkedStep1Code: item.linkedStep1Code || '',
                     tPrep: '08:30',
                     tCook: '09:15',
                     tPortion: '09:20',
@@ -2305,10 +2308,13 @@
 
             foodSafetyState.step2 = generatedDishes.map((d, i) => ({
                 id: 'S2-' + (i + 1),
+                code: d.code || '',
                 shift: 'Chính',
                 name: d.name,
                 details: d.details || d.name,
                 qty: d.qty,
+                isLinkedStep1: !!d.isLinkedStep1,
+                linkedStep1Code: d.linkedStep1Code || '',
                 tPrep: d.tPrep || '08:30',
                 tCook: d.tCook || '09:15',
                 staff: d.staff || 'Mạnh Cường',
@@ -2324,6 +2330,7 @@
                 return {
                     id: 'S3-' + (i + 1),
                     step2Id: d.id,
+                    code: d.code || '',
                     shift: d.shift,
                     name: d.name,
                     qty: d.qty,
@@ -2336,11 +2343,38 @@
                 };
             });
 
+            syncLoungeStep2WithStep1();
             foodSafetyState.loaded = true;
             renderFoodSafetyStep1();
             renderFoodSafetyStep2();
             renderFoodSafetyStep3();
             updateFoodSafetyBadges();
+        }
+
+        // Đồng bộ tự động số lượng các món Bước 2 & 3 được liên kết từ Bước 1 (Combo bánh mì, bánh kẹp, sừng trâu/bò...)
+        function syncLoungeStep2WithStep1() {
+            const step1ByCode = {};
+            (foodSafetyState.step1 || []).forEach(it => {
+                const c = String(it.code || '').trim().toUpperCase();
+                if (c) step1ByCode[c] = (step1ByCode[c] || 0) + (parseFloat(it.qty) || 0);
+            });
+            (foodSafetyState.step2 || []).forEach((d, idx) => {
+                const code = String(d.code || '').trim().toUpperCase();
+                const nm = String(d.name || '').trim().toLowerCase();
+                let targetCode = String(d.linkedStep1Code || '').trim().toUpperCase();
+                if (!targetCode) {
+                    if (code === 'F167398' || nm.includes('bánh mì nguội kẹp')) targetCode = 'F160001';
+                    else if (code === 'F202375' || nm.includes('sừng trâu') || nm.includes('sừng bò')) targetCode = 'F205705';
+                    else if (code === 'F169024' || nm.includes('bánh mì kẹp nướng')) targetCode = 'F142349';
+                }
+                if (targetCode && step1ByCode[targetCode] > 0) {
+                    const syncedQty = Math.round(step1ByCode[targetCode]);
+                    d.qty = syncedQty;
+                    if (foodSafetyState.step3 && foodSafetyState.step3[idx]) {
+                        foodSafetyState.step3[idx].qty = syncedQty;
+                    }
+                }
+            });
         }
 
         function updateFoodSafetyBadges() {
@@ -2453,6 +2487,11 @@
         function updateStep1Field(idx, field, val) {
             if (!foodSafetyState.step1[idx]) return;
             foodSafetyState.step1[idx][field] = (field === 'qty') ? parseFloat(val) || 0 : val;
+            if (field === 'qty' || field === 'code') {
+                syncLoungeStep2WithStep1();
+                renderFoodSafetyStep2();
+                renderFoodSafetyStep3();
+            }
             updateFoodSafetyBadges();
         }
 
@@ -2466,7 +2505,10 @@
             const confirmDelStep1 = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_nguyen_lieu_step1', { name: foodSafetyState.step1[idx]?.name }) : `Bạn có chắc muốn xóa nguyên liệu "${foodSafetyState.step1[idx]?.name}" ở Bước 1?`;
             if (!confirm(confirmDelStep1)) return;
             foodSafetyState.step1.splice(idx, 1);
+            syncLoungeStep2WithStep1();
             renderFoodSafetyStep1();
+            renderFoodSafetyStep2();
+            renderFoodSafetyStep3();
             updateFoodSafetyBadges();
             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xoa_dong_nguyen_lieu_step1') : 'Đã xóa 1 dòng nguyên liệu Bước 1', 'info');
         }
@@ -2514,7 +2556,10 @@
             });
 
             closeAddFoodSafetyStep1Modal();
+            syncLoungeStep2WithStep1();
             renderFoodSafetyStep1();
+            renderFoodSafetyStep2();
+            renderFoodSafetyStep3();
             updateFoodSafetyBadges();
             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_them_nguyen_lieu_step1', { name: name }) : `Đã thêm nguyên liệu "${name}" vào Bước 1!`, 'success');
         }
@@ -2862,6 +2907,7 @@
 
         // --- IN SỔ 3 BƯỚC (CHUẨN BỘ Y TẾ) VỚI DỮ LIỆU HIỆN TẠI ĐÃ CHỈNH SỬA ---
         function printCurrentLoungeFoodSafetyLog() {
+            syncLoungeStep2WithStep1();
             const dateVal = foodSafetyState.date;
             let d = '24', m = '10', y = '2026';
             if (dateVal.includes('-')) {

@@ -130,12 +130,15 @@ test('Day 4 (04/11/2026) of RGSTBP matches US-locale Date(2026, 3, 11) and 4/11/
         ['Product Id', 'Product Name', 'Quantity', 'Unit', 'Cat2', 'Cat3', 'Brand name', 'Original Location', 'Exp date', 'Người chế biến'],
         ['F160001', 'Bánh Mì Baguette Artisane Nửa Ổ (Pcs)', '(3-6) Pcs', 'Pcs', '102 - FRESH FOOD', '10205 - BAKERY', 'Montclair', 'VNM', 'Sử dụng trong ngày', 'Head chef', 'Mạnh Cường', 'RGSTBP'],
         ['F142349', 'Bánh Panini (Pc)', '(1-4) Pcs', 'Pcs', '102 - FRESH FOOD', '10205 - BAKERY', 'Montclair', 'VNM', 'Sử dụng trong ngày', 'Chef', 'Thu Hương', 'RGSTBP'],
+        ['F205705', 'Bánh Sừng Trâu (Pc)', '(1-3) Pcs', 'Pcs', '102 - FRESH FOOD', '10205 - BAKERY', 'Montclair', 'VNM', 'Sử dụng trong ngày', '', '', 'RGSTBP'],
         ['Bước 1.2'],
         ['Product Id', 'Product Name', 'Quantity', 'Unit', 'Cat2', 'Cat3', 'Brand name', 'Original Location', 'Exp date'],
         ['398389', 'Gạo ST 25 hữu cơ MM Bio, 5kg', '(500 - 1000) g', 'g', '101 - DRY FOOD', '10102 - SALTY GROCERY', 'Mega Market', 'VNM', 'Xem trên bao bì sản phẩm'],
         ['Bước 2'],
         ['Product Id', 'Product Name', 'Quantity', 'Unit', 'Details', 'Cat3', 'Brand name', 'Original Location', 'Exp Date'],
-        ['F167398', 'Combo bánh mì nguội kẹp', '(3-7) Pcs', 'Pcs', '(Bánh mì, Phơ mai, Ức gà nướng)', '', '', '', 'Sử dụng trong ngày'],
+        ['F167398', 'Combo bánh mì nguội kẹp', 'Theo số lượng bước 1 của mã F160001', 'Pcs', '(Bánh mì, Phơ mai, Ức gà nướng)', '', '', '', 'Sử dụng trong ngày'],
+        ['F202375', 'Combo bánh sừng trâu lạnh', 'Theo số lượng bước 1 của mã F205705', 'Pcs', '(Bánh sừng trâu, Phơ mai, Xốt mayonaise)', '', '', '', 'Sử dụng trong ngày'],
+        ['F169024', 'Combo bánh mì kẹp nướng', 'Theo số lượng bước 1 của mã F142349', 'Pcs', '(Bánh mì Panini, Phơ mai, Xốt mayonaise)', '', '', '', 'Sử dụng trong ngày'],
         ['F166141', 'Món thịt heo (g)', 'theo số lượng bước 1', 'g', '(Sườn heo, Thịt ba rọi, Thịt má, Thịt băm, Thịt nạc vai, Gia vị, Xốt BBQ)', '', '', '', 'Sử dụng trong ngày'],
         ['F166135', 'Món thịt gà (g)', 'theo số lượng bước 1', 'g', '(Má đùi gà, Đùi tỏi gà, Đùi gà góc tư, Ức gà, Gia vị, Xốt BBQ)', '', '', '', 'Sử dụng trong ngày'],
         ['F166139', 'Xúc xích (g)', 'theo số lượng bước 1', 'g', '(Xúc xích tươi, Gia vị, Lá thơm, Dầu Olive)', '', '', '', 'Sử dụng trong ngày'],
@@ -146,6 +149,8 @@ test('Day 4 (04/11/2026) of RGSTBP matches US-locale Date(2026, 3, 11) and 4/11/
         ['F166148', 'Gà quay nguyên con (g)', 'theo số lượng bước 1', 'g', '(Gà sạch nguyên con, Dầu ăn)', '', '', '', 'Sử dụng trong ngày']
     ];
 
+    const displayLog = logRows.map((r, i) => i === 0 ? r : ['4/11/2026', '08:47', r[2], r[3], r[4], String(r[5]), r[6], r[7], r[8], r[9], r[10], r[11]]);
+
     const rows = backend.buildSingleDayFoodSafetyData_(
         '20261104',
         '04/11/2026',
@@ -153,15 +158,17 @@ test('Day 4 (04/11/2026) of RGSTBP matches US-locale Date(2026, 3, 11) and 4/11/
         logRows,
         configRows,
         () => ({}),
-        'GMT+7'
+        'GMT+7',
+        displayLog
     );
 
     const freshRows = rows.filter(r => r.type === 'FRESH');
     const dryRows = rows.filter(r => r.type === 'DRY');
     const cookingRows = rows.filter(r => r.type === 'COOKING');
 
-    // 25 RGSTBP fresh rows from FoodSafetyLog + 2 missing from AutomateConfig Bước 1.1 = 27 (no hardcoded fake items)
-    assert.equal(freshRows.length, 27);
+    // 25 RGSTBP fresh rows from FoodSafetyLog + 3 missing from AutomateConfig Bước 1.1 = 28 (no hardcoded fake items)
+    assert.equal(freshRows.length, 28);
+    assert.equal(freshRows[0].time, '08:47');
     assert.ok(!freshRows.some(r => r.code === 'F999999'), 'Should not include RGSAP store rows');
     assert.ok(!freshRows.some(r => r.code === 'F158986'), 'Should not inject hardcoded fake whole chicken');
     assert.ok(!freshRows.some(r => r.code === 'F105160'), 'Should not inject hardcoded fake beef');
@@ -170,9 +177,12 @@ test('Day 4 (04/11/2026) of RGSTBP matches US-locale Date(2026, 3, 11) and 4/11/
     assert.equal(dryRows.length, 1);
     assert.equal(dryRows[0].code, '398389');
 
-    // Step 2 has range dish F167398 (within 3..7, not multiplied by 2) + 4 Step-1-linked dishes with >0 qty
+    // Step 2 bakery combos match exact Step 1 quantities of F160001, F205705, F142349
+    const byFreshCode = Object.fromEntries(freshRows.map(r => [r.code, r]));
     const byDishCode = Object.fromEntries(cookingRows.map(r => [r.code, r]));
-    assert.ok(byDishCode['F167398'].qty >= 3 && byDishCode['F167398'].qty <= 7);
+    assert.equal(byDishCode['F167398'].qty, byFreshCode['F160001'].qty);
+    assert.equal(byDishCode['F202375'].qty, byFreshCode['F205705'].qty);
+    assert.equal(byDishCode['F169024'].qty, byFreshCode['F142349'].qty);
     assert.equal(byDishCode['F166141'].qty, 2270); // Pork exact sum including Nạc nọng F207650
     assert.equal(byDishCode['F166135'].qty, 9022); // Chicken parts exact sum excluding chicken curry sausage & eggs
     assert.equal(byDishCode['F166139'].qty, 2203); // Sausage exact sum including poultry sausages
