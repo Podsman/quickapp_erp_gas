@@ -99,19 +99,25 @@ test('Master Data update skips unchanged products without writing', () => {
 test('Master Data update writes only changed fields and preserves blank inputs', () => {
     const { context, sheet } = createContext([
         targetHeaders,
-        ['SKU-1', 100, 90, 200, 180, 'Active', 'Soap', 'keep']
+        ['SKU-1', 100, 90, 200, 180, 'Active', 'Soap', 'keep'],
+        ['SKU-2', 120, 110, 220, 210, 'Active', 'Shampoo', 'keep']
     ]);
 
     const result = context.updateMasterDataPriceStatus('Admin', {
         sourceHeaders: targetHeaders,
-        updates: [['SKU-1', 110, '', 210, '', 'Discontinued']],
+        updates: [
+            ['SKU-1', 110, '', 210, '', 'Discontinued'],
+            ['SKU-2', 120, 110, 220, 210, '']
+        ],
         newProducts: []
     });
 
     assert.equal(result.success, true);
     assert.equal(result.updatedProducts, 1);
     assert.equal(result.updatedFields, 3);
+    assert.equal(result.unchangedProducts, 1);
     assert.deepEqual(sheet.rows[1], ['SKU-1', 110, 90, 210, 180, 'Discontinued', 'Soap', 'keep']);
+    assert.equal(sheet.rows[2][5], 'Active');
     assert.deepEqual(sheet.writeCalls.map(call => call.column), [2, 4, 6]);
 });
 

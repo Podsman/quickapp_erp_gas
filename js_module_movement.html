@@ -156,6 +156,9 @@
             dateInput.valueAsDate = new Date();
         }
 
+        // Đồng bộ bảng giá ngay lập tức theo account/store cấu hình trước khi tải server
+        syncMovementLocationWithStore(targetStore ? { code: targetStore, site: targetStore, label: targetStore } : null, targetStore);
+
         // Khởi tạo danh sách kho & lý do
         initMovementConfig(targetStore);
 
@@ -242,6 +245,84 @@
         updateMovementWhPreview();
     }
 
+
+    // --- NHẬN DIỆN VÙNG CHI NHÁNH STORE (HÀ NỘI VS SÀI GÒN/TP.HCM) ---
+    function detectStoreRegion(str) {
+        if (!str) return 'HN';
+        const s = String(str).trim().toUpperCase();
+        if (s.includes('S01_') || /RGSTBP|RGSHN|RGSVLB|HANATBP|HANAVLB|HANAHNO|HANAMTP|HANAROC/i.test(s) ||
+            s.includes('HANA') || s.includes('HANOI') || s.includes('HÀ NỘI') || s.includes('SYRENA') || 
+            s.includes('METROPOLIS') || s.includes('ROYALCITY') || s.includes('LONG BIÊN') || s.includes('LONG_BIÊN')) {
+            return 'HN';
+        }
+        if (s.includes('S02_') || /RGSHBT|RGSPMH|RGSTD|RGSEST|RGSANP|RGSFLZ|RGSSGC|RGSSGP|RGSASC|RGSLMK|RGSNVT|RGSTDG|RGSSOC/i.test(s) ||
+            /SGNA|SGNH|SGN|SGNTD|SGNEST|SGNHBT|HCM|SAIGON|SÀI GÒN/i.test(s) ||
+            s.includes('TP.HCM') || s.includes('THẢO ĐIỀN') || s.includes('PHÚ MỸ HƯNG') || s.includes('ESTELLA') || 
+            s.includes('HAI BÀ TRƯNG') || s.includes('AN PHÚ') || s.includes('SALA') || s.includes('LANDMARK')) {
+            return 'HCM';
+        }
+        if (s.includes('HAN') && !s.includes('THANH')) return 'HN';
+        return 'HN';
+    }
+    window.detectStoreRegion = detectStoreRegion;
+
+    // --- ĐỒNG BỘ BẢNG GIÁ THEO CẤU HÌNH STORE VÀ PHÂN QUYỀN TÀI KHOẢN ---
+    function syncMovementLocationWithStore(wh, overrideStore) {
+        const locSelect = document.getElementById('movementLocationSelect');
+        if (!locSelect) return;
+
+        // 1. Lấy thông tin store của account cấu hình / phân quyền
+        const userStore = overrideStore || window.currentUserStore || localStorage.getItem('currentStore') || '';
+        const userRole = (window.currentUserRole || localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '').toLowerCase().trim();
+        const isAdmin = userRole === 'admin' || userRole === 'developer' || userRole === 'superadmin';
+
+        // Xác định vùng: ưu tiên kho đang chọn, sau đó đến cấu hình store của account
+        const targetString = (wh ? `${wh.code || ''} ${wh.site || ''} ${wh.label || ''} ${wh.wh || ''}` : '') + ' ' + userStore;
+        const region = detectStoreRegion(targetString); // 'HN' hoặc 'HCM'
+
+        // Kiểm tra phân quyền:
+        // Ở Lounge (nhập kho nguyên liệu) hoặc tài khoản phân quyền theo store cụ thể:
+        // Hà Nội chỉ hiện Giá Hà Nội; Sài Gòn / TP.HCM chỉ hiện Giá TP.HCM
+        const isLoungeOrImport = currentMovementMode === 'import' || movementSource === 'lounge';
+
+        locSelect.innerHTML = '';
+        if (isLoungeOrImport || !isAdmin) {
+            if (region === 'HCM') {
+                const opt = document.createElement('option');
+                opt.value = 'HCM';
+                opt.text = 'Giá TP.HCM';
+                opt.selected = true;
+                locSelect.add(opt);
+            } else {
+                const opt = document.createElement('option');
+                opt.value = 'HN';
+                opt.text = 'Giá Hà Nội';
+                opt.selected = true;
+                locSelect.add(opt);
+            }
+            locSelect.value = region;
+        } else {
+            // Admin ngoài Lounge: có cả 2 lựa chọn nhưng tự động chọn theo kho
+            const optHN = document.createElement('option');
+            optHN.value = 'HN';
+            optHN.text = 'Giá Hà Nội';
+            if (region === 'HN') optHN.selected = true;
+            locSelect.add(optHN);
+
+            const optHCM = document.createElement('option');
+            optHCM.value = 'HCM';
+            optHCM.text = 'Giá TP.HCM';
+            if (region === 'HCM') optHCM.selected = true;
+            locSelect.add(optHCM);
+
+            locSelect.value = region;
+        }
+
+        // Cập nhật lại giá cho các sản phẩm trong bảng nếu có
+        updateMovementPricesByLocation(true);
+    }
+    window.syncMovementLocationWithStore = syncMovementLocationWithStore;
+
     window.updateMovementWhPreview = function() {
         const select = document.getElementById('moveWorkWarehouse');
         if (!select) return;
@@ -254,16 +335,8 @@
             if (whEl) whEl.value = wh.wh || '';
             if (siteEl) siteEl.value = wh.site || '';
 
-            // Tự động đồng bộ bảng giá chi nhánh tương ứng nếu kho có site/code
-            const locSelect = document.getElementById('movementLocationSelect');
-            if (locSelect) {
-                const isHCM = (wh.site && wh.site.toUpperCase().includes('HCM')) || (wh.code && (wh.code.toUpperCase().includes('HBT') || wh.code.toUpperCase().includes('HCM')));
-                const targetLoc = isHCM ? 'HCM' : 'HN';
-                if (locSelect.value !== targetLoc) {
-                    locSelect.value = targetLoc;
-                    updateMovementPricesByLocation();
-                }
-            }
+            // Tự động đồng bộ bảng giá chi nhánh và phân quyền hiển thị theo kho
+            syncMovementLocationWithStore(wh);
         }
     };
 
@@ -940,7 +1013,7 @@
         }
     };
 
-    window.updateMovementPricesByLocation = function() {
+    window.updateMovementPricesByLocation = function(silent) {
         const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
         try { localStorage.setItem('currentLocation', loc); } catch(e) {}
 
@@ -967,7 +1040,7 @@
         });
 
         renderMovementTable();
-        if (typeof showToast === 'function') {
+        if (!silent && count > 0 && typeof showToast === 'function') {
             const locName = loc === 'HCM' ? 'Giá TP.HCM' : 'Giá Hà Nội';
             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_bang_gia_loc', { loc: locName, count: count }) : `Đã cập nhật bảng giá: ${locName} (${count} sản phẩm)`, 'success');
         }
