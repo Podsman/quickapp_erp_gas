@@ -21,6 +21,55 @@ function createFoodSafetyBackend() {
     return context;
 }
 
+function createFoodSafetyChefBackend(actor, initialRows) {
+    const backend = createFoodSafetyBackend();
+    const rows = initialRows.map(row => row.slice());
+    const sheet = {
+        getLastRow() {
+            return rows.reduce((last, row, index) => row.some(value => value !== '' && value !== null && value !== undefined) ? index + 1 : last, 0);
+        },
+        getDataRange() {
+            return { getValues: () => rows };
+        },
+        getRange(row, column, rowCount, columnCount) {
+            return {
+                getValues() {
+                    return Array.from({ length: rowCount }, (_, rowOffset) =>
+                        Array.from({ length: columnCount }, (_, columnOffset) =>
+                            (rows[row + rowOffset - 1] || [])[column + columnOffset - 1] || ''
+                        )
+                    );
+                },
+                setValues(values) {
+                    values.forEach((valueRow, rowOffset) => {
+                        const targetRow = row + rowOffset - 1;
+                        if (!rows[targetRow]) rows[targetRow] = [];
+                        valueRow.forEach((value, columnOffset) => {
+                            rows[targetRow][column + columnOffset - 1] = value;
+                        });
+                    });
+                },
+                clearContent() {
+                    for (let rowOffset = 0; rowOffset < rowCount; rowOffset++) {
+                        for (let columnOffset = 0; columnOffset < columnCount; columnOffset++) {
+                            if (rows[row + rowOffset - 1]) rows[row + rowOffset - 1][column + columnOffset - 1] = '';
+                        }
+                    }
+                }
+            };
+        }
+    };
+    backend.SpreadsheetApp.getActiveSpreadsheet = () => ({
+        getId: () => 'test',
+        getSheetByName: name => name === 'AutomateConfig' ? sheet : null
+    });
+    backend.getPurchaseActor_ = () => ({ actor });
+    backend.LockService = {
+        getScriptLock: () => ({ waitLock() {}, releaseLock() {} })
+    };
+    return { backend, rows };
+}
+
 function foodSafetyLogRow(code, name, quantity, cat2, cat3) {
     const row = Array(12).fill('');
     row[0] = '2026-11-04';
@@ -36,6 +85,99 @@ function foodSafetyLogRow(code, name, quantity, cat2, cat3) {
     row[11] = 'RGSTBP';
     return row;
 }
+
+test('Chef settings list and CRUD stay within the assigned store and only change AutomateConfig J:L', () => {
+    const header = Array(14).fill('');
+    header[0] = 'Header';
+    const existing = Array(14).fill('');
+    existing[8] = 'preserve-I';
+    existing[12] = 'preserve-M';
+    existing[9] = 'Chef';
+    existing[10] = 'Existing store staff';
+    existing[11] = 'RGSTBP';
+    const otherStoreChef = Array(14).fill('');
+    otherStoreChef[9] = 'Chef';
+    otherStoreChef[10] = 'Other store staff';
+    otherStoreChef[11] = 'RGSHN';
+    const { backend, rows } = createFoodSafetyChefBackend(
+        { username: 'store-user', store: 'RGSTBP', allowedStores: ['RGSTBP'], isGlobal: false },
+        [header, existing, otherStoreChef]
+    );
+
+    const added = backend.saveFoodSafetyChef('valid-token', {
+        role: 'Head chef',
+        name: 'Nguyen An',
+        storeCode: 'RGSTBP'
+    });
+    assert.equal(added.success, true);
+    assert.equal(added.chef.rowNumber, 4);
+    assert.deepEqual(rows[3].slice(9, 12), ['Head chef', 'Nguyen An', 'RGSTBP']);
+    assert.equal(rows[3][8], undefined);
+
+    const listed = backend.getFoodSafetyChefs('valid-token', 'RGSTBP');
+    assert.deepEqual(
+        Array.from(listed.chefs, chef => [chef.role, chef.name, chef.storeCode]),
+        [['Chef', 'Existing store staff', 'RGSTBP'], ['Head chef', 'Nguyen An', 'RGSTBP']]
+    );
+    assert.equal(backend.getFoodSafetyChefs('valid-token', 'RGSHN').success, false);
+
+    const updated = backend.saveFoodSafetyChef('valid-token', {
+        role: 'Sous Chef',
+        name: 'Existing staff Updated',
+        rowNumber: 2,
+        storeCode: 'RGSTBP'
+    });
+    assert.equal(updated.success, true);
+    assert.deepEqual(rows[1].slice(9, 12), ['Sous Chef', 'Existing staff Updated', 'RGSTBP']);
+
+    const deleted = backend.deleteFoodSafetyChef('valid-token', 4, 'RGSTBP');
+    assert.equal(deleted.success, true);
+    assert.deepEqual(rows[3].slice(9, 12), ['', '', '']);
+    assert.equal(rows[1][8], 'preserve-I');
+    assert.equal(rows[1][12], 'preserve-M');
+    assert.equal(rows[2][10], 'Other store staff');
+});
+
+test('Chef settings reject invalid roles, duplicate names, and rows belonging to another store', () => {
+    const row = Array(12).fill('');
+    row[9] = 'Chef';
+    row[10] = 'Other store staff';
+    row[11] = 'RGSHN';
+    const duplicate = Array(12).fill('');
+    duplicate[9] = 'Sous Chef';
+    duplicate[10] = 'Existing staff';
+    duplicate[11] = 'RGSTBP';
+    const { backend, rows } = createFoodSafetyChefBackend(
+        { username: 'store-user', store: 'RGSTBP', allowedStores: ['RGSTBP'], isGlobal: false },
+        [Array(12).fill('Header'), row, duplicate]
+    );
+
+    assert.equal(backend.saveFoodSafetyChef('valid-token', {
+        role: 'Manager',
+        name: 'Invalid Role',
+        storeCode: 'RGSTBP'
+    }).success, false);
+    assert.equal(backend.saveFoodSafetyChef('valid-token', {
+        role: 'Chef',
+        name: 'Existing staff',
+        storeCode: 'RGSTBP'
+    }).success, false);
+    assert.equal(backend.saveFoodSafetyChef('valid-token', {
+        role: 'Chef',
+        name: 'Attempted edit',
+        rowNumber: 2,
+        storeCode: 'RGSTBP'
+    }).success, false);
+    assert.equal(backend.deleteFoodSafetyChef('valid-token', 2, 'RGSTBP').success, false);
+    assert.equal(backend.saveFoodSafetyChef('valid-token', {
+        role: 'Chef',
+        name: 'Malformed row',
+        rowNumber: 'invalid',
+        storeCode: 'RGSTBP'
+    }).success, false);
+    assert.deepEqual(rows[1].slice(9, 12), ['Chef', 'Other store staff', 'RGSHN']);
+    assert.deepEqual(rows[2].slice(9, 12), ['Sous Chef', 'Existing staff', 'RGSTBP']);
+});
 
 test('Step 1 keeps FoodSafetyLog rows and adds only missing AutomateConfig codes with configured random quantities', () => {
     const backend = createFoodSafetyBackend();
@@ -192,4 +334,3 @@ test('Day 4 (04/11/2026) of RGSTBP matches US-locale Date(2026, 3, 11) and 4/11/
     assert.equal(byDishCode['F166144'], undefined); // Seafood was 0 in Step 1
     assert.equal(byDishCode['F166148'], undefined); // Whole chicken was 0 in Step 1
 });
-

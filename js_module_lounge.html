@@ -247,6 +247,10 @@
             // Handle sub-nav bar visibility and screen title
             const subNav = document.getElementById('loungeSubNavBar');
             const screenTitleEl = document.getElementById('loungeCurrentScreenTitle');
+            const quickNavGroup = document.getElementById('loungeQuickNavGroup');
+            const chefConfigBtn = document.getElementById('loungeChefConfigBtn');
+            if (quickNavGroup) quickNavGroup.style.display = screenName === 'foodsafety' ? 'none' : 'flex';
+            if (chefConfigBtn) chefConfigBtn.classList.toggle('hidden', screenName !== 'foodsafety');
 
             const screenTitles = {
                 'menu': '<i class="fa-solid fa-utensils text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">1. Menu Thực Đơn Lounge &amp; Bakery</span>',
@@ -2106,7 +2110,8 @@
                 companyName: "Công Ty TNHH Phân Phối Sành Điệu - Chi nhánh Hà Nội",
                 checker: "Bếp Trưởng/Quản Lý"
             },
-            staffList: ["Mạnh Cường", "Thu Hương"],
+            staffList: [],
+            chefList: [],
             step1: [], // Nguyên liệu nhập Bước 1 (Tươi sống & Đồ khô)
             step2: [], // Món ăn chế biến Bước 2
             step3: []  // Trước khi ăn & Lưu mẫu Bước 3 (Khớp 100% với Bước 2)
@@ -2215,6 +2220,8 @@
         }
 
         function clearAndInitFoodSafetyData(targetDate) {
+            foodSafetyState.staffList = [];
+            foodSafetyState.chefList = [];
             // Kiểm tra xem ngày này đã từng được lưu vào cache cục bộ chưa
             try {
                 const cached = localStorage.getItem('cached_food_safety_' + targetDate);
@@ -2222,8 +2229,10 @@
                     const parsed = JSON.parse(cached);
                     if (parsed && Array.isArray(parsed.step1)) {
                         foodSafetyState.step1 = parsed.step1 || [];
-                        foodSafetyState.step2 = parsed.step2 || [];
-                        foodSafetyState.step3 = parsed.step3 || [];
+                        foodSafetyState.step2 = Array.isArray(parsed.step2)
+                            ? parsed.step2.map(item => Object.assign({}, item, { staff: '' }))
+                            : [];
+                        foodSafetyState.step3 = Array.isArray(parsed.step3) ? parsed.step3 : [];
                         foodSafetyState.loaded = true;
                         renderFoodSafetyStep1();
                         renderFoodSafetyStep2();
@@ -2253,9 +2262,8 @@
                 return;
             }
 
-            if (res.staffList && Array.isArray(res.staffList) && res.staffList.length > 0) {
-                foodSafetyState.staffList = res.staffList;
-            }
+            foodSafetyState.staffList = Array.isArray(res.staffList) ? res.staffList : [];
+            foodSafetyState.chefList = Array.isArray(res.chefList) ? res.chefList : [];
             if (res.storeConfig) {
                 foodSafetyState.storeConfig = Object.assign({}, foodSafetyState.storeConfig, res.storeConfig);
             }
@@ -2302,7 +2310,7 @@
                     tCook: '09:15',
                     tPortion: '09:20',
                     tEat: '12:00',
-                    staff: (foodSafetyState.staffList && foodSafetyState.staffList[i % foodSafetyState.staffList.length]) || 'Mạnh Cường'
+                    staff: ''
                 }));
             }
 
@@ -2317,7 +2325,7 @@
                 linkedStep1Code: d.linkedStep1Code || '',
                 tPrep: d.tPrep || '08:30',
                 tCook: d.tCook || '09:15',
-                staff: d.staff || 'Mạnh Cường',
+                staff: d.staff || '',
                 hygieneEquip: true,
                 hygieneArea: true,
                 sensory: 'PASS',
@@ -2608,9 +2616,8 @@
                     </td>
                     <td class="p-2.5">
                         <select onchange="updateStep2Field(${idx}, 'staff', this.value)" class="bg-transparent border-b border-transparent hover:border-slate-400 focus:border-slate-800 dark:focus:border-slate-200 outline-none text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                            <option value="Mạnh Cường" ${item.staff === 'Mạnh Cường' ? 'selected' : ''}>Mạnh Cường</option>
-                            <option value="Thu Hương" ${item.staff === 'Thu Hương' ? 'selected' : ''}>Thu Hương</option>
-                            <option value="Bếp Trưởng" ${item.staff === 'Bếp Trưởng' ? 'selected' : ''}>Bếp Trưởng</option>
+                            <option value="" ${!item.staff ? 'selected' : ''}>${foodSafetyChefText('chua_phan_cong', 'Chưa phân công')}</option>
+                            ${(foodSafetyState.staffList || []).map(name => `<option value="${escapeFoodSafetyChefHtml(name)}" ${item.staff === name ? 'selected' : ''}>${escapeFoodSafetyChefHtml(name)}</option>`).join('')}
                         </select>
                     </td>
                     <td class="p-2.5 text-center text-emerald-500 font-bold">✓ TB • KV</td>
@@ -2696,6 +2703,15 @@
 
         function openAddFoodSafetyStep2Modal() {
             const m = document.getElementById('modalAddFoodSafetyStep2');
+            const staffInput = document.getElementById('fsAdd2Staff');
+            const staffOptions = document.getElementById('fsStaffDatalist');
+            const chefNames = foodSafetyState.staffList || [];
+            if (staffInput) staffInput.value = chefNames[0] || '';
+            if (staffOptions) {
+                staffOptions.innerHTML = chefNames.map(name =>
+                    `<option value="${escapeFoodSafetyChefHtml(name)}"></option>`
+                ).join('');
+            }
             if (m) m.style.display = 'flex';
         }
 
@@ -2718,7 +2734,7 @@
             const qty = parseFloat(document.getElementById('fsAdd2Qty')?.value) || 10;
             const tPrep = String(document.getElementById('fsAdd2TPrep')?.value || '08:45').trim();
             const tCook = String(document.getElementById('fsAdd2TCook')?.value || '09:30').trim();
-            const staff = String(document.getElementById('fsAdd2Staff')?.value || 'Mạnh Cường').trim();
+            const staff = String(document.getElementById('fsAdd2Staff')?.value || '').trim();
 
             const newId = 'S2-' + Date.now();
             const newStep2 = {
@@ -2842,6 +2858,192 @@
             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xoa_dong_step3') : 'Đã xóa 1 dòng ở Bước 3', 'info');
         }
 
+        function escapeFoodSafetyChefHtml(value) {
+            return String(value || '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[char]);
+        }
+
+        function foodSafetyChefText(key, fallback, params) {
+            return (typeof i18n !== 'undefined' && i18n.t) ? i18n.t(key, params) : fallback;
+        }
+
+        function assignFoodSafetyChefsByShift(dishes) {
+            const chefs = (foodSafetyState.staffList || []).filter(Boolean).slice();
+            for (let i = chefs.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [chefs[i], chefs[j]] = [chefs[j], chefs[i]];
+            }
+            const morningChef = chefs[0] || '';
+            const afternoonChef = chefs.find(name => name !== morningChef) || morningChef;
+            const morningCount = Math.min(12, dishes.length);
+            return dishes.map((item, index) => Object.assign({}, item, {
+                staff: index < morningCount ? morningChef : afternoonChef
+            }));
+        }
+
+        function getFoodSafetyChefStoreCode() {
+            return localStorage.getItem('currentStore') || window.currentUserStore || foodSafetyState.storeCode || '';
+        }
+
+        function openFoodSafetyChefConfig() {
+            const modal = document.getElementById('modalFoodSafetyChefConfig');
+            const storeLabel = document.getElementById('foodSafetyChefStoreLabel');
+            if (storeLabel) storeLabel.textContent = getFoodSafetyChefStoreCode() || 'Kho tài khoản';
+            if (modal) modal.style.display = 'flex';
+            resetFoodSafetyChefForm();
+            loadFoodSafetyChefs();
+        }
+
+        function closeFoodSafetyChefConfig() {
+            const modal = document.getElementById('modalFoodSafetyChefConfig');
+            if (modal) modal.style.display = 'none';
+        }
+
+        function loadFoodSafetyChefs() {
+            const list = document.getElementById('foodSafetyChefList');
+            const token = (typeof getPurchaseSessionToken === 'function')
+                ? getPurchaseSessionToken()
+                : (sessionStorage.getItem('purchaseSession') || '');
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.getFoodSafetyChefs !== 'function') {
+                const message = foodSafetyChefText('khong_the_ket_noi_ds_chef', 'Không thể kết nối để tải danh sách chef.');
+                if (list) list.innerHTML = `<div class="text-xs text-red-500 text-center py-4">${escapeFoodSafetyChefHtml(message)}</div>`;
+                if (typeof showToast === 'function') showToast(message, 'error');
+                return;
+            }
+
+            if (list) list.innerHTML = `<div class="text-xs text-slate-400 text-center py-4">${escapeFoodSafetyChefHtml(foodSafetyChefText('dang_tai_ds_chef', 'Đang tải danh sách chef...'))}</div>`;
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success || !Array.isArray(res.chefs)) {
+                        const message = res?.message || 'Không thể tải danh sách chef.';
+                        if (list) list.innerHTML = `<div class="text-xs text-red-500 text-center py-4">${escapeFoodSafetyChefHtml(message)}</div>`;
+                        if (typeof showToast === 'function') showToast(message, 'error');
+                        return;
+                    }
+                    foodSafetyState.storeCode = res.storeCode || foodSafetyState.storeCode;
+                    foodSafetyState.chefList = res.chefs;
+                    foodSafetyState.staffList = res.chefs.map(chef => chef.name);
+                    foodSafetyState.step2 = assignFoodSafetyChefsByShift(foodSafetyState.step2 || []);
+                    renderFoodSafetyStep2();
+                    renderFoodSafetyChefList();
+                    const storeLabel = document.getElementById('foodSafetyChefStoreLabel');
+                    if (storeLabel) storeLabel.textContent = foodSafetyState.storeCode || '';
+                })
+                .withFailureHandler(error => {
+                    const message = String(error?.message || error || 'Không thể tải danh sách chef.');
+                    if (list) list.innerHTML = `<div class="text-xs text-red-500 text-center py-4">${escapeFoodSafetyChefHtml(message)}</div>`;
+                    if (typeof showToast === 'function') showToast(message, 'error');
+                })
+                .getFoodSafetyChefs(token, getFoodSafetyChefStoreCode());
+        }
+
+        function renderFoodSafetyChefList() {
+            const list = document.getElementById('foodSafetyChefList');
+            if (!list) return;
+            const chefs = foodSafetyState.chefList || [];
+            if (!chefs.length) {
+                list.innerHTML = `<div class="text-xs text-slate-500 text-center py-4">${escapeFoodSafetyChefHtml(foodSafetyChefText('chua_co_chef_them_ben_duoi', 'Chưa có chef nào cho kho này. Thêm chef bằng biểu mẫu bên dưới.'))}</div>`;
+                return;
+            }
+            list.innerHTML = chefs.map(chef => `
+                <div class="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div class="min-w-0">
+                        <div class="text-xs font-bold truncate">${escapeFoodSafetyChefHtml(chef.name)}</div>
+                        <div class="text-[11px] text-slate-500">${escapeFoodSafetyChefHtml(chef.role)}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="editFoodSafetyChef(${Number(chef.rowNumber)})" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold">${foodSafetyChefText('sua', 'Sửa')}</button>
+                        <button type="button" onclick="removeFoodSafetyChef(${Number(chef.rowNumber)})" class="px-3 py-1.5 rounded-lg border border-red-300 text-red-600 text-xs font-bold">${foodSafetyChefText('xoa', 'Xóa')}</button>
+                    </div>
+                </div>`).join('');
+        }
+
+        function resetFoodSafetyChefForm() {
+            const row = document.getElementById('foodSafetyChefRowNumber');
+            const role = document.getElementById('foodSafetyChefRole');
+            const name = document.getElementById('foodSafetyChefName');
+            if (row) row.value = '';
+            if (role) role.value = 'Head chef';
+            if (name) name.value = '';
+        }
+
+        function editFoodSafetyChef(rowNumber) {
+            const chef = (foodSafetyState.chefList || []).find(item => Number(item.rowNumber) === Number(rowNumber));
+            if (!chef) return;
+            document.getElementById('foodSafetyChefRowNumber').value = chef.rowNumber;
+            document.getElementById('foodSafetyChefRole').value = chef.role;
+            document.getElementById('foodSafetyChefName').value = chef.name;
+            document.getElementById('foodSafetyChefName').focus();
+        }
+
+        function saveFoodSafetyChefFromForm(event) {
+            if (event) event.preventDefault();
+            const token = (typeof getPurchaseSessionToken === 'function')
+                ? getPurchaseSessionToken()
+                : (sessionStorage.getItem('purchaseSession') || '');
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.saveFoodSafetyChef !== 'function') {
+                if (typeof showToast === 'function') showToast(foodSafetyChefText('khong_the_luu_chef', 'Không thể kết nối để lưu chef.'), 'error');
+                return;
+            }
+            const chef = {
+                role: document.getElementById('foodSafetyChefRole').value,
+                name: document.getElementById('foodSafetyChefName').value.trim(),
+                rowNumber: document.getElementById('foodSafetyChefRowNumber').value,
+                storeCode: getFoodSafetyChefStoreCode()
+            };
+            if (!chef.name) {
+                if (typeof showToast === 'function') showToast(foodSafetyChefText('vui_long_nhap_ten_chef', 'Vui lòng nhập tên chef.'), 'error');
+                return;
+            }
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast((res && res.message) || 'Không thể lưu chef.', 'error');
+                        return;
+                    }
+                    resetFoodSafetyChefForm();
+                    loadFoodSafetyChefs();
+                    if (typeof showToast === 'function') showToast(foodSafetyChefText('chef_da_luu', 'Đã lưu cấu hình chef cho kho.'), 'success');
+                })
+                .withFailureHandler(error => {
+                    const message = String(error?.message || error || 'Không thể lưu chef.');
+                    if (typeof showToast === 'function') showToast(message, 'error');
+                })
+                .saveFoodSafetyChef(token, chef);
+        }
+
+        function removeFoodSafetyChef(rowNumber) {
+            const chef = (foodSafetyState.chefList || []).find(item => Number(item.rowNumber) === Number(rowNumber));
+            if (!chef || !confirm(foodSafetyChefText('xac_nhan_xoa_chef', `Xóa chef "${chef.name}" khỏi danh sách kho?`, { name: chef.name }))) return;
+            const token = (typeof getPurchaseSessionToken === 'function')
+                ? getPurchaseSessionToken()
+                : (sessionStorage.getItem('purchaseSession') || '');
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.deleteFoodSafetyChef !== 'function') {
+                if (typeof showToast === 'function') showToast(foodSafetyChefText('khong_the_xoa_chef', 'Không thể kết nối để xóa chef.'), 'error');
+                return;
+            }
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast((res && res.message) || 'Không thể xóa chef.', 'error');
+                        return;
+                    }
+                    resetFoodSafetyChefForm();
+                    loadFoodSafetyChefs();
+                    if (typeof showToast === 'function') showToast(foodSafetyChefText('chef_da_xoa', 'Đã xóa chef khỏi danh sách kho.'), 'success');
+                })
+                .withFailureHandler(error => {
+                    const message = String(error?.message || error || 'Không thể xóa chef.');
+                    if (typeof showToast === 'function') showToast(message, 'error');
+                })
+                .deleteFoodSafetyChef(token, rowNumber, getFoodSafetyChefStoreCode());
+        }
+
         // --- LƯU DỮ LIỆU VÀO SHEET FOODSAFETYLOG ---
         function saveCurrentStep1ToSheet() {
             const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
@@ -2920,7 +3122,7 @@
 
             const listFresh = foodSafetyState.step1.filter(i => i.isFresh);
             const listDry = foodSafetyState.step1.filter(i => !i.isFresh);
-            const listStep2 = foodSafetyState.step2;
+            const listStep2 = assignFoodSafetyChefsByShift(foodSafetyState.step2 || []);
             const listStep3 = foodSafetyState.step3;
             const cfg = foodSafetyState.storeConfig;
 
@@ -3139,6 +3341,13 @@
         window.confirmAddFoodSafetyStep2 = confirmAddFoodSafetyStep2;
         window.updateStep3Field = updateStep3Field;
         window.deleteFoodSafetyStep3 = deleteFoodSafetyStep3;
+        window.openFoodSafetyChefConfig = openFoodSafetyChefConfig;
+        window.closeFoodSafetyChefConfig = closeFoodSafetyChefConfig;
+        window.loadFoodSafetyChefs = loadFoodSafetyChefs;
+        window.editFoodSafetyChef = editFoodSafetyChef;
+        window.resetFoodSafetyChefForm = resetFoodSafetyChefForm;
+        window.saveFoodSafetyChefFromForm = saveFoodSafetyChefFromForm;
+        window.removeFoodSafetyChef = removeFoodSafetyChef;
         window.saveCurrentStep1ToSheet = saveCurrentStep1ToSheet;
         window.printCurrentLoungeFoodSafetyLog = printCurrentLoungeFoodSafetyLog;
 

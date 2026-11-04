@@ -3691,6 +3691,159 @@ function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
   return storeConfig;
 }
 
+const FOOD_SAFETY_CHEF_ROLES_ = ['Head chef', 'Chef', 'Sous Chef', 'Kitchen helper'];
+
+function normalizeFoodSafetyChefRole_(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return FOOD_SAFETY_CHEF_ROLES_.find(role => role.toLowerCase() === normalized) || '';
+}
+
+function resolveFoodSafetyChefStore_(actor, requestedStore) {
+  if (!actor) throw new Error('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+
+  const allowedStores = Array.isArray(actor.allowedStores)
+    ? actor.allowedStores.map(store => String(store || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const actorStore = String(actor.store || '').trim().toUpperCase();
+  const requested = String(requestedStore || '').trim().toUpperCase();
+  const isGlobal = actor.isGlobal || actorStore === 'ALL' || allowedStores.includes('ALL');
+
+  if (requested && requested !== 'ALL') {
+    if (isGlobal || actorStore === requested || allowedStores.includes(requested)) return requested;
+    throw new Error('Bạn không có quyền cấu hình chef cho kho này.');
+  }
+  if (actorStore && actorStore !== 'ALL') return actorStore;
+  const assignedStore = allowedStores.find(store => store !== 'ALL');
+  if (assignedStore) return assignedStore;
+  throw new Error('Vui lòng chọn kho cụ thể để cấu hình chef.');
+}
+
+function getFoodSafetyChefRecords_(configRows, storeCode) {
+  const targetStore = String(storeCode || '').trim().toUpperCase();
+  const records = [];
+  for (let i = 1; i < (configRows || []).length; i++) {
+    const row = configRows[i] || [];
+    const role = normalizeFoodSafetyChefRole_(row[9]);
+    const name = String(row[10] || '').trim();
+    const rowStore = String(row[11] || '').trim().toUpperCase();
+    if (!role || !name || (targetStore && rowStore !== targetStore)) continue;
+    records.push({ rowNumber: i + 1, role: role, name: name, storeCode: rowStore });
+  }
+  return records;
+}
+
+function getFoodSafetyChefContext_(token, requestedStore) {
+  const auth = getPurchaseActor_(String(token || '').trim());
+  if (!auth || auth.error || !auth.actor) {
+    throw (auth && auth.error) || new Error('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+  }
+  return {
+    actor: auth.actor,
+    storeCode: resolveFoodSafetyChefStore_(auth.actor, requestedStore)
+  };
+}
+
+function getFoodSafetyChefs(token, requestedStore) {
+  try {
+    const context = getFoodSafetyChefContext_(token, requestedStore);
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
+    const rows = sheet.getLastRow() > 0 ? sheet.getDataRange().getValues() : [];
+    return {
+      success: true,
+      storeCode: context.storeCode,
+      chefs: getFoodSafetyChefRecords_(rows, context.storeCode)
+    };
+  } catch (error) {
+    Logger.log('getFoodSafetyChefs error: ' + error);
+    return { success: false, message: String(error.message || error) };
+  }
+}
+
+function saveFoodSafetyChef(token, chef) {
+  let lock;
+  let lockAcquired = false;
+  try {
+    const item = chef && typeof chef === 'object' ? chef : {};
+    const context = getFoodSafetyChefContext_(token, item.storeCode);
+    const role = normalizeFoodSafetyChefRole_(item.role);
+    const name = String(item.name || '').trim();
+    const requestedRow = item.rowNumber === undefined || item.rowNumber === null || item.rowNumber === ''
+      ? 0
+      : Number(item.rowNumber);
+    if (!role) throw new Error('Chức vụ chef không hợp lệ.');
+    if (!name) throw new Error('Vui lòng nhập tên chef.');
+    if (name.length > 100) throw new Error('Tên chef không được vượt quá 100 ký tự.');
+    const hasRequestedRow = item.rowNumber !== undefined && item.rowNumber !== null && item.rowNumber !== '';
+    if (hasRequestedRow && (!Number.isInteger(requestedRow) || requestedRow < 2)) {
+      throw new Error('Dòng chef cần cập nhật không hợp lệ.');
+    }
+
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    lockAcquired = true;
+
+    if (hasRequestedRow) {
+      if (requestedRow > sheet.getLastRow()) throw new Error('Chef cần cập nhật không còn tồn tại.');
+      const current = sheet.getRange(requestedRow, 10, 1, 3).getValues()[0];
+      if (!normalizeFoodSafetyChefRole_(current[0]) ||
+          String(current[2] || '').trim().toUpperCase() !== context.storeCode) {
+        throw new Error('Chef cần cập nhật không thuộc kho của tài khoản.');
+      }
+    }
+
+    const allRows = sheet.getLastRow() > 0 ? sheet.getDataRange().getValues() : [];
+    const duplicate = getFoodSafetyChefRecords_(allRows, context.storeCode).find(record =>
+      record.rowNumber !== requestedRow &&
+      record.name.toLowerCase() === name.toLowerCase()
+    );
+    if (duplicate) throw new Error('Tên chef này đã có trong danh sách của kho.');
+
+    const targetRow = requestedRow || Math.max(sheet.getLastRow() + 1, 2);
+    sheet.getRange(targetRow, 10, 1, 3).setValues([[role, name, context.storeCode]]);
+    return {
+      success: true,
+      chef: { rowNumber: targetRow, role: role, name: name, storeCode: context.storeCode }
+    };
+  } catch (error) {
+    Logger.log('saveFoodSafetyChef error: ' + error);
+    return { success: false, message: String(error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
+function deleteFoodSafetyChef(token, rowNumber, requestedStore) {
+  let lock;
+  let lockAcquired = false;
+  try {
+    const context = getFoodSafetyChefContext_(token, requestedStore);
+    const targetRow = Number(rowNumber);
+    if (!Number.isInteger(targetRow) || targetRow < 2) throw new Error('Dòng chef cần xóa không hợp lệ.');
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
+
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    lockAcquired = true;
+    if (targetRow > sheet.getLastRow()) throw new Error('Chef cần xóa không còn tồn tại.');
+    const current = sheet.getRange(targetRow, 10, 1, 3).getValues()[0];
+    if (!normalizeFoodSafetyChefRole_(current[0]) ||
+        String(current[2] || '').trim().toUpperCase() !== context.storeCode) {
+      throw new Error('Chef cần xóa không thuộc kho của tài khoản.');
+    }
+    sheet.getRange(targetRow, 10, 1, 3).clearContent();
+    return { success: true };
+  } catch (error) {
+    Logger.log('deleteFoodSafetyChef error: ' + error);
+    return { success: false, message: String(error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
 /* =========================================
    BACKEND: LẤY DỮ LIỆU IN SỔ 3 BƯỚC ĐẦY ĐỦ DỮ LIỆU THẬT
    TỰ ĐỘNG BẮT ACCOUNT & STORE ĐƯỢC PHÂN QUYỀN
@@ -3805,27 +3958,8 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     const sheetConfig = ss.getSheetByName("AutomateConfig");
     const cfgData = (sheetConfig && sheetConfig.getLastRow() > 1) ? sheetConfig.getDataRange().getValues() : [];
 
-    let staffList = ["Mạnh Cường", "Thu Hương"];
-    if (cfgData.length > 1) {
-      try {
-        const staffByStore = [];
-        const staffAll = [];
-        for (let r = 1; r < Math.min(15, cfgData.length); r++) {
-          const valK = String(cfgData[r][10] || '').trim();
-          const valL = String(cfgData[r][11] || '').trim().toUpperCase();
-          if (valK && valK.toLowerCase() !== 'người chế biến') {
-            if (!staffAll.includes(valK)) staffAll.push(valK);
-            if ((!targetStoreCode || !valL || valL === targetStoreCode) && !staffByStore.includes(valK)) {
-              staffByStore.push(valK);
-            }
-          }
-        }
-        const chosenStaff = staffByStore.length > 0 ? staffByStore : staffAll;
-        if (chosenStaff.length >= 1) staffList = chosenStaff;
-      } catch (errStaff) {
-        Logger.log("Read staff error: " + errStaff.toString());
-      }
-    }
+    const chefList = getFoodSafetyChefRecords_(cfgData, targetStoreCode);
+    const staffList = chefList.map(chef => chef.name);
 
     // 5. TRÍCH XUẤT DỮ LIỆU CHO TỪNG NGÀY TRONG KHOẢNG
     const daysArray = [];
@@ -3853,6 +3987,7 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
       days: daysArray,
       data: (daysArray[0] && daysArray[0].data) ? daysArray[0].data : [],
       staffList: staffList,
+      chefList: chefList,
       storeConfig: storeConfig,
       storeCode: targetStoreCode
     };
