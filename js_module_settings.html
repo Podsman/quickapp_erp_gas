@@ -735,8 +735,8 @@
                         }
                     });
 
-                    // Tự động kiểm tra quyền & nạp cấu hình CSDL Master Data khi mở tab-data
-                    if (tabId === 'tab-data') {
+                    // Kiểm tra quyền cập nhật Master Data khi mở phần cấu hình dữ liệu
+                    if (tabId === 'tab-data' || tabId === 'database') {
                         if (typeof checkAndRenderMasterDataConfigUI === 'function') {
                             checkAndRenderMasterDataConfigUI();
                         }
@@ -1593,6 +1593,244 @@ Bạn có chắc chắn muốn cập nhật không?`),
                    👑 CẤU HÌNH CSDL MASTER DATA THEO GOOGLE SHEET ID (ADMIN / DEV)
                    ============================================================== */
                 // Sử dụng hàm window.isDevOrAdminUser đã định nghĩa đồng bộ ở đầu module
+                var pendingMasterDataUpdateData = null;
+                var masterDataUpdateFields = [
+                    'hanoi sales price',
+                    'hanoi sales price exclude vat',
+                    'hcm sales price',
+                    'hcm sales price exclude vat',
+                    'purchasing status'
+                ];
+
+                function normalizeMasterDataUpdateHeader(value) {
+                    return String(value == null ? '' : value).trim().toLowerCase().replace(/\s+/g, ' ');
+                }
+
+                function showMasterDataUpdateError(message) {
+                    const errorMessage = document.getElementById('errorMessage');
+                    const errorModal = document.getElementById('errorModal');
+                    if (errorMessage) errorMessage.textContent = String(message || 'Đã xảy ra lỗi khi cập nhật Master Data.');
+                    if (errorModal) errorModal.style.display = 'flex';
+                }
+
+                function setMasterDataUpdateBusy(isBusy, message) {
+                    const button = document.getElementById('btnMasterDataUpdate');
+                    const fileInput = document.getElementById('masterDataUpdateFile');
+                    const info = document.getElementById('masterDataUpdateFileInfo');
+                    if (button) {
+                        button.disabled = isBusy || !pendingMasterDataUpdateData;
+                        button.innerHTML = isBusy
+                            ? '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang cập nhật...'
+                            : '<i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật Master Data';
+                    }
+                    if (fileInput) fileInput.disabled = isBusy;
+                    if (message && info) info.innerText = message;
+                }
+
+                function handleMasterDataUpdateFileSelect(input) {
+                    const file = input && input.files && input.files[0];
+                    const info = document.getElementById('masterDataUpdateFileInfo');
+                    const button = document.getElementById('btnMasterDataUpdate');
+                    pendingMasterDataUpdateData = null;
+                    if (button) button.disabled = true;
+                    if (!file) {
+                        if (info) info.innerText = 'Chưa chọn file.';
+                        return;
+                    }
+                    if (!isDevOrAdminUser()) {
+                        showToast('Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.', 'error');
+                        return;
+                    }
+                    if (!/\.xlsx$/i.test(file.name)) {
+                        showMasterDataUpdateError('Vui lòng chọn file Excel định dạng .xlsx.');
+                        return;
+                    }
+                    if (typeof XLSX === 'undefined') {
+                        showMasterDataUpdateError('Không tải được thư viện đọc Excel. Vui lòng tải lại trang và thử lại.');
+                        return;
+                    }
+                    if (info) info.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang đọc file...';
+
+                    const reader = new FileReader();
+                    reader.onerror = function() {
+                        if (info) info.innerText = 'Không thể đọc file đã chọn.';
+                        showMasterDataUpdateError('Không thể đọc file đã chọn. Vui lòng kiểm tra file và thử lại.');
+                    };
+                    reader.onload = function(event) {
+                        try {
+                            const workbook = XLSX.read(new Uint8Array(event.target.result), {
+                                type: 'array',
+                                cellDates: false,
+                                raw: true
+                            });
+                            const sheetName = workbook.SheetNames.find(function(name) {
+                                return String(name).trim().toLowerCase() === 'export';
+                            }) || workbook.SheetNames[0];
+                            const worksheet = sheetName ? workbook.Sheets[sheetName] : null;
+                            if (!worksheet) throw new Error('Không tìm thấy sheet dữ liệu trong file.');
+
+                            const rows = XLSX.utils.sheet_to_json(worksheet, {
+                                header: 1,
+                                raw: true,
+                                defval: ''
+                            });
+                            if (!rows.length) throw new Error('File không có dòng tiêu đề.');
+                            const headers = rows[0].map(function(value) { return String(value == null ? '' : value).trim(); });
+                            const headerIndexes = {};
+                            headers.forEach(function(header, index) {
+                                const key = normalizeMasterDataUpdateHeader(header);
+                                if (!key) return;
+                                if (Object.prototype.hasOwnProperty.call(headerIndexes, key)) {
+                                    throw new Error('Header bị trùng trong file: ' + header);
+                                }
+                                headerIndexes[key] = index;
+                            });
+                            const required = ['product id'].concat(masterDataUpdateFields);
+                            const missing = required.filter(function(key) {
+                                return !Object.prototype.hasOwnProperty.call(headerIndexes, key);
+                            });
+                            if (missing.length) {
+                                throw new Error('File thiếu cột bắt buộc: ' + missing.join(', '));
+                            }
+
+                            const idIndex = headerIndexes['product id'];
+                            const seenIds = new Set();
+                            const productRows = rows.slice(1).filter(function(row) {
+                                return row.some(function(value) { return value !== '' && value != null; });
+                            });
+                            productRows.forEach(function(row) {
+                                const id = String(row[idIndex] == null ? '' : row[idIndex]).trim();
+                                if (!id) throw new Error('File có dòng sản phẩm không có Product ID.');
+                                if (seenIds.has(id)) throw new Error('Product ID bị trùng trong file: ' + id);
+                                seenIds.add(id);
+                            });
+                            if (!productRows.length) throw new Error('File không có sản phẩm để cập nhật.');
+
+                            pendingMasterDataUpdateData = {
+                                headers: headers,
+                                rows: productRows,
+                                headerIndexes: headerIndexes
+                            };
+                            if (info) {
+                                info.innerText = 'Đã đọc ' + productRows.length.toLocaleString('vi-VN') +
+                                    ' sản phẩm từ sheet "' + sheetName + '". Ô trống sẽ được bỏ qua.';
+                            }
+                            if (button) button.disabled = false;
+                        } catch (err) {
+                            pendingMasterDataUpdateData = null;
+                            if (info) info.innerText = 'Không thể sử dụng file: ' + err.message;
+                            showMasterDataUpdateError('Không thể đọc dữ liệu Master Data: ' + err.message);
+                        }
+                    };
+                    reader.readAsArrayBuffer(file);
+                }
+                window.handleMasterDataUpdateFileSelect = handleMasterDataUpdateFileSelect;
+
+                function startMasterDataUpdate() {
+                    if (!isDevOrAdminUser()) {
+                        showToast('Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.', 'error');
+                        return;
+                    }
+                    if (!pendingMasterDataUpdateData) {
+                        showToast('Vui lòng chọn file Master Data hợp lệ trước.', 'error');
+                        return;
+                    }
+                    if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                        typeof google.script.run.getMasterDataProductIds !== 'function' ||
+                        typeof google.script.run.updateMasterDataPriceStatus !== 'function') {
+                        showMasterDataUpdateError('Chức năng cập nhật Master Data chỉ hoạt động khi chạy trên Google Apps Script.');
+                        return;
+                    }
+
+                    const data = pendingMasterDataUpdateData;
+                    confirmAction(
+                        'Hệ thống sẽ so sánh ' + data.rows.length.toLocaleString('vi-VN') +
+                        ' sản phẩm theo Product ID, chỉ ghi các giá/trạng thái thay đổi và thêm sản phẩm mới vào cuối sheet. Tiếp tục?',
+                        function() {
+                            setMasterDataUpdateBusy(true, 'Đang kiểm tra danh mục sản phẩm hiện có...');
+                            const currentUser = window.currentUser || localStorage.getItem('currentUser') || '';
+                            google.script.run
+                                .withSuccessHandler(function(res) {
+                                    if (!res || !res.success || !Array.isArray(res.productIds)) {
+                                        setMasterDataUpdateBusy(false, res && res.message ? res.message : 'Không thể đọc danh mục Master Data.');
+                                        showMasterDataUpdateError(res && res.message ? res.message : 'Không thể đọc danh mục Master Data.');
+                                        return;
+                                    }
+
+                                    const existingIds = new Set(res.productIds.map(function(id) {
+                                        return String(id == null ? '' : id).trim();
+                                    }));
+                                    const idIndex = data.headerIndexes['product id'];
+                                    const fieldIndexes = masterDataUpdateFields.map(function(field) {
+                                        return data.headerIndexes[field];
+                                    });
+                                    const payload = {
+                                        sourceHeaders: data.headers,
+                                        updates: [],
+                                        newProducts: []
+                                    };
+                                    data.rows.forEach(function(row) {
+                                        const id = String(row[idIndex] == null ? '' : row[idIndex]).trim();
+                                        const fields = fieldIndexes.map(function(index) {
+                                            return row[index] == null ? '' : row[index];
+                                        });
+                                        if (existingIds.has(id)) {
+                                            payload.updates.push([id].concat(fields));
+                                        } else {
+                                            payload.newProducts.push([id, row]);
+                                        }
+                                    });
+
+                                    setMasterDataUpdateBusy(true, 'Đang so sánh và ghi các thay đổi lên Master Data...');
+                                    google.script.run
+                                        .withSuccessHandler(function(updateResult) {
+                                            setMasterDataUpdateBusy(false);
+                                            if (!updateResult || !updateResult.success) {
+                                                const message = updateResult && updateResult.message
+                                                    ? updateResult.message
+                                                    : 'Cập nhật Master Data thất bại.';
+                                                if (document.getElementById('masterDataUpdateFileInfo')) {
+                                                    document.getElementById('masterDataUpdateFileInfo').innerText = message;
+                                                }
+                                                showMasterDataUpdateError(message);
+                                                return;
+                                            }
+                                            const summary = 'Đã cập nhật ' + updateResult.updatedProducts +
+                                                ' sản phẩm (' + updateResult.updatedFields + ' trường), bỏ qua ' +
+                                                updateResult.unchangedProducts + ' sản phẩm không đổi, thêm mới ' +
+                                                updateResult.addedProducts + ' sản phẩm.';
+                                            showToast(summary, 'success');
+                                            const info = document.getElementById('masterDataUpdateFileInfo');
+                                            if (info) info.innerText = summary;
+                                            pendingMasterDataUpdateData = null;
+                                            const fileInput = document.getElementById('masterDataUpdateFile');
+                                            if (fileInput) fileInput.value = '';
+                                            setMasterDataUpdateBusy(false);
+                                            if (typeof forceReloadData === 'function') forceReloadData();
+                                        })
+                                        .withFailureHandler(function(err) {
+                                            setMasterDataUpdateBusy(false);
+                                            const message = 'Lỗi cập nhật Master Data: ' + (err && err.message ? err.message : err);
+                                            if (document.getElementById('masterDataUpdateFileInfo')) {
+                                                document.getElementById('masterDataUpdateFileInfo').innerText = message;
+                                            }
+                                            showMasterDataUpdateError(message);
+                                        })
+                                        .updateMasterDataPriceStatus(currentUser, payload);
+                                })
+                                .withFailureHandler(function(err) {
+                                    setMasterDataUpdateBusy(false);
+                                    const message = 'Không thể kiểm tra Master Data: ' + (err && err.message ? err.message : err);
+                                    if (document.getElementById('masterDataUpdateFileInfo')) {
+                                        document.getElementById('masterDataUpdateFileInfo').innerText = message;
+                                    }
+                                    showMasterDataUpdateError(message);
+                                })
+                                .getMasterDataProductIds(currentUser);
+                        }
+                    );
+                }
+                window.startMasterDataUpdate = startMasterDataUpdate;
 
                 function checkAndRenderMasterDataConfigUI() {
                     const isAdminOrDev = isDevOrAdminUser();

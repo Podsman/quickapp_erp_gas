@@ -55,10 +55,62 @@ test('Chef settings replace the quick nav only while the Step 3 screen is active
     assert.match(modalLounge, /id="modalFoodSafetyChefConfig"/);
     assert.match(modalLounge, /id="foodSafetyChefRole"/);
     assert.match(modalLounge, /id="foodSafetyChefName"/);
-    assert.match(jsLounge, /quickNavGroup\.style\.display = screenName === 'foodsafety' \? 'none' : 'flex'/);
+    assert.match(jsLounge, /quickNavGroup\.style\.display = \(screenName === 'foodsafety' \|\| screenName === 'movement'\) \? 'none' : 'flex'/);
     assert.match(jsLounge, /getFoodSafetyChefs\(token,/);
     assert.match(jsLounge, /saveFoodSafetyChef\(token, chef\)/);
     assert.match(jsLounge, /deleteFoodSafetyChef\(token, rowNumber,/);
+});
+
+test('Lounge Movement opens the FoodSafetyLog workspace and exports all filtered rows', () => {
+    const modalLounge = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
+    const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');
+    const backend = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+
+    assert.match(modalLounge, /onclick="openLoungeFoodSafetyInventoryWorkspace\(\)"/);
+    assert.match(modalLounge, /id="loungeStockTableBody"/);
+    assert.match(modalLounge, /id="loungeFoodSafetyInventoryWorkspace"/);
+    assert.match(modalLounge, /body:not\(\.light-mode\) #loungeFoodSafetyInventoryWorkspace/);
+    assert.match(modalLounge, /id="loungeInventoryStartDate"/);
+    assert.match(modalLounge, /id="loungeInventoryEndDate"/);
+    assert.match(modalLounge, /id="loungeInventoryTableBody"/);
+    assert.match(modalLounge, /id="loungeMovementExportReason"/);
+    assert.match(jsLounge, /\.getLoungeFoodSafetyInventoryPage\(token, filters\)/);
+    assert.match(jsLounge, /localStorage\.getItem\('lounge_stock_cache'\)/);
+    assert.match(jsLounge, /\.updateLoungeFoodSafetyInventoryRow\(token, rowNumber, version, payload\)/);
+    assert.match(jsLounge, /\.deleteLoungeFoodSafetyInventoryRow\(loungeInventoryToken\(\), row\.rowNumber, row\.version\)/);
+    assert.match(jsLounge, /getAllLoungeInventoryRowsForExport/);
+    assert.match(jsLounge, /rows\.forEach\(function \(row\)/);
+    assert.match(backend, /function getLoungeFoodSafetyInventoryPage\(token, options\)/);
+    assert.match(backend, /warehouseResolveAuthorizedBranch_\(actor, currentStore\)/);
+});
+
+test('Movement CSV keeps Dynamics 365 columns and exports every row with negative quantities', () => {
+    const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');
+    const start = jsLounge.indexOf('function buildLoungeMovementCsvContent(rows, warehouse, reason, exportDate) {');
+    const end = jsLounge.indexOf('\n        window.buildLoungeMovementCsvContent', start);
+    assert.ok(start >= 0 && end > start, 'CSV serializer should be extractable for testing');
+    const context = {};
+    vm.createContext(context);
+    vm.runInContext(
+        jsLounge.slice(start, end) + '\nthis.buildLoungeMovementCsvContent = buildLoungeMovementCsvContent;',
+        context
+    );
+
+    const csv = context.buildLoungeMovementCsvContent([
+        { code: 'SKU-1', quantity: 2, rowNumber: 2 },
+        { code: 'SKU-2', quantity: -3, rowNumber: 3 }
+    ], { code: 'RGSTBP', wh: 'WH-A', site: 'SITE-A' }, 'CO01', '2026-11-04');
+    const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
+    assert.equal(lines.length, 3);
+    assert.equal(lines[0].split(';').length, 17);
+    assert.equal(lines[1].split(';')[0], 'SKU-1');
+    assert.equal(lines[1].split(';')[1], '-2');
+    assert.equal(lines[1].split(';')[3], '2026-11-04');
+    assert.equal(lines[1].split(';')[15], 'CO01');
+    assert.equal(lines[2].split(';')[1], '-3');
+    assert.throws(() => context.buildLoungeMovementCsvContent([
+        { code: 'BAD', quantity: 'not-a-number', rowNumber: 12 }
+    ], { code: 'RGSTBP' }, 'CO01', '2026-11-04'), /12/);
 });
 
 test('Printed cooking records use configured chefs for both shifts without hardcoded staff fallbacks', () => {

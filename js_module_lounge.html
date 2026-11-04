@@ -249,7 +249,7 @@
             const screenTitleEl = document.getElementById('loungeCurrentScreenTitle');
             const quickNavGroup = document.getElementById('loungeQuickNavGroup');
             const chefConfigBtn = document.getElementById('loungeChefConfigBtn');
-            if (quickNavGroup) quickNavGroup.style.display = screenName === 'foodsafety' ? 'none' : 'flex';
+            if (quickNavGroup) quickNavGroup.style.display = (screenName === 'foodsafety' || screenName === 'movement') ? 'none' : 'flex';
             if (chefConfigBtn) chefConfigBtn.classList.toggle('hidden', screenName !== 'foodsafety');
 
             const screenTitles = {
@@ -1969,7 +1969,6 @@
         // MOVEMENT LOUNGE LOGIC (KHO NVL CHUẨN HÓA MASTER PRODUCT CACHE & KHO)
         // ==========================================================================
         function loadLoungeStockData() {
-            // 1. Kiểm tra cache NVL cục bộ
             try {
                 const cached = localStorage.getItem('lounge_stock_cache');
                 if (cached) {
@@ -1983,34 +1982,29 @@
                 }
             } catch (e) { }
 
-            // 2. Trích xuất NVL từ Master Product Cache (những mặt hàng nguyên liệu thô / hàng cân / bao bì đóng gói)
             const masterList = getAppMasterProductCache();
             if (masterList && Array.isArray(masterList) && masterList.length > 0) {
-                const NVL_KEYWORDS = ['nguyên liệu', 'bơ', 'sữa', 'bột', 'cà phê hạt', 'syrup', 'siro', 'kem tươi', 'phô mai', 'topping', 'bao bì', 'ly giấy', 'ống hút'];
+                const nvlKeywords = ['nguyên liệu', 'bơ', 'sữa', 'bột', 'cà phê hạt', 'syrup', 'siro', 'kem tươi', 'phô mai', 'topping', 'bao bì', 'ly giấy', 'ống hút'];
                 const nvlItems = [];
-
                 for (let i = 0; i < masterList.length; i++) {
-                    const p = masterList[i];
-                    if (!p) continue;
-                    const name = String(p.v || p.nameVn || p.name || '').toLowerCase();
-                    const cat = String(p.cat3 || p.c2 || p.category || '').toLowerCase();
-                    const code = String(p.i || p.id || p.rawId || '');
-
-                    const isNvl = NVL_KEYWORDS.some(k => name.includes(k) || cat.includes(k));
-                    if (isNvl) {
+                    const product = masterList[i];
+                    if (!product) continue;
+                    const name = String(product.v || product.nameVn || product.name || '').toLowerCase();
+                    const category = String(product.cat3 || product.c2 || product.category || '').toLowerCase();
+                    const code = String(product.i || product.id || product.rawId || '');
+                    if (nvlKeywords.some(keyword => name.includes(keyword) || category.includes(keyword))) {
                         nvlItems.push({
                             code: code,
-                            name: p.v || p.nameVn || p.name || code,
-                            cat: p.cat3 || p.c2 || 'Nguyên Liệu Bar/Bếp',
-                            unit: p.u || p.unit || 'Kg',
+                            name: product.v || product.nameVn || product.name || code,
+                            cat: product.cat3 || product.c2 || 'Nguyên Liệu Bar/Bếp',
+                            unit: product.u || product.unit || 'Kg',
                             stock: 10,
                             min: 5,
                             status: 'ok'
                         });
-                        if (nvlItems.length >= 25) break; // Lấy danh sách NVL trọng điểm
+                        if (nvlItems.length >= 25) break;
                     }
                 }
-
                 if (nvlItems.length > 0) {
                     loungeStockStore = nvlItems;
                     try {
@@ -2018,7 +2012,6 @@
                     } catch (e) { }
                 }
             }
-
             renderLoungeStockTable();
             updateLoungeStockBadge();
         }
@@ -2073,7 +2066,6 @@
         window.quickRequestLoungeMaterial = function (index) {
             const item = loungeStockStore[index];
             if (!item) return;
-
             const qty = prompt(`Nhập số lượng cần chuyển cho "${item.name}" (${item.unit}):`, '10');
             if (qty && !isNaN(qty) && Number(qty) > 0) {
                 item.stock += Number(qty);
@@ -2082,18 +2074,503 @@
                 } catch (e) { }
                 renderLoungeStockTable();
                 if (typeof showToast === 'function') {
-                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_tao_yeu_cau_dieu_chuyen_lounge', { qty: qty, unit: item.unit, name: item.name }) : `Đã tạo yêu cầu điều chuyển +${qty} ${item.unit} ${item.name}`, 'success');
+                    showToast((typeof i18n !== 'undefined' && i18n.t)
+                        ? i18n.t('da_tao_yeu_cau_dieu_chuyen_lounge', { qty: qty, unit: item.unit, name: item.name })
+                        : `Đã tạo yêu cầu điều chuyển +${qty} ${item.unit} ${item.name}`, 'success');
                 }
             }
         };
 
         window.openLoungeTransferModal = function () {
-            const promptQty = prompt("Nhập mã nguyên vật liệu và số lượng cần yêu cầu từ Kho Tổng:\n(Ví dụ: SKU hoặc Mã NVL kèm số lượng)");
-            if (promptQty) {
-                if (typeof showToast === 'function') {
-                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_gui_yeu_cau_nhap_kho_lounge') : 'Đã gửi yêu cầu nhập kho thành công cho Lounge & Bakery!', 'success');
+            window.openLoungeFoodSafetyInventoryWorkspace();
+        };
+
+        const loungeInventoryState = {
+            rows: [],
+            page: 1,
+            pageSize: 25,
+            total: 0,
+            totalPages: 1,
+            warehouses: [],
+            store: '',
+            startDate: '',
+            endDate: '',
+            exportWarehouses: [],
+            exportReasons: []
+        };
+
+        function loungeInventoryLocalDate(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function loungeInventoryEscape(value) {
+            return String(value === undefined || value === null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function loungeInventoryToken() {
+            return (typeof getPurchaseSessionToken === 'function')
+                ? getPurchaseSessionToken()
+                : (sessionStorage.getItem('purchaseSession') || '');
+        }
+
+        function loungeInventoryFilters() {
+            const start = document.getElementById('loungeInventoryStartDate');
+            const end = document.getElementById('loungeInventoryEndDate');
+            const warehouse = document.getElementById('loungeInventoryWarehouse');
+            const size = document.getElementById('loungeInventoryPageSize');
+            loungeInventoryState.startDate = start ? start.value : loungeInventoryState.startDate;
+            loungeInventoryState.endDate = end ? end.value : loungeInventoryState.endDate;
+            loungeInventoryState.store = warehouse ? warehouse.value : loungeInventoryState.store;
+            loungeInventoryState.pageSize = size ? parseInt(size.value, 10) || 25 : loungeInventoryState.pageSize;
+            return {
+                startDate: loungeInventoryState.startDate,
+                endDate: loungeInventoryState.endDate,
+                store: loungeInventoryState.store,
+                page: loungeInventoryState.page,
+                pageSize: loungeInventoryState.pageSize
+            };
+        }
+
+        window.openLoungeFoodSafetyInventoryWorkspace = function (openExport) {
+            if (openExport === 'export') {
+                const workspace = document.getElementById('loungeFoodSafetyInventoryWorkspace');
+                if (!workspace) return;
+                const start = document.getElementById('loungeInventoryStartDate');
+                const end = document.getElementById('loungeInventoryEndDate');
+                if (start && !start.value) {
+                    const today = new Date();
+                    if (end) end.value = loungeInventoryLocalDate(today);
+                    const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+                    start.value = loungeInventoryLocalDate(from);
                 }
+                if (end && !end.value) end.value = loungeInventoryLocalDate(new Date());
+                workspace.style.display = 'flex';
+                loungeInventoryState.page = 1;
+                loadLoungeFoodSafetyInventory(1, function () {
+                    window.openLoungeMovementCsvConfig();
+                });
+                return;
             }
+
+            // Mở màn hình Nhập Kho Nguyên Liệu giao diện tương tự Xuất Movement
+            if (typeof window.openMovementWorkspace === 'function') {
+                window.openMovementWorkspace({ mode: 'import', source: 'lounge', store: loungeInventoryState.store });
+                return;
+            }
+
+            const workspace = document.getElementById('loungeFoodSafetyInventoryWorkspace');
+            if (!workspace) return;
+            const start = document.getElementById('loungeInventoryStartDate');
+            const end = document.getElementById('loungeInventoryEndDate');
+            if (start && !start.value) {
+                const today = new Date();
+                if (end) end.value = loungeInventoryLocalDate(today);
+                const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+                start.value = loungeInventoryLocalDate(from);
+            }
+            if (end && !end.value) end.value = loungeInventoryLocalDate(new Date());
+            workspace.style.display = 'flex';
+            loungeInventoryState.page = 1;
+            loadLoungeFoodSafetyInventory(1);
+        };
+
+        window.closeLoungeFoodSafetyInventoryWorkspace = function () {
+            const workspace = document.getElementById('loungeFoodSafetyInventoryWorkspace');
+            if (workspace) workspace.style.display = 'none';
+            closeLoungeInventoryEdit();
+            closeLoungeMovementCsvConfig();
+        };
+
+        window.loadLoungeFoodSafetyInventory = function (page, onSuccess) {
+            const tbody = document.getElementById('loungeInventoryTableBody');
+            const token = loungeInventoryToken();
+            const filters = loungeInventoryFilters();
+            loungeInventoryState.page = Math.max(1, parseInt(page, 10) || 1);
+            filters.page = loungeInventoryState.page;
+            if (!token) {
+                renderLoungeFoodSafetyInventoryError('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+                return;
+            }
+            if (!filters.startDate || !filters.endDate || filters.startDate > filters.endDate) {
+                renderLoungeFoodSafetyInventoryError('Vui lòng chọn khoảng ngày hợp lệ.');
+                return;
+            }
+            if (!tbody) return;
+            tbody.innerHTML = '<tr><td colspan="10" class="p-10 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu FoodSafetyLog...</td></tr>';
+
+            if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.getLoungeFoodSafetyInventoryPage !== 'function') {
+                renderLoungeFoodSafetyInventoryError('Không thể kết nối dịch vụ FoodSafetyLog.');
+                return;
+            }
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (!res || !res.success) {
+                        renderLoungeFoodSafetyInventoryError(res && res.message ? res.message : 'Không tải được dữ liệu FoodSafetyLog.');
+                        return;
+                    }
+                    loungeInventoryState.rows = Array.isArray(res.rows) ? res.rows : [];
+                    loungeInventoryState.total = Number(res.total) || 0;
+                    loungeInventoryState.totalPages = Math.max(1, Number(res.totalPages) || 1);
+                    loungeInventoryState.page = Number(res.page) || 1;
+                    loungeInventoryState.warehouses = Array.isArray(res.warehouses) ? res.warehouses : [];
+                    loungeInventoryState.store = String(res.store || '');
+                    renderLoungeInventoryWarehouseOptions();
+                    renderLoungeFoodSafetyInventory();
+                    if (typeof onSuccess === 'function') onSuccess();
+                })
+                .withFailureHandler(function (error) {
+                    renderLoungeFoodSafetyInventoryError(error && error.message ? error.message : String(error || 'Lỗi máy chủ.'));
+                })
+                .getLoungeFoodSafetyInventoryPage(token, filters);
+        };
+
+        function renderLoungeInventoryWarehouseOptions() {
+            const select = document.getElementById('loungeInventoryWarehouse');
+            if (!select) return;
+            const selected = loungeInventoryState.store || select.value;
+            const options = [];
+            if (selected === 'ALL') options.push('<option value="ALL">Tất cả kho được cấp quyền</option>');
+            loungeInventoryState.warehouses.forEach(function (warehouse) {
+                options.push(`<option value="${loungeInventoryEscape(warehouse.code)}">${loungeInventoryEscape(warehouse.name)} (${loungeInventoryEscape(warehouse.code)})</option>`);
+            });
+            select.innerHTML = options.join('');
+            if (options.length) select.value = selected;
+        }
+
+        function renderLoungeFoodSafetyInventoryError(message) {
+            const tbody = document.getElementById('loungeInventoryTableBody');
+            if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="p-10 text-center text-rose-600">${loungeInventoryEscape(message)}</td></tr>`;
+            const count = document.getElementById('loungeInventoryCount');
+            if (count) count.innerText = 'Không tải được';
+            if (typeof showToast === 'function') showToast(message, 'error');
+        }
+
+        function renderLoungeFoodSafetyInventory() {
+            const tbody = document.getElementById('loungeInventoryTableBody');
+            if (!tbody) return;
+            if (!loungeInventoryState.rows.length) {
+                tbody.innerHTML = '<tr><td colspan="10" class="p-10 text-center text-slate-400">Không có dữ liệu FoodSafetyLog trong bộ lọc đã chọn.</td></tr>';
+            } else {
+                tbody.innerHTML = loungeInventoryState.rows.map(function (row, index) {
+                    const category = [row.cat2, row.cat3, row.cat5].filter(Boolean).join(' / ');
+                    const brandOrigin = [row.brand, row.origin].filter(Boolean).join(' / ');
+                    return `<tr class="hover:bg-slate-50">
+                        <td class="p-3 whitespace-nowrap text-slate-600">${loungeInventoryEscape(row.date)}</td>
+                        <td class="p-3 whitespace-nowrap text-slate-600">${loungeInventoryEscape(row.time)}</td>
+                        <td class="p-3 font-mono font-bold text-slate-700">${loungeInventoryEscape(row.code)}</td>
+                        <td class="p-3 min-w-48 font-semibold text-slate-900">${loungeInventoryEscape(row.name)}</td>
+                        <td class="p-3 text-center">${loungeInventoryEscape(row.unit)}</td>
+                        <td class="p-3 text-right font-bold text-slate-900">${loungeInventoryEscape(row.quantity)}</td>
+                        <td class="p-3 text-slate-600">${loungeInventoryEscape(category)}</td>
+                        <td class="p-3 text-slate-600">${loungeInventoryEscape(brandOrigin)}</td>
+                        <td class="p-3 font-mono text-slate-600">${loungeInventoryEscape(row.store)}</td>
+                        <td class="p-3 text-center whitespace-nowrap">
+                            <button onclick="openLoungeInventoryEdit(${index})" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold" title="Sửa dòng"><i class="fa-solid fa-pen"></i></button>
+                            <button onclick="deleteLoungeInventoryRow(${index})" class="ml-1 px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold" title="Xóa dòng"><i class="fa-solid fa-trash"></i></button>
+                        </td>
+                    </tr>`;
+                }).join('');
+            }
+            const count = document.getElementById('loungeInventoryCount');
+            const summary = document.getElementById('loungeInventoryPageSummary');
+            const pageLabel = document.getElementById('loungeInventoryPageLabel');
+            if (count) count.innerText = `${loungeInventoryState.total} dòng`;
+            if (summary) {
+                const first = loungeInventoryState.total ? ((loungeInventoryState.page - 1) * loungeInventoryState.pageSize + 1) : 0;
+                const last = Math.min(loungeInventoryState.total, loungeInventoryState.page * loungeInventoryState.pageSize);
+                summary.innerText = `Hiển thị ${first}-${last} / ${loungeInventoryState.total} dòng`;
+            }
+            if (pageLabel) pageLabel.innerText = `${loungeInventoryState.page} / ${loungeInventoryState.totalPages}`;
+        }
+
+        window.loungeInventoryPreviousPage = function () {
+            return Math.max(1, loungeInventoryState.page - 1);
+        };
+        window.loungeInventoryNextPage = function () {
+            return Math.min(loungeInventoryState.totalPages, loungeInventoryState.page + 1);
+        };
+
+        function loungeInventoryRowDateToInput(value) {
+            const match = String(value || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (match) return `${match[3]}-${String(match[2]).padStart(2, '0')}-${String(match[1]).padStart(2, '0')}`;
+            return /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : '';
+        }
+
+        window.openLoungeInventoryEdit = function (index) {
+            const row = loungeInventoryState.rows[index];
+            const modal = document.getElementById('loungeInventoryEditModal');
+            if (!row || !modal) return;
+            const values = {
+                loungeInventoryEditRow: row.rowNumber,
+                loungeInventoryEditVersion: row.version,
+                loungeInventoryEditDate: loungeInventoryRowDateToInput(row.date),
+                loungeInventoryEditTime: String(row.time || '').slice(0, 5),
+                loungeInventoryEditCode: row.code,
+                loungeInventoryEditName: row.name,
+                loungeInventoryEditUnit: row.unit,
+                loungeInventoryEditQuantity: row.quantity,
+                loungeInventoryEditCat2: row.cat2,
+                loungeInventoryEditCat3: row.cat3,
+                loungeInventoryEditBrand: row.brand,
+                loungeInventoryEditOrigin: row.origin,
+                loungeInventoryEditCat5: row.cat5
+            };
+            Object.keys(values).forEach(function (id) {
+                const input = document.getElementById(id);
+                if (input) input.value = values[id] === undefined || values[id] === null ? '' : values[id];
+            });
+            const storeSelect = document.getElementById('loungeInventoryEditStore');
+            if (storeSelect) {
+                storeSelect.innerHTML = loungeInventoryState.warehouses.map(function (warehouse) {
+                    return `<option value="${loungeInventoryEscape(warehouse.code)}">${loungeInventoryEscape(warehouse.name)} (${loungeInventoryEscape(warehouse.code)})</option>`;
+                }).join('');
+                storeSelect.value = row.store;
+            }
+            modal.style.display = 'flex';
+        };
+
+        window.closeLoungeInventoryEdit = function () {
+            const modal = document.getElementById('loungeInventoryEditModal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        window.saveLoungeInventoryEdit = function (event) {
+            if (event) event.preventDefault();
+            const token = loungeInventoryToken();
+            const payload = {
+                date: document.getElementById('loungeInventoryEditDate').value,
+                time: document.getElementById('loungeInventoryEditTime').value,
+                code: document.getElementById('loungeInventoryEditCode').value,
+                name: document.getElementById('loungeInventoryEditName').value,
+                unit: document.getElementById('loungeInventoryEditUnit').value,
+                quantity: document.getElementById('loungeInventoryEditQuantity').value,
+                cat2: document.getElementById('loungeInventoryEditCat2').value,
+                cat3: document.getElementById('loungeInventoryEditCat3').value,
+                brand: document.getElementById('loungeInventoryEditBrand').value,
+                origin: document.getElementById('loungeInventoryEditOrigin').value,
+                cat5: document.getElementById('loungeInventoryEditCat5').value,
+                store: document.getElementById('loungeInventoryEditStore').value
+            };
+            const rowNumber = document.getElementById('loungeInventoryEditRow').value;
+            const version = document.getElementById('loungeInventoryEditVersion').value;
+            const button = document.getElementById('loungeInventoryEditSave');
+            if (button) button.disabled = true;
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (button) button.disabled = false;
+                    if (!res || !res.success) {
+                        showToast(res && res.message ? res.message : 'Không thể cập nhật dòng FoodSafetyLog.', 'error');
+                        return;
+                    }
+                    closeLoungeInventoryEdit();
+                    showToast('Đã cập nhật dòng FoodSafetyLog.', 'success');
+                    loadLoungeFoodSafetyInventory(loungeInventoryState.page);
+                })
+                .withFailureHandler(function (error) {
+                    if (button) button.disabled = false;
+                    showToast(error && error.message ? error.message : String(error || 'Lỗi máy chủ.'), 'error');
+                })
+                .updateLoungeFoodSafetyInventoryRow(token, rowNumber, version, payload);
+        };
+
+        window.deleteLoungeInventoryRow = function (index) {
+            const row = loungeInventoryState.rows[index];
+            if (!row || !confirm(`Xóa dòng ${row.code} - ${row.name} khỏi FoodSafetyLog?`)) return;
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (!res || !res.success) {
+                        showToast(res && res.message ? res.message : 'Không thể xóa dòng FoodSafetyLog.', 'error');
+                        return;
+                    }
+                    showToast('Đã xóa dòng FoodSafetyLog.', 'success');
+                    const nextPage = loungeInventoryState.rows.length === 1 && loungeInventoryState.page > 1
+                        ? loungeInventoryState.page - 1
+                        : loungeInventoryState.page;
+                    loadLoungeFoodSafetyInventory(nextPage);
+                })
+                .withFailureHandler(function (error) {
+                    showToast(error && error.message ? error.message : String(error || 'Lỗi máy chủ.'), 'error');
+                })
+                .deleteLoungeFoodSafetyInventoryRow(loungeInventoryToken(), row.rowNumber, row.version);
+        };
+
+        window.openLoungeMovementCsvConfig = function () {
+            const modal = document.getElementById('loungeMovementCsvModal');
+            const token = loungeInventoryToken();
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                showToast('Không thể kết nối dịch vụ cấu hình Movement.', 'error');
+                return;
+            }
+            const date = document.getElementById('loungeMovementExportDate');
+            if (date && !date.value) date.value = loungeInventoryLocalDate(new Date());
+            const summary = document.getElementById('loungeMovementExportSummary');
+            if (summary) summary.innerText = `${loungeInventoryState.total} dòng trong bộ lọc ngày/kho`;
+            google.script.run
+                .withSuccessHandler(function (config) {
+                    if (!config || !Array.isArray(config.warehouses) || !Array.isArray(config.reasons)) {
+                        showToast('Cấu hình kho hoặc lý do xuất không hợp lệ.', 'error');
+                        return;
+                    }
+                    loungeInventoryState.exportWarehouses = config.warehouses;
+                    loungeInventoryState.exportReasons = config.reasons;
+                    const warehouseSelect = document.getElementById('loungeMovementExportWarehouse');
+                    const reasonSelect = document.getElementById('loungeMovementExportReason');
+                    const requestedStore = loungeInventoryState.store && loungeInventoryState.store !== 'ALL'
+                        ? loungeInventoryState.store
+                        : (config.warehouses[0] && config.warehouses[0].code);
+                    if (!config.warehouses.length || !config.reasons.length) {
+                        showToast('Chưa cấu hình kho hoặc lý do xuất Movement.', 'error');
+                        return;
+                    }
+                    warehouseSelect.innerHTML = config.warehouses.map(function (warehouse) {
+                        return `<option value="${loungeInventoryEscape(warehouse.code)}">${loungeInventoryEscape(warehouse.label || warehouse.code)}</option>`;
+                    }).join('');
+                    warehouseSelect.value = requestedStore;
+                    reasonSelect.innerHTML = config.reasons.map(function (reason) {
+                        return `<option value="${loungeInventoryEscape(reason.code)}">${loungeInventoryEscape(reason.label || reason.code)}</option>`;
+                    }).join('');
+                    updateLoungeMovementExportWarehousePreview();
+                    modal.style.display = 'flex';
+                })
+                .withFailureHandler(function (error) {
+                    showToast(error && error.message ? error.message : String(error || 'Không tải được cấu hình Movement.'), 'error');
+                })
+                .getMovementConfig(token);
+        };
+
+        window.closeLoungeMovementCsvConfig = function () {
+            const modal = document.getElementById('loungeMovementCsvModal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        window.updateLoungeMovementExportWarehousePreview = function () {
+            const select = document.getElementById('loungeMovementExportWarehouse');
+            const warehouse = loungeInventoryState.exportWarehouses.find(function (item) { return item.code === (select && select.value); });
+            if (!warehouse) return;
+            document.getElementById('loungeMovementExportDept').value = warehouse.code || '';
+            document.getElementById('loungeMovementExportWhCode').value = warehouse.wh || '';
+            document.getElementById('loungeMovementExportSite').value = warehouse.site || '';
+        };
+
+        function getAllLoungeInventoryRowsForExport(token, store, page, expectedTotal, collected, callback) {
+            const filters = {
+                startDate: loungeInventoryState.startDate,
+                endDate: loungeInventoryState.endDate,
+                store: store,
+                page: page,
+                pageSize: 100
+            };
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (!res || !res.success) {
+                        callback(new Error(res && res.message ? res.message : 'Không tải đủ dữ liệu để xuất CSV.'));
+                        return;
+                    }
+                    const rows = collected.concat(res.rows || []);
+                    const total = expectedTotal === null ? Number(res.total) || 0 : expectedTotal;
+                    if (rows.length >= total || page >= Number(res.totalPages || 1)) {
+                        callback(null, rows);
+                        return;
+                    }
+                    getAllLoungeInventoryRowsForExport(token, store, page + 1, total, rows, callback);
+                })
+                .withFailureHandler(function (error) {
+                    callback(new Error(error && error.message ? error.message : String(error || 'Lỗi máy chủ khi tải dữ liệu xuất.')));
+                })
+                .getLoungeFoodSafetyInventoryPage(token, filters);
+        }
+
+        function buildLoungeMovementCsvContent(rows, warehouse, reason, exportDate) {
+            const headers = [
+                'ItemId', 'Quantity', 'Price', 'Date', 'Warehouse', 'Batch number', 'Vintage',
+                'WSLocation', 'WSStatus', 'Dim_1', 'Dim_2', 'Dim_3', 'Dim_4',
+                'Dim_5', 'Dim_6', 'Dim_7', 'Dim_8'
+            ];
+            const csvRows = [headers.join(';')];
+            rows.forEach(function (row) {
+                const quantityValue = String(row.quantity === undefined || row.quantity === null ? '' : row.quantity).trim() === ''
+                    ? 0
+                    : Number(row.quantity);
+                if (!Number.isFinite(quantityValue)) throw new Error(`Số lượng không hợp lệ tại dòng ${row.rowNumber}.`);
+                const fields = [
+                    row.code, -Math.abs(quantityValue), '', exportDate, warehouse.code, 'Retail', 'NA', 'R11', 'Good',
+                    'RAGM', warehouse.wh || '', '', warehouse.site || '', '', '', reason, 'NA'
+                ];
+                csvRows.push(fields.map(function (value) {
+                    return String(value === undefined || value === null ? '' : value).trim().replace(/[;\r\n]/g, ' ');
+                }).join(';'));
+            });
+            return '\uFEFF' + csvRows.join('\r\n');
+        }
+
+        window.buildLoungeMovementCsvContent = buildLoungeMovementCsvContent;
+
+        window.exportLoungeMovementCsv = function (event) {
+            if (event) event.preventDefault();
+            const button = document.getElementById('loungeMovementExportSubmit');
+            const warehouseCode = document.getElementById('loungeMovementExportWarehouse').value;
+            const warehouse = loungeInventoryState.exportWarehouses.find(function (item) { return item.code === warehouseCode; });
+            const reason = document.getElementById('loungeMovementExportReason').value;
+            const exportDate = document.getElementById('loungeMovementExportDate').value;
+            if (!warehouse || !reason || !exportDate) {
+                showToast('Vui lòng chọn ngày, kho và lý do xuất.', 'warning');
+                return;
+            }
+            if (button) {
+                button.disabled = true;
+                button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang tải toàn bộ dữ liệu...';
+            }
+            getAllLoungeInventoryRowsForExport(loungeInventoryToken(), warehouseCode, 1, null, [], function (error, rows) {
+                if (button) {
+                    button.disabled = false;
+                    button.innerHTML = '<i class="fa-solid fa-file-csv"></i> Xuất CSV';
+                }
+                if (error) {
+                    showToast(error.message, 'error');
+                    return;
+                }
+                if (!rows.length) {
+                    showToast('Không có dữ liệu FoodSafetyLog phù hợp để xuất.', 'warning');
+                    return;
+                }
+                const summary = document.getElementById('loungeMovementExportSummary');
+                if (summary) summary.innerText = `${rows.length} SKU • ${warehouse.label || warehouse.code}`;
+                let csvContent;
+                try {
+                    csvContent = buildLoungeMovementCsvContent(rows, warehouse, reason, exportDate);
+                } catch (error) {
+                    showToast(error.message || String(error), 'error');
+                    return;
+                }
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                const time = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 14);
+                const filename = `Movement_EXPORT_${warehouse.code}_${time}.csv`;
+                link.href = url;
+                link.download = filename;
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+                if (typeof recordSystemLog === 'function') {
+                    const details = [
+                        `Xuất ${rows.length} SKU vào ${filename}`,
+                        `Dim_7=${reason}`,
+                        `Ngày=${exportDate}`,
+                        `Kho nhận=${document.getElementById('loungeMovementExportReceiver').value}`,
+                        `Người lập=${document.getElementById('loungeMovementExportCreator').value}`,
+                        `Ghi chú=${document.getElementById('loungeMovementExportNotes').value}`
+                    ].join(' | ');
+                    recordSystemLog('EXPORT_MOVEMENT_CSV', details);
+                }
+                closeLoungeMovementCsvConfig();
+                showToast(`Đã xuất ${rows.length} dòng Movement CSV từ toàn bộ dữ liệu trong bộ lọc.`, 'success');
+            });
         };
 
         // ==========================================================================

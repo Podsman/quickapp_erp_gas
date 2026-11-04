@@ -857,8 +857,8 @@
             penalty: 0
         };
 
-        const token = sessionStorage.getItem('purchaseSession');
-        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+        const authToken = getEmployeeShiftAuthToken();
+        if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
             showToast('Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.', 'error');
             return;
         }
@@ -1039,8 +1039,8 @@
         const monthLabel = `${month}/${year}`;
         const monthEl = document.getElementById('payrollMonthDisplay');
         if (monthEl) monthEl.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600 mr-1"></i>${monthLabel}`;
-        const token = sessionStorage.getItem('purchaseSession');
-        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+        const authToken = getEmployeeShiftAuthToken();
+        if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
             currentPayrollData = null;
             showToast('Cần phiên Apps Script hợp lệ; không thể tải dữ liệu bảng lương.', 'error');
             return;
@@ -1677,7 +1677,16 @@
     // ============================================================================
     let currentEmployeeWorkspaceTab = 'list';
     let currentShiftWeekOffset = 0;
-    let employeeWeeklyShifts = {};
+    let employeeShiftCatalog = [];
+    let employeeShiftEmployees = [];
+    let employeeShiftValues = Object.create(null);
+    let employeeShiftOriginalValues = Object.create(null);
+    let employeeShiftDirty = Object.create(null);
+    let employeeShiftLoadedWeek = '';
+    let employeeShiftAvailableDates = [];
+    let employeeShiftRequestId = 0;
+    let employeeShiftLoading = false;
+    let employeeShiftSaving = false;
     let currentAttendanceMonth = '';
 
     // 18.1 CHUYỂN ĐỔI TAB TRONG WORKSPACE TOÀN MÀN HÌNH
@@ -1748,20 +1757,23 @@
         }
     }
 
-    // 18.3 TAB 2: ĐIỀU HƯỚNG & RENDER BẢNG PHÂN CA TRỰC TUẦN (WEEKLY SHIFT MATRIX)
+    // 18.3 TAB 2: LẤY LỊCH PHÂN CA TỪ GOOGLE SHEETS (ROSTER + LIST)
+    function getEmployeeShiftAuthToken() {
+        return (typeof token !== 'undefined' && token) ? token : ((typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('purchaseSession') : '') || '');
+    }
     function getShiftWeekDates(offset) {
-        // Mốc cơ sở: Thứ Hai ngày 19/10/2026 (Tuần 43)
-        const baseMonday = new Date(2026, 9, 19);
-        const targetMonday = new Date(baseMonday.getTime() + (offset * 7 * 86400000));
+        const now = new Date();
+        const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (offset * 7));
         const dates = [];
         for (let i = 0; i < 7; i++) {
-            const cur = new Date(targetMonday.getTime() + (i * 86400000));
-            const dayNum = cur.getDate();
-            const monthNum = cur.getMonth() + 1;
+            const cur = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+            const day = cur.getDay();
             dates.push({
                 index: i,
-                dayTitle: i === 6 ? 'Chủ nhật' : `Thứ ${i + 2}`,
-                dateText: `${String(dayNum).padStart(2, '0')}/${String(monthNum).padStart(2, '0')}`,
+                dayTitle: day === 0 ? 'Chủ nhật' : `Thứ ${day + 1}`,
+                dateText: `${String(cur.getDate()).padStart(2, '0')}/${String(cur.getMonth() + 1).padStart(2, '0')}`,
+                dateKey: `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`,
                 fullDate: cur
             });
         }
@@ -1769,204 +1781,291 @@
     }
 
     function navigateShiftWeek(delta) {
-        if (delta === 0) {
-            currentShiftWeekOffset = 0;
-        } else {
-            currentShiftWeekOffset += delta;
+        if (employeeShiftSaving || Object.keys(employeeShiftDirty).length) {
+            showToast('Hãy lưu các thay đổi lịch ca trước khi chuyển tuần.', 'error');
+            return;
         }
-        renderShiftScheduleMatrix();
+        currentShiftWeekOffset = delta === 0 ? 0 : currentShiftWeekOffset + delta;
+        renderShiftScheduleMatrix(true);
     }
 
-    const SHIFT_TYPES = {
-        SANG: { label: '☀️ Sáng (06-14h)', hours: 8, badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100', code: 'SANG' },
-        CHIEU: { label: '🌙 Chiều (14-22h)', hours: 8, badgeClass: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100', code: 'CHIEU' },
-        GAY: { label: '⚡ Gãy (10-19h)', hours: 9, badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100', code: 'GAY' },
-        OFF: { label: '☕ OFF (Nghỉ)', hours: 0, badgeClass: 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200', code: 'OFF' }
-    };
-    const SHIFT_CYCLE = ['SANG', 'CHIEU', 'GAY', 'OFF'];
-
-    function loadSavedShiftsFromStorage() {
-        try {
-            const raw = localStorage.getItem('erp_employee_shifts_v2');
-            if (raw) {
-                employeeWeeklyShifts = JSON.parse(raw);
-            }
-        } catch (e) {
-            console.warn("Could not parse shifts from storage:", e);
-        }
+    function shiftHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(char) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+        });
     }
 
-    function renderShiftScheduleMatrix() {
+    function shiftCellKey(employeeId, dateKey) {
+        return `${employeeId}|${dateKey}`;
+    }
+
+    function shiftCatalogItem(value) {
+        const normalized = String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+        return employeeShiftCatalog.find(item => String(item.value || '').trim().toUpperCase().replace(/\s+/g, '') === normalized);
+    }
+
+    function shiftBadgeClass(item) {
+        if (!item || item.hours === 0) return 'bg-slate-100 text-slate-600 border-slate-200';
+        const match = String(item.value || '').match(/^(\d{1,2})\s*[.:]/);
+        const hour = match ? Number(match[1]) : -1;
+        if (hour >= 5 && hour < 12) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        if (hour >= 16 || hour < 5) return 'bg-blue-50 text-blue-700 border-blue-200';
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+    }
+
+    function shiftLabel(item) {
+        if (!item) return '';
+        return `${item.value}${item.shiftCode ? ` · ${item.shiftCode}` : ''}`;
+    }
+
+    function renderShiftCatalogLegend() {
+        const legend = document.getElementById('shiftCatalogLegend');
+        if (!legend) return;
+        legend.innerHTML = employeeShiftCatalog.map(item =>
+            `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${shiftBadgeClass(item)}">
+                <span class="w-2 h-2 rounded-full ${item.isOff ? 'bg-slate-400' : 'bg-emerald-500'}"></span>
+                ${shiftHtml(shiftLabel(item))} · ${Number(item.hours || 0).toFixed(1)}h
+            </span>`
+        ).join('') || '<span class="text-slate-400">Không có danh mục ca.</span>';
+    }
+
+    function updateShiftActionButtons() {
+        const autoButton = document.getElementById('shiftAutoScheduleBtn');
+        const saveButton = document.getElementById('shiftSaveBtn');
+        const currentWeek = getShiftWeekDates(currentShiftWeekOffset)[0].dateKey;
+        const loadedCurrentWeek = employeeShiftLoadedWeek === currentWeek;
+        const hasCurrentWeekColumns = getShiftWeekDates(currentShiftWeekOffset)
+            .some(date => employeeShiftAvailableDates.indexOf(date.dateKey) >= 0);
+        if (autoButton) autoButton.disabled = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !hasCurrentWeekColumns || !employeeShiftCatalog.length || !employeeShiftEmployees.length;
+        if (saveButton) saveButton.disabled = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !Object.keys(employeeShiftDirty).length;
+    }
+
+    function setShiftMatrixMessage(message, kind) {
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
-        if (tbody) {
-            tbody.innerHTML = '<tr><td colspan="10" class="text-center py-8 text-slate-500">Lịch ca chưa được kết nối với nguồn chấm công trên Sheet; dữ liệu mẫu và lưu cục bộ đã tắt.</td></tr>';
-        }
-        return;
+        const summary = document.getElementById('shiftWeeklySummaryBar');
+        const color = kind === 'error' ? 'text-rose-600' : 'text-slate-500';
+        if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 ${color}">${shiftHtml(message)}</td></tr>`;
+        if (summary) summary.innerHTML = '';
+        updateShiftActionButtons();
+    }
 
-        loadSavedShiftsFromStorage();
+    function renderShiftScheduleMatrix(forceReload) {
         const dates = getShiftWeekDates(currentShiftWeekOffset);
-
-        // Cập nhật nhãn tuần
+        const weekStart = dates[0].dateKey;
         const weekLabel = document.getElementById('shiftCurrentWeekLabel');
         if (weekLabel) {
-            const weekNumber = 43 + currentShiftWeekOffset;
-            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>Tuần ${weekNumber}: ${dates[0].dateText} - ${dates[6].dateText}/2026`;
+            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>Tuần: ${dates[0].dateText} - ${dates[6].dateText}/${dates[6].fullDate.getFullYear()}`;
         }
-
-        // Cập nhật tiêu đề cột 7 ngày
-        dates.forEach(d => {
-            const th = document.getElementById(`shiftHeadDay${d.index}`);
-            if (th) {
-                th.innerText = `${d.dayTitle} (${d.dateText})`;
-            }
+        dates.forEach(date => {
+            const header = document.getElementById(`shiftHeadDay${date.index}`);
+            if (header) header.innerText = `${date.dayTitle} (${date.dateText})`;
         });
 
-        // Lọc theo kho chi nhánh nếu chọn
-        const storeFilter = document.getElementById('shiftStoreFilter')?.value || '';
-        const filtered = allEmployees.filter(emp => {
-            if (emp.workStatus === 'Nghỉ việc') return false;
-            if (storeFilter && emp.store !== storeFilter && emp.allowedStores !== 'ALL') return false;
-            return true;
-        });
-
+        if (!forceReload && employeeShiftLoadedWeek === weekStart) {
+            renderLoadedShiftSchedule(dates);
+            return;
+        }
+        const tbody = document.getElementById('shiftWorkspaceMatrixBody');
         if (!tbody) return;
-
-        let totalMorningCount = 0;
-        let totalAfternoonCount = 0;
-        let totalSplitCount = 0;
-        let totalScheduledHoursAll = 0;
-
-        const weekKey = `W${currentShiftWeekOffset}`;
-        if (!employeeWeeklyShifts[weekKey]) {
-            employeeWeeklyShifts[weekKey] = {};
+        const authToken = getEmployeeShiftAuthToken();
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            employeeShiftLoading = false;
+            setShiftMatrixMessage('Không thể kết nối Google Sheets. Vui lòng mở lại ứng dụng sau khi đăng nhập.', 'error');
+            return;
         }
-
-        const html = filtered.map((emp, empIdx) => {
-            // Lấy ca phân bổ hoặc khởi tạo mặc định xoay vòng đều
-            if (!employeeWeeklyShifts[weekKey][emp.empId]) {
-                const defaultDays = [];
-                for (let d = 0; d < 7; d++) {
-                    if (d === 6 && empIdx % 2 === 0) defaultDays.push('OFF');
-                    else if (d === 0 && empIdx % 2 !== 0) defaultDays.push('OFF');
-                    else if (empIdx % 2 === 0) defaultDays.push(d % 2 === 0 ? 'SANG' : 'CHIEU');
-                    else defaultDays.push(d % 2 === 0 ? 'CHIEU' : 'SANG');
+        const requestId = ++employeeShiftRequestId;
+        employeeShiftLoading = true;
+        setShiftMatrixMessage('Đang tải lịch phân ca từ Roster và danh mục ca từ List…', 'loading');
+        google.script.run
+            .withSuccessHandler(function(result) {
+                if (requestId !== employeeShiftRequestId) return;
+                employeeShiftLoading = false;
+                if (!result || !result.success || !result.data) {
+                    setShiftMatrixMessage(result && result.message ? result.message : 'Không tải được lịch phân ca từ Sheet.', 'error');
+                    return;
                 }
-                employeeWeeklyShifts[weekKey][emp.empId] = defaultDays;
-            }
-
-            const empShifts = employeeWeeklyShifts[weekKey][emp.empId];
-            let empTotalShifts = 0;
-            let empTotalHours = 0;
-
-            const dayCells = dates.map(d => {
-                const shiftCode = empShifts[d.index] || 'SANG';
-                const shiftDef = SHIFT_TYPES[shiftCode] || SHIFT_TYPES.SANG;
-
-                if (shiftCode !== 'OFF') {
-                    empTotalShifts++;
-                    empTotalHours += shiftDef.hours;
-                    if (shiftCode === 'SANG') totalMorningCount++;
-                    else if (shiftCode === 'CHIEU') totalAfternoonCount++;
-                    else if (shiftCode === 'GAY') totalSplitCount++;
-                }
-
-                return `
-                    <td class="p-2 text-center">
-                        <button type="button" onclick="cycleEmployeeShift('${emp.empId}', ${d.index})"
-                            class="w-full py-1.5 px-1 rounded-xl text-[11px] font-bold border transition active:scale-95 shadow-sm ${shiftDef.badgeClass}"
-                            title="Nhấp để chuyển ca tiếp theo">
-                            ${shiftDef.label}
-                        </button>
-                    </td>
-                `;
-            }).join('');
-
-            totalScheduledHoursAll += empTotalHours;
-
-            return `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3">
-                        <div class="flex items-center gap-2.5">
-                            <div class="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
-                                ${(emp.fullName || emp.username || 'NV').charAt(0)}
-                            </div>
-                            <div class="min-w-0">
-                                <div class="font-bold text-slate-800 text-xs truncate">${emp.fullName || emp.username}</div>
-                                <div class="text-[10px] text-slate-400 truncate">${emp.title || 'Nhân viên'} • <span class="font-mono text-emerald-600 font-bold">${emp.store || '—'}</span></div>
-                            </div>
-                        </div>
-                    </td>
-                    ${dayCells}
-                    <td class="p-3 text-center font-extrabold text-xs text-slate-800">
-                        <span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200">${empTotalShifts} ca</span>
-                    </td>
-                    <td class="p-3 text-center font-extrabold text-xs text-emerald-700">
-                        ${empTotalHours}.0h
-                    </td>
-                </tr>
-            `;
-        }).join('');
-
-        tbody.innerHTML = html || `<tr><td colspan="10" class="text-center py-8 text-slate-400">Không có nhân viên nào phù hợp bộ lọc</td></tr>`;
-
-        // Cập nhật thanh tổng kết ở footer
-        const summaryBar = document.getElementById('shiftWeeklySummaryBar');
-        if (summaryBar) {
-            summaryBar.innerHTML = `
-                <span class="flex items-center gap-1.5"><i class="fa-solid fa-sun text-emerald-600"></i> Ca Sáng: <strong class="text-slate-900">${totalMorningCount} lượt</strong></span>
-                <span class="text-slate-300">•</span>
-                <span class="flex items-center gap-1.5"><i class="fa-solid fa-moon text-blue-600"></i> Ca Chiều: <strong class="text-slate-900">${totalAfternoonCount} lượt</strong></span>
-                <span class="text-slate-300">•</span>
-                <span class="flex items-center gap-1.5"><i class="fa-solid fa-bolt text-amber-600"></i> Ca Gãy: <strong class="text-slate-900">${totalSplitCount} lượt</strong></span>
-                <span class="text-slate-300">•</span>
-                <span class="flex items-center gap-1.5 text-emerald-700"><i class="fa-solid fa-clock"></i> Tổng giờ làm kế hoạch: <strong>${totalScheduledHoursAll}.0 giờ</strong></span>
-            `;
-        }
+                employeeShiftCatalog = result.data.catalog || [];
+                employeeShiftEmployees = result.data.employees || [];
+                renderShiftCatalogLegend();
+                employeeShiftAvailableDates = (result.data.dateColumns || []).map(dateColumn => dateColumn.key);
+                employeeShiftValues = Object.create(null);
+                employeeShiftOriginalValues = Object.create(null);
+                employeeShiftDirty = Object.create(null);
+                employeeShiftEmployees.forEach(employee => {
+                    dates.forEach(date => {
+                        const key = shiftCellKey(employee.employeeId, date.dateKey);
+                        const value = (employee.shifts && employee.shifts[date.dateKey]) || '';
+                        employeeShiftValues[key] = value;
+                        employeeShiftOriginalValues[key] = value;
+                    });
+                });
+                employeeShiftLoadedWeek = weekStart;
+                renderLoadedShiftSchedule(dates);
+            })
+            .withFailureHandler(function(error) {
+                if (requestId !== employeeShiftRequestId) return;
+                employeeShiftLoading = false;
+                setShiftMatrixMessage(error && error.message ? error.message : 'Lỗi kết nối khi tải lịch phân ca.', 'error');
+            })
+            .getEmployeeShiftSchedule(authToken, weekStart);
     }
 
-    function cycleEmployeeShift(empId, dayIdx) {
-        showToast('Lịch ca chưa được kết nối với Sheet; không có thay đổi nào được lưu.', 'error');
-        return;
+    function renderLoadedShiftSchedule(dates) {
+        const tbody = document.getElementById('shiftWorkspaceMatrixBody');
+        if (!tbody) return;
+        const storeFilter = document.getElementById('shiftStoreFilter')?.value || '';
+        const filtered = employeeShiftEmployees.filter(employee => {
+            const stores = String(employee.allowedStores || '').toUpperCase().split(/[,;|]/).map(value => value.trim());
+            return !storeFilter || employee.store === storeFilter || stores.indexOf(storeFilter.toUpperCase()) >= 0 || stores.indexOf('ALL') >= 0;
+        });
+        if (!employeeShiftCatalog.length) {
+            setShiftMatrixMessage('Sheet List chưa có danh mục Time Shift/Shift hợp lệ.', 'error');
+            return;
+        }
+        if (!dates.some(date => employeeShiftAvailableDates.indexOf(date.dateKey) >= 0)) {
+            setShiftMatrixMessage(`Roster không có cột ngày cho tuần ${dates[0].dateText} - ${dates[6].dateText}.`, 'empty');
+            return;
+        }
+        if (!filtered.length) {
+            setShiftMatrixMessage('Roster không có nhân viên phù hợp với chi nhánh đã chọn.', 'empty');
+            return;
+        }
 
-        const weekKey = `W${currentShiftWeekOffset}`;
-        if (!employeeWeeklyShifts[weekKey]) employeeWeeklyShifts[weekKey] = {};
-        if (!employeeWeeklyShifts[weekKey][empId]) employeeWeeklyShifts[weekKey][empId] = ['SANG','SANG','SANG','SANG','SANG','SANG','OFF'];
+        let totalWorkShifts = 0;
+        let totalOffDays = 0;
+        let totalHours = 0;
+        const availableDates = new Set(employeeShiftAvailableDates);
+        const html = filtered.map(employee => {
+            let employeeShifts = 0;
+            let employeeHours = 0;
+            const dayCells = dates.map(date => {
+                const key = shiftCellKey(employee.employeeId, date.dateKey);
+                const value = employeeShiftValues[key] || '';
+                const item = shiftCatalogItem(value);
+                const known = !value || Boolean(item);
+                if (item && item.hours > 0) {
+                    employeeShifts++;
+                    employeeHours += item.hours;
+                    totalWorkShifts++;
+                    totalHours += item.hours;
+                } else if (item && item.isOff) {
+                    totalOffDays++;
+                }
+                const options = [
+                    `<option value="">— Chưa xếp —</option>`,
+                    ...employeeShiftCatalog.map(option =>
+                        `<option value="${shiftHtml(option.value)}" ${item && option.value === item.value ? 'selected' : ''}>${shiftHtml(shiftLabel(option))}</option>`
+                    )
+                ];
+                if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong List)</option>`);
+                const disabled = !availableDates.has(date.dateKey) || employeeShiftSaving ? 'disabled' : '';
+                return `<td class="p-1.5 text-center">
+                    <select aria-label="${shiftHtml(employee.fullName)} ${shiftHtml(date.dayTitle)} ${shiftHtml(date.dateText)}"
+                        onchange="setEmployeeShift('${shiftHtml(employee.employeeId)}','${date.dateKey}',this.value)"
+                        ${disabled}
+                        class="w-full min-w-28 py-1.5 px-1 rounded-lg text-[11px] font-bold border ${shiftBadgeClass(item)} ${!known ? 'border-rose-400 text-rose-700' : ''}">
+                        ${options.join('')}
+                    </select>
+                </td>`;
+            }).join('');
+            return `<tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                <td class="p-3">
+                    <div class="font-bold text-slate-800 text-xs truncate">${shiftHtml(employee.fullName || employee.username || employee.employeeId)}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${shiftHtml(employee.title || 'Nhân viên')} · <span class="font-mono text-emerald-600 font-bold">${shiftHtml(employee.store || '—')}</span></div>
+                </td>
+                ${dayCells}
+                <td class="p-3 text-center font-extrabold text-xs text-slate-800">${employeeShifts} ca</td>
+                <td class="p-3 text-center font-extrabold text-xs text-emerald-700">${employeeHours.toFixed(1)}h</td>
+            </tr>`;
+        }).join('');
+        tbody.innerHTML = html;
+        const summary = document.getElementById('shiftWeeklySummaryBar');
+        if (summary) {
+            const dirtyCount = Object.keys(employeeShiftDirty).length;
+            summary.innerHTML = `
+                <span>Ca làm: <strong class="text-slate-900">${totalWorkShifts}</strong></span>
+                <span>Ngày nghỉ: <strong class="text-slate-900">${totalOffDays}</strong></span>
+                <span class="text-emerald-700"><i class="fa-solid fa-clock"></i> Tổng giờ: <strong>${totalHours.toFixed(1)}h</strong></span>
+                ${dirtyCount ? `<span class="text-amber-700">Chưa lưu: ${dirtyCount}</span>` : '<span class="text-emerald-700">Đã đồng bộ Sheet</span>'}`;
+        }
+        updateShiftActionButtons();
+    }
 
-        const currentShift = employeeWeeklyShifts[weekKey][empId][dayIdx] || 'SANG';
-        const curIdx = SHIFT_CYCLE.indexOf(currentShift);
-        const nextShift = SHIFT_CYCLE[(curIdx + 1) % SHIFT_CYCLE.length];
-
-        employeeWeeklyShifts[weekKey][empId][dayIdx] = nextShift;
-        renderShiftScheduleMatrix();
+    function setEmployeeShift(employeeId, dateKey, value) {
+        const key = shiftCellKey(employeeId, dateKey);
+        employeeShiftValues[key] = value;
+        if (value === employeeShiftOriginalValues[key]) delete employeeShiftDirty[key];
+        else employeeShiftDirty[key] = { employeeId: employeeId, date: dateKey, timeShift: value };
+        renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
     }
 
     function autoScheduleWeeklyShifts() {
-        showToast('Tự động xếp ca cần nguồn ca làm việc trên Sheet; không tạo lịch mẫu.', 'error');
-        return;
-
-        const weekKey = `W${currentShiftWeekOffset}`;
-        employeeWeeklyShifts[weekKey] = {};
-
-        allEmployees.forEach((emp, empIdx) => {
-            const days = [];
-            for (let d = 0; d < 7; d++) {
-                if (d === 6 && empIdx % 2 === 0) days.push('OFF');
-                else if (d === 0 && empIdx % 2 !== 0) days.push('OFF');
-                else if (empIdx % 2 === 0) days.push(d % 2 === 0 ? 'SANG' : 'CHIEU');
-                else days.push(d % 2 === 0 ? 'CHIEU' : 'SANG');
-            }
-            employeeWeeklyShifts[weekKey][emp.empId] = days;
-        });
-
-        renderShiftScheduleMatrix();
-        saveShiftScheduleToStorage();
-        if (typeof showToast === 'function') {
-            showToast("✨ Đã tự động sắp xếp lịch trực tuần xoay ca cân bằng cho toàn bộ nhân sự!", "success");
+        if (!employeeShiftLoadedWeek || employeeShiftLoadedWeek !== getShiftWeekDates(currentShiftWeekOffset)[0].dateKey ||
+            !employeeShiftCatalog.length || employeeShiftSaving || employeeShiftLoading) {
+            showToast('Cần tải lịch và danh mục ca từ Sheet trước khi tự xếp.', 'error');
+            return;
         }
+        const workShifts = employeeShiftCatalog.filter(item => item.hours > 0);
+        const offShifts = employeeShiftCatalog.filter(item => item.isOff);
+        if (!workShifts.length) {
+            showToast('Danh mục List không có ca làm việc có giờ.', 'error');
+            return;
+        }
+        const dates = getShiftWeekDates(currentShiftWeekOffset);
+        const offShift = offShifts[0] || null;
+        employeeShiftEmployees.forEach((employee, employeeIndex) => {
+            dates.forEach((date, dayIndex) => {
+                if (employeeShiftAvailableDates.indexOf(date.dateKey) < 0) return;
+                const shift = offShift && dayIndex === employeeIndex % 7
+                    ? offShift
+                    : workShifts[(employeeIndex + dayIndex) % workShifts.length];
+                const key = shiftCellKey(employee.employeeId, date.dateKey);
+                employeeShiftValues[key] = shift.value;
+                if (shift.value === employeeShiftOriginalValues[key]) delete employeeShiftDirty[key];
+                else employeeShiftDirty[key] = { employeeId: employee.employeeId, date: date.dateKey, timeShift: shift.value };
+            });
+        });
+        renderLoadedShiftSchedule(dates);
+        showToast('Đã tạo đề xuất xoay ca. Nhấn “Lưu lịch phân ca” để ghi vào Sheet.', 'info');
     }
 
     function saveShiftScheduleToStorage() {
-        showToast('Lịch ca chưa được kết nối với Sheet; không có dữ liệu cục bộ nào được lưu.', 'error');
+        const changes = Object.values(employeeShiftDirty);
+        if (!changes.length) {
+            showToast('Không có thay đổi lịch ca cần lưu.', 'info');
+            return;
+        }
+        const authToken = getEmployeeShiftAuthToken();
+        if (!authToken || employeeShiftSaving || employeeShiftLoading ||
+            employeeShiftLoadedWeek !== getShiftWeekDates(currentShiftWeekOffset)[0].dateKey ||
+            typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Chưa thể kết nối Google Sheets để lưu lịch.', 'error');
+            return;
+        }
+        employeeShiftSaving = true;
+        renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
+        google.script.run
+            .withSuccessHandler(function(result) {
+                employeeShiftSaving = false;
+                if (!result || !result.success) {
+                    renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
+                    showToast(result && result.message ? result.message : 'Không lưu được lịch phân ca.', 'error');
+                    return;
+                }
+                changes.forEach(change => {
+                    const key = shiftCellKey(change.employeeId, change.date);
+                    employeeShiftOriginalValues[key] = change.timeShift;
+                    delete employeeShiftDirty[key];
+                });
+                renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
+                showToast(result.message || 'Đã lưu lịch phân ca vào Roster.', 'success');
+            })
+            .withFailureHandler(function(error) {
+                employeeShiftSaving = false;
+                renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
+                showToast(error && error.message ? error.message : 'Lỗi kết nối khi lưu lịch phân ca.', 'error');
+            })
+            .saveEmployeeShiftSchedule(authToken, changes);
     }
 
     // 18.4 TAB 3: BẢNG CHẤM CÔNG & ĐỐI SOÁT NGÀY CÔNG
@@ -2552,7 +2651,7 @@
     window.toggleEmployeeWorkspaceFullscreen = toggleEmployeeWorkspaceFullscreen;
     window.navigateShiftWeek = navigateShiftWeek;
     window.renderShiftScheduleMatrix = renderShiftScheduleMatrix;
-    window.cycleEmployeeShift = cycleEmployeeShift;
+    window.setEmployeeShift = setEmployeeShift;
     window.autoScheduleWeeklyShifts = autoScheduleWeeklyShifts;
     window.saveShiftScheduleToStorage = saveShiftScheduleToStorage;
     window.changeAttendanceMonth = changeAttendanceMonth;

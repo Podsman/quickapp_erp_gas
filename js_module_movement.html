@@ -7,9 +7,129 @@
     let movementWarehouseList = [];
     let movementReasonList = [];
     let movementScannerInstance = null;
+    let currentMovementMode = 'export'; // 'export' | 'import'
+    let movementSource = '';
 
-    // --- MỞ WORKSPACE XUẤT MOVEMENT ---
-    window.openMovementWorkspace = function() {
+    // --- ĐỒNG BỘ GIAO DIỆN THEO CHẾ ĐỘ: XUẤT MOVEMENT HOẶC NHẬP KHO NGUYÊN LIỆU ---
+    function applyMovementWorkspaceMode(mode) {
+        currentMovementMode = (mode === 'import' || mode === 'material_import') ? 'import' : 'export';
+        const isImport = currentMovementMode === 'import';
+
+        // Header
+        const headerTitle = document.getElementById('movementHeaderTitle');
+        if (headerTitle) {
+            headerTitle.innerText = isImport ? 'Nhập Kho Nguyên Liệu' : 'Xuất Kho Movement (CSV)';
+        }
+        const headerSubtitle = document.getElementById('movementHeaderSubtitle');
+        if (headerSubtitle) {
+            headerSubtitle.innerText = isImport
+                ? 'Nghiệp vụ Quản Lý Kho & Vận Hành • Tạo phiếu yêu cầu nhập kho nguyên liệu'
+                : 'Nghiệp vụ Quản Lý Kho & Vận Hành • Tạo file điều chuyển xuất kho trừ tồn';
+        }
+        const headerBadge = document.getElementById('movementHeaderBadge');
+        if (headerBadge) {
+            headerBadge.innerText = isImport ? 'NGUYÊN LIỆU' : 'Dynamics 365';
+        }
+        const headerIcon = document.getElementById('movementHeaderIcon');
+        if (headerIcon) {
+            headerIcon.className = isImport ? 'fa-solid fa-boxes-stacked' : 'fa-solid fa-truck-ramp-box';
+        }
+
+        // Left Card 1
+        const card1Title = document.getElementById('movementCard1Title');
+        if (card1Title) {
+            card1Title.innerText = isImport ? 'Cấu hình Nhập Kho Nguyên Liệu' : 'Cấu hình Xuất Movement';
+        }
+        const dateLabel = document.getElementById('movementDateLabel');
+        if (dateLabel) {
+            dateLabel.innerText = isImport ? 'Ngày nhập kho (Date):' : 'Ngày xuất kho (Date):';
+        }
+        const whLabel = document.getElementById('movementWhLabel');
+        if (whLabel) {
+            whLabel.innerText = isImport ? 'Kho nhập hàng (Warehouse):' : 'Kho xuất hàng (Warehouse):';
+        }
+        const reasonLabel = document.getElementById('movementReasonLabel');
+        if (reasonLabel) {
+            reasonLabel.innerText = isImport ? 'Lý do nhập (Dim_7):' : 'Lý do xuất (Dim_7):';
+        }
+
+        // Left Card 2
+        const card2Title = document.getElementById('movementCard2Title');
+        if (card2Title) {
+            card2Title.innerText = isImport ? 'Chi tiết Phiếu Nhập Kho' : 'Chi tiết Phiếu Movement';
+        }
+        const receiverLabel = document.getElementById('movementReceiverLabel');
+        const receiverInput = document.getElementById('moveWorkReceiver');
+        if (receiverLabel) {
+            receiverLabel.innerText = isImport ? 'Kho xuất / Đơn vị cung cấp:' : 'Kho nhận / Đơn vị nhận:';
+        }
+        if (receiverInput) {
+            receiverInput.placeholder = isImport ? 'VD: Kho Tổng / Nhà cung cấp / Bếp...' : 'VD: Kho Thảo Điền / Bếp Sản Xuất...';
+        }
+        const notesLabel = document.getElementById('movementNotesLabel');
+        const notesInput = document.getElementById('moveWorkNotes');
+        if (notesLabel) {
+            notesLabel.innerText = isImport ? 'Ghi chú phiếu nhập:' : 'Ghi chú phiếu xuất:';
+        }
+        if (notesInput) {
+            notesInput.placeholder = isImport ? 'Ghi chú yêu cầu nhập kho nguyên liệu...' : 'Ghi chú điều chuyển kho...';
+        }
+
+        // Left Card 3 (Tóm lược)
+        const summaryTitle = document.getElementById('movementSummaryTitle');
+        if (summaryTitle) {
+            summaryTitle.innerText = isImport ? 'Tóm lược Nhập Kho' : 'Tóm lược Xuất Kho';
+        }
+        const qtyLabel = document.getElementById('movementQtyLabel');
+        if (qtyLabel) {
+            qtyLabel.innerText = isImport ? 'Tổng số lượng nhập:' : 'Tổng số lượng xuất:';
+        }
+        const mechanismBadge = document.getElementById('movementMechanismBadge');
+        if (mechanismBadge) {
+            mechanismBadge.innerText = isImport ? 'Số lượng dương (+QTY)' : 'Số lượng âm (-QTY)';
+        }
+
+        // Right Main table
+        const tableHeading = document.getElementById('movementTableHeading');
+        if (tableHeading) {
+            tableHeading.innerText = isImport ? 'DANH SÁCH NGUYÊN LIỆU NHẬP KHO' : 'DANH SÁCH MẶT HÀNG ĐIỀU CHUYỂN MOVEMENT';
+        }
+        const qtyTh = document.getElementById('movementQtyTh');
+        if (qtyTh) {
+            qtyTh.innerText = isImport ? 'SL NHẬP' : 'SL XUẤT';
+        }
+        const emptyTitle = document.getElementById('movementEmptyTitle');
+        if (emptyTitle) {
+            emptyTitle.innerText = isImport ? 'Chưa có nguyên liệu nào trong phiếu nhập kho' : 'Chưa có sản phẩm nào trong phiếu Movement';
+        }
+        const emptySubtitle = document.getElementById('movementEmptySubtitle');
+        if (emptySubtitle) {
+            emptySubtitle.innerText = isImport ? 'Quét mã vạch hoặc nhập SKU để thêm nguyên vật liệu vào bảng' : 'Quét mã vạch hoặc nhập SKU để thêm mặt hàng điều chuyển vào bảng';
+        }
+        const footerNotice = document.getElementById('movementFooterNotice');
+        if (footerNotice) {
+            footerNotice.innerText = isImport
+                ? '* File CSV sẽ tự động lưu số lượng dương để nhập tồn kho nguyên liệu trong Dynamics 365'
+                : '* File CSV sẽ tự động chuyển đổi số lượng thành giá trị âm để trừ tồn kho trong Dynamics 365';
+        }
+    }
+    window.applyMovementWorkspaceMode = applyMovementWorkspaceMode;
+
+    // --- MỞ WORKSPACE MOVEMENT / NHẬP KHO NGUYÊN LIỆU ---
+    window.openMovementWorkspace = function(modeOrOptions) {
+        let mode = 'export';
+        let source = '';
+        let targetStore = '';
+        if (typeof modeOrOptions === 'string') {
+            mode = modeOrOptions;
+        } else if (modeOrOptions && typeof modeOrOptions === 'object') {
+            mode = modeOrOptions.mode || 'export';
+            source = modeOrOptions.source || '';
+            targetStore = modeOrOptions.store || '';
+        }
+        currentMovementMode = (mode === 'import' || mode === 'material_import') ? 'import' : 'export';
+        movementSource = source || (document.getElementById('loungeMainWorkspace')?.style.display !== 'none' ? 'lounge' : '');
+
         // Đóng dashboard hub và retail pos
         if (typeof closeDashboardHub === 'function') closeDashboardHub();
         const hub = document.getElementById('dashboardHubLayer');
@@ -18,10 +138,17 @@
         const rpos = document.getElementById('retailPosLayer');
         if (rpos) rpos.style.display = 'none';
 
+        // An cac modal trung gian neu co
+        const loungeFs = document.getElementById('loungeFoodSafetyInventoryWorkspace');
+        if (loungeFs) loungeFs.style.display = 'none';
+
         const workspace = document.getElementById('movementMainWorkspace');
         if (workspace) {
             workspace.style.display = 'flex';
+            workspace.style.zIndex = '100150';
         }
+
+        applyMovementWorkspaceMode(currentMovementMode);
 
         // Khởi tạo ngày hiện tại
         const dateInput = document.getElementById('moveWorkDate');
@@ -30,7 +157,7 @@
         }
 
         // Khởi tạo danh sách kho & lý do
-        initMovementConfig();
+        initMovementConfig(targetStore);
 
         // Focus vào ô quét mã vạch
         setTimeout(() => {
@@ -44,15 +171,24 @@
         renderMovementTable();
     };
 
+    // Helper mở nhanh phân hệ Yêu Cầu Nhập Kho Nguyên Liệu
+    window.openMaterialImportWorkspace = function(source) {
+        window.openMovementWorkspace({ mode: 'import', source: source || 'lounge' });
+    };
+
     // --- ĐÓNG WORKSPACE MOVEMENT ---
     window.closeMovementWorkspace = function() {
         const workspace = document.getElementById('movementMainWorkspace');
         if (workspace) workspace.style.display = 'none';
-        if (typeof openDashboardHub === 'function') openDashboardHub();
+        if (movementSource === 'lounge' && typeof openLoungeWorkspace === 'function') {
+            openLoungeWorkspace();
+        } else if (typeof openDashboardHub === 'function') {
+            openDashboardHub();
+        }
     };
 
     // --- KHỞI TẠO CẤU HÌNH KHO & LÝ DO ---
-    function initMovementConfig() {
+    function initMovementConfig(targetStore) {
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
             movementWarehouseList = Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) && window.MASTER_CONFIG_WAREHOUSE_STORES.length > 0
@@ -66,7 +202,7 @@
                 { code: 'CO01', label: 'Damaged / Hư hỏng (CO01)' },
                 { code: 'CO02', label: 'Expired / Hết hạn (CO02)' }
             ];
-            renderMovementWarehouseOptions();
+            renderMovementWarehouseOptions(targetStore);
             renderMovementReasonOptions();
             return;
         }
@@ -74,20 +210,20 @@
             .withSuccessHandler(data => {
                 movementWarehouseList = data && Array.isArray(data.warehouses) ? data.warehouses : [];
                 movementReasonList = data && Array.isArray(data.reasons) ? data.reasons : [];
-                renderMovementWarehouseOptions();
+                renderMovementWarehouseOptions(targetStore);
                 renderMovementReasonOptions();
             })
             .withFailureHandler(error => {
                 movementWarehouseList = [];
                 movementReasonList = [];
-                renderMovementWarehouseOptions();
+                renderMovementWarehouseOptions(targetStore);
                 renderMovementReasonOptions();
                 showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_tai_duoc_cau_hinh_kho', { error: error.message || error }) : ('Không tải được cấu hình kho: ' + (error.message || error)), 'error');
             })
             .getMovementConfig(token);
     }
 
-    function renderMovementWarehouseOptions() {
+    function renderMovementWarehouseOptions(targetStore) {
         const select = document.getElementById('moveWorkWarehouse');
         if (!select) return;
         select.innerHTML = '';
@@ -98,6 +234,10 @@
             opt.text = wh.label || wh.code;
             select.add(opt);
         });
+
+        if (targetStore && movementWarehouseList.some(wh => wh.code === targetStore)) {
+            select.value = targetStore;
+        }
 
         updateMovementWhPreview();
     }
@@ -712,7 +852,7 @@
                     <td class="text-center py-2 px-2">
                         <input type="number" step="any" min="0.001" value="${lineQty}"
                             onchange="updateMovementLineQty(${index}, this.value)"
-                            class="w-20 text-center font-black text-rose-600 bg-rose-50/50 border border-rose-200 rounded-lg py-1 px-1 text-xs outline-none focus:bg-white focus:border-rose-500">
+                            class="w-20 text-center font-black ${currentMovementMode === 'import' ? 'text-emerald-700 bg-emerald-50/50 border-emerald-200 focus:border-emerald-500' : 'text-rose-600 bg-rose-50/50 border-rose-200 focus:border-rose-500'} border rounded-lg py-1 px-1 text-xs outline-none focus:bg-white">
                     </td>
                     <td class="text-right py-2 px-2 font-mono">
                         <input type="number" step="any" min="0" value="${item.price || 0}"
@@ -722,7 +862,7 @@
                     </td>
                     <td class="text-right py-2 px-2 font-mono font-black text-emerald-800">${formatCurrency(lineTotal)}</td>
                     <td class="py-2 px-2">
-                        <input type="text" value="${escapeHtml(item.note || '')}" placeholder="${(typeof i18n !== 'undefined' && i18n.t) ? i18n.t('ly_do_xuat_placeholder') : 'Lý do xuất...'}"
+                        <input type="text" value="${escapeHtml(item.note || '')}" placeholder="${currentMovementMode === 'import' ? 'Ghi chú nhập...' : ((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('ly_do_xuat_placeholder') : 'Lý do xuất...')}"
                             onchange="updateMovementLineNote(${index}, this.value)"
                             class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] text-slate-700 outline-none focus:bg-white focus:border-emerald-600">
                     </td>
@@ -746,7 +886,11 @@
         const valEl = document.getElementById('moveTotalAmount');
 
         if (itemEl) itemEl.innerText = `${items} SKU`;
-        if (qtyEl) qtyEl.innerText = `-${qty}`;
+        const isImport = currentMovementMode === 'import';
+        if (qtyEl) {
+            qtyEl.innerText = isImport ? `${qty}` : `-${qty}`;
+            qtyEl.className = isImport ? "font-black text-emerald-600" : "font-black text-rose-600";
+        }
         if (valEl) valEl.innerText = formatCurrency(val);
     }
 
@@ -858,8 +1002,9 @@
 
         movementTableData.forEach(item => {
             const itemId = item.sku || item.barcode;
-            // Số lượng chuyển sang số âm theo đúng nghiệp vụ Movement xuất kho
-            const quantity = -1 * Math.abs(parseFloat(item.quantity) || 1);
+            // Số lượng chuyển sang số âm theo đúng nghiệp vụ Movement xuất kho (hoặc dương khi nhập kho nguyên liệu)
+            const isImport = currentMovementMode === 'import';
+            const quantity = isImport ? Math.abs(parseFloat(item.quantity) || 1) : -1 * Math.abs(parseFloat(item.quantity) || 1);
 
             const rowData = [
                 itemId,                   // ItemId
@@ -898,7 +1043,10 @@
         const link = document.createElement("a");
 
         const timeStr = new Date().toISOString().replace(/[-:T.]/g, '').substring(0, 14);
-        const fileName = `Movement_EXPORT_${whInfo.code || 'WH'}_${timeStr}.csv`;
+        const isImport = currentMovementMode === 'import';
+        const fileName = isImport
+            ? `NhapKho_NguyenLieu_${whInfo.code || 'WH'}_${timeStr}.csv`
+            : `Movement_EXPORT_${whInfo.code || 'WH'}_${timeStr}.csv`;
 
         link.setAttribute("href", url);
         link.setAttribute("download", fileName);
@@ -908,12 +1056,15 @@
         document.body.removeChild(link);
 
         if (typeof showToast === 'function') {
-            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xuat_thanh_cong_file_movement', { filename: fileName, count: movementTableData.length }) : `✅ Đã xuất thành công file: ${fileName} (${movementTableData.length} dòng hàng)!`, 'success');
+            const successMsg = isImport
+                ? `✅ Đã xuất thành công file nhập kho: ${fileName} (${movementTableData.length} nguyên liệu)!`
+                : ((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xuat_thanh_cong_file_movement', { filename: fileName, count: movementTableData.length }) : `✅ Đã xuất thành công file: ${fileName} (${movementTableData.length} dòng hàng)!`);
+            showToast(successMsg, 'success');
         }
 
         // Tự động ghi nhận log kiểm toán (Audit log)
         if (typeof recordSystemLog === 'function') {
-            recordSystemLog('EXPORT_MOVEMENT_CSV', `Xuất file ${fileName} với ${movementTableData.length} SKU.`);
+            recordSystemLog(isImport ? 'IMPORT_MATERIAL_CSV' : 'EXPORT_MOVEMENT_CSV', `Xuất file ${fileName} với ${movementTableData.length} SKU.`);
         }
     };
 

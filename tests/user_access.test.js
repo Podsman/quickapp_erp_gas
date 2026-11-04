@@ -20,6 +20,14 @@ class MockRange {
             )
         );
     }
+    getDisplayValues() {
+        return this.getValues().map(row => row.map(value => {
+            if (value instanceof Date) {
+                return `${String(value.getDate()).padStart(2, '0')}/${String(value.getMonth() + 1).padStart(2, '0')}/${value.getFullYear()}`;
+            }
+            return String(value == null ? '' : value);
+        }));
+    }
     setFontWeight() { return this; }
     setBackground() { return this; }
     setValues(values) {
@@ -120,7 +128,16 @@ function createHarness() {
                 return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
             },
             getUuid() { uuid++; return `00000000-0000-4000-8000-${String(uuid).padStart(12, '0')}`; },
-            formatDate(date) { return date.toISOString(); }
+            formatDate(date, _timezone, pattern) {
+                const value = new Date(date);
+                const yyyy = value.getUTCFullYear();
+                const mm = String(value.getUTCMonth() + 1).padStart(2, '0');
+                const dd = String(value.getUTCDate()).padStart(2, '0');
+                if (pattern === 'yyyy-MM-dd') return `${yyyy}-${mm}-${dd}`;
+                if (pattern === 'dd/MM/yyyy') return `${dd}/${mm}/${yyyy}`;
+                if (pattern === 'HH:mm') return `${String(value.getUTCHours()).padStart(2, '0')}:${String(value.getUTCMinutes()).padStart(2, '0')}`;
+                return value.toISOString();
+            }
         },
         CacheService: {
             getScriptCache() {
@@ -416,4 +433,148 @@ test('warehouse timeline, schedule, export data, and status updates require toke
     }).success, true);
     assert.equal(warehouseLog.rows[1][11], 'DONE');
     assert.equal(warehouseLog.rows[2][11], 'PENDING');
+});
+
+function configureShiftSheets(spreadsheet, weekStart = '2026-10-19') {
+    const list = spreadsheet.insertSheet('List');
+    list.appendRow(['Time Shift', 'Shift']);
+    list.appendRow(['OFF', 'O']);
+    list.appendRow(['AL', 'S3']);
+    list.appendRow(['PH', 'PH']);
+    list.appendRow(['CD', 'S3']);
+    list.appendRow(['UP', 'S3']);
+    list.appendRow(['6.00-14.00', 'S1']);
+    list.appendRow(['22.00-6.30', 'NS1']);
+    list.appendRow(['7.00-14.00', 'S3']);
+
+    const roster = spreadsheet.insertSheet('Roster');
+    roster.appendRow(['SCHEDULE OF WEEK']);
+    roster.appendRow(['DEPARTMENT/DIVISION']);
+    roster.appendRow(['WORK LOCATION']);
+    roster.appendRow(['', '']);
+    const monday = new Date(`${weekStart}T12:00:00Z`);
+    roster.appendRow(['DATE/TIME', '', ...Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(monday);
+        date.setUTCDate(date.getUTCDate() + index);
+        return date;
+    })]);
+    roster.appendRow(['AN005747', 'Nguyen Thi Xuan', '6.00-14.00', '', 'OFF', '', '', '', '']);
+    roster.appendRow(['AN005749', 'Nguyen Thi Y', '', '22.00-6.30', '', '', '', '', '']);
+    const users = spreadsheet.getSheetByName('Users');
+    const employee = Array(37).fill('');
+    employee[0] = 'an005747';
+    employee[2] = 'manager';
+    employee[4] = 'RGSTBP';
+    employee[6] = 'AN005747';
+    employee[7] = 'Nguyen Thi Xuan';
+    employee[10] = 'Supervisor';
+    employee[14] = 'Đang sử dụng';
+    employee[36] = 'RGSTBP';
+    users.appendRow(employee);
+    const secondEmployee = employee.slice();
+    secondEmployee[0] = 'an005749';
+    secondEmployee[6] = 'AN005749';
+    secondEmployee[7] = 'Nguyen Thi Y';
+    users.appendRow(secondEmployee);
+    return { list, roster };
+}
+
+test('employee shift schedule reads the List catalog and selected Roster week', () => {
+    const { context, spreadsheet } = createHarness();
+    const { roster } = configureShiftSheets(spreadsheet);
+    const token = context.createPurchaseSession_('an005747');
+    const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
+
+    assert.equal(result.success, true, result.message);
+    assert.equal(result.data.catalog.length, 8);
+    assert.equal(result.data.catalog.find(item => item.value === '22.00-6.30').hours, 8.5);
+    assert.equal(result.data.catalog.find(item => item.value === 'AL').hours, 0);
+    assert.deepEqual(Array.from(result.data.dateColumns, item => item.key), [
+        '2026-10-19', '2026-10-20', '2026-10-21', '2026-10-22', '2026-10-23', '2026-10-24', '2026-10-25'
+    ]);
+    assert.deepEqual(Array.from(result.data.employees, item => item.employeeId), ['AN005747', 'AN005749']);
+    assert.equal(result.data.employees[0].shifts['2026-10-19'], '6.00-14.00');
+    assert.equal(result.data.employees[0].shifts['2026-10-21'], 'OFF');
+    assert.equal(roster.rows[5][2], '6.00-14.00');
+});
+
+test('employee shift writes validate the batch and update only requested Roster cells', () => {
+    const { context, spreadsheet } = createHarness();
+    const { roster } = configureShiftSheets(spreadsheet);
+    const token = context.createPurchaseSession_('an005747');
+    const before = roster.rows.map(row => row.slice());
+    const invalid = context.saveEmployeeShiftSchedule(token, [
+        { employeeId: 'AN005747', date: '2026-10-21', timeShift: 'INVALID' }
+    ]);
+    assert.equal(invalid.success, false);
+    assert.deepEqual(roster.rows, before);
+
+    const saved = context.saveEmployeeShiftSchedule(token, [
+        { employeeId: 'AN005747', date: '2026-10-21', timeShift: '7.00-14.00' },
+        { employeeId: 'AN005749', date: '2026-10-22', timeShift: '' }
+    ]);
+    assert.equal(saved.success, true, saved.message);
+    assert.equal(roster.rows[5][4], '7.00-14.00');
+    assert.equal(roster.rows[6][5], '');
+    assert.equal(roster.rows[5][2], before[5][2]);
+    assert.equal(roster.rows[5][3], before[5][3]);
+    assert.equal(roster.rows[5][8], before[5][8]);
+});
+
+test('employee shift writes report partial failures instead of claiming success', () => {
+    const { context, spreadsheet } = createHarness();
+    const { roster } = configureShiftSheets(spreadsheet);
+    const token = context.createPurchaseSession_('an005747');
+    const getRange = roster.getRange.bind(roster);
+    let writeAttempts = 0;
+    roster.getRange = function(row, column, rowCount, columnCount) {
+        const range = getRange(row, column, rowCount, columnCount);
+        const setValue = range.setValue.bind(range);
+        range.setValue = value => {
+            writeAttempts++;
+            if (writeAttempts === 2) throw new Error('simulated Sheet write failure');
+            return setValue(value);
+        };
+        return range;
+    };
+
+    const result = context.saveEmployeeShiftSchedule(token, [
+        { employeeId: 'AN005747', date: '2026-10-21', timeShift: '7.00-14.00' },
+        { employeeId: 'AN005749', date: '2026-10-22', timeShift: 'OFF' }
+    ]);
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'PARTIAL_WRITE');
+    assert.match(result.message, /1\/2/);
+    assert.equal(roster.rows[5][4], '7.00-14.00');
+    assert.equal(roster.rows[6][5], '');
+});
+
+test('employee shift schedule rejects unauthorized callers and incompatible date headers', () => {
+    const { context, spreadsheet } = createHarness();
+    const { roster } = configureShiftSheets(spreadsheet);
+    const workerToken = context.createPurchaseSession_('worker');
+    assert.equal(context.getEmployeeShiftSchedule(workerToken, '2026-10-19').success, false);
+    assert.equal(context.saveEmployeeShiftSchedule(workerToken, [
+        { employeeId: 'AN005747', date: '2026-10-21', timeShift: 'OFF' }
+    ]).success, false);
+    const invalidDate = context.getEmployeeShiftSchedule(context.createPurchaseSession_('an005747'), '2026-02-30');
+    assert.equal(invalidDate.success, false);
+    assert.match(invalidDate.message, /VALIDATION_ERROR/);
+
+    roster.rows[4][8] = '';
+    const before = roster.rows.map(row => row.slice());
+    const invalidSchema = context.saveEmployeeShiftSchedule(
+        context.createPurchaseSession_('an005747'),
+        [{ employeeId: 'AN005747', date: '2026-10-21', timeShift: 'OFF' }]
+    );
+    assert.equal(invalidSchema.success, false);
+    assert.match(invalidSchema.message, /SCHEMA_MISMATCH/);
+    assert.deepEqual(roster.rows, before);
+    roster.rows[4][2] = '#REF!';
+    const brokenDateFormula = context.getEmployeeShiftSchedule(
+        context.createPurchaseSession_('an005747'),
+        '2026-10-19'
+    );
+    assert.equal(brokenDateFormula.success, false);
+    assert.match(brokenDateFormula.message, /#REF!/);
 });

@@ -701,13 +701,13 @@
                     <p class="text-xs lounge-subtitle-text mt-0.5">i18n.t("kiem_soat_nguyen_lieu_pha_che")</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button onclick="openMovementModal(); closeLoungeWorkspace();"
+                    <button onclick="openLoungeFoodSafetyInventoryWorkspace('export')"
                         class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 font-bold text-xs flex items-center gap-1.5 transition shadow-sm">
                         <i class="fa-solid fa-file-csv"></i> i18n.t("xuat_movement_csv")
                     </button>
-                    <button onclick="openLoungeTransferModal()"
+                    <button onclick="openLoungeFoodSafetyInventoryWorkspace()"
                         class="px-3.5 py-2 rounded-xl lounge-btn-secondary text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center gap-1.5 transition border">
-                        <i class="fa-solid fa-plus"></i> i18n.t("yeu_cau_nhap_kho")
+                        <i class="fa-solid fa-plus"></i> Yêu Cầu Nhập Kho Nguyên Liệu
                     </button>
                 </div>
             </div>
@@ -2381,5 +2381,226 @@
 
     body.light-mode .lounge-btn-primary-action:hover {
         background: #1e293b;
+    }
+</style>
+
+<div id="loungeFoodSafetyInventoryWorkspace"
+    class="fixed inset-0 z-[100001] hidden flex-col w-full h-full bg-[#f8fafc] text-slate-800 overflow-hidden font-sans">
+    <header class="w-full bg-white border-b border-slate-200 px-5 md:px-6 py-3 flex items-center justify-between gap-4 shrink-0 shadow-sm z-10">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-lg">
+                <i class="fa-solid fa-warehouse"></i>
+            </div>
+            <div>
+                <h1 class="text-base md:text-lg font-extrabold text-slate-900">Yêu Cầu Nhập Kho Nguyên Liệu</h1>
+                <p class="text-[11px] text-slate-500">Dữ liệu gốc từ FoodSafetyLog • Chỉ hiển thị kho được cấp quyền</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <button onclick="openLoungeMovementCsvConfig()"
+                class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2">
+                <i class="fa-solid fa-file-csv"></i> Xuất Movement CSV
+            </button>
+            <button onclick="closeLoungeFoodSafetyInventoryWorkspace()"
+                class="border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2">
+                <i class="fa-solid fa-arrow-left"></i><span class="hidden sm:inline">Quay lại</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-grow flex flex-col p-4 md:p-5 gap-4 overflow-hidden">
+        <section class="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 shrink-0">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <i class="fa-solid fa-table-list text-emerald-700"></i> Nguyên vật liệu trong FoodSafetyLog
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">Lọc theo ngày và kho; thao tác sửa/xóa được xác thực lại theo quyền kho.</p>
+                </div>
+                <div class="flex flex-wrap items-end gap-2">
+                    <label class="text-[10px] font-bold text-slate-600 uppercase">Từ ngày
+                        <input id="loungeInventoryStartDate" type="date" onchange="loadLoungeFoodSafetyInventory(1)"
+                            class="block mt-1 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-800">
+                    </label>
+                    <label class="text-[10px] font-bold text-slate-600 uppercase">Đến ngày
+                        <input id="loungeInventoryEndDate" type="date" onchange="loadLoungeFoodSafetyInventory(1)"
+                            class="block mt-1 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-800">
+                    </label>
+                    <label class="text-[10px] font-bold text-slate-600 uppercase">Kho
+                        <select id="loungeInventoryWarehouse" onchange="loadLoungeFoodSafetyInventory(1)"
+                            class="block mt-1 min-w-48 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-800">
+                            <option value="">Đang tải...</option>
+                        </select>
+                    </label>
+                    <button onclick="loadLoungeFoodSafetyInventory(1)"
+                        class="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2">
+                        <i class="fa-solid fa-rotate"></i> Tải dữ liệu
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <section class="flex-grow min-h-0 flex flex-col bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div class="text-xs font-bold text-slate-700">CHI TIẾT DÒNG NGUYÊN VẬT LIỆU</div>
+                <span id="loungeInventoryCount" class="text-[11px] bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg font-mono">0 dòng</span>
+            </div>
+            <div class="flex-grow overflow-auto">
+                <table class="w-full min-w-[1150px] border-collapse text-left text-xs">
+                    <thead class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wide text-[10px]">
+                        <tr>
+                            <th class="p-3">Ngày</th><th class="p-3">Giờ</th><th class="p-3">Mã NVL</th>
+                            <th class="p-3">Tên nguyên vật liệu</th><th class="p-3">ĐVT</th>
+                            <th class="p-3 text-right">Số lượng</th><th class="p-3">Phân loại</th>
+                            <th class="p-3">Thương hiệu / Xuất xứ</th><th class="p-3">Kho</th>
+                            <th class="p-3 text-center">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="loungeInventoryTableBody" class="divide-y divide-slate-100">
+                        <tr><td colspan="10" class="p-10 text-center text-slate-400">Chọn khoảng ngày để tải dữ liệu.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+                <span id="loungeInventoryPageSummary" class="text-slate-500">0 dòng</span>
+                <div class="flex items-center gap-2">
+                    <label class="text-slate-500">Mỗi trang
+                        <select id="loungeInventoryPageSize" onchange="loadLoungeFoodSafetyInventory(1)"
+                            class="ml-1 border border-slate-200 rounded-lg px-2 py-1.5 text-slate-700">
+                            <option value="25">25</option><option value="50">50</option><option value="100">100</option>
+                        </select>
+                    </label>
+                    <button onclick="loadLoungeFoodSafetyInventory(loungeInventoryPreviousPage())"
+                        class="border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50">Trước</button>
+                    <span id="loungeInventoryPageLabel" class="min-w-16 text-center font-mono text-slate-600">1 / 1</span>
+                    <button onclick="loadLoungeFoodSafetyInventory(loungeInventoryNextPage())"
+                        class="border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50">Sau</button>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+
+<div id="loungeInventoryEditModal" class="fixed inset-0 z-[100003] hidden items-center justify-center p-4 bg-slate-950/60">
+    <form onsubmit="saveLoungeInventoryEdit(event)" class="bg-white w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl shadow-2xl p-5 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div><h2 class="text-base font-extrabold text-slate-900">Sửa dòng FoodSafetyLog</h2><p class="text-xs text-slate-500">Lưu dữ liệu gốc vào đúng dòng trong sheet.</p></div>
+            <button type="button" onclick="closeLoungeInventoryEdit()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <input type="hidden" id="loungeInventoryEditRow">
+        <input type="hidden" id="loungeInventoryEditVersion">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="text-xs font-bold text-slate-600">Ngày<input id="loungeInventoryEditDate" type="date" required class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Giờ<input id="loungeInventoryEditTime" type="time" required class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Mã NVL<input id="loungeInventoryEditCode" required class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Tên nguyên vật liệu<input id="loungeInventoryEditName" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">ĐVT<input id="loungeInventoryEditUnit" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Số lượng<input id="loungeInventoryEditQuantity" type="number" step="any" required class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Nhóm 1<input id="loungeInventoryEditCat2" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Nhóm 2<input id="loungeInventoryEditCat3" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Thương hiệu<input id="loungeInventoryEditBrand" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Xuất xứ<input id="loungeInventoryEditOrigin" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Nhóm 3<input id="loungeInventoryEditCat5" class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></label>
+            <label class="text-xs font-bold text-slate-600">Kho
+                <select id="loungeInventoryEditStore" required class="block w-full mt-1 border rounded-lg p-2 text-slate-900"></select>
+            </label>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeLoungeInventoryEdit()" class="px-4 py-2 rounded-lg border text-slate-700 font-bold text-xs">Hủy</button>
+            <button id="loungeInventoryEditSave" type="submit" class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs">Lưu thay đổi</button>
+        </div>
+    </form>
+</div>
+
+<div id="loungeMovementCsvModal" class="fixed inset-0 z-[100004] hidden items-center justify-center p-4 bg-slate-950/60">
+    <form onsubmit="exportLoungeMovementCsv(event)" class="bg-white w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl shadow-2xl p-5 space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div class="flex items-center gap-3"><i class="fa-solid fa-sliders text-emerald-700 text-lg"></i><h2 class="text-lg font-black text-slate-900">CẤU HÌNH XUẤT MOVEMENT</h2></div>
+            <button type="button" onclick="closeLoungeMovementCsvConfig()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="space-y-3">
+            <label class="block text-xs font-extrabold text-slate-600 uppercase">Ngày xuất kho (Date)
+                <input id="loungeMovementExportDate" type="date" required class="block w-full mt-1.5 border border-slate-300 rounded-xl px-4 py-3 text-base font-bold text-slate-900">
+            </label>
+            <label class="block text-xs font-extrabold text-slate-600 uppercase">Kho xuất hàng (Warehouse)
+                <select id="loungeMovementExportWarehouse" onchange="updateLoungeMovementExportWarehousePreview()" required class="block w-full mt-1.5 border border-slate-300 rounded-xl px-4 py-3 text-base font-bold text-slate-900"></select>
+            </label>
+            <div class="grid grid-cols-3 gap-2">
+                <input id="loungeMovementExportDept" readonly placeholder="Dept" class="border rounded-lg p-2 text-center text-xs font-mono text-slate-600">
+                <input id="loungeMovementExportWhCode" readonly placeholder="WhCode" class="border rounded-lg p-2 text-center text-xs font-mono text-slate-600">
+                <input id="loungeMovementExportSite" readonly placeholder="Site" class="border rounded-lg p-2 text-center text-xs font-mono text-slate-600">
+            </div>
+            <label class="block text-xs font-extrabold text-slate-600 uppercase">Lý do xuất (Dim_7)
+                <select id="loungeMovementExportReason" required class="block w-full mt-1.5 border border-slate-300 rounded-xl px-4 py-3 text-base font-bold text-slate-900"></select>
+            </label>
+        </div>
+        <div class="border-t border-slate-100 pt-4 space-y-3">
+            <h3 class="font-black text-slate-900">CHI TIẾT PHIẾU MOVEMENT</h3>
+            <label class="block text-xs font-bold text-slate-600">Kho nhận / Đơn vị nhận
+                <input id="loungeMovementExportReceiver" placeholder="VD: Kho Thảo Điền / Bếp Sản Xuất..." class="block w-full mt-1 border rounded-xl p-3 text-sm text-slate-900">
+            </label>
+            <label class="block text-xs font-bold text-slate-600">Người lập / Thủ kho
+                <input id="loungeMovementExportCreator" placeholder="Mã NV / Tên thủ kho..." class="block w-full mt-1 border rounded-xl p-3 text-sm text-slate-900">
+            </label>
+            <label class="block text-xs font-bold text-slate-600">Ghi chú phiếu xuất
+                <textarea id="loungeMovementExportNotes" rows="2" placeholder="Ghi chú điều chuyển kho..." class="block w-full mt-1 border rounded-xl p-3 text-sm text-slate-900"></textarea>
+            </label>
+        </div>
+        <div class="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex items-center justify-between text-xs">
+            <span id="loungeMovementExportSummary" class="text-slate-600">0 SKU trong bộ lọc bảng</span>
+            <span class="font-bold text-emerald-700">Số lượng âm (-QTY)</span>
+        </div>
+        <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeLoungeMovementCsvConfig()" class="px-4 py-2 rounded-lg border text-slate-700 font-bold text-xs">Hủy</button>
+            <button id="loungeMovementExportSubmit" type="submit" class="px-4 py-2 rounded-lg bg-slate-900 text-white font-bold text-xs flex items-center gap-2"><i class="fa-solid fa-file-csv"></i> Xuất CSV</button>
+        </div>
+    </form>
+</div>
+
+<style>
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace {
+        background-color: #0b1120;
+        color: #e2e8f0;
+    }
+
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace header,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace section,
+    body:not(.light-mode) #loungeInventoryEditModal form,
+    body:not(.light-mode) #loungeMovementCsvModal form {
+        background-color: #111827;
+        border-color: #1f2937;
+    }
+
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace h1,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace h2,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace td,
+    body:not(.light-mode) #loungeInventoryEditModal form,
+    body:not(.light-mode) #loungeMovementCsvModal form {
+        color: #e2e8f0;
+    }
+
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace p,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace th,
+    body:not(.light-mode) #loungeInventoryPageSummary,
+    body:not(.light-mode) #loungeInventoryPageLabel,
+    body:not(.light-mode) #loungeInventoryCount {
+        color: #94a3b8;
+    }
+
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace thead,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace tbody tr:hover {
+        background-color: #1f2937;
+    }
+
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace input,
+    body:not(.light-mode) #loungeFoodSafetyInventoryWorkspace select,
+    body:not(.light-mode) #loungeInventoryEditModal input,
+    body:not(.light-mode) #loungeInventoryEditModal select,
+    body:not(.light-mode) #loungeMovementCsvModal input,
+    body:not(.light-mode) #loungeMovementCsvModal select,
+    body:not(.light-mode) #loungeMovementCsvModal textarea {
+        background-color: #0f172a;
+        border-color: #334155;
+        color: #f8fafc;
     }
 </style>

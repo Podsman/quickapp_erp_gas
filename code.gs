@@ -226,6 +226,249 @@ function saveMasterSheetConfig(urlOrId, username) {
   }
 }
 
+const MASTER_DATA_PRICE_STATUS_FIELDS_ = [
+  'hanoi sales price',
+  'hanoi sales price exclude vat',
+  'hcm sales price',
+  'hcm sales price exclude vat',
+  'purchasing status'
+];
+
+function normalizeMasterDataHeader_(header) {
+  return String(header == null ? '' : header).trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function getMasterDataUpdateHeaderMap_(headers) {
+  const map = {};
+  headers.forEach(function(header, index) {
+    const key = normalizeMasterDataHeader_(header);
+    if (key) {
+      if (Object.prototype.hasOwnProperty.call(map, key)) {
+        throw new Error('Header bị trùng trong sheet Master Data: ' + header);
+      }
+      map[key] = index;
+    }
+  });
+
+  ['product id'].concat(MASTER_DATA_PRICE_STATUS_FIELDS_).forEach(function(required) {
+    if (!Object.prototype.hasOwnProperty.call(map, required)) {
+      throw new Error('Thiếu cột bắt buộc trong Master Data: ' + required);
+    }
+  });
+  return map;
+}
+
+function getMasterDataProductIds(username) {
+  if (!isUserAdminOrDev_(username)) {
+    return { success: false, message: 'Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.' };
+  }
+
+  try {
+    const sheet = getMasterDataSheet_();
+    if (!sheet) throw new Error('Không tìm thấy sheet Master Data.');
+    const lastRow = sheet.getLastRow();
+    const lastColumn = sheet.getLastColumn();
+    if (lastRow < 1 || lastColumn < 1) throw new Error('Sheet Master Data chưa có tiêu đề.');
+
+    const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+    const headerMap = getMasterDataUpdateHeaderMap_(headers);
+    const ids = lastRow > 1
+      ? sheet.getRange(2, headerMap['product id'] + 1, lastRow - 1, 1).getValues()
+      : [];
+    return {
+      success: true,
+      productIds: ids.map(function(row) { return String(row[0] == null ? '' : row[0]).trim(); }).filter(Boolean)
+    };
+  } catch (err) {
+    console.error('getMasterDataProductIds failed: ' + err.message);
+    return { success: false, message: 'Không thể đọc danh sách sản phẩm Master Data: ' + err.message };
+  }
+}
+
+function normalizeMasterDataPrice_(value, fieldName) {
+  if (value == null || String(value).trim() === '') return '';
+  if (typeof value === 'number' && isFinite(value)) return value;
+  const normalized = String(value).trim().replace(/,/g, '');
+  const numberValue = Number(normalized);
+  if (!isFinite(numberValue)) {
+    throw new Error('Giá trị không hợp lệ ở cột ' + fieldName + ': ' + value);
+  }
+  return numberValue;
+}
+
+function masterDataValuesEqual_(current, incoming, isPrice) {
+  if (current == null || current === '') current = '';
+  if (incoming == null || incoming === '') incoming = '';
+  if (isPrice && current !== '' && incoming !== '') {
+    const currentNumber = Number(String(current).replace(/,/g, '').trim());
+    const incomingNumber = Number(String(incoming).replace(/,/g, '').trim());
+    if (isFinite(currentNumber) && isFinite(incomingNumber)) return currentNumber === incomingNumber;
+  }
+  return String(current).trim() === String(incoming).trim();
+}
+
+function updateMasterDataPriceStatus(username, payload) {
+  if (!isUserAdminOrDev_(username)) {
+    return { success: false, message: 'Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    return { success: false, message: 'Đang có tiến trình cập nhật Master Data khác. Vui lòng thử lại sau.' };
+  }
+
+  try {
+    if (!payload || !Array.isArray(payload.sourceHeaders) ||
+        !Array.isArray(payload.updates) || !Array.isArray(payload.newProducts)) {
+      throw new Error('Dữ liệu tải lên không đúng định dạng.');
+    }
+
+    const sourceHeaderMap = getMasterDataUpdateHeaderMap_(payload.sourceHeaders);
+    const sheet = getMasterDataSheet_();
+    if (!sheet) throw new Error('Không tìm thấy sheet Master Data.');
+
+    const lastColumn = sheet.getLastColumn();
+    const targetHeaders = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+    const targetHeaderMap = getMasterDataUpdateHeaderMap_(targetHeaders);
+    const sourceIdIndex = sourceHeaderMap['product id'];
+    const sourceFieldIndexes = MASTER_DATA_PRICE_STATUS_FIELDS_.map(function(field) {
+      return sourceHeaderMap[field];
+    });
+    const targetFieldIndexes = MASTER_DATA_PRICE_STATUS_FIELDS_.map(function(field) {
+      return targetHeaderMap[field];
+    });
+
+    const incomingById = new Map();
+    function addIncoming(id, fields, sourceRow) {
+      const cleanId = String(id == null ? '' : id).trim();
+      if (!cleanId) throw new Error('Có sản phẩm không có Product ID.');
+      if (incomingById.has(cleanId)) throw new Error('Product ID bị trùng trong file tải lên: ' + cleanId);
+      if (!Array.isArray(fields) || fields.length !== MASTER_DATA_PRICE_STATUS_FIELDS_.length) {
+        throw new Error('Dữ liệu giá/trạng thái không hợp lệ cho Product ID: ' + cleanId);
+      }
+
+      const normalizedFields = fields.map(function(value, index) {
+        if (value == null || (typeof value === 'string' && value.trim() === '')) return '';
+        if (index < 4) return normalizeMasterDataPrice_(value, MASTER_DATA_PRICE_STATUS_FIELDS_[index]);
+        return String(value).trim();
+      });
+      incomingById.set(cleanId, {
+        fields: normalizedFields,
+        sourceRow: sourceRow || null
+      });
+    }
+
+    payload.updates.forEach(function(record) {
+      if (!Array.isArray(record) || record.length !== 1 + MASTER_DATA_PRICE_STATUS_FIELDS_.length) {
+        throw new Error('Có dòng cập nhật sản phẩm không hợp lệ.');
+      }
+      addIncoming(record[0], record.slice(1), null);
+    });
+
+    payload.newProducts.forEach(function(record) {
+      if (!Array.isArray(record) || record.length !== 2 || !Array.isArray(record[1])) {
+        throw new Error('Có dòng sản phẩm mới không hợp lệ.');
+      }
+      const sourceRow = record[1];
+      const id = sourceRow[sourceIdIndex];
+      if (String(id == null ? '' : id).trim() !== String(record[0] == null ? '' : record[0]).trim()) {
+        throw new Error('Product ID trong dòng sản phẩm mới không khớp.');
+      }
+      const fields = sourceFieldIndexes.map(function(index) { return sourceRow[index]; });
+      addIncoming(id, fields, sourceRow);
+    });
+
+    if (!incomingById.size) throw new Error('File không có dòng sản phẩm hợp lệ.');
+
+    const productIdIndex = targetHeaderMap['product id'];
+    const existingRows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, productIdIndex + 1, sheet.getLastRow() - 1, 1).getValues()
+      : [];
+    const existingIds = new Map();
+    existingRows.forEach(function(row, offset) {
+      const id = String(row[0] == null ? '' : row[0]).trim();
+      if (!id) return;
+      if (existingIds.has(id)) throw new Error('Product ID bị trùng trong sheet Master Data: ' + id);
+      existingIds.set(id, offset + 2);
+    });
+
+    const currentFields = MASTER_DATA_PRICE_STATUS_FIELDS_.map(function(field, fieldOffset) {
+      return sheet.getLastRow() > 1
+        ? sheet.getRange(2, targetFieldIndexes[fieldOffset] + 1, sheet.getLastRow() - 1, 1).getValues()
+        : [];
+    });
+    const changedByColumn = MASTER_DATA_PRICE_STATUS_FIELDS_.map(function() { return []; });
+    const rowsToAppend = [];
+    let unchangedProducts = 0;
+    let updatedProducts = 0;
+    let updatedFields = 0;
+
+    incomingById.forEach(function(item, id) {
+      const targetRow = existingIds.get(id);
+      if (!targetRow) {
+        if (!item.sourceRow) {
+          throw new Error('Sản phẩm ' + id + ' không còn trong Master Data. Vui lòng tải lại file và thử lại.');
+        }
+        const newRow = targetHeaders.map(function(header) {
+          const sourceIndex = sourceHeaderMap[normalizeMasterDataHeader_(header)];
+          return sourceIndex == null ? '' : (item.sourceRow[sourceIndex] == null ? '' : item.sourceRow[sourceIndex]);
+        });
+        targetFieldIndexes.forEach(function(columnIndex, fieldOffset) {
+          newRow[columnIndex] = item.fields[fieldOffset];
+        });
+        rowsToAppend.push(newRow);
+        return;
+      }
+
+      let productChanged = false;
+      item.fields.forEach(function(value, fieldOffset) {
+        if (value === '') return;
+        const currentValue = currentFields[fieldOffset][targetRow - 2][0];
+        const isPrice = fieldOffset < 4;
+        if (!masterDataValuesEqual_(currentValue, value, isPrice)) {
+          changedByColumn[fieldOffset].push([targetRow, value]);
+          productChanged = true;
+          updatedFields++;
+        }
+      });
+      if (productChanged) updatedProducts++;
+      else unchangedProducts++;
+    });
+
+    changedByColumn.forEach(function(changes, fieldOffset) {
+      changes.sort(function(a, b) { return a[0] - b[0]; });
+      let index = 0;
+      while (index < changes.length) {
+        let end = index + 1;
+        while (end < changes.length && changes[end][0] === changes[end - 1][0] + 1) end++;
+        const rangeValues = changes.slice(index, end).map(function(change) { return [change[1]]; });
+        sheet.getRange(changes[index][0], targetFieldIndexes[fieldOffset] + 1, rangeValues.length, 1)
+          .setValues(rangeValues);
+        index = end;
+      }
+    });
+
+    if (rowsToAppend.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, lastColumn).setValues(rowsToAppend);
+    }
+
+    return {
+      success: true,
+      updatedProducts: updatedProducts,
+      updatedFields: updatedFields,
+      unchangedProducts: unchangedProducts,
+      addedProducts: rowsToAppend.length,
+      processedProducts: incomingById.size,
+      message: 'Cập nhật Master Data hoàn tất.'
+    };
+  } catch (err) {
+    console.error('updateMasterDataPriceStatus failed: ' + err.message);
+    return { success: false, message: 'Không thể cập nhật Master Data: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // API: Lấy thông tin cấu hình Master Data hiện tại
 function getMasterSheetConfig(username) {
   try {
@@ -1757,6 +2000,315 @@ function syncStandardEmployeeConfigToSheet(token) {
     success: false,
     message: "Đã tắt tự điền dữ liệu nhân viên bằng giá trị mặc định; hãy cập nhật từng bản ghi nguồn trong Sheet Users."
   };
+}
+
+function employeeShiftDateKey_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    if (typeof Utilities !== 'undefined' && Utilities.formatDate) {
+      return Utilities.formatDate(value, VN_TIMEZONE, 'yyyy-MM-dd');
+    }
+    return [
+      value.getFullYear(),
+      String(value.getMonth() + 1).padStart(2, '0'),
+      String(value.getDate()).padStart(2, '0')
+    ].join('-');
+  }
+  var text = String(value || '').trim();
+  var iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    var isoDate = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+    if (isoDate.getUTCFullYear() !== Number(iso[1]) || isoDate.getUTCMonth() !== Number(iso[2]) - 1 ||
+        isoDate.getUTCDate() !== Number(iso[3])) return '';
+    return iso[1] + '-' + String(iso[2]).padStart(2, '0') + '-' + String(iso[3]).padStart(2, '0');
+  }
+  var dmy = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+  if (dmy) {
+    var dmyDate = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])));
+    if (dmyDate.getUTCFullYear() !== Number(dmy[3]) || dmyDate.getUTCMonth() !== Number(dmy[2]) - 1 ||
+        dmyDate.getUTCDate() !== Number(dmy[1])) return '';
+    return dmy[3] + '-' + String(dmy[2]).padStart(2, '0') + '-' + String(dmy[1]).padStart(2, '0');
+  }
+  return '';
+}
+
+function employeeShiftCatalog_() {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName('List');
+  if (!sheet) throw new Error('SCHEMA_MISMATCH:Không tìm thấy sheet List cấu hình ca.');
+  if (sheet.getLastRow() < 2 || sheet.getLastColumn() < 2) {
+    throw new Error('SCHEMA_MISMATCH:Sheet List chưa có danh mục Time Shift và Shift.');
+  }
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
+    .map(function(value) { return String(value || '').trim().toLowerCase(); });
+  var timeIndex = headers.indexOf('time shift');
+  var codeIndex = headers.indexOf('shift');
+  if (timeIndex < 0 || codeIndex < 0 ||
+      headers.filter(function(value) { return value === 'time shift'; }).length !== 1 ||
+      headers.filter(function(value) { return value === 'shift'; }).length !== 1) {
+    throw new Error('SCHEMA_MISMATCH:Sheet List cần có tiêu đề Time Shift và Shift.');
+  }
+
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getDisplayValues();
+  var seen = Object.create(null);
+  var catalog = [];
+  values.forEach(function(row, index) {
+    var timeShift = String(row[timeIndex] || '').trim();
+    var shiftCode = String(row[codeIndex] || '').trim();
+    if (!timeShift && !shiftCode) return;
+    if (!timeShift || !shiftCode || !/^[A-Za-z0-9_-]+$/.test(shiftCode)) {
+      throw new Error('SCHEMA_MISMATCH:Giá trị Time Shift/Shift không hợp lệ tại List dòng ' + (index + 2) + '.');
+    }
+    var key = timeShift.toUpperCase().replace(/\s+/g, '');
+    var timeMatch = timeShift.match(/^(\d{1,2})\s*[.:]\s*(\d{1,2})\s*-\s*(\d{1,2})\s*[.:]\s*(\d{1,2})$/);
+    var hours = 0;
+    if (timeMatch) {
+      var startHour = Number(timeMatch[1]), startMinute = Number(timeMatch[2]);
+      var endHour = Number(timeMatch[3]), endMinute = Number(timeMatch[4]);
+      if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) {
+        throw new Error('SCHEMA_MISMATCH:Khung giờ không hợp lệ tại List dòng ' + (index + 2) + '.');
+      }
+      var start = startHour * 60 + startMinute;
+      var end = endHour * 60 + endMinute;
+      hours = (end - start + 1440) % 1440 / 60;
+      if (hours === 0) throw new Error('SCHEMA_MISMATCH:Ca có thời lượng bằng 0 tại List dòng ' + (index + 2) + '.');
+    } else if (!/^(OFF|AL|PH|CD|UP)$/i.test(timeShift)) {
+      throw new Error('SCHEMA_MISMATCH:Time Shift "' + timeShift + '" không đúng định dạng tại List dòng ' + (index + 2) + '.');
+    }
+    if (seen[key]) {
+      throw new Error('SCHEMA_MISMATCH:Time Shift bị trùng trong List: ' + timeShift + '.');
+    }
+    seen[key] = true;
+    catalog.push({
+      value: timeShift,
+      shiftCode: shiftCode,
+      hours: hours,
+      isOff: hours === 0
+    });
+  });
+  if (!catalog.length) throw new Error('SCHEMA_MISMATCH:Sheet List không có ca làm việc hợp lệ.');
+  return catalog;
+}
+
+function employeeShiftRosterLayout_() {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName('Roster');
+  if (!sheet) throw new Error('SCHEMA_MISMATCH:Không tìm thấy sheet Roster lịch phân ca.');
+  var lastRow = sheet.getLastRow(), lastColumn = sheet.getLastColumn();
+  if (lastRow < 2 || lastColumn < 9) throw new Error('SCHEMA_MISMATCH:Sheet Roster chưa có đủ dữ liệu và cột lịch.');
+  var rows = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
+  var best = null;
+  var hasReferenceError = false;
+  for (var r = 0; r < Math.min(rows.length, 30); r++) {
+    var dateColumns = Object.create(null);
+    var duplicateDate = false;
+    for (var c = 2; c < lastColumn; c++) {
+      if (/^#REF!?$/i.test(String(rows[r][c] || '').trim())) hasReferenceError = true;
+      var key = employeeShiftDateKey_(rows[r][c]);
+      if (key) {
+        if (dateColumns[key] !== undefined) duplicateDate = true;
+        dateColumns[key] = c;
+      }
+    }
+    var count = Object.keys(dateColumns).length;
+    if (count >= 7 && (!best || count > best.dateCount)) {
+      best = { headerRow: r, dateColumns: dateColumns, dateCount: count, duplicateDate: duplicateDate };
+    }
+  }
+  if (!best) {
+    if (hasReferenceError) {
+      throw new Error('SCHEMA_MISMATCH:Tiêu đề ngày trong Roster đang có lỗi #REF!; cần khôi phục công thức ngày trước khi tải lịch.');
+    }
+    throw new Error('SCHEMA_MISMATCH:Không tìm thấy hàng ngày hợp lệ (cần ít nhất 7 ngày dạng ngày thật hoặc dd/MM/yyyy) trong Roster.');
+  }
+  if (best.duplicateDate) throw new Error('SCHEMA_MISMATCH:Hàng tiêu đề ngày Roster có ngày bị lặp.');
+
+  var employeeRows = [];
+  var seenEmployees = Object.create(null);
+  for (var i = best.headerRow + 1; i < rows.length; i++) {
+    var id = String(rows[i][0] || '').trim();
+    if (/^[A-Za-z]{1,5}\d{4,}$/.test(id)) {
+      var idKey = id.toUpperCase();
+      if (seenEmployees[idKey]) throw new Error('SCHEMA_MISMATCH:Mã nhân viên ' + id + ' bị lặp trong Roster.');
+      seenEmployees[idKey] = true;
+      employeeRows.push({
+        rowNumber: i + 1,
+        employeeId: id,
+        fullName: String(rows[i][1] || '').trim() || id,
+        values: rows[i]
+      });
+    }
+  }
+  return { sheet: sheet, rows: rows, headerRow: best.headerRow, dateColumns: best.dateColumns, employees: employeeRows };
+}
+
+function employeeShiftUserMap_(actor) {
+  var users = initOrUpgradeUsersSheet_().getDataRange().getValues();
+  var byId = Object.create(null);
+  for (var i = 1; i < users.length; i++) {
+    var row = users[i];
+    var username = String(row[0] || '').trim();
+    var empId = String(row[6] || '').trim() || username;
+    var stores = String(row[36] || row[4] || '').split(/[,;|]/)
+      .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
+    if (!username || (!actor.isGlobal && (!stores.length || !stores.some(function(store) {
+      return actor.allowedStores.indexOf(store) !== -1;
+    })))) continue;
+    var employee = {
+      username: username,
+      empId: empId,
+      fullName: String(row[7] || '').trim() || username,
+      title: String(row[10] || '').trim(),
+      store: String(row[4] || '').trim(),
+      allowedStores: String(row[36] || row[4] || '').trim()
+    };
+    var key = empId.toUpperCase();
+    if (byId[key] && byId[key].username !== username) {
+      throw new Error('SCHEMA_MISMATCH:Mã nhân viên ' + empId + ' bị trùng trong Users.');
+    }
+    byId[key] = employee;
+  }
+  return { byId: byId };
+}
+
+function employeeShiftWeekStart_(value) {
+  var key = employeeShiftDateKey_(value);
+  if (!key || key !== String(value || '').trim()) {
+    throw new Error('VALIDATION_ERROR:Ngày bắt đầu tuần phải có định dạng yyyy-MM-dd.');
+  }
+  var date = new Date(key + 'T12:00:00Z');
+  if (isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== key || date.getUTCDay() !== 1) {
+    throw new Error('VALIDATION_ERROR:Ngày bắt đầu lịch phải là thứ Hai.');
+  }
+  return key;
+}
+
+function employeeShiftScheduleData_(actor, weekStart) {
+  var catalog = employeeShiftCatalog_();
+  var layout = employeeShiftRosterLayout_();
+  var users = employeeShiftUserMap_(actor);
+  var weekDates = [];
+  var dateColumns = [];
+  for (var d = 0; d < 7; d++) {
+    var date = new Date(weekStart + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() + d);
+    var key = date.toISOString().slice(0, 10);
+    weekDates.push(key);
+    if (layout.dateColumns[key] !== undefined) dateColumns.push({ key: key, column: layout.dateColumns[key] });
+  }
+  var catalogByTime = Object.create(null);
+  var catalogByCode = Object.create(null);
+  catalog.forEach(function(item) {
+    catalogByTime[item.value.toUpperCase().replace(/\s+/g, '')] = item.value;
+    var codeKey = item.shiftCode.toUpperCase();
+    catalogByCode[codeKey] = catalogByCode[codeKey] === undefined ? item.value : null;
+  });
+  var employees = layout.employees.map(function(row) {
+    var user = users.byId[row.employeeId.toUpperCase()];
+    if (!user && !actor.isGlobal) return null;
+    return {
+      employeeId: row.employeeId,
+      username: user ? user.username : '',
+      fullName: user ? user.fullName : row.fullName,
+      title: user ? user.title : '',
+      store: user ? user.store : '',
+      allowedStores: user ? user.allowedStores : '',
+      shifts: dateColumns.reduce(function(result, dateColumn) {
+        var value = String(row.values[dateColumn.column] || '').trim();
+        var normalized = value.toUpperCase().replace(/\s+/g, '');
+        result[dateColumn.key] = catalogByTime[normalized] ||
+          (catalogByCode[normalized] ? catalogByCode[normalized] : value);
+        return result;
+      }, {})
+    };
+  }).filter(Boolean);
+  return {
+    weekStart: weekStart,
+    dates: weekDates,
+    dateColumns: dateColumns,
+    catalog: catalog,
+    employees: employees
+  };
+}
+
+function getEmployeeShiftSchedule(token, weekStart) {
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    return purchaseResult_(true, 'OK', 'Đã tải lịch phân ca từ Roster.', employeeShiftScheduleData_(actor, employeeShiftWeekStart_(weekStart)));
+  } catch (error) {
+    Logger.log('getEmployeeShiftSchedule error: ' + error);
+    return error && error.success === false ? error : purchaseResult_(false, 'SHIFT_SCHEDULE_ERROR', String(error.message || error));
+  }
+}
+
+function saveEmployeeShiftSchedule(token, changes) {
+  var lock = null;
+  var writesCompleted = 0;
+  var writeCount = 0;
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    if (!Array.isArray(changes) || changes.length > 2000) {
+      throw new Error('VALIDATION_ERROR:Danh sách thay đổi lịch không hợp lệ.');
+    }
+    if (!changes.length) return purchaseResult_(true, 'OK', 'Không có thay đổi cần lưu.', { saved: 0 });
+    lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+
+    var keys = Object.create(null);
+    var weeks = Object.create(null);
+    changes.forEach(function(change) {
+      if (!change || !/^[A-Za-z]{1,5}\d{4,}$/.test(String(change.employeeId || ''))) {
+        throw new Error('VALIDATION_ERROR:Mã nhân viên trong lịch không hợp lệ.');
+      }
+      var dateKey = employeeShiftDateKey_(change.date);
+      if (!dateKey || dateKey !== String(change.date || '')) throw new Error('VALIDATION_ERROR:Ngày sửa lịch không hợp lệ.');
+      var date = new Date(dateKey + 'T12:00:00Z');
+      date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+      weeks[date.toISOString().slice(0, 10)] = true;
+      var cellKey = String(change.employeeId).toUpperCase() + '|' + dateKey;
+      if (keys[cellKey]) throw new Error('VALIDATION_ERROR:Một ô lịch bị gửi lặp trong cùng lần lưu.');
+      keys[cellKey] = true;
+    });
+    if (Object.keys(weeks).length !== 1) throw new Error('VALIDATION_ERROR:Mỗi lần lưu chỉ được chứa một tuần lịch.');
+
+    var catalog = employeeShiftCatalog_();
+    var catalogValues = Object.create(null);
+    catalog.forEach(function(item) { catalogValues[item.value.toUpperCase().replace(/\s+/g, '')] = item.value; });
+    var layout = employeeShiftRosterLayout_();
+    var users = employeeShiftUserMap_(actor);
+    var employeesById = Object.create(null);
+    layout.employees.forEach(function(employee) { employeesById[employee.employeeId.toUpperCase()] = employee; });
+    var writes = changes.map(function(change) {
+      var employeeId = String(change.employeeId).toUpperCase();
+      var employee = employeesById[employeeId];
+      var user = users.byId[employeeId];
+      if (!employee || (!user && !actor.isGlobal)) throw new Error('FORBIDDEN:Không có quyền sửa lịch của nhân viên ' + change.employeeId + '.');
+      var column = layout.dateColumns[String(change.date)];
+      if (column === undefined) throw new Error('SCHEMA_MISMATCH:Không tìm thấy cột ngày ' + change.date + ' trong Roster.');
+      var timeShift = String(change.timeShift || '').trim();
+      var value = '';
+      if (timeShift) {
+        var catalogKey = timeShift.toUpperCase().replace(/\s+/g, '');
+        if (!catalogValues[catalogKey]) throw new Error('VALIDATION_ERROR:Ca "' + timeShift + '" không có trong danh mục List.');
+        value = catalogValues[catalogKey];
+      }
+      return { row: employee.rowNumber, column: column + 1, value: value };
+    });
+
+    writeCount = writes.length;
+    writes.forEach(function(write) {
+      layout.sheet.getRange(write.row, write.column).setValue(write.value);
+      writesCompleted++;
+    });
+    SpreadsheetApp.flush();
+    return purchaseResult_(true, 'OK', 'Đã lưu lịch phân ca vào Roster.', { saved: writes.length });
+  } catch (error) {
+    Logger.log('saveEmployeeShiftSchedule error: ' + error);
+    if (writesCompleted > 0) {
+      var writeCode = writesCompleted < writeCount ? 'PARTIAL_WRITE' : 'WRITE_CONFIRMATION_FAILED';
+      return purchaseResult_(false, writeCode, 'Đã ghi ' + writesCompleted + '/' + writeCount + ' ô trước khi phát sinh lỗi: ' + String(error.message || error));
+    }
+    return error && error.success === false ? error : purchaseResult_(false, 'SHIFT_SCHEDULE_ERROR', String(error.message || error));
+  } finally {
+    if (lock) lock.releaseLock();
+  }
 }
 
 function saveEmployeeFullData(empData, operatorUser, token) {
@@ -3486,6 +4038,211 @@ function saveItemsToFoodSafetyLog(token, items, logOptions) {
 
 function saveMovementToFoodSafetyLog(token, items, logOptions) {
   return saveItemsToFoodSafetyLog(token, items, logOptions);
+}
+
+function loungeFoodSafetyInventoryDateKey_(value, timeZone) {
+  const key = normalizeDateToYMD_(value, timeZone);
+  if (!key || !/^\d{8}$/.test(key)) return '';
+  const year = parseInt(key.slice(0, 4), 10);
+  const month = parseInt(key.slice(4, 6), 10);
+  const day = parseInt(key.slice(6, 8), 10);
+  const check = new Date(year, month - 1, day);
+  if (check.getFullYear() !== year || check.getMonth() !== month - 1 || check.getDate() !== day) return '';
+  return key;
+}
+
+function loungeFoodSafetyInventoryContext_(token, options) {
+  const actor = purchaseRequireActor_(token);
+  const branches = warehouseConfiguredBranches_().filter(function(branch) {
+    return purchaseBranchAllowed_(actor, branch.code);
+  });
+  const warehouses = branches.map(function(branch) {
+    return { code: branch.code, name: branch.name, warehouse: branch.warehouse, site: branch.site };
+  });
+  const opts = options || {};
+  const requestedStore = String(opts.store || '').trim().toUpperCase();
+  let store = requestedStore;
+  if (!store) {
+    store = actor.isGlobal ? 'ALL' : String(actor.store || '').trim().toUpperCase();
+  }
+  if (store === 'ALL') {
+    if (!actor.isGlobal) throw new Error('FORBIDDEN: Bạn không có quyền xem dữ liệu tất cả kho.');
+  } else {
+    warehouseResolveAuthorizedBranch_(actor, store);
+    if (!warehouses.some(function(branch) { return branch.code === store; })) {
+      throw new Error('INVALID_BRANCH: Kho không có trong cấu hình kho.');
+    }
+  }
+  if (!actor.isGlobal && !warehouses.some(function(branch) { return branch.code === store; })) {
+    throw new Error('FORBIDDEN: Kho không nằm trong danh sách được cấp quyền.');
+  }
+  return { actor: actor, warehouses: warehouses, store: store };
+}
+
+function loungeFoodSafetyInventoryMatches_(row, displayRow, startKey, endKey, store) {
+  const rowStore = String(row[11] || '').trim().toUpperCase();
+  if (store !== 'ALL' && rowStore !== store) return false;
+  const shownDate = displayRow && displayRow[0] ? displayRow[0] : row[0];
+  const dateKey = loungeFoodSafetyInventoryDateKey_(shownDate, VN_TIMEZONE || Session.getScriptTimeZone());
+  return !!dateKey && dateKey >= startKey && dateKey <= endKey;
+}
+
+function getLoungeFoodSafetyInventoryPage(token, options) {
+  try {
+    const opts = options || {};
+    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7';
+    const startKey = loungeFoodSafetyInventoryDateKey_(opts.startDate, tz);
+    const endKey = loungeFoodSafetyInventoryDateKey_(opts.endDate, tz);
+    if (!startKey || !endKey) throw new Error('VALIDATION: Khoảng ngày không hợp lệ.');
+    if (startKey > endKey) throw new Error('VALIDATION: Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
+    const context = loungeFoodSafetyInventoryContext_(token, opts);
+    const page = Math.max(1, parseInt(opts.page, 10) || 1);
+    const rawPageSize = opts.pageSize === undefined || opts.pageSize === null || opts.pageSize === '' ? 25 : Number(opts.pageSize);
+    if (!Number.isInteger(rawPageSize) || rawPageSize < 10 || rawPageSize > 100) {
+      throw new Error('VALIDATION: Số dòng mỗi trang phải từ 10 đến 100.');
+    }
+    const pageSize = rawPageSize;
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('FoodSafetyLog');
+    if (!sheet) throw new Error('Không tìm thấy sheet FoodSafetyLog.');
+    if (sheet.getLastColumn() < 12) throw new Error('SCHEMA_MISMATCH: FoodSafetyLog chưa được cấu hình đủ 12 cột.');
+
+    const lastRow = sheet.getLastRow();
+    const dataRange = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 12) : null;
+    const values = dataRange ? dataRange.getValues() : [];
+    const displayValues = dataRange && typeof dataRange.getDisplayValues === 'function'
+      ? dataRange.getDisplayValues()
+      : values;
+    const matches = [];
+    for (let i = 0; i < values.length; i++) {
+      const row = values[i] || [];
+      const displayRow = displayValues[i] || row;
+      if (!loungeFoodSafetyInventoryMatches_(row, displayRow, startKey, endKey, context.store)) continue;
+      const displayed = Array.from({ length: 12 }, function(_, column) {
+        const value = displayRow[column] !== undefined && displayRow[column] !== null
+          ? displayRow[column]
+          : row[column];
+        if (value instanceof Date) return Utilities.formatDate(value, tz, column === 0 ? 'dd/MM/yyyy' : 'HH:mm');
+        return value === 0 ? '0' : String(value || '');
+      });
+      matches.push({
+        rowNumber: i + 2,
+        version: JSON.stringify(displayed),
+        date: displayed[0],
+        time: displayed[1],
+        code: displayed[2],
+        name: displayed[3],
+        unit: displayed[4],
+        quantity: Number.isFinite(Number(row[5])) ? Number(row[5]) : displayed[5],
+        cat2: displayed[6],
+        cat3: displayed[7],
+        brand: displayed[8],
+        origin: displayed[9],
+        cat5: displayed[10],
+        store: displayed[11]
+      });
+    }
+
+    const total = matches.length;
+    const startIndex = (page - 1) * pageSize;
+    return {
+      success: true,
+      rows: matches.slice(startIndex, startIndex + pageSize),
+      total: total,
+      page: page,
+      pageSize: pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      store: context.store,
+      warehouses: context.warehouses
+    };
+  } catch (error) {
+    Logger.log('getLoungeFoodSafetyInventoryPage error: ' + error);
+    return { success: false, message: String(error.message || error) };
+  }
+}
+
+function mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, update) {
+  let lock;
+  let lockAcquired = false;
+  try {
+    const actor = purchaseRequireActor_(token);
+    const rowIndex = parseInt(rowNumber, 10);
+    if (!Number.isInteger(rowIndex) || rowIndex < 2) throw new Error('VALIDATION: Dòng dữ liệu không hợp lệ.');
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    lockAcquired = true;
+
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('FoodSafetyLog');
+    if (!sheet || rowIndex > sheet.getLastRow()) throw new Error('NOT_FOUND: Dòng dữ liệu không còn tồn tại.');
+    const range = sheet.getRange(rowIndex, 1, 1, 12);
+    const values = range.getValues()[0];
+    const display = typeof range.getDisplayValues === 'function' ? range.getDisplayValues()[0] : values.map(String);
+    if (JSON.stringify(display.map(function(value) {
+      return value === 0 ? '0' : String(value || '');
+    })) !== String(expectedVersion || '')) {
+      throw new Error('CONFLICT: Dòng dữ liệu đã thay đổi. Vui lòng tải lại trước khi thao tác.');
+    }
+    const currentStore = String(values[11] || '').trim().toUpperCase();
+    warehouseResolveAuthorizedBranch_(actor, currentStore);
+    if (!warehouseConfiguredBranches_().some(function(branch) { return branch.code === currentStore; })) {
+      throw new Error('INVALID_BRANCH: Kho của dòng dữ liệu không có trong cấu hình.');
+    }
+
+    if (update === null) {
+      sheet.deleteRow(rowIndex);
+      return { success: true };
+    }
+
+    const payload = update || {};
+    const dateKey = loungeFoodSafetyInventoryDateKey_(payload.date, VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7');
+    if (!dateKey) throw new Error('VALIDATION: Ngày không hợp lệ.');
+    const parsedDate = new Date(Number(dateKey.slice(0, 4)), Number(dateKey.slice(4, 6)) - 1, Number(dateKey.slice(6, 8)));
+    const dateText = Utilities.formatDate(parsedDate, VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7', 'dd/MM/yyyy');
+    const code = String(payload.code || '').trim().toUpperCase();
+    const time = String(payload.time || '').trim();
+    const quantity = Number(payload.quantity);
+    const store = String(payload.store || currentStore).trim().toUpperCase();
+    if (!code) throw new Error('VALIDATION: Mã nguyên vật liệu không được để trống.');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('VALIDATION: Giờ không hợp lệ.');
+    if (!String(payload.quantity === undefined || payload.quantity === null ? '' : payload.quantity).trim() || !Number.isFinite(quantity)) {
+      throw new Error('VALIDATION: Số lượng phải là một giá trị số.');
+    }
+    warehouseResolveAuthorizedBranch_(actor, store);
+    if (!warehouseConfiguredBranches_().some(function(branch) { return branch.code === store; })) {
+      throw new Error('INVALID_BRANCH: Kho mới không có trong cấu hình.');
+    }
+
+    const next = [
+      dateText,
+      time,
+      code,
+      String(payload.name || '').trim(),
+      String(payload.unit || '').trim(),
+      quantity,
+      String(payload.cat2 || '').trim(),
+      String(payload.cat3 || '').trim(),
+      String(payload.brand || '').trim(),
+      String(payload.origin || '').trim(),
+      String(payload.cat5 || '').trim(),
+      store
+    ];
+    sheet.getRange(rowIndex, 1, 1, 2).setNumberFormat('@');
+    sheet.getRange(rowIndex, 1, 1, 12).setValues([next]);
+    SpreadsheetApp.flush();
+    return { success: true };
+  } catch (error) {
+    Logger.log('mutateLoungeFoodSafetyInventoryRow_ error: ' + error);
+    return { success: false, message: String(error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
+function updateLoungeFoodSafetyInventoryRow(token, rowNumber, expectedVersion, update) {
+  return mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, update);
+}
+
+function deleteLoungeFoodSafetyInventoryRow(token, rowNumber, expectedVersion) {
+  return mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, null);
 }
 
 function saveBatchFoodSafetyLog(token, posItems) {
