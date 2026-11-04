@@ -20,12 +20,19 @@ deploy Apps Script.
   it has stock; otherwise stock must meet the applicable minimum. Current,
   3-day, and 7-day rule minimums retain the unit-specific floor for gram and
   piece items.
+- MTC rates use only open items in their own rule bucket. A rule rate is
+  unavailable when its required source period is incomplete; the overall rate
+  is unavailable if any open MTC item is not calculable. Never substitute the
+  overall rate for a missing rule rate.
+- Apply the Beef Tenderloin TRAD On-hand Amount exception through the same
+  condition in both the detailed report and generated calculation sheet.
 - Total Products KPIs must only evaluate open non-MTC rows. If none are
   available for a store, expose no Total Products data instead of treating MTC
   rows as a substitute.
-- Test coverage will check formula boundaries, mask-less stores, and missing
-  non-MTC data. Existing assertions tied to obsolete static source patterns
-  should be updated to validate behavior.
+-   Test coverage will check formula boundaries, mask-less stores, missing
+  non-MTC data, per-rule MTC availability, and shared special-case quantity
+  handling. Existing assertions tied to obsolete static source patterns should
+  be updated to validate behavior.
 - Detention MTC and customized KPIs require both usable Onhand rows and a
   sufficiently recent dated sales window (20 days preferred, 10-day fallback).
   Missing either source must remain visibly unavailable, never be interpreted

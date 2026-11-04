@@ -178,6 +178,54 @@
             return minStock > 0 && onhand >= minStock;
         }
 
+        function getMtcReportMetrics(rows) {
+            const summarize = rule => {
+                const eligibleRows = (rows || []).filter(row =>
+                    row && row.isOpen && (!rule || row.ruleType === rule)
+                );
+                const available = eligibleRows.length > 0 && eligibleRows.every(row =>
+                    row.calculationAvailable !== false && row.salesDataAvailable !== false
+                );
+                let passCount = 0;
+                let warnCount = 0;
+                let oosCount = 0;
+                eligibleRows.forEach(row => {
+                    if (isMtcStockPass(row, row.monthlyQty, row.qty, rule || row.ruleType)) {
+                        passCount++;
+                    } else if (Number(row.qty || 0) > 0) {
+                        warnCount++;
+                    } else {
+                        oosCount++;
+                    }
+                });
+                return {
+                    available,
+                    openCount: eligibleRows.length,
+                    passCount,
+                    warnCount,
+                    oosCount,
+                    rate: available ? Number(((passCount / eligibleRows.length) * 100).toFixed(1)) : null,
+                    warnRate: available ? Number(((warnCount / eligibleRows.length) * 100).toFixed(1)) : null,
+                    oosRate: available ? Number(((oosCount / eligibleRows.length) * 100).toFixed(1)) : null
+                };
+            };
+            return {
+                overall: summarize(null),
+                byRule: {
+                    current: summarize('current'),
+                    '3days': summarize('3days'),
+                    '7days': summarize('7days')
+                }
+            };
+        }
+
+        function resolveMtcOnhandQuantity(item, onhandQty, onhandAmount, monthlyQty) {
+            const amount = Number(onhandAmount) || 0;
+            return /beef tenderloin trad/i.test(String(item && item.name || '')) && Number(monthlyQty) > 100000 && amount > 0
+                ? amount
+                : (Number(onhandQty) || 0);
+        }
+
         function detentionDateKey(value) {
             if (value instanceof Date && !Number.isNaN(value.getTime())) {
                 return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
@@ -386,6 +434,8 @@
 
         window.getMtcMinimumStock = getMtcMinimumStock;
         window.isMtcStockPass = isMtcStockPass;
+        window.getMtcReportMetrics = getMtcReportMetrics;
+        window.resolveMtcOnhandQuantity = resolveMtcOnhandQuantity;
         window.detentionDateKey = detentionDateKey;
         window.parseDetentionSnapshotDate = parseDetentionSnapshotDate;
         window.getDetentionSalesEndDate = getDetentionSalesEndDate;
@@ -856,11 +906,8 @@
                         ? saleQuantityMap[k1]
                         : (k2 && saleQuantityMap[k2] !== undefined ? saleQuantityMap[k2] : 0);
 
-                    // Trường hợp đặc biệt trong sheet Current rule dòng 6: "Beef Tenderloin TRAD" tính theo cột Q (Amount VND)
-                    if (itmKey === 'BEEF TENDERLOIN TRAD' && monthlyQty > 100000) {
-                        const amtVal = sohAmountMap[k1] || (k2 ? sohAmountMap[k2] : 0) || 0;
-                        if (amtVal > 0) qty = amtVal;
-                    }
+                    const onhandAmount = sohAmountMap[k1] || (k2 ? sohAmountMap[k2] : 0) || 0;
+                    qty = resolveMtcOnhandQuantity(mItem, qty, onhandAmount, monthlyQty);
 
                     qty = Math.round(qty * 100) / 100;
                     monthlyQty = Math.round(monthlyQty * 10) / 10;
@@ -1810,7 +1857,7 @@
             store_mtc: null,
             store_customized: null
         };
-        const DETENTION_CUSTOMIZED_CALCULATION_VERSION = '2026-11-04-detention-source-separation-v5';
+        const DETENTION_CUSTOMIZED_CALCULATION_VERSION = '2026-11-04-detention-source-separation-v6';
         let customizedSheetLoadPromise = null;
 
         function openDetentionDb() {
@@ -2393,9 +2440,9 @@
                     rate: Number(prof.detentionRate || 0),
                     currentRuleRate: Number(prof.currentRuleRate || 0),
                     noTransactionRate: Number(prof.noTransactionRate || 0),
-                    mtcPassRate: Number(prof.mtcPassRate || 0),
-                    mtcWarnRate: Number(prof.mtcWarnRate || 0),
-                    mtcOosRate: Number(prof.mtcOosRate || 0),
+                    mtcPassRate: prof.mtcPassRate,
+                    mtcWarnRate: prof.mtcWarnRate,
+                    mtcOosRate: prof.mtcOosRate,
                     target: 95
                 };
             }
@@ -2440,13 +2487,13 @@
                 const st = catStats[selectedCat] || { rate: prof.mtcPassRate || 0, warnRate: prof.mtcWarnRate || 0, oosRate: prof.mtcOosRate || 0 };
                 return {
                     label: `MTC Sub-dept: ${sub}`,
-                    hasData: Boolean(st.total > 0),
+                    hasData: Boolean(st.total > 0 && st.available !== false),
                     rate: Number(st.rate || 0),
                     currentRuleRate: Number(st.warnRate || 0),
                     noTransactionRate: Number(st.oosRate || 0),
-                    mtcPassRate: Number(st.rate || 0),
-                    mtcWarnRate: Number(st.warnRate || 0),
-                    mtcOosRate: Number(st.oosRate || 0),
+                    mtcPassRate: st.rate,
+                    mtcWarnRate: st.warnRate,
+                    mtcOosRate: st.oosRate,
                     target: 95
                 };
             }
@@ -2485,12 +2532,12 @@
                 const storeKpi = prof.hasTopCategoryData
                     ? getStoreTopCatKpiBonus(prof.topCatPassRate)
                     : { bonus: '—', color: 'text-slate-500' };
-                const mtcKpi = prof.hasMtcData
-                    ? getMtcKpiBonus(prof.mtcPassRate || 0)
+                const mtcKpi = prof.hasMtcReportData
+                    ? getMtcKpiBonus(prof.mtcPassRate)
                     : { bonus: '—', color: 'text-slate-500' };
-                const overallPass = prof.hasTotalProductsData && prof.hasMtcData
+                const overallPass = prof.hasTotalProductsData && prof.hasMtcReportData
                     && prof.detentionRate >= 90 && prof.mtcPassRate >= 85;
-                const overallDataReady = prof.hasTotalProductsData && prof.hasMtcData;
+                const overallDataReady = prof.hasTotalProductsData && prof.hasMtcReportData;
 
                 rowsHtml += `
                 <tr onclick="handleDetentionGlobalStoreChange('${store.dept}')" class="hover:bg-slate-900/70 transition-colors cursor-pointer border-b border-slate-800/60">
@@ -2503,8 +2550,8 @@
                     <td class="py-2 px-2.5 text-right font-mono text-teal-300">${prof.hasFreshData ? `${Number(prof.freshRate || 0).toFixed(1)}%` : '—'}</td>
                     <td class="py-2 px-2.5 text-right font-mono text-amber-300">${prof.hasDryData ? `${Number(prof.dryRate || 0).toFixed(1)}%` : '—'}</td>
                     <td class="py-2 px-2.5 text-right font-black text-emerald-400">${prof.hasTopCategoryData ? `${Number(prof.topCatPassRate || 0).toFixed(1)}%` : '—'} <span class="text-[9px] font-bold ${storeKpi.color}">${prof.hasTopCategoryData ? `(${storeKpi.bonus})` : ''}</span></td>
-                    <td class="py-2 px-2.5 text-right font-black text-emerald-300">${prof.hasMtcData ? `${Number(prof.mtcPassRate || 0).toFixed(1)}%` : '—'} <span class="text-[9px] font-bold ${mtcKpi.color}">${prof.hasMtcData ? `(${mtcKpi.bonus})` : ''}</span></td>
-                    <td class="py-2 px-2.5 text-right font-mono text-slate-300 text-[10px]">${prof.hasMtcData ? `${Number(prof.mtcCurrentRate || 0).toFixed(0)}% / ${Number(prof.mtc3DaysRate || 0).toFixed(0)}% / ${Number(prof.mtc7DaysRate || 0).toFixed(0)}%` : '—'}</td>
+                    <td class="py-2 px-2.5 text-right font-black text-emerald-300">${prof.hasMtcData && Number.isFinite(prof.mtcPassRate) ? `${prof.mtcPassRate.toFixed(1)}%` : '—'} <span class="text-[9px] font-bold ${mtcKpi.color}">${prof.hasMtcReportData ? `(${mtcKpi.bonus})` : ''}</span></td>
+                    <td class="py-2 px-2.5 text-right font-mono text-slate-300 text-[10px]">${prof.hasMtcData ? [prof.mtcCurrentRate, prof.mtc3DaysRate, prof.mtc7DaysRate].map(rate => Number.isFinite(rate) ? `${rate.toFixed(0)}%` : '—').join(' / ') : '—'}</td>
                     ${selectedCat !== 'ALL' ? `<td class="py-2 px-2.5 text-right font-black text-sky-300 bg-sky-950/30">${catMetric.hasData ? `${catMetric.rate.toFixed(1)}%` : '—'}</td>` : ''}
                     <td class="py-2 px-2.5 text-center">
                         <span class="px-2 py-0.5 rounded-full text-[9px] font-black ${overallPass ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : (overallDataReady ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-500/30')}">
@@ -2684,8 +2731,8 @@
                 const storeKpi = prof.hasTopCategoryData
                     ? getStoreTopCatKpiBonus(prof.topCatPassRate)
                     : { bonus: '—', color: 'text-slate-500' };
-                const mtcKpi = prof.hasMtcData
-                    ? getMtcKpiBonus(catMetric.mtcPassRate)
+                const mtcKpi = prof.hasMtcReportData
+                    ? getMtcKpiBonus(prof.mtcPassRate)
                     : { bonus: '—', color: 'text-slate-500' };
 
                 const isPass = hasMetricData && displayRate >= 85;
@@ -2709,9 +2756,9 @@
                 const degM3 = Math.max(0, 360 - degM1 - degM2);
 
                 let mtcSvg = '';
-                if (prof.hasMtcData && degM1 > 0) mtcSvg += createSvgDonutSlice(0, degM1, 28, 46, '#10b981', `Đạt chuẩn: ${m1}%`);
-                if (prof.hasMtcData && degM2 > 0) mtcSvg += createSvgDonutSlice(degM1, degM1 + degM2, 28, 46, '#f59e0b', `Thiếu min: ${m2}%`);
-                if (prof.hasMtcData && degM3 > 0) mtcSvg += createSvgDonutSlice(degM1 + degM2, 360, 28, 46, '#ef4444', `Hết hàng: ${m3}%`);
+                if (prof.hasMtcReportData && degM1 > 0) mtcSvg += createSvgDonutSlice(0, degM1, 28, 46, '#10b981', `Đạt chuẩn: ${m1}%`);
+                if (prof.hasMtcReportData && degM2 > 0) mtcSvg += createSvgDonutSlice(degM1, degM1 + degM2, 28, 46, '#f59e0b', `Thiếu min: ${m2}%`);
+                if (prof.hasMtcReportData && degM3 > 0) mtcSvg += createSvgDonutSlice(degM1 + degM2, 360, 28, 46, '#ef4444', `Hết hàng: ${m3}%`);
                 if (!mtcSvg) mtcSvg = createSvgDonutSlice(0, 360, 28, 46, '#334155', 'Chưa có dữ liệu');
 
                 // --- Biểu đồ 2: Total Products / Category SVG Donut (Chuẩn 100% Sheet Chart-all: Blue, Red, Gray) ---
@@ -2772,8 +2819,8 @@
                                 <i class="fa-solid fa-drumstick-bite"></i>
                                 <span>Biểu Đồ Report MTC (${store.dept})</span>
                             </span>
-                            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${prof.hasMtcData ? (m1 >= 85 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400') : 'bg-slate-500/20 text-slate-400'}">
-                                ${prof.hasMtcData ? (m1 >= 85 ? `ĐẠT KPI (${mtcKpi.bonus})` : `THIẾU MIN (${mtcKpi.bonus})`) : 'CHƯA CÓ DỮ LIỆU MTC'}
+                            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${prof.hasMtcReportData ? (m1 >= 85 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400') : 'bg-slate-500/20 text-slate-400'}">
+                                ${prof.hasMtcReportData ? (m1 >= 85 ? `ĐẠT KPI (${mtcKpi.bonus})` : `THIẾU MIN (${mtcKpi.bonus})`) : 'CHƯA ĐỦ DỮ LIỆU MTC'}
                             </span>
                         </div>
 
@@ -2784,7 +2831,7 @@
                                     ${mtcSvg}
                                 </svg>
                                 <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                                    <span class="text-xs font-black text-white">${prof.hasMtcData ? `${m1}%` : '—'}</span>
+                                    <span class="text-xs font-black text-white">${prof.hasMtcReportData && Number.isFinite(m1) ? `${m1}%` : '—'}</span>
                                     <span class="text-[7px] uppercase font-bold text-emerald-400">Pass</span>
                                 </div>
                             </div>
@@ -2796,21 +2843,21 @@
                                         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
                                         <span class="legend-title font-semibold text-[11px] text-slate-200">Đạt chuẩn (&ge; Min)</span>
                                     </div>
-                                    <span class="legend-val font-bold text-emerald-400 text-[11px]">${prof.hasMtcData ? `${m1}%` : '—'}</span>
+                                    <span class="legend-val font-bold text-emerald-400 text-[11px]">${prof.hasMtcReportData && Number.isFinite(m1) ? `${m1}%` : '—'}</span>
                                 </div>
                                 <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
                                     <div class="flex items-center gap-1.5">
                                         <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
                                         <span class="legend-title font-semibold text-[11px] text-slate-200">Thiếu định mức Min</span>
                                     </div>
-                                    <span class="legend-val font-bold text-amber-400 text-[11px]">${prof.hasMtcData ? `${m2}%` : '—'}</span>
+                                    <span class="legend-val font-bold text-amber-400 text-[11px]">${prof.hasMtcReportData && Number.isFinite(m2) ? `${m2}%` : '—'}</span>
                                 </div>
                                 <div class="detention-chart-legend-box p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between">
                                     <div class="flex items-center gap-1.5">
                                         <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0"></span>
                                         <span class="legend-title font-semibold text-[11px] text-slate-200">Hết hàng (OOS = 0)</span>
                                     </div>
-                                    <span class="legend-val font-bold text-rose-400 text-[11px]">${prof.hasMtcData ? `${m3}%` : '—'}</span>
+                                    <span class="legend-val font-bold text-rose-400 text-[11px]">${prof.hasMtcReportData && Number.isFinite(m3) ? `${m3}%` : '—'}</span>
                                 </div>
                             </div>
                         </div>
@@ -3175,12 +3222,7 @@
                     if (sohMap[k1] !== undefined) qty = sohMap[k1];
                     else if (k2 && sohMap[k2] !== undefined) qty = sohMap[k2];
 
-                    // Special case from MTC Excel formula: Beef Tenderloin TRAD uses Amount (Col Q)
-                    if (itemDef.isMtc && /beef tenderloin trad/i.test(itemDef.name || '')) {
-                        const rawAmt = sohRawAmountMap[k1] || (k2 ? sohRawAmountMap[k2] : 0) || 0;
-                        if (rawAmt > 0) qty = rawAmt;
-                    }
-                    const onhandQty = qty;
+                    let onhandQty = qty;
                     const salesQtyTotal = saleQuantityMap[k1] !== undefined
                         ? saleQuantityMap[k1]
                         : (k2 && saleQuantityMap[k2] !== undefined ? saleQuantityMap[k2] : 0);
@@ -3205,6 +3247,11 @@
                     } else if (k2 && saleMap[k2] !== undefined) {
                         monthlyQty = saleMap[k2];
                         monthlyRev = saleRevMap[k2] || 0;
+                    }
+                    if (itemDef.isMtc) {
+                        const rawAmount = sohRawAmountMap[k1] || (k2 ? sohRawAmountMap[k2] : 0) || 0;
+                        qty = resolveMtcOnhandQuantity(itemDef, qty, rawAmount, monthlyQty);
+                        onhandQty = qty;
                     }
                     const sales3DayQty = sale3DayMap[k1] !== undefined
                         ? sale3DayMap[k1]
@@ -3420,9 +3467,10 @@
             retailStores.forEach(st => {
                 const isHana = st.region === 'HANA' || /RGSTBP|RGSVLB|RGSHN|SHANAMTP|SHANAROC/i.test(st.dept);
                 const storeRows = (customizedSheet || []).filter(r => r.store === st.dept);
-                const openRows = storeRows.filter(r => r.isOpen && r.calculationAvailable !== false);
+                const storeOpenRows = storeRows.filter(r => r.isOpen);
+                const openRows = storeOpenRows.filter(r => r.calculationAvailable !== false);
 
-                if (openRows.length === 0 || openRows.every(r => r.salesDataAvailable === false)) {
+                if (storeOpenRows.length === 0 || storeOpenRows.every(r => r.salesDataAvailable === false)) {
                     profiles[st.dept] = {
                         rank: 1,
                         code: st.dept,
@@ -3456,6 +3504,7 @@
                         hasTotalProductsData: false,
                         hasTopCategoryData: false,
                         hasMtcData: false,
+                        hasMtcReportData: false,
                         hasBeverageData: false,
                         hasFreshData: false,
                         hasDryData: false,
@@ -3466,7 +3515,7 @@
 
                 // Separate Total Products (exc MTC) and MTC rows
                 const totalProdRows = openRows.filter(r => !r.isMtc);
-                const mtcRows = openRows.filter(r => r.isMtc);
+                const mtcRows = storeOpenRows.filter(r => r.isMtc);
                 const evalRows = totalProdRows;
 
                 let passCount = 0;
@@ -3547,29 +3596,9 @@
                     }
                 });
 
-                let mtcPassCount = 0, mtcWarnCount = 0, mtcOosCount = 0;
-                let mtcCurPass = 0, mtcCurTotal = 0;
-                let mtc3dPass = 0, mtc3dTotal = 0;
-                let mtc7dPass = 0, mtc7dTotal = 0;
-
                 mtcRows.forEach(r => {
                     const isPass = r.statusCode === 'PASS';
                     const isOos = (r.qty === 0);
-                    if (isPass) mtcPassCount++;
-                    else if (isOos) mtcOosCount++;
-                    else mtcWarnCount++;
-
-                    if (r.ruleType === 'current') {
-                        mtcCurTotal++;
-                        if (isPass) mtcCurPass++;
-                    } else if (r.ruleType === '7days') {
-                        mtc7dTotal++;
-                        if (isPass) mtc7dPass++;
-                    } else {
-                        mtc3dTotal++;
-                        if (isPass) mtc3dPass++;
-                    }
-
                     const dMatch = String(r.dept || '').match(/(10207|10205|10208|10203|10204|50801|50802|10104)/);
                     if (dMatch) {
                         addCatStat(`MTC:${dMatch[1]}`, isPass, !isPass && !isOos, isOos, false);
@@ -3589,6 +3618,23 @@
                         catStats[k] = { rate, noTransactionRate: noTransR, currentRuleRate: curR, warnRate: warnR, oosRate: oosR, total: c.total };
                     }
                 });
+                const mtcRowsByDepartment = new Map();
+                mtcRows.forEach(row => {
+                    const match = String(row.dept || '').match(/(10207|10205|10208|10203|10204|50801|50802|10104)/);
+                    if (!match) return;
+                    if (!mtcRowsByDepartment.has(match[1])) mtcRowsByDepartment.set(match[1], []);
+                    mtcRowsByDepartment.get(match[1]).push(row);
+                });
+                mtcRowsByDepartment.forEach((rows, department) => {
+                    const metrics = getMtcReportMetrics(rows).overall;
+                    catStats[`MTC:${department}`] = {
+                        rate: metrics.rate,
+                        warnRate: metrics.warnRate,
+                        oosRate: metrics.oosRate,
+                        total: metrics.openCount,
+                        available: metrics.available
+                    };
+                });
 
                 const totalOpen = evalRows.length;
                 const detentionRate = totalOpen > 0 ? Number(((passCount / totalOpen) * 100).toFixed(1)) : 0;
@@ -3599,11 +3645,8 @@
                 const topCatPassRate = topCatTotal > 0 ? Number(((topCatPass / topCatTotal) * 100).toFixed(1)) : 0;
                 const noTransactionRate = totalOpen > 0 ? Number(((noTransCount / totalOpen) * 100).toFixed(1)) : 0;
                 const currentRuleRate = totalOpen > 0 ? Number((Math.max(0, 100 - detentionRate - noTransactionRate)).toFixed(1)) : 0;
-
+                const mtcMetrics = getMtcReportMetrics(mtcRows);
                 const mtcTotal = mtcRows.length;
-                const mtcPassRate = mtcTotal > 0 ? Number(((mtcPassCount / mtcTotal) * 100).toFixed(1)) : 0;
-                const mtcWarnRate = mtcTotal > 0 ? Number(((mtcWarnCount / mtcTotal) * 100).toFixed(1)) : 0;
-                const mtcOosRate = mtcTotal > 0 ? Number((Math.max(0, 100 - mtcPassRate - mtcWarnRate)).toFixed(1)) : 0;
 
                 profiles[st.dept] = {
                     rank: 1,
@@ -3624,12 +3667,12 @@
                     currentRuleDelta: 0,
                     noTransactionRate: noTransactionRate,
                     noTransactionDelta: 0,
-                    mtcPassRate: mtcPassRate,
-                    mtcWarnRate: mtcWarnRate,
-                    mtcOosRate: mtcOosRate,
-                    mtcCurrentRate: mtcCurTotal > 0 ? Number(((mtcCurPass / mtcCurTotal) * 100).toFixed(1)) : mtcPassRate,
-                    mtc3DaysRate: mtc3dTotal > 0 ? Number(((mtc3dPass / mtc3dTotal) * 100).toFixed(1)) : mtcPassRate,
-                    mtc7DaysRate: mtc7dTotal > 0 ? Number(((mtc7dPass / mtc7dTotal) * 100).toFixed(1)) : mtcPassRate,
+                    mtcPassRate: mtcMetrics.overall.rate,
+                    mtcWarnRate: mtcMetrics.overall.warnRate,
+                    mtcOosRate: mtcMetrics.overall.oosRate,
+                    mtcCurrentRate: mtcMetrics.byRule.current.rate,
+                    mtc3DaysRate: mtcMetrics.byRule['3days'].rate,
+                    mtc7DaysRate: mtcMetrics.byRule['7days'].rate,
                     oosImport: totalOpen > 0 ? Number(((oosImportCount / totalOpen) * 100).toFixed(2)) : 0,
                     oosLocal: totalOpen > 0 ? Number(((oosLocalCount / totalOpen) * 100).toFixed(2)) : 0,
                     notMin: totalOpen > 0 ? Number(((notMinCount / totalOpen) * 100).toFixed(2)) : 0,
@@ -3638,6 +3681,7 @@
                     hasTotalProductsData: totalProdRows.length > 0,
                     hasTopCategoryData: topCatTotal > 0,
                     hasMtcData: mtcTotal > 0,
+                    hasMtcReportData: mtcMetrics.overall.available,
                     hasBeverageData: bevTotal > 0,
                     hasFreshData: freshTotal > 0,
                     hasDryData: dryTotal > 0,
@@ -3904,7 +3948,7 @@
             const summaryRows = getValidRetailStores().map((st, idx) => {
                 const p = currentDynamicStoreProfiles[st.dept] || {};
                 const storeKpi = getStoreTopCatKpiBonus(p.topCatPassRate || 0);
-                const mtcKpi = getMtcKpiBonus(p.mtcPassRate || 0);
+                const mtcKpi = p.hasMtcReportData ? getMtcKpiBonus(p.mtcPassRate) : { bonus: '', color: '' };
                 return {
                     'Hạng': p.rank || (idx + 1),
                     'Mã Store': st.dept,
@@ -3916,10 +3960,10 @@
                     'Dry (%)': p.hasDryData ? p.dryRate : '',
                     'TOP & 4CATs (%)': p.hasTopCategoryData ? p.topCatPassRate : '',
                     'Store KPI (4CATs)': p.hasTopCategoryData ? storeKpi.bonus : '',
-                    'MTC Overall (%)': p.hasMtcData ? p.mtcPassRate : '',
-                    'MTC Current Rule (%)': p.hasMtcData ? p.mtcCurrentRate : '',
-                    'MTC 3 Days Rule (%)': p.hasMtcData ? p.mtc3DaysRate : '',
-                    'MTC 7 Days Rule (%)': p.hasMtcData ? p.mtc7DaysRate : '',
+                    'MTC Overall (%)': Number.isFinite(p.mtcPassRate) ? p.mtcPassRate : '',
+                    'MTC Current Rule (%)': Number.isFinite(p.mtcCurrentRate) ? p.mtcCurrentRate : '',
+                    'MTC 3 Days Rule (%)': Number.isFinite(p.mtc3DaysRate) ? p.mtc3DaysRate : '',
+                    'MTC 7 Days Rule (%)': Number.isFinite(p.mtc7DaysRate) ? p.mtc7DaysRate : '',
                     'MTC KPI Bonus': mtcKpi.bonus
                 };
             });
@@ -4437,29 +4481,20 @@
                     return true;
                 });
                 const openItems = storeItems.filter(it => it.isOpen);
-                const evaluableItems = openItems.filter(it => it.calculationAvailable !== false);
-                const hasSalesData = evaluableItems.length > 0 && evaluableItems.every(it => it.salesDataAvailable !== false);
-
-                let passCount = 0;
-                evaluableItems.forEach(it => {
-                    const qty = Number(it.qty || 0);
-                    // Chuẩn công thức Excel AGM MTC: IF(SOH >= Min_Stock, "Stock detention") hoặc hàng mới sale=0 có tồn
-                    const isPass = isMtcStockPass(it, it.monthlyQty, qty, currentMtcRule);
-                    if (isPass) {
-                        passCount++;
-                    }
-                });
-
-                const passRate = hasSalesData ? Number(((passCount / evaluableItems.length) * 100).toFixed(1)) : null;
-                const kpi = hasSalesData ? getMtcKpiBonus(passRate) : { bonus: 'Thiếu dữ liệu Onhand/sale', color: 'text-slate-400' };
+                const metrics = getMtcReportMetrics(openItems);
+                const overall = currentMtcRule === 'all' ? metrics.overall : metrics.byRule[currentMtcRule];
+                const passRate = overall.rate;
+                const kpi = overall.available
+                    ? getMtcKpiBonus(passRate)
+                    : { bonus: 'Thiếu dữ liệu Onhand/sale', color: 'text-slate-400' };
 
                 return {
                     code: st.dept,
                     name: st.name,
                     region: isHana ? 'HANA' : 'SGN',
                     passRate: passRate,
-                    passCount: passCount,
-                    openCount: evaluableItems.length,
+                    passCount: overall.passCount,
+                    openCount: overall.openCount,
                     kpiBonus: kpi.bonus,
                     kpiColor: kpi.color
                 };
@@ -6270,7 +6305,7 @@
             const summaryRows = getValidRetailStores().map((st, idx) => {
                 const p = currentDynamicStoreProfiles[st.dept] || {};
                 const storeKpi = getStoreTopCatKpiBonus(p.topCatPassRate || 0);
-                const mtcKpi = getMtcKpiBonus(p.mtcPassRate || 0);
+                const mtcKpi = p.hasMtcReportData ? getMtcKpiBonus(p.mtcPassRate) : { bonus: '', color: '' };
                 return {
                     'Hạng': p.rank || (idx + 1),
                     'Mã Store': st.dept,
@@ -6283,10 +6318,10 @@
                     'DHP (%)': p.hasDhpData ? p.dhpRate : '',
                     'TOP & 4CATs (%)': p.hasTopCategoryData ? p.topCatPassRate : '',
                     'Store KPI (TOP & 4CATs)': p.hasTopCategoryData ? storeKpi.bonus : '',
-                    'MTC Overall (%)': p.hasMtcData ? p.mtcPassRate : '',
-                    'MTC Current Rule (%)': p.hasMtcData ? p.mtcCurrentRate : '',
-                    'MTC 3 Days Rule (%)': p.hasMtcData ? p.mtc3DaysRate : '',
-                    'MTC 7 Days Rule (%)': p.hasMtcData ? p.mtc7DaysRate : '',
+                    'MTC Overall (%)': Number.isFinite(p.mtcPassRate) ? p.mtcPassRate : '',
+                    'MTC Current Rule (%)': Number.isFinite(p.mtcCurrentRate) ? p.mtcCurrentRate : '',
+                    'MTC 3 Days Rule (%)': Number.isFinite(p.mtc3DaysRate) ? p.mtc3DaysRate : '',
+                    'MTC 7 Days Rule (%)': Number.isFinite(p.mtc7DaysRate) ? p.mtc7DaysRate : '',
                     'MTC KPI Bonus': mtcKpi.bonus,
                     'OOS Import (%)': p.hasTotalProductsData ? p.oosImport : '',
                     'OOS Local (%)': p.hasTotalProductsData ? p.oosLocal : '',

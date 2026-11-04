@@ -3225,9 +3225,14 @@ function buildMasterDataLookupMap_() {
 // Helper: Chuẩn hóa ngày về dạng YYYYMMDD
 function normalizeDateToYMD_(val, tz) {
   if (!val) return "";
-  const timeZone = tz || VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
-  if (val instanceof Date) {
-    return Utilities.formatDate(val, timeZone, "yyyyMMdd");
+  const timeZone = tz || (typeof VN_TIMEZONE !== 'undefined' && VN_TIMEZONE) || (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' ? Session.getScriptTimeZone() : "GMT+7");
+  if (val instanceof Date || (val && typeof val.getTime === 'function')) {
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(val, timeZone, "yyyyMMdd");
+    }
+    return String(val.getFullYear()) +
+      String(val.getMonth() + 1).padStart(2, '0') +
+      String(val.getDate()).padStart(2, '0');
   }
   const s = String(val).trim().replace(/'/g, '');
   // DD/MM/YYYY hoặc DD-MM-YYYY
@@ -3243,10 +3248,42 @@ function normalizeDateToYMD_(val, tz) {
   try {
     const d = new Date(s);
     if (!isNaN(d.getTime())) {
-      return Utilities.formatDate(d, timeZone, "yyyyMMdd");
+      if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+        return Utilities.formatDate(d, timeZone, "yyyyMMdd");
+      }
+      return String(d.getFullYear()) +
+        String(d.getMonth() + 1).padStart(2, '0') +
+        String(d.getDate()).padStart(2, '0');
     }
   } catch(e) {}
   return "";
+}
+
+// Helper: So khớp ngày linh hoạt (hỗ trợ cả trường hợp Google Sheet US-locale đổi dd/MM/yyyy thành Date(yyyy, dd-1, MM))
+function doesRowDateMatch_(rawDateVal, targetComp, tz, displayDateVal) {
+  if (!targetComp) return false;
+  const timeZone = tz || (typeof VN_TIMEZONE !== 'undefined' && VN_TIMEZONE) || (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' ? Session.getScriptTimeZone() : "GMT+7");
+  if (displayDateVal !== undefined && displayDateVal !== null && String(displayDateVal).trim() !== '') {
+    const dispComp = normalizeDateToYMD_(displayDateVal, timeZone);
+    if (dispComp === targetComp) return true;
+  }
+  const rawComp = normalizeDateToYMD_(rawDateVal, timeZone);
+  if (rawComp === targetComp) return true;
+  if ((rawDateVal instanceof Date || (rawDateVal && typeof rawDateVal.getTime === 'function')) && !isNaN(rawDateVal.getTime())) {
+    let swappedComp = "";
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+      const dayNum = parseInt(Utilities.formatDate(rawDateVal, timeZone, "dd"), 10);
+      if (dayNum <= 12) {
+        swappedComp = Utilities.formatDate(rawDateVal, timeZone, "yyyyddMM");
+      }
+    } else if (rawDateVal.getDate() <= 12) {
+      swappedComp = String(rawDateVal.getFullYear()) +
+        String(rawDateVal.getDate()).padStart(2, '0') +
+        String(rawDateVal.getMonth() + 1).padStart(2, '0');
+    }
+    if (swappedComp === targetComp) return true;
+  }
+  return false;
 }
 
 // Helper: Phân loại thực phẩm tươi sống vs thực phẩm khô
@@ -3255,6 +3292,9 @@ function isFreshFood_(cat2, cat3, name) {
   const c3 = String(cat3 || '').toUpperCase();
   const nm = String(name || '').toLowerCase();
   
+  if (c2.includes('101') || c3.includes('101') || c2.includes('DRY') || c3.includes('DRY') || c3.includes('GROCERY')) {
+    return false;
+  }
   if (c2.includes('102') || c3.includes('102')) return true;
   if (c2.includes('FRESH') || c3.includes('FRESH')) return true;
   if (c3.includes('BAKERY') || c3.includes('PASTRY') || c3.includes('BUTCHERY') || 
@@ -3398,7 +3438,11 @@ function saveItemsToFoodSafetyLog(token, items, logOptions) {
 
     if (rows.length > 0) {
       const lastRow = sheetLog.getLastRow();
-      sheetLog.getRange(lastRow + 1, 1, rows.length, rows[0].length).setValues(rows);
+      const targetRange = sheetLog.getRange(lastRow + 1, 1, rows.length, rows[0].length);
+      try {
+        sheetLog.getRange(lastRow + 1, 1, rows.length, 1).setNumberFormat('@');
+      } catch (eFmt) {}
+      targetRange.setValues(rows);
       SpreadsheetApp.flush();
       return { success: true, count: rows.length };
     }
@@ -3463,22 +3507,24 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
 
     const lastRow = sheetLog.getLastRow();
     if (lastRow > 1) {
-      const data = sheetLog.getRange(2, 1, lastRow - 1, 12).getValues();
+      const logRange = sheetLog.getRange(2, 1, lastRow - 1, 12);
+      const data = logRange.getValues();
+      const displayData = (typeof logRange.getDisplayValues === 'function') ? logRange.getDisplayValues() : null;
       const remainingRows = [];
       for (let i = 0; i < data.length; i++) {
-        const rowDateComp = normalizeDateToYMD_(data[i][0], tz);
+        const dispDateVal = (displayData && displayData[i]) ? displayData[i][0] : '';
         const rowStore = String(data[i][11] || '').trim().toUpperCase();
 
         // CHỈ XÓA DÒNG CỦA CHÍNH STORE NÀY TRONG NGÀY ĐÓ ĐỂ CẬP NHẬT LẠI
         // Giữ nguyên 100% dữ liệu của các Store khác cùng ngày
-        const isSameDate = (rowDateComp === targetComp);
+        const isSameDate = doesRowDateMatch_(data[i][0], targetComp, tz, dispDateVal);
         const isSameStore = (!storeCode || storeCode === 'ALL' || rowStore === storeCode);
 
         if (!(isSameDate && isSameStore)) {
           remainingRows.push(data[i]);
         }
       }
-      sheetLog.getRange(2, 1, lastRow - 1, 12).clearContent();
+      logRange.clearContent();
       if (remainingRows.length > 0) {
         sheetLog.getRange(2, 1, remainingRows.length, 12).setValues(remainingRows);
       }
@@ -3647,10 +3693,16 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     // Xác định storeCode mục tiêu
     let targetStoreCode = '';
     if (actor) {
-      if (actor.isGlobal) {
+      const allowed = Array.isArray(actor.allowedStores)
+        ? actor.allowedStores.map(s => String(s || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+      const actorStoreUpper = String(actor.store || '').trim().toUpperCase();
+      if (actor.isGlobal || actorStoreUpper === 'ALL' || allowed.includes('ALL')) {
         targetStoreCode = (requestedStore && requestedStore !== 'ALL') ? requestedStore : '';
+      } else if (requestedStore && requestedStore !== 'ALL' && (actorStoreUpper === requestedStore || allowed.includes(requestedStore) || !actorStoreUpper)) {
+        targetStoreCode = requestedStore;
       } else {
-        targetStoreCode = actor.store || (actor.allowedStores && actor.allowedStores[0]) || '';
+        targetStoreCode = actorStoreUpper || allowed[0] || ((requestedStore && requestedStore !== 'ALL') ? requestedStore : '');
       }
     } else if (requestedStore && requestedStore !== 'ALL') {
       targetStoreCode = requestedStore;
@@ -3707,7 +3759,9 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
 
     // 4. TẢI DỮ LIỆU TỪ SHEET FoodSafetyLog VÀ AutomateConfig (TẢI 1 LẦN CHO CẢ KHOẢNG NGÀY)
     const sheetLog = ss.getSheetByName("FoodSafetyLog");
-    const dataLog = (sheetLog && sheetLog.getLastRow() > 1) ? sheetLog.getDataRange().getValues() : [];
+    const logDataRange = (sheetLog && sheetLog.getLastRow() > 1) ? sheetLog.getDataRange() : null;
+    const dataLog = logDataRange ? logDataRange.getValues() : [];
+    const displayLog = (logDataRange && typeof logDataRange.getDisplayValues === 'function') ? logDataRange.getDisplayValues() : null;
 
     const sheetConfig = ss.getSheetByName("AutomateConfig");
     const cfgData = (sheetConfig && sheetConfig.getLastRow() > 1) ? sheetConfig.getDataRange().getValues() : [];
@@ -3715,14 +3769,20 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
     let staffList = ["Mạnh Cường", "Thu Hương"];
     if (cfgData.length > 1) {
       try {
-        const staffFound = [];
+        const staffByStore = [];
+        const staffAll = [];
         for (let r = 1; r < Math.min(15, cfgData.length); r++) {
           const valK = String(cfgData[r][10] || '').trim();
-          if (valK && valK.toLowerCase() !== 'người chế biến' && !staffFound.includes(valK)) {
-            staffFound.push(valK);
+          const valL = String(cfgData[r][11] || '').trim().toUpperCase();
+          if (valK && valK.toLowerCase() !== 'người chế biến') {
+            if (!staffAll.includes(valK)) staffAll.push(valK);
+            if ((!targetStoreCode || !valL || valL === targetStoreCode) && !staffByStore.includes(valK)) {
+              staffByStore.push(valK);
+            }
           }
         }
-        if (staffFound.length >= 2) staffList = staffFound;
+        const chosenStaff = staffByStore.length > 0 ? staffByStore : staffAll;
+        if (chosenStaff.length >= 1) staffList = chosenStaff;
       } catch (errStaff) {
         Logger.log("Read staff error: " + errStaff.toString());
       }
@@ -3734,7 +3794,7 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
       const tComp = Utilities.formatDate(tDate, tz, "yyyyMMdd");
       const dispDate = Utilities.formatDate(tDate, tz, "dd/MM/yyyy");
       const isoDate = Utilities.formatDate(tDate, tz, "yyyy-MM-dd");
-      const dayData = buildSingleDayFoodSafetyData_(tComp, dispDate, targetStoreCode, dataLog, cfgData, getMaster, tz);
+      const dayData = buildSingleDayFoodSafetyData_(tComp, dispDate, targetStoreCode, dataLog, cfgData, getMaster, tz, displayLog);
       daysArray.push({
         displayDate: dispDate,
         dateStr: isoDate,
@@ -3765,7 +3825,7 @@ function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
 }
 
 // Helper: Trích xuất dữ liệu Sổ 3 bước cho 1 ngày cụ thể
-function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCode, dataLog, cfgData, getMaster, tz) {
+function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCode, dataLog, cfgData, getMaster, tz, displayLog) {
   const logFreshItems = [];
   const logDryItems = [];
   const step1Stats = {};
@@ -3780,8 +3840,8 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
       const row = dataLog[i];
       if (!row[0] && !row[2]) continue;
 
-      const rowComp = normalizeDateToYMD_(row[0], tz);
-      if (rowComp === targetComp) {
+      const dispDateVal = (displayLog && displayLog[i]) ? displayLog[i][0] : '';
+      if (doesRowDateMatch_(row[0], targetComp, tz, dispDateVal)) {
         // LỌC CHUẨN XÁC THEO STORE ĐƯỢC PHÂN QUYỀN
         const rowStore = String(row[11] || '').trim().toUpperCase();
         if (targetStoreCode && targetStoreCode !== 'ALL') {
@@ -3791,8 +3851,12 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
         }
 
         let timeStr = "";
-        if (row[1] instanceof Date) {
-          timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
+        if (row[1] instanceof Date || (row[1] && typeof row[1].getTime === 'function')) {
+          if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+            timeStr = Utilities.formatDate(row[1], tz, "HH:mm");
+          } else {
+            timeStr = `${String(row[1].getHours()).padStart(2, '0')}:${String(row[1].getMinutes()).padStart(2, '0')}`;
+          }
         } else {
           timeStr = String(row[1] || "").substring(0, 5);
         }
@@ -3939,79 +4003,27 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
           unit: unit,
           brand: brand,
           origin: origin,
-          details: details
+          details: details,
+          expiry: expDate || "Sử dụng trong ngày"
         });
       }
     }
   }
 
-  // Đảm bảo nguyên liệu tươi sống ở Bước 1
-  const initialGroupTotals = {
-    chicken_parts: 0,
-    chicken_whole: 0,
-    pork: 0,
-    beef: 0,
-    sausage: 0,
-    salmon: 0,
-    fish_other: 0,
-    seafood: 0
-  };
-  logFreshItems.forEach(it => {
-    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
-    if (initialGroupTotals.hasOwnProperty(g)) initialGroupTotals[g] += (parseFloat(it.qty) || 0);
+  const seenStep1Codes = new Set(
+    logFreshItems.concat(logDryItems)
+      .map(item => String(item.code || '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+  const appendOnlyMissingStep1Codes = items => items.filter(item => {
+    const code = String(item.code || '').trim().toUpperCase();
+    if (!code || seenStep1Codes.has(code)) return false;
+    seenStep1Codes.add(code);
+    return true;
   });
 
-  if (initialGroupTotals['chicken_parts'] <= 0) {
-    configFreshItems.push(
-      { code: "F158994", name: "Má đùi gà Ogari (g)", unit: "g", qty: 2628, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F158993", name: "Đùi tỏi gà Ogari (g)", unit: "g", qty: 2028, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F158992", name: "Đùi gà tháo khớp Ogari (g)", unit: "g", qty: 1622, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F158995", name: "Ức gà phile Ogari (g)", unit: "g", qty: 1550, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['chicken_whole'] <= 0) {
-    configFreshItems.push(
-      { code: "F158986", name: "Gà CN Ogari (bỏ đầu chân)", unit: "g", qty: 2148, time: randomTime(8, 9), brand: "Luong Hue", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['pork'] <= 0) {
-    configFreshItems.push(
-      { code: "F207649", name: "Sườn non heo Meat Deli (g)", unit: "g", qty: 836, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F207652", name: "Nạc dăm heo Meat Deli (g)", unit: "g", qty: 804, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F207653", name: "Ba rọi heo rút sườn Meat Deli (g)", unit: "g", qty: 492, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F207656", name: "Thịt vai heo Meat Deli (g)", unit: "g", qty: 398, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['sausage'] <= 0) {
-    configFreshItems.push(
-      { code: "F160901", name: "Xúc xích Đức xông khói (g)", unit: "g", qty: 900, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F145180", name: "MTC Xúc xích Đức (g)", unit: "g", qty: 870, time: randomTime(8, 9), brand: "Montclair", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['beef'] <= 0) {
-    configFreshItems.push(
-      { code: "F105159", name: "Thịt bò xông khói Pastrami (g)", unit: "g", qty: 166, time: randomTime(8, 9), brand: "Le Cochon D'Or", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" },
-      { code: "F105160", name: "Thịt thăn bò Úc tươi (g)", unit: "g", qty: 1850, time: randomTime(8, 9), brand: "Meat Deli", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['salmon'] <= 0) {
-    configFreshItems.push(
-      { code: "F202396", name: "AG Cá hồi Fillet Vimex (g)", unit: "g", qty: 908, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['fish_other'] <= 0) {
-    configFreshItems.push(
-      { code: "F205748", name: "Cá basa fillet tươi (g)", unit: "g", qty: 1250, time: randomTime(8, 9), brand: "Vimex", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-  if (initialGroupTotals['seafood'] <= 0) {
-    configFreshItems.push(
-      { code: "F166144", name: "Tôm sú biển tươi (g)", unit: "g", qty: 1150, time: randomTime(8, 9), brand: "Seafood VNM", origin: "VNM", expiry: "Trong ngày", isCert: true, type: "FRESH" }
-    );
-  }
-
-  const finalFresh = logFreshItems.concat(configFreshItems);
-  finalFresh.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  // Giữ nguyên thứ tự các dòng từ FoodSafetyLog và bổ sung các mã cấu hình còn thiếu từ AutomateConfig (Bước 1.1)
+  const finalFresh = logFreshItems.concat(appendOnlyMissingStep1Codes(configFreshItems));
 
   const finalGroupTotals = {
     chicken_parts: 0,
@@ -4024,24 +4036,27 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
     seafood: 0
   };
   finalFresh.forEach(it => {
-    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3);
+    const g = classifyRawIngredientGroup_(it.name, it.cat2, it.cat3, it.cat5);
     if (finalGroupTotals.hasOwnProperty(g)) finalGroupTotals[g] += (parseFloat(it.qty) || 0);
   });
 
   const cookingDishes = [];
   rawStep2Dishes.forEach(d => {
     let finalQty = 1;
-    const isLinkedStep1 = String(d.qtyRaw).toLowerCase().includes("bước 1") || 
-                          String(d.qtyRaw).toLowerCase().includes("step 1");
+    const isLinkedStep1 = String(d.qtyRaw || '').toLowerCase().includes("bước 1") || 
+                          String(d.qtyRaw || '').toLowerCase().includes("step 1");
+    const codeKey = String(d.code || '').toUpperCase().trim();
 
     if (isLinkedStep1) {
-      finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals);
+      finalQty = getStep1LinkedQty_(d.code, d.name, finalGroupTotals) || step1Stats[codeKey] || 0;
       if (!finalQty || finalQty <= 0) {
-        finalQty = 2500;
+        return; // Không có nguyên liệu tương ứng ở Bước 1 trong ngày
       }
+      finalQty = Math.round(finalQty);
+    } else if (step1Stats[codeKey] && step1Stats[codeKey] > 0) {
+      finalQty = Math.round(step1Stats[codeKey]);
     } else {
-      const baseQty = parseRandomQty(d.qtyRaw);
-      finalQty = Math.round(baseQty * 2);
+      finalQty = Math.round(parseRandomQty(d.qtyRaw));
     }
 
     cookingDishes.push({
@@ -4052,28 +4067,39 @@ function buildSingleDayFoodSafetyData_(targetComp, displayDateStr, targetStoreCo
       brand: d.brand,
       origin: d.origin,
       details: d.details,
-      expiry: "Sử dụng trong ngày",
+      expiry: d.expiry || "Sử dụng trong ngày",
+      isLinkedStep1: isLinkedStep1,
       type: "COOKING"
     });
   });
 
-  const shuffledConfigDry = shuffleArray_(configDryItems);
-  const finalDry = shuffledConfigDry.concat(logDryItems);
+  // Giữ các dòng đồ khô từ FoodSafetyLog và kết hợp thêm danh mục Bước 1.2 từ AutomateConfig
+  const finalDry = logDryItems.concat(appendOnlyMissingStep1Codes(configDryItems));
 
   return finalFresh.concat(finalDry).concat(cookingDishes);
 }
 
 // Phân loại nhóm nguyên liệu tươi sống ở Bước 1
-function classifyRawIngredientGroup_(name, cat2, cat3) {
+function classifyRawIngredientGroup_(name, cat2, cat3, cat5) {
   const n = String(name || '').toLowerCase();
   const c2 = String(cat2 || '').toLowerCase();
   const c3 = String(cat3 || '').toLowerCase();
+  const c5 = String(cat5 || '').toLowerCase();
 
   // Trứng -> không gộp vào thịt gà
-  if (n.includes('trứng') || n.includes('egg')) return 'egg';
+  if (n.includes('trứng') || n.includes('egg') || c5.includes('102011001')) return 'egg';
+
+  // Xúc xích (Kiểm tra trước thịt gà/heo vì có "MTC xúc xích cà ri gà", "MTC xúc xích vịt"...)
+  if (n.includes('xúc xích') || n.includes('sausage') || n.includes('merguez') ||
+      n.includes('chorizo') || n.includes('frankfurter') ||
+      c5.includes('102070104') || c5.includes('102070111') || c5.includes('sausage')) {
+    return 'sausage';
+  }
 
   // Gà
-  if (n.includes('gà') || n.includes('chicken') || n.includes('ogari') || c3.includes('chicken')) {
+  if (n.includes('gà') || n.includes('chicken') || n.includes('ogari') ||
+      c3.includes('chicken') || c5.includes('102070107') ||
+      (c5.includes('chicken') && !c3.includes('10201'))) {
     if (n.includes('nguyên con') || n.includes('bỏ đầu chân') || n.includes('sạch nguyên con')) {
       return 'chicken_whole';
     }
@@ -4081,33 +4107,37 @@ function classifyRawIngredientGroup_(name, cat2, cat3) {
   }
 
   // Heo
-  if (n.includes('heo') || n.includes('pork') || n.includes('ba rọi') || n.includes('sườn') || 
-      n.includes('nạc dăm') || n.includes('thịt vai') || n.includes('dăm bông') || n.includes('torcho')) {
+  if (n.includes('heo') || n.includes('lợn') || n.includes('pork') || n.includes('ba rọi') ||
+      n.includes('sườn') || n.includes('nạc dăm') || n.includes('nạc nọng') ||
+      n.includes('thịt vai') || n.includes('thịt xay') || n.includes('dăm bông') ||
+      n.includes('torcho') || c5.includes('102070103') || c5.includes('pork')) {
     return 'pork';
   }
 
   // Bò
-  if (n.includes('bò') || n.includes('beef') || n.includes('pastrami')) {
+  if (n.includes('bò') || n.includes('beef') || n.includes('pastrami') ||
+      c5.includes('102070101') || c5.includes('102070102') || c5.includes('beef')) {
     return 'beef';
   }
 
-  // Xúc xích
-  if (n.includes('xúc xích') || n.includes('sausage') || n.includes('chorizo') || n.includes('frankfurter')) {
-    return 'sausage';
-  }
-
-  // Cá hồi
-  if (n.includes('cá hồi') || n.includes('salmon')) {
+  // Cá hồi (chỉ tính cá hồi tươi/fillet chế biến, loại trừ cá hồi xông khói đóng gói ăn liền thuộc Delicatessen 10203)
+  if ((n.includes('cá hồi') || n.includes('salmon')) &&
+      !c3.includes('10203') && !c3.includes('delicatessen') &&
+      !c5.includes('ready to eat') && !n.includes('xông khói')) {
     return 'salmon';
   }
 
   // Cá khác / basa
-  if (n.includes('cá basa') || n.includes('basa') || n.includes('cá phi lê') || n.includes('cá biển') || n.includes('cá ngừ')) {
+  if (n.includes('cá basa') || n.includes('basa') || n.includes('cá phi lê') ||
+      n.includes('cá biển') || n.includes('cá ngừ') ||
+      (c5.includes('102080101') && !n.includes('cá hồi') && !n.includes('salmon'))) {
     return 'fish_other';
   }
 
   // Hải sản / Tôm
-  if (n.includes('tôm') || n.includes('hải sản') || n.includes('seafood') || n.includes('shrimp')) {
+  if (n.includes('tôm') || n.includes('hải sản') || n.includes('seafood') ||
+      n.includes('shrimp') || n.includes('mực') || n.includes('ngao') || n.includes('sò') ||
+      c5.includes('102080102') || c5.includes('102080103')) {
     return 'seafood';
   }
 

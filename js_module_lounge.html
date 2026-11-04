@@ -2274,6 +2274,10 @@
                 time: item.time || '08:30',
                 qty: parseFloat(item.qty) || 0,
                 unit: item.unit || 'g',
+                cat2: item.cat2 || '',
+                cat3: item.cat3 || '',
+                cat5: item.cat5 || '',
+                store: item.store || foodSafetyState.storeCode || '',
                 isFresh: item.type === 'FRESH',
                 isCert: !!item.isCert,
                 sensory: 'PASS',
@@ -2806,9 +2810,9 @@
                 time: it.time,
                 quantity: it.qty,
                 unit: it.unit,
-                cat2: it.isFresh ? '102 - FRESH FOOD' : '101 - DRY FOOD',
-                cat3: it.isFresh ? '10207 - BUTCHERY' : '10101 - SWEET GROCERY',
-                cat5: it.isFresh ? '102070103 - PORK_SS' : '101010402 - TEA',
+                cat2: it.cat2 || (it.isFresh ? '102 - FRESH FOOD' : '101 - DRY FOOD'),
+                cat3: it.cat3 || '',
+                cat5: it.cat5 || '',
                 store: it.store || currentStore,
                 date: dateVal
             }));
@@ -2924,59 +2928,96 @@
             `;
             }
 
+            const renderPaginatedSection = (items, formTitle, sectionTitle, buildTableFn) => {
+                if (!items || items.length === 0) {
+                    html += buildPage(formTitle, sectionTitle, buildTableFn([], 0));
+                    return;
+                }
+                const totalPages = Math.ceil(items.length / ROWS_PER_PAGE);
+                for (let p = 0; p < totalPages; p++) {
+                    const start = p * ROWS_PER_PAGE;
+                    const pageItems = items.slice(start, start + ROWS_PER_PAGE);
+                    html += buildPage(formTitle, sectionTitle, buildTableFn(pageItems, start));
+                }
+            };
+
+            const fmtUnit = (q, u) => {
+                if (typeof window.formatQtyUnit === 'function') return window.formatQtyUnit(q, u);
+                return u ? `${q} (${u})` : q;
+            };
+            const fmtDishName = (nm) => {
+                const s = String(nm || '').trim();
+                return /^món\s/i.test(s) ? s : `Món ${s}`;
+            };
+
             // BẢNG 1: TƯƠI SỐNG
-            let s1FreshRows = listFresh.map((it, i) => `
+            renderPaginatedSection(
+                listFresh,
+                "Mẫu số 1: Kiểm tra trước khi chế biến thức ăn (Bước 1)",
+                "I. THỰC PHẨM TƯƠI SỐNG, ĐÔNG LẠNH: THỊT, CÁ, RAU, CỦ, QUẢ...",
+                (pageItems, startIndex) => {
+                    let rows = pageItems.map((it, i) => `
             <tr>
-                <td>${i + 1}</td>
+                <td>${startIndex + i + 1}</td>
                 <td>${it.code}</td>
                 <td class="text-left">${it.name}</td>
                 <td>${it.brand}</td>
                 <td>${it.origin}</td>
                 <td>${it.time}</td>
-                <td>${it.qty} (${it.unit})</td>
+                <td>${fmtUnit(it.qty, it.unit)}</td>
                 <td></td>
                 <td style="font-weight:bold; font-size:14px;">${it.isCert ? '✓' : ''}</td>
                 <td>${it.sensory === 'PASS' ? '✓' : ''}</td>
                 <td>${it.sensory !== 'PASS' ? '✓' : ''}</td>
                 <td>${it.note || 'Trong ngày'}</td>
-            </tr>
-        `).join('');
-            for (let j = listFresh.length; j < ROWS_PER_PAGE; j++) {
-                s1FreshRows += `<tr class="tr-h"><td>${j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-            }
-            const table1Fresh = `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Mã sản phẩm</th><th rowspan="2" width="200">Tên thực phẩm</th><th rowspan="2">Tên cơ sở SX</th><th rowspan="2">Địa chỉ SX</th><th rowspan="2">Thời gian nhập</th><th rowspan="2">Khối lượng</th><th rowspan="2">Số TFO</th><th rowspan="2">Giấy kiểm dịch</th><th colspan="2">Cảm quan</th><th rowspan="2">Biện pháp xử lý / Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${s1FreshRows}</tbody></table>`;
-            html += buildPage("Mẫu số 1: Kiểm tra trước khi chế biến thức ăn (Bước 1)", "I. THỰC PHẨM TƯƠI SỐNG, ĐÔNG LẠNH: THỊT, CÁ, RAU, CỦ, QUẢ...", table1Fresh);
+            </tr>`).join('');
+                    for (let j = pageItems.length; j < ROWS_PER_PAGE; j++) {
+                        rows += `<tr class="tr-h"><td>${startIndex + j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+                    }
+                    return `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Mã sản phẩm</th><th rowspan="2" width="200">Tên thực phẩm</th><th rowspan="2">Tên cơ sở SX</th><th rowspan="2">Địa chỉ SX</th><th rowspan="2">Thời gian nhập</th><th rowspan="2">Khối lượng</th><th rowspan="2">Số TFO</th><th rowspan="2">Giấy kiểm dịch</th><th colspan="2">Cảm quan</th><th rowspan="2">Biện pháp xử lý / Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${rows}</tbody></table>`;
+                }
+            );
 
             // BẢNG 1 (TIẾP): ĐỒ KHÔ
-            let s1DryRows = listDry.map((it, i) => `
+            renderPaginatedSection(
+                listDry,
+                "Mẫu số 1: Kiểm tra trước khi chế biến (Bước 1 - Tiếp)",
+                "II. THỰC PHẨM KHÔ VÀ THỰC PHẨM BAO GÓI SẴN, PHỤ GIA THỰC PHẨM:",
+                (pageItems, startIndex) => {
+                    let rows = pageItems.map((it, i) => `
             <tr>
-                <td>${i + 1}</td>
+                <td>${startIndex + i + 1}</td>
                 <td>${it.code}</td>
                 <td class="text-left">${it.name}</td>
                 <td>${it.brand}</td>
                 <td>${it.origin}</td>
                 <td>${it.time}</td>
-                <td>${it.qty} (${it.unit})</td>
+                <td>${fmtUnit(it.qty, it.unit)}</td>
                 <td>${it.note || 'Xem bao bì'}</td>
                 <td>✓</td>
                 <td></td>
                 <td>${it.sensory === 'PASS' ? '✓' : ''}</td>
                 <td>${it.sensory !== 'PASS' ? '✓' : ''}</td>
                 <td>Chất lượng đạt</td>
-            </tr>
-        `).join('');
-            for (let j = listDry.length; j < ROWS_PER_PAGE; j++) {
-                s1DryRows += `<tr class="tr-h"><td>${j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-            }
-            const table1Dry = `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Mã sản phẩm</th><th rowspan="2" width="200">Tên thực phẩm</th><th rowspan="2">Tên cơ sở SX</th><th rowspan="2">Địa chỉ SX</th><th rowspan="2">Thời gian nhập</th><th rowspan="2">Khối lượng</th><th rowspan="2">Hạn sử dụng</th><th rowspan="2">Bảo quản</th><th rowspan="2">Số TFO</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${s1DryRows}</tbody></table>`;
-            html += buildPage("Mẫu số 1: Kiểm tra trước khi chế biến (Bước 1 - Tiếp)", "II. THỰC PHẨM KHÔ VÀ THỰC PHẨM BAO GÓI SẴN, PHỤ GIA THỰC PHẨM:", table1Dry);
+            </tr>`).join('');
+                    for (let j = pageItems.length; j < ROWS_PER_PAGE; j++) {
+                        rows += `<tr class="tr-h"><td>${startIndex + j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+                    }
+                    return `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Mã sản phẩm</th><th rowspan="2" width="200">Tên thực phẩm</th><th rowspan="2">Tên cơ sở SX</th><th rowspan="2">Địa chỉ SX</th><th rowspan="2">Thời gian nhập</th><th rowspan="2">Khối lượng</th><th rowspan="2">Hạn sử dụng</th><th rowspan="2">Bảo quản</th><th rowspan="2">Số TFO</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${rows}</tbody></table>`;
+                }
+            );
 
             // BẢNG 2: CHẾ BIẾN
-            let s2Rows = listStep2.map((it, i) => `
+            renderPaginatedSection(
+                listStep2,
+                "Mẫu số 2: Kiểm tra khi chế biến thức ăn (Bước 2)",
+                "KIỂM TRA KHI CHẾ BIẾN",
+                (pageItems, startIndex) => {
+                    let rows = pageItems.map((it, i) => `
             <tr>
-                <td>${i + 1}</td>
+                <td>${startIndex + i + 1}</td>
                 <td>${it.shift}</td>
-                <td class="text-left">${it.name.startsWith('Món ') ? it.name : 'Món ' + it.name}</td>
+                <td class="text-left">${fmtDishName(it.name)}</td>
                 <td class="text-left" style="font-size:11px;">${it.details}</td>
                 <td>${it.qty}</td>
                 <td>${it.tPrep}</td>
@@ -2984,33 +3025,38 @@
                 <td>${it.staff}</td>
                 <td>✓</td><td>✓</td><td>✓</td><td></td>
                 <td>${it.note || 'Dùng ngay'}</td>
-            </tr>
-        `).join('');
-            for (let j = listStep2.length; j < ROWS_PER_PAGE; j++) {
-                s2Rows += `<tr class="tr-h"><td>${j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-            }
-            const table2 = `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Ca/Bữa</th><th rowspan="2" width="150">Tên món</th><th rowspan="2">Nguyên liệu chính để chế biến</th><th rowspan="2">Số suất</th><th rowspan="2">Sơ chế xong</th><th rowspan="2">Nấu xong</th><th colspan="3">Vệ sinh</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Người</th><th>TB</th><th>Khu vực</th><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${s2Rows}</tbody></table>`;
-            html += buildPage("Mẫu số 2: Kiểm tra khi chế biến thức ăn (Bước 2)", "KIỂM TRA KHI CHẾ BIẾN", table2);
+            </tr>`).join('');
+                    for (let j = pageItems.length; j < ROWS_PER_PAGE; j++) {
+                        rows += `<tr class="tr-h"><td>${startIndex + j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+                    }
+                    return `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Ca/Bữa</th><th rowspan="2" width="150">Tên món</th><th rowspan="2">Nguyên liệu chính để chế biến</th><th rowspan="2">Số suất</th><th rowspan="2">Sơ chế xong</th><th rowspan="2">Nấu xong</th><th colspan="3">Vệ sinh</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Người</th><th>TB</th><th>Khu vực</th><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${rows}</tbody></table>`;
+                }
+            );
 
             // BẢNG 3: TRƯỚC KHI ĂN & LƯU MẪU (KHỚP BƯỚC 2)
-            let s3Rows = listStep3.map((it, i) => `
+            renderPaginatedSection(
+                listStep3,
+                "Mẫu số 3: Kiểm tra trước khi ăn (Bước 3)",
+                "KIỂM TRA TRƯỚC KHI ĂN",
+                (pageItems, startIndex) => {
+                    let rows = pageItems.map((it, i) => `
             <tr>
-                <td>${i + 1}</td>
+                <td>${startIndex + i + 1}</td>
                 <td>${it.shift}</td>
-                <td class="text-left">${it.name.startsWith('Món ') ? it.name : 'Món ' + it.name}</td>
+                <td class="text-left">${fmtDishName(it.name)}</td>
                 <td>${it.qty}</td>
                 <td>${it.tPortion}</td>
                 <td>${it.tEat}</td>
                 <td>${it.storage || 'Sạch và Đạt yêu cầu'}</td>
                 <td>✓</td><td></td>
                 <td>${it.note || 'Chất lượng đạt'}</td>
-            </tr>
-        `).join('');
-            for (let j = listStep3.length; j < ROWS_PER_PAGE; j++) {
-                s3Rows += `<tr class="tr-h"><td>${j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-            }
-            const table3 = `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Ca/Bữa</th><th rowspan="2" width="200">Tên món ăn</th><th rowspan="2">Số suất ăn</th><th rowspan="2">Giờ chia</th><th rowspan="2">Giờ ăn</th><th rowspan="2">Dụng cụ bảo quản</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${s3Rows}</tbody></table>`;
-            html += buildPage("Mẫu số 3: Kiểm tra trước khi ăn (Bước 3)", "KIỂM TRA TRƯỚC KHI ĂN", table3);
+            </tr>`).join('');
+                    for (let j = pageItems.length; j < ROWS_PER_PAGE; j++) {
+                        rows += `<tr class="tr-h"><td>${startIndex + j + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+                    }
+                    return `<table><thead><tr><th rowspan="2">TT</th><th rowspan="2">Ca/Bữa</th><th rowspan="2" width="200">Tên món ăn</th><th rowspan="2">Số suất ăn</th><th rowspan="2">Giờ chia</th><th rowspan="2">Giờ ăn</th><th rowspan="2">Dụng cụ bảo quản</th><th colspan="2">Cảm quan</th><th rowspan="2">Ghi chú</th></tr><tr><th>Đạt</th><th>K.Đạt</th></tr></thead><tbody>${rows}</tbody></table>`;
+                }
+            );
 
             html += `</body></html>`;
             w.document.write(html);

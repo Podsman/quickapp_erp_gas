@@ -897,6 +897,72 @@ test('MTC detail and KPI use identical rule minimums and pass thresholds', () =>
     assert.doesNotMatch(detentionScript, /KPI chỉ được tính sau khi import Onhand cùng Retail Sales Report/);
 });
 
+test('MTC dashboard and report preserve per-rule availability instead of reusing another rule rate', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const rows = [
+        {
+            store: 'RGSAP', isOpen: true, isMtc: true, ruleType: 'current',
+            statusCode: 'PASS', qty: 10, monthlyQty: 100, cat5Pct: 0.1,
+            salesDataAvailable: true, calculationAvailable: true
+        },
+        {
+            store: 'RGSAP', isOpen: true, isMtc: true, ruleType: '3days',
+            statusCode: 'SALES_PERIOD_INCOMPLETE', qty: 1, monthlyQty: 10,
+            salesDataAvailable: true, calculationAvailable: false, salesWindowAvailable: false
+        },
+        {
+            store: 'RGSAP', isOpen: true, isMtc: true, ruleType: '7days',
+            statusCode: 'PASS', qty: 1, monthlyQty: 0,
+            salesDataAvailable: true, calculationAvailable: true, salesWindowAvailable: true
+        }
+    ];
+    const reportMetrics = detentionContext.window.getMtcReportMetrics(rows);
+    const profile = detentionContext.window.computeDynamicStoreProfiles(rows).profiles.RGSAP;
+
+    assert.equal(reportMetrics.overall.available, false);
+    assert.equal(reportMetrics.overall.rate, null);
+    assert.equal(reportMetrics.byRule.current.rate, 100);
+    assert.equal(reportMetrics.byRule['3days'].available, false);
+    assert.equal(reportMetrics.byRule['3days'].rate, null);
+    assert.equal(reportMetrics.byRule['7days'].rate, 100);
+    assert.equal(profile.mtcPassRate, null);
+    assert.equal(profile.mtcCurrentRate, reportMetrics.byRule.current.rate);
+    assert.equal(profile.mtc3DaysRate, reportMetrics.byRule['3days'].rate);
+    assert.equal(profile.mtc7DaysRate, reportMetrics.byRule['7days'].rate);
+    assert.equal(profile.hasMtcReportData, false);
+    assert.match(detentionScript, /const overall = currentMtcRule === 'all' \? metrics\.overall : metrics\.byRule\[currentMtcRule\]/);
+});
+
+test('MTC Beef Tenderloin quantity override is shared by dashboard and report calculations', () => {
+    const detentionScript = readScript('js_module_detention.html');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => {}, getElementById: () => null },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        indexedDB: null
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const resolveQuantity = detentionContext.window.resolveMtcOnhandQuantity;
+    const item = { itemNo: 'F999999', name: 'Beef Tenderloin TRAD' };
+    assert.equal(resolveQuantity(item, 5, 120000, 100001), 120000);
+    assert.equal(resolveQuantity(item, 5, 120000, 100000), 5);
+    assert.equal(resolveQuantity({ ...item, name: 'Other item' }, 5, 120000, 100001), 5);
+    assert.equal((detentionScript.match(/qty = resolveMtcOnhandQuantity\(/g) || []).length, 2);
+});
+
 test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day fallback', () => {
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {

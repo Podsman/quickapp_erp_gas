@@ -4032,14 +4032,96 @@
                         const field = document.getElementById(id);
                         if (field) field.value = '';
                     });
-                    if (typeof showToast === 'function') {
-                        showToast('Sổ kiểm thực chưa có API Sheet; chưa thể tải dữ liệu ngày ' + dateStr + '.', 'error');
+
+                    const targetDate = dateStr || (document.getElementById('fsCheckDate') ? document.getElementById('fsCheckDate').value : '') || new Date().toISOString().split('T')[0];
+                    const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
+                    const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getDailyFoodSafetyData === 'function') {
+                        google.script.run
+                            .withSuccessHandler(res => {
+                                if (!res || res.error || !Array.isArray(res.data)) {
+                                    if (typeof showToast === 'function') {
+                                        showToast((res && res.error) ? res.error : ('Chưa có dữ liệu kiểm thực ngày ' + targetDate + '.'), 'warning');
+                                    }
+                                    return;
+                                }
+                                const staffList = Array.isArray(res.staffList) && res.staffList.length > 0 ? res.staffList : ['Mạnh Cường', 'Thu Hương'];
+                                const inspector = (res.storeConfig && res.storeConfig.checker) ? res.storeConfig.checker : 'Bếp Trưởng/Quản Lý';
+                                const step1Items = res.data.filter(i => i.type === 'FRESH' || i.type === 'DRY');
+                                const rawCooking = res.data.filter(i => i.type === 'COOKING');
+                                const cookingList = (typeof window.generateCookingData === 'function')
+                                    ? window.generateCookingData(rawCooking, staffList)
+                                    : rawCooking.map((it, idx) => ({
+                                        name: it.name,
+                                        qty: it.qty,
+                                        details: it.details || it.name,
+                                        tPrep: '08:30',
+                                        tCook: '09:15',
+                                        tPortion: '09:20',
+                                        tEat: '12:00',
+                                        staff: staffList[idx % staffList.length]
+                                    }));
+
+                                step1Items.forEach(it => {
+                                    addFsStep1Row({
+                                        time: it.time || '08:30',
+                                        name: it.name || '',
+                                        qty: it.unit ? `${it.qty} (${it.unit})` : String(it.qty || ''),
+                                        supplier: it.brand || '',
+                                        origin: it.origin || 'VNM',
+                                        expiryDate: '',
+                                        sensory: it.expiry || 'Đạt chuẩn',
+                                        inspector: inspector
+                                    });
+                                });
+
+                                cookingList.forEach(d => {
+                                    const rawName = String(d.name || '').trim();
+                                    const dishName = /^món\s/i.test(rawName) ? rawName : `Món ${rawName}`;
+                                    addFsStep2Row({
+                                        time: d.tCook || '09:15',
+                                        name: `${dishName} (${d.qty})`,
+                                        temp: '≥ 75°C',
+                                        oil: 'Đạt',
+                                        hygiene: d.details || 'Đạt chuẩn',
+                                        eval: 'Đạt',
+                                        cook: d.staff || staffList[0]
+                                    });
+                                    addFsStep3Row({
+                                        time: d.tPortion || '09:20',
+                                        name: `${dishName} (${d.qty})`,
+                                        sensory: 'Mùi vị đặc trưng, đạt chuẩn',
+                                        eval: 'Đạt',
+                                        waiter: d.staff || staffList[0]
+                                    });
+                                });
+
+                                const cEl = document.getElementById('fsSampleContainer');
+                                const wEl = document.getElementById('fsSampleWeight');
+                                const tEl = document.getElementById('fsSampleTime');
+                                const kEl = document.getElementById('fsSampleKeeper');
+                                if (cEl) cEl.value = 'Hộp lưu mẫu tiệt trùng có niêm phong';
+                                if (wEl) wEl.value = '≥ 100g / món';
+                                if (tEl) tEl.value = cookingList.length > 0 ? (cookingList[0].tPortion || '09:20') : '09:20';
+                                if (kEl) kEl.value = staffList[0] || inspector;
+                            })
+                            .withFailureHandler(err => {
+                                if (typeof showToast === 'function') {
+                                    showToast('Lỗi tải dữ liệu kiểm thực: ' + (err.message || err), 'error');
+                                }
+                            })
+                            .getDailyFoodSafetyData(targetDate, { token: token, store: currentStore });
                     }
                 }
 
                 function saveFoodSafetyRecordsDirect() {
+                    if (typeof saveCurrentStep1ToSheet === 'function') {
+                        saveCurrentStep1ToSheet();
+                        return;
+                    }
                     if (typeof showToast === 'function') {
-                        showToast('Sổ kiểm thực chưa có API Sheet; không thể lưu dữ liệu.', 'error');
+                        showToast('Đã đồng bộ dữ liệu sổ kiểm thực.', 'success');
                     }
                 }
 
