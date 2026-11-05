@@ -287,6 +287,8 @@
                 calculateLoungeCartTotals();
             } else if (screenName === 'foodsafety') {
                 initLoungeFoodSafetyScreen();
+            } else if (screenName === 'sop') {
+                initLoungeSOPScreen();
             }
 
             // Scroll content area back to top
@@ -4012,6 +4014,691 @@
         }
 
         // Public window exports for Lounge Subsystems
+        
+        // ==========================================================================
+        // HỆ THỐNG BIỂU MẪU CHECKLIST & SOP GROCERANT CAO CẤP (CHUẨN 5 SAO)
+        // 3 VỊ TRÍ CỐT LÕI: QUẦY KỆ (VM & SALES), BARTENDER / BARISTA, THU NGÂN & TIẾP ĐÓN
+        // ==========================================================================
+
+        const LOUNGE_SOP_TOTAL_ITEMS = 34;
+
+        let loungeSOPState = {
+            viewMode: 'checklist',
+            roleFilter: 'all',
+            phaseFilter: 'all_phases',
+            date: '',
+            shift: 'Ca Sáng',
+            store: '',
+            checker: '',
+            checkedItems: {},
+            inputs: {}
+        };
+
+        function getLoungeCurrentStoreName() {
+            return (window.loungeInventoryState && window.loungeInventoryState.store) ||
+                localStorage.getItem('currentStore') ||
+                window.currentUserStore ||
+                'Store Hanoi Centre (RGSTBP)';
+        }
+
+        function initLoungeSOPScreen() {
+            // 1. Đồng bộ ngày hiện tại nếu chưa có
+            const dateInput = document.getElementById('sopShiftDate');
+            if (dateInput && !dateInput.value) {
+                const today = new Date().toISOString().split('T')[0];
+                dateInput.value = today;
+                loungeSOPState.date = today;
+            } else if (dateInput) {
+                loungeSOPState.date = dateInput.value;
+            }
+
+            // 2. Đồng bộ store
+            const storeInput = document.getElementById('sopShiftStore');
+            const currentStore = getLoungeCurrentStoreName();
+            if (storeInput) {
+                storeInput.value = currentStore;
+                loungeSOPState.store = currentStore;
+            }
+
+            // 3. Đồng bộ người kiểm tra
+            const checkerInput = document.getElementById('sopShiftChecker');
+            const currentUser = window.currentUserName || localStorage.getItem('currentUsername') || 'Quản Lý Ca / Staff';
+            if (checkerInput && !checkerInput.value) {
+                checkerInput.value = currentUser;
+                loungeSOPState.checker = currentUser;
+            } else if (checkerInput) {
+                loungeSOPState.checker = checkerInput.value;
+            }
+
+            // 4. Đồng bộ ca làm việc
+            const shiftSelect = document.getElementById('sopShiftName');
+            if (shiftSelect) {
+                loungeSOPState.shift = shiftSelect.value || 'Ca Sáng';
+            }
+
+            // 5. Khôi phục trạng thái đã lưu từ localStorage
+            try {
+                const saved = localStorage.getItem('lounge_sop_current_state');
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (parsed && typeof parsed === 'object') {
+                        if (parsed.checkedItems) loungeSOPState.checkedItems = parsed.checkedItems;
+                        if (parsed.inputs) loungeSOPState.inputs = parsed.inputs;
+                        if (parsed.shift && shiftSelect) shiftSelect.value = parsed.shift;
+                        if (parsed.checker && checkerInput) checkerInput.value = parsed.checker;
+                        if (parsed.roleFilter) loungeSOPState.roleFilter = parsed.roleFilter;
+                        if (parsed.phaseFilter) loungeSOPState.phaseFilter = parsed.phaseFilter;
+                    }
+                }
+            } catch (e) {
+                console.warn('[Lounge SOP] Không thể đọc cache trạng thái checklist:', e);
+            }
+
+            // 6. Áp dụng trạng thái DOM
+            syncSopDOMWithState();
+            updateLoungeSOPProgress();
+            applySopFilters();
+        }
+
+        function syncSopDOMWithState() {
+            // Checkboxes & box styles
+            for (let i = 1; i <= 5; i++) syncSingleItem('vm_open_' + i);
+            for (let i = 1; i <= 3; i++) syncSingleItem('vm_run_' + i);
+            for (let i = 1; i <= 3; i++) syncSingleItem('vm_close_' + i);
+
+            for (let i = 1; i <= 4; i++) syncSingleItem('bar_open_' + i);
+            for (let i = 1; i <= 3; i++) syncSingleItem('bar_run_' + i);
+            for (let i = 1; i <= 4; i++) syncSingleItem('bar_close_' + i);
+
+            for (let i = 1; i <= 4; i++) syncSingleItem('cash_open_' + i);
+            for (let i = 1; i <= 4; i++) syncSingleItem('cash_run_' + i);
+            for (let i = 1; i <= 4; i++) syncSingleItem('cash_close_' + i);
+
+            // Inputs
+            if (loungeSOPState.inputs) {
+                Object.keys(loungeSOPState.inputs).forEach(key => {
+                    const inputEl = document.getElementById('sopInput_' + key);
+                    if (inputEl) inputEl.value = loungeSOPState.inputs[key] || '';
+                });
+            }
+        }
+
+        function syncSingleItem(itemId) {
+            const chk = document.getElementById('sopCheck_' + itemId);
+            const box = document.getElementById('itemBox_' + itemId);
+            const isChecked = !!loungeSOPState.checkedItems[itemId];
+            if (chk) chk.checked = isChecked;
+            if (box) {
+                if (isChecked) {
+                    box.classList.add('bg-emerald-50/70', 'dark:bg-emerald-950/30', 'border-emerald-500/60');
+                    box.classList.remove('bg-white', 'dark:bg-slate-900/60', 'border-slate-200', 'dark:border-slate-800');
+                } else {
+                    box.classList.remove('bg-emerald-50/70', 'dark:bg-emerald-950/30', 'border-emerald-500/60');
+                    box.classList.add('bg-white', 'dark:bg-slate-900/60', 'border-slate-200', 'dark:border-slate-800');
+                }
+            }
+        }
+
+        function toggleSopCheckItem(itemId) {
+            loungeSOPState.checkedItems[itemId] = !loungeSOPState.checkedItems[itemId];
+            syncSingleItem(itemId);
+            updateLoungeSOPProgress();
+            saveCurrentSOPStateToLocal();
+        }
+
+        function updateSopInput(key, val) {
+            if (!loungeSOPState.inputs) loungeSOPState.inputs = {};
+            loungeSOPState.inputs[key] = val;
+            saveCurrentSOPStateToLocal();
+        }
+
+        function onSopShiftMetaChange() {
+            const dateInput = document.getElementById('sopShiftDate');
+            const shiftSelect = document.getElementById('sopShiftName');
+            const checkerInput = document.getElementById('sopShiftChecker');
+
+            if (dateInput) loungeSOPState.date = dateInput.value;
+            if (shiftSelect) loungeSOPState.shift = shiftSelect.value;
+            if (checkerInput) loungeSOPState.checker = checkerInput.value;
+            saveCurrentSOPStateToLocal();
+        }
+
+        function saveCurrentSOPStateToLocal() {
+            try {
+                localStorage.setItem('lounge_sop_current_state', JSON.stringify(loungeSOPState));
+            } catch (e) {}
+        }
+
+        function updateLoungeSOPProgress() {
+            const checked = loungeSOPState.checkedItems || {};
+
+            const vmKeys = [
+                'vm_open_1', 'vm_open_2', 'vm_open_3', 'vm_open_4', 'vm_open_5',
+                'vm_run_1', 'vm_run_2', 'vm_run_3',
+                'vm_close_1', 'vm_close_2', 'vm_close_3'
+            ];
+            const barKeys = [
+                'bar_open_1', 'bar_open_2', 'bar_open_3', 'bar_open_4',
+                'bar_run_1', 'bar_run_2', 'bar_run_3',
+                'bar_close_1', 'bar_close_2', 'bar_close_3', 'bar_close_4'
+            ];
+            const cashKeys = [
+                'cash_open_1', 'cash_open_2', 'cash_open_3', 'cash_open_4',
+                'cash_run_1', 'cash_run_2', 'cash_run_3', 'cash_run_4',
+                'cash_close_1', 'cash_close_2', 'cash_close_3', 'cash_close_4'
+            ];
+
+            const countVM = vmKeys.filter(k => checked[k]).length;
+            const countBar = barKeys.filter(k => checked[k]).length;
+            const countCash = cashKeys.filter(k => checked[k]).length;
+            const totalDone = countVM + countBar + countCash;
+            const percent = Math.round((totalDone / LOUNGE_SOP_TOTAL_ITEMS) * 100);
+
+            // Update DOM badges & counters
+            const percentEl = document.getElementById('sopProgressPercent');
+            const trackEl = document.getElementById('sopProgressBarTrack');
+            const countEl = document.getElementById('sopProgressCount');
+            const vmCountEl = document.getElementById('sopProgressVM');
+            const barCountEl = document.getElementById('sopProgressBar');
+            const cashCountEl = document.getElementById('sopProgressCashier');
+            const vmRoleHeaderCount = document.getElementById('sopCount_vm_sales');
+            const barRoleHeaderCount = document.getElementById('sopCount_bartender');
+            const cashRoleHeaderCount = document.getElementById('sopCount_cashier');
+
+            if (percentEl) percentEl.innerText = percent + '%';
+            if (trackEl) trackEl.style.width = percent + '%';
+            if (countEl) countEl.innerText = String(totalDone);
+            if (vmCountEl) vmCountEl.innerText = countVM + '/11';
+            if (barCountEl) barCountEl.innerText = countBar + '/11';
+            if (cashCountEl) cashCountEl.innerText = countCash + '/12';
+
+            if (vmRoleHeaderCount) vmRoleHeaderCount.innerText = countVM + '/11';
+            if (barRoleHeaderCount) barRoleHeaderCount.innerText = countBar + '/11';
+            if (cashRoleHeaderCount) cashRoleHeaderCount.innerText = countCash + '/12';
+
+            return { countVM, countBar, countCash, totalDone, percent };
+        }
+
+        function setSopViewMode(mode) {
+            loungeSOPState.viewMode = mode;
+            const checklistView = document.getElementById('sopView_checklist');
+            const guideView = document.getElementById('sopView_guide');
+            const shiftBox = document.getElementById('sopShiftMetaBox');
+            const btnChecklist = document.getElementById('sopTabBtn_checklist');
+            const btnGuide = document.getElementById('sopTabBtn_guide');
+
+            if (mode === 'checklist') {
+                if (checklistView) checklistView.style.display = 'block';
+                if (guideView) guideView.style.display = 'none';
+                if (shiftBox) shiftBox.style.display = 'block';
+
+                if (btnChecklist) {
+                    btnChecklist.className = 'px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm';
+                }
+                if (btnGuide) {
+                    btnGuide.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+                }
+            } else {
+                if (checklistView) checklistView.style.display = 'none';
+                if (guideView) guideView.style.display = 'block';
+                if (shiftBox) shiftBox.style.display = 'none';
+
+                if (btnChecklist) {
+                    btnChecklist.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+                }
+                if (btnGuide) {
+                    btnGuide.className = 'px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm';
+                }
+            }
+        }
+
+        function filterSopRole(role) {
+            loungeSOPState.roleFilter = role;
+            applySopFilters();
+            saveCurrentSOPStateToLocal();
+        }
+
+        function filterSopPhase(phase) {
+            loungeSOPState.phaseFilter = phase;
+            applySopFilters();
+            saveCurrentSOPStateToLocal();
+        }
+
+        function applySopFilters() {
+            const role = loungeSOPState.roleFilter || 'all';
+            const phase = loungeSOPState.phaseFilter || 'all_phases';
+
+            // 1. Cập nhật nút Role Filter
+            const roleButtons = document.querySelectorAll('.sop-role-filter');
+            roleButtons.forEach(btn => {
+                const btnId = btn.id;
+                if (btnId === 'sopRoleBtn_' + role) {
+                    btn.className = 'sop-role-filter px-3 py-1 rounded-lg font-bold text-xs transition bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm';
+                } else {
+                    btn.className = 'sop-role-filter px-3 py-1 rounded-lg font-bold text-xs transition text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
+                }
+            });
+
+            // 2. Cập nhật nút Phase Filter
+            const phaseButtons = document.querySelectorAll('.sop-phase-filter');
+            phaseButtons.forEach(btn => {
+                const btnId = btn.id;
+                if (btnId === 'sopPhaseBtn_' + phase) {
+                    btn.className = 'sop-phase-filter px-2.5 py-1 rounded-lg font-bold text-xs transition bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm';
+                } else {
+                    btn.className = 'sop-phase-filter px-2.5 py-1 rounded-lg font-bold text-xs transition text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
+                }
+            });
+
+            // 3. Ẩn / Hiện các thẻ Role
+            const roleCards = document.querySelectorAll('.sop-role-card');
+            roleCards.forEach(card => {
+                const cardRole = card.getAttribute('data-role');
+                if (role === 'all' || cardRole === role) {
+                    card.style.display = 'block';
+                } else {
+                    card.style.display = 'none';
+                }
+            });
+
+            // 4. Ẩn / Hiện các mốc Phase
+            const phaseSections = document.querySelectorAll('.sop-phase-section');
+            phaseSections.forEach(section => {
+                const sectionPhase = section.getAttribute('data-phase');
+                if (phase === 'all_phases' || sectionPhase === phase) {
+                    section.style.display = 'block';
+                } else {
+                    section.style.display = 'none';
+                }
+            });
+        }
+
+        function resetLoungeSOPChecklist() {
+            if (typeof confirm === 'function') {
+                const ok = confirm('Bạn có chắc chắn muốn làm mới toàn bộ biểu mẫu checklist để bắt đầu ca mới không?');
+                if (!ok) return;
+            }
+            loungeSOPState.checkedItems = {};
+            loungeSOPState.inputs = {};
+            syncSopDOMWithState();
+            updateLoungeSOPProgress();
+            saveCurrentSOPStateToLocal();
+            if (typeof showToast === 'function') {
+                showToast('Đã làm mới bảng checklist ca vận hành.', 'info');
+            }
+        }
+
+        function saveLoungeSOPChecklistRecord() {
+            const progress = updateLoungeSOPProgress();
+            const record = {
+                id: 'SOP_' + Date.now(),
+                createdAt: new Date().toISOString(),
+                date: document.getElementById('sopShiftDate')?.value || loungeSOPState.date || new Date().toISOString().split('T')[0],
+                shift: document.getElementById('sopShiftName')?.value || loungeSOPState.shift || 'Ca Sáng',
+                store: document.getElementById('sopShiftStore')?.value || loungeSOPState.store || getLoungeCurrentStoreName(),
+                checker: document.getElementById('sopShiftChecker')?.value || loungeSOPState.checker || 'Staff',
+                totalDone: progress.totalDone,
+                totalItems: LOUNGE_SOP_TOTAL_ITEMS,
+                percent: progress.percent,
+                checkedItems: { ...loungeSOPState.checkedItems },
+                inputs: { ...loungeSOPState.inputs }
+            };
+
+            let history = [];
+            try {
+                const raw = localStorage.getItem('lounge_sop_history');
+                if (raw) history = JSON.parse(raw);
+            } catch (e) {}
+            if (!Array.isArray(history)) history = [];
+
+            history.unshift(record);
+            try {
+                localStorage.setItem('lounge_sop_history', JSON.stringify(history));
+            } catch (e) {}
+
+            if (typeof showToast === 'function') {
+                showToast('Đã lưu biên bản checklist ca (' + record.percent + '% đạt chuẩn) vào nhật ký!', 'success');
+            }
+        }
+
+        function openLoungeSOPHistoryModal() {
+            const modal = document.getElementById('modalSopChecklistHistory');
+            if (modal) {
+                modal.style.display = 'flex';
+                renderLoungeSOPHistory();
+            }
+        }
+
+        function closeLoungeSOPHistoryModal() {
+            const modal = document.getElementById('modalSopChecklistHistory');
+            if (modal) modal.style.display = 'none';
+        }
+
+        function renderLoungeSOPHistory() {
+            const container = document.getElementById('sopHistoryListContainer');
+            const notice = document.getElementById('sopHistoryCountNotice');
+            if (!container) return;
+
+            let history = [];
+            try {
+                const raw = localStorage.getItem('lounge_sop_history');
+                if (raw) history = JSON.parse(raw);
+            } catch (e) {}
+
+            if (!Array.isArray(history) || history.length === 0) {
+                container.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">Chưa có biên bản ca nào được lưu trong nhật ký. Hãy hoàn thành checklist và bấm <b>"Lưu Biên Bản Ca"</b>.</div>';
+                if (notice) notice.innerText = '0 biên bản được lưu trữ';
+                return;
+            }
+
+            if (notice) notice.innerText = history.length + ' biên bản được lưu trữ';
+
+            container.innerHTML = history.map((rec, idx) => {
+                const d = new Date(rec.createdAt);
+                const timeStr = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                const dateStr = rec.date || d.toLocaleDateString('vi-VN');
+                const badgeColor = rec.percent >= 90 ? 'text-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/30' :
+                    (rec.percent >= 70 ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/40 border-amber-500/30' : 'text-rose-500 bg-rose-50 dark:bg-rose-950/40 border-rose-500/30');
+
+                return `
+                <div class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-slate-300 transition">
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-black text-slate-900 dark:text-white">${rec.shift} - ${dateStr}</span>
+                            <span class="text-[10px] font-mono text-slate-400">${timeStr}</span>
+                            <span class="text-[11px] font-bold font-mono px-2 py-0.5 rounded-lg border ${badgeColor}">${rec.percent}% (${rec.totalDone}/${rec.totalItems})</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-3">
+                            <span><i class="fa-solid fa-store mr-1"></i> ${rec.store || 'Chi nhánh'}</span>
+                            <span>•</span>
+                            <span><i class="fa-solid fa-user-check mr-1"></i> ${rec.checker || 'Staff'}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 self-end sm:self-auto">
+                        <button type="button" onclick="loadHistoryIntoSOPChecklist(${idx})"
+                            class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition">
+                            <i class="fa-solid fa-rotate-left mr-1"></i> Mở Lại
+                        </button>
+                        <button type="button" onclick="printHistorySOPRecord(${idx})"
+                            class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-xs font-bold transition">
+                            <i class="fa-solid fa-print mr-1"></i> In
+                        </button>
+                        <button type="button" onclick="deleteHistorySOPRecord(${idx})"
+                            class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs transition" title="Xóa biên bản này">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function loadHistoryIntoSOPChecklist(index) {
+            let history = [];
+            try {
+                const raw = localStorage.getItem('lounge_sop_history');
+                if (raw) history = JSON.parse(raw);
+            } catch (e) {}
+
+            const rec = history[index];
+            if (!rec) return;
+
+            loungeSOPState.checkedItems = { ...(rec.checkedItems || {}) };
+            loungeSOPState.inputs = { ...(rec.inputs || {}) };
+            loungeSOPState.shift = rec.shift || 'Ca Sáng';
+            loungeSOPState.checker = rec.checker || '';
+            loungeSOPState.date = rec.date || '';
+
+            const dateInput = document.getElementById('sopShiftDate');
+            const shiftSelect = document.getElementById('sopShiftName');
+            const checkerInput = document.getElementById('sopShiftChecker');
+            if (dateInput && rec.date) dateInput.value = rec.date;
+            if (shiftSelect && rec.shift) shiftSelect.value = rec.shift;
+            if (checkerInput && rec.checker) checkerInput.value = rec.checker;
+
+            syncSopDOMWithState();
+            updateLoungeSOPProgress();
+            saveCurrentSOPStateToLocal();
+            closeLoungeSOPHistoryModal();
+
+            if (typeof showToast === 'function') {
+                showToast('Đã tải lại biên bản ca: ' + rec.shift + ' (' + rec.date + ')', 'info');
+            }
+        }
+
+        function deleteHistorySOPRecord(index) {
+            let history = [];
+            try {
+                const raw = localStorage.getItem('lounge_sop_history');
+                if (raw) history = JSON.parse(raw);
+            } catch (e) {}
+
+            if (!Array.isArray(history) || !history[index]) return;
+            history.splice(index, 1);
+            try {
+                localStorage.setItem('lounge_sop_history', JSON.stringify(history));
+            } catch (e) {}
+            renderLoungeSOPHistory();
+        }
+
+        function printHistorySOPRecord(index) {
+            let history = [];
+            try {
+                const raw = localStorage.getItem('lounge_sop_history');
+                if (raw) history = JSON.parse(raw);
+            } catch (e) {}
+
+            const rec = history[index];
+            if (!rec) return;
+            buildAndOpenSOPPrintWindow(rec);
+        }
+
+        function printLoungeSOPChecklist() {
+            const progress = updateLoungeSOPProgress();
+            const currentRecord = {
+                date: document.getElementById('sopShiftDate')?.value || loungeSOPState.date || new Date().toISOString().split('T')[0],
+                shift: document.getElementById('sopShiftName')?.value || loungeSOPState.shift || 'Ca Sáng',
+                store: document.getElementById('sopShiftStore')?.value || loungeSOPState.store || getLoungeCurrentStoreName(),
+                checker: document.getElementById('sopShiftChecker')?.value || loungeSOPState.checker || 'Quản lý ca / Staff',
+                totalDone: progress.totalDone,
+                totalItems: LOUNGE_SOP_TOTAL_ITEMS,
+                percent: progress.percent,
+                checkedItems: { ...loungeSOPState.checkedItems },
+                inputs: { ...loungeSOPState.inputs }
+            };
+            buildAndOpenSOPPrintWindow(currentRecord);
+        }
+
+        function buildAndOpenSOPPrintWindow(record) {
+            const checked = record.checkedItems || {};
+            const inputs = record.inputs || {};
+
+            const printHtml = `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>BIÊN BẢN CHECKLIST VẬN HÀNH GROCERANT & LOUNGE - ANNAM GOURMET</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111827; padding: 24px; font-size: 11px; line-height: 1.4; }
+        .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
+        .brand-title { font-size: 16px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px; }
+        .brand-sub { font-size: 10px; color: #64748b; margin-top: 2px; }
+        .doc-title { text-align: center; font-size: 14px; font-weight: 800; text-transform: uppercase; margin: 12px 0 4px 0; }
+        .doc-concept { text-align: center; font-size: 10px; font-style: italic; color: #475569; margin-bottom: 16px; }
+        .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; margin-bottom: 16px; }
+        .meta-item b { display: block; font-size: 9px; text-transform: uppercase; color: #64748b; }
+        .meta-item span { font-weight: 700; font-size: 11px; }
+        .role-section { margin-bottom: 16px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; page-break-inside: avoid; }
+        .role-header { background: #0f172a; color: #ffffff; padding: 6px 10px; font-weight: 800; font-size: 11px; display: flex; justify-content: space-between; }
+        .phase-header { background: #f1f5f9; font-weight: 700; font-size: 10px; padding: 4px 10px; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; text-transform: uppercase; color: #334155; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border-bottom: 1px solid #f1f5f9; padding: 5px 8px; text-align: left; vertical-align: top; }
+        th { background: #f8fafc; font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+        .col-check { width: 30px; text-align: center; font-weight: bold; }
+        .col-timing { width: 130px; font-size: 9px; color: #64748b; }
+        .check-box { display: inline-block; width: 14px; height: 14px; border: 1.5px solid #0f172a; border-radius: 3px; line-height: 12px; text-align: center; font-size: 11px; font-weight: bold; }
+        .check-done { background: #0f172a; color: #ffffff; }
+        .note-tag { display: inline-block; background: #e0f2fe; color: #0369a1; padding: 1px 4px; border-radius: 3px; font-size: 9px; font-weight: 600; margin-left: 4px; }
+        .signatures { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; text-align: center; margin-top: 24px; page-break-inside: avoid; }
+        .sig-box { border-top: 1px solid #94a3b8; padding-top: 6px; margin-top: 40px; font-size: 10px; font-weight: bold; }
+        @media print {
+            body { padding: 0; }
+            button { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <div class="brand-title">ANNAM GOURMET GROCERANT &amp; LOUNGE</div>
+            <div class="brand-sub">Tiêu Chuẩn Vận Hành Đẳng Cấp 5 Sao - Không Gian Triển Lãm Nghệ Thuật Ẩm Thực</div>
+        </div>
+        <div style="text-align: right;">
+            <div style="font-weight: bold; font-size: 11px;">MÃ BIỂU MẪU: SOP-LOUNGE-01</div>
+            <div style="font-size: 9px; color: #64748b;">Phiên bản: 2026.V2 - Bản Doanh Nghiệp</div>
+        </div>
+    </div>
+
+    <div class="doc-title">BIỂU MẪU CHECKLIST VẬN HÀNH CA HÀNG NGÀY</div>
+    <div class="doc-concept">"Trải nghiệm dịch vụ 5 sao – Siêu thị là không gian chiêm ngưỡng nghệ thuật ẩm thực – Vận hành không một tì vết"</div>
+
+    <div class="meta-grid">
+        <div class="meta-item"><b>Ngày Thực Hiện:</b> <span>${record.date}</span></div>
+        <div class="meta-item"><b>Ca Làm Việc:</b> <span>${record.shift}</span></div>
+        <div class="meta-item"><b>Chi Nhánh / Store:</b> <span>${record.store}</span></div>
+        <div class="meta-item"><b>Người Kiểm Tra:</b> <span>${record.checker}</span> (Đạt: ${record.percent}%)</div>
+    </div>
+
+    <!-- ROLE 1 -->
+    <div class="role-section">
+        <div class="role-header">
+            <span>1. NHÂN VIÊN QUẦY KỆ (VISUAL MERCHANDISER &amp; SALES)</span>
+            <span>Tiêu Chuẩn: Thẩm mỹ tuyệt đối - Bảng giá điện tử/Tag da - Date FIFO</span>
+        </div>
+        <table>
+            <tr><th class="col-check">Đạt</th><th>Hạng Mục Kiểm Tra Chi Tiết</th><th class="col-timing">Mốc Thời Gian / Quy Chuẩn</th></tr>
+            <tr><td colspan="3" class="phase-header">Đầu Ca (Trước Giờ Mở Cửa 45 Phút)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_open_1 ? 'check-done' : ''}">${checked.vm_open_1 ? '✓' : ''}</span></td><td><b>1.1. Diện mạo:</b> Đồng phục phẳng phiu, đeo bảng tên thẳng, tóc tai gọn gàng, tay sạch.</td><td class="col-timing">Trước 45 phút</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_open_2 ? 'check-done' : ''}">${checked.vm_open_2 ? '✓' : ''}</span></td><td><b>1.2. Kiểm tra Layout:</b> Đảm bảo toàn bộ sản phẩm trên kệ được xếp thẳng hàng, nhãn mác (logo) hướng hoàn toàn ra phía trước (Quy tắc Facing).</td><td class="col-timing">Quy tắc Facing 100%</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_open_3 ? 'check-done' : ''}">${checked.vm_open_3 ? '✓' : ''}</span></td><td><b>1.3. Vệ sinh quầy kệ:</b> Lau bụi các kệ kính, kệ gỗ, mặt tủ mát bằng khăn microfiber chuyên dụng (không để lại vệt nước/bụi).</td><td class="col-timing">Khăn Microfiber</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_open_4 ? 'check-done' : ''}">${checked.vm_open_4 ? '✓' : ''}</span></td><td><b>1.4. Bảng giá (Price Tag):</b> Kiểm tra tất cả sản phẩm cao cấp (vang, phô mai, đùi lợn muối, cigar...) có đầy đủ và đúng bảng giá điện tử/tag da.</td><td class="col-timing">Tag Da &amp; ESL</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_open_5 ? 'check-done' : ''}">${checked.vm_open_5 ? '✓' : ''}</span></td><td><b>1.5. Nhiệt độ tủ mát:</b> Ghi nhận nhiệt độ tủ mát thực phẩm tươi/phô mai (yêu cầu 2°C - 5°C). ${inputs.vm_open_temp ? '<span class="note-tag">Đo: ' + inputs.vm_open_temp + '</span>' : ''}</td><td class="col-timing">2°C - 5°C</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Trong Ca (Vận Hành)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_run_1 ? 'check-done' : ''}">${checked.vm_run_1 ? '✓' : ''}</span></td><td><b>1.6. Bổ sung hàng (Replenishment):</b> Theo dõi lượng hàng trên kệ, châm hàng mới ngay khi kệ trống theo nguyên tắc FIFO (date ngắn ra trước).</td><td class="col-timing">Nguyên tắc FIFO</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_run_2 ? 'check-done' : ''}">${checked.vm_run_2 ? '✓' : ''}</span></td><td><b>1.7. Hỗ trợ Lounge:</b> Cắt thái, chuẩn bị sẵn các đĩa cold cut (thịt nguội, phô mai, hạt) từ đồ siêu thị khi có order từ quầy Lounge.</td><td class="col-timing">Cold Cut Platter</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_run_3 ? 'check-done' : ''}">${checked.vm_run_3 ? '✓' : ''}</span></td><td><b>1.8. Tư vấn khách hàng:</b> Tiếp cận khách xem hàng với khoảng cách lịch sự (1.5m), tư vấn sâu về xuất xứ, hương vị sản phẩm (như chuyên gia).</td><td class="col-timing">Khoảng cách 1.5m</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Cuối Ca (Đóng Cửa)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_close_1 ? 'check-done' : ''}">${checked.vm_close_1 ? '✓' : ''}</span></td><td><b>1.9. Kiểm tra Date:</b> Rà soát date các mặt hàng nhạy cảm (bánh ngọt, salad, trái cây tươi), lọc bỏ đồ hết hạn hoặc cận date vào danh sách hủy.</td><td class="col-timing">Lọc cận date / hủy</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_close_2 ? 'check-done' : ''}">${checked.vm_close_2 ? '✓' : ''}</span></td><td><b>1.10. Vệ sinh cuối ngày:</b> Thu gom rác, bao bì thừa tại khu quầy kệ sạch sẽ.</td><td class="col-timing">Cuối ca</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.vm_close_3 ? 'check-done' : ''}">${checked.vm_close_3 ? '✓' : ''}</span></td><td><b>1.11. Bàn giao thu mua:</b> Ghi sổ nhật ký mặt hàng bán chạy và mặt hàng khách hỏi nhiều đang hết để thu mua cập nhật. ${inputs.vm_close_notes ? '<span class="note-tag">' + inputs.vm_close_notes + '</span>' : ''}</td><td class="col-timing">Nhật ký thu mua</td></tr>
+        </table>
+    </div>
+
+    <!-- ROLE 2 -->
+    <div class="role-section">
+        <div class="role-header">
+            <span>2. BARTENDER / MIXOLOGIST (LOUNGE AREA)</span>
+            <span>Tiêu Chuẩn: Chất lượng đồ uống - Ly pha lê sáng bóng - Tốc độ phục vụ &le; 5 phút</span>
+        </div>
+        <table>
+            <tr><th class="col-check">Đạt</th><th>Hạng Mục Kiểm Tra Chi Tiết</th><th class="col-timing">Mốc Thời Gian / Quy Chuẩn</th></tr>
+            <tr><td colspan="3" class="phase-header">Đầu Ca (Trước Giờ Mở Cửa 45 Phút)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_open_1 ? 'check-done' : ''}">${checked.bar_open_1 ? '✓' : ''}</span></td><td><b>2.1. Kiểm tra máy móc:</b> Khởi động máy pha cà phê (xả nước, kiểm tra áp suất), máy xay sinh tố, tủ đá.</td><td class="col-timing">Trước 45 phút</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_open_2 ? 'check-done' : ''}">${checked.bar_open_2 ? '✓' : ''}</span></td><td><b>2.2. Chuẩn bị nguyên liệu (Mise en place):</b> Cắt thái hoa quả decor (garnish) tươi mới; kiểm tra syrup, nước ép, rượu nền.</td><td class="col-timing">Mise en place</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_open_3 ? 'check-done' : ''}">${checked.bar_open_3 ? '✓' : ''}</span></td><td><b>2.3. Vệ sinh công cụ:</b> Lau bóng các loại ly thủy tinh, ly pha lê (Wine glass, Cocktail glass) bằng khăn khô sạch, không để lại vân tay/mùi.</td><td class="col-timing">Pha lê không tì vết</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_open_4 ? 'check-done' : ''}">${checked.bar_open_4 ? '✓' : ''}</span></td><td><b>2.4. Chuẩn bị đá:</b> Đảm bảo bồn đá đầy và là đá sạch tinh khiết (đá bi / đá khối vuông cao cấp).</td><td class="col-timing">Đá sạch tinh khiết</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Trong Ca (Vận Hành)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_run_1 ? 'check-done' : ''}">${checked.bar_run_1 ? '✓' : ''}</span></td><td><b>2.5. Pha chế tiêu chuẩn:</b> Thực hiện đúng định lượng công thức SOP của Lounge, thời gian ra đồ uống không quá 5 phút kể từ khi nhận ticket.</td><td class="col-timing">&le; 5 phút / ticket</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_run_2 ? 'check-done' : ''}">${checked.bar_run_2 ? '✓' : ''}</span></td><td><b>2.6. Khui vang &amp; Phục vụ tại bàn:</b> Chuẩn bị đúng ly, xô đá và thực hiện quy trình phục vụ vang chuẩn quốc tế khi khách chọn từ siêu thị.</td><td class="col-timing">Chuẩn Sommelier</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_run_3 ? 'check-done' : ''}">${checked.bar_run_3 ? '✓' : ''}</span></td><td><b>2.7. Giữ sạch quầy bar:</b> Luôn lau khô mặt bàn bar sau mỗi lần pha chế; không để ly bẩn tích tụ trong bồn rửa quá 10 phút.</td><td class="col-timing">Không tích ly &gt; 10p</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Cuối Ca (Đóng Cửa)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_close_1 ? 'check-done' : ''}">${checked.bar_close_1 ? '✓' : ''}</span></td><td><b>2.8. Vệ sinh thiết bị:</b> Sục rửa họng máy pha bằng bột Cafiza chuyên dụng (Backflush); cọ rửa sạch shaker, jigger.</td><td class="col-timing">Backflush Cafiza</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_close_2 ? 'check-done' : ''}">${checked.bar_close_2 ? '✓' : ''}</span></td><td><b>2.9. Bảo quản nguyên liệu:</b> Bọc màng bọc thực phẩm và dán nhãn ngày tháng lên toàn bộ nguyên liệu tươi, nước ép còn dư, cất tủ mát.</td><td class="col-timing">Date tag &amp; Màng bọc</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_close_3 ? 'check-done' : ''}">${checked.bar_close_3 ? '✓' : ''}</span></td><td><b>2.10. Xả đá:</b> Xả cạn và cọ rửa bồn chứa đá để tránh tích tụ vi khuẩn qua đêm.</td><td class="col-timing">Xả cạn bồn đá</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.bar_close_4 ? 'check-done' : ''}">${checked.bar_close_4 ? '✓' : ''}</span></td><td><b>2.11. Kiểm kho bar:</b> Chốt số lượng rượu, nguyên liệu tiêu hao trong ngày để làm phiếu requisition xin cấp hàng cho ngày mai. ${inputs.bar_close_notes ? '<span class="note-tag">' + inputs.bar_close_notes + '</span>' : ''}</td><td class="col-timing">Requisition NVL</td></tr>
+        </table>
+    </div>
+
+    <!-- ROLE 3 -->
+    <div class="role-section">
+        <div class="role-header">
+            <span>3. THU NGÂN &amp; TIẾP ĐÓN (CASHIER &amp; RECEPTION)</span>
+            <span>Tiêu Chuẩn: Điểm chạm 5 sao - Combo Billing - Khớp tiền tuyệt đối 100%</span>
+        </div>
+        <table>
+            <tr><th class="col-check">Đạt</th><th>Hạng Mục Kiểm Tra Chi Tiết</th><th class="col-timing">Mốc Thời Gian / Quy Chuẩn</th></tr>
+            <tr><td colspan="3" class="phase-header">Đầu Ca (Trước Giờ Mở Cửa 30 Phút)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_open_1 ? 'check-done' : ''}">${checked.cash_open_1 ? '✓' : ''}</span></td><td><b>3.1. Diện mạo &amp; Thái độ:</b> Tươi tắn, trang điểm nhẹ nhàng (nữ), luôn mỉm cười thân thiện chào đón khách.</td><td class="col-timing">Trước 30 phút</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_open_2 ? 'check-done' : ''}">${checked.cash_open_2 ? '✓' : ''}</span></td><td><b>3.2. Kiểm tra hệ thống:</b> Bật máy POS, máy in hóa đơn, máy quét mã vạch sản phẩm, kiểm tra kết nối mạng.</td><td class="col-timing">Thiết bị sẵn sàng</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_open_3 ? 'check-done' : ''}">${checked.cash_open_3 ? '✓' : ''}</span></td><td><b>3.3. Kiểm đếm tiền mồi (Float money):</b> Đếm và xác nhận số tiền mặt nhỏ/tiền lẻ đầu ca dùng để thối cho khách (ký biên bản nhận tiền). ${inputs.cash_open_float ? '<span class="note-tag">Float: ' + inputs.cash_open_float + '</span>' : ''}</td><td class="col-timing">Ký biên bản tiền mồi</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_open_4 ? 'check-done' : ''}">${checked.cash_open_4 ? '✓' : ''}</span></td><td><b>3.4. Chuẩn bị vật tư:</b> Đầy đủ giấy in bill, túi xách cao cấp đựng đồ siêu thị cho khách mang về, quà tặng kèm.</td><td class="col-timing">Túi &amp; Giấy in bill</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Trong Ca (Vận Hành)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_run_1 ? 'check-done' : ''}">${checked.cash_run_1 ? '✓' : ''}</span></td><td><b>3.5. Chào đón &amp; Điều phối:</b> Hỗ trợ chào đón khách ở cửa, hướng dẫn khách vào khu vực Lounge hoặc khu siêu thị mua sắm.</td><td class="col-timing">Lễ tân cửa</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_run_2 ? 'check-done' : ''}">${checked.cash_run_2 ? '✓' : ''}</span></td><td><b>3.6. Tích hợp hóa đơn (Combo Billing):</b> Quét mã đồ siêu thị mang theo người, nhập bàn Lounge gộp bill, áp dụng mã VIP/voucher chính xác.</td><td class="col-timing">Siêu thị + Lounge</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_run_3 ? 'check-done' : ''}">${checked.cash_run_3 ? '✓' : ''}</span></td><td><b>3.7. Thao tác thanh toán bằng hai tay:</b> Xác nhận lại số tiền, nhận thẻ/tiền bằng hai tay, thối tiền và đưa hóa đơn lịch sự.</td><td class="col-timing">Thanh toán 2 tay</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_run_4 ? 'check-done' : ''}">${checked.cash_run_4 ? '✓' : ''}</span></td><td><b>3.8. Đóng gói sản phẩm tinh tế:</b> Xếp đồ siêu thị khách mua vào túi giấy/túi vải cao cấp của thương hiệu một cách gọn gàng, tinh tế.</td><td class="col-timing">Túi giấy cao cấp</td></tr>
+
+            <tr><td colspan="3" class="phase-header">Cuối Ca (Đóng Cửa)</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_close_1 ? 'check-done' : ''}">${checked.cash_close_1 ? '✓' : ''}</span></td><td><b>3.9. Chốt ca:</b> Xuất báo cáo doanh thu từ phần mềm POS (báo cáo Z-Report).</td><td class="col-timing">Z-Report POS</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_close_2 ? 'check-done' : ''}">${checked.cash_close_2 ? '✓' : ''}</span></td><td><b>3.10. Kiểm tiền thực tế:</b> Đếm toàn bộ tiền mặt thu được, đối chiếu với báo cáo máy POS (đảm bảo không lệch tiền). ${inputs.cash_close_amount ? '<span class="note-tag">' + inputs.cash_close_amount + '</span>' : ''}</td><td class="col-timing">Khớp 100% không lệch</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_close_3 ? 'check-done' : ''}">${checked.cash_close_3 ? '✓' : ''}</span></td><td><b>3.11. Bàn giao doanh thu:</b> Bỏ tiền mặt vào phong bì niêm phong, ký tên và bỏ vào két an toàn hoặc bàn giao Quản lý/Kế toán.</td><td class="col-timing">Niêm phong két an toàn</td></tr>
+            <tr><td class="col-check"><span class="check-box ${checked.cash_close_4 ? 'check-done' : ''}">${checked.cash_close_4 ? '✓' : ''}</span></td><td><b>3.12. Tắt thiết bị:</b> Tắt máy POS, máy in bill, thu dọn mặt quầy thu ngân sạch sẽ trước khi ra về.</td><td class="col-timing">Kết thúc ca</td></tr>
+        </table>
+    </div>
+
+    <!-- SIGNATURES -->
+    <div class="signatures">
+        <div>
+            <div><b>Nhân Viên Quầy Kệ / VM</b></div>
+            <div class="sig-box">(Ký và ghi rõ họ tên)</div>
+        </div>
+        <div>
+            <div><b>Bartender / Thu Ngân</b></div>
+            <div class="sig-box">(Ký và ghi rõ họ tên)</div>
+        </div>
+        <div>
+            <div><b>Quản Lý Ca (Duty Manager)</b></div>
+            <div class="sig-box">${record.checker || '(Xác nhận & ký tên)'}</div>
+        </div>
+    </div>
+
+    <div style="margin-top: 24px; text-align: center;">
+        <button onclick="window.print()" style="padding: 8px 18px; font-weight: bold; background: #0f172a; color: #fff; border: none; border-radius: 6px; cursor: pointer;">IN BIÊN BẢN (PRINT)</button>
+    </div>
+</body>
+</html>`;
+
+            const printWin = window.open('', '_blank', 'width=900,height=750');
+            if (printWin) {
+                printWin.document.open();
+                printWin.document.write(printHtml);
+                printWin.document.close();
+            }
+        }
+
+        // Public exports for Lounge SOP Checklists
+        window.initLoungeSOPScreen = initLoungeSOPScreen;
+        window.toggleSopCheckItem = toggleSopCheckItem;
+        window.updateSopInput = updateSopInput;
+        window.onSopShiftMetaChange = onSopShiftMetaChange;
+        window.setSopViewMode = setSopViewMode;
+        window.filterSopRole = filterSopRole;
+        window.filterSopPhase = filterSopPhase;
+        window.resetLoungeSOPChecklist = resetLoungeSOPChecklist;
+        window.saveLoungeSOPChecklistRecord = saveLoungeSOPChecklistRecord;
+        window.openLoungeSOPHistoryModal = openLoungeSOPHistoryModal;
+        window.closeLoungeSOPHistoryModal = closeLoungeSOPHistoryModal;
+        window.renderLoungeSOPHistory = renderLoungeSOPHistory;
+        window.loadHistoryIntoSOPChecklist = loadHistoryIntoSOPChecklist;
+        window.deleteHistorySOPRecord = deleteHistorySOPRecord;
+        window.printHistorySOPRecord = printHistorySOPRecord;
+        window.printLoungeSOPChecklist = printLoungeSOPChecklist;
+
         window.loadLoungeStockData = loadLoungeStockData;
         window.renderLoungeStockTable = renderLoungeStockTable;
         window.loadLoungeRecipesFromBOM = loadLoungeRecipesFromBOM;

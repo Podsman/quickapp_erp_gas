@@ -461,13 +461,158 @@ function taxLookupCompanyByMst(token, taxCode) {
     }
   }
 
+  // 2.5. Tra cứu trong bảng FESTIVE_CONTRACTS (Hợp đồng Hamper đã từng lập)
+  const fSheet = ss.getSheetByName('FESTIVE_CONTRACTS');
+  if (fSheet && fSheet.getLastRow() > 1) {
+    const fData = fSheet.getDataRange().getValues();
+    const fHeaders = fData[0].map(h => String(h || '').trim().toLowerCase());
+    let fTaxCol = fHeaders.indexOf('taxcode');
+    let fCustCol = fHeaders.indexOf('customer');
+    let fPartyBNameCol = fHeaders.indexOf('partybname');
+    let fPartyBAddrCol = fHeaders.indexOf('partybaddress');
+    let fPartyBRepCol = fHeaders.indexOf('partybrepresentative');
+    let fPhoneCol = fHeaders.indexOf('phone');
+    let fEmailCol = fHeaders.indexOf('email');
+    let fAddrCol = fHeaders.indexOf('address');
+
+    for (let k = fData.length - 1; k >= 1; k--) {
+      const rowTax = String(fData[k][fTaxCol] || '').trim().replace(/\D/g, '');
+      if (rowTax && (rowTax === mstClean || rowTax.startsWith(mstClean))) {
+        return {
+          success: true,
+          found: true,
+          source: 'Hợp đồng Hamper đã lưu',
+          taxCode: String(fData[k][fTaxCol]).trim(),
+          name: String((fPartyBNameCol !== -1 && fData[k][fPartyBNameCol]) || fData[k][fCustCol] || '').trim(),
+          address: String((fPartyBAddrCol !== -1 && fData[k][fPartyBAddrCol]) || (fAddrCol !== -1 && fData[k][fAddrCol]) || '').trim(),
+          representative: fPartyBRepCol !== -1 ? String(fData[k][fPartyBRepCol] || '').trim() : '',
+          phone: fPhoneCol !== -1 ? String(fData[k][fPhoneCol] || '').trim() : '',
+          email: fEmailCol !== -1 ? String(fData[k][fEmailCol] || '').trim() : ''
+        };
+      }
+    }
+  }
+
+  // 3. Tra cứu từ Cổng Tổng cục Thuế (dự phòng nâng cao qua UrlFetchApp Google Cloud)
+  try {
+    var extResult = taxFetchExternalMst_(mstClean);
+    if (extResult && extResult.found) {
+      return extResult;
+    }
+    // Nếu là MST 13 số mà cổng chưa cập nhật chi nhánh con, tra cứu công ty mẹ (10 số đầu)
+    if (mstClean.length === 13) {
+      var parentMst = mstClean.substring(0, 10);
+      var parentResult = taxFetchExternalMst_(parentMst);
+      if (parentResult && parentResult.found) {
+        parentResult.taxCode = mstClean;
+        parentResult.name = parentResult.name + ' - Chi nhánh/Đơn vị phụ thuộc (' + mstClean.substring(10) + ')';
+        parentResult.source = (parentResult.source || 'Cổng Thuế Nhà nước') + ' (Công ty mẹ: ' + parentMst + ')';
+        return parentResult;
+      }
+    }
+  } catch (extErr) {
+    Logger.log('taxLookupCompanyByMst external fetch error: ' + extErr);
+  }
+
   // Không tìm thấy trong CSDL
   return {
     success: true,
     found: false,
     taxCode: mstClean,
-    message: 'Không tìm thấy doanh nghiệp có MST ' + mstClean + ' trong CSDL Đối tác. Vui lòng điền thông tin để hệ thống ghi nhớ.'
+    message: 'Không tìm thấy doanh nghiệp có MST ' + mstClean + ' trong CSDL hoặc Cổng thuế. Vui lòng tự nhập tên và địa chỉ để hệ thống ghi nhớ.'
   };
+}
+
+/**
+ * Tra cứu MST từ dịch vụ Cổng thông tin doanh nghiệp (hỗ trợ CacheService chống nghẽn & đa cổng VietQR + EscoData)
+ */
+function taxFetchExternalMst_(cleanMst) {
+  if (typeof UrlFetchApp === 'undefined') return null;
+  var cache = null;
+  try {
+    if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
+      cache = CacheService.getScriptCache();
+      var cached = cache.get('MST_' + cleanMst);
+      if (cached) {
+        return JSON.parse(cached);
+      }
+    }
+  } catch (e) {}
+
+  // 1. Cổng chính: VietQR Open API
+  try {
+    var response = UrlFetchApp.fetch('https://api.vietqr.io/v2/business/' + cleanMst, {
+      method: 'get',
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      },
+      muteHttpExceptions: true
+    });
+
+    if (response.getResponseCode() === 200) {
+      var json = JSON.parse(response.getContentText());
+      if (json && json.code === '00' && json.data && json.data.name) {
+        var res = {
+          success: true,
+          found: true,
+          source: 'Cổng Tổng cục Thuế (VietQR)',
+          taxCode: cleanMst,
+          name: String(json.data.name || '').trim(),
+          address: String(json.data.address || '').trim(),
+          representative: String(json.data.representative || '').trim(),
+          status: String(json.data.status || 'Đang hoạt động')
+        };
+        if (cache) {
+          try {
+            cache.put('MST_' + cleanMst, JSON.stringify(res), 21600);
+          } catch (ce) {}
+        }
+        return res;
+      }
+    }
+  } catch (err1) {
+    Logger.log('VietQR fetch failed: ' + err1);
+  }
+
+  // 2. Cổng dự phòng chống nghẽn 429: EscoData Open API
+  try {
+    var escoResp = UrlFetchApp.fetch('https://escodata.net/api-mst/' + cleanMst + '.htm', {
+      method: 'get',
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      },
+      muteHttpExceptions: true
+    });
+
+    if (escoResp.getResponseCode() === 200) {
+      var escoJson = JSON.parse(escoResp.getContentText());
+      if (escoJson && (escoJson.error === 0 || escoJson.error === '0') && escoJson.data && escoJson.data.ten) {
+        var resEsco = {
+          success: true,
+          found: true,
+          source: 'Cổng Doanh Nghiệp (EscoData)',
+          taxCode: cleanMst,
+          name: String(escoJson.data.ten || '').trim(),
+          address: String(escoJson.data.dc || '').trim(),
+          representative: String(escoJson.data.daidien || '').trim(),
+          phone: String(escoJson.data.dt || '').trim(),
+          status: String(escoJson.data.tinhtrang || 'Đang hoạt động')
+        };
+        if (cache) {
+          try {
+            cache.put('MST_' + cleanMst, JSON.stringify(resEsco), 21600);
+          } catch (ce) {}
+        }
+        return resEsco;
+      }
+    }
+  } catch (err2) {
+    Logger.log('EscoData fetch failed: ' + err2);
+  }
+
+  return null;
 }
 
 /**

@@ -15,7 +15,7 @@ function createShiftUiHarness() {
 
     const elements = new Map();
     const getElementById = id => {
-        if (!elements.has(id)) elements.set(id, { innerHTML: '', innerText: '', value: '' });
+        if (!elements.has(id)) elements.set(id, { innerHTML: '', innerText: '', value: '', disabled: false });
         return elements.get(id);
     };
     const toasts = [];
@@ -41,7 +41,7 @@ function createShiftUiHarness() {
         Object,
         String,
         Set,
-        token: 'valid-session',
+        sessionStorage: { getItem: (k) => k === 'purchaseSession' ? 'valid-session' : null },
         document: { getElementById },
         google: { script: { run: runner } },
         showToast(message, kind) { toasts.push({ message, kind }); }
@@ -77,6 +77,11 @@ function createShiftUiHarness() {
                 { value: '22.00-6.30', shiftCode: 'NS1', hours: 8.5, isOff: false },
                 { value: 'OFF', shiftCode: 'O', hours: 0, isOff: true }
             ],
+            stores: [
+                { code: 'RGSTBP', name: 'Hanoi Centre' },
+                { code: 'RGSHN', name: 'Syrena' }
+            ],
+            defaultStore: 'RGSTBP',
             employees: [{
                 employeeId: 'AN005747',
                 fullName: 'Nguyen Thi Xuan',
@@ -84,6 +89,13 @@ function createShiftUiHarness() {
                 store: 'RGSTBP',
                 allowedStores: 'RGSTBP',
                 shifts: { [dateKeys[0]]: '6.00-14.00' }
+            }, {
+                employeeId: 'AN005749',
+                fullName: 'Nguyen Thi Y',
+                title: 'Staff',
+                store: 'RGSHN',
+                allowedStores: 'RGSHN',
+                shifts: {}
             }]
         };
     };
@@ -103,11 +115,22 @@ test('shift UI renders the Sheet catalog, marks edits, and waits for save confir
     const { context, elements, dates, getSavedChanges } = harness;
     context.renderShiftScheduleMatrix(true);
 
+    const modalSource = fs.readFileSync(path.join(__dirname, '..', 'modal_employee.html'), 'utf8');
     const matrix = elements.get('shiftWorkspaceMatrixBody').innerHTML;
+    assert.doesNotMatch(modalSource, /id="shiftCatalogLegend"/);
     assert.match(matrix, /Nguyen Thi Xuan/);
+    assert.doesNotMatch(matrix, /Nguyen Thi Y/);
     assert.match(matrix, /6\.00-14\.00 · S1/);
     assert.match(matrix, /22\.00-6\.30 · NS1/);
     assert.match(elements.get('shiftCurrentWeekLabel').innerHTML, /Tuần:/);
+    assert.equal(elements.get('shiftStoreFilter').value, 'RGSTBP');
+    assert.equal(elements.get('shiftStoreFilter').disabled, false);
+
+    elements.get('shiftStoreFilter').value = 'RGSHN';
+    context.renderLoadedShiftSchedule(context.getShiftWeekDates(0));
+    assert.match(elements.get('shiftWorkspaceMatrixBody').innerHTML, /Nguyen Thi Y/);
+    assert.doesNotMatch(elements.get('shiftWorkspaceMatrixBody').innerHTML, /Nguyen Thi Xuan/);
+    elements.get('shiftStoreFilter').value = 'RGSTBP';
 
     context.setEmployeeShift('AN005747', dates[0].dateKey, '22.00-6.30');
     context.saveShiftScheduleToStorage();

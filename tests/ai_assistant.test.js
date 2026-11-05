@@ -27,6 +27,7 @@ test('AI Assistant files exist and contain required components', () => {
   assert.ok(modal.includes('id="agAiPanel"'), 'Modal must have panel');
   assert.ok(modal.includes('ANNAM GOURMET AI'), 'Modal must include Annam Gourmet brand');
   assert.ok(modal.includes('agAiInput'), 'Modal must include input textarea');
+  assert.ok(modal.includes('data-i18n-placeholder="hoi_ve_san_pham_gia_ban_kho_date_workflow"'), 'Chat input placeholder must use a translation key');
   assert.ok(modal.includes('agAiMicBtn'), 'Modal must include mic button');
   assert.ok(modal.includes('agAiSendBtn'), 'Modal must include send button');
   assert.ok(modal.includes('id="agAiExpandBtn"'), 'Modal must have expand button in header');
@@ -63,6 +64,8 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
     agAiLauncher: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
     agAiPanel: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
     agAiMessages: { innerHTML: '', appendChild: () => {}, scrollTop: 0, scrollHeight: 100 },
+    agAiHeaderEngineBadge: { innerText: '' },
+    agAiFooterServerTag: { innerText: '' },
     agAiInput: { value: '', focus: () => {}, style: {} },
     agAiSendBtn: { disabled: false },
     agAiMicBtn: { classList: { add: () => {}, remove: () => {} } },
@@ -146,7 +149,9 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   };
 
   const windowMock = {
-    addEventListener: () => {},
+    addEventListener: (eventName, listener) => {
+      if (eventName === 'i18n:changed') windowMock._onI18nChanged = listener;
+    },
     localStorage: mockLocalStorage,
     document: {
       readyState: 'complete',
@@ -172,6 +177,25 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   const sandbox = {
     window: windowMock,
     document: windowMock.document,
+    i18n: {
+      currentLang: 'vi',
+      t(key) {
+        return {
+          vi: {
+            ai_engine_enterprise: 'Doanh nghiệp',
+            ai_engine_direct: 'AI trực tiếp',
+            ai_engine_local_eva: 'Backend EVA cục bộ',
+            ai_engine_master_data: 'Master Data RAG'
+          },
+          fr: {
+            ai_engine_enterprise: 'Entreprise',
+            ai_engine_direct: 'IA directe',
+            ai_engine_local_eva: 'Backend EVA local',
+            ai_engine_master_data: 'Master Data RAG'
+          }
+        }[this.currentLang]?.[key] || key;
+      }
+    },
     localStorage: mockLocalStorage,
     console: console,
     localProductCache: sampleProducts,
@@ -213,6 +237,9 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   assert.equal(windowMock.AnnamAi.state.settings.agentName, 'ANNAM GOURMET', 'Default agentName must be ANNAM GOURMET');
   assert.equal(windowMock.AnnamAi.state.settings.engine, 'enterprise_cloud', 'Default engine must be enterprise_cloud');
   assert.equal(windowMock.AnnamAi.state.settings.modelVersion, 'gemini-3.0-flash', 'Default model must be gemini-3.0-flash');
+  assert.equal(domElements.agAiHeaderEngineBadge.innerText, 'Doanh nghiệp');
+  assert.equal(domElements.agAiHeaderEngineBadge.innerText.includes('gemini-3.0-flash'), false);
+  assert.equal(domElements.agAiFooterServerTag.innerText, 'Master Data RAG');
   assert.equal(windowMock.AnnamAi.state.settings.backendUrl, 'https://adam-brain-theta.vercel.app', 'Backend URL must point to Vercel');
   assert.equal(windowMock.AnnamAi.state.settings.enableSheetsRag, true, 'enableSheetsRag must be true by default');
   assert.equal(typeof windowMock.AnnamAi.queryRag, 'function', 'AnnamAi.queryRag must be a function');
@@ -228,6 +255,12 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   // Test syncSettings from Admin Configuration
   windowMock.AnnamAi.syncSettings({ agentName: 'ANNAM GOURMET PREMIUM' });
   assert.equal(windowMock.AnnamAi.state.settings.agentName, 'ANNAM GOURMET PREMIUM', 'syncSettings should update agentName');
+  windowMock.AnnamAi.syncSettings({ engine: 'gemini_direct' });
+  assert.equal(domElements.agAiHeaderEngineBadge.innerText, 'AI trực tiếp');
+  assert.equal(domElements.agAiHeaderEngineBadge.innerText.includes('gemini-3.0-flash'), false);
+  sandbox.i18n.currentLang = 'fr';
+  windowMock._onI18nChanged();
+  assert.equal(domElements.agAiHeaderEngineBadge.innerText, 'IA directe');
 
 
   // Test Guard: Ẩn và không cho mở icon/panel trợ lý AI khi ở trong Retail POS

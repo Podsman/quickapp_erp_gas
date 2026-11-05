@@ -2,13 +2,13 @@
 
 ## Status and scope
 
-This design addresses the employee workspace's weekly shift matrix, which currently returns before rendering and has disabled edit, auto-schedule, and save handlers. It connects the interface to the existing Google Sheets `Roster` schedule and `List` shift catalog shown in the supplied workbook screenshots.
+This design addresses the employee workspace's weekly shift matrix, which currently returns before rendering and has disabled edit, auto-schedule, and save handlers. It connects the interface to the existing Google Sheets `Roster` schedule and the `Time Shift` / `Shift` catalog shown on `Data Roster` in the supplied workbook screenshots. `Data Roster` is authoritative; `List` is supported only as a legacy fallback when `Data Roster` is absent.
 
 The implementation must inspect and validate the actual spreadsheet layout at runtime. The screenshots are evidence of the intended source sheets and visible fields, not proof of every live header, cell value, or formula. No production spreadsheet has been inspected. Development and automated tests must use mocks; no live sheet writes or `clasp push` are part of this work.
 
 In scope:
 
-- Read valid shift definitions from `List` (`Time Shift` and `Shift`).
+- Read valid shift definitions from `Data Roster` (`Time Shift` and `Shift`), falling back to an existing `List` sheet only when `Data Roster` is absent.
 - Read the selected week from `Roster` and render real assignments in the employee workspace.
 - Let an authorized user edit assignments and save them back to `Roster`.
 - Use only shift codes present in the sheet catalog, with labels and hours derived from the configured shift times.
@@ -22,7 +22,7 @@ Out of scope:
 
 ## Approaches considered
 
-1. **Use `Roster` and `List` directly (recommended).** Validate and adapt their existing layout, load the selected week and catalog, and write only explicit schedule edits. This keeps the workbook authoritative and avoids migration.
+1. **Use `Roster` and `Data Roster` directly (recommended).** Validate and adapt their existing layout, load the selected week and catalog, and write only explicit schedule edits. This keeps the workbook authoritative and avoids migration. An existing `List` sheet is read only when `Data Roster` does not exist.
 2. **Create a normalized schedule sheet.** This offers a cleaner schema but requires migration, ownership of a second source of truth, and a production rollout.
 3. **Make the interface read-only.** This is lower risk but leaves the existing edit, auto-schedule, and save controls unusable.
 
@@ -34,7 +34,7 @@ The direct integration is selected. If the live workbook does not satisfy the va
 
 - Add backend operations to read the shift catalog and a requested seven-day range, and to save a batch of changed employee/date assignments.
 - Resolve the workbook through the existing spreadsheet helper and require the established employee-management roles/session validator for reads and writes.
-- Validate the `List` headers and parse non-empty rows into `{ timeShift, shiftCode, hours }`. `Time Shift` is the schedule cell value; `Shift` is its downstream mapping code and may repeat (the supplied screenshot maps multiple special values to `S3`). Preserve source order, normalize harmless whitespace in time strings, and reject malformed or duplicate `Time Shift` values. Accept only recognized time ranges or the special values `OFF`, `AL`, `PH`, `CD`, and `UP`; mapping codes must contain only letters, digits, `_`, or `-`.
+- Validate the `Data Roster` headers and parse non-empty rows into `{ timeShift, shiftCode, hours }`. Use `List` only if `Data Roster` is absent; do not mask an invalid `Data Roster` by reading `List`. `Time Shift` is the schedule cell value; `Shift` is its downstream mapping code and may repeat (the supplied screenshot maps multiple special values to `S3`). Preserve source order, normalize harmless whitespace in time strings, and reject malformed or duplicate `Time Shift` values. Accept only recognized time ranges or the special values `OFF`, `AL`, `PH`, `CD`, and `UP`; mapping codes must contain only letters, digits, `_`, or `-`.
 - Validate the `Roster` structure before reading or writing. Discover date columns from actual date headers, associate roster rows through their employee identifiers, and skip section/header rows without employee identifiers. Match roster identifiers to available employee records by known identifiers; only global administrators may see an unmatched row using its sheet name/ID as a fallback, so branch-scoped users do not receive unscoped roster data.
 - Read only the requested date columns and return explicit assignments. Blank cells remain unassigned; do not generate default shifts or treat fill colors as assignment values.
 - Before saving, validate every employee identifier, requested date, and `Time Shift` value against the workbook. Write only the edited cells, preserving other dates, formulas, formatting, and rows. If the source layout is ambiguous or invalid, fail before starting writes.
@@ -51,7 +51,7 @@ The direct integration is selected. If the live workbook does not satisfy the va
 ### Error handling and safety
 
 - Backend functions return the repository-standard explicit success/error shape and log unexpected failures; authorization and schema failures are not swallowed.
-- Never create a missing `Roster` or `List` sheet, fill a schedule with demo data, fall back to localStorage as if it were the authoritative source, or claim a save succeeded before Sheet confirms it.
+- Never create a missing `Roster`, `Data Roster`, or fallback `List` sheet during schedule loading, fill a schedule with demo data, fall back to localStorage as if it were the authoritative source, or claim a save succeeded before Sheet confirms it.
 - Prevent formula injection by restricting writable values to validated `Time Shift` entries and writing them as literal text using the project's supported Sheets write pattern.
 - Batch cell writes where practical and validate the complete batch before the first write. Report partial-write failures explicitly if Sheets cannot make the batch atomic.
 
@@ -66,7 +66,7 @@ The direct integration is selected. If the live workbook does not satisfy the va
 ## Acceptance criteria
 
 1. The selected week's real `Roster` assignments appear in the matrix; no hard-coded demo schedule or localStorage fallback is shown.
-2. `Time Shift` values, their `Shift` mapping codes, and planned hours come from the `List` catalog rather than a fixed four-shift set.
+2. `Time Shift` values, their `Shift` mapping codes, and planned hours come from the `Data Roster` catalog (or the legacy `List` fallback only when `Data Roster` is absent), rather than a fixed four-shift set.
 3. Authorized edits can be saved to the matching `Roster` date/employee cells; untouched values and other weeks remain unchanged.
 4. Invalid schema, missing catalog entries, permission failures, and read/write errors are visible and never reported as success.
 5. Auto-scheduling proposes only valid configured shifts and does not write until the user explicitly saves.

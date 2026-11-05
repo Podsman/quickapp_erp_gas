@@ -416,20 +416,6 @@
                     };
                     localStorage.setItem('rpos_bank_config', JSON.stringify(bankCfg));
 
-                    // Lưu vào bảng Config_System trên Google Sheets
-                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveSystemConfig === 'function') {
-                        google.script.run.withSuccessHandler(res => {
-                            if (res && res.success) {
-                                logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu thành công cấu hình vào bảng Config_System (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
-                                if (typeof showToast === 'function') {
-                                    showToast("✓ " + (res.message || ((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_vao_bang_config_system_thanh_cong') : 'Đã lưu vào bảng Config_System thành công!')), "success");
-                                }
-                            }
-                        }).withFailureHandler(err => {
-                            console.error("Lỗi gọi saveSystemConfig:", err);
-                        }).saveSystemConfig(erpConfig);
-                    }
-
                     // Đồng bộ và lưu thiết lập Trợ lý AI Bản Doanh Nghiệp
                     if (typeof saveAdminAiSettings === 'function') {
                         saveAdminAiSettings(true);
@@ -439,13 +425,52 @@
                     const curBadge = document.getElementById('mqHeaderCurrency');
                     if (curBadge) curBadge.innerText = functionalCurrency;
 
-                    logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu toàn bộ thiết lập hệ thống ERP Dynamic (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
-                    if (typeof showToast === 'function') {
-                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_toan_bo_cau_hinh_erp_dynamic_thanh_cong') : '✓ Đã lưu toàn bộ cấu hình hệ thống ERP Dynamic thành công!', 'success');
+                    const completeSave = (remoteSaved) => {
+                        logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu toàn bộ thiết lập hệ thống ERP Dynamic (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
+                        if (typeof showToast === 'function') {
+                            const message = remoteSaved
+                                ? ((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_toan_bo_cau_hinh_erp_dynamic_thanh_cong') : '✓ Đã lưu toàn bộ cấu hình hệ thống ERP Dynamic thành công!')
+                                : 'Đã lưu cấu hình trên trình duyệt; chưa đồng bộ được lên máy chủ.';
+                            showToast(message, remoteSaved ? 'success' : 'warning');
+                        }
+
+                        // Quay lại Quản trị Hub an toàn, tuyệt đối không nhảy về POS
+                        closeCurrentSettingsModalAndReturnHub();
+                    };
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run) {
+                        if (typeof google.script.run.saveSystemConfig !== 'function') {
+                            const message = 'Dịch vụ lưu cấu hình hệ thống không khả dụng.';
+                            console.error(message);
+                            if (typeof showToast === 'function') showToast(message, 'error');
+                            return;
+                        }
+
+                        google.script.run.withSuccessHandler(res => {
+                            if (res && res.success) {
+                                logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu thành công cấu hình vào bảng Config_System (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
+                                completeSave(true);
+                                return;
+                            }
+
+                            const message = res && (res.message || res.error)
+                                ? (res.message || res.error)
+                                : 'Máy chủ từ chối lưu cấu hình.';
+                            console.error('Lỗi gọi saveSystemConfig:', message);
+                            if (typeof showToast === 'function') {
+                                showToast(`Không thể đồng bộ cấu hình lên máy chủ: ${message}`, 'error');
+                            }
+                        }).withFailureHandler(err => {
+                            const message = err && err.message ? err.message : String(err || 'Lỗi không xác định');
+                            console.error('Lỗi gọi saveSystemConfig:', err);
+                            if (typeof showToast === 'function') {
+                                showToast(`Không thể đồng bộ cấu hình lên máy chủ: ${message}`, 'error');
+                            }
+                        }).saveSystemConfig(erpConfig);
+                        return;
                     }
 
-                    // Quay lại Quản trị Hub an toàn, tuyệt đối không nhảy về POS
-                    closeCurrentSettingsModalAndReturnHub();
+                    completeSave(false);
                 }
                 window.saveAllSettingsMinhQuang = saveAllSettingsMinhQuang;
 
@@ -578,6 +603,17 @@
                     }
                 }
                 window.openSettings = openSettings;
+
+                // Bảo đảm API mở modal luôn có sẵn cho cả inline HTML onclick và code JS
+                function ensureSettingsModalApi() {
+                    window.openSettings = window.openSettings || openSettings;
+                    window.openColumnConfigModal = window.openColumnConfigModal || openColumnConfigModal;
+                    window.openStoreConfigModal = window.openStoreConfigModal || openStoreConfigModal;
+                    window.openGSheetsSyncModal = window.openGSheetsSyncModal || openGSheetsSyncModal;
+                    window.closeCurrentSettingsModalAndReturnHub = window.closeCurrentSettingsModalAndReturnHub || closeCurrentSettingsModalAndReturnHub;
+                }
+                window.ensureSettingsModalApi = ensureSettingsModalApi;
+                ensureSettingsModalApi();
 
                 // --- HÀM QUẢN TRỊ CẤU HÌNH TRỢ LÝ AI & BRAIN RAG ---
                 function syncAdminAiSettingsUI() {

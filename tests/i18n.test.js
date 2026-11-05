@@ -21,6 +21,31 @@ function sourceValueKey(dictionaries, key) {
     return Object.keys(dictionaries.vi).find(candidate => dictionaries.vi[candidate] === sourceValue) || key;
 }
 
+function getStaticUiTextValues(fileName) {
+    const source = fs.readFileSync(path.join(root, fileName), 'utf8')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<(?:style|script)\b[^>]*>[\s\S]*?<\/(?:style|script)>/gi, '');
+    const values = new Set();
+    const decodeHtml = value => value
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&bull;/g, '•')
+        .replace(/&rarr;/g, '→')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code)));
+
+    for (const match of source.matchAll(/\b(?:placeholder|title|aria-label|alt)="([^"]*)"/g)) {
+        values.add(decodeHtml(match[1]).replace(/\s+/g, ' ').trim());
+    }
+    for (const match of source.matchAll(/>([^<>]+)</g)) {
+        values.add(decodeHtml(match[1]).replace(/\s+/g, ' ').trim());
+    }
+    return [...values].filter(value => /[A-Za-z\u00c0-\u024f]/.test(value));
+}
+
 function createElement(attributes = {}) {
     const values = new Map(Object.entries(attributes));
     return {
@@ -228,7 +253,23 @@ test('all embedded dictionaries parse and cover the login and mobile UI keys', (
         language,
         readDictionary(language)
     ]));
+    const updatedVietnameseHubLabels = {
+        hub_employees: 'Quản Lý Nhân Sự & Phân Quyền ERP',
+        hub_sales: 'Quản Lý Hàng Bán & Công Nợ AR',
+        hub_purchase: 'Quản Lý Mua Hàng & Công Nợ AP',
+        hub_warehouse: 'Nghiệp vụ Quản Lý Kho & Vận Hành',
+        hub_accounting: 'Nghiệp vụ Tài Chính & Thu Chi',
+        hub_reports: 'Trung Tâm Báo Cáo & Phân Tích',
+        hub_promotions: 'Nghiệp vụ Khuyến Mãi & Marketing',
+        hub_settings: 'Quản Trị Hệ Thống & Cài Đặt'
+    };
+    const vietnameseFallback = JSON.parse(fs.readFileSync(path.join(root, 'vi.json'), 'utf8'));
     const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+
+    for (const [key, value] of Object.entries(updatedVietnameseHubLabels)) {
+        assert.equal(dictionaries.vi[key], value, `i18n_vi.html has an incorrect ${key} label`);
+        assert.equal(vietnameseFallback[key], value, `vi.json has an incorrect ${key} label`);
+    }
 
     for (const language of languages) {
         assert.ok(Object.keys(dictionaries[language]).length > 2500);
@@ -243,6 +284,11 @@ test('all embedded dictionaries parse and cover the login and mobile UI keys', (
         )) {
             assert.equal(fallback[key], dictionaries[language][key], `${language}.json is missing ${key}`);
         }
+        assert.deepEqual(
+            fallback.festive_view_labels,
+            dictionaries[language].festive_view_labels,
+            `${language}.json is missing Festive view labels`
+        );
     }
 
     assert.deepEqual(
@@ -698,6 +744,38 @@ test('expiry control labels, forms, and dynamic counts translate in every langua
     }
 });
 
+test('all static labels in Festive and expiry views resolve through the translation dictionaries', async () => {
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const { i18n } = createI18nHarness(dictionaries, []);
+    await i18n.init();
+    const userValues = new Set(['Phú Nguyễn', 'ADMIN']);
+
+    for (const file of ['view_festive_warehouse.html', 'view_expiry_control.html']) {
+        const values = getStaticUiTextValues(file).filter(value => !userValues.has(value));
+        const missing = values.filter(value => !i18n.findTranslationKey(value) && !i18n.findTranslationTemplate(value));
+        assert.deepEqual(missing, [], `${file} has labels without translations:\n${missing.join('\n')}`);
+
+        for (const value of values) {
+            const key = i18n.findTranslationKey(value);
+            const template = key ? null : i18n.findTranslationTemplate(value);
+            const sourceKey = key || template.key;
+            const params = template ? template.params : {};
+            for (const language of languages) {
+                i18n.setLanguage(language);
+                assert.equal(
+                    i18n.translateMessage(value),
+                    i18n.t(sourceKey, params),
+                    `${language} did not translate "${value}" from ${file}`
+                );
+            }
+            i18n.setLanguage('vi');
+        }
+    }
+});
+
 test('dashboard hub labels and interpolated values translate in every language', async () => {
     const dictionaries = Object.fromEntries(languages.map(language => [
         language,
@@ -1046,6 +1124,32 @@ test('literal i18n calls and dynamically added dashboard text update when the fl
     i18n.setLanguage('fr');
     assert.equal(tokenLabel.childNodes[0].nodeValue, dictionaries.fr.pos.discount.title);
     assert.equal(dynamicContent.childNodes[0].nodeValue, dictionaries.fr.bat_dau_ban_hang_ngay);
+});
+
+test('textarea placeholders translate in every language', async () => {
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const textarea = createElement({
+        'data-i18n-placeholder': 'hoi_ve_san_pham_gia_ban_kho_date_workflow'
+    });
+    textarea.tagName = 'TEXTAREA';
+    const { i18n } = createI18nHarness(dictionaries, [textarea]);
+
+    await i18n.init();
+    assert.equal(
+        textarea.getAttribute('placeholder'),
+        dictionaries.vi.hoi_ve_san_pham_gia_ban_kho_date_workflow
+    );
+
+    for (const language of ['en', 'fr']) {
+        i18n.setLanguage(language);
+        assert.equal(
+            textarea.getAttribute('placeholder'),
+            dictionaries[language].hoi_ve_san_pham_gia_ban_kho_date_workflow
+        );
+    }
 });
 
 test('dashboard, POS, retail POS, movement, and detention static labels change with the language flag', async () => {

@@ -233,11 +233,21 @@ test('employee access is restricted to assigned branches and generated IDs use S
     const { context, spreadsheet } = createHarness();
     spreadsheet.addUser('branchManager', 'manager', 'RGSTBP', 'RGSTBP', 'StrongManagerPass!2026');
     spreadsheet.addUser('otherBranchStaff', 'staff', 'RGSHN', 'RGSHN', 'StrongStaffPass!2026');
+    spreadsheet.addUser('sharedAccessStaff', 'staff', 'RGSHN', 'RGSTBP', 'StrongStaffPass!2026');
     const token = context.createPurchaseSession_('branchManager');
 
     const result = context.getEmployeesFullData(token);
     assert.equal(result.success, true);
     assert.deepEqual(Array.from(result.employees, employee => employee.username), ['worker', 'branchManager']);
+    const sharedStoreUser = spreadsheet.getSheetByName('Users').rows.find(row => row[0] === 'sharedAccessStaff');
+    const deniedEdit = context.saveEmployeeFullData({
+        username: 'sharedAccessStaff',
+        fullName: 'Changed Across Stores',
+        workStatus: 'Đang làm việc',
+        accountStatus: 'Đang sử dụng'
+    }, 'branchManager', token);
+    assert.equal(deniedEdit.success, false);
+    assert.equal(sharedStoreUser[7], 'sharedAccessStaff');
     assert.deepEqual(Array.from(result.stores, store => store.code), ['RGSTBP']);
     assert.deepEqual(Array.from(context.getStoreListFromConfig(token), store => store.code), ['RGSTBP']);
     assert.deepEqual(Array.from(context.getDeptListFromConfig(token)), ['RGSTBP']);
@@ -267,6 +277,43 @@ test('employee access is restricted to assigned branches and generated IDs use S
     assert.equal(created.success, true);
     assert.match(created.empId, /^NV\d{6}$/);
     assert.equal(spreadsheet.getSheetByName('Users').rows.at(-1)[1].startsWith('pbkdf2-sha256$'), true);
+
+    const updated = context.saveEmployeeFullData({
+        empId: created.empId,
+        username: 'newStaff',
+        fullName: 'Updated Staff',
+        role: 'staff',
+        store: 'RGSTBP',
+        allowedStores: 'RGSTBP',
+        workStatus: 'Đang làm việc',
+        accountStatus: 'Đang sử dụng'
+    }, 'branchManager', token);
+    assert.equal(updated.success, true);
+    assert.equal(spreadsheet.getSheetByName('Users').rows.at(-1)[7], 'Updated Staff');
+});
+
+test('managers can soft-delete only staff whose primary store is in their scope', () => {
+    const { context, spreadsheet } = createHarness();
+    spreadsheet.addUser('branchManager', 'manager', 'RGSTBP', 'RGSTBP', 'StrongManagerPass!2026');
+    spreadsheet.addUser('branchStaff', 'staff', 'RGSTBP', 'RGSTBP', 'StrongStaffPass!2026');
+    spreadsheet.addUser('otherBranchStaff', 'staff', 'RGSHN', 'RGSTBP', 'StrongStaffPass!2026');
+    spreadsheet.addUser('branchAdmin', 'admin', 'RGSTBP', 'RGSTBP', 'StrongAdminPass!2026');
+    spreadsheet.addUser('adminStoreStaff', 'staff', 'RGSTBP', 'RGSTBP', 'StrongStaffPass!2026');
+    const token = context.createPurchaseSession_('branchManager');
+
+    const allowed = context.deleteEmployeeData('branchStaff', 'branchManager', token);
+    assert.equal(allowed.success, true);
+    assert.equal(spreadsheet.getSheetByName('Users').rows.find(row => row[0] === 'branchStaff')[14], 'Đã khóa');
+
+    const outOfScope = context.deleteEmployeeData('otherBranchStaff', 'branchManager', token);
+    assert.equal(outOfScope.success, false);
+    assert.match(outOfScope.message, /FORBIDDEN/);
+    assert.equal(spreadsheet.getSheetByName('Users').rows.find(row => row[0] === 'otherBranchStaff')[14], 'Đang sử dụng');
+
+    const adminToken = context.createPurchaseSession_('branchAdmin');
+    const adminDelete = context.deleteEmployeeData('adminStoreStaff', 'branchAdmin', adminToken);
+    assert.equal(adminDelete.success, true);
+    assert.equal(spreadsheet.getSheetByName('Users').rows.find(row => row[0] === 'adminStoreStaff')[14], 'Đã khóa');
 });
 
 test('legacy warehouse transfer APIs require the voucher workflow', () => {
@@ -436,16 +483,16 @@ test('warehouse timeline, schedule, export data, and status updates require toke
 });
 
 function configureShiftSheets(spreadsheet, weekStart = '2026-10-19') {
-    const list = spreadsheet.insertSheet('List');
-    list.appendRow(['Time Shift', 'Shift']);
-    list.appendRow(['OFF', 'O']);
-    list.appendRow(['AL', 'S3']);
-    list.appendRow(['PH', 'PH']);
-    list.appendRow(['CD', 'S3']);
-    list.appendRow(['UP', 'S3']);
-    list.appendRow(['6.00-14.00', 'S1']);
-    list.appendRow(['22.00-6.30', 'NS1']);
-    list.appendRow(['7.00-14.00', 'S3']);
+    const dataRoster = spreadsheet.insertSheet('Data Roster');
+    dataRoster.appendRow(['Time Shift', 'Shift']);
+    dataRoster.appendRow(['OFF', 'O']);
+    dataRoster.appendRow(['AL', 'S3']);
+    dataRoster.appendRow(['PH', 'PH']);
+    dataRoster.appendRow(['CD', 'S3']);
+    dataRoster.appendRow(['UP', 'S3']);
+    dataRoster.appendRow(['6.00-14.00', 'S1']);
+    dataRoster.appendRow(['22.00-6.30', 'NS1']);
+    dataRoster.appendRow(['7.00-14.00', 'S3']);
 
     const roster = spreadsheet.insertSheet('Roster');
     roster.appendRow(['SCHEDULE OF WEEK']);
@@ -473,35 +520,101 @@ function configureShiftSheets(spreadsheet, weekStart = '2026-10-19') {
     users.appendRow(employee);
     const secondEmployee = employee.slice();
     secondEmployee[0] = 'an005749';
+    secondEmployee[4] = 'RGSHN';
     secondEmployee[6] = 'AN005749';
     secondEmployee[7] = 'Nguyen Thi Y';
+    secondEmployee[36] = 'RGSHN';
     users.appendRow(secondEmployee);
-    return { list, roster };
+    return { dataRoster, roster };
 }
 
-test('employee shift schedule reads the List catalog and selected Roster week', () => {
+test('employee shift schedule reads the Data Roster catalog and selected Roster week', () => {
     const { context, spreadsheet } = createHarness();
-    const { roster } = configureShiftSheets(spreadsheet);
+    const { dataRoster, roster } = configureShiftSheets(spreadsheet);
+    const legacyList = spreadsheet.insertSheet('List');
+    legacyList.appendRow(['Time Shift', 'Shift']);
+    legacyList.appendRow(['6.00-14.00', 'LEGACY']);
     const token = context.createPurchaseSession_('an005747');
     const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
 
     assert.equal(result.success, true, result.message);
     assert.equal(result.data.catalog.length, 8);
+    assert.equal(result.data.catalog.find(item => item.value === '6.00-14.00').shiftCode, 'S1');
     assert.equal(result.data.catalog.find(item => item.value === '22.00-6.30').hours, 8.5);
     assert.equal(result.data.catalog.find(item => item.value === 'AL').hours, 0);
     assert.deepEqual(Array.from(result.data.dateColumns, item => item.key), [
         '2026-10-19', '2026-10-20', '2026-10-21', '2026-10-22', '2026-10-23', '2026-10-24', '2026-10-25'
     ]);
-    assert.deepEqual(Array.from(result.data.employees, item => item.employeeId), ['AN005747', 'AN005749']);
+    assert.deepEqual(Array.from(result.data.employees, item => item.employeeId), ['AN005747']);
+    assert.deepEqual(Array.from(result.data.stores, item => item.code), ['RGSTBP']);
+    assert.equal(result.data.defaultStore, 'RGSTBP');
     assert.equal(result.data.employees[0].shifts['2026-10-19'], '6.00-14.00');
     assert.equal(result.data.employees[0].shifts['2026-10-21'], 'OFF');
     assert.equal(roster.rows[5][2], '6.00-14.00');
+    assert.equal(dataRoster.rows[6][1], 'S1');
+});
+
+test('employee shift schedule finds Data Roster headers below a title row and normalizes whitespace', () => {
+    const { context, spreadsheet } = createHarness();
+    configureShiftSheets(spreadsheet);
+    const dataRoster = spreadsheet.getSheetByName('Data Roster');
+    dataRoster.rows.unshift(['Shift catalog title']);
+    dataRoster.rows[1] = ['Time\nShift', ' Shift '];
+    const token = context.createPurchaseSession_('an005747');
+
+    const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
+
+    assert.equal(result.success, true, result.message);
+    assert.equal(result.data.catalog.length, 8);
+    assert.equal(result.data.catalog[0].value, 'OFF');
+});
+
+test('employee shift schedule uses List only when Data Roster is absent', () => {
+    const { context, spreadsheet } = createHarness();
+    const { dataRoster } = configureShiftSheets(spreadsheet);
+    const legacyList = spreadsheet.insertSheet('List');
+    dataRoster.rows.forEach(row => legacyList.appendRow(row));
+    legacyList.rows[6][0] = '9.00-17.00';
+    spreadsheet.sheets.delete('Data Roster');
+    const token = context.createPurchaseSession_('an005747');
+
+    const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
+
+    assert.equal(result.success, true, result.message);
+    assert.ok(result.data.catalog.some(item => item.value === '9.00-17.00'));
+});
+
+test('employee shift schedule does not create a default catalog when both source sheets are missing', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('administrator');
+
+    const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
+
+    assert.equal(result.success, false);
+    assert.match(result.message, /Data Roster/);
+    assert.equal(spreadsheet.getSheetByName('Data Roster'), null);
+    assert.equal(spreadsheet.getSheetByName('List'), null);
+});
+
+test('employee shift schedule reports an invalid Data Roster instead of masking it with List', () => {
+    const { context, spreadsheet } = createHarness();
+    const { dataRoster } = configureShiftSheets(spreadsheet);
+    dataRoster.rows[0] = ['Invalid header', 'Shift'];
+    const legacyList = spreadsheet.insertSheet('List');
+    legacyList.appendRow(['Time Shift', 'Shift']);
+    legacyList.appendRow(['6.00-14.00', 'S1']);
+    const token = context.createPurchaseSession_('an005747');
+
+    const result = context.getEmployeeShiftSchedule(token, '2026-10-19');
+
+    assert.equal(result.success, false);
+    assert.match(result.message, /Data Roster/);
 });
 
 test('employee shift writes validate the batch and update only requested Roster cells', () => {
     const { context, spreadsheet } = createHarness();
     const { roster } = configureShiftSheets(spreadsheet);
-    const token = context.createPurchaseSession_('an005747');
+    const token = context.createPurchaseSession_('administrator');
     const before = roster.rows.map(row => row.slice());
     const invalid = context.saveEmployeeShiftSchedule(token, [
         { employeeId: 'AN005747', date: '2026-10-21', timeShift: 'INVALID' }
@@ -521,10 +634,28 @@ test('employee shift writes validate the batch and update only requested Roster 
     assert.equal(roster.rows[5][8], before[5][8]);
 });
 
-test('employee shift writes report partial failures instead of claiming success', () => {
+test('branch managers cannot load or save another store employee shift', () => {
     const { context, spreadsheet } = createHarness();
     const { roster } = configureShiftSheets(spreadsheet);
     const token = context.createPurchaseSession_('an005747');
+
+    const schedule = context.getEmployeeShiftSchedule(token, '2026-10-19');
+    assert.equal(schedule.success, true);
+    assert.deepEqual(Array.from(schedule.data.employees, employee => employee.employeeId), ['AN005747']);
+
+    const before = roster.rows.map(row => row.slice());
+    const save = context.saveEmployeeShiftSchedule(token, [
+        { employeeId: 'AN005749', date: '2026-10-21', timeShift: 'OFF' }
+    ]);
+    assert.equal(save.success, false);
+    assert.match(save.message, /FORBIDDEN/);
+    assert.deepEqual(roster.rows, before);
+});
+
+test('employee shift writes report partial failures instead of claiming success', () => {
+    const { context, spreadsheet } = createHarness();
+    const { roster } = configureShiftSheets(spreadsheet);
+    const token = context.createPurchaseSession_('administrator');
     const getRange = roster.getRange.bind(roster);
     let writeAttempts = 0;
     roster.getRange = function(row, column, rowCount, columnCount) {

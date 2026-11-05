@@ -15,11 +15,9 @@ const SYSTEM_ADMIN_ROLES_ = ['admin', 'superadmin'];
 function setupSystemBackend(token) {
   purchaseRequireActor_(token, SYSTEM_ADMIN_ROLES_);
   const ss = getPurchaseSpreadsheet_();
+  const configSheetExists = !!ss.getSheetByName('Config_System');
+  ensureSystemConfigSheet_();
   const sheets = [
-    {
-      name: 'Config_System',
-      headers: ['ConfigKey', 'ConfigValue', 'Group', 'Description', 'UpdatedAt', 'UpdatedBy']
-    },
     {
       name: 'AuditLog',
       headers: ['Id', 'Timestamp', 'User', 'Role', 'Action', 'Module', 'Detail', 'Level', 'ClientIp']
@@ -37,7 +35,7 @@ function setupSystemBackend(token) {
     }
   ];
 
-  const initialized = [];
+  const initialized = configSheetExists ? [] : ['Config_System'];
   sheets.forEach(s => {
     let sheet = ss.getSheetByName(s.name);
     if (!sheet) {
@@ -64,8 +62,7 @@ function setupSystemBackend(token) {
  */
 function systemGetConfigs(token) {
   purchaseRequireActor_(token);
-  const ss = getPurchaseSpreadsheet_();
-  const sheet = ss.getSheetByName('Config_System');
+  const sheet = ensureSystemConfigSheet_();
   if (!sheet || sheet.getLastRow() <= 1) {
     return { success: true, configs: {}, list: [] };
   }
@@ -75,14 +72,14 @@ function systemGetConfigs(token) {
   const list = [];
 
   for (let i = 1; i < data.length; i++) {
-    const k = String(data[i][0] || '').trim();
+    const k = String(data[i][1] || '').trim();
     if (!k) continue;
-    const v = data[i][1];
+    const v = data[i][2];
     configsMap[k] = v;
     list.push({
       configKey: k,
       configValue: v,
-      group: String(data[i][2] || 'Hệ thống').trim(),
+      group: String(data[i][0] || 'Hệ thống').trim(),
       description: String(data[i][3] || '').trim(),
       updatedAt: data[i][4] ? String(data[i][4]).trim() : '',
       updatedBy: String(data[i][5] || '').trim()
@@ -103,9 +100,8 @@ function systemSaveConfig(token, configKey, configValue, group, description) {
   const actor = purchaseRequireActor_(token, SYSTEM_ADMIN_ROLES_);
   if (!configKey) throw new Error('Vui lòng cung cấp khóa cấu hình (ConfigKey).');
 
-  const ss = getPurchaseSpreadsheet_();
   setupSystemBackend(token);
-  const sheet = ss.getSheetByName('Config_System');
+  const sheet = ensureSystemConfigSheet_();
 
   const key = String(configKey).trim();
   const nowStr = new Date().toISOString();
@@ -113,16 +109,16 @@ function systemSaveConfig(token, configKey, configValue, group, description) {
   let existingIndex = -1;
 
   for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0] || '').trim() === key) {
+    if (String(data[i][1] || '').trim() === key) {
       existingIndex = i + 1;
       break;
     }
   }
 
   const row = [
+    String(group || (existingIndex > 0 ? data[existingIndex - 1][0] : 'Hệ thống')).trim(),
     key,
     configValue !== undefined ? configValue : '',
-    String(group || (existingIndex > 0 ? data[existingIndex - 1][2] : 'Hệ thống')).trim(),
     String(description || (existingIndex > 0 ? data[existingIndex - 1][3] : '')).trim(),
     nowStr,
     actor.name || actor.email || 'Admin'

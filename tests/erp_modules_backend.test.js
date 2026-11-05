@@ -39,6 +39,10 @@ class MockRange {
     setValue(value) {
         this.setValues([[value]]);
     }
+
+    setFontWeight() { return this; }
+    setBackground() { return this; }
+    setFontColor() { return this; }
 }
 
 class MockSheet {
@@ -174,6 +178,7 @@ function createHarness() {
         LockService: {
             getScriptLock() {
                 return {
+                    waitLock() { return true; },
                     tryLock() { return true; },
                     releaseLock() {}
                 };
@@ -186,7 +191,8 @@ function createHarness() {
         Session: {
             getActiveUser() {
                 return { getEmail() { return 'admin@annam-gourmet.com'; } };
-            }
+            },
+            getScriptTimeZone() { return 'Asia/Ho_Chi_Minh'; }
         },
         Logger: { log() {} }
     };
@@ -533,7 +539,7 @@ test('Reports & BI backend: aggregations from live Sheet data without mocks', ()
     assert.ok(Array.isArray(branchRes.data));
 });
 
-test('Client module scripts (Sales, Accounting, Reports) parse and contain zero hardcoded mock arrays', () => {
+test('Client module scripts and Festive contract services validate expected behavior', async (t) => {
     const salesHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_sales.html'), 'utf8');
     const acctHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_accounting.html'), 'utf8');
     const rptHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_reports.html'), 'utf8');
@@ -573,6 +579,260 @@ test('Client module scripts (Sales, Accounting, Reports) parse and contain zero 
     ];
     expectedModals.forEach(modalId => {
         assert.ok(modalSalesHtml.includes(`id="${modalId}"`), `Modal ${modalId} should be defined in modal_sales.html`);
+    });
+
+    await t.test('Festive contracts persist order totals and enforce warehouse access on all contract APIs', () => {
+        const { context, spreadsheet } = createHarness();
+        const config = spreadsheet.getSheetByName('Config_Warehouse');
+        config.getRange(1, 1, 1, 5).setValues([['Store Name', 'Dept', 'Warehouse', 'Site', 'Festive Warehouse']]);
+        config.getRange(2, 5).setValue('HAN_FESTIVE');
+        config.appendRow(['HCMC Store', 'RGSHN', 'HCMC Warehouse', 'HCM', 'HCM_FESTIVE']);
+        spreadsheet.addUser('hamper_hanoi', 'warehouse', 'RGSTBP', 'active', 'RGSTBP');
+        spreadsheet.addUser('hamper_hcm', 'warehouse', 'RGSHN', 'active', 'RGSHN');
+
+        const token = session(context, 'hamper_hanoi');
+        const warehouses = context.getFestiveContractWarehouses(token);
+        assert.equal(warehouses.success, true);
+        assert.deepEqual(Array.from(warehouses.warehouses, item => item.code), ['HAN_FESTIVE']);
+
+        const order = context.saveFestiveHamperOrder(token, {
+            orderNumber: 'SO-HAMPER-100',
+            customer: 'Customer One',
+            phone: '0900000000',
+            festiveWarehouse: 'HAN_FESTIVE',
+            grossAmount: 125000000,
+            discountAmount: 5000000,
+            items: [{ code: 'SKU1', name: 'Gift set', qty: 1 }],
+            stockAvailable: true
+        });
+        assert.equal(order.success, true, order.message);
+        assert.equal(order.order.netAmount, 120000000);
+        const orders = context.getFestiveOrders(token, 'HAN_FESTIVE');
+        assert.equal(orders.success, true);
+        assert.equal(orders.orders[0].grossAmount, 125000000);
+        assert.equal(orders.orders[0].discountAmount, 5000000);
+
+        const parties = {
+            partyA: {
+                name: 'Seller', representative: 'Rep A', position: 'Manager', address: 'Address A',
+                taxCode: 'A-TAX', authorization: 'Authorization A', bankAccountHolder: 'Seller Ltd',
+                bankName: 'Sample Bank', bankAccountNumber: '123456'
+            },
+            partyB: { name: 'Customer One', representative: 'Rep B', buyerName: 'Buyer B', position: 'Director', address: 'Address B', taxCode: 'B-TAX' }
+        };
+        const saved = context.saveFestiveContract(token, Object.assign({
+            contractNumber: 'HD-HN-100',
+            contractDate: '2026-11-05',
+            festiveWarehouse: 'HAN_FESTIVE',
+            sourceOrderNumber: 'SO-HAMPER-100',
+            advancePercent: 50,
+            penaltyPercent: 8,
+            terms: [{ titleVi: 'Giao hàng', titleEn: 'Delivery', textVi: 'Giao đủ hàng', textEn: 'Deliver all goods' }]
+        }, parties));
+        assert.equal(saved.success, true, saved.message);
+        assert.equal(saved.contract.contractAmount, 120000000);
+        assert.equal(saved.contract.advanceAmount, 60000000);
+        assert.equal(saved.contract.balanceAmount, 60000000);
+        assert.equal(saved.contract.sourceOrderNumber, 'SO-HAMPER-100');
+        assert.equal(saved.contract.partyA.bankAccountNumber, '123456');
+        assert.equal(saved.contract.partyB.taxCode, 'B-TAX');
+        assert.equal(saved.contract.partyB.buyerName, 'Buyer B');
+
+        const hcmToken = session(context, 'hamper_hcm');
+        const crossWarehouseContract = context.getFestiveContract(hcmToken, saved.contract.contractId);
+        assert.equal(crossWarehouseContract.success, false);
+        assert.match(crossWarehouseContract.message, /FORBIDDEN/);
+        const crossWarehouseAppendices = context.getFestiveContractAppendices(hcmToken, saved.contract.contractId);
+        assert.equal(crossWarehouseAppendices.success, false);
+        const crossWarehouseList = context.getFestiveContracts(token, 'HCM_FESTIVE');
+        assert.equal(crossWarehouseList.success, false);
+        assert.match(crossWarehouseList.message, /FORBIDDEN/);
+
+        const forbiddenOrder = context.saveFestiveHamperOrder(token, {
+            customer: 'Customer Two',
+            festiveWarehouse: 'HCM_FESTIVE',
+            grossAmount: 1000,
+            discountAmount: 0,
+            items: [{ code: 'SKU2', qty: 1 }]
+        });
+        assert.equal(forbiddenOrder.success, false);
+        assert.match(forbiddenOrder.message, /FORBIDDEN/);
+
+        const manual = context.saveFestiveContract(token, {
+            contractNumber: 'HD-HN-MANUAL',
+            contractDate: '2026-11-05',
+            festiveWarehouse: 'HAN_FESTIVE',
+            customer: 'Manual Customer',
+            contractAmount: 1234567,
+            advancePercent: 33.33,
+            penaltyPercent: 8,
+            partyA: parties.partyA,
+            partyB: parties.partyB,
+            terms: [{ textVi: 'Điều khoản', textEn: 'Terms' }]
+        });
+        assert.equal(manual.success, true);
+        assert.equal(manual.contract.contractAmount, 1234567);
+        assert.equal(manual.contract.advanceAmount, 411481);
+        assert.equal(manual.contract.balanceAmount, 823086);
+        const duplicate = context.saveFestiveContract(token, {
+            contractNumber: 'HD-HN-MANUAL',
+            contractDate: '2026-11-05',
+            festiveWarehouse: 'HAN_FESTIVE',
+            customer: 'Manual Customer',
+            contractAmount: 100,
+            advancePercent: 50,
+            penaltyPercent: 8,
+            partyA: parties.partyA,
+            partyB: parties.partyB,
+            terms: [{ textVi: 'Điều khoản', textEn: 'Terms' }]
+        });
+        assert.equal(duplicate.success, false);
+        assert.match(duplicate.message, /DUPLICATE/);
+
+        const appendix = context.saveFestiveContractAppendix(token, {
+            contractId: saved.contract.contractId,
+            appendixNumber: 'HD-HN-100-PL1',
+            appendixDate: '2026-11-06',
+            revisedAmount: 130000000,
+            terms: [{ titleVi: 'Điều chỉnh', titleEn: 'Adjustment', textVi: 'Tăng giá trị', textEn: 'Increase value' }]
+        });
+        assert.equal(appendix.success, true);
+        const appendices = context.getFestiveContractAppendices(token, saved.contract.contractId);
+        assert.equal(appendices.success, true);
+        assert.equal(appendices.appendices[0].revisedAmount, 130000000);
+
+        assert.equal(context.festiveContractAmountToWords_(0, 'vi'), 'Không đồng');
+        assert.equal(context.festiveContractAmountToWords_(125, 'en'), 'One Hundred Twenty Five dong');
+        assert.match(context.festiveContractAmountToWords_(125000, 'vi'), /Một trăm hai mươi lăm nghìn đồng/);
+        assert.match(context.festiveContractAmountToWords_(125000, 'en'), /One Hundred Twenty Five Thousand dong/);
+
+        const generatedDocs = [];
+        const generatedFiles = new Map();
+        const sourceFiles = [];
+        let nextFileId = 0;
+        let failConversion = false;
+        context.DocumentApp = {
+            ParagraphHeading: { HEADING1: 'HEADING1', HEADING2: 'HEADING2', TITLE: 'TITLE' },
+            create(name) {
+                const doc = {
+                    id: `DOC-${generatedDocs.length + 1}`,
+                    name,
+                    paragraphs: [],
+                    tables: [],
+                    getBody() {
+                        return {
+                            clear() { doc.paragraphs = []; doc.tables = []; return this; },
+                            setMarginTop() { return this; },
+                            setMarginBottom() { return this; },
+                            setMarginLeft() { return this; },
+                            setMarginRight() { return this; },
+                            appendParagraph(text) {
+                                doc.paragraphs.push(String(text));
+                                return { setHeading() { return this; } };
+                            },
+                            appendTable(rows) { doc.tables.push(rows); }
+                        };
+                    },
+                    getId() { return this.id; },
+                    saveAndClose() {}
+                };
+                generatedDocs.push(doc);
+                return doc;
+            }
+        };
+        context.DriveApp = {
+            createFile(blob) {
+                const id = `FILE-${++nextFileId}`;
+                const file = {
+                    id,
+                    blob,
+                    trashed: false,
+                    getId() { return id; },
+                    getUrl() { return `https://drive.google.test/${id}`; },
+                    isTrashed() { return this.trashed; },
+                    setTrashed(value) { this.trashed = value; }
+                };
+                generatedFiles.set(id, file);
+                return file;
+            }
+        };
+        context.DriveApp.getFileById = function(id) {
+            const output = generatedFiles.get(id);
+            if (output) return output;
+            const source = {
+                getAs(contentType) {
+                    if (failConversion) throw new Error('conversion failed');
+                    return {
+                        contentType,
+                        setName(name) { this.name = name; return this; }
+                    };
+                },
+                setTrashed(value) { this.trashed = value; }
+            };
+            sourceFiles.push(source);
+            return source;
+        };
+
+        const forbiddenExport = context.exportFestiveContract(hcmToken, saved.contract.contractId, 'DOCX');
+        assert.equal(forbiddenExport.success, false);
+        assert.equal(generatedDocs.length, 0);
+        const wordExport = context.exportFestiveContract(token, saved.contract.contractId, 'DOCX');
+        assert.equal(wordExport.success, true, wordExport.message);
+        assert.match(generatedDocs[0].paragraphs.join(' '), /One Hundred Twenty Million dong/);
+        assert.match(generatedDocs[0].paragraphs.join(' '), /Một trăm hai mươi triệu đồng/);
+        assert.match(generatedDocs[0].paragraphs.join(' '), /ARTICLE 1: SCOPE OF THE AGREEMENT/);
+        assert.match(generatedDocs[0].paragraphs.join(' '), /ARTICLE 7: PENALTIES AND INDEMNIFICATION/);
+        assert.ok(generatedDocs[0].tables.some(rows => rows.some(row => row.includes('123456'))));
+        assert.ok(generatedDocs[0].tables.some(rows => rows.some(row => row.includes('Buyer B'))));
+        assert.ok(generatedFiles.get(wordExport.fileId).blob.contentType.includes('wordprocessingml'));
+        assert.equal(sourceFiles[0].trashed, true);
+        const pdfExport = context.exportFestiveContract(token, saved.contract.contractId, 'PDF');
+        assert.equal(pdfExport.success, true);
+        assert.equal(generatedFiles.get(pdfExport.fileId).blob.contentType, 'application/pdf');
+        assert.equal(sourceFiles[1].trashed, true);
+        const appendixExport = context.exportFestiveContractAppendix(token, appendix.appendix.appendixId, 'DOCX');
+        assert.equal(appendixExport.success, true, appendixExport.message);
+        assert.match(generatedDocs[2].paragraphs.join(' '), /This Annex is based on Agreement No\. HD-HN-100/);
+        assert.match(generatedDocs[2].paragraphs.join(' '), /ARTICLE 2: VALIDITY OF THE CONTRACT ANNEX/);
+        assert.equal(sourceFiles[2].trashed, true);
+        failConversion = true;
+        const failedExport = context.exportFestiveContract(token, manual.contract.contractId, 'DOCX');
+        assert.equal(failedExport.success, false);
+        assert.match(failedExport.message, /conversion failed/);
+        assert.equal(sourceFiles[3].trashed, true);
+    });
+
+    await t.test('Legacy Hamper order can be completed with totals before contract creation', () => {
+        const { context, spreadsheet } = createHarness();
+        const config = spreadsheet.getSheetByName('Config_Warehouse');
+        config.getRange(1, 1, 1, 5).setValues([['Store Name', 'Dept', 'Warehouse', 'Site', 'Festive Warehouse']]);
+        config.getRange(2, 5).setValue('HAN_FESTIVE');
+        spreadsheet.addUser('hamper_hanoi', 'warehouse', 'RGSTBP', 'active', 'RGSTBP');
+        const token = session(context, 'hamper_hanoi');
+        const orderSheet = context.getFestiveOrdersSheet_();
+        orderSheet.appendRow([
+            'SO-LEGACY', '2026-10-01', 'Legacy Customer', '0900000000', 'HAN_FESTIVE',
+            1, 0, 'AVAILABLE', 'RESERVED', '[{"code":"SKU","qty":1}]', '', '2026-10-01',
+            '', '', '', '', ''
+        ]);
+        const payload = {
+            contractNumber: 'HD-LEGACY-1',
+            contractDate: '2026-11-05',
+            festiveWarehouse: 'HAN_FESTIVE',
+            sourceOrderNumber: 'SO-LEGACY',
+            orderGrossAmount: 5000000,
+            orderDiscountAmount: 500000,
+            advancePercent: 50,
+            penaltyPercent: 8,
+            partyA: { name: 'Seller', representative: 'A', position: 'Manager', address: 'A address' },
+            partyB: { name: 'Buyer', representative: 'B', position: 'Director', address: 'B address' },
+            terms: [{ textVi: 'Điều khoản', textEn: 'Terms' }]
+        };
+        const saved = context.saveFestiveContract(token, payload);
+        assert.equal(saved.success, true);
+        assert.equal(saved.contract.contractAmount, 4500000);
+        const storedOrder = orderSheet.getRange(2, 16, 1, 2).getValues()[0];
+        assert.deepEqual(storedOrder, [5000000, 500000]);
     });
 
     // Verify zero prompt() and confirm() dialogs in sales client script
@@ -814,6 +1074,26 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     assert.ok(Array.isArray(storeCfgs.data));
 });
 
+test('System configuration: ERP and admin backends share and migrate the Config_System schema', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+    const configSheet = spreadsheet.insertSheet('Config_System');
+    configSheet.appendRow(['ConfigKey', 'ConfigValue', 'Group', 'Description', 'UpdatedAt', 'UpdatedBy']);
+    configSheet.appendRow(['companyName', 'Legacy Company', 'Company', 'Existing setting', '2026-01-01', 'legacy-admin']);
+
+    context.setupSystemBackend(adminToken);
+    assert.equal(context.getSystemConfig().companyName, 'Legacy Company');
+    assert.equal(context.systemGetConfigs(adminToken).configs.companyName, 'Legacy Company');
+
+    const savedByErp = context.saveSystemConfig({ companyName: 'Updated Company' });
+    assert.equal(savedByErp.success, true);
+    assert.equal(context.systemGetConfigs(adminToken).configs.companyName, 'Updated Company');
+
+    const savedByAdmin = context.systemSaveConfig(adminToken, 'vatRate', '5%', 'Operations', 'Default VAT rate');
+    assert.equal(savedByAdmin.success, true);
+    assert.equal(context.getSystemConfig().vatRate, '5%');
+});
+
 test('Retail POS backend additions: transaction query and daily sales reporting', () => {
     const { context, spreadsheet } = createHarness();
     const adminToken = session(context, 'admin');
@@ -874,4 +1154,3 @@ test('Client module scripts (Settings, POS, Warehouse) parse cleanly with zero f
     assert.ok(!posScript.includes("ENT_SAMPLE_DIR"), 'ENT_SAMPLE_DIR must be eliminated');
     assert.ok(!whScript.includes("Đóng gói combo chưa được kết nối"), 'Warehouse hamper stub must be replaced by real production logic');
 });
-

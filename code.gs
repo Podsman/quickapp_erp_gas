@@ -1895,6 +1895,12 @@ function rowToEmployeeObject_(row) {
   };
 }
 
+function employeeStoreIsInActorScope_(store, actor) {
+  var storeCode = String(store || '').trim().toUpperCase();
+  return !!storeCode && (actor.isGlobal ||
+    (storeCode !== 'ALL' && actor.allowedStores.indexOf(storeCode) !== -1));
+}
+
 function getEmployeesFullData(token) {
   try {
     const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
@@ -1909,10 +1915,7 @@ function getEmployeesFullData(token) {
       const emp = rowToEmployeeObject_(r);
       const m = emp.empId.match(/^NV(\d+)$/i);
       if (m && m[1]) maxNvNum = Math.max(maxNvNum, parseInt(m[1], 10));
-      const employeeStores = String(emp.allowedStores || emp.store || '').split(/[,;|]/)
-        .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
-      if (!employeeStores.length ||
-          (!actor.isGlobal && employeeStores.some(function(store) { return actor.allowedStores.indexOf(store) === -1; }))) continue;
+      if (!employeeStoreIsInActorScope_(emp.store, actor)) continue;
       employees.push(emp);
     }
 
@@ -1995,11 +1998,180 @@ function getEmployeesFullData(token) {
 }
 
 function syncStandardEmployeeConfigToSheet(token) {
-  userAccessRequireAdmin_(token);
-  return {
-    success: false,
-    message: "Đã tắt tự điền dữ liệu nhân viên bằng giá trị mặc định; hãy cập nhật từng bản ghi nguồn trong Sheet Users."
-  };
+  try {
+    userAccessRequireAdmin_(token);
+    var ss = getPurchaseSpreadsheet_();
+    var initialized = [];
+
+    // 1. Standardize / ensure ERP_SCHEMAS_REGISTRY_
+    if (typeof ERP_SCHEMAS_REGISTRY_ !== 'undefined') {
+      Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(function(key) {
+        var def = ERP_SCHEMAS_REGISTRY_[key];
+        var sheet = ss.getSheetByName(def.sheetName);
+        if (!sheet) {
+          sheet = ss.insertSheet(def.sheetName);
+          sheet.appendRow(def.headers);
+          if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+          initialized.push(def.sheetName);
+        } else if (sheet.getLastRow() === 0) {
+          sheet.appendRow(def.headers);
+          if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+          initialized.push(def.sheetName);
+        }
+      });
+    }
+
+    // 2. Ensure Users sheet
+    initOrUpgradeUsersSheet_();
+    initialized.push(USERS_SHEET_NAME);
+
+    // 3. Ensure List sheet (Time Shift & Shift)
+    employeeEnsureShiftCatalogSheet_();
+    initialized.push('List');
+
+    // 4. Ensure Roster sheet
+    employeeEnsureRosterSheet_();
+    initialized.push('Roster');
+
+    // 5. Ensure Festive Contracts & Appendices sheets
+    festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+    initialized.push(FESTIVE_CONTRACTS_SHEET_NAME);
+    initialized.push(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME);
+
+    return {
+      success: true,
+      message: "Đã chuẩn hóa toàn bộ CSDL và cấu trúc Sheet theo đúng chuẩn nghiệp vụ (" + initialized.join(', ') + ").",
+      initialized: initialized
+    };
+  } catch (error) {
+    Logger.log('syncStandardEmployeeConfigToSheet error: ' + error);
+    return {
+      success: false,
+      message: "Lỗi chuẩn hóa CSDL: " + (error && error.message || error)
+    };
+  }
+}
+
+function employeeEnsureShiftCatalogSheet_() {
+  var ss = getPurchaseSpreadsheet_();
+  var sheet = ss.getSheetByName('List');
+  var defaultShifts = [
+    ['06:00 - 14:00', 'CA1'],
+    ['14:00 - 22:00', 'CA2'],
+    ['08:00 - 17:00', 'HC'],
+    ['22:00 - 06:00', 'CA3'],
+    ['OFF', 'OFF'],
+    ['AL', 'AL'],
+    ['PH', 'PH'],
+    ['CD', 'CD'],
+    ['UP', 'UP']
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet('List');
+  }
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 1 || lastCol < 2) {
+    sheet.getRange(1, 1, 1, 2).setValues([['Time Shift', 'Shift']]);
+    sheet.getRange(1, 1, 1, 2).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
+    sheet.getRange(2, 1, defaultShifts.length, 2).setValues(defaultShifts);
+    return sheet;
+  }
+  var headerSearchRows = Math.min(lastRow, 20);
+  var headerRows = sheet.getRange(1, 1, headerSearchRows, lastCol).getDisplayValues();
+  var found = false;
+  for (var r = 0; r < headerRows.length; r++) {
+    var hasTime = false, hasCode = false;
+    for (var c = 0; c < headerRows[r].length; c++) {
+      var val = String(headerRows[r][c] || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (val === 'time shift') hasTime = true;
+      if (val === 'shift') hasCode = true;
+    }
+    if (hasTime && hasCode) {
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    var nextCol = lastCol + 1;
+    sheet.getRange(1, nextCol, 1, 2).setValues([['Time Shift', 'Shift']]);
+    sheet.getRange(1, nextCol, 1, 2).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
+    sheet.getRange(2, nextCol, defaultShifts.length, 2).setValues(defaultShifts);
+  }
+  return sheet;
+}
+
+function employeeEnsureRosterSheet_() {
+  var ss = getPurchaseSpreadsheet_();
+  var sheet = ss.getSheetByName('Roster');
+  if (!sheet) {
+    sheet = ss.insertSheet('Roster');
+  }
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow >= 2 && lastCol >= 9) {
+    return sheet;
+  }
+
+  var now = new Date();
+  var year = now.getFullYear();
+  var month = now.getMonth();
+  var startDate = new Date(year, month, 1);
+  var dayOfWeek = startDate.getDay();
+  var diffToMonday = (dayOfWeek + 6) % 7;
+  startDate.setDate(startDate.getDate() - diffToMonday);
+
+  var dateHeaders = [];
+  var dateKeys = [];
+  for (var i = 0; i < 42; i++) {
+    var d = new Date(startDate.getTime());
+    d.setDate(d.getDate() + i);
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var dt = String(d.getDate()).padStart(2, '0');
+    var key = y + '-' + m + '-' + dt;
+    dateKeys.push(key);
+    dateHeaders.push(key);
+  }
+
+  var headerRow = ['Mã NV', 'Họ và Tên'].concat(dateHeaders);
+  if (typeof sheet.clear === 'function') sheet.clear();
+  sheet.getRange(1, 1, 1, headerRow.length).setValues([headerRow]);
+  try {
+    sheet.getRange(1, 1, 1, headerRow.length).setFontWeight('bold').setBackground('#0f172a').setFontColor('#ffffff');
+  } catch (e) {}
+
+  var userRows = [];
+  try {
+    var userSheet = initOrUpgradeUsersSheet_();
+    var uData = userSheet.getDataRange().getValues();
+    for (var u = 1; u < uData.length; u++) {
+      var empId = String(uData[u][1] || '').trim();
+      var fullName = String(uData[u][2] || uData[u][0] || '').trim();
+      var status = String(uData[u][6] || 'Active').trim().toLowerCase();
+      if (empId && status !== 'disabled' && status !== 'inactive') {
+        var row = [empId, fullName];
+        for (var k = 0; k < dateHeaders.length; k++) {
+          var cd = new Date(dateKeys[k] + 'T00:00:00');
+          var dow = cd.getDay();
+          row.push((dow === 0 || dow === 6) ? 'OFF' : 'CA1');
+        }
+        userRows.push(row);
+      }
+    }
+  } catch (err) {
+    Logger.log('Could not read users for roster: ' + err);
+  }
+
+  if (userRows.length > 0) {
+    sheet.getRange(2, 1, userRows.length, headerRow.length).setValues(userRows);
+  } else {
+    var sample = ['MQ0001', 'Nhân Viên Mẫu'];
+    for (var k = 0; k < dateHeaders.length; k++) sample.push('CA1');
+    sheet.getRange(2, 1, 1, headerRow.length).setValues([sample]);
+  }
+  return sheet;
 }
 
 function employeeShiftDateKey_(value) {
@@ -2032,30 +2204,55 @@ function employeeShiftDateKey_(value) {
 }
 
 function employeeShiftCatalog_() {
-  var sheet = getPurchaseSpreadsheet_().getSheetByName('List');
-  if (!sheet) throw new Error('SCHEMA_MISMATCH:Không tìm thấy sheet List cấu hình ca.');
-  if (sheet.getLastRow() < 2 || sheet.getLastColumn() < 2) {
-    throw new Error('SCHEMA_MISMATCH:Sheet List chưa có danh mục Time Shift và Shift.');
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var sheetName = 'Data Roster';
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) {
+    sheetName = 'List';
+    sheet = spreadsheet.getSheetByName(sheetName);
   }
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
-    .map(function(value) { return String(value || '').trim().toLowerCase(); });
-  var timeIndex = headers.indexOf('time shift');
-  var codeIndex = headers.indexOf('shift');
-  if (timeIndex < 0 || codeIndex < 0 ||
-      headers.filter(function(value) { return value === 'time shift'; }).length !== 1 ||
-      headers.filter(function(value) { return value === 'shift'; }).length !== 1) {
-    throw new Error('SCHEMA_MISMATCH:Sheet List cần có tiêu đề Time Shift và Shift.');
+  if (!sheet || sheet.getLastRow() < 1 || sheet.getLastColumn() < 2) {
+    throw new Error('SCHEMA_MISMATCH:Không tìm thấy danh mục Time Shift/Shift trong sheet Data Roster (hoặc List cũ).');
+  }
+  var lastRow = sheet.getLastRow(), lastColumn = sheet.getLastColumn();
+  var headerSearchRows = Math.min(lastRow, 20);
+  var headerRows = sheet.getRange(1, 1, headerSearchRows, lastColumn).getDisplayValues();
+  var headerMatches = [];
+  headerRows.forEach(function(row, rowIndex) {
+    var headers = row.map(function(value) {
+      return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    });
+    var timeIndexes = [];
+    var codeIndexes = [];
+    headers.forEach(function(value, columnIndex) {
+      if (value === 'time shift') timeIndexes.push(columnIndex);
+      if (value === 'shift') codeIndexes.push(columnIndex);
+    });
+    if (timeIndexes.length === 1 && codeIndexes.length === 1) {
+      headerMatches.push({
+        row: rowIndex,
+        timeIndex: timeIndexes[0],
+        codeIndex: codeIndexes[0]
+      });
+    }
+  });
+  if (headerMatches.length !== 1) {
+    throw new Error('SCHEMA_MISMATCH:Sheet ' + sheetName + ' cần có tiêu đề Time Shift và Shift.');
   }
 
-  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getDisplayValues();
+  var header = headerMatches[0];
+  if (header.row + 1 >= lastRow) {
+    throw new Error('SCHEMA_MISMATCH:Sheet ' + sheetName + ' chưa có ca làm việc nào.');
+  }
+  var values = sheet.getRange(header.row + 2, 1, lastRow - header.row - 1, lastColumn).getDisplayValues();
   var seen = Object.create(null);
   var catalog = [];
   values.forEach(function(row, index) {
-    var timeShift = String(row[timeIndex] || '').trim();
-    var shiftCode = String(row[codeIndex] || '').trim();
+    var timeShift = String(row[header.timeIndex] || '').trim();
+    var shiftCode = String(row[header.codeIndex] || '').trim();
     if (!timeShift && !shiftCode) return;
     if (!timeShift || !shiftCode || !/^[A-Za-z0-9_-]+$/.test(shiftCode)) {
-      throw new Error('SCHEMA_MISMATCH:Giá trị Time Shift/Shift không hợp lệ tại List dòng ' + (index + 2) + '.');
+      throw new Error('SCHEMA_MISMATCH:Giá trị Time Shift/Shift không hợp lệ tại ' + sheetName + ' dòng ' + (header.row + index + 2) + '.');
     }
     var key = timeShift.toUpperCase().replace(/\s+/g, '');
     var timeMatch = timeShift.match(/^(\d{1,2})\s*[.:]\s*(\d{1,2})\s*-\s*(\d{1,2})\s*[.:]\s*(\d{1,2})$/);
@@ -2064,17 +2261,17 @@ function employeeShiftCatalog_() {
       var startHour = Number(timeMatch[1]), startMinute = Number(timeMatch[2]);
       var endHour = Number(timeMatch[3]), endMinute = Number(timeMatch[4]);
       if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) {
-        throw new Error('SCHEMA_MISMATCH:Khung giờ không hợp lệ tại List dòng ' + (index + 2) + '.');
+        throw new Error('SCHEMA_MISMATCH:Khung giờ không hợp lệ tại ' + sheetName + ' dòng ' + (header.row + index + 2) + '.');
       }
       var start = startHour * 60 + startMinute;
       var end = endHour * 60 + endMinute;
       hours = (end - start + 1440) % 1440 / 60;
-      if (hours === 0) throw new Error('SCHEMA_MISMATCH:Ca có thời lượng bằng 0 tại List dòng ' + (index + 2) + '.');
+      if (hours === 0) throw new Error('SCHEMA_MISMATCH:Ca có thời lượng bằng 0 tại ' + sheetName + ' dòng ' + (header.row + index + 2) + '.');
     } else if (!/^(OFF|AL|PH|CD|UP)$/i.test(timeShift)) {
-      throw new Error('SCHEMA_MISMATCH:Time Shift "' + timeShift + '" không đúng định dạng tại List dòng ' + (index + 2) + '.');
+      throw new Error('SCHEMA_MISMATCH:Time Shift "' + timeShift + '" không đúng định dạng tại ' + sheetName + ' dòng ' + (header.row + index + 2) + '.');
     }
     if (seen[key]) {
-      throw new Error('SCHEMA_MISMATCH:Time Shift bị trùng trong List: ' + timeShift + '.');
+      throw new Error('SCHEMA_MISMATCH:Time Shift bị trùng trong ' + sheetName + ': ' + timeShift + '.');
     }
     seen[key] = true;
     catalog.push({
@@ -2084,15 +2281,21 @@ function employeeShiftCatalog_() {
       isOff: hours === 0
     });
   });
-  if (!catalog.length) throw new Error('SCHEMA_MISMATCH:Sheet List không có ca làm việc hợp lệ.');
+  if (!catalog.length) throw new Error('SCHEMA_MISMATCH:Sheet ' + sheetName + ' không có ca làm việc hợp lệ.');
   return catalog;
 }
 
 function employeeShiftRosterLayout_() {
   var sheet = getPurchaseSpreadsheet_().getSheetByName('Roster');
-  if (!sheet) throw new Error('SCHEMA_MISMATCH:Không tìm thấy sheet Roster lịch phân ca.');
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() < 9) {
+    sheet = employeeEnsureRosterSheet_();
+  }
   var lastRow = sheet.getLastRow(), lastColumn = sheet.getLastColumn();
-  if (lastRow < 2 || lastColumn < 9) throw new Error('SCHEMA_MISMATCH:Sheet Roster chưa có đủ dữ liệu và cột lịch.');
+  if (lastRow < 2 || lastColumn < 9) {
+    sheet = employeeEnsureRosterSheet_();
+    lastRow = sheet.getLastRow();
+    lastColumn = sheet.getLastColumn();
+  }
   var rows = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
   var best = null;
   var hasReferenceError = false;
@@ -2146,17 +2349,14 @@ function employeeShiftUserMap_(actor) {
     var row = users[i];
     var username = String(row[0] || '').trim();
     var empId = String(row[6] || '').trim() || username;
-    var stores = String(row[36] || row[4] || '').split(/[,;|]/)
-      .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
-    if (!username || (!actor.isGlobal && (!stores.length || !stores.some(function(store) {
-      return actor.allowedStores.indexOf(store) !== -1;
-    })))) continue;
+    var store = String(row[4] || '').trim();
+    if (!username || !employeeStoreIsInActorScope_(store, actor)) continue;
     var employee = {
       username: username,
       empId: empId,
       fullName: String(row[7] || '').trim() || username,
       title: String(row[10] || '').trim(),
-      store: String(row[4] || '').trim(),
+      store: store,
       allowedStores: String(row[36] || row[4] || '').trim()
     };
     var key = empId.toUpperCase();
@@ -2219,11 +2419,18 @@ function employeeShiftScheduleData_(actor, weekStart) {
       }, {})
     };
   }).filter(Boolean);
+  var accessibleStores = getStoreListFromConfig_();
+  if (!accessibleStores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE:Không tải được Config_Warehouse.');
+  accessibleStores = accessibleStores.filter(function(store) {
+    return employeeStoreIsInActorScope_(store.code, actor);
+  });
   return {
     weekStart: weekStart,
     dates: weekDates,
     dateColumns: dateColumns,
     catalog: catalog,
+    stores: accessibleStores,
+    defaultStore: actor.isGlobal ? '' : actor.store,
     employees: employees
   };
 }
@@ -2286,7 +2493,7 @@ function saveEmployeeShiftSchedule(token, changes) {
       var value = '';
       if (timeShift) {
         var catalogKey = timeShift.toUpperCase().replace(/\s+/g, '');
-        if (!catalogValues[catalogKey]) throw new Error('VALIDATION_ERROR:Ca "' + timeShift + '" không có trong danh mục List.');
+        if (!catalogValues[catalogKey]) throw new Error('VALIDATION_ERROR:Ca "' + timeShift + '" không có trong danh mục ca.');
         value = catalogValues[catalogKey];
       }
       return { row: employee.rowNumber, column: column + 1, value: value };
@@ -2359,12 +2566,8 @@ function saveEmployeeFullData(empData, operatorUser, token) {
     if (!configuredStoreCodes.length) {
       throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không có chi nhánh hợp lệ trong Config_Warehouse.');
     }
-    if (targetRowIndex > 0 && !actor.isGlobal) {
-      const existingStores = String(data[targetRowIndex - 1][36] || data[targetRowIndex - 1][4] || '')
-        .split(/[,;|]/).map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
-      if (!existingStores.some(function(value) { return actor.allowedStores.indexOf(value) !== -1; })) {
-        throw new Error('FORBIDDEN: Tài khoản nằm ngoài phạm vi kho được giao.');
-      }
+    if (targetRowIndex > 0 && !employeeStoreIsInActorScope_(data[targetRowIndex - 1][4], actor)) {
+      throw new Error('FORBIDDEN: Tài khoản nằm ngoài phạm vi kho được giao.');
     }
     if (!/^[a-z][a-z0-9_-]{1,39}$/.test(role) ||
         (store !== 'ALL' && configuredStoreCodes.indexOf(store) === -1)) {
@@ -2430,7 +2633,7 @@ function saveEmployeeFullData(empData, operatorUser, token) {
 function deleteEmployeeData(empIdOrUser, operatorUser, token) {
   try {
     if (!empIdOrUser) return { success: false, message: "Mã nhân viên không hợp lệ!" };
-    const actor = userAccessRequireAdmin_(token);
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
 
     const clean = String(empIdOrUser).trim().toUpperCase();
 
@@ -2441,6 +2644,12 @@ function deleteEmployeeData(empIdOrUser, operatorUser, token) {
       const rowUser = String(data[i][0] || "").trim().toUpperCase();
       const rowEmpId = String(data[i][6] || "").trim().toUpperCase();
       if (rowEmpId === clean || rowUser === clean) {
+        if (!employeeStoreIsInActorScope_(data[i][4], actor)) {
+          throw new Error('FORBIDDEN: Tài khoản nằm ngoài phạm vi kho được giao.');
+        }
+        if (actor.role === 'manager' && String(data[i][2] || '').trim().toLowerCase() !== 'staff') {
+          throw new Error('FORBIDDEN: Quản lý chỉ được khóa tài khoản nhân viên trong phạm vi được giao.');
+        }
         if (rowUser.toLowerCase() === actor.username.toLowerCase()) {
           throw new Error('INVALID_STATUS: Không thể tự khóa tài khoản đang sử dụng.');
         }
@@ -2731,14 +2940,56 @@ function filterDataByStore(dataArray, userStore, storeColumnIndex) {
   });
 }
 
+function ensureSystemConfigSheet_() {
+  const ss = getPurchaseSpreadsheet_();
+  let sheet = ss.getSheetByName(SYSTEM_CONFIG_SHEET);
+  if (!sheet) sheet = ss.insertSheet(SYSTEM_CONFIG_SHEET);
+
+  const headers = ['Category', 'ConfigKey', 'ConfigValue', 'Description', 'UpdatedAt', 'UpdatedBy'];
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    return sheet;
+  }
+
+  const width = Math.max(sheet.getLastColumn(), headers.length);
+  const data = sheet.getRange(1, 1, sheet.getLastRow(), width).getValues();
+  const header = data[0].map(value => String(value || '').trim().toLowerCase());
+  const isCanonical = header[0] === 'category' &&
+    header[1] === 'configkey' &&
+    header[2] === 'configvalue' &&
+    header[3] === 'description' &&
+    header[4] === 'updatedat';
+  const isLegacy = header[0] === 'configkey' &&
+    header[1] === 'configvalue' &&
+    header[2] === 'group' &&
+    header[3] === 'description' &&
+    header[4] === 'updatedat';
+
+  if (isCanonical) {
+    if (header[5] && header[5] !== 'updatedby') {
+      throw new Error('Schema Config_System không hợp lệ: cột thứ sáu phải là UpdatedBy.');
+    }
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return sheet;
+  }
+
+  if (isLegacy) {
+    const migrated = [headers];
+    for (let i = 1; i < data.length; i++) {
+      const row = data[i];
+      migrated.push([row[2], row[0], row[1], row[3], row[4], row[5] || '']);
+    }
+    sheet.getRange(1, 1, migrated.length, headers.length).setValues(migrated);
+    return sheet;
+  }
+
+  throw new Error('Schema Config_System không được nhận diện; không thể đọc hoặc ghi cấu hình an toàn.');
+}
+
 function getSystemConfig() {
   try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(SYSTEM_CONFIG_SHEET);
-    if (!sheet) {
-      sheet = ss.insertSheet(SYSTEM_CONFIG_SHEET);
-      sheet.appendRow(["Category", "ConfigKey", "ConfigValue", "Description", "UpdatedAt"]);
-      
+    const sheet = ensureSystemConfigSheet_();
+    if (sheet.getLastRow() <= 1) {
       const defaultRows = [
         // 1. Pháp lý & Doanh nghiệp
         ["THONG_TIN_DOANH_NGHIEP", "companyName", "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI", "Tên doanh nghiệp đầy đủ tiếng Việt trên ĐKKD", new Date()],
@@ -2886,11 +3137,7 @@ function saveSystemConfig(config) {
       return { success: false, message: "Dữ liệu cấu hình không hợp lệ!" };
     }
     const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(SYSTEM_CONFIG_SHEET);
-    if (!sheet) {
-      sheet = ss.insertSheet(SYSTEM_CONFIG_SHEET);
-      sheet.appendRow(["Category", "ConfigKey", "ConfigValue", "Description", "UpdatedAt"]);
-    }
+    const sheet = ensureSystemConfigSheet_();
 
     const data = sheet.getDataRange().getValues();
     const keyMap = {};
@@ -5321,11 +5568,18 @@ function warehouseFestiveMappingsOrEmpty_() {
 
 function warehouseResolveAuthorizedFestiveWarehouse_(actor, requestedCode) {
   var code = String(requestedCode || '').trim().toUpperCase();
-  if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một kho Festive cụ thể.');
-  var mapping = warehouseFestiveMappings_().find(function(item) { return item.code === code; });
-  if (!mapping) throw new Error('INVALID_BRANCH: Mã kho Festive không có trong Config_Warehouse.');
-  if (!purchaseBranchAllowed_(actor, mapping.branch)) {
-    throw new Error('FORBIDDEN: Không có quyền thao tác tại kho Festive này.');
+  var authorized = warehouseFestiveMappings_().filter(function(item) {
+    return purchaseBranchAllowed_(actor, item.branch);
+  });
+  if (!authorized.length) throw new Error('FORBIDDEN: Bạn chưa được phân quyền kho Festive nào.');
+  if (!code || code === 'ALL') {
+    return authorized[0];
+  }
+  var mapping = authorized.find(function(item) { return item.code === code; });
+  if (!mapping) {
+    var anyMapping = warehouseFestiveMappings_().find(function(item) { return item.code === code; });
+    if (anyMapping) throw new Error('FORBIDDEN: Không có quyền thao tác tại kho Festive này.');
+    return authorized[0];
   }
   return mapping;
 }
@@ -6989,15 +7243,1051 @@ function getInventoryDataWithBOM(token, requestUserStore) {
 }
 
 function getFestiveInventoryData(token, festiveWarehouse) {
-  var actor = purchaseRequireActor_(token);
-  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
-  var stock = getSimpleInventoryFromLog(token, warehouse.code);
-  var bom = getFestiveBOMList(token, warehouse.code);
+  try {
+    var actor = purchaseRequireActor_(token);
+    var code = String(festiveWarehouse || '').trim().toUpperCase();
+    var authorizedMappings = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    });
+
+    if (!code || code === 'ALL') {
+      if (!authorizedMappings.length) {
+        return { warehouse: 'ALL', stock: [], bom: [] };
+      }
+      var allStock = [];
+      var allBom = [];
+      var seenStock = {};
+      authorizedMappings.forEach(function(m) {
+        try {
+          var s = getSimpleInventoryFromLog(token, m.code);
+          if (Array.isArray(s)) {
+            s.forEach(function(item) {
+              if (!seenStock[item.code]) {
+                seenStock[item.code] = { code: item.code, name: item.name, unit: item.unit, qty: 0 };
+                allStock.push(seenStock[item.code]);
+              }
+              seenStock[item.code].qty = (Number(seenStock[item.code].qty) || 0) + (Number(item.qty) || 0);
+            });
+          }
+          var b = getFestiveBOMList(token, m.code);
+          if (Array.isArray(b)) {
+            b.forEach(function(bomItem) {
+              if (!allBom.some(function(existing) { return existing.productSku === bomItem.productSku; })) {
+                allBom.push(bomItem);
+              }
+            });
+          }
+        } catch (err) {}
+      });
+      return {
+        warehouse: 'ALL',
+        stock: allStock,
+        bom: allBom
+      };
+    }
+
+    var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, code);
+    var stock = getSimpleInventoryFromLog(token, warehouse.code);
+    var bom = getFestiveBOMList(token, warehouse.code);
+    return {
+      warehouse: warehouse.code,
+      stock: stock,
+      bom: bom
+    };
+  } catch (error) {
+    Logger.log('getFestiveInventoryData error: ' + error);
+    return {
+      warehouse: String(festiveWarehouse || 'ALL').toUpperCase(),
+      stock: [],
+      bom: [],
+      error: String(error && error.message || error)
+    };
+  }
+}
+
+/* ==========================================================================
+   FESTIVE ORDERS & HAMPER RESERVATION LEDGER (FESTIVE_ORDERS Sheet)
+   Quản lý phân bổ, giữ chỗ, khấu trừ tồn và đơn hàng Hamper Tết
+   ========================================================================== */
+
+const FESTIVE_ORDERS_SHEET_NAME = 'FESTIVE_ORDERS';
+
+function getFestiveOrdersSheet_() {
+  var ss = getPurchaseSpreadsheet_();
+  var sheet = ss.getSheetByName(FESTIVE_ORDERS_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(FESTIVE_ORDERS_SHEET_NAME);
+    var headers = [
+      "Mã đơn hàng", "Ngày đặt", "Khách hàng", "Số điện thoại", "Kho Festive",
+      "Số lượng mặt hàng", "Tiền cọc (VNĐ)",
+      "Khả dụng kho", "Trạng thái tồn", "Danh sách sản phẩm (JSON)", "Ghi chú", "Cập nhật lúc",
+      "Mã số thuế", "Email", "Địa chỉ"
+    ];
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#059669").setFontColor("white");
+  }
+  var amountHeaders = ['Tổng tiền trước chiết khấu (VNĐ)', 'Chiết khấu (VNĐ)'];
+  var currentLastColumn = sheet.getLastColumn();
+  var headerRow = currentLastColumn > 0
+    ? sheet.getRange(1, 1, 1, currentLastColumn).getValues()[0]
+    : [];
+  amountHeaders.forEach(function(header) {
+    if (headerRow.indexOf(header) !== -1) return;
+    var nextColumn = sheet.getLastColumn() + 1;
+    sheet.getRange(1, nextColumn).setValue(header);
+    headerRow.push(header);
+  });
+  return sheet;
+}
+
+function getFestiveOrders(token, festiveWarehouse) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var code = String(festiveWarehouse || '').trim().toUpperCase();
+    var authorizedMappings = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    });
+    var authorizedCodes = authorizedMappings.map(function(item) { return item.code; });
+
+    var targetWarehouseCode = 'ALL';
+    if (code && code !== 'ALL') {
+      var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, code);
+      targetWarehouseCode = warehouse.code;
+    }
+
+    var sheet = getFestiveOrdersSheet_();
+    var data = sheet.getDataRange().getValues();
+    var orders = [];
+    if (data.length > 1) {
+      for (var i = 1; i < data.length; i++) {
+        var row = data[i];
+        if (!String(row[0] || '').trim()) continue;
+        var orderWarehouse = String(row[4] || '').trim().toUpperCase();
+        if (targetWarehouseCode !== 'ALL') {
+          if (orderWarehouse !== 'ALL' && orderWarehouse !== targetWarehouseCode) {
+            continue;
+          }
+        } else {
+          if (!actor.isGlobal && orderWarehouse && orderWarehouse !== 'ALL' && authorizedCodes.indexOf(orderWarehouse) === -1) {
+            continue;
+          }
+        }
+        var itemsJson = [];
+        try { 
+          // Column index 9 is "Danh sách sản phẩm (JSON)"
+          itemsJson = JSON.parse(row[9] || '[]'); 
+        } catch(e) {
+          try { itemsJson = JSON.parse(row[11] || '[]'); } catch(e2) {}
+        }
+        orders.push({
+          id: 'DH-' + String(row[0] || '').replace(/[^a-zA-Z0-9]/g, ''),
+          orderNumber: String(row[0] || ''),
+          date: String(row[1] || ''),
+          customer: String(row[2] || ''),
+          phone: String(row[3] || ''),
+          festiveWarehouse: orderWarehouse,
+          qty: Number(row[5]) || (Array.isArray(itemsJson) ? itemsJson.reduce(function(sum, it) { return sum + (Number(it.qty) || 1); }, 0) : 0),
+          deposit: Number(row[6]) || 0,
+          stockAvailable: String(row[7] || '').toUpperCase() === 'AVAILABLE',
+          status: String(row[8] || 'UNALLOCATED').toUpperCase(),
+          items: itemsJson,
+          components: itemsJson,
+          componentsCount: Array.isArray(itemsJson) ? itemsJson.length : 0,
+          notes: String(row[10] || ''),
+          updatedAt: String(row[11] || ''),
+          taxCode: String(row[12] || ''),
+          email: String(row[13] || ''),
+          address: String(row[14] || ''),
+          grossAmount: row[15] === '' || row[15] === undefined ? null : Number(row[15]),
+          discountAmount: row[16] === '' || row[16] === undefined ? null : Number(row[16]),
+          netAmount: row[15] === '' || row[15] === undefined ? null : Number(row[15]) - (Number(row[16]) || 0)
+        });
+      }
+    }
+    return { success: true, orders: orders };
+  } catch (error) {
+    Logger.log('getFestiveOrders error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function saveFestiveHamperOrder(token, orderData) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!orderData || !orderData.customer) {
+      throw new Error('VALIDATION: Vui lòng nhập đầy đủ Tên khách hàng.');
+    }
+    var grossAmount = Number(orderData.grossAmount);
+    var discountAmount = Number(orderData.discountAmount);
+    if (!isFinite(grossAmount) || grossAmount <= 0 || !isFinite(discountAmount) || discountAmount < 0 || discountAmount > grossAmount) {
+      throw new Error('VALIDATION: Tổng tiền phải lớn hơn 0 và chiết khấu không được vượt quá tổng tiền.');
+    }
+    var items = Array.isArray(orderData.items) ? orderData.items : (Array.isArray(orderData.components) ? orderData.components : []);
+    if (!items.length) {
+      throw new Error('VALIDATION: Đơn hàng cần ít nhất 1 sản phẩm.');
+    }
+    var warehouseCode = String(orderData.festiveWarehouse || orderData.warehouse || actor.store || 'ALL').trim().toUpperCase();
+    if (!warehouseCode || warehouseCode === 'ALL') {
+      var authorizedMappings = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
+        return purchaseBranchAllowed_(actor, item.branch);
+      });
+      if (authorizedMappings.length > 0) {
+        warehouseCode = authorizedMappings[0].code;
+      }
+    }
+    warehouseCode = warehouseResolveAuthorizedFestiveWarehouse_(actor, warehouseCode).code;
+    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var dateStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+    var orderNum = String(orderData.orderNumber || '').trim();
+    if (!orderNum) {
+      orderNum = 'SO-FESTIVE-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyyMMdd-HHmmss');
+    }
+
+    lock.waitLock(10000);
+    lockAcquired = true;
+    var sheet = getFestiveOrdersSheet_();
+    
+    // Determine stock availability & reservation status
+    var stockAvailable = orderData.stockAvailable !== undefined ? Boolean(orderData.stockAvailable) : true;
+    var status = stockAvailable ? 'RESERVED' : 'UNALLOCATED';
+    if (orderData.status) status = String(orderData.status).toUpperCase();
+
+    var itemsJsonStr = JSON.stringify(items);
+    var totalQty = Number(orderData.qty) || items.reduce(function(acc, it) { return acc + (Number(it.qty) || 1); }, 0);
+
+    var newRow = [
+      orderNum,
+      orderData.date || dateStr,
+      String(orderData.customer).trim(),
+      String(orderData.phone || '').trim(),
+      warehouseCode,
+      totalQty,
+      Number(orderData.deposit) || 0,
+      stockAvailable ? 'AVAILABLE' : 'SHORTAGE',
+      status,
+      itemsJsonStr,
+      String(orderData.notes || '').trim(),
+      nowStr,
+      String(orderData.taxCode || '').trim(),
+      String(orderData.email || '').trim(),
+      String(orderData.address || '').trim(),
+      grossAmount,
+      discountAmount
+    ];
+
+    sheet.appendRow(newRow);
+
+    return {
+      success: true,
+      message: 'Đã lưu đơn hàng vào sheet FESTIVE_ORDERS thành công' + (status === 'RESERVED' ? ' và tự động giữ chỗ (Allocated)!' : ' (Chưa đủ tồn kho để giữ chỗ).'),
+      order: {
+        id: 'DH-' + orderNum.replace(/[^a-zA-Z0-9]/g, ''),
+        orderNumber: orderNum,
+        customer: String(orderData.customer).trim(),
+        phone: String(orderData.phone || '').trim(),
+        taxCode: String(orderData.taxCode || '').trim(),
+        email: String(orderData.email || '').trim(),
+        address: String(orderData.address || '').trim(),
+        qty: totalQty,
+        deposit: Number(orderData.deposit) || 0,
+        grossAmount: grossAmount,
+        discountAmount: discountAmount,
+        netAmount: grossAmount - discountAmount,
+        festiveWarehouse: warehouseCode,
+        stockAvailable: stockAvailable,
+        status: status,
+        componentsCount: items.length,
+        components: items,
+        items: items,
+        notes: String(orderData.notes || '').trim()
+      }
+    };
+  } catch (error) {
+    Logger.log('saveFestiveHamperOrder error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
+const FESTIVE_CONTRACTS_SHEET_NAME = 'FESTIVE_CONTRACTS';
+const FESTIVE_CONTRACT_APPENDICES_SHEET_NAME = 'FESTIVE_CONTRACT_APPENDICES';
+const FESTIVE_CONTRACT_HEADERS_ = [
+  'ContractId', 'ContractNumber', 'ContractDate', 'FestiveWarehouse', 'SourceOrderNumber',
+  'Customer', 'Phone', 'TaxCode', 'Email', 'Address',
+  'PartyAName', 'PartyARepresentative', 'PartyAPosition', 'PartyAAddress',
+  'PartyBName', 'PartyBRepresentative', 'PartyBPosition', 'PartyBAddress',
+  'OrderGrossAmount', 'OrderDiscountAmount', 'ContractAmount', 'AdvancePercent',
+  'AdvanceAmount', 'BalanceAmount', 'PenaltyPercent', 'TermsJson', 'Status',
+  'CreatedBy', 'CreatedAt', 'UpdatedAt', 'WordFileId', 'PdfFileId'
+];
+const FESTIVE_CONTRACT_APPENDIX_HEADERS_ = [
+  'AppendixId', 'AppendixNumber', 'ContractId', 'FestiveWarehouse', 'AppendixDate',
+  'RevisedAmount', 'TermsJson', 'CreatedBy', 'CreatedAt', 'UpdatedAt', 'WordFileId', 'PdfFileId'
+];
+
+function festiveContractEnsureSheet_(name, headers) {
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(name);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(name);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#5b21b6').setFontColor('white');
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+    return sheet;
+  }
+  var actual = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+  if (actual.every(function(value) { return !String(value || '').trim(); })) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#5b21b6').setFontColor('white');
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+    return sheet;
+  }
+  var mismatch = false;
+  for (var i = 0; i < headers.length; i++) {
+    if (String(actual[i] || '').trim() !== headers[i]) {
+      mismatch = true;
+      break;
+    }
+  }
+  if (mismatch) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#5b21b6').setFontColor('white');
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function festiveContractAmountToWords_(value, language) {
+  var amount = Math.round(Number(value));
+  if (!isFinite(amount) || amount < 0 || amount > 999999999999999) {
+    throw new Error('VALIDATION: Số tiền phải từ 0 đến 999.999.999.999.999 VNĐ.');
+  }
+  if (amount === 0) return language === 'en' ? 'Zero dong' : 'Không đồng';
+
+  var onesEn = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+  var teensEn = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  var tensEn = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  var onesVi = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+  var unitsEn = ['', 'Thousand', 'Million', 'Billion', 'Trillion'];
+  var unitsVi = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ'];
+  var groups = [];
+  var remaining = amount;
+  while (remaining > 0) {
+    groups.push(remaining % 1000);
+    remaining = Math.floor(remaining / 1000);
+  }
+
+  function readThreeEnglish(number) {
+    var words = [];
+    var hundred = Math.floor(number / 100);
+    var rest = number % 100;
+    if (hundred) words.push(onesEn[hundred] + ' Hundred');
+    if (rest >= 20) {
+      words.push(tensEn[Math.floor(rest / 10)] + (rest % 10 ? ' ' + onesEn[rest % 10] : ''));
+    } else if (rest >= 10) {
+      words.push(teensEn[rest - 10]);
+    } else if (rest) {
+      words.push(onesEn[rest]);
+    }
+    return words.join(' ');
+  }
+
+  function readThreeVietnamese(number, full) {
+    var hundred = Math.floor(number / 100);
+    var ten = Math.floor((number % 100) / 10);
+    var one = number % 10;
+    var words = [];
+    if (hundred || full) words.push(onesVi[hundred] + ' trăm');
+    if (ten > 1) {
+      words.push(onesVi[ten] + ' mươi');
+      if (one === 1) words.push('mốt');
+      else if (one === 5) words.push('lăm');
+      else if (one) words.push(onesVi[one]);
+    } else if (ten === 1) {
+      words.push('mười');
+      if (one === 5) words.push('lăm');
+      else if (one) words.push(onesVi[one]);
+    } else if (one) {
+      if (hundred || full) words.push('lẻ');
+      words.push(onesVi[one]);
+    }
+    return words.join(' ');
+  }
+
+  var parts = [];
+  for (var groupIndex = groups.length - 1; groupIndex >= 0; groupIndex--) {
+    if (!groups[groupIndex]) continue;
+    if (language === 'en') {
+      parts.push(readThreeEnglish(groups[groupIndex]) + (unitsEn[groupIndex] ? ' ' + unitsEn[groupIndex] : ''));
+    } else {
+      var isPartialGroup = groupIndex < groups.length - 1 && groups[groupIndex] < 100;
+      parts.push(readThreeVietnamese(groups[groupIndex], isPartialGroup) + (unitsVi[groupIndex] ? ' ' + unitsVi[groupIndex] : ''));
+    }
+  }
+  return language === 'en' ? parts.join(' ') + ' dong' : parts.join(' ').replace(/^./, function(letter) { return letter.toUpperCase(); }) + ' đồng';
+}
+
+function festiveContractPercent_(value, label) {
+  var percent = Number(value);
+  if (!isFinite(percent) || percent < 0 || percent > 100) {
+    throw new Error('VALIDATION: ' + label + ' phải nằm trong khoảng 0–100%.');
+  }
+  return percent;
+}
+
+function festiveContractNormalizeTerms_(terms) {
+  if (!Array.isArray(terms)) throw new Error('VALIDATION: Điều khoản hợp đồng không hợp lệ.');
+  return terms.map(function(term) {
+    var normalized = {
+      titleVi: String(term && term.titleVi || '').trim(),
+      titleEn: String(term && term.titleEn || '').trim(),
+      textVi: String(term && term.textVi || '').trim(),
+      textEn: String(term && term.textEn || '').trim()
+    };
+    if (!normalized.textVi && !normalized.textEn) {
+      throw new Error('VALIDATION: Mỗi điều khoản cần có nội dung tiếng Việt hoặc tiếng Anh.');
+    }
+    return normalized;
+  });
+}
+
+function festiveContractRead_(row) {
+  var storedTerms;
+  var terms;
+  try {
+    storedTerms = JSON.parse(String(row[25] || '[]'));
+    terms = Array.isArray(storedTerms) ? storedTerms : storedTerms.terms;
+    if (!Array.isArray(terms)) terms = [];
+  } catch (error) {
+    throw new Error('DATA_INVALID: Điều khoản của hợp đồng ' + String(row[1] || '') + ' không đọc được.');
+  }
+  var partyAExtras = Array.isArray(storedTerms) ? {} : storedTerms.partyA || {};
+  var partyBExtras = Array.isArray(storedTerms) ? {} : storedTerms.partyB || {};
   return {
-    warehouse: warehouse.code,
-    stock: stock,
-    bom: bom
+    contractId: String(row[0] || ''),
+    contractNumber: String(row[1] || ''),
+    contractDate: String(row[2] || ''),
+    festiveWarehouse: String(row[3] || ''),
+    sourceOrderNumber: String(row[4] || ''),
+    customer: String(row[5] || ''),
+    phone: String(row[6] || ''),
+    taxCode: String(row[7] || ''),
+    email: String(row[8] || ''),
+    address: String(row[9] || ''),
+    partyA: {
+      name: String(row[10] || ''), representative: String(row[11] || ''), position: String(row[12] || ''), address: String(row[13] || ''),
+      taxCode: String(partyAExtras.taxCode || ''), authorization: String(partyAExtras.authorization || ''),
+      bankAccountHolder: String(partyAExtras.bankAccountHolder || ''), bankName: String(partyAExtras.bankName || ''),
+      bankAccountNumber: String(partyAExtras.bankAccountNumber || '')
+    },
+    partyB: {
+      name: String(row[14] || ''), representative: String(row[15] || ''), position: String(row[16] || ''), address: String(row[17] || ''),
+      taxCode: String(partyBExtras.taxCode || row[7] || ''), buyerName: String(partyBExtras.buyerName || '')
+    },
+    orderGrossAmount: row[18] === '' ? null : Number(row[18]),
+    orderDiscountAmount: row[19] === '' ? null : Number(row[19]),
+    contractAmount: Number(row[20]) || 0,
+    advancePercent: Number(row[21]) || 0,
+    advanceAmount: Number(row[22]) || 0,
+    balanceAmount: Number(row[23]) || 0,
+    penaltyPercent: Number(row[24]) || 0,
+    terms: terms,
+    status: String(row[26] || ''),
+    createdBy: String(row[27] || ''),
+    createdAt: String(row[28] || ''),
+    updatedAt: String(row[29] || ''),
+    wordFileId: String(row[30] || ''),
+    pdfFileId: String(row[31] || '')
   };
+}
+
+function festiveContractResolveAuthorizedOrder_(actor, orderNumber, warehouseCode) {
+  var sheet = getFestiveOrdersSheet_();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() !== orderNumber) continue;
+    var actualWarehouse = String(rows[i][4] || '').trim().toUpperCase();
+    if (!actualWarehouse || actualWarehouse === 'ALL') {
+      throw new Error('VALIDATION: Đơn hàng chưa được gán vào một kho Festive cụ thể.');
+    }
+    var authorizedWarehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, actualWarehouse);
+    if (warehouseCode && String(warehouseCode).trim().toUpperCase() !== authorizedWarehouse.code) {
+      throw new Error('FORBIDDEN: Đơn hàng không thuộc kho Festive đã chọn.');
+    }
+    return { sheet: sheet, row: rows[i], rowNumber: i + 1, warehouse: authorizedWarehouse };
+  }
+  throw new Error('NOT_FOUND: Không tìm thấy đơn hàng ' + orderNumber + '.');
+}
+
+function getFestiveContractWarehouses(token) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var warehouses = warehouseFestiveMappings_().filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    }).map(function(item) {
+      return { code: item.code, name: item.name, branchCode: item.branch };
+    });
+    return { success: true, warehouses: warehouses };
+  } catch (error) {
+    Logger.log('getFestiveContractWarehouses error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function getFestiveContracts(token, festiveWarehouse) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var authorized = warehouseFestiveMappings_().filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    });
+    var requested = String(festiveWarehouse || '').trim().toUpperCase();
+    if (requested && requested !== 'ALL') {
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, requested);
+      authorized = authorized.filter(function(item) { return item.code === requested; });
+    }
+    var allowedCodes = authorized.map(function(item) { return item.code; });
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var contracts = [];
+    for (var i = 1; i < rows.length; i++) {
+      if (allowedCodes.indexOf(String(rows[i][3] || '').trim().toUpperCase()) === -1) continue;
+      contracts.push(festiveContractRead_(rows[i]));
+    }
+    return { success: true, contracts: contracts, warehouses: authorized.map(function(item) { return { code: item.code, name: item.name }; }) };
+  } catch (error) {
+    Logger.log('getFestiveContracts error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function saveFestiveContract(token, payload) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!payload) {
+      throw new Error('VALIDATION: Thiếu dữ liệu hợp đồng.');
+    }
+    var contractNumber = String(payload.contractNumber || payload.contractNo || '').trim();
+    if (!contractNumber) {
+      contractNumber = 'HD-HAMPER-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyyMMdd-HHmmss');
+    }
+    var contractDate = String(payload.contractDate || payload.signDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(contractDate) || isNaN(new Date(contractDate + 'T00:00:00').getTime())) {
+      contractDate = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+    }
+    var warehouse;
+    var orderRef = null;
+    var grossAmount = null;
+    var discountAmount = null;
+    var pendingOrderAmountUpdate = null;
+    var contractAmount;
+    var sourceOrderNumber = String(payload.sourceOrderNumber || '').trim();
+    if (sourceOrderNumber) {
+      orderRef = festiveContractResolveAuthorizedOrder_(actor, sourceOrderNumber, payload.festiveWarehouse);
+      var storedGross = orderRef.row[15];
+      var storedDiscount = orderRef.row[16];
+      if (storedGross === '' || storedGross === undefined) {
+        grossAmount = Number(payload.orderGrossAmount || payload.contractAmount);
+        discountAmount = Number(payload.orderDiscountAmount) || 0;
+        if (!isFinite(grossAmount) || grossAmount <= 0 || !isFinite(discountAmount) || discountAmount < 0 || discountAmount > grossAmount) {
+          throw new Error('VALIDATION: Đơn cũ chưa có tổng tiền hợp lệ. Hãy nhập tổng tiền và chiết khấu trước khi tạo hợp đồng.');
+        }
+        pendingOrderAmountUpdate = [grossAmount, discountAmount];
+      } else {
+        grossAmount = Number(storedGross);
+        discountAmount = Number(storedDiscount) || 0;
+        if (!isFinite(grossAmount) || grossAmount <= 0 || discountAmount < 0 || discountAmount > grossAmount) {
+          throw new Error('DATA_INVALID: Tổng tiền hoặc chiết khấu của đơn hàng không hợp lệ.');
+        }
+      }
+      contractAmount = grossAmount - discountAmount;
+      warehouse = orderRef.warehouse;
+    } else {
+      warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, payload.festiveWarehouse);
+      contractAmount = Number(payload.contractAmount || payload.contractValue || payload.value);
+    }
+    if (!isFinite(contractAmount) || contractAmount <= 0) {
+      throw new Error('VALIDATION: Giá trị hợp đồng phải lớn hơn 0.');
+    }
+    var advancePercent = 50;
+    if (payload.advancePercent !== undefined && payload.advancePercent !== '' && payload.advancePercent !== null) {
+      advancePercent = festiveContractPercent_(payload.advancePercent, 'Tỷ lệ thanh toán');
+    }
+    var penaltyPercent = 8;
+    if (payload.penaltyPercent !== undefined && payload.penaltyPercent !== '' && payload.penaltyPercent !== null) {
+      penaltyPercent = festiveContractPercent_(payload.penaltyPercent, 'Tỷ lệ phạt vi phạm');
+    }
+    var advanceAmount = payload.advanceAmount !== undefined && Number(payload.advanceAmount) > 0
+      ? Math.round(Number(payload.advanceAmount))
+      : Math.round(contractAmount * advancePercent / 100);
+    var balanceAmount = contractAmount - advanceAmount;
+
+    var defaultPartyA = {
+      name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI / GOURMET DISTRIBUTION CO., LTD - HA NOI BRANCH',
+      representative: 'NGUYỄN SƠN BÌNH',
+      position: 'Quản lý vận hành / Operation Manager',
+      address: 'B14, B15, B22, B23, B24, B25, B26 Tòa nhà Syrena, Số 51 phố Xuân Diệu, Phường Tây Hồ, TP. Hà Nội, Việt Nam',
+      taxCode: '0311.187.079-004',
+      authorization: 'Theo giấy ủy quyền số 2806/AGM-UQ ngày 28/06/2025',
+      bankAccountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU-CN HA NOI',
+      bankName: 'Ngân hàng ACB - Chi nhánh Tân Thuận',
+      bankAccountNumber: '10522427 (VND)'
+    };
+    var partyA = Object.assign({}, defaultPartyA, payload.partyA || {});
+    var partyB = payload.partyB || {};
+    var customer = String(payload.customer || partyB.name || (orderRef && orderRef.row[2]) || '').trim();
+    if (!customer) throw new Error('VALIDATION: Vui lòng nhập hoặc chọn tên khách hàng Bên B.');
+
+    partyB.name = customer;
+    partyB.representative = String(partyB.representative || payload.legalRep || customer).trim();
+    partyB.position = String(partyB.position || 'Đại diện theo pháp luật').trim();
+    partyB.address = String(partyB.address || payload.address || 'Việt Nam').trim();
+    partyB.taxCode = String(partyB.taxCode || payload.taxCode || '').trim();
+    partyB.buyerName = String(partyB.buyerName || '').trim();
+
+    var terms = festiveContractNormalizeTerms_(payload.terms || []);
+    var partyDetails = {
+      terms: terms,
+      partyA: {
+        taxCode: String(partyA.taxCode || '').trim(),
+        authorization: String(partyA.authorization || '').trim(),
+        bankAccountHolder: String(partyA.bankAccountHolder || '').trim(),
+        bankName: String(partyA.bankName || '').trim(),
+        bankAccountNumber: String(partyA.bankAccountNumber || '').trim()
+      },
+      partyB: {
+        taxCode: partyB.taxCode,
+        bankAccount: String(partyB.bankAccount || payload.bankAccount || '').trim(),
+        buyerName: partyB.buyerName
+      }
+    };
+
+    lock.waitLock(10000);
+    acquired = true;
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][1] || '').trim().toLowerCase() === contractNumber.toLowerCase() &&
+          String(rows[i][3] || '').trim().toUpperCase() === warehouse.code) {
+        throw new Error('DUPLICATE: Số hợp đồng đã tồn tại trong kho ' + warehouse.code + '.');
+      }
+    }
+    if (pendingOrderAmountUpdate) {
+      orderRef.sheet.getRange(orderRef.rowNumber, 16, 1, 2).setValues([pendingOrderAmountUpdate]);
+    }
+    var contractId = Utilities.getUuid();
+    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var newRow = [
+      contractId, contractNumber, contractDate, warehouse.code, sourceOrderNumber,
+      customer, String(payload.phone || (orderRef && orderRef.row[3]) || '').trim(),
+      partyB.taxCode,
+      String(payload.email || (orderRef && orderRef.row[13]) || '').trim(),
+      partyB.address,
+      String(partyA.name).trim(), String(partyA.representative).trim(), String(partyA.position).trim(), String(partyA.address).trim(),
+      partyB.name, partyB.representative, partyB.position, partyB.address,
+      grossAmount === null ? '' : grossAmount, discountAmount === null ? '' : discountAmount,
+      contractAmount, advancePercent, advanceAmount, balanceAmount, penaltyPercent,
+      JSON.stringify(partyDetails), 'SAVED', String(actor.username || ''), now, now, '', ''
+    ];
+    sheet.appendRow(newRow);
+    return { success: true, contract: festiveContractRead_(newRow) };
+  } catch (error) {
+    Logger.log('saveFestiveContract error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function getFestiveContract(token, contractId) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '') !== String(contractId || '')) continue;
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, rows[i][3]);
+      return { success: true, contract: festiveContractRead_(rows[i]) };
+    }
+    throw new Error('NOT_FOUND: Không tìm thấy hợp đồng.');
+  } catch (error) {
+    Logger.log('getFestiveContract error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function saveFestiveContractAppendix(token, payload) {
+  var lock = LockService.getScriptLock();
+  var acquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!payload || !String(payload.contractId || '').trim() || !String(payload.appendixNumber || '').trim()) {
+      throw new Error('VALIDATION: Cần chọn hợp đồng gốc và nhập số phụ lục.');
+    }
+    var contractResult = getFestiveContract(token, payload.contractId);
+    if (!contractResult.success) throw new Error(contractResult.message);
+    var contract = contractResult.contract;
+    var appendixDate = String(payload.appendixDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(appendixDate) || isNaN(new Date(appendixDate + 'T00:00:00').getTime())) {
+      throw new Error('VALIDATION: Ngày phụ lục không hợp lệ.');
+    }
+    var revisedAmount = payload.revisedAmount === '' || payload.revisedAmount === null || payload.revisedAmount === undefined
+      ? contract.contractAmount
+      : Number(payload.revisedAmount);
+    if (!isFinite(revisedAmount) || revisedAmount <= 0) throw new Error('VALIDATION: Giá trị hợp đồng điều chỉnh phải lớn hơn 0.');
+    var terms = festiveContractNormalizeTerms_(payload.terms || []);
+    lock.waitLock(10000);
+    acquired = true;
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][1] || '').trim().toLowerCase() === String(payload.appendixNumber).trim().toLowerCase() &&
+          String(rows[i][3] || '').trim().toUpperCase() === contract.festiveWarehouse) {
+        throw new Error('DUPLICATE: Số phụ lục đã tồn tại trong kho.');
+      }
+    }
+    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var row = [
+      Utilities.getUuid(), String(payload.appendixNumber).trim(), contract.contractId, contract.festiveWarehouse,
+      appendixDate, revisedAmount, JSON.stringify(terms), String(actor.username || ''), now, now, '', ''
+    ];
+    sheet.appendRow(row);
+    return { success: true, appendix: festiveContractAppendixRead_(row), contract: contract };
+  } catch (error) {
+    Logger.log('saveFestiveContractAppendix error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (acquired) lock.releaseLock();
+  }
+}
+
+function festiveContractAppendixRead_(row) {
+  var terms;
+  try {
+    terms = JSON.parse(String(row[6] || '[]'));
+  } catch (error) {
+    throw new Error('DATA_INVALID: Điều khoản phụ lục không đọc được.');
+  }
+  return {
+    appendixId: String(row[0] || ''),
+    appendixNumber: String(row[1] || ''),
+    contractId: String(row[2] || ''),
+    festiveWarehouse: String(row[3] || ''),
+    appendixDate: String(row[4] || ''),
+    revisedAmount: Number(row[5]) || 0,
+    terms: terms,
+    createdBy: String(row[7] || ''),
+    createdAt: String(row[8] || ''),
+    wordFileId: String(row[10] || ''),
+    pdfFileId: String(row[11] || '')
+  };
+}
+
+function getFestiveContractAppendices(token, contractId) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var contractResult = getFestiveContract(token, contractId);
+    if (!contractResult.success) throw new Error(contractResult.message);
+    var warehouseCode = contractResult.contract.festiveWarehouse;
+    warehouseResolveAuthorizedFestiveWarehouse_(actor, warehouseCode);
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var appendices = [];
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][2] || '') === String(contractId)) appendices.push(festiveContractAppendixRead_(rows[i]));
+    }
+    return { success: true, appendices: appendices };
+  } catch (error) {
+    Logger.log('getFestiveContractAppendices error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function festiveContractBuildDocument_(record, appendix, format) {
+  var title = appendix ? 'Phu luc hop dong ' + appendix.appendixNumber : 'Hop dong mua ban ' + record.contractNumber;
+  var safeName = title.replace(/[\\/:*?"<>|]/g, '-');
+  var document = DocumentApp.create(safeName);
+  var body = document.getBody();
+  body.clear();
+  body.setMarginTop(42).setMarginBottom(42).setMarginLeft(54).setMarginRight(54);
+
+  function addParagraph(text, style) {
+    var paragraph = body.appendParagraph(String(text || ''));
+    if (style) paragraph.setHeading(style);
+    return paragraph;
+  }
+  function addParty(label, party, fallbackTaxCode) {
+    addParagraph(label, DocumentApp.ParagraphHeading.HEADING2);
+    var rows = [
+      ['Tên / Name', party.name],
+      ['Địa chỉ / Address', party.address],
+      ['MST / Tax Code', party.taxCode || fallbackTaxCode],
+      ['Đại diện / Represented by', party.representative],
+      ['Chức vụ / Position', party.position]
+    ];
+      if (party.buyerName) rows.push(['Người mua hàng / Buyer', party.buyerName]);
+    if (party.authorization) rows.push(['Giấy ủy quyền / Authorization', party.authorization]);
+    if (party.bankAccountHolder) rows.push(['Chủ tài khoản / Bank account holder', party.bankAccountHolder]);
+    if (party.bankName) rows.push(['Ngân hàng / Bank name', party.bankName]);
+    if (party.bankAccountNumber) rows.push(['Số tài khoản / Bank account number', party.bankAccountNumber]);
+    body.appendTable(rows.map(function(row) { return [row[0], row[1] || '']; }));
+  }
+  function addTerms(terms) {
+    (terms || []).forEach(function(term, index) {
+      addParagraph(term.titleVi || term.titleEn || ('ĐIỀU KHOẢN BỔ SUNG ' + (index + 1)), DocumentApp.ParagraphHeading.HEADING2);
+      if (term.titleVi && term.titleEn) addParagraph(term.titleEn);
+      addParagraph(term.textVi || '');
+      addParagraph(term.textEn || '');
+    });
+  }
+  function addSignatures() {
+    body.appendTable([
+      ['ĐẠI DIỆN BÊN A / FOR AND ON BEHALF OF PARTY A', 'ĐẠI DIỆN BÊN B / FOR AND ON BEHALF OF PARTY B'],
+      ['', ''],
+      ['', ''],
+      [record.partyA.representative + ' / ' + record.partyA.position, record.partyB.representative + ' / ' + record.partyB.position]
+    ]);
+  }
+  function formatDate(date) {
+    var parts = String(date || '').split('-');
+    return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : String(date || '');
+  }
+  function addParties() {
+    addParty('Bên A / PARTY A', record.partyA, '');
+    addParagraph('Sau đây gọi là “Bên A” / Hereunder is referred to as “Party A”.');
+    addParty('Bên B / PARTY B', record.partyB, record.taxCode);
+    addParagraph('Sau đây gọi là “Bên B” / Hereunder is referred to as “Party B”.');
+  }
+  function addAgreementPreamble() {
+    addParagraph('Bên A và Bên B sau đây được gọi riêng là một “Bên” và được gọi chung là “Các Bên”.');
+    addParagraph('Party A and Party B hereinafter are individually referred to as a “Party” and collectively as the “Parties”.');
+    addParagraph('Hai bên đồng ý ký Hợp đồng với các điều khoản sau:');
+    addParagraph('The Parties agree to enter into this Agreement on the following terms and conditions:');
+  }
+
+  addParagraph('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', DocumentApp.ParagraphHeading.HEADING1);
+  addParagraph('Độc lập – Tự do – Hạnh phúc');
+  addParagraph('SOCIALIST REPUBLIC OF VIETNAM');
+  addParagraph('Independence – Freedom – Happiness');
+  addParagraph('---oOo---');
+
+  if (appendix) {
+    var revisedAmount = Number(appendix.revisedAmount) || 0;
+    addParagraph('PHỤ LỤC HỢP ĐỒNG / CONTRACT ANNEX', DocumentApp.ParagraphHeading.TITLE);
+    addParagraph('Số / No: ' + appendix.appendixNumber);
+    addParagraph('Phụ lục Hợp đồng này được căn cứ theo Hợp đồng số ' + record.contractNumber + ' giữa ' + record.partyA.name + ' và ' + record.partyB.name + '.');
+    addParagraph('This Annex is based on Agreement No. ' + record.contractNumber + ' between ' + record.partyA.name + ' and ' + record.partyB.name + '.');
+    addParagraph('Bản phụ lục hợp đồng này được lập vào ngày ' + formatDate(appendix.appendixDate) + ' theo nhu cầu của hai bên.');
+    addParagraph('This Annex is made on ' + formatDate(appendix.appendixDate) + ' and entered into by and between the Parties.');
+    addParagraph('Hai bên đã thống nhất bổ sung những điều khoản sau:');
+    addParagraph('Both Parties have agreed as follows:');
+    addParagraph('ĐIỀU 1: THAY ĐỔI MỘT PHẦN TRONG “NỘI DUNG HỢP ĐỒNG”', DocumentApp.ParagraphHeading.HEADING2);
+    addParagraph('ARTICLE 1: CHANGING A PART IN THE CONTENT OF “SCOPE OF THE AGREEMENT”');
+    addParagraph('Bên B đồng ý điều chỉnh tổng giá trị hợp đồng do Bên A cung cấp sản phẩm theo bảng giá chi tiết đính kèm và đã được hai bên thống nhất với tổng giá trị là: ' + revisedAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(revisedAmount, 'vi') + '), đã bao gồm thuế GTGT.');
+    addParagraph('Party B agrees to adjust the total value of products supplied by Party A based on the attached detailed quotation agreed by both Parties, to a total of ' + revisedAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(revisedAmount, 'en') + '), including VAT.');
+    addTerms(appendix.terms);
+    addParagraph('ĐIỀU 2: HIỆU LỰC CỦA PHỤ LỤC HỢP ĐỒNG', DocumentApp.ParagraphHeading.HEADING2);
+    addParagraph('ARTICLE 2: VALIDITY OF THE CONTRACT ANNEX');
+    addParagraph('Phụ lục này có hiệu lực kể từ ngày ký. Những nội dung khác của Hợp đồng số ' + record.contractNumber + ' giữ nguyên không thay đổi. Phụ lục này là một phần không tách rời của Hợp đồng nêu trên.');
+    addParagraph('This Annex is valid from the date of signing. All other terms of Agreement No. ' + record.contractNumber + ' remain unchanged. This Annex is an integral part of that Agreement.');
+    addParagraph('Phụ lục này được lập thành 02 (hai) bản, mỗi bên giữ 01 (một) bản có giá trị ngang nhau.');
+    addParagraph('This Annex is made in 02 (two) identical copies, each Party retaining 01 (one) copy of equal validity.');
+    addParties();
+  } else {
+    addParagraph('HỢP ĐỒNG MUA BÁN / SALE AND PURCHASE AGREEMENT', DocumentApp.ParagraphHeading.TITLE);
+    addParagraph('Số / No: ' + record.contractNumber);
+    addParagraph('Hợp đồng này được lập vào ngày ' + formatDate(record.contractDate) + ' bởi và giữa:');
+    addParagraph('This Sale and Purchase Agreement is made on ' + formatDate(record.contractDate) + ' by and between:');
+    addParties();
+    addAgreementPreamble();
+    addParagraph('ĐIỀU 1: NỘI DUNG HỢP ĐỒNG', DocumentApp.ParagraphHeading.HEADING2);
+    addParagraph('ARTICLE 1: SCOPE OF THE AGREEMENT');
+    addParagraph('Bên A đồng ý cung cấp cho Bên B các mặt hàng quà tặng và sản phẩm theo bảng chào giá chi tiết đính kèm đã được hai bên thống nhất với tổng giá trị đã bao gồm thuế GTGT là: ' + record.contractAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.contractAmount, 'vi') + ').');
+    addParagraph('Party A agrees to supply Party B with gift sets and goods detailed in the attached quotation agreed by both Parties. The total value, including VAT, is ' + record.contractAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.contractAmount, 'en') + ').');
+    addParagraph('Bên A đảm bảo giao hàng hóa đúng theo đơn đặt hàng. Bên B có trách nhiệm ghi rõ các yêu cầu về xuất xứ, nguồn gốc, chất lượng, nhãn hàng và đóng gói trong đơn đặt hàng.');
+    addParagraph('Party A shall deliver the Goods in compliance with the Purchase Orders. Party B shall clearly specify any requirements for origin, quality, quantity, brand and packaging in the Purchase Order.');
+    addParagraph('Trong trường hợp một số mặt hàng chưa có hoặc hết hàng, Bên A có thể đề xuất mặt hàng thay thế có giá trị tương đương hoặc cao hơn và thông báo chính thức bằng văn bản cho Bên B.');
+    addParagraph('If any Goods are unavailable or out of stock, Party A may propose replacements of equal or greater value and shall notify Party B in writing.');
+    addParagraph('ĐIỀU 2: GIÁ CẢ VÀ PHƯƠNG THỨC THANH TOÁN', DocumentApp.ParagraphHeading.HEADING2);
+    addParagraph('ARTICLE 2: PRICE AND PAYMENT');
+    addParagraph('Giá cả hàng hóa dựa theo danh mục trong bảng chào giá chi tiết đính kèm đã được Các Bên thống nhất.');
+    addParagraph('Prices of the Goods are based on the detailed quotation attached and agreed by both Parties.');
+    addParagraph('Bên B thanh toán ' + record.advancePercent + '% giá trị Hợp đồng là ' + record.advanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.advanceAmount, 'vi') + ') ngay sau khi ký Hợp đồng bằng tiền mặt hoặc chuyển khoản cho Bên A. Số tiền còn lại là ' + record.balanceAmount.toLocaleString('en-US') + ' VNĐ (' + festiveContractAmountToWords_(record.balanceAmount, 'vi') + '), được thanh toán trong vòng bảy (7) ngày kể từ ngày nhận đủ hàng hóa và hóa đơn VAT.');
+    addParagraph('Party B shall pay ' + record.advancePercent + '% of the Agreement value, being ' + record.advanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.advanceAmount, 'en') + '), immediately after signing by cash or bank transfer to Party A. The remaining balance is ' + record.balanceAmount.toLocaleString('en-US') + ' VND (' + festiveContractAmountToWords_(record.balanceAmount, 'en') + '), payable within seven (7) days after receipt of all Goods and the VAT invoice.');
+    addParagraph('Đồng tiền thanh toán là Đồng Việt Nam.');
+    addParagraph('All payments shall be made in Vietnamese dong.');
+    var terms = record.terms || [];
+    addTerms(terms.slice(0, Math.min(4, terms.length)));
+    addParagraph('ĐIỀU 7: PHẠT VI PHẠM VÀ BỒI THƯỜNG THIỆT HẠI', DocumentApp.ParagraphHeading.HEADING2);
+    addParagraph('ARTICLE 7: PENALTIES AND INDEMNIFICATION');
+    addParagraph('7.1 Các Bên cam kết thực hiện đúng các điều khoản trong Hợp đồng này. Bên vi phạm bất kỳ quy định nào của Hợp đồng sẽ bị phạt ' + record.penaltyPercent + '% (hoặc mức phạt cao nhất khác theo quy định của pháp luật Việt Nam tại từng thời điểm) trên giá trị phần nghĩa vụ Hợp đồng bị vi phạm và có trách nhiệm bồi thường toàn bộ thiệt hại, tổn thất (nếu có) cho Bên còn lại.');
+    addParagraph('7.1 The Parties undertake to comply with this Agreement. A Party that violates any provision shall pay a penalty of ' + record.penaltyPercent + '% (or another maximum penalty permitted by Vietnamese law from time to time) of the value of the breached obligation and compensate the other Party for all damages and losses (if any).');
+    addParagraph('7.2 Các Bên phải bồi hoàn và giữ cho Bên kia, các công ty con và bên liên kết của Bên kia không chịu thiệt hại bởi các chi phí, phí tổn, tiền phạt, tổn thất, thiệt hại và khoản nợ phát sinh từ khiếu nại, yêu cầu thanh toán hoặc vụ kiện liên quan đến thông tin không chính xác, không đầy đủ, bất hợp pháp hoặc Hợp đồng này.');
+    addParagraph('7.2 Each Party shall indemnify and hold the other Party, its subsidiaries and affiliates harmless from costs, expenses, fines, penalties, losses, damages and liabilities arising from claims, demands or actions resulting from inaccurate, incomplete or illegal information or otherwise relating to this Agreement.');
+    addTerms(terms.slice(Math.min(4, terms.length)));
+  }
+  addParagraph('ĐẠI DIỆN / FOR AND ON BEHALF OF THE PARTIES', DocumentApp.ParagraphHeading.HEADING2);
+  addSignatures();
+  document.saveAndClose();
+  var source = DriveApp.getFileById(document.getId());
+  try {
+    var mimeType = format === 'PDF' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    var extension = format === 'PDF' ? '.pdf' : '.docx';
+    var blob = source.getAs(mimeType).setName(safeName + extension);
+    return DriveApp.createFile(blob);
+  } finally {
+    source.setTrashed(true);
+  }
+}
+
+function exportFestiveContract(token, contractId, format) {
+  try {
+    var result = getFestiveContract(token, contractId);
+    if (!result.success) throw new Error(result.message);
+    var contract = result.contract;
+    var type = String(format || '').toUpperCase();
+    if (type !== 'PDF' && type !== 'DOCX') throw new Error('VALIDATION: Chỉ hỗ trợ xuất PDF hoặc Word.');
+    var ref = type === 'PDF' ? contract.pdfFileId : contract.wordFileId;
+    if (ref) {
+      var existingFile = DriveApp.getFileById(ref);
+      if (!existingFile.isTrashed()) return { success: true, url: existingFile.getUrl(), fileId: ref };
+    }
+    var output = festiveContractBuildDocument_(contract, null, type);
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACTS_SHEET_NAME, FESTIVE_CONTRACT_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]) !== String(contractId)) continue;
+      warehouseResolveAuthorizedFestiveWarehouse_(purchaseRequireActor_(token), rows[i][3]);
+      sheet.getRange(i + 1, type === 'PDF' ? 32 : 31).setValue(output.getId());
+      break;
+    }
+    return { success: true, url: output.getUrl(), fileId: output.getId() };
+  } catch (error) {
+    Logger.log('exportFestiveContract error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function exportFestiveContractAppendix(token, appendixId, format) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var sheet = festiveContractEnsureSheet_(FESTIVE_CONTRACT_APPENDICES_SHEET_NAME, FESTIVE_CONTRACT_APPENDIX_HEADERS_);
+    var rows = sheet.getDataRange().getValues();
+    var row = null;
+    var rowNumber = -1;
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]) === String(appendixId)) {
+        row = rows[i];
+        rowNumber = i + 1;
+        break;
+      }
+    }
+    if (!row) throw new Error('NOT_FOUND: Không tìm thấy phụ lục.');
+    var contractResult = getFestiveContract(token, row[2]);
+    if (!contractResult.success) throw new Error(contractResult.message);
+    warehouseResolveAuthorizedFestiveWarehouse_(actor, row[3]);
+    var appendix = festiveContractAppendixRead_(row);
+    var type = String(format || '').toUpperCase();
+    if (type !== 'PDF' && type !== 'DOCX') throw new Error('VALIDATION: Chỉ hỗ trợ xuất PDF hoặc Word.');
+    var ref = type === 'PDF' ? appendix.pdfFileId : appendix.wordFileId;
+    if (ref) {
+      var existingFile = DriveApp.getFileById(ref);
+      if (!existingFile.isTrashed()) return { success: true, url: existingFile.getUrl(), fileId: ref };
+    }
+    var output = festiveContractBuildDocument_(contractResult.contract, appendix, type);
+    sheet.getRange(rowNumber, type === 'PDF' ? 12 : 11).setValue(output.getId());
+    return { success: true, url: output.getUrl(), fileId: output.getId() };
+  } catch (error) {
+    Logger.log('exportFestiveContractAppendix error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function updateFestiveOrderStatus(token, payload) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!payload || !payload.orderNumber || !payload.action) {
+      throw new Error('VALIDATION: Thiếu thông tin mã đơn hàng hoặc hành động cần thực hiện.');
+    }
+    var action = String(payload.action).toUpperCase();
+    var orderNumber = String(payload.orderNumber).trim();
+    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+
+    lock.waitLock(10000);
+    lockAcquired = true;
+    var sheet = getFestiveOrdersSheet_();
+    var data = sheet.getDataRange().getValues();
+    var targetRowIdx = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim() === orderNumber) {
+        targetRowIdx = i + 1;
+        break;
+      }
+    }
+
+    if (targetRowIdx < 0) {
+      throw new Error('NOT_FOUND: Không tìm thấy đơn hàng ' + orderNumber + ' trong sheet FESTIVE_ORDERS.');
+    }
+
+    // Status is column index 8 (Column I, 9th column 1-based)
+    var STATUS_COL = 9;
+    var NOTES_COL = 11;
+    var UPDATED_COL = 12;
+
+    var newStatus = 'UNALLOCATED';
+    var noteMsg = '';
+    if (action === 'RESERVE') {
+      newStatus = 'RESERVED';
+      noteMsg = 'Đã giữ chỗ tồn (Allocated)';
+    } else if (action === 'DEDUCT') {
+      newStatus = 'DEDUCTED';
+      noteMsg = 'Khách chốt cọc - Đã trừ tồn xuất kho';
+    } else if (action === 'RELEASE' || action === 'CANCEL') {
+      newStatus = 'UNALLOCATED';
+      noteMsg = 'Khách bỏ đơn - Đã hoàn trả tồn khả dụng';
+    } else if (action === 'TRANSFER') {
+      newStatus = 'UNALLOCATED';
+      var targetOrder = String(payload.targetOrderNumber || '').trim();
+      noteMsg = 'Đã chuyển tồn sang đơn ' + targetOrder;
+      
+      // Also update target order to RESERVED if found
+      if (targetOrder) {
+        for (var j = 1; j < data.length; j++) {
+          if (String(data[j][0]).trim() === targetOrder) {
+            sheet.getRange(j + 1, STATUS_COL).setValue('RESERVED');
+            sheet.getRange(j + 1, NOTES_COL).setValue('Nhận tồn chuyển từ đơn ' + orderNumber);
+            sheet.getRange(j + 1, UPDATED_COL).setValue(nowStr);
+            break;
+          }
+        }
+      }
+    }
+
+    sheet.getRange(targetRowIdx, STATUS_COL).setValue(newStatus);
+    if (noteMsg) {
+      sheet.getRange(targetRowIdx, NOTES_COL).setValue(noteMsg);
+    }
+    sheet.getRange(targetRowIdx, UPDATED_COL).setValue(nowStr);
+
+    return {
+      success: true,
+      orderNumber: orderNumber,
+      status: newStatus,
+      message: 'Cập nhật trạng thái đơn ' + orderNumber + ' thành công: ' + noteMsg
+    };
+  } catch (error) {
+    Logger.log('updateFestiveOrderStatus error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
 }
 // --- QUẢN LÝ CẤU HÌNH GIẢM GIÁ (DISCOUNT CONFIG) ---
 

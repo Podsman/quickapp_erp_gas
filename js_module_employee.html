@@ -903,7 +903,7 @@
             .withFailureHandler(function (err) {
                 showToast('Không lưu được nhân sự: ' + (err.message || err), 'error');
             })
-            .saveEmployeeFullData(empData, operatorUser, token);
+            .saveEmployeeFullData(empData, operatorUser, authToken);
     }
 
     function deleteEmployeePrompt(empId, fullName) {
@@ -1059,7 +1059,7 @@
                 currentPayrollData = null;
                 showToast('Không tải được bảng lương: ' + (err.message || err), 'error');
             })
-            .getPayrollSummaryData(token, currentPayrollMonth);
+            .getPayrollSummaryData(authToken, currentPayrollMonth);
     }
 
     function calculateMappedPayrollData() {
@@ -1818,17 +1818,6 @@
         return `${item.value}${item.shiftCode ? ` · ${item.shiftCode}` : ''}`;
     }
 
-    function renderShiftCatalogLegend() {
-        const legend = document.getElementById('shiftCatalogLegend');
-        if (!legend) return;
-        legend.innerHTML = employeeShiftCatalog.map(item =>
-            `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${shiftBadgeClass(item)}">
-                <span class="w-2 h-2 rounded-full ${item.isOff ? 'bg-slate-400' : 'bg-emerald-500'}"></span>
-                ${shiftHtml(shiftLabel(item))} · ${Number(item.hours || 0).toFixed(1)}h
-            </span>`
-        ).join('') || '<span class="text-slate-400">Không có danh mục ca.</span>';
-    }
-
     function updateShiftActionButtons() {
         const autoButton = document.getElementById('shiftAutoScheduleBtn');
         const saveButton = document.getElementById('shiftSaveBtn');
@@ -1847,6 +1836,23 @@
         if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 ${color}">${shiftHtml(message)}</td></tr>`;
         if (summary) summary.innerHTML = '';
         updateShiftActionButtons();
+    }
+
+    function populateShiftStoreFilter(stores, defaultStore) {
+        const filter = document.getElementById('shiftStoreFilter');
+        if (!filter) return;
+        const currentStore = filter.value;
+        const accessibleStores = Array.isArray(stores) ? stores : [];
+        filter.innerHTML = '<option value="">🏪 Tất cả cửa hàng được phân quyền</option>' +
+            accessibleStores.map(store =>
+                `<option value="${shiftHtml(store.code)}">${shiftHtml(store.name)} (${shiftHtml(store.code)})</option>`
+            ).join('');
+        const availableCodes = accessibleStores.map(store => String(store.code || '').toUpperCase());
+        const selectedStore = availableCodes.indexOf(String(currentStore || '').toUpperCase()) >= 0
+            ? currentStore
+            : (availableCodes.indexOf(String(defaultStore || '').toUpperCase()) >= 0 ? defaultStore : '');
+        filter.value = selectedStore;
+        filter.disabled = accessibleStores.length <= 1;
     }
 
     function renderShiftScheduleMatrix(forceReload) {
@@ -1868,14 +1874,14 @@
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
         if (!tbody) return;
         const authToken = getEmployeeShiftAuthToken();
-        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+        if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
             employeeShiftLoading = false;
             setShiftMatrixMessage('Không thể kết nối Google Sheets. Vui lòng mở lại ứng dụng sau khi đăng nhập.', 'error');
             return;
         }
         const requestId = ++employeeShiftRequestId;
         employeeShiftLoading = true;
-        setShiftMatrixMessage('Đang tải lịch phân ca từ Roster và danh mục ca từ List…', 'loading');
+        setShiftMatrixMessage('Đang tải lịch phân ca từ Roster và danh mục ca từ Data Roster (hoặc List cũ)…', 'loading');
         google.script.run
             .withSuccessHandler(function(result) {
                 if (requestId !== employeeShiftRequestId) return;
@@ -1886,7 +1892,7 @@
                 }
                 employeeShiftCatalog = result.data.catalog || [];
                 employeeShiftEmployees = result.data.employees || [];
-                renderShiftCatalogLegend();
+                populateShiftStoreFilter(result.data.stores, result.data.defaultStore);
                 employeeShiftAvailableDates = (result.data.dateColumns || []).map(dateColumn => dateColumn.key);
                 employeeShiftValues = Object.create(null);
                 employeeShiftOriginalValues = Object.create(null);
@@ -1913,13 +1919,12 @@
     function renderLoadedShiftSchedule(dates) {
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
         if (!tbody) return;
-        const storeFilter = document.getElementById('shiftStoreFilter')?.value || '';
+        const storeFilter = String(document.getElementById('shiftStoreFilter')?.value || '').toUpperCase();
         const filtered = employeeShiftEmployees.filter(employee => {
-            const stores = String(employee.allowedStores || '').toUpperCase().split(/[,;|]/).map(value => value.trim());
-            return !storeFilter || employee.store === storeFilter || stores.indexOf(storeFilter.toUpperCase()) >= 0 || stores.indexOf('ALL') >= 0;
+            return !storeFilter || String(employee.store || '').toUpperCase() === storeFilter;
         });
         if (!employeeShiftCatalog.length) {
-            setShiftMatrixMessage('Sheet List chưa có danh mục Time Shift/Shift hợp lệ.', 'error');
+            setShiftMatrixMessage('Sheet Data Roster (hoặc List cũ) chưa có danh mục Time Shift/Shift hợp lệ.', 'error');
             return;
         }
         if (!dates.some(date => employeeShiftAvailableDates.indexOf(date.dateKey) >= 0)) {
@@ -1957,7 +1962,7 @@
                         `<option value="${shiftHtml(option.value)}" ${item && option.value === item.value ? 'selected' : ''}>${shiftHtml(shiftLabel(option))}</option>`
                     )
                 ];
-                if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong List)</option>`);
+                if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong danh mục ca)</option>`);
                 const disabled = !availableDates.has(date.dateKey) || employeeShiftSaving ? 'disabled' : '';
                 return `<td class="p-1.5 text-center">
                     <select aria-label="${shiftHtml(employee.fullName)} ${shiftHtml(date.dayTitle)} ${shiftHtml(date.dateText)}"
@@ -2008,7 +2013,7 @@
         const workShifts = employeeShiftCatalog.filter(item => item.hours > 0);
         const offShifts = employeeShiftCatalog.filter(item => item.isOff);
         if (!workShifts.length) {
-            showToast('Danh mục List không có ca làm việc có giờ.', 'error');
+            showToast('Danh mục ca trong Data Roster (hoặc List cũ) không có ca làm việc có giờ.', 'error');
             return;
         }
         const dates = getShiftWeekDates(currentShiftWeekOffset);
