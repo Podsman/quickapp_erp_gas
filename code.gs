@@ -7315,29 +7315,75 @@ const FESTIVE_ORDERS_SHEET_NAME = 'FESTIVE_ORDERS';
 function getFestiveOrdersSheet_() {
   var ss = getPurchaseSpreadsheet_();
   var sheet = ss.getSheetByName(FESTIVE_ORDERS_SHEET_NAME);
+  var standardHeaders = [
+    "Mã đơn hàng", "Ngày đặt", "Khách hàng", "Số điện thoại", "Kho Festive",
+    "Số lượng mặt hàng", "Tiền cọc (VNĐ)",
+    "Khả dụng kho", "Trạng thái tồn", "Danh sách sản phẩm (JSON)", "Ghi chú", "Cập nhật lúc",
+    "Mã số thuế", "Email", "Địa chỉ",
+    "Tổng tiền trước chiết khấu (VNĐ)", "Chiết khấu (VNĐ)", "Thực thu sau chiết khấu (VNĐ)", "Còn lại phải thu (VNĐ)"
+  ];
+
   if (!sheet) {
     sheet = ss.insertSheet(FESTIVE_ORDERS_SHEET_NAME);
-    var headers = [
-      "Mã đơn hàng", "Ngày đặt", "Khách hàng", "Số điện thoại", "Kho Festive",
-      "Số lượng mặt hàng", "Tiền cọc (VNĐ)",
-      "Khả dụng kho", "Trạng thái tồn", "Danh sách sản phẩm (JSON)", "Ghi chú", "Cập nhật lúc",
-      "Mã số thuế", "Email", "Địa chỉ"
-    ];
-    sheet.appendRow(headers);
-    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#059669").setFontColor("white");
+    sheet.appendRow(standardHeaders);
+    sheet.getRange(1, 1, 1, standardHeaders.length).setFontWeight("bold").setBackground("#059669").setFontColor("white");
+    return sheet;
   }
-  var amountHeaders = ['Tổng tiền trước chiết khấu (VNĐ)', 'Chiết khấu (VNĐ)'];
-  var currentLastColumn = sheet.getLastColumn();
-  var headerRow = currentLastColumn > 0
-    ? sheet.getRange(1, 1, 1, currentLastColumn).getValues()[0]
+
+  // Ensure all standard header columns are present and properly titled
+  var lastCol = Math.max(sheet.getLastColumn(), standardHeaders.length);
+  var currentHeaders = sheet.getLastRow() >= 1
+    ? sheet.getRange(1, 1, 1, lastCol).getValues()[0]
     : [];
-  amountHeaders.forEach(function(header) {
-    if (headerRow.indexOf(header) !== -1) return;
-    var nextColumn = sheet.getLastColumn() + 1;
-    sheet.getRange(1, nextColumn).setValue(header);
-    headerRow.push(header);
-  });
+
+  var headersUpdated = false;
+  for (var i = 0; i < standardHeaders.length; i++) {
+    var existingVal = String(currentHeaders[i] || '').trim();
+    if (!existingVal) {
+      sheet.getRange(1, i + 1).setValue(standardHeaders[i]);
+      headersUpdated = true;
+    }
+  }
+
+  if (headersUpdated || sheet.getLastRow() === 1) {
+    sheet.getRange(1, 1, 1, standardHeaders.length)
+      .setFontWeight("bold")
+      .setBackground("#059669")
+      .setFontColor("white");
+  }
+
   return sheet;
+}
+
+function generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode) {
+  var cleanWh = String(warehouseCode || 'FESTIVE').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!cleanWh || cleanWh === 'ALL') cleanWh = 'FESTIVE';
+  var prefix = 'SO-' + cleanWh + '-';
+  var maxSeq = 0;
+  if (sheet && sheet.getLastRow() > 1) {
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    for (var i = 0; i < data.length; i++) {
+      var val = String(data[i][0] || '').trim().toUpperCase();
+      if (val.indexOf(prefix) === 0) {
+        var seqPart = val.substring(prefix.length);
+        var seqNum = parseInt(seqPart, 10);
+        if (!isNaN(seqNum) && seqNum > maxSeq) {
+          maxSeq = seqNum;
+        }
+      } else {
+        var m = val.match(/-(\d{4,6})$/);
+        if (m) {
+          var num = parseInt(m[1], 10);
+          if (!isNaN(num) && num > maxSeq && num < 900000) {
+            maxSeq = num;
+          }
+        }
+      }
+    }
+  }
+  var nextSeq = maxSeq + 1;
+  var padded = ('000000' + nextSeq).slice(-6);
+  return prefix + padded;
 }
 
 function getFestiveOrders(token, festiveWarehouse) {
@@ -7400,7 +7446,8 @@ function getFestiveOrders(token, festiveWarehouse) {
           address: String(row[14] || ''),
           grossAmount: row[15] === '' || row[15] === undefined ? null : Number(row[15]),
           discountAmount: row[16] === '' || row[16] === undefined ? null : Number(row[16]),
-          netAmount: row[15] === '' || row[15] === undefined ? null : Number(row[15]) - (Number(row[16]) || 0)
+          netAmount: row[17] !== '' && row[17] !== undefined ? Number(row[17]) : (row[15] === '' || row[15] === undefined ? null : Number(row[15]) - (Number(row[16]) || 0)),
+          balanceAmount: row[18] !== '' && row[18] !== undefined ? Number(row[18]) : ((row[15] === '' || row[15] === undefined ? 0 : Number(row[15]) - (Number(row[16]) || 0)) - (Number(row[6]) || 0))
         });
       }
     }
@@ -7424,6 +7471,10 @@ function saveFestiveHamperOrder(token, orderData) {
     if (!isFinite(grossAmount) || grossAmount <= 0 || !isFinite(discountAmount) || discountAmount < 0 || discountAmount > grossAmount) {
       throw new Error('VALIDATION: Tổng tiền phải lớn hơn 0 và chiết khấu không được vượt quá tổng tiền.');
     }
+    var depositAmount = Number(orderData.deposit) || 0;
+    var netAmount = grossAmount - discountAmount;
+    var balanceAmount = Math.max(0, netAmount - depositAmount);
+
     var items = Array.isArray(orderData.items) ? orderData.items : (Array.isArray(orderData.components) ? orderData.components : []);
     if (!items.length) {
       throw new Error('VALIDATION: Đơn hàng cần ít nhất 1 sản phẩm.');
@@ -7440,14 +7491,15 @@ function saveFestiveHamperOrder(token, orderData) {
     warehouseCode = warehouseResolveAuthorizedFestiveWarehouse_(actor, warehouseCode).code;
     var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
     var dateStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
-    var orderNum = String(orderData.orderNumber || '').trim();
-    if (!orderNum) {
-      orderNum = 'SO-FESTIVE-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyyMMdd-HHmmss');
-    }
 
     lock.waitLock(10000);
     lockAcquired = true;
     var sheet = getFestiveOrdersSheet_();
+
+    var orderNum = String(orderData.orderNumber || '').trim();
+    if (!orderNum) {
+      orderNum = generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode);
+    }
     
     // Determine stock availability & reservation status
     var stockAvailable = orderData.stockAvailable !== undefined ? Boolean(orderData.stockAvailable) : true;
@@ -7464,7 +7516,7 @@ function saveFestiveHamperOrder(token, orderData) {
       String(orderData.phone || '').trim(),
       warehouseCode,
       totalQty,
-      Number(orderData.deposit) || 0,
+      depositAmount,
       stockAvailable ? 'AVAILABLE' : 'SHORTAGE',
       status,
       itemsJsonStr,
@@ -7474,7 +7526,9 @@ function saveFestiveHamperOrder(token, orderData) {
       String(orderData.email || '').trim(),
       String(orderData.address || '').trim(),
       grossAmount,
-      discountAmount
+      discountAmount,
+      netAmount,
+      balanceAmount
     ];
 
     sheet.appendRow(newRow);
@@ -7491,10 +7545,11 @@ function saveFestiveHamperOrder(token, orderData) {
         email: String(orderData.email || '').trim(),
         address: String(orderData.address || '').trim(),
         qty: totalQty,
-        deposit: Number(orderData.deposit) || 0,
+        deposit: depositAmount,
         grossAmount: grossAmount,
         discountAmount: discountAmount,
-        netAmount: grossAmount - discountAmount,
+        netAmount: netAmount,
+        balanceAmount: balanceAmount,
         festiveWarehouse: warehouseCode,
         stockAvailable: stockAvailable,
         status: status,

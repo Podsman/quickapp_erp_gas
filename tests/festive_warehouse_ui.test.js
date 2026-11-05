@@ -451,7 +451,7 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
     // 2. Test Quick Add New Hamper Order Modal with Scanning and Batch SKU List
     context.openNewFestiveOrderModal();
     assert.equal(element('newFestiveOrderModal').style.display, 'flex');
-    assert.match(element('newOrderNumber').value, /SO-FESTIVE/);
+    assert.match(element('newOrderNumber').value, /SO-(SITE-1_FESTIVE|FESTIVE)/);
 
     // Test Tax Code Lookup (cổng thuế)
     element('newOrderTaxCode').value = '0100112437';
@@ -728,4 +728,72 @@ test('Festive contract: Party A legal info tab, tax code lookup, and dedicated c
 
     assert.equal(element('festiveClauseEditModal').style.display, 'none');
     assert.ok(element('festiveContractTermsContainer').innerHTML.includes('RIGHTS AND OBLIGATIONS OF PARTY A'));
+});
+
+test('Festive Order & Contract ERP: Readonly SO number, percentage and line discount, toast loading, and deposit-based contract remaining balance', async () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        summary: {},
+        warehouses: [{ code: 'HANATBP_FESTIVE', name: 'Kho Festive Hà Nội' }]
+    });
+
+    // 1. Verify SO Number is readonly and auto-increments
+    context.openOrderReservationModal('HANATBP_FESTIVE');
+    context.openNewFestiveOrderModal();
+    const orderNumEl = element('newOrderNumber');
+    assert.ok(orderNumEl.readOnly, 'Mã đơn hàng phải ở chế độ readonly (chỉ xem, không thể sửa)');
+    assert.match(orderNumEl.value, /^SO-HANATBP_FESTIVE-\d{6}$/);
+
+    // 2. Add 2 products to order
+    element('newOrderBarcodeInput').value = 'SKU-HAMPER-01';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+    element('newOrderBarcodeInput').value = 'SKU-HAMPER-02';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+
+    // Check products table rendered with CK (%) column
+    const tableBody = element('newOrderProductsTableBody');
+    assert.ok(tableBody.innerHTML.includes('CK (%)') || tableBody.innerHTML.includes('updateFestiveOrderItemDiscount'));
+
+    // 3. Set financial fields: gross = 50.000.000 đ, deposit = 25.000.000 đ
+    element('newOrderGrossAmount').value = 50000000;
+    element('newOrderDeposit').value = 25000000;
+
+    // Test Percentage Discount in header: 7% on 50tr = 3.500.000 đ -> Net = 46.500.000 đ, Remaining = 21.500.000 đ
+    element('newOrderDiscountPercent').value = 7;
+    context.updateFestiveFinancialCalculations('header');
+    assert.equal(Number(element('newOrderDiscountAmount').value), 3500000);
+    assert.match(element('newOrderNetDisplay').textContent, /46.500.000/);
+    assert.match(element('newOrderBalanceDisplay').textContent, /21.500.000/);
+
+    // Test Individual Line Item Discount:
+    // Line 1 (qty 1): 10%, Line 2 (qty 1): 4% -> weighted discount = 7%
+    context.updateFestiveOrderItemDiscount('SKU-HAMPER-01', 10);
+    context.updateFestiveOrderItemDiscount('SKU-HAMPER-02', 4);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 3500000);
+    assert.match(element('newOrderNetDisplay').textContent, /46.500.000/);
+    assert.match(element('newOrderBalanceDisplay').textContent, /21.500.000/);
+
+    // 4. Test Contract creation from order with deposit
+    const sourceOrder = {
+        id: 'DH-HANATBP001',
+        orderNumber: 'SO-HANATBP_FESTIVE-000001',
+        customer: 'CÔNG TY TNHH PHÚ NH',
+        phone: '0904.888.345',
+        taxCode: '2902295302',
+        festiveWarehouse: 'HANATBP_FESTIVE',
+        grossAmount: 50000000,
+        discountAmount: 3500000,
+        netAmount: 46500000,
+        deposit: 25000000
+    };
+
+    context.openNewFestiveContractModal(sourceOrder);
+
+    // Verify contract amounts match: 46.5tr total, 25tr advance, 21.5tr remaining
+    assert.equal(element('contractAmount').value, 46500000);
+    assert.match(element('contractAdvanceAmount').value, /25.000.000/);
+    assert.match(element('contractBalanceAmount').value, /21.500.000/);
+    assert.match(element('festiveContractSummaryTotal').innerText, /46.500.000/);
+    assert.match(element('festiveContractSummaryPaid').innerText, /25.000.000/);
+    assert.match(element('festiveContractSummaryRemaining').innerText, /21.500.000/);
 });

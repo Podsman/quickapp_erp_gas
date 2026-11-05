@@ -597,6 +597,7 @@
                     unit: it.unit || (prod ? prod.unit : 'Cái'),
                     qty: reqQty,
                     reqQty: reqQty,
+                    discountPercent: Number(it.discountPercent) || 0,
                     onHand: onHand,
                     available: available,
                     diff: diff,
@@ -615,10 +616,17 @@
             if (!modal) return;
             modal.style.display = 'flex';
 
-            if (!warehouseCode) {
+            if (warehouseCode) {
+                window.currentReservationWarehouseCode = warehouseCode;
+                const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
+                if (branchFilter && branchFilter.value !== warehouseCode) {
+                    branchFilter.value = warehouseCode;
+                }
+            } else {
                 const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
                 if (branchFilter && branchFilter.value && branchFilter.value !== 'ALL') {
                     warehouseCode = branchFilter.value;
+                    window.currentReservationWarehouseCode = warehouseCode;
                 }
             }
 
@@ -943,7 +951,9 @@
             const addressInput = document.getElementById('newOrderAddress');
             const depositInput = document.getElementById('newOrderDeposit');
             const grossAmountInput = document.getElementById('newOrderGrossAmount');
+            const discountPctInput = document.getElementById('newOrderDiscountPercent');
             const discountAmountInput = document.getElementById('newOrderDiscountAmount');
+            const discountBadge = document.getElementById('newOrderDiscountVNDBadge');
             const dateInput = document.getElementById('newOrderDeliveryDate');
             const notesInput = document.getElementById('newOrderNotes');
             const barcodeInput = document.getElementById('festiveBarcodeInput') || document.getElementById('newOrderBarcodeInput');
@@ -953,6 +963,8 @@
             const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
             if (branchFilter && branchFilter.value && branchFilter.value !== 'ALL') {
                 currentWh = branchFilter.value;
+            } else if (window.currentReservationWarehouseCode) {
+                currentWh = window.currentReservationWarehouseCode;
             } else if (window.currentSelectedBranch) {
                 currentWh = window.currentSelectedBranch;
             } else if (branchFilter && branchFilter.options && branchFilter.options.length > 1) {
@@ -967,7 +979,10 @@
             if (!currentWh) currentWh = 'FESTIVE';
             const autoOrderNum = generateNextFestiveOrderNumber(currentWh);
 
-            if (orderNumInput) orderNumInput.value = autoOrderNum;
+            if (orderNumInput) {
+                orderNumInput.value = autoOrderNum;
+                orderNumInput.readOnly = true;
+            }
             if (batchQtyInput) batchQtyInput.value = '';
             if (custInput) custInput.value = '';
             if (phoneInput) phoneInput.value = '';
@@ -976,7 +991,9 @@
             if (addressInput) addressInput.value = '';
             if (depositInput) depositInput.value = 0;
             if (grossAmountInput) grossAmountInput.value = '';
+            if (discountPctInput) discountPctInput.value = 0;
             if (discountAmountInput) discountAmountInput.value = 0;
+            if (discountBadge) discountBadge.textContent = '(0 đ)';
             if (dateInput) {
                 const deliveryDate = new Date();
                 deliveryDate.setDate(deliveryDate.getDate() + 7);
@@ -1238,12 +1255,58 @@
             if (elNotes) elNotes.textContent = notes ? notes : 'Không có ghi chú';
         };
 
-        window.updateFestiveFinancialCalculations = function() {
+        window.updateFestiveFinancialCalculations = function(source) {
             const gross = Number(document.getElementById('newOrderGrossAmount')?.value) || 0;
-            const discount = Number(document.getElementById('newOrderDiscountAmount')?.value) || 0;
             const deposit = Number(document.getElementById('newOrderDeposit')?.value) || 0;
+            const discountPctInput = document.getElementById('newOrderDiscountPercent');
+            const discountAmountInput = document.getElementById('newOrderDiscountAmount');
+            const discountBadge = document.getElementById('newOrderDiscountVNDBadge');
 
-            const net = Math.max(0, gross - discount);
+            let discountAmount = 0;
+            let discountPercent = 0;
+
+            const hasLineDiscounts = (Array.isArray(newOrderItems) ? newOrderItems : []).some(it => Number(it.discountPercent) > 0);
+
+            if (source === 'line' || (source !== 'header' && hasLineDiscounts)) {
+                // Calculate weighted discount percent from individual lines
+                const totalQty = (newOrderItems || []).reduce((acc, it) => acc + (Number(it.qty) || 1), 0);
+                if (totalQty > 0) {
+                    discountPercent = (newOrderItems || []).reduce((acc, it) => acc + ((Number(it.qty) || 1) * (Number(it.discountPercent) || 0)), 0) / totalQty;
+                }
+                discountAmount = Math.round(gross * (discountPercent / 100));
+                if (discountPctInput) {
+                    discountPctInput.value = discountPercent % 1 === 0 ? discountPercent : parseFloat(discountPercent.toFixed(2));
+                }
+            } else if (source === 'header') {
+                // User explicitly changed header % input
+                discountPercent = Math.max(0, Math.min(100, parseFloat(discountPctInput ? discountPctInput.value : 0) || 0));
+                discountAmount = Math.round(gross * (discountPercent / 100));
+            } else {
+                // Initial or programmatically set: support both % input and legacy direct VNĐ amount input
+                const rawPct = parseFloat(discountPctInput ? discountPctInput.value : 0) || 0;
+                const rawAmt = Number(discountAmountInput ? discountAmountInput.value : 0) || 0;
+                if (rawPct > 0) {
+                    discountPercent = Math.min(100, rawPct);
+                    discountAmount = Math.round(gross * (discountPercent / 100));
+                } else if (rawAmt > 0 && gross > 0) {
+                    discountAmount = Math.min(gross, rawAmt);
+                    discountPercent = (discountAmount / gross) * 100;
+                    if (discountPctInput) {
+                        discountPctInput.value = discountPercent % 1 === 0 ? discountPercent : parseFloat(discountPercent.toFixed(2));
+                    }
+                } else {
+                    discountAmount = 0;
+                    discountPercent = 0;
+                }
+            }
+
+            if (discountAmountInput) discountAmountInput.value = discountAmount;
+            if (discountBadge) {
+                const fmt = (typeof formatFestiveNumber === 'function') ? formatFestiveNumber : (v) => v.toLocaleString('vi-VN');
+                discountBadge.textContent = '(' + fmt(discountAmount) + ' đ)';
+            }
+
+            const net = Math.max(0, gross - discountAmount);
             const balance = Math.max(0, net - deposit);
 
             const netEl = document.getElementById('newOrderNetDisplay');
@@ -1257,6 +1320,13 @@
             if (typeof updateFestiveOrderCompactSummary === 'function') {
                 updateFestiveOrderCompactSummary();
             }
+        };
+
+        window.updateFestiveOrderItemDiscount = function(code, discountVal) {
+            const it = newOrderItems.find(i => i.code === code);
+            if (!it) return;
+            it.discountPercent = Math.max(0, Math.min(100, parseFloat(discountVal) || 0));
+            updateFestiveFinancialCalculations('line');
         };
 
         window.closeNewFestiveOrderModal = function() {
@@ -1274,7 +1344,7 @@
             if (!newOrderItems.length) {
                 tbody.innerHTML = `
                     <tr id="emptyProductRow">
-                        <td colspan="9" class="text-center py-20 text-slate-400">
+                        <td colspan="10" class="text-center py-20 text-slate-400">
                             <i class="fa-solid fa-barcode text-3xl mb-2 text-slate-300 block"></i>
                             Chưa có sản phẩm nào trong đơn hàng.<br>
                             <span class="text-xs text-slate-500">Hãy quét mã vạch ở góc trên hoặc bấm biểu tượng danh sách <i class="fa-solid fa-list-check text-emerald-600"></i> để dán mã SKU vào bảng.</span>
@@ -1310,7 +1380,13 @@
                         <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.onHand)}</td>
                         <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.available)}</td>
                         <td class="p-3 text-center">
-                            <input type="number" min="1" value="${it.qty}" onchange="updateFestiveOrderItemQty('${it.code}', this.value)" class="w-20 px-2 py-1 border rounded-lg text-center font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500 shadow-2xs">
+                            <input type="number" min="1" value="${it.qty}" onchange="updateFestiveOrderItemQty('${it.code}', this.value)" class="w-16 px-1.5 py-1 border rounded-lg text-center font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500 shadow-2xs">
+                        </td>
+                        <td class="p-3 text-center">
+                            <div class="inline-flex items-center justify-center gap-0.5">
+                                <input type="number" min="0" max="100" step="0.5" value="${it.discountPercent || 0}" onchange="updateFestiveOrderItemDiscount('${it.code}', this.value)" class="w-14 px-1 py-1 border rounded-lg text-center font-bold text-xs bg-white text-rose-600 focus:ring-2 focus:ring-indigo-500 shadow-2xs">
+                                <span class="text-[10px] font-bold text-slate-400 select-none">%</span>
+                            </div>
                         </td>
                         <td class="p-3 text-center">${statusTag}</td>
                         <td class="p-3 text-center">
@@ -1381,6 +1457,9 @@
             if (!it) return;
             it.qty = Math.max(1, parseInt(qtyVal, 10) || 1);
             renderNewOrderProductsTable();
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            }
         };
 
         window.applyBatchQtyToAllLines = function(qtyVal) {
@@ -1403,6 +1482,9 @@
                 it.qty = qty;
             });
             renderNewOrderProductsTable();
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            }
             if (typeof showToast === 'function') {
                 showToast(`Đã điều chỉnh nhanh số lượng ${qty} cho toàn bộ ${newOrderItems.length} sản phẩm!`, 'info');
             }
@@ -1417,6 +1499,9 @@
                 newOrderItems = newOrderItems.filter(i => i.code !== codeOrIdx);
             }
             renderNewOrderProductsTable();
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            }
             if (typeof showToast === 'function') {
                 showToast(`Đã cập nhật danh sách sản phẩm.`, 'info');
             }
@@ -1584,10 +1669,31 @@
                 }
             };
 
+            // Loading state & toast notification
+            if (typeof showToast === 'function') {
+                showToast('⏳ Đang lưu đơn hàng và ghi nhận dữ liệu vào Google Sheets...', 'info');
+            }
+            const saveBtn = document.getElementById('btnSaveFestiveOrder');
+            const iconSave = document.getElementById('iconSaveFestiveOrder');
+            const textSave = document.getElementById('textSaveFestiveOrder');
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                if (iconSave) iconSave.className = 'fa-solid fa-spinner fa-spin text-xs';
+                if (textSave) textSave.textContent = 'Đang lưu...';
+            }
+            const restoreSaveBtn = function() {
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    if (iconSave) iconSave.className = 'fa-solid fa-floppy-disk text-xs';
+                    if (textSave) textSave.textContent = 'Lưu Đơn Hàng & Giữ Tồn';
+                }
+            };
+
             const token = sessionStorage.getItem('purchaseSession');
             if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveFestiveHamperOrder === 'function') {
                 google.script.run
                     .withSuccessHandler(function(res) {
+                        restoreSaveBtn();
                         if (!res || !res.success) {
                             if (typeof showToast === 'function') showToast(res && res.message ? res.message : 'Lưu đơn hàng thất bại.', 'error');
                             return;
@@ -1595,12 +1701,14 @@
                         finishOrderSave();
                     })
                     .withFailureHandler(function(err) {
+                        restoreSaveBtn();
                         if (typeof showToast === 'function') {
                             showToast('Lỗi lưu sheet: ' + (err && err.message || err || 'Không rõ lỗi'), 'error');
                         }
                     })
                     .saveFestiveHamperOrder(token, newOrder);
             } else {
+                restoreSaveBtn();
                 if (typeof showToast === 'function') showToast('Không thể kết nối máy chủ để lưu đơn hàng.', 'error');
             }
         };
@@ -2644,10 +2752,25 @@
             set('contractTaxCode', order ? order.taxCode : '');
             set('contractEmail', order ? order.email : '');
             set('contractAddress', order ? order.address : '');
-            set('contractAmount', order ? Number(order.netAmount) || '' : '');
-            set('contractOrderGrossAmount', order && order.grossAmount !== null ? order.grossAmount : '');
-            set('contractOrderDiscountAmount', order && order.discountAmount !== null ? order.discountAmount : 0);
-            set('contractAdvancePercent', 50);
+
+            const gross = (order && order.grossAmount !== null && order.grossAmount !== undefined) ? Number(order.grossAmount) : NaN;
+            const discount = (order && order.discountAmount !== null && order.discountAmount !== undefined) ? Number(order.discountAmount) : 0;
+            const netAmount = (order && Number(order.netAmount)) ? Number(order.netAmount) : (!isNaN(gross) ? Math.max(0, gross - discount) : '');
+            const deposit = (order && Number(order.deposit)) ? Number(order.deposit) : 0;
+
+            set('contractAmount', netAmount);
+            set('contractOrderGrossAmount', !isNaN(gross) ? gross : '');
+            set('contractOrderDiscountAmount', discount);
+
+            if (order && deposit > 0 && Number(netAmount) > 0) {
+                const advPct = Math.round((deposit / Number(netAmount)) * 10000) / 100;
+                set('contractAdvancePercent', advPct);
+            } else if (order && deposit === 0) {
+                set('contractAdvancePercent', 0);
+            } else {
+                set('contractAdvancePercent', 50);
+            }
+
             set('contractPenaltyPercent', 8);
             set('contractTermDays', 30);
             set('contractNotes', '');
@@ -3507,7 +3630,19 @@
                 const manualAmount = document.getElementById('contractAmount');
                 if (manualAmount && !manualAmount.value) manualAmount.value = amount;
             }
-            const advance = Math.round(amount * valueOf('contractAdvancePercent') / 100);
+            let advance;
+            if (contractEditorOrder && Number(contractEditorOrder.deposit) > 0) {
+                const expectedDep = Number(contractEditorOrder.deposit);
+                const depPct = amount > 0 ? (Math.round((expectedDep / amount) * 10000) / 100) : 0;
+                const currentPct = valueOf('contractAdvancePercent');
+                if (Math.abs(currentPct - depPct) < 0.05) {
+                    advance = expectedDep;
+                } else {
+                    advance = Math.round(amount * currentPct / 100);
+                }
+            } else {
+                advance = Math.round(amount * valueOf('contractAdvancePercent') / 100);
+            }
             const remaining = Math.max(0, amount - advance);
             const advanceInput = document.getElementById('contractAdvanceAmount');
             const balanceInput = document.getElementById('contractBalanceAmount');
@@ -3539,6 +3674,9 @@
                 amount = Math.max(0, gross - discount);
             }
 
+            const rawAdvance = value('contractAdvanceAmount').replace(/[^0-9]/g, '');
+            const advanceAmount = Number(rawAdvance) || 0;
+
             const customerName = value('contractCustomer') || value('partyBName');
 
             const payload = {
@@ -3554,6 +3692,7 @@
                 contractAmount: amount,
                 orderGrossAmount: gross,
                 orderDiscountAmount: discount,
+                advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
                 advancePercent: Number(value('contractAdvancePercent')),
                 penaltyPercent: Number(value('contractPenaltyPercent')),
                 partyA: {
