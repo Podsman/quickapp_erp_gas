@@ -344,6 +344,21 @@ test('literal translation tokens in the requested screens resolve in every langu
     }
 });
 
+test('French zero-currency label resolves for Retail POS and quote totals', async () => {
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const frenchFallback = JSON.parse(fs.readFileSync(path.join(root, 'fr.json'), 'utf8'));
+    const { i18n } = createI18nHarness(dictionaries, []);
+    await i18n.init();
+    i18n.setLanguage('fr');
+
+    assert.equal(dictionaries.fr.festive_view_labels.currency_zero, '0 ₫');
+    assert.equal(frenchFallback.festive_view_labels.currency_zero, '0 ₫');
+    assert.equal(i18n.t('festive_view_labels.currency_zero'), '0 ₫');
+});
+
 test('all UI translation attributes and literal translation calls resolve in every language', () => {
     const files = fs.readdirSync(root).filter(file =>
         /^(?:view|modal|js_module(?!_i18n))_.+\.html$/.test(file) ||
@@ -774,6 +789,94 @@ test('all static labels in Festive and expiry views resolve through the translat
             i18n.setLanguage('vi');
         }
     }
+});
+
+test('Festive and expiry dynamic messages translate in every language and fallback dictionary', async () => {
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const fallbacks = Object.fromEntries(languages.map(language => [
+        language,
+        JSON.parse(fs.readFileSync(path.join(root, `${language}.json`), 'utf8'))
+    ]));
+    const dynamicGroups = ['festive_dynamic_messages', 'expiry_dynamic_messages'];
+    const dynamicLabel = createElement();
+    dynamicLabel.appendChild(createTextNode(dictionaries.vi.expiry_dynamic_messages.batch_saved));
+    const { i18n, body, MutationObserver: TestMutationObserver } = createI18nHarness(
+        dictionaries,
+        []
+    );
+
+    await i18n.init();
+    body.appendChild(dynamicLabel);
+    TestMutationObserver.latest.callback([{ addedNodes: [dynamicLabel] }]);
+
+    for (const group of dynamicGroups) {
+        const keys = Object.keys(dictionaries.vi[group]).sort();
+        assert.ok(keys.length > 0, `${group} should contain dynamic UI messages`);
+
+        for (const language of languages) {
+            assert.deepEqual(Object.keys(dictionaries[language][group]).sort(), keys);
+            assert.deepEqual(fallbacks[language][group], dictionaries[language][group]);
+        }
+
+        for (const language of ['en', 'fr']) {
+            i18n.setLanguage(language);
+            for (const key of keys) {
+                assert.equal(
+                    i18n.translateMessage(dictionaries.vi[group][key]),
+                    dictionaries[language][group][key],
+                    `${language} did not translate ${group}.${key}`
+                );
+            }
+        }
+    }
+
+    const generatedMessages = [
+        ['festive_dynamic_messages', 'contract_scope_count', { active: '2', total: '4' }],
+        ['festive_dynamic_messages', 'order_stock_transfer_row', {
+            order: 'SO-01',
+            customer: 'Customer A',
+            count: '3'
+        }],
+        ['festive_dynamic_messages', 'contract_detail_subtitle', {
+            customer: 'Customer A',
+            warehouse: 'HCM',
+            order: 'SO-01'
+        }],
+        ['expiry_dynamic_messages', 'batch_list_saved', { count: '3' }],
+        ['expiry_dynamic_messages', 'action_batch_summary', {
+            lot: 'LOT-01',
+            expiry: '2026-12-31',
+            quantity: '2',
+            unit: 'Cái',
+            branch: 'HCM'
+        }]
+    ];
+    for (const language of ['en', 'fr']) {
+        i18n.setLanguage(language);
+        for (const [group, key, params] of generatedMessages) {
+            const message = Object.entries(params).reduce(
+                (text, [name, value]) => text.replaceAll(`{${name}}`, value),
+                dictionaries.vi[group][key]
+            );
+            const expected = Object.entries(params).reduce(
+                (text, [name, value]) => text.replaceAll(`{${name}}`, value),
+                dictionaries[language][group][key]
+            );
+            assert.equal(
+                i18n.translateMessage(message),
+                expected,
+                `${language} did not translate generated ${group}.${key}`
+            );
+        }
+    }
+
+    assert.equal(
+        dynamicLabel.childNodes[0].nodeValue,
+        dictionaries.fr.expiry_dynamic_messages.batch_saved
+    );
 });
 
 test('dashboard hub labels and interpolated values translate in every language', async () => {

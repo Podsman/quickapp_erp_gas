@@ -365,19 +365,24 @@ const i18n = {
 
   findTranslationTemplate(value) {
     const languages = [...new Set([this.currentLang, 'vi', 'en', 'fr'])];
+    let bestMatch = null;
     for (const lang of languages) {
       for (const template of this.translationTemplates[lang] || []) {
         const match = value.match(template.pattern);
         if (!match) continue;
 
-        const params = {};
-        template.names.forEach((name, index) => {
-          params[name] = match[index + 1];
-        });
-        return { key: template.key, params };
+        if (!bestMatch || template.literalLength > bestMatch.template.literalLength) {
+          bestMatch = { lang, template, match };
+        }
       }
     }
-    return null;
+    if (!bestMatch) return null;
+
+    const params = {};
+    bestMatch.template.names.forEach((name, index) => {
+      params[name] = bestMatch.match[index + 1];
+    });
+    return { key: bestMatch.template.key, params };
   },
 
   translateMessage(message) {

@@ -1,6 +1,10 @@
 <script>
     (function() {
         let dashboardData = { stores: [], vouchers: [], summary: {} };
+        let festiveWarehouseActionActive = false;
+        let festiveAnalyticsReturnFocus = null;
+        let festiveAnalyticsRequestId = 0;
+        let currentFestiveAnalyticsReport = '';
 
         // FEFO & Reservation State
         let fefoCurrentOrders = [];
@@ -170,6 +174,7 @@
                 if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_tim_thay_man_hinh_quan_ly_kho') : 'Không tìm thấy màn hình Quản lý kho Festive.', 'error');
                 return;
             }
+            festiveWarehouseActionActive = false;
             if (typeof closeDashboardHub === 'function') closeDashboardHub();
             const quotationWorkspace = document.getElementById('posMainWorkspace');
             if (quotationWorkspace) quotationWorkspace.style.display = 'none';
@@ -187,11 +192,20 @@
         };
 
         window.closeFestiveWarehouseWorkspace = function() {
+            festiveWarehouseActionActive = false;
             const workspace = document.getElementById('festiveWarehouseWorkspace');
             if (workspace) workspace.classList.add('hidden');
             const quotationWorkspace = document.getElementById('posMainWorkspace');
             if (quotationWorkspace) quotationWorkspace.style.display = 'none';
             if (typeof openDashboardHub === 'function') openDashboardHub();
+            if (typeof openHubModule === 'function') openHubModule('overview');
+        };
+
+        window.returnToFestiveWarehouseWorkspace = function() {
+            if (!festiveWarehouseActionActive) return;
+            const workspace = document.getElementById('festiveWarehouseWorkspace');
+            if (workspace) workspace.classList.remove('hidden');
+            festiveWarehouseActionActive = false;
         };
 
         window.refreshFestiveWarehouseDashboard = function() {
@@ -221,7 +235,8 @@
 
         window.launchFestiveWarehouseAction = function(action) {
             const workspace = document.getElementById('festiveWarehouseWorkspace');
-            if (workspace) workspace.classList.add('hidden');
+            festiveWarehouseActionActive = true;
+            if (action !== 'ANALYTICS' && workspace) workspace.classList.add('hidden');
             const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
             const selectedBranch = branchFilter && branchFilter.value !== 'ALL' ? branchFilter.value : '';
             const stores = Array.isArray(dashboardData.stores) ? dashboardData.stores : [];
@@ -232,6 +247,7 @@
             if (['DELIVERY', 'SCHEDULE', 'STOCKTAKE', 'BOM', 'HAMPER'].includes(action) && !selectedWarehouse) {
                 if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('hay_chon_kho_festive_truoc') : 'Hãy chọn một kho Festive cụ thể trước khi thao tác.', 'warning');
                 if (workspace) workspace.classList.remove('hidden');
+                festiveWarehouseActionActive = false;
                 return;
             }
             switch (action) {
@@ -273,6 +289,9 @@
                 case 'CONTRACTS':
                     openFestiveContractsModal(selectedWarehouse);
                     break;
+                case 'ANALYTICS':
+                    openFestiveWarehouseAnalytics(selectedWarehouse || 'ALL');
+                    break;
                 case 'HISTORY':
                     if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('ALL', selectedWarehouse || 'ALL', true);
                     else if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bang_chung_tu_kho_chua_san_sang') : 'Bảng chứng từ kho chưa sẵn sàng.', 'error');
@@ -280,6 +299,338 @@
                 default:
                     throw new Error('Unsupported Festive warehouse action: ' + action);
             }
+        };
+
+        function festiveAnalyticsDateValue(date) {
+            const year = date.getFullYear();
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const day = String(date.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function setFestiveAnalyticsStatus(message, isError) {
+            const status = document.getElementById('festiveAnalyticsStatus');
+            const modal = document.getElementById('festiveAnalyticsModal');
+            if (!status) return;
+            status.className = message
+                ? `mx-4 mt-3 rounded-xl border px-3 py-2 text-sm sm:mx-6 shrink-0 shadow-2xs ${isError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-slate-200 bg-white text-slate-600'}`
+                : 'hidden mx-4 mt-3 rounded-xl border px-3 py-2 text-sm sm:mx-6 shrink-0';
+            status.textContent = translateFestiveMessage(message);
+            if (modal) modal.setAttribute('aria-busy', message && !isError ? 'true' : 'false');
+            const startDate = document.getElementById('festiveAnalyticsStartDate');
+            const endDate = document.getElementById('festiveAnalyticsEndDate');
+            if (!isError) {
+                if (startDate && typeof startDate.removeAttribute === 'function') startDate.removeAttribute('aria-invalid');
+                if (endDate && typeof endDate.removeAttribute === 'function') endDate.removeAttribute('aria-invalid');
+            }
+        }
+
+        function festiveAnalyticsRows(id, rows, emptyLabel) {
+            const tbody = document.getElementById(id);
+            if (!tbody) return;
+            tbody.innerHTML = rows.length ? rows.join('') :
+                `<tr><td colspan="8" class="px-3 py-6 text-center text-slate-400">${escapeFestiveHtml(emptyLabel)}</td></tr>`;
+        }
+
+        function clearFestiveWarehouseAnalytics() {
+            const head = document.getElementById('festiveAnalyticsTableHead');
+            const body = document.getElementById('festiveAnalyticsReportBody');
+            const count = document.getElementById('festiveAnalyticsRecordCount');
+            if (head) head.innerHTML = '';
+            if (body) body.innerHTML = '';
+            if (count) count.textContent = '';
+        }
+
+        function renderFestiveWarehouseAnalytics(data) {
+            const result = data || {};
+            const type = result.reportType || currentFestiveAnalyticsReport;
+            const configs = {
+                INVENTORY: {
+                    key: 'stock',
+                    headers: ['festive_analytics_warehouse', 'festive_product_code', 'festive_product', 'festive_analytics_inventory_quantity'],
+                    rows: function(item) { return [item.warehouse, item.code, item.name, `${formatFestiveNumber(item.onHand)} ${item.unit || ''}`]; }
+                },
+                REVENUE: {
+                    key: 'revenueByWarehouse',
+                    headers: ['festive_analytics_warehouse', 'festive_analytics_sold_orders', 'festive_analytics_revenue', 'festive_analytics_unpriced_label'],
+                    rows: function(item) { return [item.warehouse, formatFestiveNumber(item.orders), `${formatFestiveNumber(item.revenue)} đ`, formatFestiveNumber(item.ordersWithoutAmount)]; }
+                },
+                SHORTAGES: {
+                    key: 'shortageOrders',
+                    headers: ['festive_ui_order_number', 'festive_analytics_warehouse', 'festive_analytics_customer_label', 'festive_analytics_missing_products'],
+                    rows: function(order) {
+                        const shortages = (order.shortages || []).map(function(item) {
+                            return `${escapeFestiveHtml(item.name || item.code)} (${escapeFestiveHtml(item.code)}): <b>${formatFestiveNumber(item.quantity)}</b>`;
+                        }).join('<br>');
+                        return [order.orderNumber, order.warehouse, order.customer, shortages];
+                    }
+                },
+                REPLENISHMENT: {
+                    key: 'replenishment',
+                    headers: ['festive_analytics_warehouse', 'festive_product_code', 'festive_analytics_component_label', 'festive_analytics_missing_quantity'],
+                    rows: function(item) { return [item.warehouse, item.code, item.name, `${formatFestiveNumber(item.quantity)} ${item.unit || ''}`]; }
+                },
+                MIN_MAX: {
+                    key: 'minMax',
+                    headers: ['festive_analytics_warehouse', 'festive_product_code', 'festive_product', 'festive_analytics_sold_quantity', 'festive_analytics_available', 'festive_min_label', 'festive_max_label', 'festive_analytics_suggested_order'],
+                    rows: function(item) {
+                        return [item.warehouse, item.code, item.name, formatFestiveNumber(item.soldQuantity), formatFestiveNumber(item.available), formatFestiveNumber(item.minimum), formatFestiveNumber(item.maximum), formatFestiveNumber(item.suggestedOrderQuantity)];
+                    }
+                },
+                TOP_PRODUCTS: {
+                    key: 'topProducts',
+                    headers: ['festive_product_code', 'festive_product', 'festive_analytics_warehouse', 'festive_analytics_sold_quantity'],
+                    rows: function(item) { return [item.code, item.name, item.warehouse, formatFestiveNumber(item.soldQuantity)]; }
+                }
+            };
+            const config = configs[type];
+            if (!config) {
+                setFestiveAnalyticsStatus(festiveT('festive_analytics_invalid_response', 'Máy chủ trả dữ liệu báo cáo không hợp lệ.'), true);
+                return;
+            }
+            const rows = Array.isArray(result[config.key]) ? result[config.key] : [];
+            const head = document.getElementById('festiveAnalyticsTableHead');
+            const body = document.getElementById('festiveAnalyticsReportBody');
+            if (head) {
+                head.innerHTML = config.headers.map(function(key, index) {
+                    const rightAligned = type === 'MIN_MAX' && index > 2 ||
+                        (['INVENTORY', 'REPLENISHMENT', 'TOP_PRODUCTS'].includes(type) && index === config.headers.length - 1) ||
+                        type === 'REVENUE' && index > 0;
+                    return `<th class="px-3 py-3 ${rightAligned ? 'text-right' : ''}">${escapeFestiveHtml(festiveT(key, key))}</th>`;
+                }).join('');
+            }
+            if (body) {
+                body.innerHTML = rows.length ? rows.map(function(item) {
+                    const cells = config.rows(item);
+                    return `<tr class="border-t border-slate-100">${cells.map(function(value, index) {
+                        const rawShortageMarkup = type === 'SHORTAGES' && index === 3;
+                        const rightAligned = type === 'MIN_MAX' && index > 2 ||
+                            type === 'REVENUE' && index > 0 ||
+                            ['INVENTORY', 'REPLENISHMENT', 'TOP_PRODUCTS'].includes(type) && index === cells.length - 1;
+                        return `<td class="px-3 py-3 ${rightAligned ? 'text-right' : ''}">${rawShortageMarkup ? value : escapeFestiveHtml(value)}</td>`;
+                    }).join('')}</tr>`;
+                }).join('') : `<tr><td colspan="${config.headers.length}" class="px-3 py-10 text-center text-slate-400">${escapeFestiveHtml(festiveT('festive_analytics_empty', 'Không có dữ liệu phù hợp với báo cáo này.'))}</td></tr>`;
+            }
+            const count = document.getElementById('festiveAnalyticsRecordCount');
+            if (count) count.textContent = festiveT('festive_analytics_records_count', '{count} bản ghi', { count: formatFestiveNumber(rows.length) });
+            const methodNote = document.getElementById('festiveAnalyticsMethodNote');
+            if (methodNote) methodNote.classList.toggle('hidden', type !== 'MIN_MAX');
+        }
+
+        window.openFestiveWarehouseAnalytics = function(warehouseCode) {
+            const modal = document.getElementById('festiveAnalyticsModal');
+            if (!modal) return;
+            festiveAnalyticsReturnFocus = document.activeElement || null;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            modal.style.display = 'flex';
+            const select = document.getElementById('festiveAnalyticsWarehouse');
+            if (select) {
+                const stores = Array.isArray(dashboardData.stores) ? dashboardData.stores : [];
+                select.innerHTML = `<option value="ALL">${escapeFestiveHtml(festiveT('festive_authorized_warehouses', 'Tất cả kho được cấp quyền'))}</option>` +
+                    stores.map(function(store) {
+                        return `<option value="${escapeFestiveHtml(store.festiveWarehouse)}">${escapeFestiveHtml(store.name)} — ${escapeFestiveHtml(store.festiveWarehouse)}</option>`;
+                    }).join('');
+                const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
+                const requested = warehouseCode || (branchFilter && branchFilter.value !== 'ALL' ? branchFilter.value : 'ALL');
+                select.value = stores.some(function(store) { return store.festiveWarehouse === requested; }) ? requested :
+                    (stores.length === 1 ? stores[0].festiveWarehouse : 'ALL');
+            }
+            const end = new Date();
+            const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 29);
+            const startInput = document.getElementById('festiveAnalyticsStartDate');
+            const endInput = document.getElementById('festiveAnalyticsEndDate');
+            const leadTime = document.getElementById('festiveAnalyticsLeadTime');
+            if (startInput) startInput.value = festiveAnalyticsDateValue(start);
+            if (endInput) endInput.value = festiveAnalyticsDateValue(end);
+            if (leadTime && !leadTime.value) leadTime.value = '7';
+            if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                i18n.applyTranslations(modal);
+            }
+            document.addEventListener('keydown', handleFestiveAnalyticsKeydown);
+            const closeButton = document.getElementById('festiveAnalyticsCloseButton');
+            if (closeButton && typeof closeButton.focus === 'function') closeButton.focus();
+            currentFestiveAnalyticsReport = '';
+            const overview = document.getElementById('festiveAnalyticsOverview');
+            const detail = document.getElementById('festiveAnalyticsDetail');
+            const filters = document.getElementById('festiveAnalyticsFilters');
+            if (overview) overview.classList.remove('hidden');
+            if (detail) {
+                detail.classList.add('hidden');
+                detail.classList.remove('flex');
+            }
+            if (filters) {
+                filters.classList.add('hidden');
+                filters.classList.remove('flex');
+            }
+            clearFestiveWarehouseAnalytics();
+        };
+
+        window.toggleFestiveAnalyticsFullscreen = function() {
+            const modal = document.getElementById('festiveAnalyticsModal');
+            const btn = document.getElementById('btnFestiveAnalyticsFullscreen');
+            if (!modal) return;
+            if (!document.fullscreenElement) {
+                if (modal.requestFullscreen) modal.requestFullscreen().catch(() => {});
+                else if (modal.webkitRequestFullscreen) modal.webkitRequestFullscreen();
+                if (btn) btn.innerHTML = '<i class="fa-solid fa-compress text-sm"></i>';
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+                if (btn) btn.innerHTML = '<i class="fa-solid fa-expand text-sm"></i>';
+            }
+        };
+
+        window.openFestiveAnalyticsReport = function(reportType) {
+            const titles = {
+                INVENTORY: 'festive_analytics_inventory',
+                REVENUE: 'festive_analytics_revenue_by_warehouse',
+                SHORTAGES: 'festive_analytics_missing_orders',
+                REPLENISHMENT: 'festive_analytics_replenishment',
+                MIN_MAX: 'festive_analytics_min_max',
+                TOP_PRODUCTS: 'festive_analytics_top_products'
+            };
+            const type = String(reportType || '').toUpperCase();
+            if (!titles[type]) {
+                setFestiveAnalyticsStatus(festiveT('festive_analytics_invalid_report', 'Loại báo cáo không hợp lệ.'), true);
+                return;
+            }
+            currentFestiveAnalyticsReport = type;
+            const overview = document.getElementById('festiveAnalyticsOverview');
+            const detail = document.getElementById('festiveAnalyticsDetail');
+            const filters = document.getElementById('festiveAnalyticsFilters');
+            const title = document.getElementById('festiveAnalyticsDetailTitle');
+            if (overview) overview.classList.add('hidden');
+            if (detail) {
+                detail.classList.remove('hidden');
+                detail.classList.add('flex');
+            }
+            if (filters) {
+                filters.classList.remove('hidden');
+                filters.classList.add('flex');
+            }
+            if (title) title.textContent = festiveT(titles[type], titles[type]);
+            const showDateFilters = ['REVENUE', 'MIN_MAX', 'TOP_PRODUCTS'].includes(type);
+            const showLeadTime = type === 'MIN_MAX';
+            const startFilter = document.getElementById('festiveAnalyticsStartFilter');
+            const endFilter = document.getElementById('festiveAnalyticsEndFilter');
+            const leadFilter = document.getElementById('festiveAnalyticsLeadTimeFilter');
+            if (startFilter) startFilter.style.display = showDateFilters ? '' : 'none';
+            if (endFilter) endFilter.style.display = showDateFilters ? '' : 'none';
+            if (leadFilter) leadFilter.style.display = showLeadTime ? '' : 'none';
+            if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                i18n.applyTranslations(detail);
+            }
+            window.loadFestiveWarehouseAnalytics();
+        };
+
+        window.backToFestiveAnalyticsOverview = function() {
+            festiveAnalyticsRequestId += 1;
+            currentFestiveAnalyticsReport = '';
+            const overview = document.getElementById('festiveAnalyticsOverview');
+            const detail = document.getElementById('festiveAnalyticsDetail');
+            const filters = document.getElementById('festiveAnalyticsFilters');
+            if (overview) overview.classList.remove('hidden');
+            if (detail) {
+                detail.classList.add('hidden');
+                detail.classList.remove('flex');
+            }
+            if (filters) {
+                filters.classList.add('hidden');
+                filters.classList.remove('flex');
+            }
+            setFestiveAnalyticsStatus('', false);
+            clearFestiveWarehouseAnalytics();
+        };
+
+        function handleFestiveAnalyticsKeydown(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                window.closeFestiveWarehouseAnalytics();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const modal = document.getElementById('festiveAnalyticsModal');
+            if (!modal || typeof modal.querySelectorAll !== 'function') return;
+            const focusable = Array.from(modal.querySelectorAll('button, input, select, [tabindex]:not([tabindex="-1"])'))
+                .filter(function(element) { return !element.disabled && element.getAttribute('tabindex') !== '-1'; });
+            if (!focusable.length) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+
+        window.closeFestiveWarehouseAnalytics = function() {
+            festiveAnalyticsRequestId += 1;
+            const modal = document.getElementById('festiveAnalyticsModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                modal.style.display = 'none';
+            }
+            if (document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+                const btn = document.getElementById('btnFestiveAnalyticsFullscreen');
+                if (btn) btn.innerHTML = '<i class="fa-solid fa-expand text-sm"></i>';
+            }
+            if (typeof document.removeEventListener === 'function') {
+                document.removeEventListener('keydown', handleFestiveAnalyticsKeydown);
+            }
+            festiveWarehouseActionActive = false;
+            if (festiveAnalyticsReturnFocus && typeof festiveAnalyticsReturnFocus.focus === 'function') {
+                festiveAnalyticsReturnFocus.focus();
+            }
+            festiveAnalyticsReturnFocus = null;
+        };
+
+        window.loadFestiveWarehouseAnalytics = function() {
+            if (!currentFestiveAnalyticsReport) return;
+            const requestId = ++festiveAnalyticsRequestId;
+            clearFestiveWarehouseAnalytics();
+            const token = sessionStorage.getItem('purchaseSession');
+            const warehouse = document.getElementById('festiveAnalyticsWarehouse');
+            const startDate = document.getElementById('festiveAnalyticsStartDate');
+            const endDate = document.getElementById('festiveAnalyticsEndDate');
+            const leadTime = document.getElementById('festiveAnalyticsLeadTime');
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.getFestiveWarehouseAnalytics !== 'function') {
+                setFestiveAnalyticsStatus(festiveT('festive_analytics_connection_error', 'Không thể kết nối dịch vụ báo cáo kho Festive.'), true);
+                return;
+            }
+            if (startDate && endDate && startDate.value && endDate.value && startDate.value > endDate.value) {
+                startDate.setAttribute('aria-invalid', 'true');
+                endDate.setAttribute('aria-invalid', 'true');
+                setFestiveAnalyticsStatus(festiveT('festive_analytics_invalid_dates', 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.'), true);
+                return;
+            }
+            setFestiveAnalyticsStatus(festiveT('festive_analytics_loading', 'Đang tải báo cáo…'), false);
+            google.script.run
+                .withSuccessHandler(function(result) {
+                    if (requestId !== festiveAnalyticsRequestId) return;
+                    if (!result || result.success !== true) {
+                        setFestiveAnalyticsStatus(result && result.message || festiveT('festive_analytics_invalid_response', 'Máy chủ trả dữ liệu báo cáo không hợp lệ.'), true);
+                        return;
+                    }
+                    renderFestiveWarehouseAnalytics(result);
+                    setFestiveAnalyticsStatus('', false);
+                })
+                .withFailureHandler(function(error) {
+                    if (requestId !== festiveAnalyticsRequestId) return;
+                    setFestiveAnalyticsStatus(String(error && error.message || error || festiveT('festive_server_connection_error', 'Lỗi kết nối máy chủ.')), true);
+                })
+                .getFestiveWarehouseAnalytics(
+                    token,
+                    warehouse ? warehouse.value : 'ALL',
+                    startDate ? startDate.value : '',
+                    endDate ? endDate.value : '',
+                    leadTime ? leadTime.value : 7,
+                    currentFestiveAnalyticsReport
+                );
         };
 
         // --- FEFO ORDER MODAL CONTROLLER ---
@@ -376,6 +727,7 @@
         window.closeFefoOrderModal = function() {
             const modal = document.getElementById('fefoOrderModal');
             if (modal) modal.style.display = 'none';
+            window.returnToFestiveWarehouseWorkspace();
         };
 
         window.renderFefoOrderDetails = function() {
@@ -498,69 +850,210 @@
             return festiveContracts;
         };
 
+        function getFestivePricingLocation(targetWh) {
+            let wh = String(targetWh || '').trim().toUpperCase();
+            if (!wh || wh === 'ALL') {
+                const whSelect = document.getElementById('newOrderWarehouse');
+                if (whSelect && whSelect.value && whSelect.value !== 'ALL') {
+                    wh = String(whSelect.value).trim().toUpperCase();
+                }
+            }
+            if (!wh || wh === 'ALL') {
+                const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
+                if (branchFilter && branchFilter.value && branchFilter.value !== 'ALL') {
+                    wh = String(branchFilter.value).trim().toUpperCase();
+                }
+            }
+            if (!wh || wh === 'ALL') {
+                if (window.currentReservationWarehouseCode) {
+                    wh = String(window.currentReservationWarehouseCode).trim().toUpperCase();
+                } else if (window.currentSelectedBranch) {
+                    wh = String(window.currentSelectedBranch).trim().toUpperCase();
+                }
+            }
+
+            // 1. Kiểm tra thông tin kho từ danh sách dashboardData.stores hoặc dashboardData.warehouses
+            const stores = (dashboardData && Array.isArray(dashboardData.stores))
+                ? dashboardData.stores
+                : (dashboardData && Array.isArray(dashboardData.warehouses)
+                    ? dashboardData.warehouses.map(w => ({ name: w.name || w.code, festiveWarehouse: w.code || w.festiveWarehouse, code: w.code }))
+                    : []);
+            const matchedStore = stores.find(s =>
+                String(s.festiveWarehouse || '').toUpperCase() === wh ||
+                String(s.code || '').toUpperCase() === wh
+            );
+            if (matchedStore) {
+                const storeCombined = (String(matchedStore.name || '') + ' ' + String(matchedStore.code || '') + ' ' + String(matchedStore.festiveWarehouse || '') + ' ' + String(matchedStore.warehouse || '')).toUpperCase();
+                if (storeCombined.includes('SGN') || storeCombined.includes('HCM') || storeCombined.includes('SAIGON') || storeCombined.includes('SÀI GÒN') || storeCombined.includes('ESTELLA') || storeCombined.includes('THẢO ĐIỀN') || storeCombined.includes('THAO DIEN') || storeCombined.includes('PMH')) {
+                    return 'HCM';
+                }
+                if (storeCombined.includes('HAN') || storeCombined.includes('HN') || storeCombined.includes('HANOI') || storeCombined.includes('HÀ NỘI')) {
+                    return 'HN';
+                }
+            }
+
+            // 2. Kiểm tra chuỗi tên/mã kho trực tiếp (SGN, HCM, SAIGON vs HAN, HN, HANOI)
+            if (wh.includes('SGN') || wh.includes('HCM') || wh.includes('SAIGON') || wh.includes('SÀI GÒN') || wh.includes('THAO DIEN') || wh.includes('ESTELLA')) {
+                return 'HCM';
+            }
+            if (wh.includes('HAN') || wh.includes('HN') || wh.includes('HANOI') || wh.includes('HÀ NỘI')) {
+                return 'HN';
+            }
+
+            // 3. Kiểm tra theo thông tin tài khoản đăng nhập (Account Hanoi vs Account HCM)
+            let userContext = '';
+            try {
+                userContext = String(
+                    (window.currentUser || '') + ' ' +
+                    (window.currentUserStore || '') + ' ' +
+                    (window.currentUserStoreName || '') + ' ' +
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('currentUser') || '') + ' ' +
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('currentStore') || '') + ' ' +
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('currentStoreName') || '') + ' ' +
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('userStore') || '') + ' ' +
+                    (window.storeConfig && window.storeConfig.branchName ? window.storeConfig.branchName : '')
+                ).toUpperCase();
+            } catch(e) {}
+
+            if (userContext.includes('SGN') || userContext.includes('HCM') || userContext.includes('SAIGON') || userContext.includes('SÀI GÒN') || userContext.includes('ESTELLA') || userContext.includes('THẢO ĐIỀN') || userContext.includes('THAO DIEN') || userContext.includes('PMH')) {
+                return 'HCM';
+            }
+            if (userContext.includes('HAN') || userContext.includes('HN') || userContext.includes('HANOI') || userContext.includes('HÀ NỘI')) {
+                return 'HN';
+            }
+
+            return 'HN';
+        }
+        window.getFestivePricingLocation = getFestivePricingLocation;
+
+        function resolveFestiveProductPrice(prod, loc) {
+            if (!prod) return 0;
+            const cleanNum = (val) => {
+                if (typeof val === 'number') return val;
+                if (!val) return 0;
+                const str = String(val).replace(/,/g, '').trim();
+                return parseFloat(str) || 0;
+            };
+            const targetLoc = loc || getFestivePricingLocation();
+
+            const pHN = cleanNum(prod.pHN !== undefined ? prod.pHN : prod.priceHN);
+            const pHCM = cleanNum(prod.pHCM !== undefined ? prod.pHCM : prod.priceHCM);
+            const wHN = cleanNum(prod.wHN);
+            const wHCM = cleanNum(prod.wHCM);
+
+            // Khi chọn khu vực HCM: Chỉ áp dụng giá HCM (pHCM hoặc wHCM). Tuyệt đối không fallback sang giá Hà Nội
+            if (targetLoc === 'HCM') {
+                if (pHCM > 0) return pHCM;
+                if (wHCM > 0) return wHCM;
+                return 0; // Không có giá cho khu vực HCM thì trả về 0
+            }
+
+            // Khi chọn khu vực HN: Chỉ áp dụng giá Hà Nội (pHN hoặc wHN). Tuyệt đối không fallback sang giá HCM
+            if (targetLoc === 'HN') {
+                if (pHN > 0) return pHN;
+                if (wHN > 0) return wHN;
+                return 0; // Không có giá cho khu vực HN thì trả về 0
+            }
+
+            // Trường hợp không xác định khu vực (ALL hoặc chưa chọn kho):
+            if (pHN > 0) return pHN;
+            if (pHCM > 0) return pHCM;
+            if (wHN > 0) return wHN;
+            if (wHCM > 0) return wHCM;
+
+            return cleanNum(prod.price || prod.unitPrice || prod.donGia) || 0;
+        }
+        window.resolveFestiveProductPrice = resolveFestiveProductPrice;
+
+        function recalculateFestiveItem(it, headerDiscountPct) {
+            if (!it) return;
+            const qty = Math.max(1, parseInt(it.qty, 10) || 1);
+            const unitPrice = Math.max(0, parseFloat(it.unitPrice) || 0);
+            const gross = qty * unitPrice;
+
+            // Xác định loại giảm giá: Mỗi sản phẩm CHỈ ĐƯỢC ÁP DỤNG 1 LOẠI GIẢM GIÁ tại 1 thời điểm (không chồng giảm giá)
+            let discPct = 0;
+            let discType = 'NONE';
+
+            if (it.hasLineDiscount && it.lineDiscountPercent !== undefined && it.lineDiscountPercent !== null) {
+                // Ưu tiên 1: Chiết khấu riêng theo từng dòng sản phẩm (Line Discount)
+                discPct = Math.max(0, Math.min(100, parseFloat(it.lineDiscountPercent) || 0));
+                discType = discPct > 0 ? 'LINE' : 'NONE';
+            } else if (it.hasLineDiscount && it.discountPercent !== undefined && it.discountPercent !== null) {
+                discPct = Math.max(0, Math.min(100, parseFloat(it.discountPercent) || 0));
+                discType = discPct > 0 ? 'LINE' : 'NONE';
+            } else {
+                // Ưu tiên 2: Chiết khấu toàn đơn (Order Discount) - chỉ áp dụng khi sản phẩm chưa có chiết khấu dòng
+                let hdrPct = headerDiscountPct;
+                if (hdrPct === undefined && typeof document !== 'undefined') {
+                    const hdrEl = document.getElementById('newOrderDiscountPercent');
+                    if (hdrEl) hdrPct = parseFloat(hdrEl.value) || 0;
+                }
+                discPct = Math.max(0, Math.min(100, parseFloat(hdrPct) || 0));
+                discType = discPct > 0 ? 'ORDER' : 'NONE';
+            }
+
+            const discAmt = Math.round(gross * (discPct / 100));
+            const net = Math.max(0, gross - discAmt);
+
+            it.qty = qty;
+            it.unitPrice = unitPrice;
+            it.discountPercent = discPct;
+            it.discountAmount = discAmt;
+            it.discountType = discType;
+            it.totalAmount = net;
+            it.grossAmount = gross;
+        }
+        window.recalculateFestiveItem = recalculateFestiveItem;
+
         function resolveFestiveProduct(rawCode) {
             const code = String(rawCode || '').trim();
             if (!code) return null;
 
+            let hit = null;
             // 1. Check findProductInCache if available
             if (typeof findProductInCache === 'function') {
-                const hit = findProductInCache(code);
-                if (hit) {
-                    const c = hit.i || hit.code || hit.id || code;
-                    const stock = festiveLiveStock[c] || {};
-                    return {
-                        code: c,
-                        name: hit.v || hit.name || hit.vName || c,
-                        unit: hit.u || hit.unit || 'Cái',
-                        onHand: stock.onHand !== undefined ? stock.onHand : (hit.stock || 100),
-                        available: stock.available !== undefined ? stock.available : (hit.stock || 100)
-                    };
-                }
+                hit = findProductInCache(code);
             }
 
             // 2. Check window.productCache or window.localProductCache
-            const cache = (window.productCache && Array.isArray(window.productCache) && window.productCache.length)
-                ? window.productCache
-                : ((window.localProductCache && Array.isArray(window.localProductCache)) ? window.localProductCache : []);
+            if (!hit) {
+                const cache = (window.productCache && Array.isArray(window.productCache) && window.productCache.length)
+                    ? window.productCache
+                    : ((window.localProductCache && Array.isArray(window.localProductCache)) ? window.localProductCache : ((window.cachedProducts && Array.isArray(window.cachedProducts)) ? window.cachedProducts : []));
 
-            if (cache.length) {
-                const searchLower = code.toLowerCase();
-                const found = cache.find(p => {
-                    const pCode = String(p.i || p.id || p.code || p.b || '').toLowerCase();
-                    return pCode === searchLower || pCode.includes(searchLower);
-                });
-                if (found) {
-                    const c = found.i || found.code || found.id || code;
-                    const stock = festiveLiveStock[c] || {};
-                    return {
-                        code: c,
-                        name: found.v || found.name || found.vName || c,
-                        unit: found.u || found.unit || 'Cái',
-                        onHand: stock.onHand !== undefined ? stock.onHand : (found.stock || 100),
-                        available: stock.available !== undefined ? stock.available : (found.stock || 100)
-                    };
+                if (cache.length) {
+                    const searchLower = code.toLowerCase();
+                    hit = cache.find(p => {
+                        const pi = String(p.i || p.id || p.code || '').toLowerCase();
+                        const pb = String(p.b || p.barcode || '').toLowerCase();
+                        return pi === searchLower || pb === searchLower;
+                    });
+                    if (!hit) {
+                        hit = cache.find(p => {
+                            const pi = String(p.i || p.id || p.code || '').toLowerCase();
+                            const pb = String(p.b || p.barcode || '').toLowerCase();
+                            return pi.includes(searchLower) || pb.includes(searchLower);
+                        });
+                    }
                 }
             }
 
-            // 3. Check festiveLiveStock directly
-            if (festiveLiveStock[code]) {
-                const s = festiveLiveStock[code];
-                return {
-                    code: code,
-                    name: s.name || code,
-                    unit: s.unit || 'Cái',
-                    onHand: s.onHand || 0,
-                    available: s.available || 0
-                };
-            }
+            const c = hit ? (hit.i || hit.code || hit.id || code) : code;
+            const stock = festiveLiveStock[c] || festiveLiveStock[code] || {};
 
-            // 4. Fallback for dynamic/new SKU
             return {
-                code: code,
-                name: code,
-                unit: 'Cái',
-                onHand: 100,
-                available: 100
+                code: c,
+                name: hit ? (hit.v || hit.name || hit.vName || c) : (stock.name || code),
+                unit: hit ? (hit.u || hit.unit || 'Cái') : (stock.unit || 'Cái'),
+                onHand: stock.onHand !== undefined ? stock.onHand : (hit && hit.stock !== undefined ? hit.stock : 100),
+                available: stock.available !== undefined ? stock.available : (hit && hit.stock !== undefined ? hit.stock : 100),
+                pHN: hit ? (hit.pHN !== undefined ? hit.pHN : (hit.priceHN || 0)) : (stock.pHN || 0),
+                pHCM: hit ? (hit.pHCM !== undefined ? hit.pHCM : (hit.priceHCM || 0)) : (stock.pHCM || 0),
+                wHN: hit ? (hit.wHN || 0) : 0,
+                wHCM: hit ? (hit.wHCM || 0) : 0,
+                price: hit ? (hit.price || hit.unitPrice || 0) : (stock.price || 0),
+                rawProduct: hit
             };
         }
 
@@ -581,8 +1074,9 @@
 
         function evaluateOrderItemsAvailability(items, ignoreOrderId) {
             let allAvailable = true;
+            const loc = getFestivePricingLocation();
             const evaluated = (items || []).map(it => {
-                const prod = resolveFestiveProduct(it.code);
+                const prod = it.prodData || resolveFestiveProduct(it.code);
                 const onHand = prod ? prod.onHand : 100;
                 const allocated = calculateAllocatedForProduct(it.code, ignoreOrderId);
                 const available = Math.max(0, onHand - allocated);
@@ -591,17 +1085,38 @@
                 const isEnough = diff >= 0;
                 if (!isEnough) allAvailable = false;
 
+                const unitPrice = it.unitPrice !== undefined ? Number(it.unitPrice) : resolveFestiveProductPrice(prod, loc);
+                const discPct = Number(it.discountPercent) || 0;
+                const gross = reqQty * unitPrice;
+                const discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round(gross * (discPct / 100));
+                const totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : Math.max(0, gross - discAmt);
+
+                it.unitPrice = unitPrice;
+                it.discountPercent = discPct;
+                it.discountAmount = discAmt;
+                it.totalAmount = totalAmt;
+                it.grossAmount = gross;
+                it.prodData = prod;
+
                 return {
                     code: it.code,
                     name: it.name || (prod ? prod.name : it.code),
                     unit: it.unit || (prod ? prod.unit : 'Cái'),
                     qty: reqQty,
                     reqQty: reqQty,
-                    discountPercent: Number(it.discountPercent) || 0,
+                    unitPrice: unitPrice,
+                    discountPercent: discPct,
+                    discountAmount: discAmt,
+                    discountType: it.discountType || (discPct > 0 ? (it.hasLineDiscount ? 'LINE' : 'ORDER') : 'NONE'),
+                    hasLineDiscount: !!it.hasLineDiscount,
+                    lineDiscountPercent: it.lineDiscountPercent !== undefined ? it.lineDiscountPercent : (it.hasLineDiscount ? discPct : null),
+                    grossAmount: gross,
+                    totalAmount: totalAmt,
                     onHand: onHand,
                     available: available,
                     diff: diff,
-                    isEnough: isEnough
+                    isEnough: isEnough,
+                    prodData: prod
                 };
             });
 
@@ -692,6 +1207,7 @@
             if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
                 document.exitFullscreen().catch(() => {});
             }
+            window.returnToFestiveWarehouseWorkspace();
         };
 
         window.refreshReservationOrders = function() {
@@ -898,6 +1414,8 @@
                 const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
                 if (branchFilter && branchFilter.value && branchFilter.value !== 'ALL') {
                     cleanWh = branchFilter.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+                } else if (window.currentReservationWarehouseCode) {
+                    cleanWh = String(window.currentReservationWarehouseCode).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
                 } else if (branchFilter && branchFilter.options && branchFilter.options.length > 1) {
                     for (let i = 0; i < branchFilter.options.length; i++) {
                         const optVal = branchFilter.options[i].value;
@@ -914,19 +1432,23 @@
             let maxSeq = 0;
             const allOrders = Array.isArray(reservationOrders) ? reservationOrders : [];
 
-            allOrders.forEach(o => {
+            // Lọc danh sách đơn hàng thuộc kho Festive hiện tại (qua mã kho hoặc tiền tố mã đơn)
+            const whOrders = allOrders.filter(o => {
+                const oWh = String(o.festiveWarehouse || '').trim().toUpperCase();
+                const numStr = String(o.orderNumber || o.id || '').trim().toUpperCase();
+                return (oWh && oWh === cleanWh) || numStr.startsWith(prefix.toUpperCase());
+            });
+
+            whOrders.forEach(o => {
                 const numStr = String(o.orderNumber || o.id || '').trim();
                 if (numStr.toUpperCase().startsWith(prefix.toUpperCase())) {
                     const seqPart = numStr.substring(prefix.length);
                     const num = parseInt(seqPart, 10);
-                    if (!isNaN(num) && num > maxSeq) {
-                        maxSeq = num;
-                    }
-                } else {
-                    const m = numStr.match(/-(\d{4,6})$/);
-                    if (m) {
-                        const num = parseInt(m[1], 10);
-                        if (!isNaN(num) && num > maxSeq && num < 900000) {
+                    if (!isNaN(num) && num > 0) {
+                        // Loại trừ các số nhảy vọt bất thường (như 3936/3937 do lỗi gán chéo hoặc dữ liệu rác)
+                        // khi số lượng đơn thực tế của kho còn ít
+                        const isAnomalousJump = num >= 1000 && num > (whOrders.length + 50);
+                        if (!isAnomalousJump && num > maxSeq) {
                             maxSeq = num;
                         }
                     }
@@ -938,10 +1460,76 @@
         }
         window.generateNextFestiveOrderNumber = generateNextFestiveOrderNumber;
 
+        function updatePricingRegionBadge(loc) {
+            const badge = document.getElementById('newOrderPricingRegionBadge');
+            if (badge) {
+                const targetLoc = loc || getFestivePricingLocation();
+                if (targetLoc === 'HCM') {
+                    badge.className = 'rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap';
+                    badge.textContent = 'Giá TP.HCM';
+                } else {
+                    badge.className = 'rounded-full bg-indigo-100 text-indigo-700 px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap';
+                    badge.textContent = 'Giá Hà Nội';
+                }
+            }
+        }
+        window.updatePricingRegionBadge = updatePricingRegionBadge;
+
+        window.onFestiveOrderWarehouseChange = function(wh) {
+            const whSelect = document.getElementById('newOrderWarehouse');
+            if (whSelect && wh && whSelect.value !== wh) {
+                whSelect.value = wh;
+            }
+            const targetWh = (wh && wh !== 'ALL') ? wh : (whSelect?.value || document.getElementById('festiveWarehouseBranchFilter')?.value || '');
+            const newLoc = getFestivePricingLocation(targetWh);
+            updatePricingRegionBadge(newLoc);
+
+            const orderNumInput = document.getElementById('newOrderNumber');
+            if (orderNumInput) {
+                orderNumInput.value = generateNextFestiveOrderNumber(targetWh || 'FESTIVE');
+            }
+
+            // Cập nhật lại đơn giá cho tất cả sản phẩm trong đơn theo kho/vùng giá mới (HN vs HCM)
+            let newItemsGross = 0;
+            newOrderItems.forEach(it => {
+                const prod = it.prodData || resolveFestiveProduct(it.code);
+                if (prod) {
+                    it.prodData = prod;
+                    const newPrice = resolveFestiveProductPrice(prod, newLoc);
+                    it.unitPrice = newPrice;
+                }
+                recalculateFestiveItem(it);
+                newItemsGross += (Number(it.grossAmount) || 0);
+            });
+
+            const grossInput = document.getElementById('newOrderGrossAmount');
+            if (grossInput) {
+                grossInput.value = newItemsGross;
+            }
+
+            updateFestiveFinancialCalculations('line');
+            renderNewOrderProductsTable();
+
+            if (typeof showToast === 'function') {
+                showToast(`Đã chuyển sang bảng ${newLoc === 'HCM' ? 'Giá TP.HCM' : 'Giá Hà Nội'} theo kho ${targetWh || 'mặc định'}!`, 'info');
+            }
+        };
+
         window.openNewFestiveOrderModal = function() {
             const modal = document.getElementById('newFestiveOrderModal');
             if (!modal) return;
             modal.style.display = 'flex';
+            modal.scrollLeft = 0;
+            modal.scrollTop = 0;
+            if (modal.firstElementChild) {
+                modal.firstElementChild.scrollLeft = 0;
+                modal.firstElementChild.scrollTop = 0;
+            }
+            if (document.body) document.body.scrollLeft = 0;
+            if (document.documentElement) document.documentElement.scrollLeft = 0;
+            if (typeof window.scrollTo === 'function') {
+                try { window.scrollTo({ left: 0 }); } catch (e) {}
+            }
 
             const orderNumInput = document.getElementById('newOrderNumber');
             const custInput = document.getElementById('newOrderCustomer');
@@ -979,6 +1567,31 @@
             if (!currentWh) currentWh = 'FESTIVE';
             const autoOrderNum = generateNextFestiveOrderNumber(currentWh);
 
+            // Khởi tạo danh sách kho xuất hàng & hiển thị bảng giá tương ứng (HN vs HCM)
+            const whSelect = document.getElementById('newOrderWarehouse');
+            const rawStores = (dashboardData && Array.isArray(dashboardData.stores))
+                ? dashboardData.stores
+                : (dashboardData && Array.isArray(dashboardData.warehouses)
+                    ? dashboardData.warehouses.map(w => ({ name: w.name || w.code, festiveWarehouse: w.code || w.festiveWarehouse, code: w.code }))
+                    : []);
+            if (whSelect) {
+                let opts = '<option value="ALL">Kho mặc định theo tài khoản</option>' +
+                    rawStores.map(function(store) {
+                        const code = store.festiveWarehouse || store.code;
+                        return `<option value="${escapeFestiveHtml(code)}">${escapeFestiveHtml(store.name || code)} — ${escapeFestiveHtml(code)}</option>`;
+                    }).join('');
+                whSelect.innerHTML = opts;
+                if (currentWh && currentWh !== 'ALL' && rawStores.some(s => (s.festiveWarehouse || s.code) === currentWh)) {
+                    whSelect.value = currentWh;
+                } else if (currentWh && currentWh !== 'ALL') {
+                    whSelect.innerHTML += `<option value="${escapeFestiveHtml(currentWh)}">${escapeFestiveHtml(currentWh)}</option>`;
+                    whSelect.value = currentWh;
+                } else {
+                    whSelect.value = 'ALL';
+                }
+            }
+            updatePricingRegionBadge(getFestivePricingLocation(currentWh));
+
             if (orderNumInput) {
                 orderNumInput.value = autoOrderNum;
                 orderNumInput.readOnly = true;
@@ -1004,7 +1617,9 @@
                 barcodeInput.value = '';
                 if (typeof setTimeout === 'function') {
                     setTimeout(() => {
-                        try { barcodeInput.focus(); } catch (e) {}
+                        try { barcodeInput.focus({ preventScroll: true }); } catch (e) {
+                            try { barcodeInput.focus(); } catch (e2) {}
+                        }
                     }, 150);
                 }
             }
@@ -1255,55 +1870,101 @@
             if (elNotes) elNotes.textContent = notes ? notes : 'Không có ghi chú';
         };
 
+        function findFestiveOrderItem(codeOrIdx) {
+            if (typeof codeOrIdx === 'number' && newOrderItems[codeOrIdx]) {
+                return newOrderItems[codeOrIdx];
+            }
+            if (typeof codeOrIdx === 'string' && /^\d+$/.test(codeOrIdx.trim())) {
+                const idx = parseInt(codeOrIdx.trim(), 10);
+                if (newOrderItems[idx]) return newOrderItems[idx];
+            }
+            const search = String(codeOrIdx || '').trim().toUpperCase();
+            return newOrderItems.find(i => String(i.code).toUpperCase() === search) || null;
+        }
+        window.findFestiveOrderItem = findFestiveOrderItem;
+
         window.updateFestiveFinancialCalculations = function(source) {
-            const gross = Number(document.getElementById('newOrderGrossAmount')?.value) || 0;
+            const grossInput = document.getElementById('newOrderGrossAmount');
             const deposit = Number(document.getElementById('newOrderDeposit')?.value) || 0;
             const discountPctInput = document.getElementById('newOrderDiscountPercent');
             const discountAmountInput = document.getElementById('newOrderDiscountAmount');
             const discountBadge = document.getElementById('newOrderDiscountVNDBadge');
 
-            let discountAmount = 0;
-            let discountPercent = 0;
+            let orderDiscountPercent = 0;
+            if (discountPctInput && discountPctInput.value !== '') {
+                orderDiscountPercent = Math.max(0, Math.min(100, parseFloat(discountPctInput.value) || 0));
+            }
 
-            const hasLineDiscounts = (Array.isArray(newOrderItems) ? newOrderItems : []).some(it => Number(it.discountPercent) > 0);
+            // 1. Tự động tính từng dòng sản phẩm theo nguyên tắc KHÔNG CHỒNG GIẢM GIÁ
+            // Mỗi sản phẩm chỉ áp dụng 1 loại giảm giá tại 1 thời điểm:
+            // - Dòng nào có chiết khấu riêng (Line Discount): hưởng duy nhất chiết khấu dòng đó.
+            // - Dòng nào chưa có chiết khấu riêng: hưởng chiết khấu toàn đơn (Order Discount).
+            let itemsGross = 0;
+            let itemsDiscount = 0;
+            let lineDiscountCount = 0;
+            let orderDiscountCount = 0;
 
-            if (source === 'line' || (source !== 'header' && hasLineDiscounts)) {
-                // Calculate weighted discount percent from individual lines
-                const totalQty = (newOrderItems || []).reduce((acc, it) => acc + (Number(it.qty) || 1), 0);
-                if (totalQty > 0) {
-                    discountPercent = (newOrderItems || []).reduce((acc, it) => acc + ((Number(it.qty) || 1) * (Number(it.discountPercent) || 0)), 0) / totalQty;
+            (newOrderItems || []).forEach(it => {
+                recalculateFestiveItem(it, orderDiscountPercent);
+                itemsGross += (Number(it.grossAmount) || 0);
+                itemsDiscount += (Number(it.discountAmount) || 0);
+                if (it.hasLineDiscount && it.discountPercent > 0) {
+                    lineDiscountCount++;
+                } else if (!it.hasLineDiscount && it.discountPercent > 0) {
+                    orderDiscountCount++;
                 }
-                discountAmount = Math.round(gross * (discountPercent / 100));
-                if (discountPctInput) {
-                    discountPctInput.value = discountPercent % 1 === 0 ? discountPercent : parseFloat(discountPercent.toFixed(2));
-                }
-            } else if (source === 'header') {
-                // User explicitly changed header % input
-                discountPercent = Math.max(0, Math.min(100, parseFloat(discountPctInput ? discountPctInput.value : 0) || 0));
-                discountAmount = Math.round(gross * (discountPercent / 100));
+            });
+
+            let gross = itemsGross;
+            if (gross > 0) {
+                if (grossInput) grossInput.value = gross;
+            } else if (grossInput && Number(grossInput.value) > 0) {
+                gross = Number(grossInput.value);
             } else {
-                // Initial or programmatically set: support both % input and legacy direct VNĐ amount input
-                const rawPct = parseFloat(discountPctInput ? discountPctInput.value : 0) || 0;
-                const rawAmt = Number(discountAmountInput ? discountAmountInput.value : 0) || 0;
-                if (rawPct > 0) {
-                    discountPercent = Math.min(100, rawPct);
-                    discountAmount = Math.round(gross * (discountPercent / 100));
-                } else if (rawAmt > 0 && gross > 0) {
-                    discountAmount = Math.min(gross, rawAmt);
-                    discountPercent = (discountAmount / gross) * 100;
-                    if (discountPctInput) {
-                        discountPctInput.value = discountPercent % 1 === 0 ? discountPercent : parseFloat(discountPercent.toFixed(2));
-                    }
+                gross = 0;
+                if (grossInput) grossInput.value = '';
+            }
+
+            let discountAmount = 0;
+            if (itemsGross > 0) {
+                discountAmount = itemsDiscount;
+            } else if (gross > 0) {
+                const hasLine = (newOrderItems || []).some(it => it.hasLineDiscount && it.discountPercent > 0);
+                if (hasLine) {
+                    const totalQty = (newOrderItems || []).reduce((acc, it) => acc + (Number(it.qty) || 1), 0);
+                    const avgPct = totalQty > 0
+                        ? (newOrderItems || []).reduce((acc, it) => acc + ((Number(it.qty) || 1) * (Number(it.discountPercent) || 0)), 0) / totalQty
+                        : 0;
+                    discountAmount = Math.round(gross * (avgPct / 100));
+                } else if (orderDiscountPercent > 0) {
+                    discountAmount = Math.round(gross * (orderDiscountPercent / 100));
                 } else {
-                    discountAmount = 0;
-                    discountPercent = 0;
+                    const rawAmt = Number(discountAmountInput ? discountAmountInput.value : 0) || 0;
+                    if (rawAmt > 0) {
+                        discountAmount = Math.min(gross, rawAmt);
+                    }
                 }
             }
+
+            // TUYỆT ĐỐI KHÔNG ghi đè discountPctInput bằng tỷ lệ bình quân của các dòng!
+            // discountPctInput giữ nguyên giá trị chiết khấu toàn đơn do người dùng nhập.
 
             if (discountAmountInput) discountAmountInput.value = discountAmount;
             if (discountBadge) {
                 const fmt = (typeof formatFestiveNumber === 'function') ? formatFestiveNumber : (v) => v.toLocaleString('vi-VN');
-                discountBadge.textContent = '(' + fmt(discountAmount) + ' đ)';
+                if (discountAmount > 0) {
+                    if (lineDiscountCount > 0 && orderDiscountCount === 0) {
+                        discountBadge.textContent = '(' + fmt(discountAmount) + ' đ • Theo dòng)';
+                    } else if (lineDiscountCount === 0 && orderDiscountCount > 0) {
+                        discountBadge.textContent = '(' + fmt(discountAmount) + ' đ • Toàn đơn)';
+                    } else if (lineDiscountCount > 0 && orderDiscountCount > 0) {
+                        discountBadge.textContent = '(' + fmt(discountAmount) + ' đ • Hỗn hợp)';
+                    } else {
+                        discountBadge.textContent = '(' + fmt(discountAmount) + ' đ)';
+                    }
+                } else {
+                    discountBadge.textContent = '(0 đ)';
+                }
             }
 
             const net = Math.max(0, gross - discountAmount);
@@ -1322,11 +1983,51 @@
             }
         };
 
-        window.updateFestiveOrderItemDiscount = function(code, discountVal) {
-            const it = newOrderItems.find(i => i.code === code);
+        window.updateFestiveOrderItemPrice = function(codeOrIdx, priceVal) {
+            const it = findFestiveOrderItem(codeOrIdx);
             if (!it) return;
-            it.discountPercent = Math.max(0, Math.min(100, parseFloat(discountVal) || 0));
+            it.unitPrice = Math.max(0, parseFloat(priceVal) || 0);
+            const discountPctInput = document.getElementById('newOrderDiscountPercent');
+            const hdrPct = discountPctInput ? (parseFloat(discountPctInput.value) || 0) : 0;
+            recalculateFestiveItem(it, hdrPct);
             updateFestiveFinancialCalculations('line');
+            renderNewOrderProductsTable();
+        };
+
+        window.updateFestiveOrderItemDiscount = function(codeOrIdx, discountVal) {
+            const it = findFestiveOrderItem(codeOrIdx);
+            if (!it) return;
+            if (discountVal === '' || discountVal === null || discountVal === undefined) {
+                // Người dùng xóa giá trị: hoàn tác chiết khấu dòng, quay lại nhận chiết khấu toàn đơn (nếu có)
+                it.hasLineDiscount = false;
+                it.lineDiscountPercent = null;
+            } else {
+                const val = Math.max(0, Math.min(100, parseFloat(discountVal) || 0));
+                it.hasLineDiscount = true;
+                it.lineDiscountPercent = val;
+                it.discountPercent = val;
+            }
+            const discountPctInput = document.getElementById('newOrderDiscountPercent');
+            const hdrPct = discountPctInput ? (parseFloat(discountPctInput.value) || 0) : 0;
+            recalculateFestiveItem(it, hdrPct);
+            updateFestiveFinancialCalculations('line');
+            renderNewOrderProductsTable();
+        };
+
+        window.applyFestiveOrderDiscountToAllLines = function() {
+            const discountPctInput = document.getElementById('newOrderDiscountPercent');
+            const pct = Math.max(0, Math.min(100, parseFloat(discountPctInput ? discountPctInput.value : 0) || 0));
+            (newOrderItems || []).forEach(it => {
+                it.hasLineDiscount = false;
+                it.lineDiscountPercent = null;
+                it.discountPercent = pct;
+                recalculateFestiveItem(it, pct);
+            });
+            updateFestiveFinancialCalculations('line');
+            renderNewOrderProductsTable();
+            if (typeof showToast === 'function') {
+                showToast(`Đã áp dụng mức chiết khấu toàn đơn ${pct}% cho tất cả các dòng sản phẩm!`, 'success');
+            }
         };
 
         window.closeNewFestiveOrderModal = function() {
@@ -1344,7 +2045,7 @@
             if (!newOrderItems.length) {
                 tbody.innerHTML = `
                     <tr id="emptyProductRow">
-                        <td colspan="10" class="text-center py-20 text-slate-400">
+                        <td colspan="13" class="text-center py-20 text-slate-400">
                             <i class="fa-solid fa-barcode text-3xl mb-2 text-slate-300 block"></i>
                             Chưa có sản phẩm nào trong đơn hàng.<br>
                             <span class="text-xs text-slate-500">Hãy quét mã vạch ở góc trên hoặc bấm biểu tượng danh sách <i class="fa-solid fa-list-check text-emerald-600"></i> để dán mã SKU vào bảng.</span>
@@ -1369,6 +2070,20 @@
                     ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">✓ Đủ (+${it.diff})</span>`
                     : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800">⚠ Thiếu (${it.diff})</span>`;
 
+                const unitPrice = Number(it.unitPrice) || 0;
+                const pricingLoc = getFestivePricingLocation();
+                const hasNoPrice = (unitPrice <= 0);
+                const discPct = Number(it.discountPercent) || 0;
+                const discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round((it.qty * unitPrice) * (discPct / 100));
+                const totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : Math.max(0, (it.qty * unitPrice) - discAmt);
+                const isLineDisc = !!it.hasLineDiscount;
+                const isOrderDisc = !isLineDisc && discPct > 0;
+                const discBadge = isLineDisc
+                    ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-rose-50 text-rose-700 border border-rose-200" title="Chiết khấu riêng theo dòng sản phẩm (không nhận thêm chiết khấu đơn)">CK dòng</span>`
+                    : (isOrderDisc
+                        ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-indigo-50 text-indigo-700 border border-indigo-200" title="Hưởng chiết khấu theo toàn đơn">CK đơn</span>`
+                        : `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-bold rounded bg-slate-50 text-slate-400 border border-slate-200" title="Chưa có chiết khấu">0%</span>`);
+
                 return `
                     <tr class="hover:bg-slate-50 border-b border-slate-100">
                         <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
@@ -1382,11 +2097,24 @@
                         <td class="p-3 text-center">
                             <input type="number" min="1" value="${it.qty}" onchange="updateFestiveOrderItemQty('${it.code}', this.value)" class="w-16 px-1.5 py-1 border rounded-lg text-center font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500 shadow-2xs">
                         </td>
+                        <td class="p-3 text-right">
+                            <input type="number" min="0" step="1000" value="${unitPrice}" onchange="updateFestiveOrderItemPrice('${it.code}', this.value)" class="w-24 px-1.5 py-1 border rounded-lg text-right font-mono font-bold text-xs ${hasNoPrice ? 'border-rose-400 bg-rose-50 text-rose-700' : 'bg-white text-slate-800'} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="Đơn giá theo kho hàng (VNĐ)">
+                            ${hasNoPrice ? `<div class="text-[10px] text-rose-600 font-extrabold mt-0.5 leading-tight whitespace-nowrap"><i class="fa-solid fa-triangle-exclamation mr-0.5"></i>Chưa có giá ${pricingLoc === 'HCM' ? 'HCM' : 'HN'}</div>` : ''}
+                        </td>
                         <td class="p-3 text-center">
-                            <div class="inline-flex items-center justify-center gap-0.5">
-                                <input type="number" min="0" max="100" step="0.5" value="${it.discountPercent || 0}" onchange="updateFestiveOrderItemDiscount('${it.code}', this.value)" class="w-14 px-1 py-1 border rounded-lg text-center font-bold text-xs bg-white text-rose-600 focus:ring-2 focus:ring-indigo-500 shadow-2xs">
-                                <span class="text-[10px] font-bold text-slate-400 select-none">%</span>
+                            <div class="inline-flex flex-col items-center justify-center">
+                                <div class="inline-flex items-center justify-center gap-0.5">
+                                    <input type="number" min="0" max="100" step="0.5" value="${discPct}" onchange="updateFestiveOrderItemDiscount('${it.code}', this.value)" class="w-14 px-1 py-1 border rounded-lg text-center font-bold text-xs ${isLineDisc ? 'border-rose-300 bg-rose-50/60 text-rose-700' : (isOrderDisc ? 'border-indigo-200 bg-indigo-50/40 text-indigo-700' : 'bg-white text-slate-700')} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="Nhập % chiết khấu riêng cho dòng này (Mỗi sản phẩm chỉ áp dụng 1 loại giảm giá, không chồng giảm giá)">
+                                    <span class="text-[10px] font-bold text-slate-400 select-none">%</span>
+                                </div>
+                                ${discBadge}
                             </div>
+                        </td>
+                        <td class="p-3 text-right font-mono font-bold text-rose-600">
+                            ${formatFestiveNumber(discAmt)} đ
+                        </td>
+                        <td class="p-3 text-right font-mono font-black text-indigo-700">
+                            ${formatFestiveNumber(totalAmt)} đ
                         </td>
                         <td class="p-3 text-center">${statusTag}</td>
                         <td class="p-3 text-center">
@@ -1428,38 +2156,59 @@
             const rawVal = inputEl ? String(inputEl.value || '').trim() : '';
             if (!rawVal) return;
 
+            const loc = getFestivePricingLocation();
             const prod = resolveFestiveProduct(rawVal);
             const code = prod ? prod.code : rawVal;
+            const unitPrice = resolveFestiveProductPrice(prod, loc);
 
-            const existing = newOrderItems.find(it => it.code.toUpperCase() === code.toUpperCase());
+            const existing = newOrderItems.find(it => String(it.code).toUpperCase() === String(code).toUpperCase());
             if (existing) {
                 existing.qty = (existing.qty || 1) + 1;
+                if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
+                recalculateFestiveItem(existing);
             } else {
-                newOrderItems.push({
+                const hdrEl = document.getElementById('newOrderDiscountPercent');
+                const hdrPct = hdrEl ? (parseFloat(hdrEl.value) || 0) : 0;
+                const newItem = {
                     code: code,
                     name: prod ? prod.name : code,
                     unit: prod ? prod.unit : 'Cái',
-                    qty: 1
-                });
+                    qty: 1,
+                    unitPrice: unitPrice,
+                    hasLineDiscount: false,
+                    lineDiscountPercent: null,
+                    discountPercent: hdrPct,
+                    discountAmount: 0,
+                    discountType: hdrPct > 0 ? 'ORDER' : 'NONE',
+                    totalAmount: unitPrice,
+                    grossAmount: unitPrice,
+                    prodData: prod
+                };
+                recalculateFestiveItem(newItem, hdrPct);
+                newOrderItems.push(newItem);
             }
 
             inputEl.value = '';
             inputEl.focus();
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            } else {
+                updateFestiveFinancialCalculations();
+            }
             renderNewOrderProductsTable();
 
             if (typeof showToast === 'function') {
-                showToast(`Đã thêm: ${prod ? prod.name : code}`, 'success');
+                showToast(`Đã thêm: ${prod ? prod.name : code} (${formatFestiveNumber(unitPrice)} đ)`, 'success');
             }
         };
 
-        window.updateFestiveOrderItemQty = function(code, qtyVal) {
-            const it = newOrderItems.find(i => i.code === code);
+        window.updateFestiveOrderItemQty = function(codeOrIdx, qtyVal) {
+            const it = findFestiveOrderItem(codeOrIdx);
             if (!it) return;
             it.qty = Math.max(1, parseInt(qtyVal, 10) || 1);
+            recalculateFestiveItem(it);
+            updateFestiveFinancialCalculations('line');
             renderNewOrderProductsTable();
-            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
-                updateFestiveFinancialCalculations('line');
-            }
         };
 
         window.applyBatchQtyToAllLines = function(qtyVal) {
@@ -1480,11 +2229,10 @@
 
             newOrderItems.forEach(it => {
                 it.qty = qty;
+                recalculateFestiveItem(it);
             });
+            updateFestiveFinancialCalculations('line');
             renderNewOrderProductsTable();
-            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
-                updateFestiveFinancialCalculations('line');
-            }
             if (typeof showToast === 'function') {
                 showToast(`Đã điều chỉnh nhanh số lượng ${qty} cho toàn bộ ${newOrderItems.length} sản phẩm!`, 'info');
             }
@@ -1496,12 +2244,10 @@
                     newOrderItems.splice(codeOrIdx, 1);
                 }
             } else {
-                newOrderItems = newOrderItems.filter(i => i.code !== codeOrIdx);
+                newOrderItems = newOrderItems.filter(i => String(i.code).toUpperCase() !== String(codeOrIdx).toUpperCase());
             }
+            updateFestiveFinancialCalculations('line');
             renderNewOrderProductsTable();
-            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
-                updateFestiveFinancialCalculations('line');
-            }
             if (typeof showToast === 'function') {
                 showToast(`Đã cập nhật danh sách sản phẩm.`, 'info');
             }
@@ -1547,6 +2293,7 @@
 
             const lines = val.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
             let addedCount = 0;
+            const loc = getFestivePricingLocation();
 
             lines.forEach(line => {
                 // Split by comma or tab if quantity provided: "SKU, 5" or "SKU\t5"
@@ -1557,22 +2304,43 @@
 
                 const prod = resolveFestiveProduct(code);
                 const prodCode = prod ? prod.code : code;
+                const unitPrice = resolveFestiveProductPrice(prod, loc);
 
-                const existing = newOrderItems.find(it => it.code.toUpperCase() === prodCode.toUpperCase());
+                const existing = newOrderItems.find(it => String(it.code).toUpperCase() === String(prodCode).toUpperCase());
                 if (existing) {
                     existing.qty += qty;
+                    if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
+                    recalculateFestiveItem(existing);
                 } else {
-                    newOrderItems.push({
+                    const hdrEl = document.getElementById('newOrderDiscountPercent');
+                    const hdrPct = hdrEl ? (parseFloat(hdrEl.value) || 0) : 0;
+                    const newItem = {
                         code: prodCode,
                         name: prod ? prod.name : prodCode,
                         unit: prod ? prod.unit : 'Cái',
-                        qty: qty
-                    });
+                        qty: qty,
+                        unitPrice: unitPrice,
+                        hasLineDiscount: false,
+                        lineDiscountPercent: null,
+                        discountPercent: hdrPct,
+                        discountAmount: 0,
+                        discountType: hdrPct > 0 ? 'ORDER' : 'NONE',
+                        totalAmount: qty * unitPrice,
+                        grossAmount: qty * unitPrice,
+                        prodData: prod
+                    };
+                    recalculateFestiveItem(newItem, hdrPct);
+                    newOrderItems.push(newItem);
                 }
                 addedCount++;
             });
 
             closeFestiveBatchSkuModal();
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            } else {
+                updateFestiveFinancialCalculations();
+            }
             renderNewOrderProductsTable();
 
             if (typeof showToast === 'function') {
@@ -1627,8 +2395,20 @@
             const status = evalRes.allAvailable ? 'RESERVED' : 'UNALLOCATED';
             const totalQty = newOrderItems.reduce((acc, it) => acc + (Number(it.qty) || 1), 0);
 
+            const whSelect = document.getElementById('newOrderWarehouse');
             const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
-            const targetWh = (branchFilter && branchFilter.value && branchFilter.value !== 'ALL') ? branchFilter.value : '';
+            let targetWh = (whSelect && whSelect.value && whSelect.value !== 'ALL') ? whSelect.value : ((branchFilter && branchFilter.value && branchFilter.value !== 'ALL') ? branchFilter.value : '');
+            if (!targetWh && window.currentReservationWarehouseCode) {
+                targetWh = window.currentReservationWarehouseCode;
+            } else if (!targetWh && branchFilter && branchFilter.options && branchFilter.options.length > 1) {
+                for (let i = 0; i < branchFilter.options.length; i++) {
+                    const optVal = branchFilter.options[i].value;
+                    if (optVal && optVal !== 'ALL') {
+                        targetWh = optVal;
+                        break;
+                    }
+                }
+            }
 
             const newOrder = {
                 id: 'DH-' + orderNumber.replace(/[^a-zA-Z0-9]/g, ''),
@@ -2136,6 +2916,7 @@
         window.closeFestiveContractsModal = function() {
             const modal = document.getElementById('festiveContractsModal');
             if (modal) modal.style.display = 'none';
+            window.returnToFestiveWarehouseWorkspace();
         };
 
         let currentContractIndustry = 'ALL';
@@ -3769,7 +4550,19 @@
             const subtitle = document.getElementById('festiveContractDetailSubtitle');
             const body = document.getElementById('festiveContractDetailBody');
             if (title) title.textContent = contract.contractNumber;
-            if (subtitle) subtitle.textContent = contract.customer + ' • Kho ' + contract.festiveWarehouse + (contract.sourceOrderNumber ? ' • Đơn ' + contract.sourceOrderNumber : '');
+            if (subtitle) {
+                const hasSourceOrder = Boolean(contract.sourceOrderNumber);
+                const subtitleKey = hasSourceOrder
+                    ? 'festive_dynamic_messages.contract_detail_subtitle'
+                    : 'festive_dynamic_messages.contract_detail_subtitle_no_order';
+                const subtitleFallback = contract.customer + ' • Kho ' + contract.festiveWarehouse +
+                    (hasSourceOrder ? ' • Đơn ' + contract.sourceOrderNumber : '');
+                subtitle.textContent = festiveT(subtitleKey, subtitleFallback, {
+                    customer: contract.customer,
+                    warehouse: contract.festiveWarehouse,
+                    order: contract.sourceOrderNumber || ''
+                });
+            }
             if (body) {
                 body.innerHTML = `<div class="rounded-2xl border border-slate-200 bg-white p-5">
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

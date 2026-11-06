@@ -5,93 +5,6 @@
 <script>
 (function() {
     // --- 1. DỮ LIỆU MASTER DATA NHÀ CUNG CẤP & ĐƠN MUA HÀNG ---
-    const DEFAULT_VENDORS = [
-        {
-            code: 'NCC001',
-            name: 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs',
-            taxId: '0312456789',
-            address: '124 Hùng Vương, P.9, TP. Đà Lạt, Tỉnh Lâm Đồng',
-            contactPerson: 'Trần Văn Minh',
-            phone: '02633829911',
-            email: 'sales@dalatgaps.com',
-            bankAccount: '0071000123456 - Vietcombank Đà Lạt',
-            group: 'Rau củ & Nông sản sạch',
-            term: 'CREDIT_30',
-            termName: 'Công nợ 30 ngày',
-            status: 'ACTIVE'
-        },
-        {
-            code: 'NCC002',
-            name: 'Công Ty Cổ Phần Sữa Quốc Tế Lactalis Việt Nam',
-            taxId: '0102987654',
-            address: 'Tầng 8 Landmark 81, 720A Điện Biên Phủ, P.22, Q. Bình Thạnh, TP.HCM',
-            contactPerson: 'Nguyễn Thị Bích Ngọc',
-            phone: '02838229988',
-            email: 'orders@lactalis.vn',
-            bankAccount: '190200889988 - Techcombank Gia Định',
-            group: 'Bơ sữa & Phô mai nhập khẩu (President, Galbani)',
-            term: 'CREDIT_45',
-            termName: 'Công nợ 45 ngày',
-            status: 'ACTIVE'
-        },
-        {
-            code: 'NCC003',
-            name: 'Công Ty TNHH Rượu Vang & Đồ Uống Red Apron Fine Wines',
-            taxId: '0101567890',
-            address: '28 Xuân Diệu, P. Quảng An, Q. Tây Hồ, TP. Hà Nội',
-            contactPerson: 'David Nguyễn',
-            phone: '02437199922',
-            email: 'order@redapron.vn',
-            bankAccount: '110000234567 - Vietinbank Tây Hồ',
-            group: 'Rượu vang & Bia nhập khẩu cao cấp',
-            term: 'CREDIT_30',
-            termName: 'Công nợ 30 ngày',
-            status: 'ACTIVE'
-        },
-        {
-            code: 'NCC004',
-            name: 'Công Ty CP Chế Biến Thực Phẩm Xuất Khẩu Miền Nam (VISSAN)',
-            taxId: '0300105356',
-            address: '420 Nơ Trang Long, P.13, Q. Bình Thạnh, TP.HCM',
-            contactPerson: 'Lê Hoàng Nam',
-            phone: '02835533999',
-            email: 'kinhdoanh@vissan.com.vn',
-            bankAccount: '010100088899 - BIDV Chi nhánh Gia Định',
-            group: 'Thịt bò, Thịt nguội & Xúc xích',
-            term: 'CREDIT_15',
-            termName: 'Công nợ 15 ngày',
-            status: 'ACTIVE'
-        },
-        {
-            code: 'NCC005',
-            name: 'Công Ty TNHH Bánh Kẹo & Socola Cao Cấp Maison Marou',
-            taxId: '0311234567',
-            address: '167 Calmette, P. Nguyễn Thái Bình, Quận 1, TP.HCM',
-            contactPerson: 'Phạm Thu Trang',
-            phone: '02873029968',
-            email: 'b2b@marouchocolate.com',
-            bankAccount: '007100987654 - Vietcombank Bến Thành',
-            group: 'Socola thủ công & Bánh kẹo cao cấp',
-            term: 'CREDIT_30',
-            termName: 'Công nợ 30 ngày',
-            status: 'ACTIVE'
-        },
-        {
-            code: 'NCC006',
-            name: 'Công Ty TNHH Bao Bì & Đóng Gói Giỏ Quà Vàng Kim Long',
-            taxId: '0315678912',
-            address: '88 KCN Tân Bình, P. Tây Thạnh, Q. Tân Phú, TP.HCM',
-            contactPerson: 'Võ Quốc Hưng',
-            phone: '02838155566',
-            email: 'info@kimlongpack.vn',
-            bankAccount: '200014849999 - Eximbank Tân Bình',
-            group: 'Hộp quà Hamper & Giỏ quà Tết',
-            term: 'CREDIT_30',
-            termName: 'Công nợ 30 ngày',
-            status: 'ACTIVE'
-        }
-    ];
-
     const DEFAULT_PURCHASE_ORDERS = [
         {
             id: 'PO260001',
@@ -356,6 +269,8 @@
     let vendorMasterLoadError = '';
     let currentEditingVendorCode = '';
     let pendingDeleteVendorCode = '';
+    let vendorCurrentPage = 1;
+    let vendorPageSize = 20;
     let purchaseOrdersList = [];
     let vendorQuotesList = [];
     let currentPoFilterStatus = 'ALL';
@@ -406,14 +321,16 @@
         if (!vendorStateInitialized) {
             try {
                 const savedVendors = localStorage.getItem('erp_purchase_vendors');
-                vendorDirectoryRecords = savedVendors ? JSON.parse(savedVendors) : DEFAULT_VENDORS.slice();
+                vendorDirectoryRecords = savedVendors ? JSON.parse(savedVendors) : [];
                 if (!Array.isArray(vendorDirectoryRecords)) throw new Error('Invalid saved vendor directory');
+                vendorDirectoryRecords = vendorDirectoryRecords.filter(record => !isLegacySampleVendor(record));
                 vendorsList = isPurchaseBackendMode()
                     ? []
                     : vendorDirectoryRecords.filter(v => String(v.status || 'ACTIVE').toUpperCase() !== 'INACTIVE');
             } catch (e) {
-                vendorDirectoryRecords = DEFAULT_VENDORS.slice();
-                vendorsList = isPurchaseBackendMode() ? [] : DEFAULT_VENDORS.slice();
+                console.error('Cannot load vendor directory from localStorage', e);
+                vendorDirectoryRecords = [];
+                vendorsList = [];
             }
             vendorStateInitialized = true;
         }
@@ -440,6 +357,13 @@
         if (isPurchaseBackendMode() && !vendorMasterLoaded && !vendorMasterLoadAttempted) {
             loadVendorMasterData(false);
         }
+    }
+
+    function isLegacySampleVendor(record) {
+        if (!record || typeof record !== 'object') return true;
+        const code = String(record?.code || '').trim();
+        return /^NCC00[1-6]$/i.test(code) &&
+            !record.isCustom && !record.source && !record.isMasterData;
     }
 
     function savePurchaseState() {
@@ -1948,10 +1872,7 @@
             const name = String(record?.name || '').trim();
             if (!code || !name || masterCodes.has(code.toLowerCase())) return false;
             if (record.source === 'MASTER_DATA' || record.isMasterData) return false;
-            const legacySample = DEFAULT_VENDORS.some(sample =>
-                sample.code.toLowerCase() === code.toLowerCase() && sample.name === name && !record.isCustom
-            );
-            return !legacySample;
+            return !isLegacySampleVendor(record);
         }).map(record => ({
             ...record,
             source: 'CUSTOM',
@@ -1966,10 +1887,18 @@
     function renderVendorDirectoryMessage(message) {
         const tbody = document.getElementById('vendorDirectoryTableBody');
         const countBadge = document.getElementById('vendorCountBadge');
+        const paginationSummary = document.getElementById('vendorPaginationSummary');
+        const pageLabel = document.getElementById('vendorPageLabel');
+        const previousButton = document.getElementById('vendorPreviousPage');
+        const nextButton = document.getElementById('vendorNextPage');
         if (tbody) {
             tbody.innerHTML = `<tr><td colspan="7" class="p-8 text-center text-sm text-slate-500">${purchaseEscapeHtml(message)}</td></tr>`;
         }
         if (countBadge) countBadge.innerText = 'Tổng cộng: 0 nhà cung cấp';
+        if (paginationSummary) paginationSummary.textContent = '';
+        if (pageLabel) pageLabel.textContent = 'Trang 1 / 1';
+        if (previousButton) previousButton.disabled = true;
+        if (nextButton) nextButton.disabled = true;
     }
 
     function getVendorPaymentTermLabel(vendor) {
@@ -1989,7 +1918,22 @@
         if (!tbody) return;
 
         const rows = Array.isArray(data) ? data : [];
-        if (countBadge) countBadge.innerText = `Tổng cộng: ${rows.length} nhà cung cấp`;
+        const totalPages = Math.max(1, Math.ceil(rows.length / vendorPageSize));
+        vendorCurrentPage = Math.min(Math.max(1, vendorCurrentPage), totalPages);
+        const startIndex = (vendorCurrentPage - 1) * vendorPageSize;
+        const visibleRows = rows.slice(startIndex, startIndex + vendorPageSize);
+        const paginationSummary = document.getElementById('vendorPaginationSummary');
+        const pageLabel = document.getElementById('vendorPageLabel');
+        const previousButton = document.getElementById('vendorPreviousPage');
+        const nextButton = document.getElementById('vendorNextPage');
+        if (countBadge) countBadge.innerText = `Tổng cộng: ${vendorsList.length} nhà cung cấp`;
+        if (paginationSummary) {
+            const first = rows.length ? startIndex + 1 : 0;
+            paginationSummary.textContent = `Hiển thị ${first}-${Math.min(startIndex + vendorPageSize, rows.length)} / ${rows.length} nhà cung cấp`;
+        }
+        if (pageLabel) pageLabel.textContent = `Trang ${vendorCurrentPage} / ${totalPages}`;
+        if (previousButton) previousButton.disabled = vendorCurrentPage <= 1;
+        if (nextButton) nextButton.disabled = vendorCurrentPage >= totalPages;
         tbody.onclick = event => {
             const button = event.target.closest('[data-vendor-action]');
             if (!button) return;
@@ -1998,11 +1942,11 @@
             if (button.dataset.vendorAction === 'delete') openVendorDeleteConfirm(code);
         };
         if (rows.length === 0) {
-            renderVendorDirectoryMessage('Chưa có nhà cung cấp phù hợp.');
+            tbody.innerHTML = '<tr><td colspan="7" class="p-8 text-center text-sm text-slate-500">Chưa có nhà cung cấp phù hợp.</td></tr>';
             return;
         }
 
-        tbody.innerHTML = rows.map(v => `
+        tbody.innerHTML = visibleRows.map(v => `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3 font-mono font-bold text-blue-700">${purchaseEscapeHtml(v.code)}</td>
                 <td class="p-3">
@@ -2037,7 +1981,21 @@
         `).join('');
     }
 
-    function filterVendorDirectoryTable() {
+    function filterVendorDirectoryTable(resetPage = true) {
+        const keyword = (document.getElementById('vendorSearchInput')?.value || '').toLowerCase().trim();
+        if (resetPage) vendorCurrentPage = 1;
+        const filtered = vendorsList.filter(v =>
+            String(v.code || '').toLowerCase().includes(keyword) ||
+            String(v.name || '').toLowerCase().includes(keyword) ||
+            String(v.taxId || '').toLowerCase().includes(keyword) ||
+            String(v.phone || '').toLowerCase().includes(keyword) ||
+            String(v.email || '').toLowerCase().includes(keyword)
+        );
+        renderVendorDirectoryTable(filtered);
+    }
+
+    function changeVendorPage(direction) {
+        vendorCurrentPage += Number(direction) || 0;
         const keyword = (document.getElementById('vendorSearchInput')?.value || '').toLowerCase().trim();
         const filtered = vendorsList.filter(v =>
             String(v.code || '').toLowerCase().includes(keyword) ||
@@ -2047,6 +2005,22 @@
             String(v.email || '').toLowerCase().includes(keyword)
         );
         renderVendorDirectoryTable(filtered);
+    }
+
+    function changeVendorPageSize(value) {
+        const nextPageSize = Number(value);
+        if (!Number.isInteger(nextPageSize) || nextPageSize < 1) return;
+        vendorPageSize = nextPageSize;
+        vendorCurrentPage = 1;
+        filterVendorDirectoryTable();
+    }
+
+    function getNextVendorCode() {
+        const largestCode = vendorDirectoryRecords.reduce((largest, vendor) => {
+            const match = String(vendor.code || '').match(/^NCC(\d+)$/i);
+            return match ? Math.max(largest, Number(match[1])) : largest;
+        }, 0);
+        return `NCC${String(largestCode + 1).padStart(3, '0')}`;
     }
 
     function openAddVendorModal() {
@@ -2060,10 +2034,15 @@
         const modal = document.getElementById('vendorFormModal');
         const title = document.getElementById('vendorFormTitle');
         const saveButton = document.getElementById('vendorFormSaveButton');
+        const headerSaveButton = document.getElementById('vendorFormHeaderSaveButton');
         if (title) title.textContent = 'Thêm nhà cung cấp';
         if (saveButton) saveButton.textContent = 'Lưu nhà cung cấp';
+        if (headerSaveButton) headerSaveButton.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1"></i><span>Lưu nhà cung cấp</span>';
         const codeInput = document.getElementById('vendorFormCode');
-        if (codeInput) codeInput.disabled = false;
+        if (codeInput) {
+            codeInput.value = getNextVendorCode();
+            codeInput.readOnly = true;
+        }
         if (modal) {
             modal.style.display = 'flex';
             modal.setAttribute('aria-hidden', 'false');
@@ -2094,10 +2073,12 @@
         });
         const title = document.getElementById('vendorFormTitle');
         const saveButton = document.getElementById('vendorFormSaveButton');
+        const headerSaveButton = document.getElementById('vendorFormHeaderSaveButton');
         const codeInput = document.getElementById('vendorFormCode');
         if (title) title.textContent = 'Cập nhật nhà cung cấp';
         if (saveButton) saveButton.textContent = 'Lưu thay đổi';
-        if (codeInput) codeInput.disabled = true;
+        if (headerSaveButton) headerSaveButton.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1"></i><span>Lưu thay đổi</span>';
+        if (codeInput) codeInput.readOnly = true;
         const modal = document.getElementById('vendorFormModal');
         if (modal) {
             modal.style.display = 'flex';
@@ -2133,9 +2114,7 @@
 
         const value = id => String(document.getElementById(id)?.value || '').trim();
         const codeInput = document.getElementById('vendorFormCode');
-        const code = currentEditingVendorCode && codeInput?.disabled
-            ? currentEditingVendorCode
-            : value('vendorFormCode');
+        const code = currentEditingVendorCode || value('vendorFormCode');
         const name = value('vendorFormName');
         const duplicate = vendorDirectoryRecords.some(v =>
             String(v.code || '').trim().toLowerCase() === code.toLowerCase() &&
@@ -2175,8 +2154,9 @@
 
         vendorDirectoryRecords = nextRecords;
         vendorsList = vendorDirectoryRecords.filter(v => v.status === 'ACTIVE');
+        if (!existing) vendorCurrentPage = Math.ceil(vendorsList.length / vendorPageSize) || 1;
         closeVendorFormModal();
-        filterVendorDirectoryTable();
+        filterVendorDirectoryTable(false);
         populatePoVendorSelect();
         if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? (existing ? i18n.t('da_cap_nhat_ncc') : i18n.t('da_them_ncc')) : (existing ? 'Đã cập nhật nhà cung cấp.' : 'Đã thêm nhà cung cấp.'), 'success');
     }
@@ -4915,6 +4895,8 @@
     window.openVendorDirectoryModal = openVendorDirectoryModal;
     window.closeVendorDirectoryModal = closeVendorDirectoryModal;
     window.filterVendorDirectoryTable = filterVendorDirectoryTable;
+    window.changeVendorPage = changeVendorPage;
+    window.changeVendorPageSize = changeVendorPageSize;
     window.openAddVendorModal = openAddVendorModal;
     window.editVendor = editVendor;
     window.saveVendorForm = saveVendorForm;

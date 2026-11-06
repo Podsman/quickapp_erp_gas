@@ -28,7 +28,7 @@ class MockSheet {
     }
 }
 
-function createContext(sheet) {
+function createContext(sheet, partnerSheet) {
     const context = {
         getMasterSpreadsheet() {
             return {
@@ -36,6 +36,9 @@ function createContext(sheet) {
                     return name === 'Query result' ? sheet : null;
                 }
             };
+        },
+        partnersEnsureSheet_() {
+            return partnerSheet || null;
         },
         getMasterDataSheet_() {
             return sheet;
@@ -83,6 +86,23 @@ test('uses AL and AM when Query result does not include vendor headers', () => {
     ]);
 });
 
+test('reads vendors only from Query result even when a Partners sheet has other vendors', () => {
+    const queryResult = new MockSheet(
+        ['Vendor ID', 'Vendor Name'],
+        [['AFF 01', 'Vendor from Query result']]
+    );
+    const partners = new MockSheet(
+        ['PartnerCode', 'PartnerName', 'PartnerType', 'Status'],
+        [['PARTNER-01', 'Vendor from Partners', 'NCC', 'ACTIVE']]
+    );
+    const result = createContext(queryResult, partners).purchaseGetVendorMasterData();
+
+    assert.equal(result.success, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), [
+        { code: 'AFF 01', name: 'Vendor from Query result' }
+    ]);
+});
+
 test('returns an explicit failure when required vendor columns cannot be found', () => {
     const result = createContext(new MockSheet(['Product ID'], [['ITEM-1']]))
         .purchaseGetVendorMasterData();
@@ -90,4 +110,12 @@ test('returns an explicit failure when required vendor columns cannot be found',
     assert.equal(result.success, false);
     assert.equal(result.code, 'MASTER_VENDOR_READ_FAILED');
     assert.match(result.message, /Vendor ID\/Vendor Name/);
+});
+
+test('does not fall back to another master-data sheet when Query result is missing', () => {
+    const result = createContext(null).purchaseGetVendorMasterData();
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'MASTER_VENDOR_READ_FAILED');
+    assert.match(result.message, /Query result/);
 });

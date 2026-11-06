@@ -17,6 +17,7 @@ function createDashboardContext(response, festiveOrders) {
     const elements = new Map();
     const listeners = {};
     let dashboardHubOpenCalls = 0;
+    const hubModuleCalls = [];
     function element(id) {
         if (!elements.has(id)) {
             const classes = new Set(['hidden']);
@@ -58,6 +59,7 @@ function createDashboardContext(response, festiveOrders) {
         showToast() {},
         closeDashboardHub() {},
         openDashboardHub() { dashboardHubOpenCalls += 1; },
+        openHubModule(moduleId) { hubModuleCalls.push(moduleId); },
         google: {
             script: {
                 get run() {
@@ -90,7 +92,8 @@ function createDashboardContext(response, festiveOrders) {
         context,
         element,
         listeners,
-        getDashboardHubOpenCalls() { return dashboardHubOpenCalls; }
+        getDashboardHubOpenCalls() { return dashboardHubOpenCalls; },
+        getHubModuleCalls() { return hubModuleCalls; }
     };
 }
 
@@ -141,6 +144,116 @@ test('Festive dashboard displays API failures explicitly', () => {
     context.openFestiveWarehouseWorkspace();
     assert.match(element('festiveWarehouseStatus').textContent, /permission denied/);
     assert.match(element('festiveVoucherTableBody').innerHTML, /Không tải được dữ liệu kho Festive/);
+});
+
+test('closing a Festive feature returns to its dashboard before leaving the workspace', () => {
+    const festive = createDashboardContext({
+        success: true,
+        stores: [],
+        vouchers: [],
+        summary: {}
+    });
+
+    festive.context.openFestiveWarehouseWorkspace();
+    festive.context.launchFestiveWarehouseAction('FEFO');
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, true);
+
+    festive.context.closeFefoOrderModal();
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
+    assert.equal(festive.getDashboardHubOpenCalls(), 0);
+
+    festive.context.closeFestiveWarehouseWorkspace();
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, true);
+    assert.equal(festive.getDashboardHubOpenCalls(), 1);
+    assert.deepEqual(festive.getHubModuleCalls(), ['overview']);
+});
+
+test('Festive analytics opens from the workspace and renders report values as escaped text', () => {
+    const componentsCss = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
+    assert.match(componentsCss, /#festiveAnalyticsModal\s*\{\s*z-index:\s*100140\s*!important;/);
+    const report = {
+        success: true,
+        summary: { soldOrderCount: 2, totalRevenue: 1200, ordersWithoutAmount: 1, shortageOrderCount: 1 },
+        stock: [{ warehouse: 'SITE-1_FESTIVE', code: 'SKU-1', name: '<img src=x>', unit: 'box', onHand: 4 }],
+        revenueByWarehouse: [{ warehouse: 'SITE-1_FESTIVE', orders: 2, revenue: 1200, ordersWithoutAmount: 1 }],
+        shortageOrders: [{
+            orderNumber: 'SO-1', warehouse: 'SITE-1_FESTIVE', customer: 'Customer',
+            shortages: [{ code: 'SKU-1', name: '<script>unsafe()</script>', quantity: 3 }]
+        }],
+        replenishment: [{ warehouse: 'SITE-1_FESTIVE', code: 'SKU-1', name: 'Product', quantity: 3, unit: 'box' }],
+        minMax: [{ warehouse: 'SITE-1_FESTIVE', code: 'SKU-1', name: 'Product', soldQuantity: 6, available: 2, minimum: 7, maximum: 14, suggestedOrderQuantity: 12 }],
+        topProducts: [{ warehouse: 'SITE-1_FESTIVE', code: 'SKU-1', name: 'Product', soldQuantity: 6 }]
+    };
+    const { context, element, listeners } = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
+    });
+    const analyticsCalls = [];
+    const runner = {
+        withSuccessHandler(handler) { this.success = handler; return this; },
+        withFailureHandler(handler) { this.failure = handler; return this; },
+        getFestiveWarehouseDashboard() {
+            this.success({
+                success: true,
+                stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+                vouchers: [],
+                summary: {}
+            });
+        },
+        getFestiveWarehouseAnalytics(token, warehouse, startDate, endDate, leadTime, reportType) {
+            assert.equal(token, 'valid-session');
+            assert.equal(warehouse, 'SITE-1_FESTIVE');
+            assert.match(startDate, /^\d{4}-\d{2}-\d{2}$/);
+            assert.match(endDate, /^\d{4}-\d{2}-\d{2}$/);
+            assert.equal(leadTime, '7');
+            analyticsCalls.push(reportType);
+            this.success(report);
+        }
+    };
+    Object.defineProperty(context.google.script, 'run', { configurable: true, value: runner });
+
+    context.openFestiveWarehouseWorkspace();
+    context.launchFestiveWarehouseAction('ANALYTICS');
+    assert.equal(element('festiveAnalyticsModal').hidden, false);
+    assert.equal(element('festiveAnalyticsModal').style.display, 'flex');
+    assert.equal(typeof listeners.keydown, 'function');
+    assert.equal(element('festiveAnalyticsOverview').hidden, false);
+    assert.equal(element('festiveAnalyticsDetail').hidden, true);
+    assert.deepEqual(analyticsCalls, []);
+    context.openFestiveAnalyticsReport('INVENTORY');
+    assert.equal(element('festiveAnalyticsOverview').hidden, true);
+    assert.equal(element('festiveAnalyticsDetail').hidden, false);
+    assert.deepEqual(analyticsCalls, ['INVENTORY']);
+    assert.match(element('festiveAnalyticsReportBody').innerHTML, /&lt;img src=x&gt;/);
+    assert.doesNotMatch(element('festiveAnalyticsReportBody').innerHTML, /<img src=x>/);
+    context.backToFestiveAnalyticsOverview();
+    assert.equal(element('festiveAnalyticsOverview').hidden, false);
+    assert.equal(element('festiveAnalyticsDetail').hidden, true);
+
+    element('festiveAnalyticsStartDate').value = '2026-11-07';
+    element('festiveAnalyticsEndDate').value = '2026-11-06';
+    context.openFestiveAnalyticsReport('INVENTORY');
+    context.loadFestiveWarehouseAnalytics();
+    assert.match(element('festiveAnalyticsStatus').textContent, /Ngày bắt đầu/);
+    listeners.keydown({ key: 'Escape', preventDefault() {} });
+    assert.equal(element('festiveAnalyticsModal').hidden, true);
+    assert.equal(element('festiveAnalyticsModal').style.display, 'none');
+});
+
+test('Festive feature close handlers restore the workspace across module-owned screens', () => {
+    const warehouse = readScript('js_module_warehouse.html');
+    const bom = readScript('js_module_bom.html');
+    const settings = readScript('js_module_settings.html');
+    const deliveryModal = fs.readFileSync(path.join(root, 'modal_delivery.html'), 'utf8');
+
+    assert.match(warehouse, /function closeWarehouseVoucherListView\(\) \{[\s\S]*?wasFestiveMode[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(warehouse, /function closeStockTakeModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(bom, /function closeBOMModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(bom, /function closeHamperScheduleModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(settings, /window\.closeDeliveryModal = function\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(deliveryModal, /onclick="closeDeliveryModal\(\)"/);
 });
 
 test('closing Festive and expiry workspaces returns to the hub without revealing quick quotation', () => {
@@ -207,6 +320,12 @@ test('closing Festive and expiry workspaces returns to the hub without revealing
 
     const auth = fs.readFileSync(path.join(root, 'js_module_auth.html'), 'utf8');
     assert.match(auth, /case 'pos':[\s\S]{0,800}posMainWorkspace[\s\S]{0,160}removeProperty\('display'\)/);
+    const hubOpen = auth.match(/function openDashboardHub\(preloadedUserData\) \{([\s\S]*?)\n    \}/);
+    assert.ok(hubOpen, 'dashboard hub open handler should exist');
+    assert.ok(
+        hubOpen[1].indexOf("hub.style.display = 'flex';") < hubOpen[1].indexOf('updateHubBusinessGreeting(false, true)'),
+        'dashboard hub should be visible before optional greeting updates'
+    );
 });
 
 test('dashboard launcher and application include Festive workspace resources', () => {
@@ -528,6 +647,10 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
     const nextSoWh = context.generateNextFestiveOrderNumber('KHO01');
     assert.equal(nextSoWh, 'SO-KHO01-000001');
 
+    // Test SO sequence isolation and suppression of anomalous 3936/3937 jumps
+    const nextSoHana = context.generateNextFestiveOrderNumber('HANATBP_FESTIVE');
+    assert.equal(nextSoHana, 'SO-HANATBP_FESTIVE-000001');
+
     // Failed saves must keep the form open and avoid optimistic local insertion.
     orderSaveResponse = { success: false, message: 'FORBIDDEN: Warehouse access denied' };
     context.saveNewFestiveHamperOrder();
@@ -796,4 +919,239 @@ test('Festive Order & Contract ERP: Readonly SO number, percentage and line disc
     assert.match(element('festiveContractSummaryTotal').innerText, /46.500.000/);
     assert.match(element('festiveContractSummaryPaid').innerText, /25.000.000/);
     assert.match(element('festiveContractSummaryRemaining').innerText, /21.500.000/);
+});
+
+test('Festive Order: Auto-resolve HN/HCM prices, auto-calculate gross total, render 13 columns, and switch warehouse pricing', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        summary: {},
+        warehouses: [
+            { code: 'HAN_FESTIVE', name: 'Kho Festive Hà Nội' },
+            { code: 'HCM_FESTIVE', name: 'Kho Festive Hồ Chí Minh' }
+        ]
+    });
+
+    // Provide mock products with pHN and pHCM
+    context.cachedProducts = [
+        { code: 'H200219', name: 'Hộp Rượu Sắc Màu Kiêu Hãnh', unit: 'PCS', pHN: 1500000, pHCM: 1650000, wHN: 100, wHCM: 85 },
+        { code: 'F200189', name: 'PM lollipop vị sữa chua trái cây Milkana (5x20g)', unit: 'PCS', pHN: 200000, pHCM: 220000, wHN: 100, wHCM: 100 }
+    ];
+
+    // Open modal in Hanoi warehouse
+    context.openOrderReservationModal('HAN_FESTIVE');
+    context.openNewFestiveOrderModal();
+
+    // Verify warehouse selector and pricing badge
+    assert.equal(element('newOrderWarehouse').value, 'HAN_FESTIVE');
+    assert.match(element('newOrderPricingRegionBadge').textContent, /Hà Nội/i);
+
+    // Add first item (H200219)
+    element('newOrderBarcodeInput').value = 'H200219';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+
+    // Check item unit price is Hanoi price: 1.500.000
+    const item1 = context.findFestiveOrderItem('H200219');
+    assert.ok(item1, 'Item 1 should exist');
+    assert.equal(item1.unitPrice, 1500000);
+    assert.equal(item1.qty, 1);
+    assert.equal(item1.grossAmount, 1500000);
+
+    // Add second item (F200189) with qty 2
+    element('newOrderBarcodeInput').value = 'F200189';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+    context.updateFestiveOrderItemQty('F200189', 2);
+
+    const item2 = context.findFestiveOrderItem('F200189');
+    assert.ok(item2, 'Item 2 should exist');
+    assert.equal(item2.unitPrice, 200000);
+    assert.equal(item2.qty, 2);
+    assert.equal(item2.grossAmount, 400000);
+
+    // Verify automatic calculation of total gross amount: 1.500.000 + 400.000 = 1.900.000
+    assert.equal(Number(element('newOrderGrossAmount').value), 1900000);
+
+    // Check table rendered with 13 columns (Đơn giá, CK %, Số tiền giảm giá, Thành tiền)
+    const tableHtml = element('newOrderProductsTableBody').innerHTML;
+    assert.ok(tableHtml.includes('updateFestiveOrderItemPrice'), 'Table should include price input');
+    assert.ok(tableHtml.includes('updateFestiveOrderItemDiscount'), 'Table should include discount input');
+    assert.ok(tableHtml.includes('1.500.000') || tableHtml.includes('1500000'), 'Table should show unit price');
+
+    // Test line discount: 10% on item 1 (1.500.000 * 10% = 150.000)
+    context.updateFestiveOrderItemDiscount(0, 10);
+    assert.equal(item1.discountAmount, 150000);
+    assert.equal(item1.totalAmount, 1350000);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 150000);
+    assert.match(element('newOrderNetDisplay').textContent, /1.750.000/);
+
+    // Test warehouse switch to HCM: prices should update to pHCM
+    context.onFestiveOrderWarehouseChange('HCM_FESTIVE');
+    assert.match(element('newOrderPricingRegionBadge').textContent, /TP\.HCM|Hồ Chí Minh/i);
+    assert.equal(item1.unitPrice, 1650000);
+    assert.equal(item2.unitPrice, 220000);
+
+    // Item 1 gross: 1650000, discount 10% = 165000, total = 1485000
+    // Item 2 gross: 2 * 220000 = 440000, discount 0% = 0, total = 440000
+    // Gross: 1650000 + 440000 = 2090000
+    assert.equal(Number(element('newOrderGrossAmount').value), 2090000);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 165000);
+    assert.match(element('newOrderNetDisplay').textContent, /1.925.000/);
+});
+
+test('Festive Order: Products with no HCM price must evaluate to 0 in HCM region and not fallback to HN price', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        summary: {},
+        warehouses: [
+            { code: 'HAN_FESTIVE', name: 'Kho Festive Hà Nội' },
+            { code: 'SGNATDI_FESTIVE', name: 'Store Q2 Thảo Điền' }
+        ]
+    });
+
+    // F13201 has Hanoi price 13,000, but no HCM price (pHCM: 0, wHCM: 0)
+    context.cachedProducts = [
+        { code: 'F13201', name: 'Bánh Mì Baguette Mini (135g)', unit: 'PCS', pHN: 13000, pHCM: 0, wHN: 10000, wHCM: 0 }
+    ];
+
+    // Open in Hanoi first
+    context.openOrderReservationModal('HAN_FESTIVE');
+    context.openNewFestiveOrderModal();
+
+    element('newOrderBarcodeInput').value = 'F13201';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+
+    const item = context.findFestiveOrderItem('F13201');
+    assert.ok(item, 'Item F13201 should exist');
+    assert.equal(item.unitPrice, 13000, 'HN price should be 13,000');
+    assert.equal(Number(element('newOrderGrossAmount').value), 13000);
+
+    // Switch warehouse to HCM (SGNATDI_FESTIVE)
+    context.onFestiveOrderWarehouseChange('SGNATDI_FESTIVE');
+    assert.match(element('newOrderPricingRegionBadge').textContent, /TP\.HCM|Hồ Chí Minh/i);
+
+    // Price must NOT stay at 13,000; it must reset to 0 since HCM has no price
+    assert.equal(item.unitPrice, 0, 'Price in HCM warehouse should be 0 when no HCM price exists');
+    assert.equal(item.grossAmount, 0);
+    assert.equal(item.totalAmount, 0);
+    assert.equal(Number(element('newOrderGrossAmount').value), 0);
+
+    // Warning indicator should be rendered in table
+    const tableHtml = element('newOrderProductsTableBody').innerHTML;
+    assert.match(tableHtml, /Chưa có giá HCM/);
+});
+
+test('Festive Order: No discount stacking - Each product receives exactly 1 discount type at a time (Line vs Order)', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        summary: {},
+        warehouses: [
+            { code: 'HAN_FESTIVE', name: 'Store Hanoi Centre - HANATBP' }
+        ]
+    });
+
+    // Mock products matching user screenshot:
+    // F132065: Bánh Mì Baguette Mini (135g) - 13,000 đ
+    // F133556: Tuiles Hạnh Nhân (60g) - 48,000 đ
+    // F139999: Hộp Trà Thảo Mộc - 100,000 đ
+    context.cachedProducts = [
+        { code: 'F132065', name: 'Bánh Mì Baguette Mini (135g)', unit: 'PCS', pHN: 13000, pHCM: 13000 },
+        { code: 'F133556', name: 'Tuiles Hạnh Nhân (60g)', unit: 'PCS', pHN: 48000, pHCM: 48000 },
+        { code: 'F139999', name: 'Hộp Trà Thảo Mộc (200g)', unit: 'PCS', pHN: 100000, pHCM: 100000 }
+    ];
+
+    context.openOrderReservationModal('HAN_FESTIVE');
+    context.openNewFestiveOrderModal();
+
+    // 1. Scan item 1 and item 2
+    element('newOrderBarcodeInput').value = 'F132065';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+    element('newOrderBarcodeInput').value = 'F133556';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+
+    const item1 = context.findFestiveOrderItem('F132065');
+    const item2 = context.findFestiveOrderItem('F133556');
+
+    assert.equal(item1.unitPrice, 13000);
+    assert.equal(item2.unitPrice, 48000);
+    assert.equal(Number(element('newOrderGrossAmount').value), 61000);
+
+    // 2. Apply Line-level discounts matching user screenshot:
+    // Line 1: 8% on 13,000 đ = 1,040 đ -> Net = 11,960 đ
+    // Line 2: 5% on 48,000 đ = 2,400 đ -> Net = 45,600 đ
+    context.updateFestiveOrderItemDiscount('F132065', 8);
+    context.updateFestiveOrderItemDiscount('F133556', 5);
+
+    assert.equal(item1.discountPercent, 8);
+    assert.equal(item1.discountAmount, 1040);
+    assert.equal(item1.totalAmount, 11960);
+    assert.equal(item1.discountType, 'LINE');
+
+    assert.equal(item2.discountPercent, 5);
+    assert.equal(item2.discountAmount, 2400);
+    assert.equal(item2.totalAmount, 45600);
+    assert.equal(item2.discountType, 'LINE');
+
+    // Crucial check: newOrderDiscountPercent MUST NOT be overwritten with weighted average 5.64%!
+    // It remains 0 because order-level discount was not set.
+    assert.equal(Number(element('newOrderDiscountPercent').value), 0);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 3440);
+    assert.match(element('newOrderNetDisplay').textContent, /57\.560/);
+    assert.match(element('newOrderBalanceDisplay').textContent, /57\.560/);
+    assert.match(element('newOrderDiscountVNDBadge').textContent, /3\.440.*Theo dòng/);
+
+    // Verify rendered table displays 'CK dòng' badge for both items
+    const tableHtml1 = element('newOrderProductsTableBody').innerHTML;
+    assert.ok(tableHtml1.includes('CK dòng'), 'Table should show CK dòng badge');
+
+    // 3. Test Non-Stacking: User inputs 10% in Header Order Discount
+    element('newOrderDiscountPercent').value = 10;
+    context.updateFestiveFinancialCalculations('header');
+
+    // Products with existing line discount MUST NOT be stacked with order discount!
+    // Item 1 must stay at 8% (not 10%, not 18%)
+    // Item 2 must stay at 5% (not 10%, not 15%)
+    assert.equal(item1.discountPercent, 8);
+    assert.equal(item1.discountAmount, 1040);
+    assert.equal(item2.discountPercent, 5);
+    assert.equal(item2.discountAmount, 2400);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 3440);
+
+    // 4. Now add Item 3 (which has no custom line discount)
+    element('newOrderBarcodeInput').value = 'F139999';
+    context.handleFestiveBarcodeScan(element('newOrderBarcodeInput'));
+
+    const item3 = context.findFestiveOrderItem('F139999');
+    assert.ok(item3);
+    assert.equal(item3.unitPrice, 100000);
+    // Item 3 has no line discount, so it inherits the 10% Order discount
+    assert.equal(item3.discountPercent, 10);
+    assert.equal(item3.discountAmount, 10000);
+    assert.equal(item3.totalAmount, 90000);
+    assert.equal(item3.discountType, 'ORDER');
+
+    // Gross: 13k + 48k + 100k = 161k
+    // Total discount: 1040 (Line 1) + 2400 (Line 2) + 10000 (Line 3 Order) = 13,440 đ
+    // Net: 161,000 - 13,440 = 147,560 đ
+    assert.equal(Number(element('newOrderGrossAmount').value), 161000);
+    assert.equal(Number(element('newOrderDiscountAmount').value), 13440);
+    assert.match(element('newOrderNetDisplay').textContent, /147\.560/);
+
+    // 5. User changes Item 3 to custom Line discount 15%
+    context.updateFestiveOrderItemDiscount('F139999', 15);
+    assert.equal(item3.discountPercent, 15);
+    assert.equal(item3.discountAmount, 15000);
+    assert.equal(item3.discountType, 'LINE');
+    // Total discount: 1040 + 2400 + 15000 = 18,440 đ
+    assert.equal(Number(element('newOrderDiscountAmount').value), 18440);
+
+    // 6. Test 'Apply to all lines' button
+    context.applyFestiveOrderDiscountToAllLines();
+    assert.equal(item1.discountPercent, 10);
+    assert.equal(item1.discountAmount, 1300);
+    assert.equal(item2.discountPercent, 10);
+    assert.equal(item2.discountAmount, 4800);
+    assert.equal(item3.discountPercent, 10);
+    assert.equal(item3.discountAmount, 10000);
+    // Total discount: 1300 + 4800 + 10000 = 16,100 đ
+    assert.equal(Number(element('newOrderDiscountAmount').value), 16100);
+    assert.match(element('newOrderNetDisplay').textContent, /144\.900/);
 });

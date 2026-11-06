@@ -808,6 +808,18 @@ function getAllDataForCache() {
       statusIdx = 46;
     }
 
+    // CỘT NHÀ CUNG CẤP (Vendor ID & Vendor Name)
+    let vendorIdIdx = headersLow.findIndex(h => h === 'vendor id' || h.includes('vendor id') || h.includes('mã ncc') || h.includes('supplier id'));
+    if (vendorIdIdx === -1 && headers.length > 37) vendorIdIdx = 37;
+
+    let vendorNameIdx = headersLow.findIndex(h => h === 'vendor name' || h.includes('vendor name') || h.includes('tên ncc') || h.includes('supplier name'));
+    if (vendorNameIdx === -1 && headers.length > 38) vendorNameIdx = 38;
+
+    let vendorGroupIdx = headersLow.findIndex(h => h.includes('vendor group') || h.includes('nhóm ncc'));
+    let shelfLifeIdx = headersLow.findIndex(h => h.includes('shelf life') || h.includes('hạn sử dụng') || h.includes('hsd'));
+    let netWeightIdx = headersLow.findIndex(h => h.includes('net weight') || h.includes('trọng lượng'));
+    let purchaseUnitIdx = headersLow.findIndex(h => h.includes('purchase unit') || h.includes('đvt mua'));
+
     // 11. MAP DỮ LIỆU CÓ CHỌN LỌC (TỐI ƯU HÓA BỘ NHỚ & CHỐNG LỖI INTERNAL)
     const results = [];
 
@@ -885,6 +897,12 @@ function getAllDataForCache() {
       const brandStr = String(val(brandIdx)).trim();
       const statusStr = String(val(statusIdx)).trim();
       const originStr = String(val(originIdx)).trim();
+      const vendorIdStr = String(val(vendorIdIdx)).trim();
+      const vendorNameStr = String(val(vendorNameIdx)).trim();
+      const vendorGroupStr = String(val(vendorGroupIdx)).trim();
+      const shelfLifeVal = num(shelfLifeIdx);
+      const netWeightVal = num(netWeightIdx);
+      const purchaseUnitStr = String(val(purchaseUnitIdx)).trim();
 
       results.push({
         i: cleanId,                       // Mã sản phẩm (Cột B: Product ID)
@@ -902,7 +920,13 @@ function getAllDataForCache() {
         c5: cat5Str,
         br: brandStr,                     // Thương hiệu
         st: statusStr,                    // Trạng thái Purchasing Status
-        or: originStr                     // Xuất xứ
+        or: originStr,                    // Xuất xứ
+        vid: vendorIdStr,                 // Mã NCC (Cột 37: Vendor ID)
+        vname: vendorNameStr,             // Tên NCC (Cột 38: Vendor Name)
+        vgrp: vendorGroupStr,             // Nhóm NCC
+        sl: shelfLifeVal,                 // Hạn sử dụng (Shelf life days)
+        nw: netWeightVal,                 // Trọng lượng tịnh
+        pu: purchaseUnitStr               // ĐVT mua hàng
       });
 
     }
@@ -7355,27 +7379,78 @@ function getFestiveOrdersSheet_() {
   return sheet;
 }
 
+const FESTIVE_ORDER_ITEMS_SHEET_NAME = 'FESTIVE_ORDER_ITEMS';
+const FESTIVE_ORDER_ITEMS_HEADERS_ = [
+  "Mã đơn hàng", "Ngày đặt", "Khách hàng", "Số điện thoại", "Kho Festive",
+  "Mã SKU / Barcode", "Tên sản phẩm / Linh kiện", "ĐVT",
+  "Số lượng đặt", "Đơn giá (VNĐ)", "CK (%)", "Số tiền giảm giá (VNĐ)", "Thành tiền (VNĐ)",
+  "Tình trạng tồn", "Ghi chú", "Cập nhật lúc"
+];
+
+function getFestiveOrderItemsSheet_() {
+  var ss = getPurchaseSpreadsheet_();
+  var sheet = ss.getSheetByName(FESTIVE_ORDER_ITEMS_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(FESTIVE_ORDER_ITEMS_SHEET_NAME);
+    sheet.appendRow(FESTIVE_ORDER_ITEMS_HEADERS_);
+    sheet.getRange(1, 1, 1, FESTIVE_ORDER_ITEMS_HEADERS_.length)
+      .setFontWeight("bold")
+      .setBackground("#4338ca")
+      .setFontColor("white");
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+    return sheet;
+  }
+
+  var lastCol = Math.max(sheet.getLastColumn(), FESTIVE_ORDER_ITEMS_HEADERS_.length);
+  var currentHeaders = sheet.getLastRow() >= 1
+    ? sheet.getRange(1, 1, 1, lastCol).getValues()[0]
+    : [];
+
+  var headersUpdated = false;
+  for (var i = 0; i < FESTIVE_ORDER_ITEMS_HEADERS_.length; i++) {
+    var existingVal = String(currentHeaders[i] || '').trim();
+    if (!existingVal) {
+      sheet.getRange(1, i + 1).setValue(FESTIVE_ORDER_ITEMS_HEADERS_[i]);
+      headersUpdated = true;
+    }
+  }
+
+  if (headersUpdated || sheet.getLastRow() === 1) {
+    sheet.getRange(1, 1, 1, FESTIVE_ORDER_ITEMS_HEADERS_.length)
+      .setFontWeight("bold")
+      .setBackground("#4338ca")
+      .setFontColor("white");
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+  }
+
+  return sheet;
+}
+
 function generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode) {
   var cleanWh = String(warehouseCode || 'FESTIVE').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   if (!cleanWh || cleanWh === 'ALL') cleanWh = 'FESTIVE';
   var prefix = 'SO-' + cleanWh + '-';
   var maxSeq = 0;
+  var orderCountForWh = 0;
   if (sheet && sheet.getLastRow() > 1) {
-    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    var lastCol = Math.min(sheet.getLastColumn(), 5);
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, lastCol).getValues();
+    for (var j = 0; j < data.length; j++) {
+      var rowOrderNum = String(data[j][0] || '').trim().toUpperCase();
+      var rowWh = lastCol >= 5 ? String(data[j][4] || '').trim().toUpperCase() : '';
+      if (rowOrderNum.indexOf(prefix) === 0 || (rowWh && rowWh === cleanWh)) {
+        orderCountForWh++;
+      }
+    }
     for (var i = 0; i < data.length; i++) {
       var val = String(data[i][0] || '').trim().toUpperCase();
       if (val.indexOf(prefix) === 0) {
         var seqPart = val.substring(prefix.length);
         var seqNum = parseInt(seqPart, 10);
-        if (!isNaN(seqNum) && seqNum > maxSeq) {
-          maxSeq = seqNum;
-        }
-      } else {
-        var m = val.match(/-(\d{4,6})$/);
-        if (m) {
-          var num = parseInt(m[1], 10);
-          if (!isNaN(num) && num > maxSeq && num < 900000) {
-            maxSeq = num;
+        if (!isNaN(seqNum) && seqNum > 0) {
+          var isAnomalous = seqNum >= 1000 && seqNum > (orderCountForWh + 50);
+          if (!isAnomalous && seqNum > maxSeq) {
+            maxSeq = seqNum;
           }
         }
       }
@@ -7458,6 +7533,439 @@ function getFestiveOrders(token, festiveWarehouse) {
   }
 }
 
+function getFestiveOrderItems(token, orderNumber) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var sheet = getFestiveOrderItemsSheet_();
+    var data = sheet.getDataRange().getValues();
+    var targetNum = String(orderNumber || '').trim().toUpperCase();
+    var lines = [];
+    if (data.length > 1) {
+      for (var i = 1; i < data.length; i++) {
+        var row = data[i];
+        var rowOrder = String(row[0] || '').trim().toUpperCase();
+        if (targetNum && rowOrder !== targetNum) continue;
+        lines.push({
+          orderNumber: String(row[0] || ''),
+          date: String(row[1] || ''),
+          customer: String(row[2] || ''),
+          phone: String(row[3] || ''),
+          festiveWarehouse: String(row[4] || ''),
+          code: String(row[5] || ''),
+          name: String(row[6] || ''),
+          unit: String(row[7] || ''),
+          qty: Number(row[8]) || 0,
+          unitPrice: Number(row[9]) || 0,
+          discountPercent: Number(row[10]) || 0,
+          discountAmount: Number(row[11]) || 0,
+          totalAmount: Number(row[12]) || 0,
+          stockStatus: String(row[13] || ''),
+          notes: String(row[14] || ''),
+          updatedAt: String(row[15] || '')
+        });
+      }
+    }
+    return { success: true, items: lines };
+  } catch(error) {
+    Logger.log('getFestiveOrderItems error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  }
+}
+
+function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDate, leadTimeDays, reportType) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var requestedWarehouse = String(festiveWarehouse || 'ALL').trim().toUpperCase();
+    var authorizedWarehouses = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
+      return purchaseBranchAllowed_(actor, item.branch);
+    });
+    if (requestedWarehouse !== 'ALL') {
+      authorizedWarehouses = [warehouseResolveAuthorizedFestiveWarehouse_(actor, requestedWarehouse)];
+    }
+    if (!authorizedWarehouses.length) {
+      throw new Error('FORBIDDEN: Tài khoản hiện tại chưa được cấp quyền kho Festive.');
+    }
+    var type = String(reportType || 'ALL').trim().toUpperCase();
+    var validTypes = ['ALL', 'INVENTORY', 'REVENUE', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX', 'TOP_PRODUCTS'];
+    if (validTypes.indexOf(type) < 0) throw new Error('VALIDATION: Loại báo cáo không hợp lệ.');
+    var needsOrders = type !== 'INVENTORY';
+    var needsStock = ['ALL', 'INVENTORY', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX'].indexOf(type) !== -1;
+    var needsBom = ['ALL', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX'].indexOf(type) !== -1;
+
+    var timezone = Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh';
+    var today = Utilities.formatDate(new Date(), timezone, 'yyyy-MM-dd');
+    var reportEnd = String(endDate || today).trim();
+    var endDay = new Date(reportEnd + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reportEnd) || !isFinite(endDay.getTime()) ||
+        endDay.toISOString().slice(0, 10) !== reportEnd) {
+      throw new Error('VALIDATION: Ngày kết thúc báo cáo không hợp lệ.');
+    }
+    var defaultStart = new Date(endDay.getTime());
+    defaultStart.setDate(defaultStart.getDate() - 29);
+    var reportStart = String(startDate || Utilities.formatDate(defaultStart, timezone, 'yyyy-MM-dd')).trim();
+    var startDay = new Date(reportStart + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reportStart) || !isFinite(startDay.getTime()) ||
+        startDay.toISOString().slice(0, 10) !== reportStart || reportStart > reportEnd) {
+      throw new Error('VALIDATION: Khoảng ngày báo cáo không hợp lệ.');
+    }
+    var leadDays = Number(leadTimeDays);
+    if (!isFinite(leadDays)) leadDays = 7;
+    leadDays = Math.max(1, Math.min(365, Math.floor(leadDays)));
+    var startKey = reportStart.replace(/-/g, '');
+    var endKey = reportEnd.replace(/-/g, '');
+
+    var warehouseCodes = authorizedWarehouses.map(function(item) { return item.code; });
+    var selectedCode = requestedWarehouse === 'ALL' ? 'ALL' : authorizedWarehouses[0].code;
+    var allOrders = [];
+    if (needsOrders) {
+      var orderResult = getFestiveOrders(token, selectedCode);
+      if (!orderResult || orderResult.success !== true || !Array.isArray(orderResult.orders)) {
+        throw new Error(orderResult && orderResult.message || 'FESTIVE_REPORT_FAILED: Không tải được đơn hàng Hamper.');
+      }
+      allOrders = orderResult.orders;
+    }
+
+    var stockByWarehouse = {};
+    var bomByWarehouse = {};
+    var stockRows = [];
+    authorizedWarehouses.forEach(function(warehouse) {
+      var stock = needsStock ? getSimpleInventoryFromLog(token, warehouse.code) : [];
+      var bom = needsBom ? getFestiveBOMList(token, warehouse.code) : [];
+      var stockMap = {};
+      stock.forEach(function(item) {
+        var key = String(item.code || '').trim().toUpperCase();
+        if (!key) return;
+        stockMap[key] = {
+          code: String(item.code || ''),
+          name: String(item.name || item.code || ''),
+          unit: String(item.unit || ''),
+          onHand: Number(item.qty) || 0
+        };
+        stockRows.push({
+          warehouse: warehouse.code,
+          code: stockMap[key].code,
+          name: stockMap[key].name,
+          unit: stockMap[key].unit,
+          onHand: stockMap[key].onHand
+        });
+      });
+      stockByWarehouse[warehouse.code] = stockMap;
+      bomByWarehouse[warehouse.code] = {};
+      bom.forEach(function(line) {
+        var parent = String(line.parent || '').trim().toUpperCase();
+        if (!parent || !String(line.child || '').trim()) return;
+        if (!bomByWarehouse[warehouse.code][parent]) bomByWarehouse[warehouse.code][parent] = [];
+        bomByWarehouse[warehouse.code][parent].push(line);
+      });
+    });
+    if (authorizedWarehouses.length > 1) {
+      stockByWarehouse.ALL = {};
+      bomByWarehouse.ALL = {};
+      authorizedWarehouses.forEach(function(warehouse) {
+        Object.keys(stockByWarehouse[warehouse.code]).forEach(function(key) {
+          var item = stockByWarehouse[warehouse.code][key];
+          if (!stockByWarehouse.ALL[key]) {
+            stockByWarehouse.ALL[key] = {
+              code: item.code,
+              name: item.name,
+              unit: item.unit,
+              onHand: 0
+            };
+          }
+          stockByWarehouse.ALL[key].onHand += item.onHand;
+        });
+        Object.keys(bomByWarehouse[warehouse.code]).forEach(function(parent) {
+          if (!bomByWarehouse.ALL[parent]) bomByWarehouse.ALL[parent] = [];
+          bomByWarehouse[warehouse.code][parent].forEach(function(line) {
+            var duplicate = bomByWarehouse.ALL[parent].some(function(existing) {
+              return String(existing.child).toUpperCase() === String(line.child).toUpperCase() &&
+                Number(existing.qty) === Number(line.qty);
+            });
+            if (!duplicate) bomByWarehouse.ALL[parent].push(line);
+          });
+        });
+      });
+    }
+
+    function orderDayKey(value) {
+      var text = String(value || '').trim();
+      var match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) return match[1] + match[2] + match[3];
+      match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (match) return match[3] + ('0' + match[2]).slice(-2) + ('0' + match[1]).slice(-2);
+      var parsed = new Date(text);
+      if (!isFinite(parsed.getTime())) return '';
+      return Utilities.formatDate(parsed, timezone, 'yyyyMMdd');
+    }
+
+    function isSold(order) {
+      return ['DEDUCTED', 'SHIPPED', 'SOLD', 'COMPLETED'].indexOf(String(order.status || '').toUpperCase()) !== -1;
+    }
+
+    function isClosedWithoutSale(order) {
+      var note = String(order.notes || '').toLowerCase();
+      var status = String(order.status || '').toUpperCase();
+      return ['CANCELLED', 'CANCELED', 'VOID'].indexOf(status) !== -1 ||
+        note.indexOf('khách bỏ đơn') !== -1 || note.indexOf('đã chuyển tồn sang đơn') !== -1;
+    }
+
+    function reportWarehouse(order) {
+      var code = String(order.festiveWarehouse || '').trim().toUpperCase();
+      if (code === 'ALL' || !code) {
+        if (selectedCode !== 'ALL') return selectedCode;
+        return authorizedWarehouses.length === 1 ? authorizedWarehouses[0].code : 'ALL';
+      }
+      return warehouseCodes.indexOf(code) !== -1 ? code : '';
+    }
+
+    function orderComponents(order, warehouseCode) {
+      var lines = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
+      var bomMap = bomByWarehouse[warehouseCode] || {};
+      var expanded = [];
+      lines.forEach(function(line) {
+        var code = String(line.code || line.productSku || '').trim();
+        if (!code) return;
+        var rawQty = line.qty !== undefined ? line.qty : (line.reqQty !== undefined ? line.reqQty : line.quantity);
+        var qty = Number(rawQty);
+        if (!isFinite(qty) || qty <= 0) return;
+        var children = bomMap[code.toUpperCase()];
+        if (children && children.length) {
+          children.forEach(function(child) {
+            expanded.push({
+              code: String(child.child || ''),
+              name: String(child.child || ''),
+              unit: '',
+              qty: qty * (Number(child.qty) || 0)
+            });
+          });
+        } else {
+          expanded.push({
+            code: code,
+            name: String(line.name || code),
+            unit: String(line.unit || ''),
+            qty: qty
+          });
+        }
+      });
+      return expanded;
+    }
+
+    var salesOrders = allOrders.filter(function(order) {
+      var key = orderDayKey(order.updatedAt || order.date);
+      return isSold(order) && key >= startKey && key <= endKey && reportWarehouse(order);
+    });
+    var revenueByWarehouse = {};
+    var topProducts = {};
+    var soldQuantityByWarehouse = {};
+    var summary = {
+      soldOrderCount: salesOrders.length,
+      totalRevenue: 0,
+      ordersWithoutAmount: 0,
+      shortageOrderCount: 0,
+      leadTimeDays: leadDays
+    };
+    salesOrders.forEach(function(order) {
+      var warehouseCode = reportWarehouse(order);
+      if (!revenueByWarehouse[warehouseCode]) {
+        revenueByWarehouse[warehouseCode] = { warehouse: warehouseCode, orders: 0, revenue: 0, ordersWithoutAmount: 0 };
+      }
+      var revenue = Number(order.netAmount);
+      if (order.netAmount === null || order.netAmount === undefined || order.netAmount === '' || !isFinite(revenue)) {
+        summary.ordersWithoutAmount++;
+        revenueByWarehouse[warehouseCode].ordersWithoutAmount++;
+      } else {
+        revenueByWarehouse[warehouseCode].revenue += revenue;
+        summary.totalRevenue += revenue;
+      }
+      revenueByWarehouse[warehouseCode].orders++;
+
+      var sourceLines = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
+      sourceLines.forEach(function(line) {
+        var code = String(line.code || line.productSku || '').trim();
+        if (!code) return;
+        var key = code.toUpperCase();
+        var rawQty = line.qty !== undefined ? line.qty : (line.reqQty !== undefined ? line.reqQty : line.quantity);
+        var qty = Number(rawQty);
+        if (!isFinite(qty) || qty <= 0) return;
+        var stockItem = (stockByWarehouse[warehouseCode] || {})[key] || {};
+        if (!topProducts[key]) {
+          topProducts[key] = {
+            warehouse: selectedCode,
+            code: code,
+            name: stockItem.name || String(line.name || code),
+            unit: stockItem.unit || String(line.unit || ''),
+            soldQuantity: 0
+          };
+        }
+        topProducts[key].soldQuantity += qty;
+      });
+
+      orderComponents(order, warehouseCode).forEach(function(line) {
+        var key = line.code.toUpperCase();
+        var aggregateKey = warehouseCode + '|' + key;
+        soldQuantityByWarehouse[aggregateKey] = (soldQuantityByWarehouse[aggregateKey] || 0) + line.qty;
+      });
+    });
+
+    var availabilityByWarehouse = {};
+    authorizedWarehouses.forEach(function(warehouse) {
+      availabilityByWarehouse[warehouse.code] = {};
+      Object.keys(stockByWarehouse[warehouse.code]).forEach(function(key) {
+        availabilityByWarehouse[warehouse.code][key] = stockByWarehouse[warehouse.code][key].onHand;
+      });
+    });
+    if (stockByWarehouse.ALL) {
+      availabilityByWarehouse.ALL = {};
+      Object.keys(stockByWarehouse.ALL).forEach(function(key) {
+        availabilityByWarehouse.ALL[key] = stockByWarehouse.ALL[key].onHand;
+      });
+    }
+    var pendingOrders = allOrders.filter(function(order) {
+      return !isSold(order) && !isClosedWithoutSale(order) &&
+        String(order.status || '').toUpperCase() !== 'RESERVED' &&
+        (!order.stockAvailable || String(order.status || '').toUpperCase() === 'UNALLOCATED');
+    }).sort(function(left, right) {
+      return orderDayKey(left.date).localeCompare(orderDayKey(right.date));
+    });
+
+    allOrders.filter(function(order) {
+      return String(order.status || '').toUpperCase() === 'RESERVED' && !isClosedWithoutSale(order);
+    }).forEach(function(order) {
+      var warehouseCode = reportWarehouse(order);
+      if (!availabilityByWarehouse[warehouseCode]) return;
+      orderComponents(order, warehouseCode).forEach(function(line) {
+        var key = line.code.toUpperCase();
+        availabilityByWarehouse[warehouseCode][key] =
+          (availabilityByWarehouse[warehouseCode][key] || 0) - line.qty;
+        if (warehouseCode !== 'ALL' && availabilityByWarehouse.ALL) {
+          availabilityByWarehouse.ALL[key] = (availabilityByWarehouse.ALL[key] || 0) - line.qty;
+        }
+      });
+    });
+
+    var freeStockByWarehouse = {};
+    Object.keys(availabilityByWarehouse).forEach(function(warehouseCode) {
+      freeStockByWarehouse[warehouseCode] = {};
+      Object.keys(availabilityByWarehouse[warehouseCode]).forEach(function(key) {
+        freeStockByWarehouse[warehouseCode][key] = availabilityByWarehouse[warehouseCode][key];
+      });
+    });
+
+    var shortages = {};
+    var shortageOrders = [];
+    pendingOrders.forEach(function(order) {
+      var warehouseCode = reportWarehouse(order);
+      if (!warehouseCode) return;
+      var orderShortages = [];
+      orderComponents(order, warehouseCode).forEach(function(line) {
+        var key = line.code.toUpperCase();
+        if (!availabilityByWarehouse[warehouseCode]) availabilityByWarehouse[warehouseCode] = {};
+        var available = availabilityByWarehouse[warehouseCode][key] || 0;
+        var missing = Math.max(0, line.qty - available);
+        availabilityByWarehouse[warehouseCode][key] = Math.max(0, available - line.qty);
+        if (!missing) return;
+        var stockItem = (stockByWarehouse[warehouseCode] || {})[key] || {};
+        orderShortages.push({
+          code: line.code,
+          name: stockItem.name || line.name,
+          unit: stockItem.unit || line.unit,
+          quantity: missing
+        });
+        var aggregateKey = warehouseCode + '|' + key;
+        if (!shortages[aggregateKey]) {
+          shortages[aggregateKey] = {
+            warehouse: warehouseCode,
+            code: line.code,
+            name: stockItem.name || line.name,
+            unit: stockItem.unit || line.unit,
+            quantity: 0,
+            orders: 0
+          };
+        }
+        shortages[aggregateKey].quantity += missing;
+        shortages[aggregateKey].orders++;
+      });
+      if (orderShortages.length) {
+        summary.shortageOrderCount++;
+        shortageOrders.push({
+          orderNumber: order.orderNumber,
+          date: order.date,
+          customer: order.customer,
+          warehouse: warehouseCode,
+          status: order.status,
+          shortages: orderShortages
+        });
+      }
+    });
+
+    var minMax = Object.keys(soldQuantityByWarehouse).map(function(aggregateKey) {
+      var parts = aggregateKey.split('|');
+      var warehouseCode = parts[0];
+      var code = parts[1];
+      var stockItem = (stockByWarehouse[warehouseCode] || {})[code] || {};
+      var soldPerDay = soldQuantityByWarehouse[aggregateKey] / Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / 86400000) + 1);
+      var minimum = Math.ceil(soldPerDay * leadDays);
+      var maximum = Math.ceil(soldPerDay * (leadDays + 7));
+      var available = freeStockByWarehouse[warehouseCode] && freeStockByWarehouse[warehouseCode][code] || 0;
+      return {
+        warehouse: warehouseCode,
+        code: stockItem.code || code,
+        name: stockItem.name || topProducts[code] && topProducts[code].name || code,
+        unit: stockItem.unit || topProducts[code] && topProducts[code].unit || '',
+        soldQuantity: soldQuantityByWarehouse[aggregateKey],
+        averageDailySales: soldPerDay,
+        onHand: stockItem.onHand || 0,
+        available: available,
+        minimum: minimum,
+        maximum: maximum,
+        suggestedOrderQuantity: Math.max(0, maximum - available)
+      };
+    }).sort(function(a, b) {
+      return b.suggestedOrderQuantity - a.suggestedOrderQuantity || b.soldQuantity - a.soldQuantity;
+    });
+
+    var result = {
+      success: true,
+      reportType: type,
+      warehouse: selectedCode,
+      startDate: reportStart,
+      endDate: reportEnd,
+      summary: summary,
+      stock: stockRows,
+      revenueByWarehouse: Object.keys(revenueByWarehouse).map(function(key) { return revenueByWarehouse[key]; }),
+      shortageOrders: shortageOrders,
+      replenishment: Object.keys(shortages).map(function(key) { return shortages[key]; }),
+      minMax: minMax,
+      topProducts: Object.keys(topProducts).map(function(key) { return topProducts[key]; })
+        .sort(function(a, b) { return b.soldQuantity - a.soldQuantity; }).slice(0, 20)
+    };
+    if (type !== 'ALL') {
+      var dataKey = {
+        INVENTORY: 'stock',
+        REVENUE: 'revenueByWarehouse',
+        SHORTAGES: 'shortageOrders',
+        REPLENISHMENT: 'replenishment',
+        MIN_MAX: 'minMax',
+        TOP_PRODUCTS: 'topProducts'
+      }[type];
+      Object.keys(result).forEach(function(key) {
+        if (key !== 'success' && key !== 'reportType' && key !== 'warehouse' &&
+            key !== 'startDate' && key !== 'endDate' && key !== dataKey) delete result[key];
+      });
+    }
+    return result;
+  } catch (error) {
+    Logger.log('getFestiveWarehouseAnalytics error: ' + String(error && error.message || error));
+    var message = String(error && error.message || error);
+    var match = message.match(/^([A-Z_]+):\s*(.*)$/);
+    return {
+      success: false,
+      code: match ? match[1] : 'FESTIVE_REPORT_FAILED',
+      message: match ? match[2] : message
+    };
+  }
+}
+
 function saveFestiveHamperOrder(token, orderData) {
   var lock = LockService.getScriptLock();
   var lockAcquired = false;
@@ -7506,8 +8014,34 @@ function saveFestiveHamperOrder(token, orderData) {
     var status = stockAvailable ? 'RESERVED' : 'UNALLOCATED';
     if (orderData.status) status = String(orderData.status).toUpperCase();
 
-    var itemsJsonStr = JSON.stringify(items);
-    var totalQty = Number(orderData.qty) || items.reduce(function(acc, it) { return acc + (Number(it.qty) || 1); }, 0);
+    var enrichedItems = items.map(function(it) {
+      var qty = Number(it.qty) || 1;
+      var unitPrice = Number(it.unitPrice) || 0;
+      var discPct = Number(it.discountPercent) || 0;
+      var gross = qty * unitPrice;
+      var discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round(gross * (discPct / 100));
+      var totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : (gross - discAmt);
+      var stockTag = it.isEnough !== undefined ? (it.isEnough ? 'Đủ tồn' : 'Thiếu tồn') : (it.stockStatus || 'Đủ tồn');
+      return {
+        code: String(it.code || '').trim(),
+        name: String(it.name || '').trim(),
+        unit: String(it.unit || 'Cái').trim(),
+        qty: qty,
+        unitPrice: unitPrice,
+        discountPercent: discPct,
+        discountAmount: discAmt,
+        grossAmount: gross,
+        totalAmount: totalAmt,
+        onHand: it.onHand !== undefined ? it.onHand : 100,
+        available: it.available !== undefined ? it.available : 100,
+        diff: it.diff !== undefined ? it.diff : 0,
+        isEnough: it.isEnough !== undefined ? it.isEnough : true,
+        stockStatus: stockTag
+      };
+    });
+
+    var itemsJsonStr = JSON.stringify(enrichedItems);
+    var totalQty = Number(orderData.qty) || enrichedItems.reduce(function(acc, it) { return acc + (Number(it.qty) || 1); }, 0);
 
     var newRow = [
       orderNum,
@@ -7533,6 +8067,46 @@ function saveFestiveHamperOrder(token, orderData) {
 
     sheet.appendRow(newRow);
 
+    // Lưu từng dòng chi tiết đơn hàng vào bảng FESTIVE_ORDER_ITEMS trong CSDL
+    try {
+      var itemsSheet = getFestiveOrderItemsSheet_();
+      if (itemsSheet) {
+        if (itemsSheet.getLastRow() > 1) {
+          var itemData = itemsSheet.getRange(2, 1, itemsSheet.getLastRow() - 1, 1).getValues();
+          for (var k = itemData.length - 1; k >= 0; k--) {
+            if (String(itemData[k][0] || '').trim() === orderNum) {
+              itemsSheet.deleteRow(k + 2);
+            }
+          }
+        }
+        var itemRows = enrichedItems.map(function(it) {
+          return [
+            orderNum,
+            orderData.date || dateStr,
+            String(orderData.customer).trim(),
+            String(orderData.phone || '').trim(),
+            warehouseCode,
+            it.code,
+            it.name,
+            it.unit,
+            it.qty,
+            it.unitPrice,
+            it.discountPercent,
+            it.discountAmount,
+            it.totalAmount,
+            it.stockStatus,
+            String(orderData.notes || '').trim(),
+            nowStr
+          ];
+        });
+        if (itemRows.length > 0) {
+          itemsSheet.getRange(itemsSheet.getLastRow() + 1, 1, itemRows.length, itemRows[0].length).setValues(itemRows);
+        }
+      }
+    } catch(errItems) {
+      Logger.log('Lỗi ghi nhận bảng FESTIVE_ORDER_ITEMS: ' + errItems);
+    }
+
     return {
       success: true,
       message: 'Đã lưu đơn hàng vào sheet FESTIVE_ORDERS thành công' + (status === 'RESERVED' ? ' và tự động giữ chỗ (Allocated)!' : ' (Chưa đủ tồn kho để giữ chỗ).'),
@@ -7553,9 +8127,9 @@ function saveFestiveHamperOrder(token, orderData) {
         festiveWarehouse: warehouseCode,
         stockAvailable: stockAvailable,
         status: status,
-        componentsCount: items.length,
-        components: items,
-        items: items,
+        componentsCount: enrichedItems.length,
+        components: enrichedItems,
+        items: enrichedItems,
         notes: String(orderData.notes || '').trim()
       }
     };

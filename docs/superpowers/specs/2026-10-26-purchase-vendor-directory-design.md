@@ -1,7 +1,7 @@
 # Purchase Vendor Directory Design
 
 **Date:** 2026-10-26
-**Status:** Approved from the explicit feature request; local browser persistence retained
+**Status:** Implemented; local browser persistence retained for profile overrides and manually added vendors
 
 ## Goal
 
@@ -12,8 +12,7 @@ flow while preserving the generated query sheet as read-only.
 
 ## Scope
 
-- Read `Vendor ID` and `Vendor Name` from the master-data sheet selected by the
-  existing `getMasterDataSheet_()` helper.
+- Read `Vendor ID` and `Vendor Name` from the exact `Query result` sheet.
 - Resolve columns by header first, with the known Query result fallback of AL
   (`Vendor ID`) and AM (`Vendor Name`).
 - Normalize rows by trimming values, excluding blank and placeholder values such
@@ -22,6 +21,9 @@ flow while preserving the generated query sheet as read-only.
   email, bank account, group, and payment term) editable in an application form.
 - Replace browser prompt-based add/edit with a validated form modal; add a
   confirmation step before delete.
+- Add searchable pagination with configurable page size, and generate new
+  vendor codes as the next available `NCC###` value.
+- Style add/edit forms to match the purchase-order form's full-screen layout.
 - Preserve current purchase-order consumers of `vendorsList` and its existing
   localStorage persistence.
 
@@ -35,7 +37,7 @@ flow while preserving the generated query sheet as read-only.
 
 ### Server read API
 
-Add a read-only Apps Script function that uses `getMasterDataSheet_()` and reads
+Add a read-only Apps Script function that reads
 only the header and two supplier columns needed. Prefer case-insensitive header
 matching for `Vendor ID`/`Vendor Name`, tolerate harmless surrounding whitespace,
 and use columns AL/AM only when those headers are not found. Return normalized
@@ -46,8 +48,8 @@ sheet or required columns cannot be read.
 ### Client data flow and persistence
 
 When the directory opens in Apps Script, request the supplier list and report
-read failures visibly. In non-Apps-Script preview mode, retain the current sample
-directory behavior. Merge master code/name records with profile overrides saved
+read failures visibly. Do not seed the directory with sample vendors in either
+Apps Script or preview mode. Merge master code/name records with profile overrides saved
 in the existing `erp_purchase_vendors` localStorage key; keep manually added
 vendors there as well. An override must be keyed by a stable vendor code so a
 master-data refresh does not discard contact details. Never silently present
@@ -75,7 +77,7 @@ save has completed.
 
 - Add focused tests for header-based and AL/AM fallback mapping, duplicate and
   placeholder row filtering, and explicit invalid-sheet/column behavior.
-- Check the purchase UI for add/edit validation, delete confirmation, stable
-  overrides after reloading master records, escaped rendering, search, and vendor
-  select refresh.
+- Check the purchase UI for add/edit validation, generated codes, delete
+  confirmation, stable overrides after reloading master records, escaped
+  rendering, searchable pagination, and vendor select refresh.
 - Run the focused purchase tests and existing purchase UI smoke check.

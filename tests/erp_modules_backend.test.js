@@ -1154,3 +1154,91 @@ test('Client module scripts (Settings, POS, Warehouse) parse cleanly with zero f
     assert.ok(!posScript.includes("ENT_SAMPLE_DIR"), 'ENT_SAMPLE_DIR must be eliminated');
     assert.ok(!whScript.includes("Đóng gói combo chưa được kết nối"), 'Warehouse hamper stub must be replaced by real production logic');
 });
+
+test('Festive analytics reports authorized stock, sold revenue, Hamper shortages, and sales-based min/max', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = session(context, 'admin');
+    const config = spreadsheet.getSheetByName('Config_Warehouse');
+    config.getRange(1, 5).setValue('Festive Warehouse');
+    config.getRange(2, 5).setValue('HAN_FESTIVE');
+    config.appendRow(['HCMC Store', 'RGSHN', 'HCMC Warehouse', 'HCM', 'HCM_FESTIVE']);
+    spreadsheet.addUser('festive_branch_user', 'warehouse', 'RGSTBP', 'active', 'RGSTBP');
+
+    context.getSimpleInventoryFromLog = (_token, warehouse) => {
+        assert.ok(['HAN_FESTIVE', 'HCM_FESTIVE'].includes(warehouse));
+        if (warehouse === 'HCM_FESTIVE') return [];
+        return [
+            { code: 'P1', name: 'Popular product', unit: 'box', qty: 5 },
+            { code: 'P2', name: 'Legacy product', unit: 'box', qty: 2 },
+            { code: 'CHILD', name: 'Hamper component', unit: 'piece', qty: 4 }
+        ];
+    };
+    context.getFestiveBOMList = (_token, warehouse) => {
+        assert.ok(['HAN_FESTIVE', 'HCM_FESTIVE'].includes(warehouse));
+        if (warehouse === 'HCM_FESTIVE') return [];
+        return [{ parent: 'GIFT', child: 'CHILD', qty: 3, festiveWarehouse: warehouse }];
+    };
+
+    const orders = context.getFestiveOrdersSheet_();
+    const appendOrder = (number, date, status, item, amount, available, notes) => {
+        orders.appendRow([
+            number, date, `Customer ${number}`, '', 'HAN_FESTIVE', 1, 0,
+            available ? 'AVAILABLE' : 'SHORTAGE', status, JSON.stringify([item]), notes || '',
+            '', '', '', '', amount === null ? '' : amount, 0, amount === null ? '' : amount,
+            amount === null ? '' : amount
+        ]);
+    };
+    appendOrder('SO-SOLD-1', '2026-11-02', 'DEDUCTED', { code: 'P1', name: 'Popular product', qty: 6 }, 500, true);
+    appendOrder('SO-SOLD-2', '2026-11-03', 'DEDUCTED', { code: 'P2', name: 'Legacy product', qty: 1 }, null, true);
+    appendOrder('SO-SOLD-HAMPER', '2026-11-03', 'DEDUCTED', { code: 'GIFT', name: 'Gift set', qty: 1 }, 400, true);
+    appendOrder('SO-RESERVED', '2026-11-01', 'RESERVED', { code: 'P1', name: 'Popular product', qty: 1 }, 100, true);
+    appendOrder('SO-SHORT', '2026-11-03', 'UNALLOCATED', { code: 'GIFT', name: 'Gift set', qty: 2 }, 200, false);
+
+    const report = context.getFestiveWarehouseAnalytics(token, 'ALL', '2026-11-01', '2026-11-03', 7);
+    assert.equal(report.success, true, report.message);
+    assert.equal(report.summary.soldOrderCount, 3);
+    assert.equal(report.summary.totalRevenue, 900);
+    assert.equal(report.summary.ordersWithoutAmount, 1);
+    assert.equal(report.summary.shortageOrderCount, 1);
+    assert.equal(report.stock.find(item => item.code === 'P1').onHand, 5);
+    assert.equal(report.revenueByWarehouse[0].revenue, 900);
+    assert.equal(report.shortageOrders[0].shortages[0].code, 'CHILD');
+    assert.equal(report.shortageOrders[0].shortages[0].quantity, 2);
+    assert.equal(report.replenishment[0].quantity, 2);
+    const popular = report.minMax.find(item => item.code === 'P1');
+    assert.equal(popular.minimum, 14);
+    assert.equal(popular.maximum, 28);
+    assert.equal(popular.available, 4);
+    assert.equal(popular.suggestedOrderQuantity, 24);
+    assert.equal(report.topProducts[0].code, 'P1');
+    assert.equal(report.topProducts[0].soldQuantity, 6);
+    assert.ok(report.topProducts.some(item => item.code === 'GIFT' && item.soldQuantity === 1));
+
+    const originalInventoryLoader = context.getSimpleInventoryFromLog;
+    context.getSimpleInventoryFromLog = () => {
+        throw new Error('Revenue report should not load inventory.');
+    };
+    const revenueReport = context.getFestiveWarehouseAnalytics(token, 'ALL', '2026-11-01', '2026-11-03', 7, 'REVENUE');
+    assert.equal(revenueReport.success, true, revenueReport.message);
+    assert.equal(revenueReport.reportType, 'REVENUE');
+    assert.ok(Array.isArray(revenueReport.revenueByWarehouse));
+    assert.equal(Object.hasOwn(revenueReport, 'stock'), false);
+    assert.equal(Object.hasOwn(revenueReport, 'topProducts'), false);
+    assert.equal(Object.hasOwn(revenueReport, 'summary'), false);
+    context.getSimpleInventoryFromLog = originalInventoryLoader;
+
+    const inventoryReport = context.getFestiveWarehouseAnalytics(token, 'ALL', '2026-11-01', '2026-11-03', 7, 'INVENTORY');
+    assert.equal(inventoryReport.success, true, inventoryReport.message);
+    assert.equal(inventoryReport.reportType, 'INVENTORY');
+    assert.ok(Array.isArray(inventoryReport.stock));
+    assert.equal(Object.hasOwn(inventoryReport, 'revenueByWarehouse'), false);
+
+    const invalidDates = context.getFestiveWarehouseAnalytics(token, 'ALL', '2026-02-31', '2026-03-01', 7);
+    assert.equal(invalidDates.success, false);
+    assert.equal(invalidDates.code, 'VALIDATION');
+
+    const restrictedToken = session(context, 'festive_branch_user');
+    const unauthorized = context.getFestiveWarehouseAnalytics(restrictedToken, 'HCM_FESTIVE', '2026-11-01', '2026-11-03', 7);
+    assert.equal(unauthorized.success, false);
+    assert.match(unauthorized.message, /Không có quyền thao tác/);
+});

@@ -939,6 +939,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         if (!p.brand && p.br) p.brand = p.br;
                         if (!p.status && p.st) p.status = p.st;
                         if (!p.origin && p.or) p.origin = p.or;
+                        if (!p.vendorId && (p.vid || p.vendorID || p.vendor_id)) p.vendorId = p.vid || p.vendorID || p.vendor_id;
+                        if (!p.vendorName && (p.vname || p.vendor_name)) p.vendorName = p.vname || p.vendor_name;
+                        if (!p.vendorGroup && (p.vgrp || p.vendor_group)) p.vendorGroup = p.vgrp || p.vendor_group;
+                        if (!p.shelfLife && (p.sl || p.shelf_life)) p.shelfLife = p.sl || p.shelf_life;
+                        if (!p.netWeight && (p.nw || p.net_weight)) p.netWeight = p.nw || p.net_weight;
+                        if (!p.purchaseUnit && (p.pu || p.purchase_unit)) p.purchaseUnit = p.pu || p.purchase_unit;
                     });
                     return products;
                 }
@@ -1004,6 +1010,27 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     return normalized;
                 }
 
+                function updateLoginCacheStatusDisplay(count, isOffline) {
+                    const statusText = document.getElementById('cacheStatusText');
+                    if (!statusText) return;
+                    const countFormatted = (count || 0).toLocaleString(typeof i18n !== 'undefined' && i18n.currentLang === 'vi' ? 'vi-VN' : 'en-US');
+                    if (isOffline) {
+                        const label = (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t('kho_du_lieu_cuc_bo_bao_mat') : 'Kho dữ liệu cục bộ bảo mật';
+                        statusText.innerHTML = `<i class="fa-solid fa-shield-halved text-amber-400"></i> <span class="text-amber-300 font-medium">${label}</span> <span class="text-slate-400">(${countFormatted} mã)</span>`;
+                    } else {
+                        const verifiedSec = (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t('bao_mat_xac_thuc') : 'Bảo mật xác thực';
+                        const encryptedCount = (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t('da_ma_hoa_count', { count: countFormatted }) : `Đã mã hóa (${countFormatted} mã)`;
+                        statusText.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> <span class="text-emerald-300 font-medium">${verifiedSec}</span> <span class="text-slate-400">• ${encryptedCount}</span>`;
+                    }
+                }
+                window.updateLoginCacheStatusDisplay = updateLoginCacheStatusDisplay;
+
+                window.addEventListener('i18n:changed', () => {
+                    if (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0) {
+                        updateLoginCacheStatusDisplay(productCache.length, false);
+                    }
+                });
+
                 function loadDataWithCache(forceRefresh) {
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
@@ -1022,7 +1049,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             const parsed = JSON.parse(saved);
                             if (parsed && Array.isArray(parsed) && parsed.length > 0) {
                                 const normalized = applyLoadedProductCache(parsed);
-                                if (statusText) statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã)`;
+                                updateLoginCacheStatusDisplay(normalized.length, false);
                             }
                         } catch (error) {
                             console.warn('Cache LocalStorage cũ không hợp lệ:', error);
@@ -1059,7 +1086,11 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     const normalized = applyLoadedProductCache(data);
 
                                     // 3. Cập nhật giao diện khi hoàn tất
-                                    if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Đã tải ${normalized.length} mã; đang lưu cache...`;
+                                    if (statusText) {
+                                        const countFormatted = normalized.length.toLocaleString(typeof i18n !== 'undefined' && i18n.currentLang === 'vi' ? 'vi-VN' : 'en-US');
+                                        const savingMsg = (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t('dang_luu_cache_bao_mat', { count: countFormatted }) : `Đã tải ${countFormatted} mã; đang lưu cache an toàn...`;
+                                        statusText.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-sky-400"></i> <span class="text-sky-300 font-medium">${savingMsg}</span>`;
+                                    }
                                     if (progressBar) progressBar.style.width = "100%";
 
                                     if (dataStatusLayer) {
@@ -1075,12 +1106,14 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                                     writeProductCacheToIndexedDB(normalized).then(() => {
                                         if (statusText && productCache === normalized) {
-                                            statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${normalized.length} mã).`;
+                                            updateLoginCacheStatusDisplay(normalized.length, false);
                                         }
                                     }).catch(error => {
                                         console.error('Không lưu được cache IndexedDB:', error);
                                         if (statusText && productCache === normalized) {
-                                            statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Đã tải ${normalized.length} mã; không lưu được cache ngoại tuyến.`;
+                                            const countFormatted = normalized.length.toLocaleString(typeof i18n !== 'undefined' && i18n.currentLang === 'vi' ? 'vi-VN' : 'en-US');
+                                            const warnMsg = (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t('da_tai_khong_luu_duoc_ngoai_tuyen', { count: countFormatted }) : `Đã tải ${countFormatted} mã; không lưu được cache ngoại tuyến`;
+                                            statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> <span class="text-amber-300 font-medium">${warnMsg}</span>`;
                                         }
                                     });
                                 })
@@ -1088,7 +1121,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     window._isFetchingProductCache = false;
                                     console.error("Lỗi getAllDataForCache:", err);
                                     if (isDataReady && productCache.length > 0) {
-                                        if (statusText) statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i> Dùng Offline Cache (${productCache.length} mã).`;
+                                        updateLoginCacheStatusDisplay(productCache.length, true);
                                     } else {
                                         if (statusText) {
                                             statusText.innerText = "Lỗi kết nối CSDL: " + (err.message || "Vui lòng F5");
@@ -1102,16 +1135,16 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             window._isFetchingProductCache = false;
                             // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
                             applyLoadedProductCache([
-                                { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-                                { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-                                { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
-                                { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
-                                { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
-                                { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
-                                { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
-                                { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample' }
+                                { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 365, or: 'United Kingdom' },
+                                { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 365, or: 'United Kingdom' },
+                                { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 180, or: 'Vietnam' },
+                                { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 720, or: 'Vietnam' },
+                                { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long', vid: 'NCC002', vname: 'Công ty Fonterra Brands Việt Nam', st: 'Active', sl: 365, or: 'Vietnam' },
+                                { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 0, or: 'France' },
+                                { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet', vid: 'NCC003', vname: 'Công ty TNHH Phân Phối Sành Điệu', st: 'Active', sl: 90, or: 'Italy' },
+                                { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 180, or: 'Vietnam' }
                             ]);
-                            if (statusText) statusText.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> Sẵn sàng (${productCache.length} mã).`;
+                            updateLoginCacheStatusDisplay(productCache.length, false);
                             if (progressBar) progressBar.style.width = "100%";
                             if (dataStatusLayer) {
                                 setTimeout(() => {
@@ -1133,9 +1166,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             if (progressBar) progressBar.style.width = "100%";
                             if (dataStatusLayer) dataStatusLayer.style.display = 'none';
                             updatePosEmptyState(true);
-                            if (statusText) {
-                                statusText.innerHTML = `<i class="fa-solid fa-bolt text-emerald-400"></i> Sẵn sàng (${normalized.length} mã).`;
-                            }
+                            updateLoginCacheStatusDisplay(normalized.length, false);
                             return;
                         }
                         fetchFromServer();

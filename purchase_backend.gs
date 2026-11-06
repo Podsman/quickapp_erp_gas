@@ -62,42 +62,8 @@ function purchaseResult_(success, code, message, data) {
 
 function purchaseGetVendorMasterData() {
   try {
-    var pSheet = typeof partnersEnsureSheet_ === 'function' ? partnersEnsureSheet_(false) : null;
-    if (pSheet && pSheet.getLastRow() > 1) {
-      var pLastRow = pSheet.getLastRow();
-      var pLastCol = pSheet.getLastColumn();
-      var pHeaders = pSheet.getRange(1, 1, 1, pLastCol).getValues()[0].map(function(h) { return String(h || '').trim(); });
-      var cIdx = pHeaders.indexOf('PartnerCode');
-      var nIdx = pHeaders.indexOf('PartnerName');
-      var tIdx = pHeaders.indexOf('PartnerType');
-      var sIdx = pHeaders.indexOf('Status');
-      if (cIdx !== -1 && nIdx !== -1) {
-        var pRows = pSheet.getRange(2, 1, pLastRow - 1, pLastCol).getValues();
-        var pVendors = [];
-        var pSeen = Object.create(null);
-        for (var pI = 0; pI < pRows.length; pI++) {
-          var pR = pRows[pI];
-          var pCode = String(pR[cIdx] || '').trim();
-          var pName = String(pR[nIdx] || '').trim();
-          var pType = tIdx !== -1 ? String(pR[tIdx] || 'NCC').toUpperCase().trim() : 'NCC';
-          var pStatus = sIdx !== -1 ? String(pR[sIdx] || 'ACTIVE').toUpperCase().trim() : 'ACTIVE';
-          if ((pType === 'NCC' || pType === 'CA_HAI') && pStatus === 'ACTIVE' && pCode && pName) {
-            var normKey = pCode.toLowerCase();
-            if (!pSeen[normKey]) {
-              pSeen[normKey] = true;
-              pVendors.push({ code: pCode, name: pName });
-            }
-          }
-        }
-        if (pVendors.length > 0) {
-          return purchaseResult_(true, 'OK', 'Đã tải danh sách nhà cung cấp từ CSDL Đối tác (Partners).', pVendors);
-        }
-      }
-    }
-
     var spreadsheet = typeof getMasterSpreadsheet === 'function' ? getMasterSpreadsheet() : null;
     var sheet = spreadsheet && spreadsheet.getSheetByName('Query result');
-    if (!sheet && typeof getMasterDataSheet_ === 'function') sheet = getMasterDataSheet_();
     if (!sheet) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
 
     var lastColumn = sheet.getLastColumn();
@@ -1017,4 +983,3 @@ function purchaseGetReceivingSchedule(token) {
     return purchaseResult_(false, 'ERROR', 'Lỗi tải lịch giao nhận: ' + e.message, []);
   }
 }
-

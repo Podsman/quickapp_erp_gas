@@ -5,7 +5,8 @@ const test = require('node:test');
 
 test('view_dashboard_hub.html has Print label card calling openPrintLabelModal', () => {
     const hubHtml = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
-    assert.match(hubHtml, /<span>Print label<\/span>/);
+    assert.match(hubHtml, /<span class="max-w-full whitespace-normal break-words leading-tight">Print label<\/span>/);
+    assert.match(hubHtml, /text-xs font-bold text-slate-800 flex flex-wrap items-center justify-center gap-1\.5/);
     assert.match(hubHtml, /onclick="openPrintLabelModal\(\)"/);
     assert.match(hubHtml, /id="hubPosStat"[^>]*>\s*IN\s+TEM\s*<\/span>/);
 });
@@ -380,6 +381,5 @@ test('parsePageRangeString and print page range filtering properly selects speci
     assert.match(modalHtml, /id="labelSpecificPages"/);
     assert.match(modalHtml, /id="labelPrintRangeSummary"/);
 });
-
 
 

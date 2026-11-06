@@ -1,0 +1,970 @@
+<!-- ==========================================================================
+     MODAL PARTIAL: QUẢN LÝ CẤU HÌNH SẢN PHẨM (RELEASED PRODUCTS)
+     Chuẩn D365 FO & ERP VAS Thông Tư 200 / TT 133
+     1. Dashboard: Bảng danh sách cấu hình, tìm kiếm & lọc theo NCC, Trạng thái
+     2. Form Thêm / Sửa: Layout chia tab dọc chuẩn Phiếu Nhập Kho GRN
+     Tích hợp chuẩn đa ngôn ngữ: Tiếng Việt - English - Français (i18n)
+     ========================================================================== -->
+
+<!-- ==========================================================================
+     VIEW 1: BẢNG DASHBOARD QUẢN LÝ CẤU HÌNH SẢN PHẨM (RELEASED PRODUCTS)
+     ========================================================================== -->
+<div id="releasedProductsDashboardModal" class="modal-overlay erp-fullscreen-modal"
+    style="display: none; z-index: 100075 !important; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); padding: 0;">
+    <div
+        class="modal-box bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 w-full h-full max-w-[98vw] max-h-[96vh] m-auto">
+
+        <!-- TOP HEADER -->
+        <div
+            class="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
+            <!-- Left Info -->
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center text-lg shrink-0 shadow-2xs">
+                    <i class="fa-solid fa-boxes-packing"></i>
+                </div>
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 data-i18n="rp_module_title"
+                            class="text-sm font-black text-slate-800 tracking-tight uppercase">
+                            CẤU HÌNH SẢN PHẨM
+                        </h2>
+                        <span data-i18n="rp_badge_d365"
+                            class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                            D365 FO / ERP
+                        </span>
+                        <span data-i18n="rp_badge_inventory_ops"
+                            class="px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            Quản Lý Kho & Vận Hành
+                        </span>
+                        <span data-i18n="rp_badge_vendor_bound"
+                            class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            Gắn Liền Nhà Cung Cấp
+                        </span>
+                    </div>
+                    <p data-i18n="rp_module_desc" class="text-xs text-slate-500 mt-0.5">
+                        Quản trị chi tiết cấu hình sản phẩm phát hành, liên kết đối tác NCC, kiểm soát mã vạch và định
+                        giá bán lẻ đa chi nhánh.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Right Actions -->
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="exportReleasedProductsToCSV()" data-i18n-title="rp_btn_export_csv"
+                    class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                    title="Xuất CSV">
+                    <i class="fa-solid fa-file-csv text-emerald-600 text-sm"></i>
+                    <span data-i18n="rp_btn_export_csv">Xuất CSV</span>
+                </button>
+                <button type="button" onclick="refreshReleasedProductsData(true)" data-i18n-title="rp_btn_sync"
+                    class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                    title="Đồng bộ">
+                    <i id="rpRefreshBtnIcon" class="fa-solid fa-arrows-rotate text-sky-600 text-sm"></i>
+                    <span data-i18n="rp_btn_sync">Đồng bộ</span>
+                </button>
+                <button type="button" onclick="openReleasedProductEditModal(true)"
+                    class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 transition cursor-pointer shadow-sm">
+                    <i class="fa-solid fa-plus text-sm"></i>
+                    <span data-i18n="rp_btn_add_product">Thêm mới sản phẩm</span>
+                </button>
+                <button type="button" onclick="closeReleasedProductsDashboard()"
+                    class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                    <span data-i18n="rp_btn_close">Đóng lại</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- KPI SUMMARY METRICS -->
+        <div class="px-5 py-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-2 md:grid-cols-4 gap-3 shrink-0">
+            <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-3">
+                <div
+                    class="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-base shrink-0">
+                    <i class="fa-solid fa-cubes"></i>
+                </div>
+                <div>
+                    <div data-i18n="rp_kpi_total_products" class="text-[11px] font-medium text-slate-500">Tổng cấu hình
+                        sản phẩm</div>
+                    <div id="rpKpiTotalProducts" class="text-base font-black text-slate-800">0</div>
+                </div>
+            </div>
+            <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-3">
+                <div
+                    class="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-base shrink-0">
+                    <i class="fa-solid fa-circle-check"></i>
+                </div>
+                <div>
+                    <div data-i18n="rp_kpi_active_products" class="text-[11px] font-medium text-slate-500">Đang kinh
+                        doanh (Active)</div>
+                    <div id="rpKpiActiveProducts" class="text-base font-black text-emerald-700">0</div>
+                </div>
+            </div>
+            <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-3">
+                <div
+                    class="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-base shrink-0">
+                    <i class="fa-solid fa-handshake"></i>
+                </div>
+                <div>
+                    <div data-i18n="rp_kpi_total_vendors" class="text-[11px] font-medium text-slate-500">Nhà cung cấp
+                        liên kết</div>
+                    <div id="rpKpiTotalVendors" class="text-base font-black text-blue-700">0</div>
+                </div>
+            </div>
+            <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-3">
+                <div
+                    class="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center text-base shrink-0">
+                    <i class="fa-solid fa-hourglass-half"></i>
+                </div>
+                <div>
+                    <div data-i18n="rp_kpi_batch_tracked" class="text-[11px] font-medium text-slate-500">Quản lý Lô &
+                        Hạn sử dụng</div>
+                    <div id="rpKpiBatchTracked" class="text-base font-black text-amber-700">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SEARCH & FILTER TOOLBAR -->
+        <div
+            class="px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
+                <!-- Search Box -->
+                <div class="relative flex-1 min-w-[220px] max-w-[340px]">
+                    <i
+                        class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                    <input type="text" id="rpSearchInput" oninput="handleReleasedProductsSearchChange()"
+                        data-i18n-placeholder="rp_search_placeholder"
+                        placeholder="Tìm theo Mã SP, Barcode, Tên, Thương hiệu..."
+                        class="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 bg-slate-50/50">
+                </div>
+
+                <!-- Vendor Filter (Lọc theo Nhà Cung Cấp) -->
+                <div class="relative min-w-[190px] max-w-[240px]">
+                    <select id="rpVendorFilter" onchange="handleReleasedProductsFilterChange()"
+                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium text-slate-700 truncate cursor-pointer">
+                        <option value="ALL" data-i18n="rp_filter_all_vendors">🏢 Tất cả Nhà Cung Cấp</option>
+                    </select>
+                </div>
+
+                <!-- Status Filter (Lọc theo Trạng thái) -->
+                <div class="relative min-w-[150px] max-w-[180px]">
+                    <select id="rpStatusFilter" onchange="handleReleasedProductsFilterChange()"
+                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium text-slate-700 cursor-pointer">
+                        <option value="ALL" data-i18n="rp_filter_all_statuses">🏷️ Tất cả trạng thái</option>
+                        <option value="ACTIVE" data-i18n="rp_status_active" selected>🟢 Đang kinh doanh (Active)
+                        </option>
+                        <option value="INACTIVE" data-i18n="rp_status_inactive">⚪ Ngừng kinh doanh (Inactive)</option>
+                        <option value="HOLD" data-i18n="rp_status_hold">🟠 Tạm giữ (On Hold)</option>
+                        <option value="CANCEL" data-i18n="rp_status_cancel">🔴 Đã hủy (Canceled)</option>
+                        <option value="DRAFT" data-i18n="rp_status_draft">🟡 Bản nháp (Draft)</option>
+                    </select>
+                </div>
+
+                <!-- Category Filter -->
+                <div class="relative min-w-[160px] max-w-[200px]">
+                    <select id="rpCategoryFilter" onchange="handleReleasedProductsFilterChange()"
+                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium text-slate-700 truncate cursor-pointer">
+                        <option value="ALL" data-i18n="rp_filter_all_categories">📦 Tất cả ngành hàng (Cột AC)</option>
+                    </select>
+                </div>
+
+                <!-- Reset Filter Button -->
+                <button type="button" onclick="resetReleasedProductsFilters()"
+                    class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition cursor-pointer"
+                    title="Xóa bộ lọc">
+                    <i class="fa-solid fa-filter-circle-xmark text-sm"></i>
+                </button>
+            </div>
+
+            <!-- Total count label -->
+            <div id="rpResultsSummaryText" class="text-xs text-slate-500 font-medium">
+                Đang hiển thị <span class="font-bold text-slate-800">0</span> sản phẩm
+            </div>
+        </div>
+
+        <!-- MAIN DATA TABLE -->
+        <div class="flex-1 overflow-auto bg-slate-50/50 p-4">
+            <div class="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                <table class="w-full text-left border-collapse min-w-[1050px]">
+                    <thead>
+                        <tr
+                            class="bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200 select-none">
+                            <th data-i18n="rp_col_no" class="py-2.5 px-3 w-12 text-center">STT</th>
+                            <th data-i18n="rp_col_code" class="py-2.5 px-3 w-28">Mã Sản Phẩm</th>
+                            <th data-i18n="rp_col_barcode" class="py-2.5 px-3 w-32">Mã Vạch Barcode</th>
+                            <th data-i18n="rp_col_name" class="py-2.5 px-4">Tên Sản Phẩm (Việt / Anh)</th>
+                            <th data-i18n="rp_col_vendor" class="py-2.5 px-3 w-56">Nhà Cung Cấp Gắn Liền</th>
+                            <th data-i18n="rp_col_unit_cat" class="py-2.5 px-3 w-36">ĐVT & Ngành Hàng</th>
+                            <th data-i18n="rp_col_price" class="py-2.5 px-3 w-32 text-right">Giá Bán Niêm Yết</th>
+                            <th data-i18n="rp_col_vat" class="py-2.5 px-3 w-20 text-center">VAT</th>
+                            <th data-i18n="rp_col_expiry" class="py-2.5 px-3 w-28 text-center">HSD / Lô</th>
+                            <th data-i18n="rp_col_status" class="py-2.5 px-3 w-28 text-center">Trạng Thái</th>
+                            <th data-i18n="rp_col_actions" class="py-2.5 px-3 w-24 text-center">Thao Tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="rpTableBody" class="divide-y divide-slate-100 text-xs">
+                        <tr>
+                            <td colspan="11" class="py-12 text-center text-slate-400">
+                                <i class="fa-solid fa-spinner fa-spin text-2xl text-indigo-500 mb-2"></i>
+                                <div data-i18n="rp_empty_title">Đang nạp dữ liệu cấu hình sản phẩm...</div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- PAGINATION FOOTER -->
+        <div
+            class="px-5 py-2.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div class="flex items-center gap-2 text-xs text-slate-500">
+                <span data-i18n="rp_rows_per_page">Dòng trên mỗi trang:</span>
+                <select id="rpPageSizeSelect" onchange="handleReleasedProductsPageSizeChange(this.value)"
+                    class="px-2 py-1 rounded border border-slate-300 text-xs font-semibold text-slate-700 bg-white">
+                    <option value="15">15</option>
+                    <option value="30" selected>30</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                </select>
+                <span id="rpPaginationRangeText" class="text-slate-400">1 - 30 của 0</span>
+            </div>
+
+            <div class="flex items-center gap-1" id="rpPaginationControls">
+                <!-- Pagination buttons generated via JS -->
+            </div>
+        </div>
+    </div>
+</div>
+
+
+<!-- ==========================================================================
+     VIEW 2: FORM THÊM / SỬA CẤU HÌNH SẢN PHẨM (RELEASED PRODUCT CONFIG)
+     Layout đồng bộ chuẩn giao diện Phiếu Nhập Kho GRN (Image 2)
+     ========================================================================== -->
+<div id="releasedProductEditModal" class="modal-overlay erp-fullscreen-modal warehouse-erp-modal"
+    style="display: none; z-index: 100085 !important; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); padding: 0;">
+    <div
+        class="modal-box bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-slate-200 w-full h-full max-w-[96vw] max-h-[94vh] m-auto">
+
+        <!-- TOP HEADER -->
+        <div
+            class="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
+            <!-- Left Info & Badges -->
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center text-lg shrink-0 shadow-2xs">
+                    <i id="rpModalMainIcon" class="fa-solid fa-cube"></i>
+                </div>
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 id="rpModalTitle" data-i18n="rp_form_title_new"
+                            class="text-sm font-black text-slate-800 tracking-tight uppercase">
+                            THIẾT LẬP CẤU HÌNH SẢN PHẨM (RELEASED PRODUCT)
+                        </h2>
+                        <span id="rpEditModalCodeBadge"
+                            class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-sky-100 text-sky-800 border border-sky-300">
+                            SP-NEW
+                        </span>
+                        <span id="rpEditModalVendorBadge" data-i18n="rp_badge_no_vendor"
+                            class="px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 truncate max-w-[220px]">
+                            Chưa gắn NCC
+                        </span>
+                        <span data-i18n="rp_badge_d365"
+                            class="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            D365 FO ERP
+                        </span>
+                        <span data-i18n="rp_badge_vas"
+                            class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                            VAS TT200 / TT133
+                        </span>
+                    </div>
+                    <p id="rpModalSubtitle" data-i18n="rp_form_subtitle" class="text-xs text-slate-500 mt-0.5">
+                        Thiết lập thuộc tính định danh, quy chuẩn mua hàng NCC, chính sách giá và hạch toán kế toán.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Right Buttons -->
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="printReleasedProductBarcodeLabel()"
+                    data-i18n-title="rp_btn_print_barcode"
+                    class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                    title="In tem mã vạch sản phẩm">
+                    <i class="fa-solid fa-barcode text-slate-600 text-sm"></i>
+                    <span data-i18n="rp_btn_print_barcode">In Barcode</span>
+                </button>
+                <button type="button" onclick="saveReleasedProductData(true)"
+                    class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs">
+                    <i class="fa-regular fa-floppy-disk text-slate-600 text-sm"></i>
+                    <span data-i18n="rp_btn_save_draft">Lưu nháp</span>
+                </button>
+                <button type="button" onclick="saveReleasedProductData(false)"
+                    class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 transition cursor-pointer shadow-sm">
+                    <i class="fa-solid fa-book-bookmark text-sm"></i>
+                    <span id="rpSubmitBtnText" data-i18n="rp_btn_save_submit">Ghi sổ / Lưu cấu hình</span>
+                </button>
+                <button type="button" onclick="closeReleasedProductEditModal()"
+                    class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                    <span data-i18n="rp_btn_close">Đóng lại</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- MAIN BODY: Left Vertical Sidebar (Tabs + Live Summary) + Right Content Area -->
+        <div class="flex-1 flex flex-col md:flex-row overflow-hidden bg-slate-50/50">
+
+            <!-- LEFT VERTICAL SIDEBAR (4 Tabs + Pinned Summary Box - Chuẩn Image 2) -->
+            <div
+                class="w-full md:w-[280px] shrink-0 border-r border-slate-200 bg-white p-3 flex flex-col justify-between overflow-y-auto">
+                <!-- 4 Navigation Tabs -->
+                <div class="space-y-1.5">
+                    <!-- Tab 1 Button -->
+                    <button type="button" id="rpTabBtn1" onclick="switchReleasedProductTab(1)"
+                        class="w-full text-left p-2.5 rounded-xl border transition flex items-start gap-2.5 cursor-pointer bg-emerald-50/80 border-emerald-300 text-emerald-950 shadow-2xs">
+                        <i class="fa-regular fa-clipboard text-emerald-700 text-base mt-0.5 shrink-0"></i>
+                        <div>
+                            <div data-i18n="rp_tab1_title" class="font-bold text-xs text-slate-800">Thông tin chung &
+                                Đối tác</div>
+                            <div data-i18n="rp_tab1_desc" class="text-[10px] text-slate-500 leading-tight mt-0.5">Mã SP,
+                                Barcode, Tên hàng, ĐVT & NCC gắn liền</div>
+                        </div>
+                    </button>
+
+                    <!-- Tab 2 Button -->
+                    <button type="button" id="rpTabBtn2" onclick="switchReleasedProductTab(2)"
+                        class="w-full text-left p-2.5 rounded-xl border border-transparent hover:bg-slate-50 text-slate-700 transition flex items-start gap-2.5 cursor-pointer">
+                        <i class="fa-solid fa-handshake-angle text-blue-600 text-base mt-0.5 shrink-0"></i>
+                        <div>
+                            <div data-i18n="rp_tab2_title" class="font-bold text-xs text-slate-800">Mua hàng & Chính
+                                sách NCC</div>
+                            <div data-i18n="rp_tab2_desc" class="text-[10px] text-slate-500 leading-tight mt-0.5">Giá
+                                mua, Vendor ID, ĐVT quy đổi, Lead time</div>
+                        </div>
+                    </button>
+
+                    <!-- Tab 3 Button -->
+                    <button type="button" id="rpTabBtn3" onclick="switchReleasedProductTab(3)"
+                        class="w-full text-left p-2.5 rounded-xl border border-transparent hover:bg-slate-50 text-slate-700 transition flex items-start gap-2.5 cursor-pointer">
+                        <i class="fa-solid fa-building-columns text-slate-600 text-base mt-0.5 shrink-0"></i>
+                        <div>
+                            <div data-i18n="rp_tab3_title" class="font-bold text-xs text-slate-800">Định giá bán & Thuế
+                                VAS</div>
+                            <div data-i18n="rp_tab3_desc" class="text-[10px] text-slate-500 leading-tight mt-0.5">Giá
+                                bán HN/HCM, Thuế VAT, Tài khoản 1561/511</div>
+                        </div>
+                    </button>
+
+                    <!-- Tab 4 Button -->
+                    <button type="button" id="rpTabBtn4" onclick="switchReleasedProductTab(4)"
+                        class="w-full text-left p-2.5 rounded-xl border border-transparent hover:bg-slate-50 text-slate-700 transition flex items-start gap-2.5 cursor-pointer">
+                        <i class="fa-solid fa-gear text-purple-600 text-base mt-0.5 shrink-0"></i>
+                        <div>
+                            <div data-i18n="rp_tab4_title" class="font-bold text-xs text-slate-800">Quản lý Kho & Bảo
+                                quản</div>
+                            <div data-i18n="rp_tab4_desc" class="text-[10px] text-slate-500 leading-tight mt-0.5">
+                                Min/Max tồn kho, HSD (Date), Nhiệt độ, Quy cách</div>
+                        </div>
+                    </button>
+                </div>
+
+                <!-- Pinned Bottom Summary Box (Image 2 Match) -->
+                <div class="mt-4 pt-3 border-t border-slate-200 space-y-2">
+                    <div class="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                        <i class="fa-solid fa-receipt text-slate-400"></i>
+                        <span data-i18n="rp_sum_header">TỔNG HỢP CẤU HÌNH</span>
+                    </div>
+                    <div class="flex justify-between text-xs text-slate-500">
+                        <span data-i18n="rp_sum_code_label">Mã SP / Barcode:</span>
+                        <span id="rpSumCodes" class="font-mono font-bold text-slate-800">---</span>
+                    </div>
+                    <div class="flex justify-between text-xs text-slate-500">
+                        <span data-i18n="rp_sum_vendor_label">Nhà cung cấp:</span>
+                        <span id="rpSumVendor" class="font-bold text-slate-800 truncate max-w-[150px]">---</span>
+                    </div>
+                    <div
+                        class="flex justify-between text-xs font-black text-slate-800 border-t border-dashed border-slate-200 pt-1.5">
+                        <span data-i18n="rp_sum_price_label">Giá bán niêm yết (HN):</span>
+                        <span id="rpSumPriceHN" class="font-bold text-emerald-700">0 đ</span>
+                    </div>
+                    <div
+                        class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] text-emerald-900 leading-tight">
+                        <div data-i18n="rp_sum_vas_accounts" class="font-mono font-bold text-slate-700">Nợ 1561, 1331 /
+                            Có 331 (Phải trả NCC)</div>
+                        <div id="rpSumUniqueCheck" class="text-emerald-700 font-bold mt-1 flex items-center gap-1">
+                            <i class="fa-solid fa-check text-[10px]"></i>
+                            <span data-i18n="rp_sum_unique_valid">Duy nhất: Mã & Barcode hợp lệ</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT CONTENT AREA -->
+            <div class="flex-1 overflow-y-auto p-5 bg-white">
+
+                <!-- TAB 1: THÔNG TIN CHUNG & ĐỐI TÁC NCC -->
+                <div id="rpTabContent1" class="space-y-6">
+                    <!-- Section 1: Thông Tin Đối Tác Nhà Cung Cấp Gắn Liền -->
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-handshake text-indigo-600"></i>
+                                <span data-i18n="rp_sec_vendor_title">1. Thông Tin Đối Tác & Nhà Cung Cấp Gắn
+                                    Liền</span>
+                                <span data-i18n="rp_badge_required" class="text-rose-500">* (Bắt buộc)</span>
+                            </div>
+                            <div class="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span data-i18n="rp_lbl_select_vendor">Chọn từ CSDL NCC:</span>
+                                <select id="rpFormVendorSelect"
+                                    onchange="handleReleasedProductVendorSelectChange(this.value)"
+                                    class="px-2.5 py-1 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-indigo-500 bg-slate-50 font-medium text-slate-700 max-w-[280px] cursor-pointer">
+                                    <option value="" data-i18n="rp_opt_select_vendor">-- Chọn nhanh Nhà Cung Cấp --
+                                    </option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_vendor_id">MÃ ĐỐI TÁC / VENDOR ID</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <input type="text" id="rpFormVendorId"
+                                    oninput="handleReleasedProductVendorInputChange()"
+                                    placeholder="Mã NCC (e.g. NCC001, AFF 01)"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold bg-slate-50/50">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_vendor_name">TÊN ĐỐI TÁC / NHÀ CUNG CẤP</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <input type="text" id="rpFormVendorName"
+                                    oninput="handleReleasedProductVendorInputChange()"
+                                    placeholder="Tên công ty / đơn vị cung cấp..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-bold bg-slate-50/50">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_vendor_contact"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Người Liên Hệ / Đại
+                                    Diện</label>
+                                <input type="text" id="rpFormVendorContact" placeholder="Họ tên người liên hệ..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_vendor_phone"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Số Điện Thoại /
+                                    Email</label>
+                                <input type="text" id="rpFormVendorPhone" placeholder="SĐT hoặc Email NCC..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_vendor_group"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Nhóm Nhà Cung Cấp (Vendor
+                                    Group)</label>
+                                <input type="text" id="rpFormVendorGroup"
+                                    placeholder="e.g. Thực phẩm khô, Bơ sữa, Rượu vang..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Section 2: Định Danh Sản Phẩm & Mã Vạch (Kiểm tra không trùng) -->
+                    <div class="space-y-3 pt-3 border-t border-slate-200">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-fingerprint text-emerald-600"></i>
+                                <span data-i18n="rp_sec_identity_title">2. Định Danh Sản Phẩm & Mã Vạch (Duy Nhất - Bắt
+                                    Buộc Không Trùng Nhau)</span>
+                            </div>
+                            <span data-i18n="rp_sec_identity_subtitle" class="text-[11px] text-slate-400">Hệ thống tự
+                                động kiểm tra trùng lặp thời gian thực</span>
+                        </div>
+
+                        <!-- Product ID & Barcode -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="text-[11px] font-bold text-slate-700">
+                                        <span data-i18n="rp_lbl_product_id">MÃ SẢN PHẨM (PRODUCT ID / SKU)</span> <span
+                                            class="text-rose-500">*</span>
+                                    </label>
+                                    <button type="button" onclick="generateAutoProductId()"
+                                        class="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1 cursor-pointer">
+                                        <i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i>
+                                        <span data-i18n="rp_btn_auto_id">Tự sinh mã</span>
+                                    </button>
+                                </div>
+                                <input type="text" id="rpFormProductId" oninput="validateProductIdLive()"
+                                    onblur="validateProductIdLive()" placeholder="e.g. SP2611001, CB130313..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold uppercase">
+                                <div id="rpProductIdFeedback" class="text-[11px] mt-1 font-medium hidden"></div>
+                            </div>
+
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="text-[11px] font-bold text-slate-700">
+                                        <span data-i18n="rp_lbl_barcode">MÃ VẠCH (BARCODE)</span> <span
+                                            class="text-rose-500">*</span>
+                                    </label>
+                                    <button type="button" onclick="generateAutoBarcodeEAN13()"
+                                        class="text-[11px] text-emerald-600 hover:text-emerald-800 font-semibold flex items-center gap-1 cursor-pointer">
+                                        <i class="fa-solid fa-barcode text-[10px]"></i>
+                                        <span data-i18n="rp_btn_auto_barcode">Sinh EAN-13 chuẩn</span>
+                                    </button>
+                                </div>
+                                <input type="text" id="rpFormBarcode" oninput="validateBarcodeLive()"
+                                    onblur="validateBarcodeLive()" placeholder="e.g. 8935001234567, Barcode..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold">
+                                <div id="rpBarcodeFeedback" class="text-[11px] mt-1 font-medium hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- Product Names -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_name_vn">TÊN SẢN PHẨM TIẾNG VIỆT (E-INVOICE NAME)</span>
+                                    <span class="text-rose-500">*</span>
+                                </label>
+                                <input type="text" id="rpFormNameVn" oninput="updateReleasedProductLiveSummary()"
+                                    placeholder="Tên sản phẩm tiếng Việt chính thức..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-bold">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_name_en"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">
+                                    Tên Sản Phẩm Tiếng Anh (English Name)
+                                </label>
+                                <input type="text" id="rpFormNameEn" placeholder="Product English Name..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <!-- Unit, Brand, Origin -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_unit">Đơn Vị Tính Tồn Kho (Inventory Unit)</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <select id="rpFormUnit"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium cursor-pointer">
+                                    <option value="PCS" selected>PCS (Cái / Chiếc)</option>
+                                    <option value="CHAI">CHAI (Chai)</option>
+                                    <option value="HOP">HOP (Hộp)</option>
+                                    <option value="GOI">GOI (Gói)</option>
+                                    <option value="LON">LON (Lon)</option>
+                                    <option value="HU">HU (Hũ / Lọ)</option>
+                                    <option value="KG">KG (Kilogram)</option>
+                                    <option value="G">G (Gram)</option>
+                                    <option value="THUNG">THUNG (Thùng)</option>
+                                    <option value="VI">VI (Vỉ)</option>
+                                    <option value="BICH">BICH (Bịch)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_brand"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Thương Hiệu (Brand
+                                    Name)</label>
+                                <input type="text" id="rpFormBrand" placeholder="e.g. Annam Gourmet, Barilla..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_origin"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Xuất Xứ (Origin
+                                    Country)</label>
+                                <input type="text" id="rpFormOrigin" placeholder="e.g. Việt Nam, Pháp, Ý, Úc, Mỹ..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <!-- Categories -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_cat2"
+                                    class="block text-[11px] font-bold text-slate-700 mb-1">Danh Mục Cột AC (Category
+                                    Level 2)</label>
+                                <input type="text" id="rpFormCategory2"
+                                    placeholder="e.g. 101 - DRY FOOD, 102 - FRESH FOOD..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_cat3"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Phân Loại Con (Category
+                                    Level 3)</label>
+                                <input type="text" id="rpFormCategory3"
+                                    placeholder="e.g. Tea & Coffee, Biscuits, Dairy..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
+                <!-- TAB 2: MUA HÀNG & CHÍNH SÁCH NCC -->
+                <div id="rpTabContent2" class="space-y-6" style="display: none;">
+                    <!-- Section 1: Quy Chuẩn Mua Hàng -->
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-boxes-packing text-blue-600"></i>
+                                <span data-i18n="rp_sec_purchase_rules">1. Quy Chuẩn Đơn Vị Tính & Đặt Hàng Mua
+                                    NCC</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_purchase_unit"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">ĐVT Mua Hàng (Purchase
+                                    Unit)</label>
+                                <input type="text" id="rpFormPurchaseUnit" placeholder="e.g. THUNG, KIEN, CARTON..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-bold uppercase">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_conversion_factor"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Hệ Số Quy Đổi (1 ĐVT Mua =
+                                    x Tồn)</label>
+                                <input type="number" id="rpFormConversionFactor" value="1" min="1" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_moq"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Số Lượng Đặt Tối Thiểu
+                                    (MOQ)</label>
+                                <input type="number" id="rpFormMoq" value="1" min="1" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_lead_time"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Thời Gian Giao Hàng (Lead
+                                    Time ngày)</label>
+                                <input type="number" id="rpFormLeadTimeDays" value="7" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Section 2: Giá Mua & Điều Khoản Công Nợ -->
+                    <div class="space-y-3 pt-3 border-t border-slate-200">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-money-bill-transfer text-emerald-600"></i>
+                                <span data-i18n="rp_sec_cost_terms">2. Giá Mua Dự Kiến & Điều Khoản Công Nợ NCC (TK
+                                    331)</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_cost_price"
+                                    class="block text-[11px] font-bold text-slate-700 mb-1">Giá Mua Dự Kiến (Chưa
+                                    VAT)</label>
+                                <div class="relative">
+                                    <input type="number" id="rpFormCostPrice" value="0" min="0" step="1000"
+                                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold pr-10">
+                                    <span
+                                        class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">đ</span>
+                                </div>
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_currency"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Đơn Vị Tiền Tệ Mua</label>
+                                <select id="rpFormPurchaseCurrency"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium cursor-pointer">
+                                    <option value="VND" selected>VND - Đồng Việt Nam</option>
+                                    <option value="USD">USD - Đô la Mỹ</option>
+                                    <option value="EUR">EUR - Đồng Euro</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_payment_terms"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Điều Khoản Thanh Toán
+                                    NCC</label>
+                                <select id="rpFormPaymentTerms"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium cursor-pointer">
+                                    <option value="COD" selected>COD - Tiền mặt khi giao hàng</option>
+                                    <option value="Net 15">Net 15 - Thanh toán trong 15 ngày</option>
+                                    <option value="Net 30">Net 30 - Thanh toán trong 30 ngày</option>
+                                    <option value="Net 60">Net 60 - Thanh toán trong 60 ngày</option>
+                                    <option value="Thanh toán ngay">Thanh toán ngay (Trả trước)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div
+                            class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-circle-info text-blue-500"></i>
+                                <span data-i18n="rp_vas_supplier_ap_note">Tài khoản hạch toán công nợ nhà cung cấp: TK
+                                    331 (Phải trả cho người bán)</span>
+                            </div>
+                            <span data-i18n="rp_vas_tt200_note" class="text-[11px] text-slate-400">Chuẩn Thông tư
+                                200/2014/TT-BTC</span>
+                        </div>
+                    </div>
+                </div>
+
+
+                <!-- TAB 3: ĐỊNH GIÁ BÁN & THUẾ VAS -->
+                <div id="rpTabContent3" class="space-y-6" style="display: none;">
+                    <!-- Section 1: Bảng Giá Bán Lẻ -->
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-tags text-emerald-600"></i>
+                                <span data-i18n="rp_sec_pricing_title">1. Bảng Giá Bán Lẻ & Bán Buôn Đa Chi Nhánh</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_price_hn">GIÁ BÁN HÀ NỘI (ĐÃ GỒM VAT)</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <div class="relative">
+                                    <input type="number" id="rpFormPriceHN" oninput="handleReleasedProductPriceChange()"
+                                        value="0" min="0" step="1000"
+                                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold text-emerald-700 pr-10">
+                                    <span
+                                        class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">đ</span>
+                                </div>
+                                <div class="text-[10px] text-slate-400 mt-1"><span data-i18n="rp_lbl_price_hn_ex">Chưa
+                                        VAT:</span> <span id="rpFormPriceHNExLabel"
+                                        class="font-mono font-bold text-slate-600">0 đ</span></div>
+                            </div>
+
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_price_hcm">GIÁ BÁN TP.HCM (ĐÃ GỒM VAT)</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <div class="relative">
+                                    <input type="number" id="rpFormPriceHCM"
+                                        oninput="handleReleasedProductPriceChange()" value="0" min="0" step="1000"
+                                        class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono font-bold text-emerald-700 pr-10">
+                                    <span
+                                        class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">đ</span>
+                                </div>
+                                <div class="text-[10px] text-slate-400 mt-1"><span data-i18n="rp_lbl_price_hn_ex">Chưa
+                                        VAT:</span> <span id="rpFormPriceHCMExLabel"
+                                        class="font-mono font-bold text-slate-600">0 đ</span></div>
+                            </div>
+
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                    <span data-i18n="rp_lbl_vat">THUẾ SUẤT VAT (SALES TAX GROUP)</span> <span
+                                        class="text-rose-500">*</span>
+                                </label>
+                                <select id="rpFormVat" onchange="handleReleasedProductPriceChange()"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-bold cursor-pointer text-slate-800">
+                                    <option value="VATIT8" selected>VAT 8%</option>
+                                    <option value="VAT10">VAT 10%</option>
+                                    <option value="VAT5">VAT 5%</option>
+                                    <option value="VAT0">VAT 0%</option>
+                                    <option value="KCT">KCT</option>
+                                </select>
+                                <div data-i18n="rp_lbl_vat_note" class="text-[10px] text-slate-400 mt-1">Nhóm thuế xuất
+                                    hóa đơn điện tử</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Section 2: Hạch Toán VAS TT200 -->
+                    <div class="space-y-3 pt-3 border-t border-slate-200">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-scale-balanced text-indigo-600"></i>
+                                <span data-i18n="rp_sec_vas_accounting">2. Định Khoản Kế Toán VAS (Thông tư 200 / TT
+                                    133)</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_vas_stock"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tài Khoản Kho Nguyên
+                                    Giá</label>
+                                <select id="rpFormVasStock"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-mono font-bold">
+                                    <option value="1561" selected>1561 - Hàng hóa</option>
+                                    <option value="152">152 - Nguyên vật liệu</option>
+                                    <option value="155">155 - Thành phẩm</option>
+                                    <option value="153">153 - Công cụ dụng cụ</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_vas_cogs"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tài Khoản Giá Vốn</label>
+                                <input type="text" id="rpFormVasCogs" value="632" readonly
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 font-mono font-bold text-slate-600">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_vas_revenue"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tài Khoản Doanh
+                                    Thu</label>
+                                <input type="text" id="rpFormVasRevenue" value="5111" readonly
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 font-mono font-bold text-slate-600">
+                            </div>
+                        </div>
+
+                        <!-- Accounting T-Diagram Visual -->
+                        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-4 text-xs">
+                            <div class="border-r border-slate-200 pr-3">
+                                <div class="font-bold text-emerald-800 flex items-center gap-1.5 mb-1">
+                                    <i class="fa-solid fa-arrow-down text-[10px]"></i>
+                                    <span data-i18n="rp_t_inward_title">Khi Nhập Kho Mua Hàng từ NCC:</span>
+                                </div>
+                                <div class="text-[11px] text-slate-600 font-mono space-y-0.5">
+                                    <div data-i18n="rp_t_inward_1">Nợ TK 1561: Tiền hàng chưa VAT</div>
+                                    <div data-i18n="rp_t_inward_2">Nợ TK 1331: Thuế GTGT đầu vào được khấu trừ</div>
+                                    <div data-i18n="rp_t_inward_3" class="text-indigo-700 font-bold">Có TK 331: Phải trả
+                                        Nhà Cung Cấp</div>
+                                </div>
+                            </div>
+                            <div class="pl-3">
+                                <div class="font-bold text-blue-800 flex items-center gap-1.5 mb-1">
+                                    <i class="fa-solid fa-arrow-up text-[10px]"></i>
+                                    <span data-i18n="rp_t_outward_title">Khi Bán Lẻ POS & Xuất Kho:</span>
+                                </div>
+                                <div class="text-[11px] text-slate-600 font-mono space-y-0.5">
+                                    <div data-i18n="rp_t_outward_1">Nợ TK 632 / Có TK 1561: Ghi nhận giá vốn</div>
+                                    <div data-i18n="rp_t_outward_2">Nợ TK 1111, 1121: Thu tiền thu ngân/QR</div>
+                                    <div data-i18n="rp_t_outward_3" class="text-emerald-700 font-bold">Có TK 5111,
+                                        33311: Doanh thu & Thuế bán ra</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
+                <!-- TAB 4: QUẢN LÝ KHO & BẢO QUẢN -->
+                <div id="rpTabContent4" class="space-y-6" style="display: none;">
+                    <!-- Section 1: Định Mức Tồn Kho -->
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-cubes-stacked text-purple-600"></i>
+                                <span data-i18n="rp_sec_stock_limits">1. Định Mức Tồn Kho & Vị Trí Kệ Lưu Trữ</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_min_stock"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tồn Kho Tối Thiểu (Min
+                                    Stock)</label>
+                                <input type="number" id="rpFormMinStock" value="5" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_max_stock"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tồn Kho Tối Đa (Max
+                                    Stock)</label>
+                                <input type="number" id="rpFormMaxStock" value="100" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_bin_location"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Vị Trí Kệ Kho Mặc Định
+                                    (Bin / Rack)</label>
+                                <input type="text" id="rpFormBinLocation" placeholder="e.g. KE-A01-02, KHO-LANH..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono uppercase">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Section 2: Kiểm Soát HSD & Lô -->
+                    <div class="space-y-3 pt-3 border-t border-slate-200">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
+                                <i class="fa-solid fa-shield-halved text-amber-600"></i>
+                                <span data-i18n="rp_sec_expiry_conditions">2. Quản Lý Hạn Sử Dụng (HSD / Date), Số Lô &
+                                    Điều Kiện Bảo Quản</span>
+                            </div>
+                        </div>
+
+                        <div
+                            class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 flex items-center justify-between">
+                            <div class="flex items-center gap-2.5">
+                                <input type="checkbox" id="rpFormTrackBatchExpiry" checked
+                                    class="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 cursor-pointer">
+                                <div>
+                                    <label for="rpFormTrackBatchExpiry" data-i18n="rp_lbl_track_batch_expiry"
+                                        class="text-xs font-bold text-slate-800 cursor-pointer">Bật kiểm soát theo Số Lô
+                                        & Hạn Sử Dụng (FEFO Control)</label>
+                                    <div data-i18n="rp_sub_track_batch_expiry" class="text-[11px] text-slate-500">Bắt
+                                        buộc nhập số lô và date khi lập Phiếu nhập kho GRN</div>
+                                </div>
+                            </div>
+                            <span data-i18n="rp_badge_recommended"
+                                class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">Khuyến
+                                nghị Annam</span>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_shelf_life"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Tổng Thời Hạn Sử Dụng
+                                    (Shelf Life ngày)</label>
+                                <input type="number" id="rpFormShelfLife" value="365" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_guarantee_shelf_life"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Cảnh Báo Cận Date Trước
+                                    (Guarantee ngày)</label>
+                                <input type="number" id="rpFormGuaranteeShelfLife" value="60" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_net_weight"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Trọng Lượng Tịnh (Net
+                                    Weight gram)</label>
+                                <input type="number" id="rpFormNetWeight" value="0" min="0" step="1"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 font-mono">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                            <div>
+                                <label data-i18n="rp_lbl_storage_condition"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Điều Kiện Nhiệt Độ & Bảo
+                                    Quản</label>
+                                <select id="rpFormStorageCondition"
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500 bg-white font-medium cursor-pointer">
+                                    <option value="Thường (Khô ráo thoáng mát, 18°C - 25°C)" selected>Thường (Khô ráo
+                                        thoáng mát, 18°C - 25°C)</option>
+                                    <option value="Mát (Tủ mát trưng bày, 2°C - 6°C)">Mát (Tủ mát trưng bày, 2°C - 6°C)
+                                    </option>
+                                    <option value="Đông lạnh (Tủ đông, dưới -18°C)">Đông lạnh (Tủ đông, dưới -18°C)
+                                    </option>
+                                    <option value="Hầm rượu (Nhiệt độ ổn định 14°C - 16°C)">Hầm rượu (Nhiệt độ ổn định
+                                        14°C - 16°C)</option>
+                                    <option value="Tránh ánh nắng trực tiếp & độ ẩm cao">Tránh ánh nắng trực tiếp & độ
+                                        ẩm cao</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label data-i18n="rp_lbl_notes"
+                                    class="block text-[11px] font-medium text-slate-600 mb-1">Ghi Chú Nghiệp Vụ Cấu
+                                    Hình</label>
+                                <input type="text" id="rpFormNotes"
+                                    placeholder="Ghi chú đặc thù hàng hóa, quy cách đóng gói..."
+                                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>
