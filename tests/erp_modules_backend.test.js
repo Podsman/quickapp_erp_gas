@@ -1227,6 +1227,24 @@ test('Festive analytics reports authorized stock, sold revenue, Hamper shortages
     assert.equal(Object.hasOwn(revenueReport, 'summary'), false);
     context.getSimpleInventoryFromLog = originalInventoryLoader;
 
+    const hamperRevenueReport = context.getFestiveWarehouseAnalytics(
+        token, 'ALL', '2026-11-01', '2026-11-03', 7, 'HAMPER_REVENUE_STATUS'
+    );
+    assert.equal(hamperRevenueReport.success, true, hamperRevenueReport.message);
+    assert.equal(hamperRevenueReport.reportType, 'HAMPER_REVENUE_STATUS');
+    assert.equal(hamperRevenueReport.hamperRevenueByStatus.summary.totalOrders, 5);
+    assert.deepEqual(
+        Array.from(hamperRevenueReport.hamperRevenueByStatus.detailedOrders, order => order.orderNumber).sort(),
+        ['SO-RESERVED', 'SO-SHORT', 'SO-SOLD-1', 'SO-SOLD-2', 'SO-SOLD-HAMPER'].sort()
+    );
+    assert.equal(hamperRevenueReport.hamperRevenueByStatus.summary.totalRevenue, 1200);
+    assert.ok(Array.isArray(hamperRevenueReport.authorizedWarehouses));
+    assert.ok(hamperRevenueReport.authorizedWarehouses.some(warehouse => warehouse.code === 'HAN_FESTIVE'));
+    const soldOrderDetails = hamperRevenueReport.hamperRevenueByStatus.detailedOrders.find(order => order.orderNumber === 'SO-SOLD-1');
+    assert.equal(soldOrderDetails.items[0].code, 'P1');
+    assert.equal(soldOrderDetails.items[0].qty, 6);
+    assert.equal(Object.hasOwn(hamperRevenueReport, 'revenueByWarehouse'), false);
+
     const inventoryReport = context.getFestiveWarehouseAnalytics(token, 'ALL', '2026-11-01', '2026-11-03', 7, 'INVENTORY');
     assert.equal(inventoryReport.success, true, inventoryReport.message);
     assert.equal(inventoryReport.reportType, 'INVENTORY');
@@ -1238,6 +1256,17 @@ test('Festive analytics reports authorized stock, sold revenue, Hamper shortages
     assert.equal(invalidDates.code, 'VALIDATION');
 
     const restrictedToken = session(context, 'festive_branch_user');
+    const restrictedReport = context.getFestiveWarehouseAnalytics(
+        restrictedToken, 'ALL', '2026-11-01', '2026-11-03', 7, 'HAMPER_REVENUE_STATUS'
+    );
+    assert.equal(restrictedReport.success, true, restrictedReport.message);
+    assert.deepEqual(
+        Array.from(restrictedReport.authorizedWarehouses, warehouse => warehouse.code),
+        ['HAN_FESTIVE']
+    );
+    assert.ok(
+        restrictedReport.hamperRevenueByStatus.detailedOrders.every(order => order.warehouse === 'HAN_FESTIVE')
+    );
     const unauthorized = context.getFestiveWarehouseAnalytics(restrictedToken, 'HCM_FESTIVE', '2026-11-01', '2026-11-03', 7);
     assert.equal(unauthorized.success, false);
     assert.match(unauthorized.message, /Không có quyền thao tác/);

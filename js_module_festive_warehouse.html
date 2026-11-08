@@ -247,7 +247,7 @@
         window.launchFestiveWarehouseAction = function(action) {
             const workspace = document.getElementById('festiveWarehouseWorkspace');
             festiveWarehouseActionActive = true;
-            if (!['ANALYTICS', 'MOVEMENT_JOURNAL'].includes(action) && workspace) workspace.classList.add('hidden');
+            if (!['ANALYTICS', 'MOVEMENT_JOURNAL', 'HAMPER_REVENUE_STATUS'].includes(action) && workspace) workspace.classList.add('hidden');
             const branchFilter = document.getElementById('festiveWarehouseBranchFilter');
             const selectedBranch = branchFilter && branchFilter.value !== 'ALL' ? branchFilter.value : '';
             const stores = Array.isArray(dashboardData.stores) ? dashboardData.stores : [];
@@ -1572,6 +1572,13 @@
         function renderFestiveWarehouseAnalytics(data) {
             const result = data || {};
             const type = result.reportType || currentFestiveAnalyticsReport;
+
+            // Xử lý báo cáo chuyên sâu: Doanh thu Hamper theo trạng thái
+            if (type === 'HAMPER_REVENUE_STATUS') {
+                setFestiveAnalyticsWarehouseOptions(result.authorizedWarehouses);
+                return renderHamperRevenueStatusReport(result);
+            }
+
             const configs = {
                 INVENTORY: {
                     key: 'stock',
@@ -1643,7 +1650,321 @@
             if (count) count.textContent = festiveT('festive_analytics_records_count', '{count} bản ghi', { count: formatFestiveNumber(rows.length) });
             const methodNote = document.getElementById('festiveAnalyticsMethodNote');
             if (methodNote) methodNote.classList.toggle('hidden', type !== 'MIN_MAX');
+            return true;
         }
+
+        // --------------------------------------------------------------------------
+        // MODULE REPORT: TỔNG DOANH THU ĐƠN HAMPER THEO TỪNG TRẠNG THÁI
+        // --------------------------------------------------------------------------
+        let currentHamperRevReportData = null;
+        let currentHamperRevSelectedOrderId = '';
+        let currentHamperRevPage = 1;
+        const HAMPER_REV_PAGE_SIZE = 10;
+
+        function setFestiveAnalyticsWarehouseOptions(warehouses) {
+            const select = document.getElementById('festiveAnalyticsWarehouse');
+            if (!select || !Array.isArray(warehouses)) return;
+            const selectedValue = select.value || 'ALL';
+            const options = warehouses.filter(function(item) {
+                return item && item.code;
+            });
+            if (!options.length) return;
+            select.innerHTML = `<option value="ALL">${escapeFestiveHtml(festiveT('festive_authorized_warehouses', 'Tất cả kho Festive được cấp quyền'))}</option>` +
+                options.map(function(warehouse) {
+                    return `<option value="${escapeFestiveHtml(warehouse.code)}">${escapeFestiveHtml(warehouse.name || warehouse.branch || warehouse.code)} — ${escapeFestiveHtml(warehouse.code)}</option>`;
+                }).join('');
+            select.value = options.some(function(warehouse) { return warehouse.code === selectedValue; }) ? selectedValue : 'ALL';
+        }
+
+        function clearHamperRevenueStatusReport() {
+            currentHamperRevReportData = null;
+            const kpis = document.getElementById('hamperRevKpisContainer');
+            const summaryBody = document.getElementById('hamperRevStatusSummaryTbody');
+            const detailBody = document.getElementById('hamperRevDetailTbody');
+            const detailTitle = document.getElementById('hamperRevSelectedOrderTitle');
+            const recordCount = document.getElementById('festiveAnalyticsRecordCount');
+            const paginationInfo = document.getElementById('hamperRevPaginationInfo');
+            const pageIndicator = document.getElementById('hamperRevPageIndicator');
+            if (kpis) kpis.innerHTML = '';
+            if (summaryBody) summaryBody.innerHTML = '';
+            if (detailBody) detailBody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-400">Chọn một đơn hàng phía trên để xem các mặt hàng.</td></tr>';
+            if (detailTitle) detailTitle.textContent = 'Chọn đơn hàng để xem chi tiết';
+            if (recordCount) recordCount.textContent = '';
+            if (paginationInfo) paginationInfo.textContent = '';
+            if (pageIndicator) pageIndicator.textContent = '';
+            currentHamperRevSelectedOrderId = '';
+            currentHamperRevPage = 1;
+        }
+
+        function renderHamperRevenueStatusReport(data) {
+            const report = data && data.hamperRevenueByStatus;
+            const summary = report && report.summary;
+            const summaryFields = ['totalRevenue', 'totalDeposit', 'totalRemaining', 'totalOrders', 'totalHampers'];
+            const isValidReport = report && typeof report === 'object' &&
+                summary && typeof summary === 'object' &&
+                summaryFields.every(function(field) {
+                    return typeof summary[field] === 'number' && Number.isFinite(summary[field]);
+                }) &&
+                Array.isArray(report.statusGroups) && Array.isArray(report.detailedOrders) &&
+                data && Array.isArray(data.authorizedWarehouses);
+            if (!isValidReport) {
+                clearHamperRevenueStatusReport();
+                setFestiveAnalyticsStatus(
+                    festiveT('festive_analytics_invalid_response', 'Máy chủ trả dữ liệu báo cáo không hợp lệ.'),
+                    true
+                );
+                return false;
+            }
+            currentHamperRevReportData = report;
+
+            const statusGroups = report.statusGroups;
+
+            // 1. Render 5 thẻ KPI Ribbon
+            const kpiContainer = document.getElementById('hamperRevKpisContainer');
+            if (kpiContainer) {
+                let completedRev = 0, reservedRev = 0, pendingRev = 0;
+                statusGroups.forEach(g => {
+                    if (g.statusCode === 'DEDUCTED') completedRev += (g.totalRevenue || 0);
+                    else if (g.statusCode === 'RESERVED') reservedRev += (g.totalRevenue || 0);
+                    else if (g.statusCode === 'PENDING') pendingRev += (g.totalRevenue || 0);
+                });
+
+                kpiContainer.innerHTML = `
+                    <div class="p-3.5 rounded-2xl border border-purple-200 bg-gradient-to-br from-purple-50 to-white shadow-2xs">
+                        <div class="flex items-center justify-between text-purple-700 mb-1">
+                            <span class="text-[11px] font-black uppercase tracking-wider">Tổng Doanh Thu</span>
+                            <i class="fa-solid fa-sack-dollar text-base"></i>
+                        </div>
+                        <div class="text-xl font-black text-slate-900 font-mono">${formatFestiveNumber(summary.totalRevenue)} đ</div>
+                        <div class="text-[11px] text-slate-500 mt-1 font-semibold">${summary.totalOrders} đơn hàng • ${summary.totalHampers} giỏ</div>
+                    </div>
+
+                    <div class="p-3.5 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white shadow-2xs">
+                        <div class="flex items-center justify-between text-emerald-700 mb-1">
+                            <span class="text-[11px] font-black uppercase tracking-wider">Đã Xuất Kho / Giao</span>
+                            <i class="fa-solid fa-circle-check text-base"></i>
+                        </div>
+                        <div class="text-xl font-black text-emerald-800 font-mono">${formatFestiveNumber(completedRev)} đ</div>
+                        <div class="text-[11px] text-emerald-600 mt-1 font-bold">Đã trừ tồn &amp; hoàn tất</div>
+                    </div>
+
+                    <div class="p-3.5 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white shadow-2xs">
+                        <div class="flex items-center justify-between text-amber-700 mb-1">
+                            <span class="text-[11px] font-black uppercase tracking-wider">Đang Giữ Chỗ Tồn</span>
+                            <i class="fa-solid fa-boxes-packing text-base"></i>
+                        </div>
+                        <div class="text-xl font-black text-amber-800 font-mono">${formatFestiveNumber(reservedRev)} đ</div>
+                        <div class="text-[11px] text-amber-600 mt-1 font-bold">Sẵn sàng đóng gói &amp; xuất</div>
+                    </div>
+
+                    <div class="p-3.5 rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white shadow-2xs">
+                        <div class="flex items-center justify-between text-sky-700 mb-1">
+                            <span class="text-[11px] font-black uppercase tracking-wider">Tiền Đã Đặt Cọc</span>
+                            <i class="fa-solid fa-money-bill-transfer text-base"></i>
+                        </div>
+                        <div class="text-xl font-black text-sky-800 font-mono">${formatFestiveNumber(summary.totalDeposit)} đ</div>
+                        <div class="text-[11px] text-sky-600 mt-1 font-bold">Đã thanh toán cọc</div>
+                    </div>
+
+                    <div class="p-3.5 rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white shadow-2xs col-span-2 lg:col-span-1">
+                        <div class="flex items-center justify-between text-rose-700 mb-1">
+                            <span class="text-[11px] font-black uppercase tracking-wider">Công Nợ Còn Thu</span>
+                            <i class="fa-solid fa-hand-holding-dollar text-base"></i>
+                        </div>
+                        <div class="text-xl font-black text-rose-800 font-mono">${formatFestiveNumber(summary.totalRemaining)} đ</div>
+                        <div class="text-[11px] text-rose-600 mt-1 font-bold">Thu nợ khi giao hàng</div>
+                    </div>
+                `;
+            }
+
+            currentHamperRevSelectedOrderId = '';
+            currentHamperRevPage = 1;
+            const search = document.getElementById('hamperRevDetailSearch');
+            if (search) search.value = '';
+            renderHamperRevSelectedOrderItems(null);
+            renderHamperRevDetailTableRows();
+
+            const recordCountEl = document.getElementById('festiveAnalyticsRecordCount');
+            if (recordCountEl) {
+                recordCountEl.textContent = `${summary.totalOrders} đơn hàng • ${formatFestiveNumber(summary.totalRevenue)} đ`;
+            }
+            return true;
+        }
+
+        window.filterHamperRevDetailTable = function() {
+            currentHamperRevPage = 1;
+            renderHamperRevDetailTableRows();
+        };
+
+        window.changeHamperRevPage = function(delta) {
+            if (!currentHamperRevReportData) return;
+            const search = document.getElementById('hamperRevDetailSearch');
+            const term = search ? search.value.toLowerCase().trim() : '';
+            const orders = currentHamperRevReportData.detailedOrders.filter(function(order) {
+                return !term ||
+                    String(order.orderNumber || '').toLowerCase().includes(term) ||
+                    String(order.customer || '').toLowerCase().includes(term) ||
+                    String(order.phone || '').includes(term) ||
+                    String(order.warehouse || '').toLowerCase().includes(term) ||
+                    String(order.itemsSummary || '').toLowerCase().includes(term);
+            });
+            const pageCount = Math.max(1, Math.ceil(orders.length / HAMPER_REV_PAGE_SIZE));
+            currentHamperRevPage = Math.min(pageCount, Math.max(1, currentHamperRevPage + delta));
+            renderHamperRevDetailTableRows();
+        };
+
+        window.selectHamperRevenueOrder = function(orderId) {
+            currentHamperRevSelectedOrderId = String(orderId || '');
+            const selected = currentHamperRevReportData && currentHamperRevReportData.detailedOrders.find(function(order) {
+                return String(order.id || order.orderNumber) === currentHamperRevSelectedOrderId;
+            });
+            renderHamperRevSelectedOrderItems(selected || null);
+            renderHamperRevDetailTableRows();
+        };
+
+        function renderHamperRevDetailTableRows() {
+            const tbody = document.getElementById('hamperRevStatusSummaryTbody');
+            if (!tbody) return;
+            if (!currentHamperRevReportData || !Array.isArray(currentHamperRevReportData.detailedOrders)) {
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-rose-600">Không có dữ liệu đơn hàng để hiển thị.</td></tr>';
+                return;
+            }
+
+            const search = document.getElementById('hamperRevDetailSearch') ? document.getElementById('hamperRevDetailSearch').value.toLowerCase().trim() : '';
+            const allOrders = currentHamperRevReportData.detailedOrders;
+
+            const filtered = allOrders.filter(o => {
+                if (!search) return true;
+                return (o.orderNumber || '').toLowerCase().includes(search) ||
+                    (o.customer || '').toLowerCase().includes(search) ||
+                    (o.phone || '').includes(search) ||
+                    (o.warehouse || '').toLowerCase().includes(search) ||
+                    (o.itemsSummary || '').toLowerCase().includes(search);
+            });
+
+            if (!filtered.length) {
+                tbody.innerHTML = `<tr><td colspan="8" class="text-center py-12 text-slate-500">${allOrders.length ? 'Không tìm thấy đơn hàng nào phù hợp bộ lọc.' : 'Chưa có đơn hàng Hamper trong dữ liệu thực.'}</td></tr>`;
+                renderHamperRevPagination(filtered.length);
+                return;
+            }
+
+            let html = '';
+            const pageCount = Math.max(1, Math.ceil(filtered.length / HAMPER_REV_PAGE_SIZE));
+            currentHamperRevPage = Math.min(currentHamperRevPage, pageCount);
+            const startIndex = (currentHamperRevPage - 1) * HAMPER_REV_PAGE_SIZE;
+            filtered.slice(startIndex, startIndex + HAMPER_REV_PAGE_SIZE).forEach((o, pageIndex) => {
+                let badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-100 text-slate-700">Chưa giữ tồn</span>';
+                if (o.status === 'DEDUCTED') badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800"><i class="fa-solid fa-check mr-1"></i>Đã xuất kho</span>';
+                else if (o.status === 'RESERVED') badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800"><i class="fa-solid fa-lock mr-1"></i>Đã giữ tồn</span>';
+                else if (o.status === 'CANCELLED') badge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800"><i class="fa-solid fa-ban mr-1"></i>Đã hủy</span>';
+                const isSelected = String(o.id || o.orderNumber) === currentHamperRevSelectedOrderId;
+
+                html += `
+                    <tr class="cursor-pointer border-b border-slate-100 transition-colors hover:bg-purple-50 ${isSelected ? 'bg-purple-50' : ''}" onclick="selectHamperRevenueOrder('${escapeFestiveHtml(o.id || o.orderNumber)}')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectHamperRevenueOrder('${escapeFestiveHtml(o.id || o.orderNumber)}')}">
+                        <td class="p-3 text-center text-slate-400 font-mono text-xs">${startIndex + pageIndex + 1}</td>
+                        <td class="p-3 font-mono font-bold text-indigo-700">${escapeFestiveHtml(o.orderNumber)}</td>
+                        <td class="p-3">
+                            <div class="font-bold text-slate-800">${escapeFestiveHtml(o.customer)}</div>
+                            <div class="text-[11px] text-slate-400 mt-0.5"><i class="fa-solid fa-phone text-[9px] mr-1"></i>${escapeFestiveHtml(o.phone || '—')}</div>
+                        </td>
+                        <td class="p-3 font-mono text-xs text-slate-600">${escapeFestiveHtml(o.warehouse || '—')}</td>
+                        <td class="p-3 text-center">${badge}</td>
+                        <td class="p-3 text-right font-black font-mono text-slate-900">${formatFestiveNumber(o.revenue)} đ</td>
+                        <td class="p-3 text-right font-bold font-mono text-sky-700">${formatFestiveNumber(o.deposit)} đ</td>
+                        <td class="p-3 text-right font-bold font-mono text-rose-700">${formatFestiveNumber(o.remaining)} đ</td>
+                    </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+            renderHamperRevPagination(filtered.length);
+        }
+
+        function renderHamperRevPagination(totalOrders) {
+            const info = document.getElementById('hamperRevPaginationInfo');
+            const indicator = document.getElementById('hamperRevPageIndicator');
+            const previous = document.getElementById('hamperRevPreviousPage');
+            const next = document.getElementById('hamperRevNextPage');
+            const pageCount = Math.max(1, Math.ceil(totalOrders / HAMPER_REV_PAGE_SIZE));
+            const start = totalOrders ? (currentHamperRevPage - 1) * HAMPER_REV_PAGE_SIZE + 1 : 0;
+            const end = Math.min(totalOrders, currentHamperRevPage * HAMPER_REV_PAGE_SIZE);
+            if (info) info.textContent = `${start}–${end} / ${totalOrders} đơn`;
+            if (indicator) indicator.textContent = `${currentHamperRevPage} / ${pageCount}`;
+            if (previous) previous.disabled = currentHamperRevPage <= 1 || totalOrders === 0;
+            if (next) next.disabled = currentHamperRevPage >= pageCount || totalOrders === 0;
+        }
+
+        function renderHamperRevSelectedOrderItems(order) {
+            const title = document.getElementById('hamperRevSelectedOrderTitle');
+            const tbody = document.getElementById('hamperRevDetailTbody');
+            if (!tbody) return;
+            if (!order) {
+                if (title) title.textContent = 'Chọn đơn hàng để xem chi tiết';
+                tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-400">Chọn một đơn hàng phía trên để xem các mặt hàng.</td></tr>';
+                return;
+            }
+            if (title) title.textContent = `Chi tiết đơn ${order.orderNumber} — ${order.customer}`;
+            const items = Array.isArray(order.items) ? order.items : [];
+            if (!items.length) {
+                tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">Đơn hàng chưa có dữ liệu chi tiết mặt hàng.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = items.map(function(item, index) {
+                const quantity = Number(item.qty || item.reqQty || item.quantity) || 0;
+                const unitPrice = Number(item.unitPrice || item.priceWithVat || item.price) || 0;
+                const total = item.totalAmount !== undefined && item.totalAmount !== null
+                    ? Number(item.totalAmount) || 0
+                    : Math.max(0, quantity * unitPrice - (Number(item.discountAmount) || 0));
+                return `<tr class="hover:bg-slate-50">
+                    <td class="px-3 py-2 text-center text-slate-400">${index + 1}</td>
+                    <td class="px-3 py-2 font-mono text-xs font-semibold">${escapeFestiveHtml(item.code || item.productSku || '—')}</td>
+                    <td class="px-3 py-2 font-semibold text-slate-800">${escapeFestiveHtml(item.name || item.code || item.productSku || '—')}</td>
+                    <td class="px-3 py-2 text-center">${escapeFestiveHtml(item.unit || '—')}</td>
+                    <td class="px-3 py-2 text-right font-mono">${formatFestiveNumber(quantity)}</td>
+                    <td class="px-3 py-2 text-right font-mono">${formatFestiveNumber(unitPrice)} đ</td>
+                    <td class="px-3 py-2 text-right font-mono font-bold">${formatFestiveNumber(total)} đ</td>
+                </tr>`;
+            }).join('');
+        }
+
+        window.exportHamperRevenueCsv = function() {
+            if (!currentHamperRevReportData || !Array.isArray(currentHamperRevReportData.detailedOrders)) {
+                return showToast('Không có dữ liệu đơn hàng để xuất CSV.', 'warning');
+            }
+            const orders = currentHamperRevReportData.detailedOrders;
+            const headers = ['Mã Đơn Hàng', 'Khách Hàng', 'Số Điện Thoại', 'Địa Chỉ', 'Kho Thực Hiện', 'Giỏ Quà / Mặt Hàng', 'Số Lượng', 'Trạng Thái', 'Tổng Doanh Thu (VNĐ)', 'Tiền Đã Cọc (VNĐ)', 'Còn Lại Cần Thu (VNĐ)'];
+
+            const rows = orders.map(o => [
+                o.orderNumber,
+                o.customer,
+                o.phone,
+                o.address,
+                o.warehouse,
+                o.itemsSummary,
+                o.qty,
+                o.status,
+                o.revenue,
+                o.deposit,
+                o.remaining
+            ]);
+
+            const csvContent = '\uFEFF' + [headers, ...rows].map(row =>
+                row.map(v => {
+                    const str = String(v === null || v === undefined ? '' : v);
+                    return (str.includes(',') || str.includes('"') || str.includes('\n')) ? `"${str.replace(/"/g, '""')}"` : str;
+                }).join(',')
+            ).join('\r\n');
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Bao_Cao_Doanh_Thu_Don_Hamper_${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('✅ Đã tải xuống file CSV báo cáo doanh thu!', 'success');
+        };
 
         window.openFestiveWarehouseAnalytics = function(warehouseCode) {
             const modal = document.getElementById('festiveAnalyticsModal');
@@ -1652,6 +1973,7 @@
             modal.classList.remove('hidden');
             modal.classList.add('flex');
             modal.style.display = 'flex';
+            modal.style.zIndex = '100250';
             const select = document.getElementById('festiveAnalyticsWarehouse');
             if (select) {
                 const stores = Array.isArray(dashboardData.stores) ? dashboardData.stores : [];
@@ -1682,14 +2004,19 @@
             const overview = document.getElementById('festiveAnalyticsOverview');
             const detail = document.getElementById('festiveAnalyticsDetail');
             const filters = document.getElementById('festiveAnalyticsFilters');
-            if (overview) overview.classList.remove('hidden');
+            if (overview) {
+                overview.classList.remove('hidden');
+                overview.style.display = 'flex';
+            }
             if (detail) {
                 detail.classList.add('hidden');
                 detail.classList.remove('flex');
+                detail.style.display = 'none';
             }
             if (filters) {
                 filters.classList.add('hidden');
                 filters.classList.remove('flex');
+                filters.style.display = 'none';
             }
             clearFestiveWarehouseAnalytics();
         };
@@ -1715,7 +2042,8 @@
                 SHORTAGES: 'festive_analytics_missing_orders',
                 REPLENISHMENT: 'festive_analytics_replenishment',
                 MIN_MAX: 'festive_analytics_min_max',
-                TOP_PRODUCTS: 'festive_analytics_top_products'
+                TOP_PRODUCTS: 'festive_analytics_top_products',
+                HAMPER_REVENUE_STATUS: 'festive_analytics_hamper_revenue_status'
             };
             const type = String(reportType || '').toUpperCase();
             if (!titles[type]) {
@@ -1727,17 +2055,50 @@
             const detail = document.getElementById('festiveAnalyticsDetail');
             const filters = document.getElementById('festiveAnalyticsFilters');
             const title = document.getElementById('festiveAnalyticsDetailTitle');
-            if (overview) overview.classList.add('hidden');
+            if (overview) {
+                overview.classList.add('hidden');
+                overview.style.display = 'none';
+            }
             if (detail) {
                 detail.classList.remove('hidden');
                 detail.classList.add('flex');
+                detail.style.display = 'flex';
             }
             if (filters) {
                 filters.classList.remove('hidden');
                 filters.classList.add('flex');
+                filters.style.display = 'flex';
             }
-            if (title) title.textContent = festiveT(titles[type], titles[type]);
-            const showDateFilters = ['REVENUE', 'MIN_MAX', 'TOP_PRODUCTS'].includes(type);
+            if (title) title.textContent = festiveT(titles[type], (type === 'HAMPER_REVENUE_STATUS' ? 'Tổng Doanh Thu Đơn Hamper Theo Trạng Thái' : titles[type]));
+
+            // Xử lý chuyển đổi giao diện giữa Hamper Revenue Status và các bảng chuẩn khác
+            const isRevStatus = (type === 'HAMPER_REVENUE_STATUS');
+            const revStatusView = document.getElementById('festiveHamperRevenueStatusView');
+            const stdTableContainer = document.getElementById('festiveAnalyticsTableContainer');
+            const revActions = document.getElementById('festiveRevenueStatusActions');
+            const methodNote = document.getElementById('festiveAnalyticsMethodNote');
+
+            if (revStatusView) {
+                if (isRevStatus) {
+                    revStatusView.classList.remove('hidden');
+                    revStatusView.classList.add('flex');
+                } else {
+                    revStatusView.classList.add('hidden');
+                    revStatusView.classList.remove('flex');
+                }
+            }
+            if (stdTableContainer) {
+                stdTableContainer.style.display = isRevStatus ? 'none' : '';
+            }
+            if (revActions) {
+                revActions.classList.toggle('hidden', !isRevStatus);
+                revActions.classList.toggle('flex', isRevStatus);
+            }
+            if (methodNote && isRevStatus) {
+                methodNote.classList.add('hidden');
+            }
+
+            const showDateFilters = ['REVENUE', 'MIN_MAX', 'TOP_PRODUCTS', 'HAMPER_REVENUE_STATUS'].includes(type);
             const showLeadTime = type === 'MIN_MAX';
             const startFilter = document.getElementById('festiveAnalyticsStartFilter');
             const endFilter = document.getElementById('festiveAnalyticsEndFilter');
@@ -1757,14 +2118,34 @@
             const overview = document.getElementById('festiveAnalyticsOverview');
             const detail = document.getElementById('festiveAnalyticsDetail');
             const filters = document.getElementById('festiveAnalyticsFilters');
-            if (overview) overview.classList.remove('hidden');
+            const revStatusView = document.getElementById('festiveHamperRevenueStatusView');
+            const stdTableContainer = document.getElementById('festiveAnalyticsTableContainer');
+            const revActions = document.getElementById('festiveRevenueStatusActions');
+
+            if (overview) {
+                overview.classList.remove('hidden');
+                overview.style.display = 'flex';
+            }
             if (detail) {
                 detail.classList.add('hidden');
                 detail.classList.remove('flex');
+                detail.style.display = 'none';
             }
             if (filters) {
                 filters.classList.add('hidden');
                 filters.classList.remove('flex');
+                filters.style.display = 'none';
+            }
+            if (revStatusView) {
+                revStatusView.classList.add('hidden');
+                revStatusView.classList.remove('flex');
+            }
+            if (stdTableContainer) {
+                stdTableContainer.style.display = '';
+            }
+            if (revActions) {
+                revActions.classList.add('hidden');
+                revActions.classList.remove('flex');
             }
             setFestiveAnalyticsStatus('', false);
             clearFestiveWarehouseAnalytics();
@@ -1820,6 +2201,9 @@
             if (!currentFestiveAnalyticsReport) return;
             const requestId = ++festiveAnalyticsRequestId;
             clearFestiveWarehouseAnalytics();
+            if (currentFestiveAnalyticsReport === 'HAMPER_REVENUE_STATUS') {
+                clearHamperRevenueStatusReport();
+            }
             const token = sessionStorage.getItem('purchaseSession');
             const warehouse = document.getElementById('festiveAnalyticsWarehouse');
             const startDate = document.getElementById('festiveAnalyticsStartDate');

@@ -225,7 +225,7 @@ test('closing a Festive feature returns to its dashboard before leaving the work
 test('Festive analytics opens from the workspace and renders report values as escaped text', () => {
     const componentsCss = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
     assert.match(componentsCss, /#festiveAnalyticsModal\s*\{\s*z-index:\s*100140\s*!important;/);
-    const report = {
+    let report = {
         success: true,
         summary: { soldOrderCount: 2, totalRevenue: 1200, ordersWithoutAmount: 1, shortageOrderCount: 1 },
         stock: [{ warehouse: 'SITE-1_FESTIVE', code: 'SKU-1', name: '<img src=x>', unit: 'box', onHand: 4 }],
@@ -282,6 +282,83 @@ test('Festive analytics opens from the workspace and renders report values as es
     assert.deepEqual(analyticsCalls, ['INVENTORY']);
     assert.match(element('festiveAnalyticsReportBody').innerHTML, /&lt;img src=x&gt;/);
     assert.doesNotMatch(element('festiveAnalyticsReportBody').innerHTML, /<img src=x>/);
+
+    report = {
+        success: true,
+        reportType: 'HAMPER_REVENUE_STATUS',
+        hamperRevenueByStatus: {
+            summary: { totalRevenue: 1200000, totalDeposit: 300000, totalRemaining: 900000, totalOrders: 1, totalHampers: 2 },
+            statusGroups: [{
+                statusCode: 'RESERVED', statusLabel: 'Đã giữ tồn', orderCount: 1, totalHampers: 2,
+                totalRevenue: 1200000, depositAmount: 300000, remainingAmount: 900000, percentage: 100
+            }],
+            detailedOrders: [{
+                id: 'real-order-id', orderNumber: 'SO-REAL-001', customer: 'Khách hàng thật', phone: '0900000000',
+                warehouse: 'SITE-1_FESTIVE', itemsSummary: 'Hamper thật', qty: 2, status: 'RESERVED',
+                revenue: 1200000, deposit: 300000, remaining: 900000,
+                items: [{ code: 'SKU-REAL', name: 'Sản phẩm thật', unit: 'hộp', qty: 2, unitPrice: 600000, totalAmount: 1200000 }]
+            }]
+        },
+        authorizedWarehouses: [{ code: 'SITE-1_FESTIVE', branch: 'S01', name: 'Store One' }]
+    };
+    context.openFestiveAnalyticsReport('HAMPER_REVENUE_STATUS');
+    assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /SO-REAL-001/);
+    assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /Đã giữ tồn/);
+    assert.match(element('hamperRevKpisContainer').innerHTML, /1[\D]200[\D]000/);
+    assert.match(element('festiveAnalyticsWarehouse').innerHTML, /SITE-1_FESTIVE/);
+    assert.doesNotMatch(element('hamperRevStatusSummaryTbody').innerHTML, /DH-2026-F0/);
+    context.selectHamperRevenueOrder('real-order-id');
+    assert.match(element('hamperRevSelectedOrderTitle').textContent, /SO-REAL-001/);
+    assert.match(element('hamperRevDetailTbody').innerHTML, /SKU-REAL/);
+    assert.match(element('hamperRevDetailTbody').innerHTML, /Sản phẩm thật/);
+
+    report.hamperRevenueByStatus.summary.totalOrders = 12;
+    report.hamperRevenueByStatus.detailedOrders = Array.from({ length: 12 }, (_, index) => ({
+        id: `real-order-${index + 1}`,
+        orderNumber: `SO-REAL-${String(index + 1).padStart(3, '0')}`,
+        customer: `Khách hàng ${index + 1}`,
+        phone: '',
+        warehouse: 'SITE-1_FESTIVE',
+        itemsSummary: `Hamper ${index + 1}`,
+        qty: 1,
+        status: 'RESERVED',
+        revenue: 100,
+        deposit: 0,
+        remaining: 100,
+        items: [{ code: `SKU-${index + 1}`, name: `Sản phẩm ${index + 1}`, qty: 1, unitPrice: 100, totalAmount: 100 }]
+    }));
+    context.openFestiveAnalyticsReport('HAMPER_REVENUE_STATUS');
+    assert.equal((element('hamperRevStatusSummaryTbody').innerHTML.match(/<tr/g) || []).length, 10);
+    assert.match(element('hamperRevPaginationInfo').textContent, /1–10 \/ 12/);
+    context.changeHamperRevPage(1);
+    assert.equal((element('hamperRevStatusSummaryTbody').innerHTML.match(/<tr/g) || []).length, 2);
+    assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /SO-REAL-011/);
+
+    report = {
+        success: true,
+        reportType: 'HAMPER_REVENUE_STATUS',
+        hamperRevenueByStatus: {
+            summary: { totalRevenue: 0, totalDeposit: 0, totalRemaining: 0, totalOrders: 0, totalHampers: 0 },
+            statusGroups: [],
+            detailedOrders: []
+        },
+        authorizedWarehouses: [{ code: 'SITE-1_FESTIVE', branch: 'S01', name: 'Store One' }]
+    };
+    context.openFestiveAnalyticsReport('HAMPER_REVENUE_STATUS');
+    assert.match(element('hamperRevKpisContainer').innerHTML, /0 đ/);
+    assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /Chưa có đơn hàng Hamper trong dữ liệu thực/);
+    assert.doesNotMatch(element('hamperRevStatusSummaryTbody').innerHTML, /DH-2026-F0/);
+
+    report = { success: true, reportType: 'HAMPER_REVENUE_STATUS', hamperRevenueByStatus: {}, authorizedWarehouses: [] };
+    context.openFestiveAnalyticsReport('HAMPER_REVENUE_STATUS');
+    assert.match(element('festiveAnalyticsStatus').textContent, /Máy chủ trả dữ liệu báo cáo không hợp lệ/);
+    assert.equal(element('hamperRevStatusSummaryTbody').innerHTML, '');
+
+    report = { success: false, message: 'Không tải được dữ liệu đơn Hamper.' };
+    context.openFestiveAnalyticsReport('HAMPER_REVENUE_STATUS');
+    assert.match(element('festiveAnalyticsStatus').textContent, /Không tải được dữ liệu đơn Hamper/);
+    assert.equal(element('hamperRevStatusSummaryTbody').innerHTML, '');
+
     context.backToFestiveAnalyticsOverview();
     assert.equal(element('festiveAnalyticsOverview').hidden, false);
     assert.equal(element('festiveAnalyticsDetail').hidden, true);
@@ -294,6 +371,18 @@ test('Festive analytics opens from the workspace and renders report values as es
     listeners.keydown({ key: 'Escape', preventDefault() {} });
     assert.equal(element('festiveAnalyticsModal').hidden, true);
     assert.equal(element('festiveAnalyticsModal').style.display, 'none');
+});
+
+test('Festive revenue overview omits its trailing access-note footer and lets the detail table fill available height', () => {
+    const view = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+    assert.doesNotMatch(view, /data-i18n="festive_warehouse_access_note"/);
+    assert.match(view, /id="festiveHamperRevenueStatusView" class="hidden flex-col gap-3 flex-1 min-h-0"/);
+    assert.match(view, /id="hamperRevDetailTbody"/);
+    assert.match(view, /id="hamperRevPaginationInfo"/);
+    assert.match(view, /onclick="changeHamperRevPage\(1\)"/);
+    const script = readScript('js_module_festive_warehouse.html');
+    assert.match(script, /window\.selectHamperRevenueOrder = function/);
+    assert.match(view, /min-w-\[1000px\] text-sm text-left border-collapse/);
 });
 
 test('Festive feature close handlers restore the workspace across module-owned screens', () => {
