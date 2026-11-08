@@ -30,8 +30,11 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                 className: '',
                 setAttribute(name, value) { attributes[name] = value; },
                 getAttribute(name) { return attributes[name] || null; },
-                style: { display: '' },
+                style: { display: '', setProperty(prop, val) { this[prop] = val; } },
                 focus() {},
+                querySelector() { return null; },
+                querySelectorAll() { return []; },
+                appendChild() {},
                 classList: {
                     add(value) { classes.add(value); },
                     remove(value) { classes.delete(value); },
@@ -53,6 +56,13 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
         clearTimeout() {},
         document: {
             getElementById: element,
+            querySelector: element,
+            querySelectorAll() { return []; },
+            createElement(tag) {
+                const el = element('dyn_' + Math.random().toString(36).substring(7));
+                el.tagName = tag.toUpperCase();
+                return el;
+            },
             addEventListener(type, handler) { listeners[type] = handler; }
         },
         sessionStorage: { getItem() { return 'valid-session'; } },
@@ -91,6 +101,12 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                             assert.equal(token, 'valid-session');
                             if (inventoryResponse instanceof Error) this.failure(inventoryResponse);
                             else this.success(inventoryResponse);
+                        },
+                        getWarehouseVouchersList(token, mode, branch) {
+                            if (this.success) this.success([]);
+                        },
+                        getFestiveMovementConfig(token) {
+                            if (this.success) this.success({ success: true, warehouses: [] });
                         }
                     };
                     return runner;
@@ -159,14 +175,21 @@ test('Festive dashboard displays API failures explicitly', () => {
     assert.match(element('festiveVoucherTableBody').innerHTML, /Không tải được dữ liệu kho Festive/);
 });
 
-test('reservation decisions use only ledger stock and block unknown or unavailable balances', () => {
+test('reservation dashboard KPIs total active order details by status while stock checks use ledger balances', () => {
     const order = {
         id: 'DH-SO-STOCK-001',
         orderNumber: 'SO-STOCK-001',
         festiveWarehouse: 'SITE-1_FESTIVE',
         status: 'UNALLOCATED',
-        items: [{ code: 'LEDGER-SKU', name: 'Ledger item', qty: 1 }]
+        netAmount: 999999,
+        items: [{ code: 'LEDGER-SKU', name: 'Ledger item', qty: 1, unitPrice: 100000, totalAmount: 100000 }]
     };
+    const orders = [
+        order,
+        { id: 'DH-SO-STOCK-RES', status: 'RESERVED', netAmount: 200000, items: [] },
+        { id: 'DH-SO-STOCK-SHIP', status: 'DEDUCTED', netAmount: 300000, items: [] },
+        { id: 'DH-SO-STOCK-CANCEL', status: 'CANCELLED', netAmount: 900000, items: [] }
+    ];
     const dashboard = {
         success: true,
         stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
@@ -174,13 +197,17 @@ test('reservation decisions use only ledger stock and block unknown or unavailab
         summary: {}
     };
 
-    const zeroStock = createDashboardContext(dashboard, [order], {
+    const zeroStock = createDashboardContext(dashboard, orders, {
         warehouse: 'SITE-1_FESTIVE',
         stock: [{ code: 'LEDGER-SKU', qty: 0 }]
     });
     zeroStock.context.productCache = [{ i: 'LEDGER-SKU', v: 'Ledger item', stock: 999 }];
     zeroStock.context.openOrderReservationModal('SITE-1_FESTIVE');
-    assert.equal(zeroStock.element('resKpiOnHand').textContent, '0');
+    assert.match(zeroStock.element('resKpiOnHand').textContent, /600[.,]?000 đ/);
+    assert.match(zeroStock.element('resKpiAllocated').textContent, /200[.,]?000 đ/);
+    assert.match(zeroStock.element('resKpiAvailable').textContent, /100[.,]?000 đ/);
+    assert.match(zeroStock.element('resKpiShipped').textContent, /300[.,]?000 đ/);
+    assert.doesNotMatch(zeroStock.element('resKpiOnHand').textContent, /900/);
     assert.doesNotMatch(zeroStock.element('reservationTableBody').innerHTML, /999/);
     zeroStock.context.reserveOrderStock(order.id);
     assert.equal(order.status, 'UNALLOCATED');
@@ -220,6 +247,42 @@ test('closing a Festive feature returns to its dashboard before leaving the work
     assert.equal(festive.element('festiveWarehouseWorkspace').hidden, true);
     assert.equal(festive.getDashboardHubOpenCalls(), 1);
     assert.deepEqual(festive.getHubModuleCalls(), ['overview']);
+});
+
+test('closing warehouse voucher list view (PCK) returns cleanly to Festive workspace without blank screen', () => {
+    const festive = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: {}
+    });
+
+    vm.runInContext(readScript('js_module_warehouse.html'), festive.context);
+
+    // 1. Open Festive warehouse workspace
+    festive.context.openFestiveWarehouseWorkspace();
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
+
+    // 2. Launch TRANSFER (PCK) action
+    festive.context.launchFestiveWarehouseAction('TRANSFER');
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, true);
+    assert.equal(festive.element('warehouseVoucherListView').style.display, 'block');
+    assert.equal(festive.element('warehouseVoucherListView').dataset.origin, 'festive');
+
+    // 3. Open voucher detail/modal from within the list, then close the voucher modal
+    festive.element('voucherItemsTableBody').rows = [];
+    festive.element('voucherItemsTableBody').children = [];
+    festive.element('voucherItemsTableBody').appendChild = function() {};
+    festive.context.openCreateVoucherFromList();
+    assert.equal(festive.element('warehouseVoucherModal').style.display, 'flex');
+    festive.context.closeWarehouseVoucherModal();
+    assert.equal(festive.element('warehouseVoucherModal').style.display, 'none');
+    assert.equal(festive.element('warehouseVoucherListView').style.display, 'block');
+
+    // 4. Close the list view to return to Festive warehouse
+    festive.context.closeWarehouseVoucherListView();
+    assert.equal(festive.element('warehouseVoucherListView').style.display, 'none');
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
 });
 
 test('Festive analytics opens from the workspace and renders report values as escaped text', () => {
@@ -308,9 +371,16 @@ test('Festive analytics opens from the workspace and renders report values as es
     assert.match(element('festiveAnalyticsWarehouse').innerHTML, /SITE-1_FESTIVE/);
     assert.doesNotMatch(element('hamperRevStatusSummaryTbody').innerHTML, /DH-2026-F0/);
     context.selectHamperRevenueOrder('real-order-id');
+    assert.equal(element('hamperRevListScreen').hidden, true);
+    assert.equal(element('hamperRevOrderDetailScreen').hidden, false);
     assert.match(element('hamperRevSelectedOrderTitle').textContent, /SO-REAL-001/);
+    assert.match(element('hamperRevSelectedOrderCustomer').textContent, /Khách hàng thật/);
+    assert.match(element('hamperRevSelectedOrderRevenue').textContent, /1[\D]200[\D]000/);
     assert.match(element('hamperRevDetailTbody').innerHTML, /SKU-REAL/);
     assert.match(element('hamperRevDetailTbody').innerHTML, /Sản phẩm thật/);
+    context.backToHamperRevenueOrderList();
+    assert.equal(element('hamperRevListScreen').hidden, false);
+    assert.equal(element('hamperRevOrderDetailScreen').hidden, true);
 
     report.hamperRevenueByStatus.summary.totalOrders = 12;
     report.hamperRevenueByStatus.detailedOrders = Array.from({ length: 12 }, (_, index) => ({
@@ -333,6 +403,11 @@ test('Festive analytics opens from the workspace and renders report values as es
     context.changeHamperRevPage(1);
     assert.equal((element('hamperRevStatusSummaryTbody').innerHTML.match(/<tr/g) || []).length, 2);
     assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /SO-REAL-011/);
+    context.selectHamperRevenueOrder('real-order-11');
+    assert.match(element('hamperRevSelectedOrderTitle').textContent, /SO-REAL-011/);
+    context.backToHamperRevenueOrderList();
+    assert.match(element('hamperRevStatusSummaryTbody').innerHTML, /SO-REAL-011/);
+    assert.match(element('hamperRevPaginationInfo').textContent, /11–12 \/ 12/);
 
     report = {
         success: true,
@@ -375,14 +450,19 @@ test('Festive analytics opens from the workspace and renders report values as es
 
 test('Festive revenue overview omits its trailing access-note footer and lets the detail table fill available height', () => {
     const view = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+    const styles = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
     assert.doesNotMatch(view, /data-i18n="festive_warehouse_access_note"/);
     assert.match(view, /id="festiveHamperRevenueStatusView" class="hidden flex-col gap-3 flex-1 min-h-0"/);
     assert.match(view, /id="hamperRevDetailTbody"/);
+    assert.match(view, /id="hamperRevOrderDetailScreen" class="hidden flex-1 min-h-0 flex-col gap-3"/);
+    assert.match(view, /onclick="backToHamperRevenueOrderList\(\)"/);
     assert.match(view, /id="hamperRevPaginationInfo"/);
     assert.match(view, /onclick="changeHamperRevPage\(1\)"/);
+    assert.match(styles, /#festiveAnalyticsModal #festiveAnalyticsOverview\.hidden\s*\{\s*display:\s*none\s*!important;/);
     const script = readScript('js_module_festive_warehouse.html');
     assert.match(script, /window\.selectHamperRevenueOrder = function/);
     assert.match(view, /min-w-\[1000px\] text-sm text-left border-collapse/);
+    assert.doesNotMatch(view, /max-h-\[34%\]/);
 });
 
 test('Festive feature close handlers restore the workspace across module-owned screens', () => {
@@ -1380,7 +1460,7 @@ test('Festive Movement Journal: shows reason list, opens dedicated MJ form, supp
     context.openFestiveMovementJournalForm('EXPIRED', 'Hàng hết date', -1);
     assert.equal(element('festiveMJReasonBadge').textContent, 'Hàng hết date');
     assert.equal(element('festiveMJReason').value, 'Hàng hết date');
-    assert.match(element('festiveMJVoucherNumber').value, /^MJ-/);
+    assert.match(element('festiveMJVoucherNumber').value, /^MJEXP-SITE-1_FESTIVE-\d{6}$/);
     assert.equal(element('festiveMJFormModal').style.display, 'flex');
 
     // Add item with positive quantity (+10: Cộng tồn kho)
@@ -1496,6 +1576,14 @@ test('Enhanced Festive Movement Journal: Full-screen modal, direct Excel paste (
     assert.equal(items[0].onHand, 50);
     assert.equal(items[0].quantity, 15);
 
+    // Verify name and unit are read-only view elements, not inputs, and onHand has no 'đ' symbol
+    const tableHtml = element('festiveMJItemsTableBody').innerHTML;
+    assert.doesNotMatch(tableHtml, /<input[^>]+value="Vang Đỏ Chile"/);
+    assert.doesNotMatch(tableHtml, /<input[^>]+value="Chai"/);
+    assert.match(tableHtml, /Vang Đỏ Chile/);
+    assert.match(tableHtml, /Chai/);
+    assert.doesNotMatch(tableHtml, /50\s*[đ₫]/);
+
     assert.equal(items[1].code, 'SKU-B');
     assert.equal(items[1].name, 'Bánh Quy Bơ');
     assert.equal(items[1].unit, 'Hộp');
@@ -1518,4 +1606,121 @@ test('Enhanced Festive Movement Journal: Full-screen modal, direct Excel paste (
     context.toggleFestiveMJHeaderCollapse();
     assert.equal(element('festiveMJHeaderSection').style.display, 'block');
     assert.equal(element('festiveMJHeaderCompactBar').style.display, 'none');
+});
+
+test('Festive Order Detail: Add, edit, remove products, modify order info, save changes, and delete order', () => {
+    const testOrder = {
+        id: 'DH-SO-FESTIVE-999',
+        orderNumber: 'SO-FESTIVE-999',
+        customer: 'Công Ty CP Sao Mai',
+        phone: '0912345678',
+        festiveWarehouse: 'HANATBP_FESTIVE',
+        taxCode: '0101234567',
+        email: 'contact@saomai.vn',
+        address: '123 Đường Láng, Hà Nội',
+        qty: 10,
+        deposit: 500000,
+        grossAmount: 1500000,
+        discountAmount: 150000,
+        netAmount: 1350000,
+        deliveryDate: '2026-12-15',
+        stockAvailable: true,
+        status: 'RESERVED',
+        notes: 'Giao giờ hành chính',
+        items: [
+            {
+                code: 'SKU-A', name: 'Vang Đỏ Chile', unit: 'Chai', qty: 10, unitPrice: 150000,
+                discountPercent: 10, discountAmount: 150000, totalAmount: 1350000, grossAmount: 1500000
+            }
+        ]
+    };
+
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'HANATBP_FESTIVE' }],
+        vouchers: []
+    }, [testOrder]);
+
+    context.festiveStockLoaded = true;
+    context.currentReservationWarehouseCode = 'HANATBP_FESTIVE';
+    context.openOrderReservationModal('HANATBP_FESTIVE');
+    assert.match(element('reservationTableBody').innerHTML, /1[.,]?350[.,]?000 đ/);
+    assert.match(element('resOrderCountDisplay').textContent, /Tổng tiền: 1[.,]?350[.,]?000 đ/);
+    context.productCache = [
+        { code: 'SKU-A', name: 'Vang Đỏ Chile', unit: 'Chai', onHand: 50, priceHN: 150000, priceHCM: 155000 },
+        { code: 'SKU-B', name: 'Bánh Quy Bơ', unit: 'Hộp', onHand: 100, priceHN: 60000, priceHCM: 62000 },
+        { code: 'SKU-C', name: 'Trà Oolong', unit: 'Gói', onHand: 80, priceHN: 45000, priceHCM: 45000 }
+    ];
+
+    // 1. Mở modal chi tiết đơn hàng
+    context.openFestiveOrderDetail('DH-SO-FESTIVE-999');
+    assert.equal(element('festiveOrderDetailModal').style.display, 'flex');
+    assert.match(element('detailOrderTitle').textContent, /SO-FESTIVE-999/);
+    assert.equal(element('detailCardCustomer').textContent, 'Công Ty CP Sao Mai');
+
+    // 2. Thêm sản phẩm SKU-B vào đơn
+    element('detailOrderBarcodeInput').value = 'SKU-B';
+    context.addFestiveDetailOrderItem();
+    assert.equal(context.currentEditingOrderDetail.items.length, 2);
+    assert.equal(context.currentEditingOrderDetail.items[1].code, 'SKU-B');
+    assert.equal(context.currentEditingOrderDetail.items[1].qty, 1);
+
+    // 3. Tăng/giảm và cập nhật số lượng
+    context.adjustFestiveDetailItemQty('SKU-B', 4); // 1 + 4 = 5
+    assert.equal(context.currentEditingOrderDetail.items[1].qty, 5);
+
+    context.updateFestiveDetailItemQty('SKU-A', 15);
+    assert.equal(context.currentEditingOrderDetail.items[0].qty, 15);
+
+    // 4. Áp dụng số lượng hàng loạt
+    element('detailBatchAllItemsQty').value = '20';
+    context.applyBatchQtyToDetailItems();
+    assert.equal(context.currentEditingOrderDetail.items[0].qty, 20);
+    assert.equal(context.currentEditingOrderDetail.items[1].qty, 20);
+
+    // 5. Thêm tiếp SKU-C rồi xóa SKU-B
+    element('detailOrderBarcodeInput').value = 'SKU-C';
+    context.addFestiveDetailOrderItem();
+    assert.equal(context.currentEditingOrderDetail.items.length, 3);
+
+    // Mock confirm cho remove
+    const originalConfirm = context.confirm;
+    context.confirm = () => true;
+
+    context.removeFestiveDetailOrderItem('SKU-B');
+    assert.equal(context.currentEditingOrderDetail.items.length, 2);
+    assert.equal(context.currentEditingOrderDetail.items.some(it => it.code === 'SKU-B'), false);
+
+    // 6. Chỉnh sửa thông tin đơn hàng qua sub-modal
+    context.openFestiveOrderEditInfoModal();
+    assert.equal(element('festiveOrderEditInfoModal').style.display, 'flex');
+    assert.equal(element('editOrderCustomer').value, 'Công Ty CP Sao Mai');
+
+    element('editOrderCustomer').value = 'Tập Đoàn Sao Mai Group';
+    element('editOrderPhone').value = '0988889999';
+    element('editOrderDeposit').value = '1000000';
+    element('editOrderNotes').value = 'Giao trước 10h sáng';
+    context.saveFestiveOrderEditInfo();
+
+    assert.equal(element('festiveOrderEditInfoModal').style.display, 'none');
+    assert.equal(context.currentEditingOrderDetail.customer, 'Tập Đoàn Sao Mai Group');
+    assert.equal(context.currentEditingOrderDetail.phone, '0988889999');
+    assert.equal(context.currentEditingOrderDetail.deposit, 1000000);
+    assert.equal(element('detailCardCustomer').textContent, 'Tập Đoàn Sao Mai Group');
+
+    // 7. Lưu thay đổi đơn hàng
+    context.saveFestiveOrderDetailChanges();
+    assert.match(element('reservationTableBody').innerHTML, /Tập Đoàn Sao Mai Group/);
+    assert.equal(context.currentEditingOrderDetail.discountAmount, 300000);
+    assert.equal(context.currentEditingOrderDetail.netAmount, 2745000);
+    assert.match(element('reservationTableBody').innerHTML, /2[.,]?745[.,]?000 đ/);
+    assert.match(element('resOrderCountDisplay').textContent, /Tổng tiền: 2[.,]?745[.,]?000 đ/);
+
+    // 8. Xóa đơn hàng
+    context.deleteFestiveOrderFromDetail('DH-SO-FESTIVE-999');
+    assert.doesNotMatch(element('reservationTableBody').innerHTML, /Tập Đoàn Sao Mai Group/);
+    assert.match(element('resOrderCountDisplay').textContent, /Tổng tiền: 0 đ/);
+    assert.equal(element('festiveOrderDetailModal').style.display, 'none');
+
+    context.confirm = originalConfirm;
 });

@@ -1268,7 +1268,12 @@
                     let newQty = tableData[index].quantity + delta;
                     if (newQty < 1) {
                         const confirmDelPosItem = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_san_pham_khoi_don') : 'Xóa sản phẩm này khỏi đơn?';
-        if (confirm(confirmDelPosItem)) {
+                        if (typeof confirmAction === 'function') {
+                            confirmAction(confirmDelPosItem, () => {
+                                removeRowMobile(index);
+                            }, 'Xóa sản phẩm', 'Xóa', true);
+                            return;
+                        } else if (confirm(confirmDelPosItem)) {
                             removeRowMobile(index);
                             return;
                         } else {
@@ -1635,11 +1640,13 @@
                     }
 
                     const confirmExpQuote = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xuat_bao_gia_excel') : 'Xuất báo giá ra file Excel?';
-    if (confirm(confirmExpQuote)) {
-                        // Gọi Backend để tạo file Excel hoặc dùng thư viện JS
-                        // Ví dụ: google.script.run...createExcelQuote(...)
+                    const doExportQuote = () => {
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_tao_file_excel') : 'Đang tạo file Excel...', 'info');
-                        // Placeholder cho logic cũ của bạn
+                    };
+                    if (typeof confirmAction === 'function') {
+                        confirmAction(confirmExpQuote, doExportQuote, 'Xuất báo giá Excel', 'Xuất Excel', false);
+                    } else if (confirm(confirmExpQuote)) {
+                        doExportQuote();
                     }
                 }
 
@@ -2185,60 +2192,67 @@
                 // --- BƯỚC 2: GỌI ĐƠN VỀ & VẼ LẠI (SIÊU DEBUG) ---
                 // 4. Hàm Thực Thi Gọi Đơn (Logic Map dữ liệu chuẩn)
                 function executeRecall(billId) {
+                    const doExecuteRecall = () => {
+                        // Hiệu ứng loading
+                        const tbody = document.getElementById('recallTableBody');
+                        if (tbody) tbody.style.opacity = '0.5';
+
+                        google.script.run
+                            .withSuccessHandler(res => {
+                                if (tbody) tbody.style.opacity = '1';
+
+                                if (res.success) {
+                                    const rawItems = res.data.items;
+
+                                    if (rawItems && Array.isArray(rawItems)) {
+                                        // --- MAP DỮ LIỆU ĐỂ KHỚP VỚI BẢNG ---
+                                        tableData = rawItems.map(item => ({
+                                            ...item,
+                                            code: item.code || item.itemNumber || item.id || "",
+                                            name: item.name || item.itemName || item.nameVn || "",
+                                            // Ép kiểu số quan trọng
+                                            quantity: parseFloat(item.quantity) || parseFloat(item.qty) || 1,
+                                            price: parseFloat(item.price) || parseFloat(item.priceNoVat) || 0,
+                                            discount: parseFloat(item.discount) || 0,
+                                            vat: parseFloat(item.vat) || 0
+                                        }));
+
+                                        // Vẽ lại bảng chính
+                                        if (typeof renderTable === 'function') renderTable();
+                                        else console.error("⚠️ Không tìm thấy hàm renderTable!");
+
+                                        // Điền thông tin khách
+                                        const meta = res.data.meta || {};
+                                        if (document.getElementById('customerNameInput')) document.getElementById('customerNameInput').value = res.data.customer || "";
+                                        if (document.getElementById('discountInput')) document.getElementById('discountInput').value = meta.discount || 0;
+
+                                        // Tính lại tiền
+                                        if (typeof calculateTotal === 'function') calculateTotal();
+
+                                        // Đóng modal
+                                        document.getElementById('recallModal').remove();
+                                    }
+                                } else {
+                                    ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: res.message }) : ('Lỗi: ' + res.message));
+                                }
+                            })
+                            .withFailureHandler(err => {
+                                if (tbody) tbody.style.opacity = '1';
+                                ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: err }) : ('Lỗi kết nối: ' + err));
+                            })
+                            .recallAndDeleteBill(billId);
+                    };
 
                     if (typeof tableData !== 'undefined' && tableData.length > 0) {
                         const confirmOverwrite = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_ghi_de_don_cu') : 'Giỏ hàng đang có đồ. Ghi đè đơn cũ?';
-    if (!confirm(confirmOverwrite)) return;
+                        if (typeof confirmAction === 'function') {
+                            confirmAction(confirmOverwrite, doExecuteRecall, 'Ghi đè giỏ hàng', 'Ghi đè', true);
+                            return;
+                        } else if (!confirm(confirmOverwrite)) {
+                            return;
+                        }
                     }
-
-                    // Hiệu ứng loading
-                    const tbody = document.getElementById('recallTableBody');
-                    if (tbody) tbody.style.opacity = '0.5';
-
-                    google.script.run
-                        .withSuccessHandler(res => {
-                            if (tbody) tbody.style.opacity = '1';
-
-                            if (res.success) {
-                                const rawItems = res.data.items;
-
-                                if (rawItems && Array.isArray(rawItems)) {
-                                    // --- MAP DỮ LIỆU ĐỂ KHỚP VỚI BẢNG ---
-                                    tableData = rawItems.map(item => ({
-                                        ...item,
-                                        code: item.code || item.itemNumber || item.id || "",
-                                        name: item.name || item.itemName || item.nameVn || "",
-                                        // Ép kiểu số quan trọng
-                                        quantity: parseFloat(item.quantity) || parseFloat(item.qty) || 1,
-                                        price: parseFloat(item.price) || parseFloat(item.priceNoVat) || 0,
-                                        discount: parseFloat(item.discount) || 0,
-                                        vat: parseFloat(item.vat) || 0
-                                    }));
-
-                                    // Vẽ lại bảng chính
-                                    if (typeof renderTable === 'function') renderTable();
-                                    else console.error("⚠️ Không tìm thấy hàm renderTable!");
-
-                                    // Điền thông tin khách
-                                    const meta = res.data.meta || {};
-                                    if (document.getElementById('customerNameInput')) document.getElementById('customerNameInput').value = res.data.customer || "";
-                                    if (document.getElementById('discountInput')) document.getElementById('discountInput').value = meta.discount || 0;
-
-                                    // Tính lại tiền
-                                    if (typeof calculateTotal === 'function') calculateTotal();
-
-                                    // Đóng modal
-                                    document.getElementById('recallModal').remove();
-                                }
-                            } else {
-                                ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_voi_chi_tiet', { error: res.message }) : ('Lỗi: ' + res.message));
-                            }
-                        })
-                        .withFailureHandler(err => {
-                            if (tbody) tbody.style.opacity = '1';
-                            ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: err }) : ('Lỗi kết nối: ' + err));
-                        })
-                        .recallAndDeleteBill(billId);
+                    doExecuteRecall();
                 }
 
 

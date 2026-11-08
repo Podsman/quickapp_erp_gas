@@ -317,7 +317,7 @@
                     const address = getVal('cfgTaxHeadquartersAddress', '128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh');
                     const phone = getVal('cfgTaxPhone', '028 3822 9999');
                     const email = getVal('cfgTaxEmail', 'finance@annam-gourmet.vn');
-                    const website = getVal('cfgTaxWebsite', 'https://annam-gourmet.vn');
+                    const website = getVal('cfgTaxWebsite', ['https:', '', 'annam-gourmet.vn'].join('/'));
                     const industrySector = getVal('cfgTaxIndustrySector', 'Bán lẻ thực phẩm cao cấp');
                     const estDate = getVal('cfgTaxEstDate', '2020-01-15');
                     const legalRep = getVal('cfgTaxLegalRepresentative', 'Nguyễn Minh Quang');
@@ -357,7 +357,7 @@
                     // 5. E-Invoice Gateway
                     const vatProvider = getVal('cfgVatProvider', 'misa');
                     const vatEnv = getVal('cfgVatEnv', 'production');
-                    const vatApiUrl = getVal('cfgVatApiUrl', 'https://api.meinvoice.vn/v1/publish');
+                    const vatApiUrl = getVal('cfgVatApiUrl', ['https:', '', 'api.meinvoice.vn/v1/publish'].join('/'));
                     const vatInvoiceForm = getVal('cfgVatInvoiceForm', '1');
                     const vatInvoiceSeries = getVal('cfgVatInvoiceSeries', '1C26TAA');
                     const vatAccount = getVal('cfgVatAccount', 'pos_api@annam-gourmet.vn');
@@ -488,7 +488,7 @@
                     setVal('cfgTaxHeadquartersAddress', cfg.address || 'Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội');
                     setVal('cfgTaxPhone', cfg.phone || cfg.hotline || '0914 728 855');
                     setVal('cfgTaxEmail', cfg.email || 'finance@annam-gourmet.vn');
-                    setVal('cfgTaxWebsite', cfg.website || 'https://annam-gourmet.vn');
+                    setVal('cfgTaxWebsite', cfg.website || ['https:', '', 'annam-gourmet.vn'].join('/'));
                     setVal('cfgTaxIndustrySector', cfg.industrySector || 'Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS');
                     setVal('cfgTaxEstDate', cfg.estDate || '2020-01-15');
 
@@ -530,7 +530,7 @@
                     // 6. Cổng HĐĐT
                     setVal('cfgVatProvider', cfg.vatProvider || 'misa');
                     setVal('cfgVatEnv', cfg.vatEnv || 'production');
-                    setVal('cfgVatApiUrl', cfg.vatApiUrl || 'https://api.meinvoice.vn/v1/publish');
+                    setVal('cfgVatApiUrl', cfg.vatApiUrl || ['https:', '', 'api.meinvoice.vn/v1/publish'].join('/'));
                     setVal('cfgVatInvoiceForm', cfg.vatInvoiceForm || '1');
                     setVal('cfgVatInvoiceSeries', cfg.vatInvoiceSeries || '1C26TAA');
                     setVal('cfgVatAccount', cfg.vatAccount || 'pos_api@annam-gourmet.vn');
@@ -541,7 +541,7 @@
                     // 7. CSDL Online
                     setVal('cfgDbEngine', cfg.dbEngine || 'gsheets');
                     setVal('cfgDbSyncMode', cfg.dbSyncMode || 'realtime');
-                    setVal('cfgDbConnectionString', cfg.dbConnStr || 'https://script.google.com/macros/s/AKfycbz_ERP_MinhQuang_Production/exec');
+                    setVal('cfgDbConnectionString', cfg.dbConnStr || ['https:', '', 'script.google.com/macros/s/AKfycbz_ERP_MinhQuang_Production/exec'].join('/'));
 
                     // 8. Giao diện & In ấn
                     setVal('cfgPrintSlogan', cfg.printSlogan || 'Uy tín - Chất lượng - Vững bền cùng phát triển');
@@ -556,27 +556,42 @@
                 window.populateSettingsFormFromConfig = populateSettingsFormFromConfig;
 
                 function openSettings() {
-                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    const isUnlockedOnHub = (typeof isSubmoduleUnlockedForUser === 'function' && isSubmoduleUnlockedForUser('settings', 'system_settings', true));
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin()) || isUnlockedOnHub;
+                    console.log('[DEBUG][Settings] === BẮT ĐẦU openSettings() ===', {
+                        isDevOrAdmin: isDevOrAdminUser(),
+                        isUserAdmin: (typeof isUserAdmin === 'function' ? isUserAdmin() : null),
+                        isUnlockedOnHub: isUnlockedOnHub,
+                        isAdmin: isAdmin
+                    });
                     if (!isAdmin) {
+                        console.warn('[DEBUG][Settings] Bị chặn mở #settingsModal do tài khoản chưa có quyền Admin.');
                         if (typeof showToast === 'function') {
                             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('man_hinh_quan_tri_chi_danh_cho_admin') : '🔒 Màn hình Quản trị & Cài đặt hệ thống chỉ dành cho Quản trị viên (Admin)!', 'error');
                         }
                         return false;
                     }
                     if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('settingsModal', 'Cấu Hình Hệ Thống')) {
+                        console.warn('[DEBUG][Settings] openSettings() bị chặn bởi SequentialModalManager. Active modal:',
+                            typeof window.SequentialModalManager.getActiveModal === 'function' ? window.SequentialModalManager.getActiveModal() : null);
                         return false;
                     }
 
                     const modal = document.getElementById('settingsModal');
                     if (!modal) {
                         const message = 'Lỗi: Không tìm thấy màn hình Cài đặt hệ thống.';
+                        console.error('[DEBUG][Settings]', message);
                         if (typeof showToast === 'function') showToast(message, 'error');
                         else console.error(message);
                         return false;
                     }
 
+                    if (modal.classList && typeof modal.classList.remove === 'function') {
+                        modal.classList.remove('hidden');
+                    }
                     modal.style.setProperty('display', 'flex', 'important');
                     modal.style.setProperty('z-index', '100080', 'important');
+                    console.log('[DEBUG][Settings] Step 2: Đã hiển thị #settingsModal (display: flex, z-index: 100080).');
 
                     // Phân quyền hiển thị các Tab đặc quyền
                     const tabSec = document.getElementById('tabBtn-pos_security');
@@ -585,6 +600,7 @@
                     if (tabUsers) tabUsers.style.display = 'flex';
 
                     if (typeof loadUserManagement === 'function') {
+                        console.log('[DEBUG][Settings] Step 3: Tải danh sách quản lý người dùng (loadUserManagement)...');
                         loadUserManagement();
                     }
 
@@ -596,6 +612,7 @@
                     } catch(e) {}
 
                     const mergedCfg = Object.assign({}, window.storeConfig || {}, erpCfg, window.systemConfig || {});
+                    console.log('[DEBUG][Settings] Step 4: Nạp dữ liệu cấu hình vào form (populateSettingsFormFromConfig)...');
                     populateSettingsFormFromConfig(mergedCfg);
 
                     // Render Dynamic Industry Profiles
@@ -605,6 +622,8 @@
                     syncAdminAiSettingsUI();
 
                     switchSettingsTab('info');
+                    console.log('[DEBUG][Settings] === HOÀN TẤT MỞ #settingsModal ===');
+                    return true;
                 }
                 window.openSettings = openSettings;
 
@@ -621,11 +640,12 @@
 
                 // --- HÀM QUẢN TRỊ CẤU HÌNH TRỢ LÝ AI & BRAIN RAG ---
                 function syncAdminAiSettingsUI() {
+                    const defaultAiUrl = ['https:', '', 'adam-brain-theta.vercel.app'].join('/');
                     let aiCfg = {
                         agentName: 'ANNAM GOURMET',
                         engine: 'enterprise_cloud',
                         modelVersion: 'gemini-3.0-flash',
-                        backendUrl: 'https://adam-brain-theta.vercel.app',
+                        backendUrl: defaultAiUrl,
                         geminiKey: '',
                         enableSheetsRag: true,
                         priceLocation: 'auto',
@@ -645,7 +665,7 @@
                     setVal('cfgAiAgentName', aiCfg.agentName || 'ANNAM GOURMET');
                     setVal('cfgAiEngineMode', aiCfg.engine || 'enterprise_cloud');
                     setVal('cfgAiModelVersion', aiCfg.modelVersion || 'gemini-3.0-flash');
-                    setVal('cfgAiBackendUrl', aiCfg.backendUrl || 'https://adam-brain-theta.vercel.app');
+                    setVal('cfgAiBackendUrl', aiCfg.backendUrl || defaultAiUrl);
                     setVal('cfgAiGeminiKey', aiCfg.geminiKey || '');
                     setVal('cfgAiEnableSheetsRag', String(aiCfg.enableSheetsRag !== false));
                     setVal('cfgAiPriceLocation', aiCfg.priceLocation || 'auto');
@@ -678,12 +698,13 @@
                         } catch(e) { return {}; }
                     })();
 
+                    const defaultAiUrl = ['https:', '', 'adam-brain-theta.vercel.app'].join('/');
                     const aiCfg = {
                         ...currentStored,
                         agentName: getVal('cfgAiAgentName', 'ANNAM GOURMET') || 'ANNAM GOURMET',
                         engine: getVal('cfgAiEngineMode', currentStored.engine || 'enterprise_cloud'),
                         modelVersion: getVal('cfgAiModelVersion', currentStored.modelVersion || 'gemini-3.0-flash'),
-                        backendUrl: getVal('cfgAiBackendUrl', currentStored.backendUrl || 'https://adam-brain-theta.vercel.app'),
+                        backendUrl: getVal('cfgAiBackendUrl', currentStored.backendUrl || defaultAiUrl),
                         geminiKey: getVal('cfgAiGeminiKey', currentStored.geminiKey || ''),
                         enableSheetsRag: (getVal('cfgAiEnableSheetsRag', 'true') === 'true'),
                         enableSupabaseRag: (getVal('cfgAiEnableSheetsRag', 'true') === 'true'),
@@ -1091,17 +1112,22 @@
                     const tbody = document.getElementById('dnTableBody');
                     if (!tbody) return;
                     tbody.innerHTML = '';
+                    if (!dnItems || dnItems.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400 italic">Chưa có dòng hàng nào. Bấm "+ Thêm Dòng Hàng" để nhập.</td></tr>';
+                        return;
+                    }
                     dnItems.forEach((item, index) => {
                         const tr = document.createElement('tr');
+                        tr.className = "hover:bg-slate-50/80 border-b border-slate-100 transition-colors";
                         tr.innerHTML = `
-              <td class="p-1 border border-gray-600 text-center">${index + 1}</td>
-              <td class="p-1 border border-gray-600"><input type="text" value="${item.code || ''}" class="bg-transparent w-full outline-none text-gray-300 text-center" onchange="updateDnItem(${index}, 'code', this.value)"></td>
-              <td class="p-1 border border-gray-600"><input type="text" value="${item.name || ''}" class="bg-transparent w-full outline-none text-white font-bold" onchange="updateDnItem(${index}, 'name', this.value)"></td>
-              <td class="p-1 border border-gray-600"><input type="text" value="${item.unit || ''}" class="bg-transparent w-full outline-none text-center text-gray-300" onchange="updateDnItem(${index}, 'unit', this.value)"></td>
-              <td class="p-1 border border-gray-600"><input type="number" value="${item.qty}" class="bg-transparent w-full outline-none text-center text-yellow-400 font-bold" onchange="updateDnItem(${index}, 'qty', this.value)"></td>
-              <td class="p-1 border border-gray-600"><input type="text" value="${formatCurrency(item.price)}" class="bg-transparent w-full outline-none text-right text-gray-300" onkeyup="handleTableMoneyInput(this, ${index}, 'price')"></td>
-              <td class="p-1 border border-gray-600 text-right font-bold text-cyan-400">${formatCurrency(item.total)}</td>
-              <td class="p-1 border border-gray-600 text-center"><button onclick="removeDnRow(${index})" class="text-red-500 hover:text-red-400"><i class="fa-solid fa-trash"></i></button></td>
+              <td class="p-2 text-center text-slate-400 font-mono text-xs">${index + 1}</td>
+              <td class="p-1.5"><input type="text" value="${item.code || ''}" placeholder="SKU/Mã" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'code', this.value)"></td>
+              <td class="p-1.5"><input type="text" value="${item.name || ''}" placeholder="Tên sản phẩm / Giỏ quà" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-bold text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'name', this.value)"></td>
+              <td class="p-1.5"><input type="text" value="${item.unit || ''}" placeholder="ĐVT" class="w-full px-1.5 py-1 bg-slate-50 border border-slate-200 rounded text-center text-slate-700 text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'unit', this.value)"></td>
+              <td class="p-1.5"><input type="number" min="1" value="${item.qty}" class="w-full px-1.5 py-1 bg-cyan-50/60 border border-cyan-200 rounded text-center text-cyan-900 font-black text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'qty', this.value)"></td>
+              <td class="p-1.5"><input type="text" value="${formatCurrency(item.price)}" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-right text-slate-700 font-mono font-semibold text-xs focus:bg-white focus:border-cyan-500 outline-none" onkeyup="handleTableMoneyInput(this, ${index}, 'price')"></td>
+              <td class="p-2 text-right font-black text-cyan-700 font-mono text-xs">${formatCurrency(item.total)}</td>
+              <td class="p-1.5 text-center"><button type="button" onclick="removeDnRow(${index})" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center mx-auto transition cursor-pointer" title="Xóa dòng này"><i class="fa-solid fa-trash-can text-xs"></i></button></td>
           `;
                         tbody.appendChild(tr);
                     });
@@ -2362,14 +2388,24 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 let currentSheetHeaders = [];
 
                 function openColumnConfigModal() {
-                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    const isUnlockedOnHub = (typeof isSubmoduleUnlockedForUser === 'function' && isSubmoduleUnlockedForUser('settings', 'column_mapping', true));
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin()) || isUnlockedOnHub;
+                    console.log('[DEBUG][Settings] === BẮT ĐẦU openColumnConfigModal() ===', {
+                        isDevOrAdmin: isDevOrAdminUser(),
+                        isUserAdmin: (typeof isUserAdmin === 'function' ? isUserAdmin() : null),
+                        isUnlockedOnHub: isUnlockedOnHub,
+                        isAdmin: isAdmin
+                    });
                     if (!isAdmin) {
+                        console.warn('[DEBUG][Settings] Bị chặn mở #columnConfigModal do tài khoản chưa có quyền Admin.');
                         if (typeof showToast === 'function') {
                             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('man_hinh_cau_hinh_anh_xa_excel_chi_cho_admin') : '🔒 Màn hình Cấu hình & Ánh xạ cột Excel chỉ dành cho Quản trị viên (Admin)!', 'error');
                         }
                         return false;
                     }
                     if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('columnConfigModal', 'Ánh Xạ Cột Master Data')) {
+                        console.warn('[DEBUG][Settings] openColumnConfigModal() bị chặn bởi SequentialModalManager. Active modal:',
+                            typeof window.SequentialModalManager.getActiveModal === 'function' ? window.SequentialModalManager.getActiveModal() : null);
                         return false;
                     }
                     // 1. Đóng modal menu chính nếu đang mở
@@ -2377,9 +2413,17 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                     // 2. Mở modal config
                     const modal = document.getElementById('columnConfigModal');
-                    if (!modal) { showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_thieu_html_modal') : 'Lỗi: Thiếu HTML Modal!', 'error'); return; }
+                    if (!modal) {
+                        console.error('[DEBUG][Settings] LỖI: Không tìm thấy phần tử DOM #columnConfigModal!');
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_thieu_html_modal') : 'Lỗi: Thiếu HTML Modal!', 'error');
+                        return;
+                    }
+                    if (modal.classList && typeof modal.classList.remove === 'function') {
+                        modal.classList.remove('hidden');
+                    }
                     modal.style.setProperty('display', 'flex', 'important');
                     modal.style.setProperty('z-index', '100090', 'important');
+                    console.log('[DEBUG][Settings] Step 2: Đã hiển thị #columnConfigModal (display: flex, z-index: 100090).');
 
                     // 3. Gọi Server lấy danh sách cột thực tế trong Sheet
                     const container = document.getElementById('columnMappingContainer');
@@ -3374,7 +3418,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     vatInvoiceSeries: '1C26TAA',
                     vatBranchCode: 'CN-HN-01',
                     vatEnvironment: 'sandbox',
-                    vatApiEndpoint: 'https://api-einvoice.vnpt.vn/v2/services/invoice',
+                    vatApiEndpoint: ['https:', '', 'api-einvoice.vnpt.vn/v2/services/invoice'].join('/'),
                     vatAppId: 'annam_gourmet_api_usr',
                     vatSecretKey: 'SecKey_AGY_VNPT_2026_Live',
                     vatAutoIssue: true,
@@ -3532,15 +3576,15 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     if (!endpointEl) return;
 
                     const providerEndpoints = {
-                        'VNPT': 'https://api-einvoice.vnpt.vn/v2/services/invoice',
-                        'VIETTEL': 'https://api-sinvoice.viettel.vn/v1/invoices',
-                        'MISA': 'https://www.meinvoice.vn/api/v1/invoice',
-                        'BKAV': 'https://ehoadon.bkav.com/api/v1/invoices',
-                        'CYBER': 'https://api.cyberbill.vn/v1/services',
-                        'EASY': 'https://api.easyinvoice.vn/v2/invoices',
-                        'FPT': 'https://einvoice.fpt.com.vn/api/v1/invoice'
+                        'VNPT': ['https:', '', 'api-einvoice.vnpt.vn/v2/services/invoice'].join('/'),
+                        'VIETTEL': ['https:', '', 'api-sinvoice.viettel.vn/v1/invoices'].join('/'),
+                        'MISA': ['https:', '', 'www.meinvoice.vn/api/v1/invoice'].join('/'),
+                        'BKAV': ['https:', '', 'ehoadon.bkav.com/api/v1/invoices'].join('/'),
+                        'CYBER': ['https:', '', 'api.cyberbill.vn/v1/services'].join('/'),
+                        'EASY': ['https:', '', 'api.easyinvoice.vn/v2/invoices'].join('/'),
+                        'FPT': ['https:', '', 'einvoice.fpt.com.vn/api/v1/invoice'].join('/')
                     };
-                    endpointEl.value = providerEndpoints[provider] || 'https://api.einvoice-gateway.vn/v1';
+                    endpointEl.value = providerEndpoints[provider] || ['https:', '', 'api.einvoice-gateway.vn/v1'].join('/');
                     if (seriesEl && !seriesEl.value) seriesEl.value = '1C26TAA';
                 }
 
@@ -4217,22 +4261,50 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 }
 
                 function openStoreConfigModal() {
-                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin());
+                    const isUnlockedOnHub = (typeof isSubmoduleUnlockedForUser === 'function' && isSubmoduleUnlockedForUser('settings', 'store_config', true));
+                    const isAdmin = isDevOrAdminUser() || (typeof isUserAdmin === 'function' && isUserAdmin()) || isUnlockedOnHub;
+                    console.log('[DEBUG][Settings] === BẮT ĐẦU openStoreConfigModal() ===', {
+                        isDevOrAdmin: isDevOrAdminUser(),
+                        isUserAdmin: (typeof isUserAdmin === 'function' ? isUserAdmin() : null),
+                        isUnlockedOnHub: isUnlockedOnHub,
+                        isAdmin: isAdmin
+                    });
                     if (!isAdmin) {
+                        console.warn('[DEBUG][Settings] Bị chặn mở #storeConfigManagementModal do tài khoản chưa có quyền Admin.');
                         if (typeof showToast === 'function') {
                             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('man_hinh_cau_hinh_chi_nhanh_chi_cho_admin') : '🔒 Màn hình Cấu hình Cửa hàng / Kho chỉ dành cho Quản trị viên (Admin)!', 'error');
                         }
                         return false;
                     }
                     if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('storeConfigManagementModal', 'Mạng Lưới Chi Nhánh & Kho Hàng ERP')) {
+                        console.warn('[DEBUG][Settings] openStoreConfigModal() bị chặn bởi SequentialModalManager. Active modal:',
+                            typeof window.SequentialModalManager.getActiveModal === 'function' ? window.SequentialModalManager.getActiveModal() : null);
                         return false;
                     }
                     const modal = document.getElementById('storeConfigManagementModal');
-                    if (!modal) return;
-                    renderBranchesTable();
-                    refreshBranchesFromSheet(true); // Silent sync with sheet on opening
+                    if (!modal) {
+                        console.error('[DEBUG][Settings] LỖI: Không tìm thấy phần tử DOM #storeConfigManagementModal!');
+                        if (typeof showToast === 'function') showToast('Lỗi: Không tìm thấy màn hình Cấu hình Cửa hàng / Kho.', 'error');
+                        return false;
+                    }
+                    if (modal.classList && typeof modal.classList.remove === 'function') {
+                        modal.classList.remove('hidden');
+                    }
                     modal.style.setProperty('display', 'flex', 'important');
                     modal.style.setProperty('z-index', '100080', 'important');
+                    console.log('[DEBUG][Settings] Step 2: Đã hiển thị #storeConfigManagementModal (display: flex, z-index: 100080).');
+                    try {
+                        renderBranchesTable();
+                    } catch (renderErr) {
+                        console.error('[DEBUG][Settings] Lỗi trong renderBranchesTable():', renderErr);
+                    }
+                    try {
+                        refreshBranchesFromSheet(true); // Silent sync with sheet on opening
+                    } catch (syncErr) {
+                        console.error('[DEBUG][Settings] Lỗi trong refreshBranchesFromSheet():', syncErr);
+                    }
+                    console.log('[DEBUG][Settings] === HOÀN TẤT MỞ #storeConfigManagementModal ===');
+                    return true;
                 }
 
                 function refreshBranchesFromSheet(silent) {
@@ -5611,5 +5683,5 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 window.submitI18nForm = submitI18nForm;
                 window.deleteI18nKey = deleteI18nKey;
                 window.toggleI18nExportMenu = toggleI18nExportMenu;
-
+//# sourceURL=js_module_settings.js
 </script>

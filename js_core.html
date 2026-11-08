@@ -1,5 +1,20 @@
 <!-- JAVASCRIPT MODULE: Core State, Session Tabs, Theme & Utilities -->
 <script>
+// Bộ bắt lỗi toàn cục phục vụ Debug xác định chính xác file và dòng lỗi trong trình duyệt
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('error', function(ev) {
+        const msg = (ev && ev.message) || 'Unknown Error';
+        const line = (ev && ev.lineno) || 0;
+        const col = (ev && ev.colno) || 0;
+        console.error('[DEBUG][GlobalError] ' + msg + ' (line: ' + line + ', col: ' + col + ')', {
+            message: msg,
+            filename: ev && ev.filename,
+            lineno: line,
+            colno: col,
+            error: ev && ev.error
+        });
+    });
+}
 let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bảng 1", items: [], discount: 0}, ...]
                 let currentSessionId = 1; // ID của bảng đang mở
                 var currentDiscount = { type: 'NONE', value: 0, name: '' };
@@ -682,17 +697,22 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
 
                 function removeSession(id) {
-                    if (!confirm("Bạn muốn xóa bảng báo giá này?")) return;
-
-                    const idx = sessions.findIndex(s => s.id === id);
-                    if (idx > -1) {
-                        sessions.splice(idx, 1);
-                        // Nếu xóa bảng đang chọn, chuyển về bảng đầu tiên
-                        if (id === currentSessionId) {
-                            currentSessionId = sessions[0].id;
+                    const doRemoveSession = () => {
+                        const idx = sessions.findIndex(s => s.id === id);
+                        if (idx > -1) {
+                            sessions.splice(idx, 1);
+                            // Nếu xóa bảng đang chọn, chuyển về bảng đầu tiên
+                            if (id === currentSessionId) {
+                                currentSessionId = sessions[0].id;
+                            }
+                            renderTabs();
+                            switchSession(currentSessionId);
                         }
-                        renderTabs();
-                        switchSession(currentSessionId);
+                    };
+                    if (typeof confirmAction === 'function') {
+                        confirmAction("Bạn muốn xóa bảng báo giá này?", doRemoveSession, "Xóa bảng báo giá", "Xóa bảng", true);
+                    } else if (confirm("Bạn muốn xóa bảng báo giá này?")) {
+                        doRemoveSession();
                     }
                 }
 

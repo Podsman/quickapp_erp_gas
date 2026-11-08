@@ -7708,7 +7708,7 @@ function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDat
       throw new Error('FORBIDDEN: Tài khoản hiện tại chưa được cấp quyền kho Festive.');
     }
     var type = String(reportType || 'ALL').trim().toUpperCase();
-    var validTypes = ['ALL', 'INVENTORY', 'REVENUE', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX', 'TOP_PRODUCTS'];
+    var validTypes = ['ALL', 'INVENTORY', 'REVENUE', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX', 'TOP_PRODUCTS', 'HAMPER_REVENUE_STATUS'];
     if (validTypes.indexOf(type) < 0) throw new Error('VALIDATION: Loại báo cáo không hợp lệ.');
     var needsOrders = type !== 'INVENTORY';
     var needsStock = ['ALL', 'INVENTORY', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX'].indexOf(type) !== -1;
@@ -8046,6 +8046,133 @@ function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDat
       return b.suggestedOrderQuantity - a.suggestedOrderQuantity || b.soldQuantity - a.soldQuantity;
     });
 
+    // TÍNH TOÁN BÁO CÁO DOANH THU ĐƠN HÀNG HAMPER THEO TỪNG TRẠNG THÁI
+    var statusSummaryMap = {};
+    var statusDetailedOrders = [];
+    var totalHamperRevenue = 0;
+    var totalHamperDeposit = 0;
+    var totalHamperRemaining = 0;
+    var totalHamperOrderCount = 0;
+    var totalHamperItemsCount = 0;
+
+    var statusDefinitions = {
+      PENDING: { label: 'Chưa giữ chỗ / Đơn mới', color: 'slate' },
+      RESERVED: { label: 'Đã giữ chỗ / Đang đóng gói', color: 'amber' },
+      DEDUCTED: { label: 'Đã xuất kho / Đã giao', color: 'emerald' },
+      CANCELLED: { label: 'Đã hủy / Bỏ đơn', color: 'rose' }
+    };
+
+    allOrders.forEach(function(order) {
+      var wCode = reportWarehouse(order);
+      if (!wCode) return;
+      var oDay = orderDayKey(order.updatedAt || order.date);
+      if (startKey && endKey && oDay && (oDay < startKey || oDay > endKey)) return;
+
+      var rawStatus = String(order.status || 'PENDING').trim().toUpperCase();
+      if (!rawStatus) rawStatus = 'PENDING';
+      var normStatus = rawStatus;
+      if (['DEDUCTED', 'SHIPPED', 'COMPLETED', 'SOLD'].indexOf(rawStatus) !== -1) normStatus = 'DEDUCTED';
+      else if (rawStatus === 'RESERVED') normStatus = 'RESERVED';
+      else if (['CANCELLED', 'CANCELED', 'VOID'].indexOf(rawStatus) !== -1 || isClosedWithoutSale(order)) normStatus = 'CANCELLED';
+      else normStatus = 'PENDING';
+
+      var rev = Number(order.netAmount || order.totalAmount);
+      if (!isFinite(rev) || rev <= 0) {
+        var lines = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
+        rev = lines.reduce(function(acc, it) {
+          var pr = Number(it.price || it.priceWithVat || it.unitPrice || 0);
+          var q = Number(it.qty || it.reqQty || it.quantity || 1);
+          return acc + (pr * q);
+        }, 0);
+      }
+      if (!isFinite(rev)) rev = 0;
+
+      var dep = Number(order.deposit || order.depositedAmount || 0);
+      if (!isFinite(dep)) dep = 0;
+      var rem = Math.max(0, rev - dep);
+
+      var qHamper = Number(order.qty || 0);
+      if (!qHamper) {
+        var lines = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
+        qHamper = lines.reduce(function(acc, it) { return acc + (Number(it.qty || it.reqQty || it.quantity) || 1); }, 0);
+      }
+      if (!qHamper) qHamper = 1;
+
+      if (!statusSummaryMap[normStatus]) {
+        var def = statusDefinitions[normStatus] || { label: normStatus, color: 'blue' };
+        statusSummaryMap[normStatus] = {
+          statusCode: normStatus,
+          statusLabel: def.label,
+          color: def.color,
+          orderCount: 0,
+          totalHampers: 0,
+          totalRevenue: 0,
+          depositAmount: 0,
+          remainingAmount: 0,
+          percentage: 0
+        };
+      }
+
+      statusSummaryMap[normStatus].orderCount += 1;
+      statusSummaryMap[normStatus].totalHampers += qHamper;
+      statusSummaryMap[normStatus].totalRevenue += rev;
+      statusSummaryMap[normStatus].depositAmount += dep;
+      statusSummaryMap[normStatus].remainingAmount += rem;
+
+      totalHamperRevenue += rev;
+      totalHamperDeposit += dep;
+      totalHamperRemaining += rem;
+      totalHamperOrderCount += 1;
+      totalHamperItemsCount += qHamper;
+
+      var itemsDesc = (Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []))
+        .map(function(it) { return (it.qty || 1) + ' ' + (it.name || it.code || ''); }).slice(0, 3).join(', ');
+
+      statusDetailedOrders.push({
+        id: String(order.id || order.orderNumber || ''),
+        orderNumber: String(order.orderNumber || order.id || ''),
+        date: String(order.date || ''),
+        deliveryDate: String(order.deliveryDate || ''),
+        customer: String(order.customer || 'Khách hàng'),
+        phone: String(order.phone || ''),
+        address: String(order.address || ''),
+        warehouse: wCode,
+        itemsSummary: itemsDesc || String(order.hamperCombo || 'Giỏ quà Festive'),
+        items: Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []),
+        qty: qHamper,
+        status: normStatus,
+        statusRaw: rawStatus,
+        grossAmount: Number(order.grossAmount) || rev,
+        discountAmount: Number(order.discountAmount) || 0,
+        revenue: rev,
+        deposit: dep,
+        remaining: rem
+      });
+    });
+
+    var statusGroups = Object.keys(statusSummaryMap).map(function(k) {
+      var item = statusSummaryMap[k];
+      item.percentage = totalHamperRevenue > 0 ? Math.round((item.totalRevenue / totalHamperRevenue) * 1000) / 10 : 0;
+      return item;
+    }).sort(function(a, b) {
+      var orderSort = { DEDUCTED: 1, RESERVED: 2, PENDING: 3, CANCELLED: 4 };
+      return (orderSort[a.statusCode] || 9) - (orderSort[b.statusCode] || 9);
+    });
+
+    var hamperRevenueReport = {
+      summary: {
+        totalRevenue: totalHamperRevenue,
+        totalDeposit: totalHamperDeposit,
+        totalRemaining: totalHamperRemaining,
+        totalOrders: totalHamperOrderCount,
+        totalHampers: totalHamperItemsCount
+      },
+      statusGroups: statusGroups,
+      detailedOrders: statusDetailedOrders.sort(function(a, b) {
+        return b.revenue - a.revenue;
+      })
+    };
+
     var result = {
       success: true,
       reportType: type,
@@ -8059,7 +8186,15 @@ function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDat
       replenishment: Object.keys(shortages).map(function(key) { return shortages[key]; }),
       minMax: minMax,
       topProducts: Object.keys(topProducts).map(function(key) { return topProducts[key]; })
-        .sort(function(a, b) { return b.soldQuantity - a.soldQuantity; }).slice(0, 20)
+        .sort(function(a, b) { return b.soldQuantity - a.soldQuantity; }).slice(0, 20),
+      hamperRevenueByStatus: hamperRevenueReport,
+      authorizedWarehouses: authorizedWarehouses.map(function(warehouse) {
+        return {
+          code: warehouse.code,
+          branch: warehouse.branch,
+          name: warehouse.name
+        };
+      })
     };
     if (type !== 'ALL') {
       var dataKey = {
@@ -8068,11 +8203,13 @@ function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDat
         SHORTAGES: 'shortageOrders',
         REPLENISHMENT: 'replenishment',
         MIN_MAX: 'minMax',
-        TOP_PRODUCTS: 'topProducts'
+        TOP_PRODUCTS: 'topProducts',
+        HAMPER_REVENUE_STATUS: 'hamperRevenueByStatus'
       }[type];
       Object.keys(result).forEach(function(key) {
         if (key !== 'success' && key !== 'reportType' && key !== 'warehouse' &&
-            key !== 'startDate' && key !== 'endDate' && key !== dataKey) delete result[key];
+            key !== 'startDate' && key !== 'endDate' && key !== dataKey &&
+            !(type === 'HAMPER_REVENUE_STATUS' && key === 'authorizedWarehouses')) delete result[key];
       });
     }
     return result;
@@ -8096,19 +8233,28 @@ function saveFestiveHamperOrder(token, orderData) {
     if (!orderData || !orderData.customer) {
       throw new Error('VALIDATION: Vui lòng nhập đầy đủ Tên khách hàng.');
     }
-    var grossAmount = Number(orderData.grossAmount);
-    var discountAmount = Number(orderData.discountAmount);
-    if (!isFinite(grossAmount) || grossAmount <= 0 || !isFinite(discountAmount) || discountAmount < 0 || discountAmount > grossAmount) {
-      throw new Error('VALIDATION: Tổng tiền phải lớn hơn 0 và chiết khấu không được vượt quá tổng tiền.');
-    }
-    var depositAmount = Number(orderData.deposit) || 0;
-    var netAmount = grossAmount - discountAmount;
-    var balanceAmount = Math.max(0, netAmount - depositAmount);
-
     var items = Array.isArray(orderData.items) ? orderData.items : (Array.isArray(orderData.components) ? orderData.components : []);
     if (!items.length) {
       throw new Error('VALIDATION: Đơn hàng cần ít nhất 1 sản phẩm.');
     }
+
+    var grossAmount = Number(orderData.grossAmount);
+    var discountAmount = Number(orderData.discountAmount);
+    if (!isFinite(grossAmount) || grossAmount <= 0) {
+      grossAmount = items.reduce(function(acc, it) {
+        return acc + ((Number(it.qty) || 1) * (Number(it.unitPrice) || 0));
+      }, 0);
+    }
+    if (!isFinite(discountAmount) || discountAmount < 0) {
+      discountAmount = 0;
+    }
+    if (discountAmount > grossAmount && grossAmount > 0) {
+      discountAmount = grossAmount;
+    }
+    var depositAmount = Number(orderData.deposit) || 0;
+    var netAmount = Math.max(0, grossAmount - discountAmount);
+    var balanceAmount = Math.max(0, netAmount - depositAmount);
+
     var warehouseCode = String(orderData.festiveWarehouse || orderData.warehouse || actor.store || 'ALL').trim().toUpperCase();
     if (!warehouseCode || warehouseCode === 'ALL') {
       var authorizedMappings = warehouseFestiveMappingsOrEmpty_().filter(function(item) {
@@ -8187,7 +8333,22 @@ function saveFestiveHamperOrder(token, orderData) {
       balanceAmount
     ];
 
-    sheet.appendRow(newRow);
+    var existingRowIdx = -1;
+    if (orderNum && sheet.getLastRow() > 1) {
+      var existingOrders = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var r = 0; r < existingOrders.length; r++) {
+        if (String(existingOrders[r][0] || '').trim().toUpperCase() === orderNum.toUpperCase()) {
+          existingRowIdx = r + 2;
+          break;
+        }
+      }
+    }
+
+    if (existingRowIdx > 1) {
+      sheet.getRange(existingRowIdx, 1, 1, newRow.length).setValues([newRow]);
+    } else {
+      sheet.appendRow(newRow);
+    }
 
     // Lưu từng dòng chi tiết đơn hàng vào bảng FESTIVE_ORDER_ITEMS trong CSDL
     try {
@@ -8196,7 +8357,7 @@ function saveFestiveHamperOrder(token, orderData) {
         if (itemsSheet.getLastRow() > 1) {
           var itemData = itemsSheet.getRange(2, 1, itemsSheet.getLastRow() - 1, 1).getValues();
           for (var k = itemData.length - 1; k >= 0; k--) {
-            if (String(itemData[k][0] || '').trim() === orderNum) {
+            if (String(itemData[k][0] || '').trim().toUpperCase() === orderNum.toUpperCase()) {
               itemsSheet.deleteRow(k + 2);
             }
           }
@@ -8231,7 +8392,7 @@ function saveFestiveHamperOrder(token, orderData) {
 
     return {
       success: true,
-      message: 'Đã lưu đơn hàng vào sheet FESTIVE_ORDERS thành công' + (status === 'RESERVED' ? ' và tự động giữ chỗ (Allocated)!' : ' (Chưa đủ tồn kho để giữ chỗ).'),
+      message: (existingRowIdx > 1 ? ('Đã cập nhật đơn hàng ' + orderNum + ' thành công!') : ('Đã lưu đơn hàng vào sheet FESTIVE_ORDERS thành công')) + (status === 'RESERVED' ? ' và tự động giữ chỗ (Allocated)!' : ' (Chưa đủ tồn kho để giữ chỗ).'),
       order: {
         id: 'DH-' + orderNum.replace(/[^a-zA-Z0-9]/g, ''),
         orderNumber: orderNum,
@@ -8257,6 +8418,53 @@ function saveFestiveHamperOrder(token, orderData) {
     };
   } catch (error) {
     Logger.log('saveFestiveHamperOrder error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
+function deleteFestiveHamperOrder(token, orderNumber) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var cleanNum = String(orderNumber || '').trim().toUpperCase();
+    if (!cleanNum) {
+      throw new Error('VALIDATION: Mã đơn hàng không hợp lệ.');
+    }
+    lock.waitLock(10000);
+    lockAcquired = true;
+    var sheet = getFestiveOrdersSheet_();
+    var data = sheet.getDataRange().getValues();
+    var deleted = false;
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][0] || '').trim().toUpperCase() === cleanNum) {
+        sheet.deleteRow(i + 1);
+        deleted = true;
+        break;
+      }
+    }
+    // Xóa các dòng trong FESTIVE_ORDER_ITEMS
+    try {
+      var itemsSheet = getFestiveOrderItemsSheet_();
+      if (itemsSheet && itemsSheet.getLastRow() > 1) {
+        var itemData = itemsSheet.getRange(2, 1, itemsSheet.getLastRow() - 1, 1).getValues();
+        for (var k = itemData.length - 1; k >= 0; k--) {
+          if (String(itemData[k][0] || '').trim().toUpperCase() === cleanNum) {
+            itemsSheet.deleteRow(k + 2);
+          }
+        }
+      }
+    } catch(eItem) {
+      Logger.log('Lỗi xóa items trong FESTIVE_ORDER_ITEMS: ' + eItem);
+    }
+    return {
+      success: true,
+      message: deleted ? ('Đã xóa đơn hàng ' + cleanNum + ' thành công!') : ('Không tìm thấy đơn hàng ' + cleanNum)
+    };
+  } catch(error) {
+    Logger.log('deleteFestiveHamperOrder error: ' + error);
     return { success: false, message: String(error && error.message || error) };
   } finally {
     if (lockAcquired) lock.releaseLock();

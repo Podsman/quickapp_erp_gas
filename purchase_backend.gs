@@ -78,8 +78,15 @@ function purchaseGetVendorMasterData() {
       return ['vendor name', 'supplier name'].indexOf(header) !== -1;
     }) + 1;
 
+    var groupCodeColumn = headers.findIndex(function(header) {
+      return ['vendor group', 'supplier group', 'nhóm ncc'].indexOf(header) !== -1;
+    }) + 1;
+    var groupNameColumn = headers.lastIndexOf('vendor group') + 1;
+
     if (codeColumn === 0 && lastColumn >= 38) codeColumn = 38;
     if (nameColumn === 0 && lastColumn >= 39) nameColumn = 39;
+    if (groupCodeColumn === 0 && lastColumn >= 40) groupCodeColumn = 40;
+    if ((groupNameColumn === 0 || groupNameColumn === groupCodeColumn) && lastColumn >= 41) groupNameColumn = 41;
     if (codeColumn === 0 || nameColumn === 0) {
       throw new Error('Không tìm thấy cột Vendor ID/Vendor Name (hoặc cột AL/AM) trong Query result.');
     }
@@ -89,23 +96,33 @@ function purchaseGetVendorMasterData() {
     var rowCount = lastRow - 1;
     var codes = sheet.getRange(2, codeColumn, rowCount, 1).getValues();
     var names = sheet.getRange(2, nameColumn, rowCount, 1).getValues();
+    var groupCodes = groupCodeColumn > 0 ? sheet.getRange(2, groupCodeColumn, rowCount, 1).getValues() : null;
+    var groupNames = groupNameColumn > 0 ? sheet.getRange(2, groupNameColumn, rowCount, 1).getValues() : null;
     var seen = Object.create(null);
     var vendors = [];
+    var invalidTokens = ['undefined', 'null', 'na', 'n/a', '#n/a', '-'];
 
     for (var rowIndex = 0; rowIndex < rowCount; rowIndex++) {
       var code = String(codes[rowIndex][0] == null ? '' : codes[rowIndex][0]).trim();
       var name = String(names[rowIndex][0] == null ? '' : names[rowIndex][0]).trim();
+      var grpCode = groupCodes ? String(groupCodes[rowIndex][0] == null ? '' : groupCodes[rowIndex][0]).trim() : '';
+      var grpName = groupNames ? String(groupNames[rowIndex][0] == null ? '' : groupNames[rowIndex][0]).trim() : '';
       var normalizedCode = code.toLowerCase();
       var normalizedName = name.toLowerCase();
       if (!code || !name ||
-          ['undefined', 'null'].indexOf(normalizedCode) !== -1 ||
-          ['undefined', 'null'].indexOf(normalizedName) !== -1 ||
+          invalidTokens.indexOf(normalizedCode) !== -1 ||
+          invalidTokens.indexOf(normalizedName) !== -1 ||
           seen[normalizedCode]) continue;
+      if (invalidTokens.indexOf(grpCode.toLowerCase()) !== -1) grpCode = '';
+      if (invalidTokens.indexOf(grpName.toLowerCase()) !== -1) grpName = '';
       seen[normalizedCode] = true;
-      vendors.push({ code: code, name: name });
+      var groupLabel = (grpCode && grpName && grpCode !== grpName) ? (grpCode + ' - ' + grpName) : (grpName || grpCode || 'Nhà cung cấp (Query result)');
+      vendors.push({ id: code, code: code, name: name, group: groupLabel });
     }
 
-    return purchaseResult_(true, 'OK', 'Đã tải danh sách nhà cung cấp từ Master Data.', vendors);
+    var resObj = purchaseResult_(true, 'OK', 'Đã tải danh sách nhà cung cấp từ Master Data.', vendors);
+    resObj.vendors = vendors;
+    return resObj;
   } catch (error) {
     return purchaseResult_(
       false,

@@ -22,6 +22,8 @@
     let rpFilteredProducts = [];
     let rpCategoriesList = [];
     let rpCurrentEditingProduct = null;
+    let rpOriginalEditingCategoryValues = [];
+    let rpHasLoadedProductsFromBackend = false;
     let rpCurrentDetailProduct = null;
     let rpIsNewMode = true;
     let rpActiveTab = 1;
@@ -213,12 +215,70 @@
             const category = releasedProductCategories.find(function(item) {
                 return item.categoryId === (select && select.value);
             });
-            return category ? category.sourceValue : '';
+            if (category) return category.sourceValue;
+            return select && select.value === `__rpStoredCategory${index + 1}__`
+                ? (rpPendingCategoryValues[index] || '')
+                : '';
         });
     }
 
+    function releasedProductExpandCategoryPath(values) {
+        const requested = Array.from({ length: 8 }, function(_, index) {
+            return String(values[index] || '').trim();
+        });
+        const matchingCategories = requested.map(function(value, index) {
+            return value
+                ? releasedProductCategories.filter(function(category) {
+                    return Number(category.categoryLevel) === index + 1 &&
+                        String(category.sourceValue || '').trim() === value;
+                })
+                : [];
+        });
+        const anchors = matchingCategories.reduce(function(result, matches, index) {
+            matches.forEach(function(category) {
+                result.push({ category: category, level: index + 1 });
+            });
+            return result;
+        }, []).sort(function(a, b) {
+            return b.level - a.level;
+        });
+        const categoriesById = new Map(releasedProductCategories.map(function(category) {
+            return [String(category.categoryId || ''), category];
+        }));
+
+        for (let anchorIndex = 0; anchorIndex < anchors.length; anchorIndex++) {
+            const anchor = anchors[anchorIndex];
+            const path = Array(8).fill(null);
+            const visited = new Set();
+            let current = anchor.category;
+            while (current && !visited.has(String(current.categoryId || ''))) {
+                const id = String(current.categoryId || '');
+                visited.add(id);
+                const levelIndex = Number(current.categoryLevel) - 1;
+                if (levelIndex >= 0 && levelIndex < path.length) path[levelIndex] = current;
+                current = categoriesById.get(String(current.parentCategoryId || ''));
+            }
+
+            const hasConflictingCategory = matchingCategories.some(function(matches, index) {
+                return matches.length && (!path[index] ||
+                    !matches.some(function(category) {
+                        return String(category.categoryId) === String(path[index].categoryId);
+                    }));
+            });
+            if (hasConflictingCategory) continue;
+
+            return requested.map(function(value, index) {
+                return value || (path[index] ? String(path[index].sourceValue || '') : '');
+            });
+        }
+        return requested;
+    }
+
     function populateReleasedProductCategorySelects(values) {
-        const requested = Array.isArray(values) ? values : releasedProductCategoryValuesFromForm();
+        const requestedValues = Array.isArray(values) ? values : releasedProductCategoryValuesFromForm();
+        const requested = releasedProductExpandCategoryPath(Array.from({ length: 8 }, function(_, index) {
+            return requestedValues[index] || '';
+        }));
         let parentId = '';
 
         for (let level = 1; level <= 8; level++) {
@@ -231,22 +291,26 @@
                     category.isActive !== false;
             });
             const selectedSourceValue = requested[level - 1] || '';
-            let selected = options.find(function(category) {
+            const selected = options.find(function(category) {
                 return category.categoryId === selectedSourceValue ||
                     category.sourceValue === selectedSourceValue;
             });
-            if (!selected && selectedSourceValue && !options.length && level > 1) {
-                parentId = '';
-            }
 
             const placeholder = level === 1 ? '-- Chọn Category Level 1 --' : `-- Chọn Category Level ${level} --`;
-            select.innerHTML = `<option value="">${placeholder}</option>` + options.map(function(category) {
+            let optionHtml = `<option value="">${placeholder}</option>` + options.map(function(category) {
                 return `<option value="${escapeRpHtml(category.categoryId)}">${escapeRpHtml(category.sourceValue)}</option>`;
             }).join('');
+            if (!selected && selectedSourceValue) {
+                optionHtml += `<option value="__rpStoredCategory${level}__">${escapeRpHtml(selectedSourceValue)}</option>`;
+            }
+            select.innerHTML = optionHtml;
 
             if (selected) {
                 select.value = selected.categoryId;
                 parentId = selected.categoryId;
+            } else if (selectedSourceValue) {
+                select.value = `__rpStoredCategory${level}__`;
+                parentId = '';
             } else {
                 select.value = '';
                 parentId = '';
@@ -311,14 +375,31 @@
         // 2. Dropdown chọn trong Form Thêm/Sửa
         const formSelect = document.getElementById('rpFormVendorSelect');
         if (formSelect) {
-            const currentVal = formSelect.value || '';
+            const vendorIdInput = document.getElementById('rpFormVendorId');
+            const vendorNameInput = document.getElementById('rpFormVendorName');
+            const currentVal = formSelect.value ||
+                (vendorIdInput && vendorIdInput.value.trim()) ||
+                (rpCurrentEditingProduct && rpCurrentEditingProduct.vendorId) ||
+                '';
             const chooseVendorText = rpT('rp_opt_select_vendor', '-- Chọn nhanh Nhà Cung Cấp --');
             let html = `<option value="">${chooseVendorText}</option>`;
             releasedVendorsList.forEach(v => {
                 html += `<option value="${escapeRpHtml(v.id)}">[${escapeRpHtml(v.id)}] ${escapeRpHtml(v.name)}</option>`;
             });
+            if (currentVal && !releasedVendorsList.some(v =>
+                String(v.id || '').trim().toUpperCase() === String(currentVal).trim().toUpperCase()
+            )) {
+                const currentName = (vendorNameInput && vendorNameInput.value) ||
+                    (rpCurrentEditingProduct && rpCurrentEditingProduct.vendorName) ||
+                    currentVal;
+                html += `<option value="${escapeRpHtml(currentVal)}">[${escapeRpHtml(currentVal)}] ${escapeRpHtml(currentName)}</option>`;
+            }
             formSelect.innerHTML = html;
             formSelect.value = currentVal;
+            const editModal = document.getElementById('releasedProductEditModal');
+            if (rpCurrentEditingProduct && editModal && editModal.style.display === 'flex') {
+                handleReleasedProductVendorInputChange();
+            }
         }
     }
 
@@ -384,39 +465,34 @@
         const refreshIcon = document.getElementById('rpRefreshBtnIcon');
         if (refreshIcon) refreshIcon.classList.add('fa-spin');
 
-        // Kiểm tra xem đã có cache trong frontend hay chưa
-        const hasCache = (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 1) ||
-                         (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 1) ||
-                         (typeof window.productCache !== 'undefined' && Array.isArray(window.productCache) && window.productCache.length > 1);
-
-        if (!hasCache || forceRefresh) {
-            if (typeof google !== 'undefined' && google.script && google.script.run) {
-                google.script.run
-                    .withSuccessHandler(function (res) {
-                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
-                            releasedProductsList = res.data.filter(p => !isJunkProductRecord(p)).map(p => {
-                                p.status = normalizeReleasedProductStatus(p.status || p.st);
-                                return p;
-                            });
-                        } else {
-                            extractProductsFromLocalCaches();
-                        }
-                        processLoadedProducts();
-                    })
-                    .withFailureHandler(function (err) {
-                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                        console.warn('Lỗi nạp cấu hình sản phẩm từ backend:', err);
+        if (typeof google !== 'undefined' && google.script && google.script.run &&
+            (!rpHasLoadedProductsFromBackend || forceRefresh)) {
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                    if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+                        releasedProductsList = res.data.filter(p => !isJunkProductRecord(p)).map(p => {
+                            p.status = normalizeReleasedProductStatus(p.status || p.st);
+                            return p;
+                        });
+                        rpHasLoadedProductsFromBackend = true;
+                    } else {
                         extractProductsFromLocalCaches();
-                        processLoadedProducts();
-                    })
-                    .getReleasedProductsMaster(token);
-                return;
-            }
+                    }
+                    processLoadedProducts();
+                })
+                .withFailureHandler(function (err) {
+                    if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                    console.warn('Lỗi nạp cấu hình sản phẩm từ backend:', err);
+                    extractProductsFromLocalCaches();
+                    processLoadedProducts();
+                })
+                .getReleasedProductsMaster(token);
+            return;
         }
 
         if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-        extractProductsFromLocalCaches();
+        if (!rpHasLoadedProductsFromBackend) extractProductsFromLocalCaches();
         processLoadedProducts();
     }
 
@@ -1341,6 +1417,7 @@
 
         rpIsNewMode = isNew === true;
         rpCurrentEditingProduct = null;
+        rpOriginalEditingCategoryValues = [];
 
         // Reset về Tab 1
         switchReleasedProductTab(1);
@@ -1401,6 +1478,7 @@
 
         modal.style.display = 'flex';
         modal.style.setProperty('z-index', '100085', 'important');
+        populateVendorDropdowns();
     }
 
     /**
@@ -1512,10 +1590,12 @@
         setVal('rpFormUnit', p.unit || 'PCS');
         setVal('rpFormBrand', p.brand || '');
         setVal('rpFormOrigin', p.origin || 'Việt Nam');
-        rpPendingCategoryValues = p.categoryLevels || [
-            p.category1 || '', p.category2 || '', p.category3 || '', p.category4 || '',
-            p.category5 || '', p.category6 || '', p.category7 || '', p.category8 || ''
-        ];
+        const categoryValues = Array.from({ length: 8 }, function(_, index) {
+            const levels = Array.isArray(p.categoryLevels) ? p.categoryLevels : [];
+            return levels[index] || p[`category${index + 1}`] || '';
+        });
+        rpPendingCategoryValues = categoryValues;
+        rpOriginalEditingCategoryValues = categoryValues.slice();
         populateReleasedProductCategorySelects(rpPendingCategoryValues);
 
         rpPendingPurchaseUnit = p.purchaseUnit || p.unit || '';
@@ -1787,11 +1867,13 @@
             String(item.id || '').trim().toUpperCase() === vid.toUpperCase()
         );
         if (vendor) {
-            if (vNameInput) vNameInput.value = vendor.name || vendor.id;
+            const isOriginalVendor = rpCurrentEditingProduct &&
+                String(rpCurrentEditingProduct.vendorId || '').trim().toUpperCase() === vid.toUpperCase();
+            if (vNameInput) vNameInput.value = vendor.name || vendor.id || vNameInput.value;
             if (vSelect) vSelect.value = vendor.id;
-            if (vContactInput) vContactInput.value = vendor.contactPerson || '';
-            if (vPhoneInput) vPhoneInput.value = vendor.phone || vendor.email || '';
-            if (vGroupInput) vGroupInput.value = vendor.group || '';
+            if (vContactInput) vContactInput.value = vendor.contactPerson || (isOriginalVendor ? vContactInput.value : '');
+            if (vPhoneInput) vPhoneInput.value = vendor.phone || vendor.email || (isOriginalVendor ? vPhoneInput.value : '');
+            if (vGroupInput) vGroupInput.value = vendor.group || (isOriginalVendor ? vGroupInput.value : '');
             if (paymentTermsSelect && vendor.paymentTerms) paymentTermsSelect.value = vendor.paymentTerms;
         }
         const vname = vNameInput ? vNameInput.value.trim() : '';
@@ -1895,26 +1977,35 @@
             return;
         }
 
-        const categoryIds = Array.from({ length: 8 }, function(_, index) {
+        const categoryLevels = releasedProductCategoryValuesFromForm();
+        const resolvedCategoryIds = Array.from({ length: 8 }, function(_, index) {
             const select = document.getElementById(`rpFormCategory${index + 1}`);
-            return select ? select.value : '';
-        });
-        const categoryLevels = categoryIds.map(function(categoryId) {
             const category = releasedProductCategories.find(function(item) {
-                return item.categoryId === categoryId;
+                return item.categoryId === (select && select.value);
             });
-            return category ? category.sourceValue : '';
+            return category ? category.categoryId : '';
         });
+        const preservesUnresolvedSavedCategories = !rpIsNewMode &&
+            categoryLevels.some(function(value, index) {
+                return value && !resolvedCategoryIds[index];
+            }) &&
+            categoryLevels.every(function(value, index) {
+                return value === (rpOriginalEditingCategoryValues[index] || '');
+            });
+        const categoryIds = preservesUnresolvedSavedCategories
+            ? Array(8).fill('')
+            : resolvedCategoryIds;
         const isAppsScript = typeof google !== 'undefined' && google.script && google.script.run;
-        if (isAppsScript && !releasedProductCategories.length) {
+        if (isAppsScript && !releasedProductCategories.length && !preservesUnresolvedSavedCategories) {
             if (typeof showToast === 'function') showToast('Chưa tải được danh mục từ Query result. Vui lòng tải lại trước khi lưu.', 'error');
             switchReleasedProductTab(1);
             return;
         }
-        if (isAppsScript && (!categoryIds[0] || !categoryIds[1])) {
+        if (isAppsScript && (!categoryLevels[0] || !categoryLevels[1] ||
+            (!preservesUnresolvedSavedCategories && (!categoryIds[0] || !categoryIds[1])))) {
             if (typeof showToast === 'function') showToast('Vui lòng chọn Category Level 1 và Level 2.', 'error');
             switchReleasedProductTab(1);
-            document.getElementById(!categoryIds[0] ? 'rpFormCategory1' : 'rpFormCategory2').focus();
+            document.getElementById(!categoryLevels[0] ? 'rpFormCategory1' : 'rpFormCategory2').focus();
             return;
         }
         const selectedPurchaseUnit = document.getElementById('rpFormPurchaseUnit').value.trim();

@@ -29,64 +29,33 @@ const PARTNER_SHEET_HEADERS_ = [
   'UpdatedAt'           // Cập nhật cuối
 ];
 
-const SEED_DEFAULT_PARTNERS_ = [
-  [
-    1, 'NCC001', 'Công ty TNHH Thực Phẩm Tân Nam (Teisseire France)', 'NCC',
-    'Syrup & Đồ uống pha chế', '0302821199', 'Mr. Jean-Luc / Anh Tuấn',
-    '02838234567', 'order@tannamfood.vn', '45 Lê Duẩn, P. Bến Nghé, Quận 1',
-    'TP. Hồ Chí Minh', '0071001234567', 'Vietcombank - CN TP.HCM',
-    'Net 30', 500000000, 30, '331', 'ACTIVE', 'Nhà phân phối độc quyền Teisseire tại VN',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'NCC002', 'Công ty Fonterra Brands Việt Nam (Anchor NZ)', 'NCC',
-    'Bơ sữa & Phô mai tươi', '0304958123', 'Chị Lan Phương',
-    '02839101234', 'sales@fonterra.vn', 'Tòa nhà Bitexco, 2 Hải Triều, Bến Nghé, Q1',
-    'TP. Hồ Chí Minh', '0011009876543', 'Vietcombank - Sở Giao Dịch',
-    'Net 15', 300000000, 15, '331', 'ACTIVE', 'Cung cấp bơ Anchor & whipping cream',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'NCC003', 'Công ty TNHH Phân Phối Sành Điệu (Barilla & Gourmet)', 'NCC',
-    'Mì Ý, Sốt & Đồ hộp Âu', '0305889922', 'Anh Minh',
-    '02837401122', 'contact@sanhdieu.com.vn', '12 Thảo Điền, TP. Thủ Đức',
-    'TP. Hồ Chí Minh', '19033456789012', 'Techcombank - CN Thảo Điền',
-    'COD', 100000000, 0, '331', 'ACTIVE', 'Nhập khẩu trực tiếp Barilla Ý',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'KH001', 'Khách Vãng Lai / Bán Lẻ', 'KHACH_HANG',
-    'Khách lẻ quầy', '', 'Khách lẻ',
-    '', '', 'Tại quầy thu ngân các chi nhánh Annam',
-    'Toàn quốc', '', '',
-    'Thanh toán ngay', 0, 0, '131', 'ACTIVE', 'Khách hàng cá nhân mua trực tiếp',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'KH002', 'Nhà Hàng Pizza 4P\'s - CN Hai Bà Trưng', 'KHACH_HANG',
-    'Khách buôn Horeca F&B', '0105829144', 'Bếp trưởng Pierre',
-    '02439361111', 'kitchen@pizza4ps.com', '24 Lý Quốc Sư, Hoàn Kiếm',
-    'Hà Nội', '0021004567890', 'Vietcombank - CN Hà Nội',
-    'Net 30', 150000000, 30, '131', 'ACTIVE', 'Hợp đồng cung cấp phô mai & rượu vang cao cấp',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'KH003', 'Khách Sạn Sofitel Legend Metropole Hanoi', 'KHACH_HANG',
-    'Khách sạn 5 sao cao cấp', '0100108922', 'Ms. Thu Hà (Purchasing Manager)',
-    '02438266919', 'purchase@metropole.com', '15 Ngô Quyền, Tràng Tiền, Hoàn Kiếm',
-    'Hà Nội', '0011001122334', 'Vietcombank - Sở Giao Dịch',
-    'Net 60', 300000000, 60, '131', 'ACTIVE', 'Hợp đồng cung ứng thực phẩm nhập khẩu năm 2026',
-    'System', '2026-01-01', '2026-01-01'
-  ],
-  [
-    1, 'DT001', 'Công ty CP Giao Hàng Nhanh (GHN Logistics)', 'CA_HAI',
-    'Đối tác Vận chuyển & Giao nhận', '0312527294', 'Điều phối viên Kho Vận',
-    '1900636677', 'ops@ghn.vn', 'Kho tổng Tân Bình, TP. Hồ Chí Minh',
-    'TP. Hồ Chí Minh', '110002837465', 'VietinBank - CN TP.HCM',
-    'Net 15', 50000000, 15, '331', 'ACTIVE', 'Đối tác vận chuyển điều chuyển kho & giao hàng đại lý',
-    'System', '2026-01-01', '2026-01-01'
-  ]
-];
+const SEED_DEFAULT_PARTNERS_ = [];
+
+function partnersIsLegacySeedRow_(code, name, createdBy, address) {
+  var c = String(code || '').trim().toUpperCase();
+  var n = String(name || '').trim().toLowerCase();
+  var cb = String(createdBy || '').trim().toLowerCase();
+  var addr = String(address || '').trim().toLowerCase();
+  var seedCodes = {
+    'NCC001': true, 'NCC002': true, 'NCC003': true, 'NCC004': true, 'NCC005': true, 'NCC006': true,
+    'KH001': true, 'KH002': true, 'KH003': true, 'DT001': true
+  };
+  if (seedCodes[c]) {
+    if (!cb || cb === 'system') return true;
+    if (n.indexOf('dalat gaps') !== -1 || n.indexOf('tân nam') !== -1 || n.indexOf('teisseire') !== -1 ||
+        n.indexOf('fonterra') !== -1 || n.indexOf('barilla') !== -1 || n.indexOf('sành điệu') !== -1 ||
+        n.indexOf('lactalis') !== -1 || n.indexOf('red apron') !== -1 || n.indexOf('vissan') !== -1 ||
+        n.indexOf('maison marou') !== -1 || n.indexOf('pizza 4p') !== -1 || n.indexOf('metropole') !== -1 ||
+        n.indexOf('giao hàng nhanh') !== -1 || n.indexOf('ghn logistics') !== -1 || n.indexOf('khách vãng lai') !== -1) {
+      return true;
+    }
+    if (addr.indexOf('45 lê duẩn') !== -1 || addr.indexOf('bitexco') !== -1 || addr.indexOf('12 thảo điền') !== -1 ||
+        addr.indexOf('kho tổng tân bình') !== -1) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function partnersGetSpreadsheet_() {
   if (typeof getPurchaseSpreadsheet_ === 'function') {
@@ -120,63 +89,195 @@ function partnersEnsureSheet_(createMissing) {
   return sheet;
 }
 
+function partnersExtractMasterVendors_() {
+  var vendors = [];
+  try {
+    var sheet = null;
+    if (typeof getMasterSpreadsheet === 'function') {
+      var masterSs = getMasterSpreadsheet();
+      if (masterSs) {
+        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
+        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Query result') || masterSs.getSheetByName('query result');
+      }
+    }
+    if (!sheet && typeof getMasterDataSheet_ === 'function') {
+      sheet = getMasterDataSheet_();
+    }
+    if (!sheet) {
+      var ss = partnersGetSpreadsheet_();
+      if (ss) {
+        var sheetName2 = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
+        sheet = ss.getSheetByName(sheetName2) || ss.getSheetByName('Query result') || ss.getSheetByName('query result');
+      }
+    }
+    if (!sheet || sheet.getLastRow() < 2) return vendors;
+
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) {
+      return String(h || '').trim().toLowerCase();
+    });
+
+    var vidIdx = headers.indexOf('vendor id');
+    if (vidIdx === -1) vidIdx = headers.indexOf('mã ncc');
+    if (vidIdx === -1) vidIdx = headers.indexOf('vendor code');
+    if (vidIdx === -1 && lastCol > 37) vidIdx = 37; // Cột AL (0-based 37)
+
+    var vnameIdx = headers.indexOf('vendor name');
+    if (vnameIdx === -1) vnameIdx = headers.indexOf('tên ncc');
+    if (vnameIdx === -1) vnameIdx = headers.indexOf('nhà cung cấp');
+    if (vnameIdx === -1 && lastCol > 38) vnameIdx = 38; // Cột AM (0-based 38)
+
+    var vgrpCodeIdx = headers.indexOf('vendor group');
+    if (vgrpCodeIdx === -1 && lastCol > 39) vgrpCodeIdx = 39; // Cột AN (0-based 39)
+    var vgrpNameIdx = headers.lastIndexOf('vendor group');
+    if (vgrpNameIdx === vgrpCodeIdx && lastCol > 40) vgrpNameIdx = 40; // Cột AO (0-based 40)
+
+    if (vidIdx === -1 && vnameIdx === -1) return vendors;
+
+    var isInvalidToken = function(val) {
+      var s = String(val || '').trim().toLowerCase();
+      return !s || s === 'undefined' || s === 'null' || s === 'na' || s === 'n/a' || s === '#n/a' || s === '-';
+    };
+
+    var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var seen = {};
+    for (var i = 0; i < data.length; i++) {
+      var row = data[i];
+      var vid = vidIdx >= 0 ? String(row[vidIdx] || '').trim() : '';
+      var vname = vnameIdx >= 0 ? String(row[vnameIdx] || '').trim() : '';
+      var vgrpCode = vgrpCodeIdx >= 0 ? String(row[vgrpCodeIdx] || '').trim() : '';
+      var vgrpName = vgrpNameIdx >= 0 ? String(row[vgrpNameIdx] || '').trim() : '';
+      if (isInvalidToken(vid)) vid = '';
+      if (isInvalidToken(vname)) vname = '';
+      if (isInvalidToken(vgrpCode)) vgrpCode = '';
+      if (isInvalidToken(vgrpName)) vgrpName = '';
+      if (!vid && !vname) continue;
+      if (!vid) vid = vname;
+      if (!vname) vname = vid;
+      var key = vid.toUpperCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      var groupLabel = (vgrpCode && vgrpName && vgrpCode !== vgrpName)
+        ? (vgrpCode + ' - ' + vgrpName)
+        : (vgrpName || vgrpCode || 'Nhà cung cấp (Query result)');
+      vendors.push({
+        code: vid,
+        name: vname,
+        type: 'NCC',
+        group: groupLabel,
+        taxId: '',
+        contactPerson: '',
+        phone: '',
+        email: '',
+        address: '',
+        city: '',
+        bankAccount: '',
+        bankName: '',
+        paymentTerms: 'NET30',
+        creditLimit: 0,
+        debtTermDays: 30,
+        accountCode: '331',
+        status: 'ACTIVE',
+        note: 'Đồng bộ từ Danh mục sản phẩm (Query result)'
+      });
+    }
+  } catch (e) {}
+  return vendors;
+}
+
 function partnersGetMasterData(token, filterType) {
   try {
     var sheet = partnersEnsureSheet_(true);
-    if (!sheet) {
-      return { success: false, code: 'NO_SHEET', message: 'Không thể truy cập bảng Partners.' };
-    }
-    var lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
-      return { success: true, message: 'Danh sách đối tác trống.', data: [] };
-    }
-
-    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(h) {
-      return String(h || '').trim();
-    });
-
-    var rows = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
     var filter = String(filterType || 'ALL').toUpperCase().trim();
     var result = [];
+    var seenCodes = {};
 
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      var code = String(r[headers.indexOf('PartnerCode')] || '').trim();
-      var name = String(r[headers.indexOf('PartnerName')] || '').trim();
-      if (!code && !name) continue;
+    // 1. Nạp danh sách Nhà cung cấp thực tế từ Master Data (Query result)
+    var masterVendors = (filter === 'ALL' || filter === 'NCC' || filter === 'CA_HAI') ? partnersExtractMasterVendors_() : [];
 
-      var type = String(r[headers.indexOf('PartnerType')] || 'CA_HAI').toUpperCase().trim();
-      var status = String(r[headers.indexOf('Status')] || 'ACTIVE').toUpperCase().trim();
+    // Ưu tiên đưa danh sách Nhà cung cấp thực tế từ Query result lên trước
+    for (var m = 0; m < masterVendors.length; m++) {
+      var mv = masterVendors[m];
+      var mvKey = String(mv.code || '').toUpperCase();
+      if (!mvKey || seenCodes[mvKey]) continue;
+      seenCodes[mvKey] = true;
+      result.push(mv);
+    }
 
-      // Filter by type: NCC, KHACH_HANG, or ALL
-      if (filter === 'NCC' && type !== 'NCC' && type !== 'CA_HAI') continue;
-      if ((filter === 'KHACH_HANG' || filter === 'CUSTOMER') && type !== 'KHACH_HANG' && type !== 'CA_HAI') continue;
-
-      result.push({
-        code: code,
-        name: name,
-        type: type,
-        group: String(r[headers.indexOf('PartnerGroup')] || '').trim(),
-        taxId: String(r[headers.indexOf('TaxId')] || '').trim(),
-        contactPerson: String(r[headers.indexOf('ContactPerson')] || '').trim(),
-        phone: String(r[headers.indexOf('Phone')] || '').trim(),
-        email: String(r[headers.indexOf('Email')] || '').trim(),
-        address: String(r[headers.indexOf('Address')] || '').trim(),
-        city: String(r[headers.indexOf('City')] || '').trim(),
-        bankAccount: String(r[headers.indexOf('BankAccount')] || '').trim(),
-        bankName: String(r[headers.indexOf('BankName')] || '').trim(),
-        paymentTerms: String(r[headers.indexOf('PaymentTerms')] || 'COD').trim(),
-        creditLimit: Number(r[headers.indexOf('CreditLimit')] || 0) || 0,
-        debtTermDays: Number(r[headers.indexOf('DebtTermDays')] || 0) || 0,
-        accountCode: String(r[headers.indexOf('AccountCode')] || (type === 'NCC' ? '331' : '131')).trim(),
-        status: status,
-        note: String(r[headers.indexOf('Note')] || '').trim()
+    if (sheet && sheet.getLastRow() >= 2) {
+      var lastRow = sheet.getLastRow();
+      var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(h) {
+        return String(h || '').trim();
       });
+
+      var rows = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+      var createdByIdx = headers.indexOf('CreatedBy');
+      var addressIdx = headers.indexOf('Address');
+
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var code = String(r[headers.indexOf('PartnerCode')] || '').trim();
+        var name = String(r[headers.indexOf('PartnerName')] || '').trim();
+        if (!code && !name) continue;
+
+        var type = String(r[headers.indexOf('PartnerType')] || 'CA_HAI').toUpperCase().trim();
+        var status = String(r[headers.indexOf('Status')] || 'ACTIVE').toUpperCase().trim();
+        var createdBy = createdByIdx >= 0 ? String(r[createdByIdx] || '').trim() : '';
+        var addressVal = addressIdx >= 0 ? String(r[addressIdx] || '').trim() : '';
+
+        // Loại bỏ toàn bộ các dòng dữ liệu giả lập / mẫu cũ (NCC001..NCC006, KH001..KH003, DT001)
+        if (partnersIsLegacySeedRow_(code, name, createdBy, addressVal)) {
+          continue;
+        }
+
+        // Filter by type: NCC, KHACH_HANG, or ALL
+        if (filter === 'NCC' && type !== 'NCC' && type !== 'CA_HAI') continue;
+        if ((filter === 'KHACH_HANG' || filter === 'CUSTOMER') && type !== 'KHACH_HANG' && type !== 'CA_HAI') continue;
+
+        var codeKey = code.toUpperCase();
+        if (codeKey && seenCodes[codeKey]) {
+          // Bổ sung thông tin liên hệ/địa chỉ/MST cho NCC đã có từ Query result
+          for (var k = 0; k < result.length; k++) {
+            if (String(result[k].code || '').toUpperCase() === codeKey) {
+              result[k].taxId = String(r[headers.indexOf('TaxId')] || result[k].taxId || '').trim();
+              result[k].contactPerson = String(r[headers.indexOf('ContactPerson')] || result[k].contactPerson || '').trim();
+              result[k].phone = String(r[headers.indexOf('Phone')] || result[k].phone || '').trim();
+              result[k].email = String(r[headers.indexOf('Email')] || result[k].email || '').trim();
+              result[k].address = addressVal || result[k].address || '';
+              break;
+            }
+          }
+          continue;
+        }
+        if (codeKey) seenCodes[codeKey] = true;
+
+        result.push({
+          code: code,
+          name: name,
+          type: type,
+          group: String(r[headers.indexOf('PartnerGroup')] || '').trim(),
+          taxId: String(r[headers.indexOf('TaxId')] || '').trim(),
+          contactPerson: String(r[headers.indexOf('ContactPerson')] || '').trim(),
+          phone: String(r[headers.indexOf('Phone')] || '').trim(),
+          email: String(r[headers.indexOf('Email')] || '').trim(),
+          address: addressVal,
+          city: String(r[headers.indexOf('City')] || '').trim(),
+          bankAccount: String(r[headers.indexOf('BankAccount')] || '').trim(),
+          bankName: String(r[headers.indexOf('BankName')] || '').trim(),
+          paymentTerms: String(r[headers.indexOf('PaymentTerms')] || 'COD').trim(),
+          creditLimit: Number(r[headers.indexOf('CreditLimit')] || 0) || 0,
+          debtTermDays: Number(r[headers.indexOf('DebtTermDays')] || 0) || 0,
+          accountCode: String(r[headers.indexOf('AccountCode')] || (type === 'NCC' ? '331' : '131')).trim(),
+          status: status,
+          note: String(r[headers.indexOf('Note')] || '').trim()
+        });
+      }
     }
 
     return {
       success: true,
-      message: 'Đã nạp ' + result.length + ' đối tác từ CSDL nguồn Partners.',
+      message: 'Đã nạp ' + result.length + ' nhà cung cấp / đối tác từ Query result.',
       data: result
     };
   } catch (err) {

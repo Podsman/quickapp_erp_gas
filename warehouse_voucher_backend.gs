@@ -419,7 +419,7 @@ function warehouseVoucherType_(action) {
 
 function warehouseVoucherIsSensitive_(voucher) {
   return !!voucher.ReversedFromVoucherId ||
-    ['TRANSFER', 'ADJUSTMENT', 'STOCKTAKE'].includes(String(voucher.Type || '').toUpperCase());
+    ['ADJUSTMENT', 'STOCKTAKE'].includes(String(voucher.Type || '').toUpperCase());
 }
 
 function warehouseVoucherIsManager_(actor) {
@@ -439,24 +439,27 @@ function warehouseVoucherNormalizeLines_(type, items) {
   if (!Array.isArray(items) || items.length < 1 || items.length > 1000) {
     throw new Error('VALIDATION: Chứng từ phải có từ 1 đến 1000 dòng hàng.');
   }
-  var seen = {};
-  return items.map(function(item) {
+  var seenIndex = {};
+  var mergedLines = [];
+  var isAdjustment = (type === 'ADJUSTMENT' || type === 'MOVEMENT_JOURNAL' || type === 'MJ');
+
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
     var code = String(item && (item.code || item.itemNumber) || '').trim();
     var name = String(item && (item.name || item.nameVn) || '').trim();
     var unit = String(item && item.unit || '').trim();
     var note = String(item && item.note || '').trim();
     var price = item && item.price !== undefined ? Number(item.price) : 0;
     var quantity;
+    var signedDelta = 0;
     var ledgerAction = type;
     if (!code || !name || !isFinite(price) || price < 0) {
       throw new Error('VALIDATION: Dòng hàng thiếu mã/tên hoặc đơn giá không hợp lệ.');
     }
-    var duplicateKey = code.toUpperCase();
-    if (seen[duplicateKey]) throw new Error('VALIDATION: Mã hàng bị lặp trong chứng từ.');
-    seen[duplicateKey] = true;
-    if (type === 'ADJUSTMENT' || type === 'MOVEMENT_JOURNAL' || type === 'MJ') {
+    if (isAdjustment) {
       var delta = Number(item.delta !== undefined ? item.delta : item.quantity);
       if (!isFinite(delta) || delta === 0) throw new Error('VALIDATION: Chênh lệch điều chỉnh phải là số hữu hạn khác 0.');
+      signedDelta = delta;
       quantity = Math.abs(delta);
       ledgerAction = delta > 0 ? 'IMPORT' : 'EXPORT';
     } else {
@@ -465,7 +468,28 @@ function warehouseVoucherNormalizeLines_(type, items) {
         throw new Error('VALIDATION: Số lượng phải là số hữu hạn lớn hơn 0.');
       }
     }
-    return {
+
+    var duplicateKey = code.toUpperCase();
+    // Tự động cộng dồn theo mã sản phẩm nếu trùng mã trong cùng chứng từ
+    if (Object.prototype.hasOwnProperty.call(seenIndex, duplicateKey)) {
+      var existing = mergedLines[seenIndex[duplicateKey]];
+      if (isAdjustment) {
+        var combinedDelta = (existing._signedDelta || 0) + signedDelta;
+        existing._signedDelta = combinedDelta;
+        existing.quantity = Math.abs(combinedDelta);
+        existing.ledgerAction = combinedDelta >= 0 ? 'IMPORT' : 'EXPORT';
+      } else {
+        existing.quantity = Number(existing.quantity || 0) + quantity;
+      }
+      if (!existing.price && price > 0) existing.price = price;
+      if (note && (!existing.note || existing.note.indexOf(note) === -1)) {
+        existing.note = existing.note ? (existing.note + '; ' + note) : note;
+      }
+      continue;
+    }
+
+    seenIndex[duplicateKey] = mergedLines.length;
+    mergedLines.push({
       lineId: Utilities.getUuid(),
       code: code,
       name: name,
@@ -476,9 +500,86 @@ function warehouseVoucherNormalizeLines_(type, items) {
       ledgerAction: ledgerAction,
       snapshotQty: null,
       actualQty: null,
-      variance: null
-    };
+      variance: null,
+      _signedDelta: signedDelta
+    });
+  }
+
+  return mergedLines.filter(function(line) {
+    delete line._signedDelta;
+    return Number(line.quantity || 0) > 0;
   });
+}
+
+function warehouseValidateLinesVendorMatch_(type, partnerCode, partnerName, lines) {
+  if (type !== 'IMPORT' && type !== 'EXPORT') return;
+  var pCode = String(partnerCode || '').trim().toLowerCase();
+  var pName = String(partnerName || '').trim().toLowerCase();
+  if (!pCode && !pName) return;
+  if (pName === 'khách vãng lai / ncc' || pName === 'khách vãng lai') return;
+
+  try {
+    var sheet = null;
+    if (typeof getMasterSpreadsheet === 'function') {
+      var masterSs = getMasterSpreadsheet();
+      if (masterSs) {
+        var sheetName = (typeof SHEET_DATA !== 'undefined' && SHEET_DATA) ? SHEET_DATA : 'Query result';
+        sheet = masterSs.getSheetByName(sheetName) || masterSs.getSheetByName('Query result') || masterSs.getSheetByName('query result');
+      }
+    }
+    if (!sheet && typeof getMasterDataSheet_ === 'function') {
+      sheet = getMasterDataSheet_();
+    }
+    if (!sheet || sheet.getLastRow() < 2) return;
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) {
+      return String(h || '').trim().toLowerCase();
+    });
+    var vidIdx = headers.indexOf('vendor id');
+    if (vidIdx === -1 && lastCol > 37) vidIdx = 37;
+    var vnameIdx = headers.indexOf('vendor name');
+    if (vnameIdx === -1 && lastCol > 38) vnameIdx = 38;
+    if (vidIdx === -1 && vnameIdx === -1) return;
+
+    var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var prodVendorMap = {};
+    var knownVendors = {};
+    for (var i = 0; i < data.length; i++) {
+      var row = data[i];
+      var rawId = String(row[0] || '').trim().replace(/^0+/, '').toUpperCase();
+      var fullId = String(row[0] || '').trim().toUpperCase();
+      var vid = vidIdx >= 0 ? String(row[vidIdx] || '').trim() : '';
+      var vname = vnameIdx >= 0 ? String(row[vnameIdx] || '').trim() : '';
+      if (!vid && !vname) continue;
+      if (vid) knownVendors[vid.toLowerCase()] = true;
+      if (vname) knownVendors[vname.toLowerCase()] = true;
+      var info = { vid: vid, vname: vname };
+      if (rawId) prodVendorMap[rawId] = info;
+      if (fullId) prodVendorMap[fullId] = info;
+    }
+
+    // Chỉ kiểm tra khi đối tác được chọn là một NCC có trong Master Data
+    var isKnownVendor = (pCode && knownVendors[pCode]) || (pName && knownVendors[pName]);
+    if (!isKnownVendor) return;
+
+    for (var j = 0; j < lines.length; j++) {
+      var line = lines[j];
+      var c1 = String(line.code || '').trim().toUpperCase();
+      var c2 = c1.replace(/^0+/, '');
+      var pv = prodVendorMap[c1] || prodVendorMap[c2];
+      if (!pv) continue;
+      var matchVid = pCode && pv.vid && pv.vid.toLowerCase() === pCode;
+      var matchVname = pName && pv.vname && pv.vname.toLowerCase() === pName;
+      if (!matchVid && !matchVname) {
+        throw new Error('VALIDATION: Mã hàng [' + line.code + '] thuộc NCC [' + (pv.vid ? pv.vid + ' - ' : '') + (pv.vname || '') + '], không thuộc NCC đã chọn [' + (partnerCode || partnerName) + '].');
+      }
+    }
+  } catch (err) {
+    if (err && String(err.message || '').indexOf('VALIDATION:') === 0) {
+      throw err;
+    }
+  }
 }
 
 function warehouseNormalizeDateString_(rawDate) {
@@ -555,6 +656,8 @@ function warehouseVoucherNormalizePayload_(actor, payload) {
   var validStatuses = ['DRAFT', 'CONFIRMED', 'SHIPPED', 'RECEIVED', 'POSTED', 'COMPLETED', 'CANCELLED', 'RETURNED', 'PENDING_APPROVAL'];
   var reqStatus = String(payload.status || 'DRAFT').toUpperCase().trim();
   var normalizedStatus = validStatuses.includes(reqStatus) ? reqStatus : 'DRAFT';
+  var normalizedLines = warehouseVoucherNormalizeLines_(type, payload.items);
+  warehouseValidateLinesVendorMatch_(type, payload.partnerCode, payload.partnerName || payload.partner, normalizedLines);
   return {
     voucherNumber: voucherNumber,
     type: type,
@@ -564,7 +667,7 @@ function warehouseVoucherNormalizePayload_(actor, payload) {
     partner: String(payload.partner || payload.buyer || '').trim(),
     reason: String(payload.reason || payload.note || '').trim(),
     status: normalizedStatus,
-    lines: warehouseVoucherNormalizeLines_(type, payload.items)
+    lines: normalizedLines
   };
 }
 
@@ -1459,7 +1562,7 @@ function warehouseVoucherTransition(token, request) {
         return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'SEGREGATION_OF_DUTIES', 'Người lập không được tự duyệt phiếu của mình.'));
       }
     } else if (action === 'POST') {
-      if (warehouseVoucherIsSensitive_(record) || !['DRAFT', 'CONFIRMED', 'SHIPPED', 'RECEIVED'].includes(String(record.Status))) {
+      if (warehouseVoucherIsSensitive_(record) || !['DRAFT', 'RETURNED', 'PENDING_APPROVAL', 'CONFIRMED', 'SHIPPED', 'RECEIVED'].includes(String(record.Status))) {
         return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ này không được ghi trực tiếp hoặc không ở trạng thái hợp lệ để ghi sổ.'));
       }
       if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
@@ -1544,10 +1647,49 @@ function warehouseVoucherBuildLedgerRows_(actor, record, operation, lines) {
   return { rows: rows, expected: expected };
 }
 
+function warehouseVoucherValidateTransferStock_(record, lines) {
+  if (String(record.Type) !== 'TRANSFER') return;
+  var sourceBranch = String(record.SourceBranch || '').trim().toUpperCase();
+  if (!sourceBranch) return;
+  var ss = getPurchaseSpreadsheet_();
+  var logData = warehouseLedgerDataForScope_(ss, sourceBranch);
+  var stockMap = {};
+  if (Array.isArray(logData) && logData.length > 1) {
+    for (var i = 1; i < logData.length; i++) {
+      var row = logData[i];
+      var rowBranch = String(row[7] || '').trim().toUpperCase();
+      if (rowBranch !== sourceBranch) continue;
+      var code = String(row[2] || '').trim().toUpperCase();
+      if (!code) continue;
+      var action = String(row[1] || '').trim().toUpperCase();
+      var qty = Number(row[5]) || 0;
+      var status = String(row[11] || '').trim().toUpperCase();
+      if (!stockMap[code]) stockMap[code] = 0;
+      if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
+        stockMap[code] += qty;
+      } else if (action === 'EXPORT') {
+        stockMap[code] -= qty;
+      } else if (action === 'TRANSFER_OUT' &&
+                 (status === 'DONE' || status === 'COMPLETED' || status === 'HOÀN THÀNH' || status === 'POSTED')) {
+        stockMap[code] -= qty;
+      }
+    }
+  }
+  lines.forEach(function(line) {
+    var codeKey = String(line.code || '').trim().toUpperCase();
+    var reqQty = Math.abs(Number(line.quantity) || 0);
+    var availQty = Number(stockMap[codeKey] || 0);
+    if (reqQty > availQty) {
+      throw new Error('VALIDATION: Kho nguồn [' + sourceBranch + '] không đủ tồn kho cho mã [' + line.code + '] (Tồn hiện tại: ' + availQty + ', Yêu cầu chuyển: ' + reqQty + ').');
+    }
+  });
+}
+
 function warehouseVoucherPost_(sheets, actor, record, operation, action) {
   var fromStatus = String(record.Status);
   var now = new Date();
   var lines = warehouseVoucherLineRecords_(sheets, record.Id);
+  warehouseVoucherValidateTransferStock_(record, lines);
   var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
   operation.ExpectedLedgerLineIds = JSON.stringify(posting.expected);
   operation.VoucherId = record.Id;

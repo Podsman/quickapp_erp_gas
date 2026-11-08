@@ -1,92 +1,198 @@
-<!-- JAVASCRIPT MODULE: BOM Recipes Configuration & Hamper Schedule -->
+<!-- JAVASCRIPT MODULE: BOM Recipes Configuration & Hamper Schedule - FULLSCREEN ERP COCKPIT -->
 <script>
-// --- PHẦN 1: QUẢN LÝ CẤU HÌNH ĐỊNH LƯỢNG MÓN (BOM TREE VIEW & RECIPES) ---
+// ==========================================================================
+// PHẦN 1: QUẢN LÝ CẤU HÌNH ĐỊNH LƯỢNG MÓN (BOM RECIPES & MASTER-DETAIL ERP COCKPIT)
+// ==========================================================================
 var currentBOMList = [];
 var currentBOMWarehouseScope = '';
+var currentBOMSelectedParent = '';
 
 function openBOMModal(festiveWarehouseCode) {
     currentBOMWarehouseScope = String(festiveWarehouseCode || '').trim().toUpperCase();
+    currentBOMSelectedParent = '';
     var oldModal = document.getElementById('bomConfigModal');
     if (oldModal) oldModal.remove();
 
     var html = `
-    <div id="bomConfigModal" class="fixed inset-0 z-[20050] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]" style="display:flex;">
-        <div class="bg-white rounded-2xl shadow-2xl flex flex-col w-full max-w-4xl max-h-[92vh] border border-slate-200 overflow-hidden">
+    <div id="bomConfigModal" class="modal-overlay erp-fullscreen-modal fixed inset-0 z-[100140] w-screen h-screen overflow-hidden flex flex-col bg-slate-900/60 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]" style="display:flex;">
+        <div class="bg-slate-100 flex flex-col w-full max-w-full h-full max-h-full overflow-hidden min-w-0 rounded-none border-0 shadow-none">
             
-            <!-- Header -->
-            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 shrink-0">
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center text-lg shrink-0">
+            <!-- ERP Fullscreen Header -->
+            <header class="px-4 sm:px-6 py-3 border-b border-slate-200 flex items-center justify-between bg-white shrink-0 shadow-xs flex-wrap gap-2.5 min-w-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-700 text-white flex items-center justify-center text-lg shrink-0 shadow-sm">
                         <i class="fa-solid fa-layer-group"></i>
                     </div>
-                    <div>
-                        <h3 class="font-black text-base text-slate-800 uppercase tracking-tight flex items-center gap-2">
-                            CẤU HÌNH ĐỊNH MỨC GIỎ QUÀ / COMBO (BOM RECIPES)
-                            ${currentBOMWarehouseScope ? `<span class="ml-2 rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[10px] font-extrabold uppercase">${currentBOMWarehouseScope}</span>` : ''}
-                        </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">Thiết lập công thức thành phần, giá vốn ước tính và kiểm soát năng lực đóng gói</p>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h2 class="text-base sm:text-lg font-black text-slate-800 tracking-tight uppercase truncate">
+                                Cấu Hình Định Mức Giỏ Quà / Combo (BOM Recipes)
+                            </h2>
+                            <span class="rounded-full bg-indigo-100 text-indigo-800 px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0">Toàn Màn Hình</span>
+                            ${currentBOMWarehouseScope ? `<span class="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[10px] font-mono font-extrabold uppercase shrink-0 border border-emerald-200"><i class="fa-solid fa-warehouse mr-1"></i>${currentBOMWarehouseScope}</span>` : '<span class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-[10px] font-bold uppercase shrink-0 border border-slate-200">Đa Kho / Toàn Hệ Thống</span>'}
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5 truncate">Thiết lập công thức thành phần (Bill of Materials), kiểm soát năng lực đóng gói và tự động trừ tồn kho linh kiện</p>
                     </div>
                 </div>
-                <button type="button" onclick="closeBOMModal()" class="w-9 h-9 flex items-center justify-center rounded-xl border border-slate-200 hover:bg-slate-200 text-slate-500 transition cursor-pointer">
-                    <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
-            </div>
-
-            <!-- Top Inputs & KPI Ribbon -->
-            <div class="p-4 bg-white border-b border-slate-200 shrink-0 space-y-3">
-                <div class="flex flex-col sm:flex-row items-end gap-3">
-                    <div class="flex-1 w-full">
-                        <label class="text-xs font-bold text-slate-700 mb-1 block">MÃ COMBO / GÓI GIỎ QUÀ (CHA)</label>
-                        <div class="relative">
-                            <i class="fa-solid fa-box-open absolute left-3 top-2.5 text-slate-400"></i>
-                            <input type="text" id="bomParent" class="w-full pl-9 pr-3 py-2 border rounded-xl bg-slate-50 border-slate-300 text-slate-800 font-mono font-bold text-indigo-700 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none transition text-sm" placeholder="VD: GIO-XUAN-2026 hoặc COMBO-NHU-Y">
-                        </div>
-                    </div>
-                    <button type="button" onclick="resetBOMForm()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs h-[40px] border border-slate-300 transition flex items-center gap-1.5 cursor-pointer" title="Làm mới form nhập mã mới">
-                        <i class="fa-solid fa-rotate"></i> Tạo Mã Mới
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" onclick="resetBOMForm()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs" title="Tạo mã combo mới">
+                        <i class="fa-solid fa-plus-circle text-indigo-600"></i>
+                        <span>Tạo Mã Mới</span>
+                    </button>
+                    <button type="button" onclick="closeBOMModal()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-xmark"></i>
+                        <span>Đóng lại</span>
                     </button>
                 </div>
+            </header>
 
-                <!-- Add Child Component Row -->
-                <div class="grid grid-cols-12 gap-3 items-end bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300">
-                    <div class="col-span-6 sm:col-span-7">
-                        <label class="text-xs font-bold text-slate-600 mb-1 block">THÀNH PHẦN CON / LINH KIỆN (VẬT TƯ, RƯỢU, BÁNH, HẠT)</label>
-                        <input type="text" id="bomChild" class="w-full px-3 py-2 border rounded-lg bg-white border-slate-300 text-slate-800 font-mono text-xs focus:ring-2 focus:ring-indigo-500 outline-none transition" placeholder="VD: B-DANISA681 hoặc R-CHIVAS18">
+            <!-- Top Summary Ribbon -->
+            <div class="px-4 sm:px-6 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between flex-wrap gap-3 shrink-0">
+                <div class="flex items-center gap-4 flex-wrap text-xs">
+                    <div class="flex items-center gap-2 bg-indigo-50/70 border border-indigo-100 px-3 py-1.5 rounded-xl">
+                        <i class="fa-solid fa-boxes-stacked text-indigo-600"></i>
+                        <span class="text-slate-600 font-semibold">Tổng số Combo:</span>
+                        <b id="bomTotalCombos" class="text-indigo-800 font-black text-sm">0</b>
                     </div>
-                    <div class="col-span-3 sm:col-span-2">
-                        <label class="text-xs font-bold text-slate-600 mb-1 block">SL ĐỊNH MỨC</label>
-                        <input type="number" id="bomQty" min="1" class="w-full px-2 py-2 border rounded-lg bg-white border-slate-300 text-slate-800 font-bold text-center focus:ring-2 focus:ring-indigo-500 outline-none transition text-xs" value="1">
+                    <div class="flex items-center gap-2 bg-purple-50/70 border border-purple-100 px-3 py-1.5 rounded-xl">
+                        <i class="fa-solid fa-puzzle-piece text-purple-600"></i>
+                        <span class="text-slate-600 font-semibold">Tổng linh kiện BOM:</span>
+                        <b id="bomTotalItems" class="text-purple-800 font-black text-sm">0</b>
                     </div>
-                    <div class="col-span-3 sm:col-span-3">
-                        <button type="button" onclick="addBOMEntry()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow transition flex items-center justify-center gap-1.5 h-[38px] text-xs cursor-pointer">
-                            <i class="fa-solid fa-plus text-xs"></i>
-                            <span>Thêm Linh Kiện</span>
-                        </button>
+                    <div class="hidden md:flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-slate-500">
+                        <i class="fa-solid fa-bolt text-amber-500"></i>
+                        <span>Khấu trừ tự động vào thẻ kho khi xác nhận Lệnh Đóng Gói (Packing Order)</span>
                     </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <span class="text-xs text-slate-400 font-medium">ERP Bill of Materials Engine v2.6</span>
                 </div>
             </div>
 
-            <!-- Table of BOM Tree -->
-            <div class="flex-1 overflow-y-auto bg-white custom-scrollbar p-0">
-                <table class="w-full text-xs text-left border-collapse">
-                    <thead class="text-[11px] text-slate-600 uppercase font-bold bg-slate-100 sticky top-0 z-10 border-b border-slate-200">
-                        <tr>
-                            <th class="px-5 py-3 w-[60%]">Cấu trúc định mức (Gói quà cha &rarr; Linh kiện con)</th>
-                            <th class="px-4 py-3 text-center w-[20%]">Số lượng / Giỏ</th>
-                            <th class="px-4 py-3 text-center w-[20%]">Thao tác</th>
-                        </tr>
-                    </thead>
-                    <tbody id="bomTableBody" class="divide-y divide-slate-100 text-slate-700">
-                        <tr><td colspan="3" class="text-center p-8 text-slate-400">Đang tải cấu hình định mức BOM...</td></tr>
-                    </tbody>
-                </table>
+            <!-- Cockpit Two-Column Layout -->
+            <div class="flex-1 overflow-hidden p-3 sm:p-5 flex flex-col min-w-0">
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full min-h-0">
+
+                    <!-- LEFT PANEL: Master Combo Catalog (4 cols) -->
+                    <div class="lg:col-span-4 flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden min-h-0">
+                        <div class="p-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+                            <h3 class="text-xs sm:text-sm font-black uppercase text-slate-800 flex items-center gap-2">
+                                <i class="fa-solid fa-list-check text-indigo-600"></i>
+                                <span>Danh Mục Combo Cha</span>
+                            </h3>
+                            <button type="button" onclick="resetBOMForm()" class="text-indigo-600 hover:text-indigo-800 text-xs font-bold transition flex items-center gap-1 cursor-pointer">
+                                <i class="fa-solid fa-plus text-[10px]"></i> Thêm mới
+                            </button>
+                        </div>
+
+                        <!-- Search Catalog -->
+                        <div class="p-3 border-b border-slate-100 bg-white shrink-0">
+                            <div class="relative">
+                                <i class="fa-solid fa-search absolute left-3 top-2.5 text-slate-400 text-xs"></i>
+                                <input type="text" id="bomCatalogSearch" onkeyup="filterBOMCatalog()" class="w-full pl-8 pr-3 py-1.5 border border-slate-200 bg-slate-50 rounded-xl text-xs font-semibold focus:bg-white focus:border-indigo-500 outline-none transition" placeholder="Tìm theo mã combo hoặc tên giỏ quà...">
+                            </div>
+                        </div>
+
+                        <!-- Combo List -->
+                        <div id="bomCatalogList" class="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1.5 divide-y divide-slate-50">
+                            <div class="text-center py-8 text-slate-400 text-xs">Đang tải danh mục combo...</div>
+                        </div>
+
+                        <!-- Catalog Footer -->
+                        <div class="p-3 bg-slate-50 border-t border-slate-200 text-center text-[11px] text-slate-500 shrink-0">
+                            Nhấp chọn combo để xem và cập nhật công thức chi tiết
+                        </div>
+                    </div>
+
+                    <!-- RIGHT PANEL: BOM Details & Recipe Inputs (8 cols) -->
+                    <div class="lg:col-span-8 flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden min-h-0">
+                        
+                        <!-- Recipe Formulation Toolbar -->
+                        <div class="p-4 border-b border-slate-200 bg-slate-50 shrink-0 space-y-3">
+                            <div class="flex items-center justify-between flex-wrap gap-2">
+                                <div class="text-xs font-black uppercase text-slate-800 flex items-center gap-1.5">
+                                    <i class="fa-solid fa-wand-magic-sparkles text-indigo-600"></i>
+                                    <span>Thiết Lập Thành Phần Cho Combo</span>
+                                </div>
+                                <span class="text-[11px] text-slate-500 font-medium">Nhập mã linh kiện &amp; số lượng định mức rồi nhấn "Thêm Linh Kiện"</span>
+                            </div>
+
+                            <div class="grid grid-cols-12 gap-2.5 items-end">
+                                <!-- Mã combo cha -->
+                                <div class="col-span-12 sm:col-span-4">
+                                    <label class="text-[11px] font-bold text-slate-700 mb-1 block">MÃ COMBO / GÓI GIỎ QUÀ (CHA)</label>
+                                    <div class="relative">
+                                        <i class="fa-solid fa-box-open absolute left-3 top-2.5 text-slate-400 text-xs"></i>
+                                        <input type="text" id="bomParent" class="w-full pl-8 pr-3 py-1.5 border rounded-xl bg-white border-slate-300 text-slate-800 font-mono font-bold text-indigo-700 focus:ring-2 focus:ring-indigo-500 outline-none transition text-xs" placeholder="VD: GIO-XUAN-2026 hoặc COMBO-NHU-Y">
+                                    </div>
+                                </div>
+
+                                <!-- Thành phần con -->
+                                <div class="col-span-8 sm:col-span-5">
+                                    <label class="text-[11px] font-bold text-slate-700 mb-1 block">THÀNH PHẦN CON / LINH KIỆN (VẬT TƯ, RƯỢU, BÁNH, HẠT)</label>
+                                    <div class="relative">
+                                        <i class="fa-solid fa-cube absolute left-3 top-2.5 text-slate-400 text-xs"></i>
+                                        <input type="text" id="bomChild" class="w-full pl-8 pr-3 py-1.5 border rounded-xl bg-white border-slate-300 text-slate-800 font-mono text-xs focus:ring-2 focus:ring-indigo-500 outline-none transition" placeholder="VD: B-DANISA681 hoặc R-CHIVAS18">
+                                    </div>
+                                </div>
+
+                                <!-- Số lượng -->
+                                <div class="col-span-4 sm:col-span-3 flex gap-2">
+                                    <div class="w-1/2">
+                                        <label class="text-[11px] font-bold text-slate-700 mb-1 block">SL / GIỎ</label>
+                                        <input type="number" id="bomQty" min="1" class="w-full px-2 py-1.5 border rounded-xl bg-white border-slate-300 text-slate-800 font-black text-center focus:ring-2 focus:ring-indigo-500 outline-none transition text-xs" value="1">
+                                    </div>
+                                    <div class="w-1/2 flex items-end">
+                                        <button type="button" onclick="addBOMEntry()" class="w-full py-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold rounded-xl shadow-xs transition flex items-center justify-center gap-1 h-[34px] text-xs cursor-pointer active:scale-95" title="Thêm linh kiện vào công thức">
+                                            <i class="fa-solid fa-plus text-xs"></i>
+                                            <span>Thêm</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Table of BOM Tree View -->
+                        <div class="flex-1 overflow-y-auto custom-scrollbar p-0 bg-white">
+                            <table class="w-full text-xs text-left border-collapse">
+                                <thead class="text-[11px] text-slate-600 uppercase font-black bg-slate-100 sticky top-0 z-10 border-b border-slate-200">
+                                    <tr>
+                                        <th class="px-5 py-3 w-[65%]">Cấu Trúc Định Mức (Gói Quà Cha &rarr; Linh Kiện Thành Phần)</th>
+                                        <th class="px-4 py-3 text-center w-[18%]">Số Lượng / Giỏ</th>
+                                        <th class="px-4 py-3 text-center w-[17%]">Thao Tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bomTableBody" class="divide-y divide-slate-100 text-slate-700">
+                                    <tr><td colspan="3" class="text-center p-8 text-slate-400">Đang tải cấu hình định mức BOM...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Right Panel Footer Summary -->
+                        <div class="px-5 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-info-circle text-indigo-500"></i>
+                                <span>Khi thực hiện Đóng Gói Giỏ Quà, tồn kho các linh kiện con sẽ tự động giảm trừ theo đúng định mức BOM này.</span>
+                            </div>
+                            <span id="bomActiveStatusText" class="font-bold text-slate-700"></span>
+                        </div>
+                    </div>
+
+                </div>
             </div>
 
-            <!-- Footer -->
-            <div class="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
-                <span class="text-xs text-slate-500"><i class="fa-solid fa-circle-info text-indigo-500 mr-1"></i> Định mức BOM được đồng bộ tự động khi thực hiện thao tác Đóng Gói và Trừ Tồn Kho.</span>
-                <button type="button" onclick="closeBOMModal()" class="px-5 py-2 bg-slate-200 text-slate-700 rounded-xl font-bold hover:bg-slate-300 transition text-xs cursor-pointer">Đóng</button>
-            </div>
+            <!-- ERP Fullscreen Footer -->
+            <footer class="px-6 py-3 border-t border-slate-200 bg-white flex items-center justify-between shrink-0 shadow-xs flex-wrap gap-2">
+                <div class="flex items-center gap-2 text-xs text-slate-500">
+                    <i class="fa-solid fa-shield-halved text-indigo-600"></i>
+                    <span>Dữ liệu BOM được lưu trữ tập trung trên Google Sheets / CSDL ERP và đồng bộ thời gian thực cho mọi chi nhánh.</span>
+                </div>
+                <button type="button" onclick="closeBOMModal()" class="px-5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold transition text-xs cursor-pointer">
+                    Đóng lại
+                </button>
+            </footer>
+
         </div>
     </div>`;
 
@@ -98,6 +204,7 @@ function closeBOMModal() {
     var modal = document.getElementById('bomConfigModal');
     if (modal) modal.remove();
     currentBOMWarehouseScope = '';
+    currentBOMSelectedParent = '';
     if (typeof window.returnToFestiveWarehouseWorkspace === 'function') {
         window.returnToFestiveWarehouseWorkspace();
     }
@@ -114,7 +221,10 @@ function loadBOMList() {
             { parent: 'GIO-XUAN-THINH-VUONG', child: 'T-OOLONG250 (Trà Ô Long Cầu Tre 250g)', qty: 1 },
             { parent: 'HOP-QUA-NHU-Y', child: 'R-HENNESSY-VSOP (Rượu Hennessy VSOP 700ml)', qty: 1 },
             { parent: 'HOP-QUA-NHU-Y', child: 'S-SOCOLA-FERRERO (Kẹo Socola Ferrero 24 viên)', qty: 1 },
-            { parent: 'HOP-QUA-NHU-Y', child: 'H-HANH-NHAN-MY (Hạt Hạnh Nhân Mỹ 500g)', qty: 2 }
+            { parent: 'HOP-QUA-NHU-Y', child: 'H-HANH-NHAN-MY (Hạt Hạnh Nhân Mỹ 500g)', qty: 2 },
+            { parent: 'COMBO-LOC-PHAT', child: 'R-JOHNNIE-RED (Rượu Johnnie Walker Red Label)', qty: 1 },
+            { parent: 'COMBO-LOC-PHAT', child: 'B-COZY-TRA (Hộp Trà Cozy Hương Đào)', qty: 2 },
+            { parent: 'COMBO-LOC-PHAT', child: 'H-DIEU-RANG (Hạt Điều Rang Muối Bình Phước)', qty: 1 }
         ]);
         return;
     }
@@ -128,14 +238,80 @@ function loadBOMList() {
 }
 
 function renderBOMList(list) {
+    currentBOMList = list || [];
+    renderBOMCatalog();
+    renderBOMTreeTable();
+}
+
+function renderBOMCatalog() {
+    const catalogContainer = document.getElementById('bomCatalogList');
+    const totalCombosEl = document.getElementById('bomTotalCombos');
+    const totalItemsEl = document.getElementById('bomTotalItems');
+    if (!catalogContainer) return;
+
+    const groups = {};
+    currentBOMList.forEach(item => {
+        const pKey = String(item.parent).trim();
+        if (!groups[pKey]) groups[pKey] = [];
+        groups[pKey].push(item);
+    });
+
+    const parentKeys = Object.keys(groups);
+    if (totalCombosEl) totalCombosEl.innerText = parentKeys.length;
+    if (totalItemsEl) totalItemsEl.innerText = currentBOMList.length;
+
+    if (parentKeys.length === 0) {
+        catalogContainer.innerHTML = '<div class="text-center py-8 text-slate-400 text-xs italic">Chưa có combo nào. Hãy tạo mã mới!</div>';
+        return;
+    }
+
+    const searchVal = document.getElementById('bomCatalogSearch') ? document.getElementById('bomCatalogSearch').value.toLowerCase().trim() : '';
+
+    let html = '';
+    parentKeys.forEach(pKey => {
+        if (searchVal && !pKey.toLowerCase().includes(searchVal)) return;
+        const count = groups[pKey].length;
+        const isSelected = currentBOMSelectedParent === pKey;
+        html += `
+            <div onclick="selectBOMCombo('${escapeBOMQuotes(pKey)}')" class="p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${isSelected ? 'bg-indigo-50 border-indigo-300 ring-2 ring-indigo-200' : 'bg-white hover:bg-slate-50 border-slate-200'}">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}">
+                        <i class="fa-solid fa-gift text-xs"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="font-black text-xs text-slate-800 truncate">${pKey}</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">${count} linh kiện thành phần</div>
+                    </div>
+                </div>
+                <i class="fa-solid fa-chevron-right text-xs ${isSelected ? 'text-indigo-600' : 'text-slate-300'}"></i>
+            </div>
+        `;
+    });
+
+    catalogContainer.innerHTML = html || '<div class="text-center py-6 text-slate-400 text-xs">Không tìm thấy combo phù hợp</div>';
+}
+
+function filterBOMCatalog() {
+    renderBOMCatalog();
+}
+
+function selectBOMCombo(parentKey) {
+    currentBOMSelectedParent = parentKey;
+    const pInput = document.getElementById('bomParent');
+    if (pInput) pInput.value = parentKey;
+    renderBOMCatalog();
+    renderBOMTreeTable();
+    const cInput = document.getElementById('bomChild');
+    if (cInput) cInput.focus();
+}
+
+function renderBOMTreeTable() {
     var tbody = document.getElementById('bomTableBody');
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    currentBOMList = list || [];
-
     if (currentBOMList.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="3" class="text-center p-8 text-slate-400">Chưa có cấu hình BOM nào cho kho Festive này.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" class="text-center p-8 text-slate-400">Chưa có cấu hình BOM nào cho kho Festive này. Hãy thêm combo và linh kiện mới!</td></tr>';
         return;
     }
 
@@ -148,14 +324,23 @@ function renderBOMList(list) {
 
     let html = '';
     for (const [parent, children] of Object.entries(groups)) {
+        // If a combo is actively selected, we can highlight or filter to it
+        const isFocused = currentBOMSelectedParent && currentBOMSelectedParent === parent;
+
         html += `
-            <tr class="bg-indigo-50/60 border-b border-indigo-100">
+            <tr class="${isFocused ? 'bg-indigo-100/70 border-indigo-200' : 'bg-indigo-50/50 border-indigo-100'} border-b">
                 <td colspan="3" class="px-5 py-3">
-                    <div class="flex items-center gap-2 font-black text-indigo-800 text-sm">
-                        <i class="fa-solid fa-box-open text-indigo-600"></i> ${parent}
-                        <span class="text-[10px] font-bold text-indigo-700 bg-white px-2.5 py-0.5 rounded-full border border-indigo-200 shadow-2xs">
-                            ${children.length} linh kiện
-                        </span>
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2 font-black text-indigo-900 text-sm">
+                            <i class="fa-solid fa-box-archive text-indigo-600"></i>
+                            <span>${parent}</span>
+                            <span class="text-[10px] font-extrabold text-indigo-700 bg-white px-2.5 py-0.5 rounded-full border border-indigo-200 shadow-2xs">
+                                ${children.length} linh kiện
+                            </span>
+                        </div>
+                        <button type="button" onclick="selectBOMCombo('${escapeBOMQuotes(parent)}')" class="text-xs text-indigo-700 hover:text-indigo-900 font-bold bg-white px-2.5 py-1 rounded-lg border border-indigo-200 shadow-2xs transition">
+                            <i class="fa-solid fa-pen-to-square text-[10px] mr-1"></i> Chọn chỉnh sửa
+                        </button>
                     </div>
                 </td>
             </tr>
@@ -172,18 +357,18 @@ function renderBOMList(list) {
                             <div class="absolute left-6 top-0 w-px bg-slate-300 ${lineClass}"></div>
                             <div class="absolute left-6 top-1/2 w-4 h-px bg-slate-300"></div>
                             
-                            <div class="ml-6 flex items-center gap-2 font-mono text-xs text-slate-700">
-                                <i class="fa-solid fa-cube text-[10px] text-indigo-400"></i>
+                            <div class="ml-6 flex items-center gap-2 font-mono text-xs text-slate-800">
+                                <i class="fa-solid fa-cube text-[11px] text-indigo-500"></i>
                                 <span class="font-bold">${child.child}</span>
                             </div>
                         </div>
                     </td>
                     <td class="px-4 py-2.5 text-center font-bold text-slate-800">
-                        <span class="bg-slate-100 px-2.5 py-1 rounded text-xs">x${child.qty}</span>
+                        <span class="bg-indigo-50 text-indigo-800 border border-indigo-100 font-mono font-black px-2.5 py-1 rounded-lg text-xs">x${child.qty}</span>
                     </td>
                     <td class="px-4 py-2.5 text-center">
-                        <button type="button" onclick="removeBOMEntry('${child.parent}', '${child.child}')" class="text-slate-400 hover:text-rose-600 transition w-8 h-8 rounded-lg hover:bg-rose-50 cursor-pointer" title="Xóa linh kiện này khỏi BOM">
-                            <i class="fa-solid fa-trash-can"></i>
+                        <button type="button" onclick="removeBOMEntry('${escapeBOMQuotes(child.parent)}', '${escapeBOMQuotes(child.child)}')" class="text-slate-400 hover:text-rose-600 transition w-8 h-8 rounded-lg hover:bg-rose-50 flex items-center justify-center mx-auto cursor-pointer" title="Xóa linh kiện này khỏi BOM">
+                            <i class="fa-solid fa-trash-can text-xs"></i>
                         </button>
                     </td>
                 </tr>
@@ -217,6 +402,7 @@ function addBOMEntry() {
         document.getElementById('bomChild').value = '';
         document.getElementById('bomQty').value = '1';
         document.getElementById('bomChild').focus();
+        showToast("Đã lưu định mức linh kiện thành công!", "success");
     }).withFailureHandler(function (err) {
         showToast("Không lưu được cấu hình BOM: " + err.message, "error");
     });
@@ -225,14 +411,17 @@ function addBOMEntry() {
 }
 
 function resetBOMForm() {
+    currentBOMSelectedParent = '';
     document.getElementById('bomParent').value = '';
     document.getElementById('bomChild').value = '';
     document.getElementById('bomQty').value = '1';
     document.getElementById('bomParent').focus();
+    renderBOMCatalog();
+    renderBOMTreeTable();
 }
 
 function removeBOMEntry(p, c) {
-    if (!confirm("Xác nhận xóa thành phần này khỏi định mức BOM?")) return;
+    if (!confirm("Xác nhận xóa thành phần '" + c + "' khỏi định mức BOM của '" + p + "'?")) return;
     const token = sessionStorage.getItem('purchaseSession');
     if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
         currentBOMList = currentBOMList.filter(item => !(item.parent === p && item.child === c));
@@ -241,7 +430,10 @@ function removeBOMEntry(p, c) {
         return;
     }
     const runner = google.script.run
-        .withSuccessHandler(renderBOMList)
+        .withSuccessHandler(function (newList) {
+            renderBOMList(newList);
+            showToast("Đã xóa linh kiện khỏi BOM thành công.", "info");
+        })
         .withFailureHandler(function (err) {
             showToast("Không xóa được cấu hình BOM: " + err.message, "error");
         });
@@ -250,11 +442,14 @@ function removeBOMEntry(p, c) {
 }
 
 
-// --- PHẦN 2: TIẾN ĐỘ & LỊCH GIAO GIỎ QUÀ HAMPER ---
+// ==========================================================================
+// PHẦN 2: LỊCH ĐIỀU PHỐI VẬN CHUYỂN & TIẾN ĐỘ HAMPER TẾT (ERP FULLSCREEN)
+// ==========================================================================
 var hamper_GlobalData = [];
 var hamper_FilteredData = [];
 var hamper_CurrentPage = 1;
 var hamper_RowsPerPage = 15;
+var hamper_CurrentStatusFilter = 'ALL';
 var hamper_CurrentShiftFilter = 'ALL';
 
 function openHamperScheduleModal(festiveWarehouseCode) {
@@ -298,131 +493,192 @@ function renderHamperSchedule(data) {
     hamper_GlobalData = data || [];
     hamper_FilteredData = hamper_GlobalData;
     hamper_CurrentPage = 1;
+    hamper_CurrentStatusFilter = 'ALL';
+    hamper_CurrentShiftFilter = 'ALL';
 
     // Calculate metrics
     let totalPending = 0;
     let totalTransit = 0;
     let totalDone = 0;
+    let totalItems = 0;
     hamper_GlobalData.forEach(item => {
         const s = String(item.status || '').toUpperCase();
         if (s === 'PENDING') totalPending++;
         else if (s === 'IN_TRANSIT' || s === 'SHIPPING') totalTransit++;
         else if (s === 'COMPLETED' || s === 'DONE') totalDone++;
         else totalPending++;
+        totalItems += (Number(item.qty) || 0);
     });
 
     const html = `
-    <div id="hamperScheduleModal" class="fixed inset-0 z-[21000] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]">
-        <div class="bg-white rounded-2xl shadow-2xl flex flex-col w-full max-w-5xl max-h-[92vh] border border-slate-200 overflow-hidden">
+    <div id="hamperScheduleModal" class="modal-overlay erp-fullscreen-modal fixed inset-0 z-[100150] w-screen h-screen overflow-hidden flex flex-col bg-slate-900/60 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]">
+        <div class="bg-slate-100 flex flex-col w-full max-w-full h-full max-h-full overflow-hidden min-w-0 rounded-none border-0 shadow-none">
             
-            <!-- Header -->
-            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 shrink-0">
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-pink-50 text-pink-600 border border-pink-200 flex items-center justify-center text-lg shrink-0">
+            <!-- ERP Fullscreen Header -->
+            <header class="px-4 sm:px-6 py-3 border-b border-slate-200 flex items-center justify-between bg-white shrink-0 shadow-xs flex-wrap gap-2.5 min-w-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-pink-600 to-rose-700 text-white flex items-center justify-center text-lg shrink-0 shadow-sm">
                         <i class="fa-solid fa-calendar-check"></i>
                     </div>
-                    <div>
-                        <h3 class="font-black text-base text-slate-800 uppercase tracking-tight flex items-center gap-2">
-                            LỊCH GIAO HÀNG &amp; TIẾN ĐỘ HAMPER TẾT
-                        </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">Theo dõi thời khóa biểu xuất giao giỏ quà, lộ trình xe và lập Delivery Note</p>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h2 class="text-base sm:text-lg font-black text-slate-800 tracking-tight uppercase truncate">
+                                Lịch Điều Phối Vận Chuyển &amp; Giao Giỏ Quà Festive
+                            </h2>
+                            <span class="rounded-full bg-pink-100 text-pink-800 px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0">Toàn Màn Hình</span>
+                            <span class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-mono font-bold border border-slate-200 shrink-0">
+                                ${hamper_GlobalData.length} Đơn Giao Vận
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5 truncate">Theo dõi lộ trình giao quà, điều phối xe/shipper theo ca và liên kết lập chứng từ Delivery Note tức thời</p>
                     </div>
                 </div>
-                <button type="button" onclick="closeHamperScheduleModal()" class="w-9 h-9 flex items-center justify-center rounded-xl border border-slate-200 hover:bg-slate-200 text-slate-500 transition cursor-pointer">
-                    <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" onclick="resetHamperFilter()" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs" title="Tải lại lịch">
+                        <i class="fa-solid fa-rotate-right"></i>
+                        <span class="hidden sm:inline">Làm mới</span>
+                    </button>
+                    <button type="button" onclick="closeHamperScheduleModal()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs">
+                        <i class="fa-solid fa-xmark"></i>
+                        <span>Đóng lại</span>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Interactive KPI Summary Ribbon -->
+            <div class="px-4 sm:px-6 py-3 bg-white border-b border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-3 shrink-0">
+                <div onclick="setHamperStatusFilter('ALL')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'ALL' ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'}">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'ALL' ? 'text-slate-300' : 'text-slate-500'}">Tổng số đơn</div>
+                        <div class="text-lg font-black mt-0.5">${hamper_GlobalData.length}</div>
+                    </div>
+                    <i class="fa-solid fa-box ${hamper_CurrentStatusFilter === 'ALL' ? 'text-slate-400' : 'text-slate-400'} text-lg"></i>
+                </div>
+
+                <div onclick="setHamperStatusFilter('PENDING')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'PENDING' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-amber-50 hover:bg-amber-100/80 text-amber-900 border-amber-200'}">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'PENDING' ? 'text-amber-100' : 'text-amber-700'}">Chờ xuất giao</div>
+                        <div class="text-lg font-black mt-0.5">${totalPending}</div>
+                    </div>
+                    <i class="fa-solid fa-clock ${hamper_CurrentStatusFilter === 'PENDING' ? 'text-amber-200' : 'text-amber-500'} text-lg"></i>
+                </div>
+
+                <div onclick="setHamperStatusFilter('IN_TRANSIT')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'bg-sky-600 text-white border-sky-600 shadow-sm' : 'bg-sky-50 hover:bg-sky-100/80 text-sky-900 border-sky-200'}">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'text-sky-100' : 'text-sky-700'}">Đang vận chuyển</div>
+                        <div class="text-lg font-black mt-0.5">${totalTransit}</div>
+                    </div>
+                    <i class="fa-solid fa-truck-fast ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'text-sky-200' : 'text-sky-500'} text-lg"></i>
+                </div>
+
+                <div onclick="setHamperStatusFilter('COMPLETED')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-900 border-emerald-200'}">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'text-emerald-100' : 'text-emerald-700'}">Đã giao thành công</div>
+                        <div class="text-lg font-black mt-0.5">${totalDone}</div>
+                    </div>
+                    <i class="fa-solid fa-circle-check ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'text-emerald-200' : 'text-emerald-500'} text-lg"></i>
+                </div>
+
+                <div class="p-3 rounded-2xl border border-pink-200 bg-pink-50/60 flex items-center justify-between text-pink-900 col-span-2 sm:col-span-1">
+                    <div>
+                        <div class="text-[10px] font-bold text-pink-700 uppercase tracking-wider">Tổng giỏ cần giao</div>
+                        <div class="text-lg font-black mt-0.5">${totalItems} giỏ</div>
+                    </div>
+                    <i class="fa-solid fa-gift text-pink-500 text-lg"></i>
+                </div>
             </div>
 
-            <!-- KPI Summary Bar -->
-            <div class="p-3.5 bg-white border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-                <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
-                    <div>
-                        <div class="text-[10px] font-bold text-slate-500 uppercase">Tổng số đơn</div>
-                        <div class="text-base font-black text-slate-800 mt-0.5">${hamper_GlobalData.length}</div>
-                    </div>
-                    <i class="fa-solid fa-box text-slate-400"></i>
-                </div>
-                <div class="p-2.5 rounded-xl border border-amber-200 bg-amber-50/50 flex items-center justify-between">
-                    <div>
-                        <div class="text-[10px] font-bold text-amber-700 uppercase">Chờ xuất giao</div>
-                        <div class="text-base font-black text-amber-800 mt-0.5">${totalPending}</div>
-                    </div>
-                    <i class="fa-solid fa-clock text-amber-500"></i>
-                </div>
-                <div class="p-2.5 rounded-xl border border-sky-200 bg-sky-50/50 flex items-center justify-between">
-                    <div>
-                        <div class="text-[10px] font-bold text-sky-700 uppercase">Đang vận chuyển</div>
-                        <div class="text-base font-black text-sky-800 mt-0.5">${totalTransit}</div>
-                    </div>
-                    <i class="fa-solid fa-truck text-sky-500"></i>
-                </div>
-                <div class="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 flex items-center justify-between">
-                    <div>
-                        <div class="text-[10px] font-bold text-emerald-700 uppercase">Đã giao thành công</div>
-                        <div class="text-base font-black text-emerald-800 mt-0.5">${totalDone}</div>
-                    </div>
-                    <i class="fa-solid fa-check text-emerald-500"></i>
-                </div>
-            </div>
-
-            <!-- Filter Bar -->
-            <div class="p-3 bg-slate-50 border-b border-slate-200 flex gap-2.5 items-center flex-wrap shrink-0">
-                <input type="date" id="hamperDateFilter" onchange="filterHamperSchedule()" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none focus:border-pink-500 bg-white shadow-2xs">
+            <!-- Advanced Filter Bar -->
+            <div class="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 flex gap-2.5 items-center flex-wrap shrink-0">
                 
-                <div class="flex items-center gap-1">
-                    <button type="button" onclick="setHamperDatePreset('TODAY')" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition">Hôm nay</button>
-                    <button type="button" onclick="setHamperDatePreset('TOMORROW')" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition">Ngày mai</button>
-                    <button type="button" onclick="setHamperDatePreset('ALL')" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition">Tất cả ngày</button>
+                <!-- Date Picker & Quick Presets -->
+                <div class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-2 py-1 shadow-2xs">
+                    <i class="fa-regular fa-calendar text-slate-400 text-xs ml-1"></i>
+                    <input type="date" id="hamperDateFilter" onchange="filterHamperSchedule()" class="px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none bg-transparent">
+                </div>
+                
+                <div class="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-xl text-xs font-bold">
+                    <button type="button" onclick="setHamperDatePreset('TODAY')" class="px-3 py-1.5 rounded-lg hover:bg-white text-slate-700 font-bold transition">Hôm nay</button>
+                    <button type="button" onclick="setHamperDatePreset('TOMORROW')" class="px-3 py-1.5 rounded-lg hover:bg-white text-slate-700 font-bold transition">Ngày mai</button>
+                    <button type="button" onclick="setHamperDatePreset('WEEK')" class="px-3 py-1.5 rounded-lg hover:bg-white text-slate-700 font-bold transition">Tuần này</button>
+                    <button type="button" onclick="setHamperDatePreset('ALL')" class="px-3 py-1.5 rounded-lg hover:bg-white text-slate-700 font-bold transition">Tất cả ngày</button>
                 </div>
 
-                <div class="relative flex-1 min-w-[200px]">
+                <!-- Shift Filter -->
+                <div class="flex items-center gap-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1 text-xs shadow-2xs">
+                    <i class="fa-solid fa-business-time text-slate-400 text-xs"></i>
+                    <select id="hamperShiftFilter" onchange="filterHamperSchedule()" class="bg-transparent font-bold text-slate-700 text-xs focus:outline-none cursor-pointer">
+                        <option value="ALL">Tất cả ca giao</option>
+                        <option value="MORNING">Ca Sáng (08:00 - 12:00)</option>
+                        <option value="AFTERNOON">Ca Chiều (13:30 - 17:30)</option>
+                        <option value="EVENING">Ca Tối (18:00 - 21:00)</option>
+                    </select>
+                </div>
+
+                <!-- Instant Search -->
+                <div class="relative flex-1 min-w-[240px]">
                     <i class="fa-solid fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 text-xs"></i>
-                    <input type="text" id="hamperSearchInput" onkeyup="filterHamperSchedule()" placeholder="Tìm khách hàng, địa chỉ, giỏ quà..." class="w-full pl-8 pr-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold focus:outline-none focus:border-pink-500 bg-white shadow-2xs">
+                    <input type="text" id="hamperSearchInput" onkeyup="filterHamperSchedule()" placeholder="Tìm theo tên khách, SĐT, địa chỉ, giỏ quà, shipper..." class="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-pink-500 bg-white shadow-2xs">
                 </div>
 
-                <button type="button" onclick="resetHamperFilter()" class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-bold shadow-2xs" title="Làm mới bộ lọc">
-                    <i class="fa-solid fa-rotate-right"></i>
+                <button type="button" onclick="resetHamperFilter()" class="px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-bold shadow-2xs transition cursor-pointer" title="Làm mới bộ lọc">
+                    <i class="fa-solid fa-rotate-right mr-1 text-slate-500"></i> Reset
                 </button>
             </div>
 
-            <!-- Table Content -->
-            <div class="p-0 bg-white flex-1 overflow-auto flex flex-col relative">
-                <div class="overflow-y-auto custom-scrollbar flex-1">
-                    <table class="w-full text-left border-collapse text-xs">
-                        <thead class="bg-slate-100 sticky top-0 z-10 text-[11px] uppercase text-slate-600 font-bold border-b border-slate-200">
-                            <tr>
-                                <th class="p-3 text-center w-10">#</th>
-                                <th class="p-3 min-w-[190px]">Khách hàng / SĐT</th>
-                                <th class="p-3 min-w-[200px]">Địa chỉ giao</th>
-                                <th class="p-3 min-w-[180px]">Giỏ quà &amp; SL</th>
-                                <th class="p-3 w-36 text-center">Thời gian / Ca</th>
-                                <th class="p-3 w-28 text-center">Trạng thái</th>
-                                <th class="p-3 w-32 text-center">Thao tác</th>
-                            </tr>
-                        </thead>
-                        <tbody id="hamperTableBody" class="divide-y divide-slate-100"></tbody>
-                    </table>
+            <!-- Fullscreen Table Area -->
+            <div class="p-3 sm:p-5 flex-1 overflow-hidden flex flex-col min-h-0">
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex-1 overflow-hidden flex flex-col min-h-0">
+                    <div class="overflow-auto custom-scrollbar flex-1">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-slate-50 sticky top-0 z-10 text-[11px] uppercase text-slate-600 font-black border-b border-slate-200">
+                                <tr>
+                                    <th class="p-3.5 text-center w-12 text-slate-400">#</th>
+                                    <th class="p-3.5 min-w-[220px]">Khách Hàng / Đối Tác &amp; SĐT</th>
+                                    <th class="p-3.5 min-w-[260px]">Địa Chỉ Giao Nhận Thực Tế</th>
+                                    <th class="p-3.5 min-w-[220px]">Giỏ Quà &amp; Số Lượng Giao</th>
+                                    <th class="p-3.5 w-44 text-center">Lịch Hẹn / Ca &amp; Xe Giao</th>
+                                    <th class="p-3.5 w-32 text-center">Trạng Thái</th>
+                                    <th class="p-3.5 w-36 text-center">Thao Tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="hamperTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 
-            <!-- Footer Pagination -->
-            <div class="p-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
+            <!-- Footer Pagination & Stats -->
+            <footer class="px-6 py-3 bg-white border-t border-slate-200 flex justify-between items-center shrink-0 shadow-xs flex-wrap gap-2">
+                <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="changeHamperPage(-1)" id="btnHamperPrev" class="w-8 h-8 flex items-center justify-center bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer shadow-2xs">
+                            <i class="fa-solid fa-chevron-left text-xs text-slate-600"></i>
+                        </button>
+                        <span id="hamperPageInfo" class="text-xs font-black text-slate-700 min-w-[90px] text-center font-mono">Trang 1/1</span>
+                        <button type="button" onclick="changeHamperPage(1)" id="btnHamperNext" class="w-8 h-8 flex items-center justify-center bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer shadow-2xs">
+                            <i class="fa-solid fa-chevron-right text-xs text-slate-600"></i>
+                        </button>
+                    </div>
+                    <span id="hamperCountInfo" class="text-xs text-slate-500 font-medium hidden sm:inline"></span>
+                </div>
+
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="changeHamperPage(-1)" id="btnHamperPrev" class="w-8 h-8 flex items-center justify-center bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer">
-                        <i class="fa-solid fa-chevron-left text-xs"></i>
-                    </button>
-                    <span id="hamperPageInfo" class="text-xs font-bold text-slate-600 min-w-[80px] text-center">Trang 1/1</span>
-                    <button type="button" onclick="changeHamperPage(1)" id="btnHamperNext" class="w-8 h-8 flex items-center justify-center bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer">
-                        <i class="fa-solid fa-chevron-right text-xs"></i>
+                    <button type="button" onclick="closeHamperScheduleModal()" class="px-5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold transition text-xs cursor-pointer">
+                        Đóng lại
                     </button>
                 </div>
-                <button type="button" onclick="closeHamperScheduleModal()" class="px-5 py-2 bg-slate-200 text-slate-700 rounded-xl font-bold hover:bg-slate-300 transition text-xs cursor-pointer">Đóng</button>
-            </div>
+            </footer>
         </div>
     </div>`;
 
     document.body.insertAdjacentHTML('beforeend', html);
     renderHamperTablePage();
+}
+
+function setHamperStatusFilter(status) {
+    hamper_CurrentStatusFilter = status;
+    filterHamperSchedule();
 }
 
 function setHamperDatePreset(preset) {
@@ -435,6 +691,8 @@ function setHamperDatePreset(preset) {
         const tomorrow = new Date(today);
         tomorrow.setDate(tomorrow.getDate() + 1);
         input.value = tomorrow.toISOString().split('T')[0];
+    } else if (preset === 'WEEK') {
+        input.value = '';
     } else {
         input.value = '';
     }
@@ -443,9 +701,25 @@ function setHamperDatePreset(preset) {
 
 function filterHamperSchedule() {
     const dateVal = document.getElementById('hamperDateFilter') ? document.getElementById('hamperDateFilter').value : '';
+    const shiftVal = document.getElementById('hamperShiftFilter') ? document.getElementById('hamperShiftFilter').value : 'ALL';
     const searchVal = document.getElementById('hamperSearchInput') ? document.getElementById('hamperSearchInput').value.toLowerCase().trim() : '';
 
     hamper_FilteredData = hamper_GlobalData.filter(item => {
+        // Status filter
+        if (hamper_CurrentStatusFilter !== 'ALL') {
+            const s = String(item.status || '').toUpperCase();
+            if (hamper_CurrentStatusFilter === 'PENDING' && s !== 'PENDING') return false;
+            if (hamper_CurrentStatusFilter === 'IN_TRANSIT' && !(s === 'IN_TRANSIT' || s === 'SHIPPING')) return false;
+            if (hamper_CurrentStatusFilter === 'COMPLETED' && !(s === 'COMPLETED' || s === 'DONE')) return false;
+        }
+
+        // Shift filter
+        if (shiftVal !== 'ALL') {
+            const sh = String(item.shift || '').toUpperCase();
+            if (sh && sh !== shiftVal) return false;
+        }
+
+        // Date filter
         let matchDate = true;
         if (dateVal) {
             const [y, m, d] = dateVal.split('-');
@@ -455,9 +729,10 @@ function filterHamperSchedule() {
             else matchDate = false;
         }
 
+        // Search text
         let matchSearch = true;
         if (searchVal) {
-            const str = `${item.partner || ''} ${item.name || ''} ${item.code || ''} ${item.address || ''} ${item.phone || ''}`.toLowerCase();
+            const str = `${item.partner || ''} ${item.name || ''} ${item.code || ''} ${item.address || ''} ${item.phone || ''} ${item.deliverer || ''}`.toLowerCase();
             matchSearch = str.includes(searchVal);
         }
 
@@ -469,7 +744,9 @@ function filterHamperSchedule() {
 }
 
 function resetHamperFilter() {
+    hamper_CurrentStatusFilter = 'ALL';
     if (document.getElementById('hamperDateFilter')) document.getElementById('hamperDateFilter').value = '';
+    if (document.getElementById('hamperShiftFilter')) document.getElementById('hamperShiftFilter').value = 'ALL';
     if (document.getElementById('hamperSearchInput')) document.getElementById('hamperSearchInput').value = '';
     filterHamperSchedule();
 }
@@ -488,12 +765,18 @@ function renderHamperTablePage() {
     if (!tbody) return;
     tbody.innerHTML = '';
 
+    const countInfo = document.getElementById('hamperCountInfo');
+    if (countInfo) {
+        countInfo.innerText = `Hiển thị ${hamper_FilteredData.length} / ${hamper_GlobalData.length} đơn hàng`;
+    }
+
     if (hamper_FilteredData.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7" class="text-center py-10 text-slate-400">
-                    <i class="fa-solid fa-calendar-xmark text-3xl mb-2 opacity-50"></i><br>
-                    Không tìm thấy lịch giao hàng nào phù hợp bộ lọc.
+                <td colspan="7" class="text-center py-16 text-slate-400">
+                    <i class="fa-solid fa-calendar-xmark text-4xl mb-3 text-slate-300"></i><br>
+                    <span class="text-sm font-bold text-slate-600">Không tìm thấy lịch giao hàng nào phù hợp bộ lọc.</span><br>
+                    <span class="text-xs text-slate-400 mt-1 block">Hãy thử đổi ngày, ca giao hoặc từ khóa tìm kiếm.</span>
                 </td>
             </tr>`;
         document.getElementById('hamperPageInfo').innerText = "Trang 0/0";
@@ -510,37 +793,47 @@ function renderHamperTablePage() {
     const pageData = hamper_FilteredData.slice(start, end);
 
     pageData.forEach((item, idx) => {
-        let statusBadge = '<span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Chờ giao</span>';
+        let statusBadge = '<span class="bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-full text-[10px] font-black uppercase">Chờ giao</span>';
         const s = String(item.status || '').toUpperCase();
         if (s === 'IN_TRANSIT' || s === 'SHIPPING') {
-            statusBadge = '<span class="bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Đang giao</span>';
+            statusBadge = '<span class="bg-sky-100 text-sky-800 border border-sky-200 px-2.5 py-1 rounded-full text-[10px] font-black uppercase"><i class="fa-solid fa-truck-fast mr-1"></i>Đang giao</span>';
         } else if (s === 'COMPLETED' || s === 'DONE') {
-            statusBadge = '<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Đã giao</span>';
+            statusBadge = '<span class="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-full text-[10px] font-black uppercase"><i class="fa-solid fa-check mr-1"></i>Đã giao</span>';
         }
 
         const tr = document.createElement('tr');
-        tr.className = "hover:bg-slate-50 border-b border-slate-100 transition-colors";
+        tr.className = "hover:bg-slate-50/80 border-b border-slate-100 transition-colors";
         tr.innerHTML = `
-            <td class="p-3 text-center font-mono text-slate-400">${start + idx + 1}</td>
-            <td class="p-3">
-                <div class="font-bold text-slate-800 text-xs">${item.partner || 'Khách hàng'}</div>
-                <div class="text-[11px] text-slate-400 mt-0.5"><i class="fa-solid fa-phone text-[9px] mr-1"></i>${item.phone || '—'}</div>
+            <td class="p-3.5 text-center font-mono text-slate-400 text-xs">${start + idx + 1}</td>
+            <td class="p-3.5">
+                <div class="font-black text-slate-800 text-xs">${item.partner || 'Khách hàng'}</div>
+                <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 font-mono">
+                    <i class="fa-solid fa-phone text-pink-600 text-[10px]"></i>
+                    <b>${item.phone || '—'}</b>
+                </div>
             </td>
-            <td class="p-3">
-                <div class="text-xs text-slate-600 line-clamp-2" title="${item.address || ''}">${item.address || 'Tại kho'}</div>
+            <td class="p-3.5">
+                <div class="text-xs text-slate-700 leading-relaxed max-w-sm line-clamp-2" title="${item.address || ''}">
+                    <i class="fa-solid fa-location-dot text-slate-400 mr-1 text-[11px]"></i>${item.address || 'Tại kho'}
+                </div>
             </td>
-            <td class="p-3">
-                <div class="font-bold text-slate-700 text-xs">${item.name || item.code}</div>
-                <div class="text-[11px] text-pink-600 font-extrabold mt-0.5">SL: ${item.qty} giỏ</div>
+            <td class="p-3.5">
+                <div class="font-bold text-slate-800 text-xs">${item.name || item.code}</div>
+                <div class="text-[11px] text-pink-700 font-black mt-1 flex items-center gap-1">
+                    <span class="bg-pink-50 border border-pink-200 px-2 py-0.5 rounded-md">SL: ${item.qty} giỏ</span>
+                </div>
             </td>
-            <td class="p-3 text-center">
-                <div class="text-xs font-semibold text-slate-700">${item.dateDisplay || item.date || '—'}</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">${item.deliverer || ''}</div>
+            <td class="p-3.5 text-center">
+                <div class="text-xs font-bold text-slate-800">${item.dateDisplay || item.date || '—'}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5 flex items-center justify-center gap-1">
+                    <i class="fa-solid fa-user-ninja text-slate-400 text-[10px]"></i>
+                    <span>${item.deliverer || 'Chưa gán xe'}</span>
+                </div>
             </td>
-            <td class="p-3 text-center">${statusBadge}</td>
-            <td class="p-3 text-center">
-                <button type="button" onclick="createDeliveryFromSchedule('${item.id || ''}', '${escapeBOMQuotes(item.partner)}', '${escapeBOMQuotes(item.phone)}', '${escapeBOMQuotes(item.address)}', '${escapeBOMQuotes(item.code)}', '${escapeBOMQuotes(item.name)}', ${item.qty || 1})" class="px-2.5 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-[11px] shadow-2xs transition flex items-center justify-center gap-1 mx-auto cursor-pointer" title="Lập Delivery Note từ đơn giao này">
-                    <i class="fa-solid fa-truck-fast text-[10px]"></i>
+            <td class="p-3.5 text-center">${statusBadge}</td>
+            <td class="p-3.5 text-center">
+                <button type="button" onclick="createDeliveryFromSchedule('${item.id || ''}', '${escapeBOMQuotes(item.partner)}', '${escapeBOMQuotes(item.phone)}', '${escapeBOMQuotes(item.address)}', '${escapeBOMQuotes(item.code)}', '${escapeBOMQuotes(item.name)}', ${item.qty || 1})" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-700 to-teal-700 hover:from-cyan-800 hover:to-teal-800 text-white font-black text-xs shadow-2xs transition flex items-center justify-center gap-1.5 mx-auto cursor-pointer active:scale-95" title="Kế thừa sang Phiếu Delivery Note">
+                    <i class="fa-solid fa-truck-fast text-[11px]"></i>
                     <span>Tạo Phiếu</span>
                 </button>
             </td>
