@@ -13,7 +13,7 @@ function readScript(fileName) {
     return scripts[0][1];
 }
 
-function createDashboardContext(response, festiveOrders) {
+function createDashboardContext(response, festiveOrders, inventoryResponse = { stock: [] }) {
     const elements = new Map();
     const listeners = {};
     let dashboardHubOpenCalls = 0;
@@ -56,6 +56,14 @@ function createDashboardContext(response, festiveOrders) {
             addEventListener(type, handler) { listeners[type] = handler; }
         },
         sessionStorage: { getItem() { return 'valid-session'; } },
+        localStorage: (function() {
+            const store = {};
+            return {
+                getItem(k) { return store[k] || null; },
+                setItem(k, v) { store[k] = String(v); },
+                removeItem(k) { delete store[k]; }
+            };
+        })(),
         showToast() {},
         closeDashboardHub() {},
         openDashboardHub() { dashboardHubOpenCalls += 1; },
@@ -78,6 +86,11 @@ function createDashboardContext(response, festiveOrders) {
                                     orders: Array.isArray(festiveOrders) ? festiveOrders : []
                                 });
                             }
+                        },
+                        getFestiveInventoryData(token, wh) {
+                            assert.equal(token, 'valid-session');
+                            if (inventoryResponse instanceof Error) this.failure(inventoryResponse);
+                            else this.success(inventoryResponse);
                         }
                     };
                     return runner;
@@ -144,6 +157,47 @@ test('Festive dashboard displays API failures explicitly', () => {
     context.openFestiveWarehouseWorkspace();
     assert.match(element('festiveWarehouseStatus').textContent, /permission denied/);
     assert.match(element('festiveVoucherTableBody').innerHTML, /Không tải được dữ liệu kho Festive/);
+});
+
+test('reservation decisions use only ledger stock and block unknown or unavailable balances', () => {
+    const order = {
+        id: 'DH-SO-STOCK-001',
+        orderNumber: 'SO-STOCK-001',
+        festiveWarehouse: 'SITE-1_FESTIVE',
+        status: 'UNALLOCATED',
+        items: [{ code: 'LEDGER-SKU', name: 'Ledger item', qty: 1 }]
+    };
+    const dashboard = {
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: {}
+    };
+
+    const zeroStock = createDashboardContext(dashboard, [order], {
+        warehouse: 'SITE-1_FESTIVE',
+        stock: [{ code: 'LEDGER-SKU', qty: 0 }]
+    });
+    zeroStock.context.productCache = [{ i: 'LEDGER-SKU', v: 'Ledger item', stock: 999 }];
+    zeroStock.context.openOrderReservationModal('SITE-1_FESTIVE');
+    assert.equal(zeroStock.element('resKpiOnHand').textContent, '0');
+    assert.doesNotMatch(zeroStock.element('reservationTableBody').innerHTML, /999/);
+    zeroStock.context.reserveOrderStock(order.id);
+    assert.equal(order.status, 'UNALLOCATED');
+
+    const failedOrder = {
+        ...order,
+        id: 'DH-SO-STOCK-002',
+        orderNumber: 'SO-STOCK-002',
+        status: 'UNALLOCATED'
+    };
+    const failedStock = createDashboardContext(dashboard, [failedOrder], new Error('ledger unavailable'));
+    failedStock.context.productCache = [{ i: 'LEDGER-SKU', v: 'Ledger item', stock: 999 }];
+    failedStock.context.openOrderReservationModal('SITE-1_FESTIVE');
+    assert.match(failedStock.element('resStockLoadStatus').textContent, /Không thể xác nhận tồn kho/);
+    assert.match(failedStock.element('reservationTableBody').innerHTML, /disabled/);
+    failedStock.context.reserveOrderStock(failedOrder.id);
+    assert.equal(failedOrder.status, 'UNALLOCATED');
 });
 
 test('closing a Festive feature returns to its dashboard before leaving the workspace', () => {
@@ -363,6 +417,8 @@ test('dashboard launcher and application include Festive workspace resources', (
     assert.match(workspace, /id="festiveContractsModal"/);
     assert.match(workspace, /id="festiveContractEditorModal"/);
     assert.match(workspace, /id="festiveContractAppendixModal"/);
+    assert.match(workspace, /id="festiveMovementJournalModal"/);
+    assert.match(workspace, /launchFestiveWarehouseAction\('MOVEMENT_JOURNAL'\)/);
     assert.match(workspace, /id="newOrderGrossAmount"/);
     assert.match(workspace, /id="festiveOrderHeaderSection"/);
     assert.match(workspace, /id="festiveOrderHeaderCompactBar"/);
@@ -391,7 +447,10 @@ test('FEFO and Order Reservation modals operate correctly in Festive warehouse c
         stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
         vouchers: [],
         summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
-    }, sampleOrders);
+    }, sampleOrders, {
+        warehouse: 'SITE-1_FESTIVE',
+        stock: [{ code: 'R-CHIVAS18', name: 'Rượu Chivas 18', unit: 'Chai', qty: 100 }]
+    });
 
     // Test FEFO Action
     context.launchFestiveWarehouseAction('FEFO');
@@ -410,9 +469,22 @@ test('FEFO and Order Reservation modals operate correctly in Festive warehouse c
     context.reserveOrderStock('SO-FESTIVE-001');
     assert.match(element('reservationTableBody').innerHTML, /Đã giữ chỗ \(Allocated\)/);
 
-    // Test deducting an order
+    // Export status must follow a posted database voucher, not a local status change.
+    let exportVoucher = null;
+    const voucherItems = [];
+    context.openWarehouseVoucherModal = (action, warehouse, _destination, festive) => {
+        exportVoucher = { action, warehouse, festive };
+        element('voucherNumber').value = 'PXK-TEST-001';
+    };
+    context.addVoucherItemRow = item => voucherItems.push(item);
+    context.recalculateVoucherTotals = () => {};
+    sampleOrders[0].festiveWarehouse = 'SITE-1_FESTIVE';
     context.deductOrderStock('SO-FESTIVE-001');
-    assert.match(element('reservationTableBody').innerHTML, /Đã trừ tồn \(Shipped\)/);
+    assert.deepEqual(exportVoucher, { action: 'EXPORT', warehouse: 'SITE-1_FESTIVE', festive: true });
+    assert.equal(element('voucherReason').value, 'Xuất kho bán hàng / Giao khách - SO-FESTIVE-001');
+    assert.equal(voucherItems[0].code, 'R-CHIVAS18');
+    assert.equal(sampleOrders[0].status, 'RESERVED');
+    assert.doesNotMatch(element('reservationTableBody').innerHTML, /Đã trừ tồn \(Shipped\)/);
 
     context.closeOrderReservationModal();
     assert.equal(element('orderReservationModal').style.display, 'none');
@@ -547,8 +619,16 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
                     if (this._success) this._success({ success: true, orders: initialOrders });
                 },
                 getFestiveInventoryData(token, wh) {
-                    if (this._success) this._success({ warehouse: wh || 'ALL', stock: [{ code: 'R-CHIVAS18', name: 'Rượu Chivas 18', unit: 'Chai', qty: 50 }], bom: [] });
-                }
+                    if (this._success) this._success({
+                        warehouse: wh || 'ALL',
+                        stock: [
+                            { code: 'R-CHIVAS18', name: 'Rượu Chivas 18', unit: 'Chai', qty: 50 },
+                            { code: 'BANH-DANISA-681', name: 'Bánh Danisa', unit: 'Hộp', qty: 30 },
+                            { code: 'KEO-FERRERO-24', name: 'Kẹo Ferrero', unit: 'Hộp', qty: 80 }
+                        ],
+                        bom: []
+                    });
+                        }
             }
         }
     };
@@ -626,7 +706,7 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
     // Test Batch SKU import modal
     context.openFestiveBatchSkuModal();
     assert.equal(element('festiveBatchSkuModal').style.display, 'flex');
-    element('festiveBatchSkuTextarea').value = 'BANH-DANISA-681 5\nKEO-FERRERO-24 10';
+    element('festiveBatchSkuTextarea').value = 'BANH-DANISA-681, 5\nKEO-FERRERO-24, 10';
     context.applyFestiveBatchSkuInput();
     assert.equal(element('festiveBatchSkuModal').style.display, 'none');
 
@@ -669,7 +749,7 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
     assert.equal(savedOrderPayload.grossAmount, 125000000);
     assert.equal(savedOrderPayload.discountAmount, 5000000);
     assert.equal(savedOrderPayload.items.length, 2);
-    assert.equal(savedOrderPayload.status, 'RESERVED'); // Auto-reserved because stock is sufficient
+    assert.equal(savedOrderPayload.status, 'RESERVED', JSON.stringify(savedOrderPayload.items)); // Auto-reserved because stock is sufficient
 
     // Verify order shows in main table
     assert.match(element('reservationTableBody').innerHTML, /NGÂN HÀNG TMCP NGOẠI THƯƠNG VIỆT NAM/);
@@ -684,11 +764,23 @@ test('Enhanced Festive Hamper reservation: quick add order, scan barcode/batch S
 
     // 4. Test Customer Deposit & Deduct Stock Action (Chốt cọc & Trừ tồn xuất kho)
     context.openFestiveOrderDetail('SO-FESTIVE-002'); // Vinamilk order (RESERVED)
+    let exportVoucher = null;
+    const voucherItems = [];
+    context.openWarehouseVoucherModal = (action, warehouse, _destination, festive) => {
+        exportVoucher = { action, warehouse, festive };
+        element('voucherNumber').value = 'PXK-FESTIVE-002';
+    };
+    context.addVoucherItemRow = item => voucherItems.push(item);
+    context.recalculateVoucherTotals = () => {};
     context.markOrderDepositedAndDeduct('SO-FESTIVE-002');
+    assert.deepEqual(exportVoucher, { action: 'EXPORT', warehouse: 'SITE-1_FESTIVE', festive: true });
+    assert.equal(voucherItems[0].code, 'R-CHIVAS18');
+    assert.equal(updatedStatusPayload, null);
+    assert.equal(element('festiveOrderDetailModal').style.display, 'flex');
+    assert.equal(initialOrders[0].status, 'RESERVED');
+    initialOrders[0].status = 'DEDUCTED';
+    context.completeFestiveOrderExport('SO-FESTIVE-002');
     assert.equal(element('festiveOrderDetailModal').style.display, 'none');
-    assert.ok(updatedStatusPayload);
-    assert.equal(updatedStatusPayload.action, 'DEDUCT');
-    assert.equal(updatedStatusPayload.orderNumber, 'SO-FESTIVE-002');
     assert.match(element('reservationTableBody').innerHTML, /Đã trừ tồn \(Shipped\)/);
 
     // 5. Test Transfer Stock to Another Order (Chuyển tồn cho đơn khác)
@@ -1154,4 +1246,187 @@ test('Festive Order: No discount stacking - Each product receives exactly 1 disc
     // Total discount: 1300 + 4800 + 10000 = 16,100 đ
     assert.equal(Number(element('newOrderDiscountAmount').value), 16100);
     assert.match(element('newOrderNetDisplay').textContent, /144\.900/);
+});
+
+test('Festive Movement Journal: shows reason list, opens dedicated MJ form, supports positive/negative quantities to add/subtract stock, and posts to ledger', () => {
+    const workspace = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+
+    // 1. Verify HTML modal contains the required reasons
+    assert.match(workspace, /id="festiveMovementJournalModal"/);
+    assert.match(workspace, /openFestiveMovementJournalForm\('ADD_STOCK',\s*'Thêm số lượng'/);
+    assert.match(workspace, /openFestiveMovementJournalForm\('SCRAP',\s*'Hủy hàng'/);
+    assert.match(workspace, /openFestiveMovementJournalForm\('EXPIRED',\s*'Hàng hết date'/);
+    assert.match(workspace, /openFestiveMovementJournalForm\('STOCK_ADJUST',\s*'Điều chỉnh kiểm kê'/);
+    assert.match(workspace, /openFestiveMovementJournalForm\('SAMPLING',\s*'Khuyến mại khách dùng thử'/);
+
+    // 2. Verify dedicated Movement Journal form modal and fields
+    assert.match(workspace, /id="festiveMJFormModal"/);
+    assert.match(workspace, /id="festiveMJReasonBadge"/);
+    assert.match(workspace, /id="festiveMJVoucherNumber"/);
+    assert.match(workspace, /id="festiveMJWarehouseSelect"/);
+    assert.match(workspace, /id="festiveMJDate"/);
+    assert.match(workspace, /id="festiveMJReason"/);
+    assert.match(workspace, /id="festiveMJNote"/);
+    assert.match(workspace, /id="festiveMJItemsTableBody"/);
+    assert.match(workspace, /id="festiveMJTotalLines"/);
+    assert.match(workspace, /id="festiveMJTotalPositive"/);
+    assert.match(workspace, /id="festiveMJTotalNegative"/);
+    assert.match(workspace, /id="festiveMJNetChange"/);
+    assert.match(workspace, /saveFestiveMovementJournal\(true\)/);
+    assert.match(workspace, /saveFestiveMovementJournal\(false\)/);
+
+    // 3. Controller execution test
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [
+            { festiveWarehouse: 'SITE-1_FESTIVE', name: 'Kho Festive Hà Nội', code: 'HN' },
+            { festiveWarehouse: 'SITE-2_FESTIVE', name: 'Kho Festive HCM', code: 'HCM' }
+        ],
+        vouchers: []
+    });
+
+    context.refreshFestiveWarehouseDashboard();
+
+    // Open Movement Journal Form with 'Hàng hết date' (-1 default sign)
+    context.openFestiveMovementJournalForm('EXPIRED', 'Hàng hết date', -1);
+    assert.equal(element('festiveMJReasonBadge').textContent, 'Hàng hết date');
+    assert.equal(element('festiveMJReason').value, 'Hàng hết date');
+    assert.match(element('festiveMJVoucherNumber').value, /^MJ-/);
+    assert.equal(element('festiveMJFormModal').style.display, 'flex');
+
+    // Add item with positive quantity (+10: Cộng tồn kho)
+    context.addFestiveMJItemRow({
+        code: 'SP-PLUS',
+        name: 'Sản phẩm bổ sung',
+        unit: 'Hộp',
+        onHand: 20,
+        quantity: 10
+    });
+
+    // Add item with negative quantity (-4: Trừ tồn kho hết date)
+    context.addFestiveMJItemRow({
+        code: 'SP-MINUS',
+        name: 'Sản phẩm hết hạn',
+        unit: 'Chai',
+        onHand: 15,
+        quantity: -4
+    });
+
+    // Verify realtime summary:
+    // Total lines = 2 (initial blank row has empty code, so 2 valid lines)
+    assert.equal(Number(element('festiveMJTotalLines').textContent), 2);
+    assert.equal(element('festiveMJTotalPositive').textContent, '+10');
+    assert.equal(element('festiveMJTotalNegative').textContent, '-4');
+    assert.equal(element('festiveMJNetChange').textContent, '+6');
+
+    // Test toggle sign: change SP-PLUS (index 1) to negative
+    context.toggleFestiveMJItemSign(1, -1);
+    assert.equal(element('festiveMJTotalPositive').textContent, '+0');
+    assert.equal(element('festiveMJTotalNegative').textContent, '-14');
+    assert.equal(element('festiveMJNetChange').textContent, '-14');
+
+    // Toggle back to positive
+    context.toggleFestiveMJItemSign(1, 1);
+    assert.equal(element('festiveMJTotalPositive').textContent, '+10');
+    assert.equal(element('festiveMJTotalNegative').textContent, '-4');
+    assert.equal(element('festiveMJNetChange').textContent, '+6');
+
+    // Save & Post voucher (mock mode)
+    context.saveFestiveMovementJournal(false);
+    assert.equal(element('festiveMJFormModal').style.display, 'none');
+
+    // Verify voucher was saved as Movement Journal
+    const vouchers = context.dashboardData.vouchers;
+    assert.equal(vouchers.length, 1);
+    assert.equal(vouchers[0].action, 'MOVEMENT_JOURNAL');
+    assert.equal(vouchers[0].type, 'MJ');
+    assert.equal(vouchers[0].reason, 'Hàng hết date');
+    assert.equal(vouchers[0].items.length, 2);
+    assert.equal(vouchers[0].items[0].quantity, 10);
+    assert.equal(vouchers[0].items[1].quantity, -4);
+});
+
+test('Enhanced Festive Movement Journal: Full-screen modal, direct Excel paste (SKU + Qty), draggable columns with account-specific persistence, and collapsible header', () => {
+    const workspace = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+
+    // 1. Verify Full-screen layout attributes and elements
+    assert.match(workspace, /id="festiveMJFormModal"[^>]*style="[^"]*width:\s*100vw;[^"]*height:\s*100vh;/);
+    assert.match(workspace, /Toàn Màn Hình/);
+    assert.match(workspace, /id="festiveMJBarcodeInput"/);
+    assert.match(workspace, /id="btnToggleFestiveMJHeader"/);
+    assert.match(workspace, /id="festiveMJHeaderCompactBar"/);
+    assert.match(workspace, /id="festiveMJHeaderSection"/);
+    assert.match(workspace, /id="festiveMJTableHead"/);
+    assert.match(workspace, /id="festiveMJPasteExcelModal"/);
+    assert.match(workspace, /id="festiveMJPasteExcelInput"/);
+
+    // 2. Controller execution test
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [
+            { festiveWarehouse: 'HANATBP_FESTIVE', name: 'Store Hanoi Centre', code: 'HN' }
+        ],
+        vouchers: []
+    }, [], {
+        stock: [
+            { code: 'SKU-A', name: 'Vang Đỏ Chile', unit: 'Chai', qty: 50 },
+            { code: 'SKU-B', name: 'Bánh Quy Bơ', unit: 'Hộp', qty: 120 }
+        ]
+    });
+
+    context.refreshFestiveWarehouseDashboard();
+
+    // Set currentUser and test account-specific column persistence
+    context.currentUser = 'user_festive_lead';
+    context.openFestiveMovementJournalForm('ADD_STOCK', 'Thêm số lượng', 1);
+
+    // Verify user indicator
+    assert.match(element('festiveMJUserContextIndicator').textContent, /user_festive_lead/);
+
+    // Verify drag & drop column reordering and saving
+    const initialOrder = context.getFestiveMJColumnOrder();
+    assert.equal(initialOrder[0], 'stt');
+    assert.equal(initialOrder[1], 'code');
+
+    // Reorder: move 'code' to position 0
+    const reordered = ['code', 'stt', 'name', 'unit', 'onHand', 'qty', 'afterStock', 'note', 'action'];
+    context.saveFestiveMJColumnOrder(reordered);
+    assert.equal(JSON.stringify(context.getFestiveMJColumnOrder()), JSON.stringify(reordered));
+
+    // Verify Excel paste parser with multi-column tabular data (Mã SKU [Tab] Số lượng)
+    const excelData = "SKU-A\t15\nSKU-B\t30\nSKU-NEW\t8";
+    const importedCount = context.parseAndApplyFestiveMJPastedData(excelData, { replace: true, autoSign: true });
+    assert.equal(importedCount, 3);
+
+    // Verify items in table
+    const items = context.festiveMJItems;
+    assert.equal(items.length, 3);
+    assert.equal(items[0].code, 'SKU-A');
+    assert.equal(items[0].name, 'Vang Đỏ Chile');
+    assert.equal(items[0].unit, 'Chai');
+    assert.equal(items[0].onHand, 50);
+    assert.equal(items[0].quantity, 15);
+
+    assert.equal(items[1].code, 'SKU-B');
+    assert.equal(items[1].name, 'Bánh Quy Bơ');
+    assert.equal(items[1].unit, 'Hộp');
+    assert.equal(items[1].onHand, 120);
+    assert.equal(items[1].quantity, 30);
+
+    assert.equal(items[2].code, 'SKU-NEW');
+    assert.equal(items[2].quantity, 8);
+
+    // Verify totals summary
+    assert.equal(element('festiveMJTotalLines').textContent, '3');
+    assert.equal(element('festiveMJTotalPositive').textContent, '+53');
+    assert.equal(element('festiveMJNetChange').textContent, '+53');
+
+    // Test header collapse and expansion
+    context.toggleFestiveMJHeaderCollapse();
+    assert.equal(element('festiveMJHeaderSection').style.display, 'none');
+    assert.equal(element('festiveMJHeaderCompactBar').style.display, 'flex');
+
+    context.toggleFestiveMJHeaderCollapse();
+    assert.equal(element('festiveMJHeaderSection').style.display, 'block');
+    assert.equal(element('festiveMJHeaderCompactBar').style.display, 'none');
 });

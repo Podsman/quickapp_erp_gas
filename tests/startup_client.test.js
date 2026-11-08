@@ -111,6 +111,47 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(core, /!userToLoad \|\| !token \|\| typeof google === 'undefined'/);
 });
 
+test('settings screen appears before initialization and missing markup is reported', () => {
+    const settings = readScript('js_module_settings.html');
+    const openSettingsStart = settings.indexOf('function openSettings() {');
+    const openSettingsEnd = settings.indexOf('window.openSettings = openSettings;', openSettingsStart);
+    assert.ok(openSettingsStart >= 0 && openSettingsEnd > openSettingsStart, 'openSettings should be available for behavior testing');
+    const openSettings = settings.slice(openSettingsStart, openSettingsEnd);
+
+    const modalCalls = [];
+    const modal = { style: { setProperty: (...args) => modalCalls.push(args) } };
+    const context = {
+        window: { SequentialModalManager: { canOpenDirectly: () => true } },
+        document: { getElementById: id => id === 'settingsModal' ? modal : null },
+        isDevOrAdminUser: () => true,
+        isUserAdmin: () => true,
+        loadUserManagement: () => { throw new Error('test initialization failure'); },
+        localStorage: { getItem: () => null },
+        console
+    };
+
+    assert.throws(() => vm.runInNewContext(`${openSettings}\nopenSettings();`, context), /test initialization failure/);
+    assert.deepEqual(modalCalls, [
+        ['display', 'flex', 'important'],
+        ['z-index', '100080', 'important']
+    ]);
+
+    const toastMessages = [];
+    const missingModalContext = {
+        window: { SequentialModalManager: { canOpenDirectly: () => true } },
+        document: { getElementById: () => null },
+        isDevOrAdminUser: () => true,
+        isUserAdmin: () => true,
+        showToast: (message, type) => toastMessages.push({ message, type }),
+        console
+    };
+    vm.runInNewContext(`${openSettings}\nopenSettings();`, missingModalContext);
+    assert.deepEqual(toastMessages, [{
+        message: 'Lỗi: Không tìm thấy màn hình Cài đặt hệ thống.',
+        type: 'error'
+    }]);
+});
+
 test('IndexedDB product cache round-trips every item without a LocalStorage cap', async () => {
     const core = fs.readFileSync(path.join(__dirname, '..', 'js_core.html'), 'utf8');
     const start = core.indexOf('const PRODUCT_CACHE_DATABASE');

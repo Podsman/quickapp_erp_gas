@@ -879,6 +879,43 @@ test('Festive and expiry dynamic messages translate in every language and fallba
     );
 });
 
+test('Festive inventory and export-voucher prompts have matching translations and fallbacks', async () => {
+    const keys = [
+        'festive_order_export_voucher',
+        'festive_order_export_voucher_required',
+        'festive_order_items_invalid'
+    ];
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const fallbacks = Object.fromEntries(languages.map(language => [
+        language,
+        JSON.parse(fs.readFileSync(path.join(root, `${language}.json`), 'utf8'))
+    ]));
+    const { i18n } = createI18nHarness(dictionaries, []);
+    await i18n.init();
+
+    for (const language of languages) {
+        for (const key of keys) {
+            assert.equal(typeof dictionaries[language][key], 'string', `${language} is missing ${key}`);
+            assert.ok(dictionaries[language][key], `${language}.${key} should not be empty`);
+            assert.equal(fallbacks[language][key], dictionaries[language][key]);
+        }
+    }
+
+    for (const language of ['en', 'fr']) {
+        i18n.setLanguage(language);
+        for (const key of keys) {
+            assert.equal(
+                i18n.translateMessage(dictionaries.vi[key]),
+                dictionaries[language][key],
+                `${language} did not translate ${key}`
+            );
+        }
+    }
+});
+
 test('dashboard hub labels and interpolated values translate in every language', async () => {
     const dictionaries = Object.fromEntries(languages.map(language => [
         language,

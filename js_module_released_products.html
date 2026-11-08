@@ -15,11 +15,18 @@
     // --- STATE CONFIGURATION ---
     let releasedProductsList = [];
     let releasedVendorsList = [];
+    let releasedProductCategories = [];
+    let rpPendingCategoryValues = [];
+    let releasedProductPurchaseUnits = [];
+    let rpPendingPurchaseUnit = '';
     let rpFilteredProducts = [];
     let rpCategoriesList = [];
     let rpCurrentEditingProduct = null;
+    let rpCurrentDetailProduct = null;
     let rpIsNewMode = true;
     let rpActiveTab = 1;
+    let rpSelectedProductIds = new Set();
+    let rpIsFullscreen = true;
 
     let rpPagination = {
         currentPage: 1,
@@ -80,6 +87,8 @@
 
         // Nạp danh sách Nhà cung cấp & Sản phẩm
         loadReleasedVendors();
+        loadReleasedProductCategories();
+        loadReleasedProductPurchaseUnits();
         loadReleasedProductsData();
     }
 
@@ -101,12 +110,15 @@
         const token = sessionStorage.getItem('purchaseSession') || '';
         
         // 1. Kiểm tra nếu có Google Apps Script backend
-        if (typeof google !== 'undefined' && google.script && google.script.run && token) {
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
             google.script.run
                 .withSuccessHandler(function (res) {
                     if (res && res.success && Array.isArray(res.data)) {
                         releasedVendorsList = res.data;
                     } else {
+                        if (typeof showToast === 'function') {
+                            showToast((res && res.message) || 'Không tải được danh sách nhà cung cấp từ CSDL.', 'warning');
+                        }
                         fallbackExtractVendorsFromProducts();
                     }
                     populateVendorDropdowns();
@@ -114,6 +126,7 @@
                 })
                 .withFailureHandler(function (err) {
                     console.warn('Lỗi tải NCC từ backend:', err);
+                    if (typeof showToast === 'function') showToast('Không tải được danh sách nhà cung cấp: ' + String(err && err.message || err), 'warning');
                     fallbackExtractVendorsFromProducts();
                     populateVendorDropdowns();
                     if (typeof callback === 'function') callback();
@@ -126,23 +139,134 @@
         }
     }
 
+    function loadReleasedProductCategories() {
+        const status = document.getElementById('rpCategoryLoadStatus');
+        if (status) status.innerText = 'Đang tải và đồng bộ danh mục từ Query result...';
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (status) status.innerText = 'Không thể tải danh mục khi chạy ở chế độ xem trước.';
+            return;
+        }
+
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (!res || !res.success || !Array.isArray(res.data)) {
+                    if (status) status.innerText = (res && res.message) || 'Không tải được danh mục từ Query result.';
+                    return;
+                }
+                releasedProductCategories = res.data;
+                if (status) status.innerText = res.message || `Đã tải ${res.data.length} danh mục.`;
+                populateReleasedProductCategorySelects(rpPendingCategoryValues);
+            })
+            .withFailureHandler(function (err) {
+                console.error('Lỗi tải danh mục sản phẩm:', err);
+                if (status) status.innerText = 'Lỗi tải danh mục: ' + String(err && err.message || err);
+            })
+            .getReleasedProductCategories(token);
+    }
+
+    function loadReleasedProductPurchaseUnits() {
+        const status = document.getElementById('rpPurchaseUnitLoadStatus');
+        if (status) status.innerText = 'Đang tải Purchase Unit từ Query result...';
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (status) status.innerText = 'Không thể tải Purchase Unit khi chạy ở chế độ xem trước.';
+            return;
+        }
+
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (!res || !res.success || !Array.isArray(res.data)) {
+                    if (status) status.innerText = (res && res.message) || 'Không tải được Purchase Unit từ Query result.';
+                    return;
+                }
+                releasedProductPurchaseUnits = res.data;
+                if (status) status.innerText = res.message || `Đã tải ${res.data.length} Purchase Unit.`;
+                populateReleasedProductPurchaseUnitSelect(rpPendingPurchaseUnit);
+            })
+            .withFailureHandler(function (err) {
+                console.error('Lỗi tải Purchase Unit:', err);
+                if (status) status.innerText = 'Lỗi tải Purchase Unit: ' + String(err && err.message || err);
+            })
+            .getReleasedProductPurchaseUnits(token);
+    }
+
+    function populateReleasedProductPurchaseUnitSelect(value) {
+        const select = document.getElementById('rpFormPurchaseUnit');
+        if (!select) return;
+        const requested = value || select.value || '';
+        select.innerHTML = '<option value="">-- Chọn Purchase Unit từ CSDL --</option>' +
+            releasedProductPurchaseUnits.filter(unit => unit.isActive !== false).map(function(unit) {
+                return `<option value="${escapeRpHtml(unit.sourceValue)}">${escapeRpHtml(unit.sourceValue)}</option>`;
+            }).join('');
+        const selected = releasedProductPurchaseUnits.find(unit =>
+            unit.isActive !== false &&
+            (unit.sourceValue === requested || unit.unitCode === requested)
+        );
+        select.value = selected ? selected.sourceValue : '';
+        rpPendingPurchaseUnit = selected ? selected.sourceValue : requested;
+    }
+
+    function releasedProductCategoryValuesFromForm() {
+        return Array.from({ length: 8 }, function(_, index) {
+            const select = document.getElementById(`rpFormCategory${index + 1}`);
+            const category = releasedProductCategories.find(function(item) {
+                return item.categoryId === (select && select.value);
+            });
+            return category ? category.sourceValue : '';
+        });
+    }
+
+    function populateReleasedProductCategorySelects(values) {
+        const requested = Array.isArray(values) ? values : releasedProductCategoryValuesFromForm();
+        let parentId = '';
+
+        for (let level = 1; level <= 8; level++) {
+            const select = document.getElementById(`rpFormCategory${level}`);
+            if (!select) continue;
+
+            const options = releasedProductCategories.filter(function(category) {
+                return Number(category.categoryLevel) === level &&
+                    String(category.parentCategoryId || '') === parentId &&
+                    category.isActive !== false;
+            });
+            const selectedSourceValue = requested[level - 1] || '';
+            let selected = options.find(function(category) {
+                return category.categoryId === selectedSourceValue ||
+                    category.sourceValue === selectedSourceValue;
+            });
+            if (!selected && selectedSourceValue && !options.length && level > 1) {
+                parentId = '';
+            }
+
+            const placeholder = level === 1 ? '-- Chọn Category Level 1 --' : `-- Chọn Category Level ${level} --`;
+            select.innerHTML = `<option value="">${placeholder}</option>` + options.map(function(category) {
+                return `<option value="${escapeRpHtml(category.categoryId)}">${escapeRpHtml(category.sourceValue)}</option>`;
+            }).join('');
+
+            if (selected) {
+                select.value = selected.categoryId;
+                parentId = selected.categoryId;
+            } else {
+                select.value = '';
+                parentId = '';
+            }
+        }
+        rpPendingCategoryValues = requested.slice(0, 8);
+    }
+
+    function handleReleasedProductCategoryChange(changedLevel) {
+        const selectedValues = releasedProductCategoryValuesFromForm();
+        for (let level = changedLevel; level < 8; level++) selectedValues[level] = '';
+        rpPendingCategoryValues = selectedValues;
+        populateReleasedProductCategorySelects(selectedValues);
+    }
+
     /**
      * Fallback trích xuất NCC từ productCache hiện có hoặc danh sách mặc định
      */
     function fallbackExtractVendorsFromProducts() {
         const vendorMap = {};
-
-        // Default seed vendors
-        const defaultVendors = [
-            { id: 'NCC001', name: 'Công ty TNHH Thực Phẩm Tân Nam (Teisseire France)', group: 'Syrup & Đồ uống pha chế', paymentTerms: 'Net 30', accountCode: '331' },
-            { id: 'NCC002', name: 'Công ty Fonterra Brands Việt Nam (Anchor NZ)', group: 'Bơ sữa & Phô mai tươi', paymentTerms: 'Net 15', accountCode: '331' },
-            { id: 'NCC003', name: 'Công ty TNHH Phân Phối Sành Điệu (Barilla & Gourmet)', group: 'Mì Ý, Sốt & Đồ hộp Âu', paymentTerms: 'COD', accountCode: '331' },
-            { id: 'AFF 01', name: 'Cty TNHH Thực Phẩm Ân Nam (Annam Fine Food)', group: 'Thực phẩm khô & Rượu vang', paymentTerms: 'Net 30', accountCode: '331' }
-        ];
-
-        defaultVendors.forEach(v => {
-            vendorMap[v.id.toUpperCase()] = v;
-        });
 
         // Lấy từ productCache nếu có
         const sourceProducts = (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0)
@@ -199,6 +323,60 @@
     }
 
     /**
+     * Chuẩn hóa trạng thái sản phẩm theo chuẩn D365 FO (None = Active, Cancel = Cancel...)
+     */
+    function normalizeReleasedProductStatus(rawStatus) {
+        if (!rawStatus) return 'Active';
+        const s = String(rawStatus).trim();
+        if (!s) return 'Active';
+        const up = s.toUpperCase();
+        if (up === 'NONE' || up === 'ACTIVE' || up === 'APPROVED' || up === 'ĐANG KINH DOANH' || up === 'HOẠT ĐỘNG' || up === 'NORMAL' || up === 'OK' || up === 'OPEN' || up === 'VALID') {
+            return 'Active';
+        }
+        if (up.includes('CANCEL') || up.includes('HỦY') || up.includes('HUY') || up === 'VOID') {
+            return 'Cancel';
+        }
+        if (up.includes('BLOCK') || up.includes('HOLD') || up.includes('TẠM') || up.includes('TAM') || up.includes('KHÓA') || up.includes('KHOÁ') || up.includes('LOCK')) {
+            return 'Hold';
+        }
+        if (up.includes('DISCONTINUED') || up.includes('STOP') || up.includes('INACTIVE') || up.includes('NGỪNG') || up.includes('NGUNG') || up.includes('DISABLED') || up.includes('CLOSE') || up.includes('ĐÓNG') || up.includes('DONG')) {
+            return 'Inactive';
+        }
+        if (up.includes('DRAFT') || up.includes('NHÁP') || up.includes('NHAP') || up.includes('PENDING') || up.includes('CHỜ') || up.includes('CHO') || up.includes('REVIEW')) {
+            return 'Draft';
+        }
+        return s;
+    }
+
+    /**
+     * Nhận diện và loại bỏ các dòng rác hoặc banner bộ lọc của Excel/Power BI export
+     */
+    function isJunkProductRecord(p) {
+        if (!p) return true;
+        const rawId = String(p.i || p.id || p.productId || p.code || p.rawId || '').trim();
+        const name = String(p.v || p.name || p.nameVn || p.e || p.nameEn || '').trim();
+        const barcode = String(p.b || p.barcode || '').trim();
+
+        if (!rawId && !barcode) return true;
+
+        const junkPatterns = [
+            /chưa\s+áp\s+dụng\s+bộ\s+lọc/i,
+            /không\s+áp\s+dụng\s+bộ\s+lọc/i,
+            /áp\s+dụng\s+bộ\s+lọc/i,
+            /no\s+filter/i,
+            /^total$/i,
+            /^grand\s+total$/i,
+            /^tổng\s+cộng$/i,
+            /^product\s+id$/i,
+            /^item\s+number$/i,
+            /^mã\s+sản\s+phẩm$/i,
+            /^mã\s+hàng$/i
+        ];
+
+        return junkPatterns.some(regex => regex.test(rawId) || regex.test(name) || regex.test(barcode));
+    }
+
+    /**
      * Nạp dữ liệu cấu hình sản phẩm
      */
     function loadReleasedProductsData(forceRefresh) {
@@ -206,29 +384,40 @@
         const refreshIcon = document.getElementById('rpRefreshBtnIcon');
         if (refreshIcon) refreshIcon.classList.add('fa-spin');
 
-        if (typeof google !== 'undefined' && google.script && google.script.run && token && forceRefresh) {
-            google.script.run
-                .withSuccessHandler(function (res) {
-                    if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                    if (res && res.success && Array.isArray(res.data)) {
-                        releasedProductsList = res.data;
-                    } else {
+        // Kiểm tra xem đã có cache trong frontend hay chưa
+        const hasCache = (typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 1) ||
+                         (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 1) ||
+                         (typeof window.productCache !== 'undefined' && Array.isArray(window.productCache) && window.productCache.length > 1);
+
+        if (!hasCache || forceRefresh) {
+            if (typeof google !== 'undefined' && google.script && google.script.run) {
+                google.script.run
+                    .withSuccessHandler(function (res) {
+                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+                            releasedProductsList = res.data.filter(p => !isJunkProductRecord(p)).map(p => {
+                                p.status = normalizeReleasedProductStatus(p.status || p.st);
+                                return p;
+                            });
+                        } else {
+                            extractProductsFromLocalCaches();
+                        }
+                        processLoadedProducts();
+                    })
+                    .withFailureHandler(function (err) {
+                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                        console.warn('Lỗi nạp cấu hình sản phẩm từ backend:', err);
                         extractProductsFromLocalCaches();
-                    }
-                    processLoadedProducts();
-                })
-                .withFailureHandler(function (err) {
-                    if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                    console.warn('Lỗi nạp cấu hình sản phẩm từ backend:', err);
-                    extractProductsFromLocalCaches();
-                    processLoadedProducts();
-                })
-                .getReleasedProductsMaster(token);
-        } else {
-            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-            extractProductsFromLocalCaches();
-            processLoadedProducts();
+                        processLoadedProducts();
+                    })
+                    .getReleasedProductsMaster(token);
+                return;
+            }
         }
+
+        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        extractProductsFromLocalCaches();
+        processLoadedProducts();
     }
 
     /**
@@ -243,7 +432,7 @@
 
         const unassignedLabel = rpT('rp_badge_no_vendor', 'Chưa gắn NCC');
 
-        releasedProductsList = source.map(p => {
+        releasedProductsList = source.filter(p => !isJunkProductRecord(p)).map(p => {
             const vid = p.vendorId || p.vid || '';
             const vname = p.vendorName || p.vname || (vid ? `NCC ${vid}` : unassignedLabel);
             return {
@@ -257,11 +446,16 @@
                 priceHN: Number(p.pHN || p.priceHN || 0) || 0,
                 priceHNExVat: Number(p.wHN || p.priceHNEx || 0) || 0,
                 priceHCM: Number(p.pHCM || p.priceHCM || 0) || 0,
-                category2: p.cat2 || p.c2 || '101 - DRY FOOD',
+                category1: p.cat1 || p.c1 || '',
+                category2: p.cat2 || p.c2 || '',
                 category3: p.cat3 || p.c3 || '',
+                category4: p.cat4 || p.c4 || '',
                 category5: p.cat5 || p.c5 || '',
+                category6: p.cat6 || p.c6 || '',
+                category7: p.cat7 || p.c7 || '',
+                category8: p.cat8 || p.c8 || '',
                 brand: p.brand || p.br || '',
-                status: p.status || p.st || 'Active',
+                status: normalizeReleasedProductStatus(p.status || p.st),
                 origin: p.origin || p.or || 'Việt Nam',
                 vendorId: vid,
                 vendorName: vname,
@@ -312,8 +506,58 @@
             catSelect.value = currentCat;
         }
 
+        populateStatusDropdown();
         updateReleasedProductsKpi();
         applyReleasedProductsFiltersAndRender();
+    }
+
+    /**
+     * Nạp dữ liệu vào dropdown Trạng thái kèm số lượng chi tiết thời gian thực
+     */
+    function populateStatusDropdown() {
+        const statusSelect = document.getElementById('rpStatusFilter');
+        if (!statusSelect) return;
+        const currentVal = statusSelect.value || 'ALL';
+
+        let countActive = 0;
+        let countInactive = 0;
+        let countHold = 0;
+        let countCancel = 0;
+        let countDraft = 0;
+        const customMap = {};
+
+        releasedProductsList.forEach(p => {
+            const st = normalizeReleasedProductStatus(p.status);
+            if (st === 'Active') countActive++;
+            else if (st === 'Inactive') countInactive++;
+            else if (st === 'Hold') countHold++;
+            else if (st === 'Cancel') countCancel++;
+            else if (st === 'Draft') countDraft++;
+            else {
+                customMap[st] = (customMap[st] || 0) + 1;
+            }
+        });
+
+        const total = releasedProductsList.length;
+        let html = `
+            <option value="ALL">🏷️ Tất cả trạng thái (${total.toLocaleString('vi-VN')})</option>
+            <option value="ACTIVE">🟢 Đang kinh doanh - Active (${countActive.toLocaleString('vi-VN')})</option>
+            <option value="INACTIVE">⚪ Ngừng kinh doanh - Inactive (${countInactive.toLocaleString('vi-VN')})</option>
+            <option value="HOLD">🟠 Tạm giữ / Khóa - On Hold (${countHold.toLocaleString('vi-VN')})</option>
+            <option value="CANCEL">🔴 Đã hủy - Canceled (${countCancel.toLocaleString('vi-VN')})</option>
+            <option value="DRAFT">🟡 Bản nháp - Draft (${countDraft.toLocaleString('vi-VN')})</option>
+        `;
+
+        Object.keys(customMap).sort().forEach(key => {
+            html += `<option value="${escapeRpHtml(key)}">🔹 ${escapeRpHtml(key)} (${customMap[key].toLocaleString('vi-VN')})</option>`;
+        });
+
+        statusSelect.innerHTML = html;
+        if (currentVal && statusSelect.options && Array.from(statusSelect.options).some(o => o.value === currentVal)) {
+            statusSelect.value = currentVal;
+        } else {
+            statusSelect.value = 'ALL';
+        }
     }
 
     /**
@@ -324,12 +568,13 @@
         let active = 0;
         let batch = 0;
         const vendors = new Set();
+        const unassignedLabel = rpT('rp_badge_no_vendor', 'Chưa gắn NCC');
 
         releasedProductsList.forEach(p => {
-            const st = String(p.status || '').toUpperCase();
-            if (st === 'ACTIVE' || st === 'ĐANG KINH DOANH') active++;
+            const st = normalizeReleasedProductStatus(p.status);
+            if (st === 'Active') active++;
             if (p.trackBatchExpiry || p.shelfLife > 0) batch++;
-            if (p.vendorId) vendors.add(p.vendorId.toUpperCase());
+            if (p.vendorId && p.vendorId !== unassignedLabel) vendors.add(p.vendorId.toUpperCase());
         });
 
         const setKpi = (id, val) => {
@@ -379,14 +624,23 @@
                 }
             }
 
-            // 3. Filter theo Trạng thái
+            // 3. Filter theo Trạng thái (đảm bảo hiển thị đầy đủ 100% sản phẩm theo trạng thái)
             if (status !== 'ALL') {
-                const pStatus = String(p.status || 'Active').toUpperCase();
-                if (status === 'ACTIVE' && pStatus !== 'ACTIVE' && pStatus !== 'ĐANG KINH DOANH') return false;
-                if (status === 'INACTIVE' && pStatus !== 'INACTIVE' && pStatus !== 'NGỪNG KINH DOANH') return false;
-                if (status === 'HOLD' && pStatus !== 'HOLD' && pStatus !== 'ON HOLD' && pStatus !== 'TẠM GIỮ') return false;
-                if (status === 'CANCEL' && pStatus !== 'CANCEL' && pStatus !== 'CANCELED' && pStatus !== 'ĐÃ HỦY') return false;
-                if (status === 'DRAFT' && pStatus !== 'DRAFT' && pStatus !== 'NHÁP') return false;
+                const normStatus = normalizeReleasedProductStatus(p.status);
+                const rawUpper = String(p.status || '').trim().toUpperCase();
+                if (status === 'ACTIVE') {
+                    if (normStatus !== 'Active') return false;
+                } else if (status === 'INACTIVE') {
+                    if (normStatus !== 'Inactive' && !rawUpper.includes('DISCONTINUED') && !rawUpper.includes('STOP') && !rawUpper.includes('NGỪNG')) return false;
+                } else if (status === 'HOLD') {
+                    if (normStatus !== 'Hold' && !rawUpper.includes('BLOCK') && !rawUpper.includes('KHÓA')) return false;
+                } else if (status === 'CANCEL') {
+                    if (normStatus !== 'Cancel' && !rawUpper.includes('CANCEL') && !rawUpper.includes('HỦY')) return false;
+                } else if (status === 'DRAFT') {
+                    if (normStatus !== 'Draft' && !rawUpper.includes('DRAFT') && !rawUpper.includes('NHÁP')) return false;
+                } else {
+                    if (String(p.status).trim() !== status && normStatus !== status) return false;
+                }
             }
 
             // 4. Filter theo Ngành hàng
@@ -414,9 +668,10 @@
 
         const total = rpPagination.totalItems;
         const page = rpPagination.currentPage;
-        const size = rpPagination.pageSize;
-        const start = (page - 1) * size;
-        const end = Math.min(start + size, total);
+        const isAll = rpPagination.pageSize >= 999999;
+        const size = isAll ? (total || 1) : rpPagination.pageSize;
+        const start = isAll ? 0 : (page - 1) * size;
+        const end = isAll ? total : Math.min(start + size, total);
 
         if (summaryText) {
             summaryText.innerHTML = rpT('rp_showing_count', 'Đang hiển thị {count} sản phẩm', {
@@ -425,14 +680,14 @@
         }
         if (rangeText) {
             rangeText.innerText = total > 0
-                ? rpT('rp_pagination_range', '{start} - {end} của {total}', { start: start + 1, end: end, total: total })
+                ? (isAll ? `Tất cả 1 - ${total.toLocaleString('vi-VN')} của ${total.toLocaleString('vi-VN')}` : rpT('rp_pagination_range', '{start} - {end} của {total}', { start: start + 1, end: end, total: total.toLocaleString('vi-VN') }))
                 : '0 / 0';
         }
 
         if (total === 0) {
             tbody.innerHTML = `
                 <tr>
-                    <td colspan="11" class="py-12 text-center text-slate-400">
+                    <td colspan="12" class="py-12 text-center text-slate-400">
                         <i class="fa-solid fa-box-open text-4xl text-slate-300 mb-2"></i>
                         <div class="font-bold text-slate-600">${rpT('rp_empty_title', 'Không tìm thấy cấu hình sản phẩm phù hợp')}</div>
                         <div class="text-[11px] text-slate-400 mt-1">${rpT('rp_empty_desc', 'Thử thay đổi từ khóa tìm kiếm hoặc bỏ chọn các bộ lọc Nhà Cung Cấp, Trạng thái.')}</div>
@@ -440,6 +695,7 @@
                 </tr>
             `;
             renderPaginationControls(0, 1, size);
+            updateReleasedProductsSelectionUI();
             return;
         }
 
@@ -459,17 +715,20 @@
             const priceHCMStr = (p.priceHCM || 0).toLocaleString('vi-VN') + ' đ';
             const shelfLifeStr = p.shelfLife > 0 ? `${p.shelfLife} ${daysLabel}` : `<span class="text-slate-300">${noneLabel}</span>`;
             
-            // Status Badge
-            const st = String(p.status || 'Active').toUpperCase();
-            let statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Active</span>';
-            if (st === 'INACTIVE') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Inactive</span>';
-            } else if (st === 'HOLD') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">On Hold</span>';
-            } else if (st === 'CANCEL') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Cancel</span>';
-            } else if (st === 'DRAFT') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-yellow-100 text-yellow-800 border border-yellow-200">Draft</span>';
+            // Status Badge trực quan theo chuẩn
+            const st = normalizeReleasedProductStatus(p.status);
+            const rawStatusText = p.status || st;
+            let statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200" title="' + escapeRpHtml(rawStatusText) + '"><i class="fa-solid fa-circle-check text-[9px] text-emerald-600"></i> Active</span>';
+            if (st === 'Inactive') {
+                statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300" title="' + escapeRpHtml(rawStatusText) + '"><i class="fa-solid fa-circle-minus text-[9px] text-slate-500"></i> Inactive</span>';
+            } else if (st === 'Hold') {
+                statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300" title="' + escapeRpHtml(rawStatusText) + '"><i class="fa-solid fa-circle-pause text-[9px] text-amber-600"></i> On Hold</span>';
+            } else if (st === 'Cancel') {
+                statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300" title="' + escapeRpHtml(rawStatusText) + '"><i class="fa-solid fa-circle-xmark text-[9px] text-rose-600"></i> Canceled</span>';
+            } else if (st === 'Draft') {
+                statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-yellow-100 text-yellow-800 border border-yellow-300" title="' + escapeRpHtml(rawStatusText) + '"><i class="fa-solid fa-file-pen text-[9px] text-yellow-600"></i> Draft</span>';
+            } else {
+                statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300">' + escapeRpHtml(st) + '</span>';
             }
 
             // Vendor Display
@@ -483,13 +742,23 @@
                 `;
             }
 
+            const isChecked = rpSelectedProductIds.has(p.productId);
+
             rowsHtml += `
-                <tr class="hover:bg-slate-50/80 transition-colors">
+                <tr class="hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-indigo-50/40' : ''}">
+                    <!-- Tích box chọn từng dòng -->
+                    <td class="py-2.5 px-3 text-center">
+                        <input type="checkbox" class="rp-row-checkbox w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer"
+                            data-product-id="${escapeRpHtml(p.productId)}"
+                            ${isChecked ? 'checked' : ''}
+                            onchange="handleReleasedProductRowCheck(this)">
+                    </td>
+
                     <td class="py-2.5 px-3 text-center text-slate-400 font-mono text-[11px]">${rowNumber}</td>
                     
                     <!-- Mã sản phẩm -->
                     <td class="py-2.5 px-3">
-                        <button type="button" onclick="openReleasedProductEditModal(false, '${escapeRpHtml(p.productId)}')" class="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1">
+                        <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1" title="Xem chi tiết toàn bộ cấu hình">
                             <span>${escapeRpHtml(p.productId)}</span>
                         </button>
                     </td>
@@ -504,8 +773,12 @@
 
                     <!-- Tên SP -->
                     <td class="py-2.5 px-4">
-                        <div class="font-bold text-slate-800 leading-snug">${escapeRpHtml(p.nameVn)}</div>
+                        <div class="font-bold text-slate-800 leading-snug cursor-pointer hover:text-indigo-600 transition-colors" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')">${escapeRpHtml(p.nameVn)}</div>
                         <div class="text-[11px] text-slate-400 truncate max-w-[280px]" title="${escapeRpHtml(p.nameEn || '')}">${escapeRpHtml(p.nameEn || '')}</div>
+                        <div class="flex items-center gap-1 mt-0.5">
+                            ${p.brand ? '<span class="px-1.5 py-0.2 rounded text-[9px] bg-slate-100 text-slate-600 border border-slate-200">' + escapeRpHtml(p.brand) + '</span>' : ''}
+                            ${p.origin ? '<span class="text-[9px] text-slate-400">(' + escapeRpHtml(p.origin) + ')</span>' : ''}
+                        </div>
                     </td>
 
                     <!-- Nhà Cung Cấp -->
@@ -544,6 +817,9 @@
                     <!-- Thao Tác -->
                     <td class="py-2.5 px-3 text-center">
                         <div class="flex items-center justify-center gap-1">
+                            <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="w-7 h-7 rounded-lg text-emerald-600 hover:bg-emerald-50 flex items-center justify-center transition cursor-pointer" title="Xem chi tiết toàn bộ cấu hình">
+                                <i class="fa-solid fa-eye text-xs"></i>
+                            </button>
                             <button type="button" onclick="openReleasedProductEditModal(false, '${escapeRpHtml(p.productId)}')" class="w-7 h-7 rounded-lg text-indigo-600 hover:bg-indigo-50 flex items-center justify-center transition cursor-pointer" title="${escapeRpHtml(editTooltip)}">
                                 <i class="fa-solid fa-pen-to-square text-xs"></i>
                             </button>
@@ -561,6 +837,7 @@
 
         tbody.innerHTML = rowsHtml;
         renderPaginationControls(total, page, size);
+        updateReleasedProductsSelectionUI();
     }
 
     /**
@@ -623,12 +900,386 @@
     }
 
     /**
-     * Đổi số dòng mỗi trang
+     * Đổi số dòng mỗi trang (hỗ trợ 15, 30, 50, 100, 200, 500, ALL)
      */
     function handleReleasedProductsPageSizeChange(newSize) {
-        rpPagination.pageSize = parseInt(newSize, 10) || 30;
+        if (newSize === 'ALL') {
+            rpPagination.pageSize = 9999999;
+        } else {
+            rpPagination.pageSize = parseInt(newSize, 10) || 30;
+        }
         rpPagination.currentPage = 1;
         renderReleasedProductsTable();
+    }
+
+    /**
+     * Tích chọn tất cả hoặc bỏ chọn tất cả từ checkbox ở header
+     */
+    function toggleSelectAllReleasedProducts(masterCheckbox) {
+        const isChecked = masterCheckbox ? masterCheckbox.checked : false;
+
+        const isAll = rpPagination.pageSize >= 999999;
+        const pageStart = (rpPagination.currentPage - 1) * rpPagination.pageSize;
+        const pageEnd = Math.min(pageStart + rpPagination.pageSize, rpFilteredProducts.length);
+        const targetProducts = isAll ? rpFilteredProducts : rpFilteredProducts.slice(pageStart, pageEnd);
+
+        targetProducts.forEach(p => {
+            if (isChecked) {
+                rpSelectedProductIds.add(p.productId);
+            } else {
+                rpSelectedProductIds.delete(p.productId);
+            }
+        });
+
+        document.querySelectorAll('.rp-row-checkbox').forEach(cb => {
+            const pid = cb.getAttribute('data-product-id');
+            cb.checked = rpSelectedProductIds.has(pid);
+        });
+
+        updateReleasedProductsSelectionUI();
+    }
+
+    /**
+     * Nút "Tích All cho bảng" chuyên dụng ở toolbar
+     */
+    function toggleSelectAllReleasedProductsBtn() {
+        if (rpFilteredProducts.length === 0) return;
+
+        const allSelected = rpFilteredProducts.length > 0 && rpFilteredProducts.every(p => rpSelectedProductIds.has(p.productId));
+
+        if (allSelected) {
+            rpFilteredProducts.forEach(p => rpSelectedProductIds.delete(p.productId));
+        } else {
+            rpFilteredProducts.forEach(p => rpSelectedProductIds.add(p.productId));
+        }
+
+        document.querySelectorAll('.rp-row-checkbox').forEach(cb => {
+            const pid = cb.getAttribute('data-product-id');
+            cb.checked = rpSelectedProductIds.has(pid);
+        });
+
+        updateReleasedProductsSelectionUI();
+    }
+
+    /**
+     * Xử lý khi click vào checkbox của từng dòng sản phẩm
+     */
+    function handleReleasedProductRowCheck(checkboxEl) {
+        if (!checkboxEl) return;
+        const pid = checkboxEl.getAttribute('data-product-id');
+        if (!pid) return;
+
+        if (checkboxEl.checked) {
+            rpSelectedProductIds.add(pid);
+        } else {
+            rpSelectedProductIds.delete(pid);
+        }
+
+        updateReleasedProductsSelectionUI();
+    }
+
+    /**
+     * Cập nhật giao diện thanh chọn hàng loạt và checkbox header
+     */
+    function updateReleasedProductsSelectionUI() {
+        const selectAllCb = document.getElementById('rpSelectAllCheckbox');
+        const selectAllBtn = document.getElementById('rpBtnToggleSelectAll');
+        const selectAllBtnText = document.getElementById('rpBtnSelectAllText');
+        const selectAllBtnIcon = document.getElementById('rpBtnSelectAllIcon');
+        const bulkBar = document.getElementById('rpBulkActionBar');
+        const countBadge = document.getElementById('rpSelectedCountBadge');
+        const countText = document.getElementById('rpSelectedCountText');
+
+        const selectedCount = rpSelectedProductIds.size;
+        const totalFiltered = rpFilteredProducts.length;
+
+        const isAll = rpPagination.pageSize >= 999999;
+        const pageStart = (rpPagination.currentPage - 1) * rpPagination.pageSize;
+        const pageEnd = isAll ? totalFiltered : Math.min(pageStart + rpPagination.pageSize, totalFiltered);
+        const pageItems = isAll ? rpFilteredProducts : rpFilteredProducts.slice(pageStart, pageEnd);
+        const pageSelectedCount = pageItems.filter(p => rpSelectedProductIds.has(p.productId)).length;
+
+        if (selectAllCb) {
+            if (pageItems.length > 0 && pageSelectedCount === pageItems.length) {
+                selectAllCb.checked = true;
+                selectAllCb.indeterminate = false;
+            } else if (pageSelectedCount > 0) {
+                selectAllCb.checked = false;
+                selectAllCb.indeterminate = true;
+            } else {
+                selectAllCb.checked = false;
+                selectAllCb.indeterminate = false;
+            }
+        }
+
+        if (selectAllBtn && selectAllBtnText) {
+            if (totalFiltered > 0 && selectedCount === totalFiltered) {
+                selectAllBtnText.innerText = 'Bỏ tích tất cả';
+                if (selectAllBtnIcon) selectAllBtnIcon.className = 'fa-solid fa-square-minus text-rose-600 text-sm';
+                selectAllBtn.className = 'px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs whitespace-nowrap';
+            } else {
+                selectAllBtnText.innerText = selectedCount > 0 ? `Tích All (${totalFiltered.toLocaleString('vi-VN')})` : 'Tích All bảng';
+                if (selectAllBtnIcon) selectAllBtnIcon.className = 'fa-solid fa-square-check text-indigo-600 text-sm';
+                selectAllBtn.className = 'px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs whitespace-nowrap';
+            }
+        }
+
+        if (bulkBar) {
+            if (selectedCount > 0) {
+                bulkBar.classList.remove('hidden');
+                if (countBadge) countBadge.innerText = selectedCount.toLocaleString('vi-VN');
+                if (countText) countText.innerText = `Đã chọn ${selectedCount.toLocaleString('vi-VN')} / ${totalFiltered.toLocaleString('vi-VN')} sản phẩm`;
+            } else {
+                bulkBar.classList.add('hidden');
+            }
+        }
+    }
+
+    /**
+     * Bỏ chọn toàn bộ sản phẩm
+     */
+    function clearAllReleasedProductsSelection() {
+        rpSelectedProductIds.clear();
+        document.querySelectorAll('.rp-row-checkbox').forEach(cb => cb.checked = false);
+        const selectAllCb = document.getElementById('rpSelectAllCheckbox');
+        if (selectAllCb) {
+            selectAllCb.checked = false;
+            selectAllCb.indeterminate = false;
+        }
+        updateReleasedProductsSelectionUI();
+    }
+
+    /**
+     * Đổi trạng thái hàng loạt cho các sản phẩm đã tích chọn
+     */
+    function bulkUpdateReleasedProductStatus(targetStatus) {
+        if (rpSelectedProductIds.size === 0) {
+            if (typeof showToast === 'function') showToast('Vui lòng tích chọn ít nhất 1 sản phẩm.', 'warning');
+            return;
+        }
+
+        const count = rpSelectedProductIds.size;
+        const normStatus = normalizeReleasedProductStatus(targetStatus);
+
+        releasedProductsList.forEach(p => {
+            if (rpSelectedProductIds.has(p.productId)) {
+                p.status = normStatus;
+            }
+        });
+
+        // Đồng bộ cache cục bộ
+        const localSource = (typeof productCache !== 'undefined' && Array.isArray(productCache))
+            ? productCache
+            : ((typeof window !== 'undefined' && Array.isArray(window.productCache)) ? window.productCache : []);
+        localSource.forEach(p => {
+            const pid = p.i || p.id || p.productId;
+            if (rpSelectedProductIds.has(pid)) {
+                p.status = normStatus;
+                p.st = normStatus;
+            }
+        });
+
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.bulkUpdateReleasedProductsStatus === 'function') {
+            const idList = Array.from(rpSelectedProductIds);
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    console.log('Đã cập nhật trạng thái hàng loạt trên backend:', res);
+                })
+                .withFailureHandler(function (err) {
+                    console.warn('Lỗi cập nhật backend:', err);
+                })
+                .bulkUpdateReleasedProductsStatus(token, idList, normStatus);
+        }
+
+        if (typeof showToast === 'function') {
+            showToast(`Đã cập nhật trạng thái ${normStatus} cho ${count} sản phẩm được chọn!`, 'success');
+        }
+
+        updateReleasedProductsKpi();
+        populateStatusDropdown();
+        applyReleasedProductsFiltersAndRender();
+    }
+
+    /**
+     * Xuất CSV cho các sản phẩm đã chọn (hoặc toàn bộ danh sách đang lọc)
+     */
+    function exportSelectedReleasedProductsToCSV() {
+        const targetList = rpSelectedProductIds.size > 0
+            ? releasedProductsList.filter(p => rpSelectedProductIds.has(p.productId))
+            : rpFilteredProducts;
+
+        if (!targetList || targetList.length === 0) {
+            if (typeof showToast === 'function') showToast('Không có dữ liệu để xuất file.', 'warning');
+            return;
+        }
+
+        let csvContent = '\uFEFF';
+        csvContent += '"STT","Mã Sản Phẩm","Mã Vạch Barcode","Tên Sản Phẩm (VN)","Tên Tiếng Anh","ĐVT","Nhà Cung Cấp","Mã NCC","Ngành Hàng","Giá Bán HN","Giá Bán HCM","Thuế VAT","Hạn Sử Dụng (Ngày)","Trạng Thái"\n';
+
+        targetList.forEach((p, idx) => {
+            const row = [
+                idx + 1,
+                `"${String(p.productId || '').replace(/"/g, '""')}"`,
+                `"${String(p.barcode || '').replace(/"/g, '""')}"`,
+                `"${String(p.nameVn || '').replace(/"/g, '""')}"`,
+                `"${String(p.nameEn || '').replace(/"/g, '""')}"`,
+                `"${String(p.unit || '').replace(/"/g, '""')}"`,
+                `"${String(p.vendorName || '').replace(/"/g, '""')}"`,
+                `"${String(p.vendorId || '').replace(/"/g, '""')}"`,
+                `"${String(p.category2 || '').replace(/"/g, '""')}"`,
+                p.priceHN || 0,
+                p.priceHCM || 0,
+                `"${String(p.vat || '').replace(/"/g, '""')}"`,
+                p.shelfLife || 0,
+                `"${String(p.status || '').replace(/"/g, '""')}"`
+            ];
+            csvContent += row.join(',') + '\n';
+        });
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Released_Products_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        if (typeof showToast === 'function') {
+            showToast(`Đã xuất ${targetList.length} sản phẩm ra file CSV thành công!`, 'success');
+        }
+    }
+
+    /**
+     * Bật / Tắt chế độ toàn màn hình cho Released Products Dashboard
+     */
+    function toggleReleasedProductsFullscreen() {
+        const modal = document.getElementById('releasedProductsDashboardModal');
+        const icon = document.getElementById('rpFullscreenToggleIcon');
+        const text = document.getElementById('rpFullscreenToggleText');
+        if (!modal) return;
+
+        rpIsFullscreen = !rpIsFullscreen;
+        const modalBox = modal.querySelector('.modal-box');
+        if (!modalBox) return;
+
+        if (rpIsFullscreen) {
+            modalBox.style.setProperty('width', '100vw', 'important');
+            modalBox.style.setProperty('height', '100vh', 'important');
+            modalBox.style.setProperty('max-width', '100vw', 'important');
+            modalBox.style.setProperty('max-height', '100vh', 'important');
+            modalBox.style.setProperty('border-radius', '0', 'important');
+            modalBox.style.setProperty('margin', '0', 'important');
+            if (icon) icon.className = 'fa-solid fa-compress text-slate-600 text-sm';
+            if (text) text.innerText = 'Thu nhỏ';
+        } else {
+            modalBox.style.setProperty('width', '96vw', 'important');
+            modalBox.style.setProperty('height', '94vh', 'important');
+            modalBox.style.setProperty('max-width', '96vw', 'important');
+            modalBox.style.setProperty('max-height', '94vh', 'important');
+            modalBox.style.setProperty('border-radius', '1rem', 'important');
+            modalBox.style.setProperty('margin', 'auto', 'important');
+            if (icon) icon.className = 'fa-solid fa-expand text-slate-600 text-sm';
+            if (text) text.innerText = 'Toàn màn hình';
+        }
+    }
+
+    /**
+     * Mở modal xem chi tiết cấu hình sản phẩm
+     */
+    function openReleasedProductDetailModal(productId) {
+        const p = releasedProductsList.find(item => item.productId === productId);
+        if (!p) return;
+
+        rpCurrentDetailProduct = p;
+        const modal = document.getElementById('releasedProductDetailModal');
+        if (!modal) return;
+
+        const setT = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.innerText = text || '---';
+        };
+
+        setT('rpDetailCodeBadge', p.productId);
+        setT('rpDetailFullName', p.nameVn || p.nameEn || p.productId);
+        setT('rpDetailProductId', p.productId);
+        setT('rpDetailBarcode', p.barcode);
+        setT('rpDetailUnit', p.unit || 'PCS');
+        setT('rpDetailNameVn', p.nameVn);
+        setT('rpDetailNameEn', p.nameEn || '---');
+        setT('rpDetailBrand', p.brand || '---');
+        setT('rpDetailOrigin', p.origin || 'Việt Nam');
+        setT('rpDetailCategory', `${p.category2 || '---'}${p.category3 ? ' / ' + p.category3 : ''}`);
+
+        setT('rpDetailVendorName', p.vendorName || 'Chưa gắn NCC');
+        setT('rpDetailVendorId', p.vendorId || '---');
+        setT('rpDetailVendorGroup', p.vendorGroup || '---');
+        setT('rpDetailPurchaseUnitConversion', `1 ${p.purchaseUnit || p.unit || 'PCS'} = ${p.conversionFactor || 1} ${p.unit || 'PCS'}`);
+        setT('rpDetailPaymentTerms', p.paymentTerms || 'COD');
+        setT('rpDetailMoq', String(p.moq || 1));
+        setT('rpDetailLeadTime', `${p.leadTimeDays || 7} ngày`);
+        setT('rpDetailCostPrice', `${(p.costPrice || 0).toLocaleString('vi-VN')} đ (${p.purchaseCurrency || 'VND'})`);
+
+        setT('rpDetailPriceHN', `${(p.priceHN || 0).toLocaleString('vi-VN')} đ`);
+        setT('rpDetailPriceHNEx', `${(p.priceHNExVat || 0).toLocaleString('vi-VN')} đ`);
+        setT('rpDetailPriceHCM', `${(p.priceHCM || 0).toLocaleString('vi-VN')} đ`);
+        const pExHcm = p.vat === 'VAT10' ? Math.round((p.priceHCM || 0) / 1.1) : (p.vat === 'VATIT8' ? Math.round((p.priceHCM || 0) / 1.08) : (p.priceHCM || 0));
+        setT('rpDetailPriceHCMEx', `${pExHcm.toLocaleString('vi-VN')} đ`);
+        setT('rpDetailVat', p.vat || 'VATIT8');
+
+        setT('rpDetailVasStock', `TK ${p.vasAccountStock || '1561'} - Hàng hóa`);
+        setT('rpDetailVasCogs', `TK ${p.vasAccountCogs || '632'} - Giá vốn`);
+        setT('rpDetailVasRevenue', `TK ${p.vasAccountRevenue || '5111'} - Doanh thu`);
+
+        setT('rpDetailShelfLife', p.shelfLife > 0 ? `${p.shelfLife} ngày` : 'Không quản lý date');
+        setT('rpDetailGuaranteeDate', `${p.guaranteeShelfLife || 60} ngày`);
+        setT('rpDetailStockLimits', `Min: ${p.minStock || 0} - Max: ${p.maxStock || 100}`);
+        setT('rpDetailBinLocation', p.binLocation || 'Chưa định vị');
+        setT('rpDetailStorageCondition', p.storageCondition || 'Thường (Khô ráo)');
+        setT('rpDetailTrackBatchExpiry', (p.trackBatchExpiry || p.shelfLife > 0) ? '🟢 Có kiểm soát FEFO' : '⚪ Không');
+        setT('rpDetailNetWeight', `${p.netWeight || 0} g`);
+        setT('rpDetailNotes', p.notes || 'Không có ghi chú');
+
+        const statusBadgeEl = document.getElementById('rpDetailStatusBadge');
+        if (statusBadgeEl) {
+            const norm = normalizeReleasedProductStatus(p.status);
+            statusBadgeEl.innerText = norm;
+            if (norm === 'Active') {
+                statusBadgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200';
+            } else if (norm === 'Inactive') {
+                statusBadgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300';
+            } else if (norm === 'Hold') {
+                statusBadgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300';
+            } else if (norm === 'Cancel') {
+                statusBadgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300';
+            } else {
+                statusBadgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-yellow-100 text-yellow-800 border border-yellow-300';
+            }
+        }
+
+        modal.style.display = 'flex';
+    }
+
+    function closeReleasedProductDetailModal() {
+        const modal = document.getElementById('releasedProductDetailModal');
+        if (modal) modal.style.display = 'none';
+        rpCurrentDetailProduct = null;
+    }
+
+    function editCurrentProductFromDetail() {
+        if (!rpCurrentDetailProduct) return;
+        const pid = rpCurrentDetailProduct.productId;
+        closeReleasedProductDetailModal();
+        openReleasedProductEditModal(false, pid);
+    }
+
+    function printCurrentProductDetailBarcode() {
+        if (!rpCurrentDetailProduct) return;
+        if (typeof printReleasedProductBarcodeLabel === 'function') {
+            printReleasedProductBarcodeLabel(rpCurrentDetailProduct);
+        }
     }
 
     /**
@@ -807,10 +1458,11 @@
         setVal('rpFormUnit', 'PCS');
         setVal('rpFormBrand', 'Annam Gourmet');
         setVal('rpFormOrigin', 'Việt Nam');
-        setVal('rpFormCategory2', '101 - DRY FOOD');
-        setVal('rpFormCategory3', '');
+        rpPendingCategoryValues = Array(8).fill('');
+        populateReleasedProductCategorySelects(rpPendingCategoryValues);
 
-        setVal('rpFormPurchaseUnit', 'THUNG');
+        rpPendingPurchaseUnit = '';
+        populateReleasedProductPurchaseUnitSelect(rpPendingPurchaseUnit);
         setVal('rpFormConversionFactor', '1');
         setVal('rpFormMoq', '1');
         setVal('rpFormLeadTimeDays', '7');
@@ -860,10 +1512,14 @@
         setVal('rpFormUnit', p.unit || 'PCS');
         setVal('rpFormBrand', p.brand || '');
         setVal('rpFormOrigin', p.origin || 'Việt Nam');
-        setVal('rpFormCategory2', p.category2 || '');
-        setVal('rpFormCategory3', p.category3 || '');
+        rpPendingCategoryValues = p.categoryLevels || [
+            p.category1 || '', p.category2 || '', p.category3 || '', p.category4 || '',
+            p.category5 || '', p.category6 || '', p.category7 || '', p.category8 || ''
+        ];
+        populateReleasedProductCategorySelects(rpPendingCategoryValues);
 
-        setVal('rpFormPurchaseUnit', p.purchaseUnit || p.unit || 'PCS');
+        rpPendingPurchaseUnit = p.purchaseUnit || p.unit || '';
+        populateReleasedProductPurchaseUnitSelect(rpPendingPurchaseUnit);
         setVal('rpFormConversionFactor', p.conversionFactor || 1);
         setVal('rpFormMoq', p.moq || 1);
         setVal('rpFormLeadTimeDays', p.leadTimeDays || 7);
@@ -1118,10 +1774,26 @@
     function handleReleasedProductVendorInputChange() {
         const vIdInput = document.getElementById('rpFormVendorId');
         const vNameInput = document.getElementById('rpFormVendorName');
+        const vSelect = document.getElementById('rpFormVendorSelect');
+        const vContactInput = document.getElementById('rpFormVendorContact');
+        const vPhoneInput = document.getElementById('rpFormVendorPhone');
+        const vGroupInput = document.getElementById('rpFormVendorGroup');
+        const paymentTermsSelect = document.getElementById('rpFormPaymentTerms');
         const headerBadge = document.getElementById('rpEditModalVendorBadge');
         const sumVendor = document.getElementById('rpSumVendor');
 
         const vid = vIdInput ? vIdInput.value.trim() : '';
+        const vendor = releasedVendorsList.find(item =>
+            String(item.id || '').trim().toUpperCase() === vid.toUpperCase()
+        );
+        if (vendor) {
+            if (vNameInput) vNameInput.value = vendor.name || vendor.id;
+            if (vSelect) vSelect.value = vendor.id;
+            if (vContactInput) vContactInput.value = vendor.contactPerson || '';
+            if (vPhoneInput) vPhoneInput.value = vendor.phone || vendor.email || '';
+            if (vGroupInput) vGroupInput.value = vendor.group || '';
+            if (paymentTermsSelect && vendor.paymentTerms) paymentTermsSelect.value = vendor.paymentTerms;
+        }
         const vname = vNameInput ? vNameInput.value.trim() : '';
 
         if (headerBadge) {
@@ -1223,6 +1895,38 @@
             return;
         }
 
+        const categoryIds = Array.from({ length: 8 }, function(_, index) {
+            const select = document.getElementById(`rpFormCategory${index + 1}`);
+            return select ? select.value : '';
+        });
+        const categoryLevels = categoryIds.map(function(categoryId) {
+            const category = releasedProductCategories.find(function(item) {
+                return item.categoryId === categoryId;
+            });
+            return category ? category.sourceValue : '';
+        });
+        const isAppsScript = typeof google !== 'undefined' && google.script && google.script.run;
+        if (isAppsScript && !releasedProductCategories.length) {
+            if (typeof showToast === 'function') showToast('Chưa tải được danh mục từ Query result. Vui lòng tải lại trước khi lưu.', 'error');
+            switchReleasedProductTab(1);
+            return;
+        }
+        if (isAppsScript && (!categoryIds[0] || !categoryIds[1])) {
+            if (typeof showToast === 'function') showToast('Vui lòng chọn Category Level 1 và Level 2.', 'error');
+            switchReleasedProductTab(1);
+            document.getElementById(!categoryIds[0] ? 'rpFormCategory1' : 'rpFormCategory2').focus();
+            return;
+        }
+        const selectedPurchaseUnit = document.getElementById('rpFormPurchaseUnit').value.trim();
+        if (isAppsScript && !releasedProductPurchaseUnits.some(unit =>
+            unit.isActive !== false && unit.sourceValue === selectedPurchaseUnit
+        )) {
+            if (typeof showToast === 'function') showToast('Vui lòng chọn Purchase Unit đang hoạt động từ danh sách CSDL.', 'error');
+            switchReleasedProductTab(2);
+            document.getElementById('rpFormPurchaseUnit').focus();
+            return;
+        }
+
         const trackBatchCb = document.getElementById('rpFormTrackBatchExpiry');
 
         // 2. Thu thập toàn bộ payload cấu hình
@@ -1235,8 +1939,16 @@
             unit: document.getElementById('rpFormUnit').value.trim() || 'PCS',
             brand: document.getElementById('rpFormBrand').value.trim() || '',
             origin: document.getElementById('rpFormOrigin').value.trim() || 'Việt Nam',
-            category2: document.getElementById('rpFormCategory2').value.trim() || '101 - DRY FOOD',
-            category3: document.getElementById('rpFormCategory3').value.trim() || '',
+            categoryLevels: categoryLevels,
+            categoryIds: categoryIds,
+            category1: categoryLevels[0],
+            category2: categoryLevels[1],
+            category3: categoryLevels[2],
+            category4: categoryLevels[3],
+            category5: categoryLevels[4],
+            category6: categoryLevels[5],
+            category7: categoryLevels[6],
+            category8: categoryLevels[7],
             
             // Nhà cung cấp
             vendorId: vendorId,
@@ -1244,7 +1956,7 @@
             vendorGroup: document.getElementById('rpFormVendorGroup').value.trim() || '',
             
             // Mua hàng & NCC
-            purchaseUnit: document.getElementById('rpFormPurchaseUnit').value.trim() || 'PCS',
+            purchaseUnit: selectedPurchaseUnit || 'PCS',
             conversionFactor: Number(document.getElementById('rpFormConversionFactor').value || 1) || 1,
             moq: Number(document.getElementById('rpFormMoq').value || 1) || 1,
             leadTimeDays: Number(document.getElementById('rpFormLeadTimeDays').value || 7) || 7,
@@ -1342,6 +2054,7 @@
                 e: payload.nameEn,
                 u: payload.unit,
                 t: payload.vat,
+                c1: payload.category1,
                 pHN: payload.priceHN,
                 wHN: Math.round(payload.priceHN / 1.08),
                 pHCM: payload.priceHCM,
@@ -1349,6 +2062,11 @@
                 cat2: payload.category2,
                 c3: payload.category3,
                 cat3: payload.category3,
+                c4: payload.category4,
+                c5: payload.category5,
+                c6: payload.category6,
+                c7: payload.category7,
+                c8: payload.category8,
                 br: payload.brand,
                 brand: payload.brand,
                 or: payload.origin,
@@ -1404,8 +2122,11 @@
         setVal('rpFormUnit', p.unit || 'PCS');
         setVal('rpFormBrand', p.brand || '');
         setVal('rpFormOrigin', p.origin || 'Việt Nam');
-        setVal('rpFormCategory2', p.category2 || '');
-        setVal('rpFormCategory3', p.category3 || '');
+        rpPendingCategoryValues = p.categoryLevels || [
+            p.category1 || '', p.category2 || '', p.category3 || '', p.category4 || '',
+            p.category5 || '', p.category6 || '', p.category7 || '', p.category8 || ''
+        ];
+        populateReleasedProductCategorySelects(rpPendingCategoryValues);
         setVal('rpFormPriceHN', p.priceHN || 0);
         setVal('rpFormPriceHCM', p.priceHCM || 0);
         setVal('rpFormVat', p.vat || 'VATIT8');
@@ -1497,9 +2218,9 @@
                     <div class="barcode-svg" style="border:none; font-size:13px; margin:0;">*${escapeRpHtml(barcode)}*</div>
                     <div class="item-code">Mã SP: ${escapeRpHtml(pId)} | NCC: ${escapeRpHtml(document.getElementById('rpFormVendorId').value.trim() || '---')}</div>
                 </div>
-                <script>
+                \x3Cscript>
                     window.onload = function() { window.print(); }
-                <\/script>
+                \x3C/script>
             </body>
             </html>
         `);
@@ -1584,6 +2305,7 @@
     window.refreshReleasedProductsData = refreshReleasedProductsData;
     window.handleReleasedProductVendorSelectChange = handleReleasedProductVendorSelectChange;
     window.handleReleasedProductVendorInputChange = handleReleasedProductVendorInputChange;
+    window.handleReleasedProductCategoryChange = handleReleasedProductCategoryChange;
     window.handleReleasedProductPriceChange = handleReleasedProductPriceChange;
     window.updateReleasedProductLiveSummary = updateReleasedProductLiveSummary;
     window.generateAutoProductId = generateAutoProductId;
@@ -1595,6 +2317,20 @@
     window.quickToggleProductStatus = quickToggleProductStatus;
     window.printReleasedProductBarcodeLabel = printReleasedProductBarcodeLabel;
     window.exportReleasedProductsToCSV = exportReleasedProductsToCSV;
+    window.exportSelectedReleasedProductsToCSV = exportSelectedReleasedProductsToCSV;
+    window.toggleSelectAllReleasedProducts = toggleSelectAllReleasedProducts;
+    window.toggleSelectAllReleasedProductsBtn = toggleSelectAllReleasedProductsBtn;
+    window.handleReleasedProductRowCheck = handleReleasedProductRowCheck;
+    window.updateReleasedProductsSelectionUI = updateReleasedProductsSelectionUI;
+    window.clearAllReleasedProductsSelection = clearAllReleasedProductsSelection;
+    window.bulkUpdateReleasedProductStatus = bulkUpdateReleasedProductStatus;
+    window.toggleReleasedProductsFullscreen = toggleReleasedProductsFullscreen;
+    window.openReleasedProductDetailModal = openReleasedProductDetailModal;
+    window.closeReleasedProductDetailModal = closeReleasedProductDetailModal;
+    window.editCurrentProductFromDetail = editCurrentProductFromDetail;
+    window.printCurrentProductDetailBarcode = printCurrentProductDetailBarcode;
+    window.normalizeReleasedProductStatus = normalizeReleasedProductStatus;
+    window.isJunkProductRecord = isJunkProductRecord;
 
     // Tự động khởi tạo khi DOM sẵn sàng
     if (document.readyState === 'loading') {

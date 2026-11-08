@@ -5,6 +5,29 @@
    ========================================================================== */
 
 const RELEASED_PRODUCTS_CONFIG_SHEET_ = 'ReleasedProducts_Config';
+const RELEASED_PRODUCTS_CATEGORY_SHEET_ = 'ReleasedProducts_Categories';
+const RELEASED_PRODUCTS_UNIT_SHEET_ = 'ReleasedProducts_Units';
+const RELEASED_PRODUCTS_CATEGORY_HEADERS_ = [
+  'CategoryId',
+  'CategoryCode',
+  'CategoryName',
+  'CategoryLevel',
+  'ParentCategoryId',
+  'ParentCategoryCode',
+  'SourceValue',
+  'IsActive',
+  'AttributesJson',
+  'SyncedAt'
+];
+const RELEASED_PRODUCTS_CATEGORY_LEVELS_ = 8;
+const RELEASED_PRODUCTS_UNIT_HEADERS_ = [
+  'UnitCode',
+  'UnitName',
+  'SourceValue',
+  'IsActive',
+  'AttributesJson',
+  'SyncedAt'
+];
 const RELEASED_PRODUCTS_CONFIG_HEADERS_ = [
   'ProductId',           // Mã sản phẩm (Khóa chính)
   'Barcode',             // Mã Barcode
@@ -32,7 +55,15 @@ const RELEASED_PRODUCTS_CONFIG_HEADERS_ = [
   'CreatedBy',           // Người tạo
   'CreatedAt',           // Ngày tạo
   'UpdatedBy',           // Người sửa
-  'UpdatedAt'            // Ngày sửa
+  'UpdatedAt',            // Ngày sửa
+  'CategoryLevel1',
+  'CategoryLevel2',
+  'CategoryLevel3',
+  'CategoryLevel4',
+  'CategoryLevel5',
+  'CategoryLevel6',
+  'CategoryLevel7',
+  'CategoryLevel8'
 ];
 
 /**
@@ -55,11 +86,393 @@ function releasedProductsEnsureConfigSheet_(createMissing) {
   }
   if (!sheet) return null;
 
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, RELEASED_PRODUCTS_CONFIG_HEADERS_.length).setValues([RELEASED_PRODUCTS_CONFIG_HEADERS_]);
+  var currentHeaders = sheet.getLastColumn()
+    ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(value) {
+        return String(value || '').trim();
+      })
+    : [];
+  var normalizedHeaders = currentHeaders.map(function(value) { return value.toLowerCase(); });
+  RELEASED_PRODUCTS_CONFIG_HEADERS_.forEach(function(header) {
+    if (normalizedHeaders.indexOf(header.toLowerCase()) === -1) {
+      currentHeaders.push(header);
+      normalizedHeaders.push(header.toLowerCase());
+    }
+  });
+  if (!sheet.getLastColumn() || currentHeaders.length !== sheet.getLastColumn()) {
+    sheet.getRange(1, 1, 1, currentHeaders.length).setValues([currentHeaders]);
     sheet.setFrozenRows(1);
   }
   return sheet;
+}
+
+function releasedProductsCategorySheet_(createMissing) {
+  var ss = getMasterSpreadsheet();
+  if (!ss) throw new Error('Không truy cập được bảng tính Master Data.');
+
+  var sheet = ss.getSheetByName(RELEASED_PRODUCTS_CATEGORY_SHEET_);
+  if (!sheet && createMissing) sheet = ss.insertSheet(RELEASED_PRODUCTS_CATEGORY_SHEET_);
+  if (!sheet) return null;
+
+  var lastColumn = sheet.getLastColumn();
+  var headers = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) {
+        return String(value || '').trim();
+      })
+    : [];
+  var normalized = headers.map(function(value) { return value.toLowerCase(); });
+  RELEASED_PRODUCTS_CATEGORY_HEADERS_.forEach(function(header) {
+    if (normalized.indexOf(header.toLowerCase()) === -1) {
+      headers.push(header);
+      normalized.push(header.toLowerCase());
+    }
+  });
+
+  if (!lastColumn || headers.length !== lastColumn) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return { sheet: sheet, headers: headers };
+}
+
+function releasedProductsUnitSheet_(createMissing) {
+  var ss = getMasterSpreadsheet();
+  if (!ss) throw new Error('Không truy cập được bảng tính Master Data.');
+  var sheet = ss.getSheetByName(RELEASED_PRODUCTS_UNIT_SHEET_);
+  if (!sheet && createMissing) sheet = ss.insertSheet(RELEASED_PRODUCTS_UNIT_SHEET_);
+  if (!sheet) return null;
+
+  var lastColumn = sheet.getLastColumn();
+  var headers = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) { return String(value || '').trim(); })
+    : [];
+  var normalized = headers.map(function(value) { return value.toLowerCase(); });
+  RELEASED_PRODUCTS_UNIT_HEADERS_.forEach(function(header) {
+    if (normalized.indexOf(header.toLowerCase()) === -1) {
+      headers.push(header);
+      normalized.push(header.toLowerCase());
+    }
+  });
+  if (!lastColumn || headers.length !== lastColumn) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return { sheet: sheet, headers: headers };
+}
+
+function getReleasedProductPurchaseUnits(token) {
+  try {
+    var ss = getMasterSpreadsheet();
+    var source = ss && ss.getSheetByName('Query result');
+    if (!source) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+    var lastColumn = source.getLastColumn();
+    if (lastColumn < 1) throw new Error('Sheet Query result không có hàng tiêu đề.');
+    var headers = source.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) {
+      return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    });
+    var unitColumn = headers.findIndex(function(header) {
+      return header === 'purchase unit' || header === 'purchase unit id' ||
+        header === 'purch unit' || header === 'đvt mua hàng';
+    });
+    if (unitColumn < 0) throw new Error('Không tìm thấy cột Purchase Unit trong Query result.');
+
+    var unique = Object.create(null);
+    if (source.getLastRow() > 1) {
+      source.getRange(2, unitColumn + 1, source.getLastRow() - 1, 1).getValues().forEach(function(row) {
+        var value = releasedProductsCategorySourceValue_(row[0]);
+        if (!value || unique[value.toUpperCase()]) return;
+        var parsed = releasedProductsParseCategory_(value, 1, '', '');
+        unique[value.toUpperCase()] = {
+          unitCode: parsed.categoryCode,
+          unitName: parsed.categoryName,
+          sourceValue: value,
+          isActive: true
+        };
+      });
+    }
+
+    var units = Object.keys(unique).map(function(key) { return unique[key]; });
+    var definition = releasedProductsUnitSheet_(true);
+    var sheet = definition.sheet;
+    var columns = {};
+    definition.headers.forEach(function(header, index) { columns[header.toLowerCase()] = index; });
+    var oldRows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, definition.headers.length).getValues()
+      : [];
+    var existing = Object.create(null);
+    oldRows.forEach(function(row) {
+      var value = String(row[columns.sourcevalue] || '').toUpperCase();
+      if (value) existing[value] = row;
+    });
+    var syncedAt = new Date().toISOString();
+    var nextRows = units.map(function(unit) {
+      var row = existing[unit.sourceValue.toUpperCase()] || new Array(definition.headers.length).fill('');
+      row[columns.unitcode] = unit.unitCode;
+      row[columns.unitname] = unit.unitName;
+      row[columns.sourcevalue] = unit.sourceValue;
+      row[columns.isactive] = true;
+      row[columns.attributesjson] = String(row[columns.attributesjson] || '{}');
+      row[columns.syncedat] = syncedAt;
+      return row;
+    });
+    Object.keys(existing).forEach(function(key) {
+      if (unique[key]) return;
+      var row = existing[key];
+      row[columns.isactive] = false;
+      row[columns.syncedat] = syncedAt;
+      nextRows.push(row);
+    });
+    if (sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, definition.headers.length).clearContent();
+    }
+    if (nextRows.length) sheet.getRange(2, 1, nextRows.length, definition.headers.length).setValues(nextRows);
+    return {
+      success: true,
+      message: 'Đã đồng bộ ' + units.length + ' Purchase Unit từ Query result.',
+      data: units
+    };
+  } catch (err) {
+    console.error('getReleasedProductPurchaseUnits error: ' + err.message);
+    return { success: false, message: 'Lỗi tải Purchase Unit: ' + err.message, data: [] };
+  }
+}
+
+function releasedProductsCategorySourceValue_(value) {
+  var clean = String(value == null ? '' : value).trim();
+  if (!clean || /^(?:n\/?a|none|null|undefined)$/i.test(clean)) return '';
+  return clean;
+}
+
+function releasedProductsParseCategory_(rawValue, level, parentId, parentCode) {
+  var value = releasedProductsCategorySourceValue_(rawValue);
+  if (!value) return null;
+
+  var match = value.match(/^([A-Za-z0-9._/-]+)\s*[-–—]\s*(.+)$/);
+  var code = match ? match[1].trim() : value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  var name = match ? match[2].trim() : value;
+  var id = 'L' + level + ':' + (parentId ? parentId + ':' : '') + code.toUpperCase();
+
+  return {
+    categoryId: id,
+    categoryCode: code,
+    categoryName: name,
+    categoryLevel: level,
+    parentCategoryId: parentId || '',
+    parentCategoryCode: parentCode || '',
+    sourceValue: value,
+    isActive: true
+  };
+}
+
+function releasedProductsReadCategorySource_() {
+  var ss = getMasterSpreadsheet();
+  var sheet = ss && ss.getSheetByName('Query result');
+  if (!sheet) throw new Error('Không tìm thấy sheet Query result trong Master Data.');
+
+  var lastRow = sheet.getLastRow();
+  var lastColumn = sheet.getLastColumn();
+  if (lastRow < 1 || lastColumn < 1) throw new Error('Sheet Query result không có dữ liệu danh mục.');
+
+  var headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function(value) {
+    return String(value || '').trim();
+  });
+  var normalizeHeader = function(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, ' ');
+  };
+  var normalizedHeaders = headers.map(normalizeHeader);
+  var mapping = {};
+  var mappingSheet = ss.getSheetByName('Config_ColumnMapping');
+  if (mappingSheet && mappingSheet.getLastRow() > 0) {
+    mappingSheet.getDataRange().getValues().forEach(function(row) {
+      if (row[0] && row[1]) mapping[String(row[0]).toLowerCase()] = String(row[1]).trim();
+    });
+  }
+  var resolveCategoryColumn = function(level) {
+    var mappedHeader = mapping['cat' + level] || mapping['category' + level] ||
+      mapping['categorylevel' + level];
+    if (mappedHeader) {
+      var mappedIndex = normalizedHeaders.indexOf(normalizeHeader(mappedHeader));
+      if (mappedIndex > -1) return mappedIndex;
+    }
+    return normalizedHeaders.findIndex(function(header) {
+      return header.indexOf('category name level ' + level) > -1 ||
+        header.indexOf('category level ' + level) > -1 ||
+        header.indexOf('name level ' + level) > -1 ||
+        header.indexOf('cat level ' + level) > -1 ||
+        header === 'category ' + level ||
+        header === 'cat ' + level ||
+        header === 'danh muc level ' + level ||
+        header === 'danh muc ' + level ||
+        header.indexOf('subcategory level ' + level) > -1 ||
+        header.indexOf('sub category level ' + level) > -1;
+    });
+  };
+  var columns = [];
+  for (var level = 1; level <= RELEASED_PRODUCTS_CATEGORY_LEVELS_; level++) {
+    var index = resolveCategoryColumn(level);
+    if (index < 0) {
+      throw new Error('Không tìm thấy cột category cấp ' + level + ' trong Query result hoặc mapping đã lưu.');
+    }
+    columns.push(index);
+  }
+
+  if (lastRow < 2) return [];
+  var firstColumn = Math.min.apply(null, columns);
+  var lastCategoryColumn = Math.max.apply(null, columns);
+  var rows = sheet.getRange(2, firstColumn + 1, lastRow - 1, lastCategoryColumn - firstColumn + 1).getValues();
+  var categories = [];
+  var seen = Object.create(null);
+
+  rows.forEach(function(row) {
+    var parent = null;
+    for (var i = 0; i < columns.length; i++) {
+      var category = releasedProductsParseCategory_(
+        row[columns[i] - firstColumn],
+        i + 1,
+        parent ? parent.categoryId : '',
+        parent ? parent.categoryCode : ''
+      );
+      if (!category) break;
+
+      if (!seen[category.categoryId]) {
+        seen[category.categoryId] = category;
+        categories.push(category);
+      }
+      parent = seen[category.categoryId];
+    }
+  });
+
+  return categories;
+}
+
+function releasedProductsSyncCategoryTable_(categories) {
+  var definition = releasedProductsCategorySheet_(true);
+  var sheet = definition.sheet;
+  var headers = definition.headers;
+  var indexByHeader = {};
+  headers.forEach(function(header, index) { indexByHeader[header.toLowerCase()] = index; });
+  var idIndex = indexByHeader.categoryid;
+  var oldRows = sheet.getLastRow() > 1
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues()
+    : [];
+  var existing = Object.create(null);
+  oldRows.forEach(function(row) {
+    var id = String(row[idIndex] || '');
+    if (id) existing[id] = row;
+  });
+
+  var syncedAt = new Date().toISOString();
+  var nextRows = categories.map(function(category) {
+    var row = existing[category.categoryId] || new Array(headers.length).fill('');
+    row[indexByHeader.categoryid] = category.categoryId;
+    row[indexByHeader.categorycode] = category.categoryCode;
+    row[indexByHeader.categoryname] = category.categoryName;
+    row[indexByHeader.categorylevel] = category.categoryLevel;
+    row[indexByHeader.parentcategoryid] = category.parentCategoryId;
+    row[indexByHeader.parentcategorycode] = category.parentCategoryCode;
+    row[indexByHeader.sourcevalue] = category.sourceValue;
+    row[indexByHeader.isactive] = true;
+    row[indexByHeader.syncedat] = syncedAt;
+    row[indexByHeader.attributesjson] = String(row[indexByHeader.attributesjson] || '{}');
+    category.attributesJson = row[indexByHeader.attributesjson];
+    return row;
+  });
+
+  Object.keys(existing).forEach(function(id) {
+    if (categories.some(function(category) { return category.categoryId === id; })) return;
+    var row = existing[id];
+    row[indexByHeader.isactive] = false;
+    row[indexByHeader.syncedat] = syncedAt;
+    nextRows.push(row);
+  });
+
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).clearContent();
+  }
+  if (nextRows.length) sheet.getRange(2, 1, nextRows.length, headers.length).setValues(nextRows);
+  return categories.length;
+}
+
+function getReleasedProductCategories(token) {
+  try {
+    var categories = releasedProductsReadCategorySource_();
+    releasedProductsSyncCategoryTable_(categories);
+    return {
+      success: true,
+      message: 'Đã đồng bộ ' + categories.length + ' danh mục từ Query result.',
+      data: categories
+    };
+  } catch (err) {
+    console.error('getReleasedProductCategories error: ' + err.message);
+    return { success: false, message: 'Lỗi tải danh mục sản phẩm: ' + err.message, data: [] };
+  }
+}
+
+function releasedProductsValidateCategorySelection_(payload, categoryValues) {
+  var ids = payload && Array.isArray(payload.categoryIds) ? payload.categoryIds : [];
+  if (!ids.some(function(id) { return !!String(id || '').trim(); })) return null;
+
+  var definition = releasedProductsCategorySheet_(false);
+  if (!definition) return 'Chưa có danh mục được đồng bộ từ Query result.';
+  var indexes = {};
+  definition.headers.forEach(function(header, index) {
+    indexes[header.replace(/[\s_-]/g, '').toLowerCase()] = index;
+  });
+  var rows = definition.sheet.getLastRow() > 1
+    ? definition.sheet.getRange(2, 1, definition.sheet.getLastRow() - 1, definition.headers.length).getValues()
+    : [];
+  var byId = Object.create(null);
+  rows.forEach(function(row) {
+    byId[String(row[indexes.categoryid] || '')] = row;
+  });
+
+  var parentId = '';
+  for (var level = 0; level < RELEASED_PRODUCTS_CATEGORY_LEVELS_; level++) {
+    var id = String(ids[level] || '').trim();
+    if (!id) {
+      if (categoryValues[level]) return 'Danh mục cấp ' + (level + 1) + ' bị thiếu nhưng cấp dưới vẫn được chọn.';
+      continue;
+    }
+
+    var row = byId[id];
+    if (!row || row[indexes.isactive] !== true && String(row[indexes.isactive]).toLowerCase() !== 'true') {
+      return 'Danh mục cấp ' + (level + 1) + ' không còn hoạt động. Vui lòng tải lại danh mục.';
+    }
+    if (Number(row[indexes.categorylevel]) !== level + 1 ||
+        String(row[indexes.parentcategoryid] || '') !== parentId ||
+        String(row[indexes.sourcevalue] || '') !== String(categoryValues[level] || '')) {
+      return 'Cây danh mục không hợp lệ tại cấp ' + (level + 1) + '. Vui lòng chọn lại danh mục.';
+    }
+    parentId = id;
+  }
+  return null;
+}
+
+function releasedProductsValidatePurchaseUnit_(unitValue) {
+  var definition = releasedProductsUnitSheet_(false);
+  if (!definition) return null;
+  var indexes = {};
+  definition.headers.forEach(function(header, index) {
+    indexes[header.replace(/[\s_-]/g, '').toLowerCase()] = index;
+  });
+  var rows = definition.sheet.getLastRow() > 1
+    ? definition.sheet.getRange(2, 1, definition.sheet.getLastRow() - 1, definition.headers.length).getValues()
+    : [];
+  var unit = rows.find(function(row) {
+    return String(row[indexes.sourcevalue] || '').trim().toUpperCase() === String(unitValue || '').trim().toUpperCase() &&
+      (row[indexes.isactive] === true || String(row[indexes.isactive]).toLowerCase() === 'true');
+  });
+  return unit ? null : 'Purchase Unit không có trong danh mục hoặc đã ngừng sử dụng. Vui lòng chọn lại.';
 }
 
 /**
@@ -136,6 +549,22 @@ function getReleasedProductsVendorsList(token) {
 }
 
 /**
+ * Chuẩn hóa trạng thái D365 FO (None = Active, Cancel = Cancel...)
+ */
+function releasedProductsNormalizeStatus_(raw) {
+  if (!raw) return 'Active';
+  var s = String(raw).trim().toUpperCase();
+  if (s === 'NONE' || s === 'ACTIVE' || s === 'APPROVED' || s === 'ĐANG KINH DOANH' || s === 'HOẠT ĐỘNG' || s === 'NORMAL' || s === 'OK') {
+    return 'Active';
+  }
+  if (s.indexOf('CANCEL') > -1 || s.indexOf('HỦY') > -1) return 'Cancel';
+  if (s.indexOf('BLOCK') > -1 || s.indexOf('HOLD') > -1 || s.indexOf('TẠM') > -1) return 'Hold';
+  if (s.indexOf('INACTIVE') > -1 || s.indexOf('NGỪNG') > -1) return 'Inactive';
+  if (s.indexOf('DRAFT') > -1 || s.indexOf('NHÁP') > -1) return 'Draft';
+  return s || 'Active';
+}
+
+/**
  * Lấy danh sách cấu hình sản phẩm (kèm các trường mở rộng)
  */
 function getReleasedProductsMaster(token, filters) {
@@ -143,35 +572,62 @@ function getReleasedProductsMaster(token, filters) {
     var rawList = getAllDataForCache();
     if (!Array.isArray(rawList)) rawList = [];
 
+    // Bỏ qua các dòng rác hoặc banner bộ lọc của Excel/Power BI
+    rawList = rawList.filter(function(item) {
+      var id = String(item.i || item.id || '').trim();
+      var name = String(item.v || item.e || '').trim();
+      if (!id && !item.b) return false;
+      if (/chưa\s+áp\s+dụng\s+bộ\s+lọc/i.test(id) || /không\s+áp\s+dụng\s+bộ\s+lọc/i.test(id) || /áp\s+dụng\s+bộ\s+lọc/i.test(id)) return false;
+      if (/chưa\s+áp\s+dụng\s+bộ\s+lọc/i.test(name) || /không\s+áp\s+dụng\s+bộ\s+lọc/i.test(name) || /áp\s+dụng\s+bộ\s+lọc/i.test(name)) return false;
+      if (/^total$/i.test(id) || /^grand\s+total$/i.test(id) || /^tổng\s+cộng$/i.test(id)) return false;
+      return true;
+    });
+
     // Đọc thêm bảng cấu hình mở rộng ReleasedProducts_Config nếu có
     var configSheet = releasedProductsEnsureConfigSheet_(false);
     var extendedMap = {};
     if (configSheet && configSheet.getLastRow() > 1) {
       var cfgHeaders = configSheet.getRange(1, 1, 1, configSheet.getLastColumn()).getValues()[0];
       var cfgRows = configSheet.getRange(2, 1, configSheet.getLastRow() - 1, cfgHeaders.length).getValues();
+      var cfgIndexes = {};
+      cfgHeaders.forEach(function(header, index) {
+        cfgIndexes[String(header || '').replace(/[\s_-]/g, '').toLowerCase()] = index;
+      });
+      var configValue = function(row, key, fallbackIndex) {
+        var index = cfgIndexes[key];
+        if (index === undefined) index = fallbackIndex;
+        return index === undefined || index < 0 ? '' : row[index];
+      };
       for (var r = 0; r < cfgRows.length; r++) {
         var row = cfgRows[r];
-        var pid = String(row[0] || '').trim().toUpperCase();
+        var pid = String(configValue(row, 'productid', 0) || '').trim().toUpperCase();
         if (pid) {
           extendedMap[pid] = {
-            minStock: Number(row[4] || 0) || 0,
-            maxStock: Number(row[5] || 0) || 0,
-            binLocation: String(row[6] || '').trim(),
-            storageCondition: String(row[7] || '').trim(),
-            trackBatchExpiry: row[8] === true || String(row[8]).toUpperCase() === 'TRUE',
-            shelfLifeDays: Number(row[9] || 0) || 0,
-            guaranteeShelfLife: Number(row[10] || 0) || 0,
-            leadTimeDays: Number(row[11] || 0) || 0,
-            moq: Number(row[12] || 0) || 0,
-            costPrice: Number(row[13] || 0) || 0,
-            purchaseCurrency: String(row[14] || 'VND').trim(),
-            purchaseUnit: String(row[15] || '').trim(),
-            conversionFactor: Number(row[16] || 1) || 1,
-            paymentTerms: String(row[17] || 'COD').trim(),
-            vasAccountStock: String(row[18] || '1561').trim(),
-            vasAccountCogs: String(row[19] || '632').trim(),
-            vasAccountRevenue: String(row[20] || '5111').trim(),
-            notes: String(row[22] || '').trim()
+            vendorId: String(configValue(row, 'vendorid', 2) || '').trim(),
+            vendorName: String(configValue(row, 'vendorname', 3) || '').trim(),
+            minStock: Number(configValue(row, 'minstock', 4) || 0) || 0,
+            maxStock: Number(configValue(row, 'maxstock', 5) || 0) || 0,
+            binLocation: String(configValue(row, 'binlocation', 6) || '').trim(),
+            storageCondition: String(configValue(row, 'storagecondition', 7) || '').trim(),
+            trackBatchExpiry: configValue(row, 'trackbatchexpiry', 8) === true ||
+              String(configValue(row, 'trackbatchexpiry', 8)).toUpperCase() === 'TRUE',
+            shelfLifeDays: Number(configValue(row, 'shelflifedays', 9) || 0) || 0,
+            guaranteeShelfLife: Number(configValue(row, 'guaranteeshelflife', 10) || 0) || 0,
+            leadTimeDays: Number(configValue(row, 'leadtimedays', 11) || 0) || 0,
+            moq: Number(configValue(row, 'moq', 12) || 0) || 0,
+            costPrice: Number(configValue(row, 'costprice', 13) || 0) || 0,
+            purchaseCurrency: String(configValue(row, 'purchasecurrency', 14) || 'VND').trim(),
+            purchaseUnit: String(configValue(row, 'purchaseunit', 15) || '').trim(),
+            conversionFactor: Number(configValue(row, 'conversionfactor', 16) || 1) || 1,
+            paymentTerms: String(configValue(row, 'paymentterms', 17) || 'COD').trim(),
+            vasAccountStock: String(configValue(row, 'vasaccountstock', 18) || '1561').trim(),
+            vasAccountCogs: String(configValue(row, 'vasaccountcogs', 19) || '632').trim(),
+            vasAccountRevenue: String(configValue(row, 'vasaccountrevenue', 20) || '5111').trim(),
+            notes: String(configValue(row, 'notes', 22) || '').trim(),
+            categoryLevels: Array.from({ length: RELEASED_PRODUCTS_CATEGORY_LEVELS_ }, function(_, index) {
+              var categoryHeader = 'categorylevel' + (index + 1);
+              return String(configValue(row, categoryHeader) || '').trim();
+            })
           };
         }
       }
@@ -180,6 +636,9 @@ function getReleasedProductsMaster(token, filters) {
     var enriched = rawList.map(function(item) {
       var pidKey = String(item.i || item.id || '').trim().toUpperCase();
       var ext = extendedMap[pidKey] || {};
+      var categoryLevels = Array.from({ length: RELEASED_PRODUCTS_CATEGORY_LEVELS_ }, function(_, index) {
+        return String(item['c' + (index + 1)] || (ext.categoryLevels && ext.categoryLevels[index]) || '').trim();
+      });
       return {
         productId: item.i,
         barcode: item.b || item.i,
@@ -191,14 +650,20 @@ function getReleasedProductsMaster(token, filters) {
         priceHN: item.pHN || 0,
         priceHNExVat: item.wHN || 0,
         priceHCM: item.pHCM || 0,
-        category2: item.c2 || '',
-        category3: item.c3 || '',
-        category5: item.c5 || '',
+        category1: categoryLevels[0],
+        category2: categoryLevels[1],
+        category3: categoryLevels[2],
+        category4: categoryLevels[3],
+        category5: categoryLevels[4],
+        category6: categoryLevels[5],
+        category7: categoryLevels[6],
+        category8: categoryLevels[7],
+        categoryLevels: categoryLevels,
         brand: item.br || '',
-        status: item.st || 'Active',
+        status: releasedProductsNormalizeStatus_(ext.status || item.st),
         origin: item.or || '',
-        vendorId: item.vid || '',
-        vendorName: item.vname || '',
+        vendorId: item.vid || ext.vendorId || '',
+        vendorName: item.vname || ext.vendorName || '',
         vendorGroup: item.vgrp || '',
         shelfLife: item.sl || ext.shelfLifeDays || 0,
         netWeight: item.nw || 0,
@@ -341,8 +806,13 @@ function saveReleasedProductMaster(token, payload) {
       priceHNEx: headersLow.findIndex(function(h) { return h.includes('hanoi sales price exclude'); }),
       priceHCM: headersLow.findIndex(function(h) { return h.includes('hcm sales price') && !h.includes('exclude'); }),
       priceHCMEx: headersLow.findIndex(function(h) { return h.includes('hcm sales price exclude'); }),
-      cat2: headersLow.findIndex(function(h) { return h.includes('category name level 2') || h.includes('cột ac'); }),
-      cat3: headersLow.findIndex(function(h) { return h.includes('category name level 3'); }),
+      categories: Array.from({ length: RELEASED_PRODUCTS_CATEGORY_LEVELS_ }, function(_, index) {
+        var target = 'category name level ' + (index + 1);
+        return headersLow.findIndex(function(h) {
+          return h === target || h.indexOf(target) > -1 ||
+            (index === 1 && h.includes('cột ac'));
+        });
+      }),
       brand: headersLow.findIndex(function(h) { return h.includes('brand name'); }),
       origin: headersLow.findIndex(function(h) { return h.includes('origin country') || h.includes('origin'); }),
       vendorId: headersLow.findIndex(function(h) { return h === 'vendor id' || h.includes('vendor id'); }),
@@ -361,8 +831,19 @@ function saveReleasedProductMaster(token, payload) {
     var status = String(payload.status || 'Active').trim();
     var unit = String(payload.unit || 'PCS').trim();
     var purchaseUnit = String(payload.purchaseUnit || unit).trim();
-    var category2 = String(payload.category2 || '101 - DRY FOOD').trim();
-    var category3 = String(payload.category3 || '').trim();
+    var purchaseUnitError = releasedProductsValidatePurchaseUnit_(purchaseUnit);
+    if (purchaseUnitError) return { success: false, field: 'purchaseUnit', message: purchaseUnitError };
+    var categoryValues = Array.from({ length: RELEASED_PRODUCTS_CATEGORY_LEVELS_ }, function(_, index) {
+      var supplied = Array.isArray(payload.categoryLevels) ? payload.categoryLevels[index] : payload['category' + (index + 1)];
+      if (supplied === undefined || supplied === null || supplied === '') {
+        supplied = payload['category' + (index + 1)];
+      }
+      return String(supplied || '').trim();
+    });
+    var categoryError = releasedProductsValidateCategorySelection_(payload, categoryValues);
+    if (categoryError) return { success: false, field: 'category2', message: categoryError };
+    var category2 = categoryValues[1];
+    var category3 = categoryValues[2];
     var brand = String(payload.brand || '').trim();
     var origin = String(payload.origin || 'Việt Nam').trim();
     var vendorGroup = String(payload.vendorGroup || '').trim();
@@ -383,8 +864,9 @@ function saveReleasedProductMaster(token, payload) {
       if (colMap.priceHNEx > -1) newRow[colMap.priceHNEx] = priceHnEx;
       if (colMap.priceHCM > -1) newRow[colMap.priceHCM] = priceHcm;
       if (colMap.priceHCMEx > -1) newRow[colMap.priceHCMEx] = priceHcmEx;
-      if (colMap.cat2 > -1) newRow[colMap.cat2] = category2;
-      if (colMap.cat3 > -1) newRow[colMap.cat3] = category3;
+      colMap.categories.forEach(function(column, index) {
+        if (column > -1) newRow[column] = categoryValues[index];
+      });
       if (colMap.brand > -1) newRow[colMap.brand] = brand;
       if (colMap.origin > -1) newRow[colMap.origin] = origin;
       if (colMap.vendorId > -1) newRow[colMap.vendorId] = vendorId;
@@ -413,8 +895,9 @@ function saveReleasedProductMaster(token, payload) {
       setVal(colMap.priceHNEx, priceHnEx);
       setVal(colMap.priceHCM, priceHcm);
       setVal(colMap.priceHCMEx, priceHcmEx);
-      setVal(colMap.cat2, category2);
-      setVal(colMap.cat3, category3);
+      colMap.categories.forEach(function(column, index) {
+        setVal(column, categoryValues[index]);
+      });
       setVal(colMap.brand, brand);
       setVal(colMap.origin, origin);
       setVal(colMap.vendorId, vendorId);
@@ -430,9 +913,17 @@ function saveReleasedProductMaster(token, payload) {
       var cfgSheet = releasedProductsEnsureConfigSheet_(true);
       if (cfgSheet) {
         var cfgLastRow = cfgSheet.getLastRow();
+        var cfgHeaders = cfgSheet.getRange(1, 1, 1, cfgSheet.getLastColumn()).getValues()[0].map(function(value) {
+          return String(value || '').trim();
+        });
+        var cfgHeaderIndexes = {};
+        cfgHeaders.forEach(function(header, index) {
+          cfgHeaderIndexes[header.replace(/[\s_-]/g, '').toLowerCase()] = index;
+        });
+        var productIdColumn = cfgHeaderIndexes.productid;
         var existingCfgRow = -1;
         if (cfgLastRow > 1) {
-          var pIds = cfgSheet.getRange(2, 1, cfgLastRow - 1, 1).getValues();
+          var pIds = cfgSheet.getRange(2, productIdColumn + 1, cfgLastRow - 1, 1).getValues();
           for (var i = 0; i < pIds.length; i++) {
             if (String(pIds[i][0] || '').trim().toUpperCase() === cleanId.toUpperCase()) {
               existingCfgRow = i + 2;
@@ -442,38 +933,48 @@ function saveReleasedProductMaster(token, payload) {
         }
 
         var nowIso = new Date().toISOString();
-        var cfgData = [
-          cleanId,
-          cleanBarcode,
-          vendorId,
-          vendorName,
-          Number(payload.minStock || 0) || 0,
-          Number(payload.maxStock || 0) || 0,
-          String(payload.binLocation || '').trim(),
-          String(payload.storageCondition || 'Thường (Khô ráo)').trim(),
-          payload.trackBatchExpiry === true ? 'TRUE' : 'FALSE',
-          shelfLife,
-          Number(payload.guaranteeShelfLife || 60) || 60,
-          Number(payload.leadTimeDays || 7) || 7,
-          Number(payload.moq || 1) || 1,
-          Number(payload.costPrice || 0) || 0,
-          String(payload.purchaseCurrency || 'VND').trim(),
-          purchaseUnit,
-          Number(payload.conversionFactor || 1) || 1,
-          String(payload.paymentTerms || 'COD').trim(),
-          String(payload.vasAccountStock || '1561').trim(),
-          String(payload.vasAccountCogs || '632').trim(),
-          String(payload.vasAccountRevenue || '5111').trim(),
-          status,
-          String(payload.notes || '').trim(),
-          isNew ? 'Admin' : '',
-          isNew ? nowIso : '',
-          'Admin',
-          nowIso
-        ];
+        var cfgData = existingCfgRow > -1
+          ? cfgSheet.getRange(existingCfgRow, 1, 1, cfgHeaders.length).getValues()[0]
+          : new Array(cfgHeaders.length).fill('');
+        var configValues = {
+          productid: cleanId,
+          barcode: cleanBarcode,
+          vendorid: vendorId,
+          vendorname: vendorName,
+          minstock: Number(payload.minStock || 0) || 0,
+          maxstock: Number(payload.maxStock || 0) || 0,
+          binlocation: String(payload.binLocation || '').trim(),
+          storagecondition: String(payload.storageCondition || 'Thường (Khô ráo)').trim(),
+          trackbatchexpiry: payload.trackBatchExpiry === true ? 'TRUE' : 'FALSE',
+          shelflifedays: shelfLife,
+          guaranteeshelflife: Number(payload.guaranteeShelfLife || 60) || 60,
+          leadtimedays: Number(payload.leadTimeDays || 7) || 7,
+          moq: Number(payload.moq || 1) || 1,
+          costprice: Number(payload.costPrice || 0) || 0,
+          purchasecurrency: String(payload.purchaseCurrency || 'VND').trim(),
+          purchaseunit: purchaseUnit,
+          conversionfactor: Number(payload.conversionFactor || 1) || 1,
+          paymentterms: String(payload.paymentTerms || 'COD').trim(),
+          vasaccountstock: String(payload.vasAccountStock || '1561').trim(),
+          vasaccountcogs: String(payload.vasAccountCogs || '632').trim(),
+          vasaccountrevenue: String(payload.vasAccountRevenue || '5111').trim(),
+          status: status,
+          notes: String(payload.notes || '').trim(),
+          createdby: isNew ? 'Admin' : cfgData[cfgHeaderIndexes.createdby] || '',
+          createdat: isNew ? nowIso : cfgData[cfgHeaderIndexes.createdat] || '',
+          updatedby: 'Admin',
+          updatedat: nowIso
+        };
+        Object.keys(configValues).forEach(function(key) {
+          if (cfgHeaderIndexes[key] !== undefined) cfgData[cfgHeaderIndexes[key]] = configValues[key];
+        });
+        categoryValues.forEach(function(value, index) {
+          var categoryIndex = cfgHeaderIndexes['categorylevel' + (index + 1)];
+          if (categoryIndex !== undefined) cfgData[categoryIndex] = value;
+        });
 
         if (existingCfgRow > -1) {
-          cfgSheet.getRange(existingCfgRow, 1, 1, cfgData.length).setValues([cfgData]);
+          cfgSheet.getRange(existingCfgRow, 1, 1, cfgHeaders.length).setValues([cfgData]);
         } else {
           cfgSheet.appendRow(cfgData);
         }
@@ -551,4 +1052,3 @@ function toggleReleasedProductStatus(token, productId, newStatus) {
     return { success: false, message: 'Lỗi đổi trạng thái: ' + err.message };
   }
 }
-

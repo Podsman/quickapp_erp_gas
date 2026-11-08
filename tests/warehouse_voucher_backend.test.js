@@ -582,3 +582,52 @@ test('posted voucher is immutable and correction is a linked reversal', () => {
     assert.equal(rows[0][5], rows[1][5]);
     assert.equal(rows[1][9].includes(posted.voucherNumber), true);
 });
+
+test('Festive Movement Journal posts positive lines as IMPORT and negative lines as EXPORT directly to FestiveWarehouseLog', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    assert.equal(setup(context).success, true);
+
+    const draft = saveDraft(context, 'manager-a', {
+        action: 'MOVEMENT_JOURNAL',
+        type: 'MJ',
+        voucherNumber: 'MJ-FESTIVE-001',
+        date: '2026-11-07',
+        warehouse: 'SITE-1_FESTIVE',
+        reason: 'Hàng hết date & Bổ sung tồn',
+        items: [
+            { code: 'ITEM-ADD', name: 'Thêm số lượng', unit: 'PCS', quantity: 15 },
+            { code: 'ITEM-EXP', name: 'Hết hạn sử dụng', unit: 'PCS', quantity: -5 }
+        ]
+    });
+    assert.equal(draft.success, true, JSON.stringify(draft));
+    assert.equal(draft.data.items.length, 2);
+    assert.equal(draft.data.items[0].ledgerAction, 'IMPORT');
+    assert.equal(draft.data.items[0].quantity, 15);
+    assert.equal(draft.data.items[1].ledgerAction, 'EXPORT');
+    assert.equal(draft.data.items[1].quantity, 5);
+
+    const posted = transition(context, 'manager-a', draft.data, 'POST');
+    assert.equal(posted.success, true, JSON.stringify(posted));
+    assert.equal(posted.data.status, 'POSTED');
+
+    const festiveRows = spreadsheet.getSheetByName('FestiveWarehouseLog').values.slice(1);
+    assert.equal(festiveRows.length, 2);
+    // Line 1: ITEM-ADD with IMPORT of 15
+    assert.equal(festiveRows[0][1], 'IMPORT');
+    assert.equal(festiveRows[0][2], 'ITEM-ADD');
+    assert.equal(festiveRows[0][5], 15);
+    // Line 2: ITEM-EXP with EXPORT of 5
+    assert.equal(festiveRows[1][1], 'EXPORT');
+    assert.equal(festiveRows[1][2], 'ITEM-EXP');
+    assert.equal(festiveRows[1][5], 5);
+
+    // Verify inventory reflects the addition and subtraction
+    const inventory = context.getSimpleInventoryFromLog(session(context, 'warehouse'), 'SITE-1_FESTIVE');
+    const itemAdd = inventory.find(i => i.code === 'ITEM-ADD');
+    const itemExp = inventory.find(i => i.code === 'ITEM-EXP');
+    assert.equal(itemAdd.qty, 15);
+    assert.equal(itemExp.qty, -5);
+});

@@ -23,12 +23,15 @@ class MockSheet {
     }
 }
 
-function createContext(productRows) {
+function createContext(productRows, mappingRows) {
     const productSheet = new MockSheet('Query result', productRows);
+    const mappingSheet = mappingRows ? new MockSheet('Config_ColumnMapping', mappingRows) : null;
     const spreadsheet = {
         getId: () => 'test-spreadsheet',
-        getSheetByName: name => name === 'Query result' ? productSheet : null,
-        getSheets: () => [productSheet]
+        getSheetByName: name => name === 'Query result'
+            ? productSheet
+            : name === 'Config_ColumnMapping' ? mappingSheet : null,
+        getSheets: () => mappingSheet ? [productSheet, mappingSheet] : [productSheet]
     };
     const context = {
         console,
@@ -70,4 +73,48 @@ test('login options return only active usernames', () => {
     spreadsheet.getSheetByName = name => name === 'Users' ? userSheet : name === 'Query result' ? spreadsheet.getSheets()[0] : null;
 
     assert.deepEqual(Array.from(context.getLoginUserOptions()), ['active.user']);
+});
+
+test('product cache exposes all eight category levels from Query result', () => {
+    const headers = ['Product Name English', 'Product ID', 'Purchasing Status'];
+    const productRow = ['Test product', 'SKU-CATEGORY', 'Active'];
+    for (let level = 1; level <= 8; level++) {
+        headers.push(`Category Name Level ${level}`);
+        productRow.push(`${level} - CATEGORY ${level}`);
+    }
+
+    const [product] = createContext([headers, productRow]).getAllDataForCache();
+    for (let level = 1; level <= 8; level++) {
+        assert.equal(product[`c${level}`], `${level} - CATEGORY ${level}`);
+    }
+});
+
+test('product cache uses saved Query result column mappings for supplier and every category level', () => {
+    const headers = ['Product Name English', 'Product ID', 'Supplier Code', 'Supplier Display Name'];
+    const productRow = ['Existing product', 'SKU-OLD', 'VENDOR-01', 'Vendor One'];
+    const mappingRows = [['Key', 'Header Name']];
+
+    for (let level = 1; level <= 8; level++) {
+        headers.push(`Custom Category ${level}`);
+        productRow.push(`${level} - EXISTING CATEGORY ${level}`);
+        mappingRows.push([`cat${level}`, `Custom Category ${level}`]);
+    }
+    mappingRows.push(['vendorId', 'Supplier Code'], ['vendorName', 'Supplier Display Name']);
+
+    const [product] = createContext([headers, productRow], mappingRows).getAllDataForCache();
+    assert.equal(product.vid, 'VENDOR-01');
+    assert.equal(product.vname, 'Vendor One');
+    for (let level = 1; level <= 8; level++) {
+        assert.equal(product[`c${level}`], `${level} - EXISTING CATEGORY ${level}`);
+    }
+});
+
+test('product cache recognizes Vietnamese supplier headers without a saved mapping', () => {
+    const [product] = createContext([
+        ['Product Name English', 'Product ID', 'Mã nhà cung cấp', 'Tên nhà cung cấp'],
+        ['Existing product', 'SKU-VN', 'NCC-01', 'Nhà cung cấp Một']
+    ]).getAllDataForCache();
+
+    assert.equal(product.vid, 'NCC-01');
+    assert.equal(product.vname, 'Nhà cung cấp Một');
 });

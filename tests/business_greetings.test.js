@@ -176,3 +176,24 @@ test('openHubModule(overview) and openDashboardHub() automatically invoke update
     assert.match(authHtml, /openDashboardHub[\s\S]*?updateHubBusinessGreeting\(false,\s*true\)/, 'openDashboardHub must force greeting change');
     assert.match(authHtml, /initHubVisibilityGreetingObserver/, 'Observer function must be defined for visibility detection');
 });
+
+test('simple and friendly greetings format properly with username like "Good to see you, Noone. What\'s next?"', () => {
+    const authHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const scriptMatch = authHtml.match(/<script>([\s\S]*?)<\/script>/);
+
+    const sandbox = createMockSandbox();
+    vm.createContext(sandbox);
+    vm.runInContext(scriptMatch[1], sandbox);
+
+    const formatText = sandbox.window.formatHubGreetingText;
+    assert.equal(typeof formatText, 'function', 'formatHubGreetingText must be exported');
+
+    // Test with username "Noone"
+    assert.equal(formatText('Good to see you, {name}.', 'Noone', false), 'Good to see you, Noone.');
+    assert.equal(formatText("What's next?", 'Noone', false), "What's next?");
+    assert.equal(formatText('Chào buổi sáng, {name}!', 'Noone', true), 'Chào buổi sáng, Noone!');
+
+    // Test without username (clean fallback without awkward punctuation)
+    assert.equal(formatText('Good to see you, {name}.', '', false), 'Good to see you.');
+    assert.equal(formatText('Chào buổi sáng, {name}!', '', true), 'Chào buổi sáng!');
+});

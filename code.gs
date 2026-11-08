@@ -616,8 +616,32 @@ function saveColumnMapping(mappingObj) {
 }
 
 /* =========================================
-   BACKEND: LẤY DỮ LIỆU CACHE (CÓ THÊM CAT 5)
+   BACKEND: LẤY DỮ LIỆU CACHE (ĐỦ 8 CATEGORY LEVELS)
    ========================================= */
+function resolveReleasedProductSourceColumn_(headers, mapping, mappingKeys, matchesHeader) {
+  const normalize = value => String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ');
+  const normalizedHeaders = headers.map(normalize);
+  const keys = Array.isArray(mappingKeys) ? mappingKeys : [mappingKeys];
+
+  for (const key of keys) {
+    const mappedKey = Object.keys(mapping).find(existingKey =>
+      String(existingKey).toLowerCase() === String(key).toLowerCase()
+    );
+    const mappedHeader = mappedKey ? mapping[mappedKey] : '';
+    if (!mappedHeader) continue;
+    const mappedIndex = normalizedHeaders.indexOf(normalize(mappedHeader));
+    if (mappedIndex > -1) return mappedIndex;
+  }
+
+  return headers.findIndex((header, index) => matchesHeader(normalizedHeaders[index], index));
+}
+
 function getAllDataForCache() {
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
@@ -727,80 +751,22 @@ function getAllDataForCache() {
       originIdx = headersLow.findIndex(h => h.includes('origin country') || h.includes('origin') || h.includes('xuất xứ') || h.includes('quốc gia'));
     }
 
-    // DANH MỤC LEVEL 2 (Cột AC)
-    let cat2Idx = -1;
-    if (mapping['cat2']) {
-      const cIdx = headers.indexOf(mapping['cat2']);
-      if (cIdx > -1) cat2Idx = cIdx;
-    }
-    if (cat2Idx === -1) {
-      cat2Idx = headersLow.findIndex(h => 
-        h.includes('category name level 2') || 
-        h.includes('category level 2') || 
-        h.includes('name level 2') || 
-        h.includes('cat level 2') || 
-        h.includes('level 2') || 
-        h.includes('cột ac') || 
-        h.includes('col ac')
+    const categoryLevelIndices = Array.from({ length: 8 }, (_, index) => {
+      const level = index + 1;
+      return resolveReleasedProductSourceColumn_(
+        headers,
+        mapping,
+        [`cat${level}`, `category${level}`, `categoryLevel${level}`],
+        header => header.includes(`category name level ${level}`) ||
+          header.includes(`category level ${level}`) ||
+          header.includes(`name level ${level}`) ||
+          header.includes(`cat level ${level}`) ||
+          header === `category ${level}` ||
+          header === `cat ${level}` ||
+          header === `danh muc level ${level}` ||
+          header === `danh muc ${level}`
       );
-    }
-    if (cat2Idx === -1 && headers.length > 28) {
-      if (headersLow[28].includes('category') || headersLow[28].includes('level') || headersLow[28].includes('cat')) {
-        cat2Idx = 28;
-      }
-    }
-    if (cat2Idx === -1) {
-      cat2Idx = headersLow.findIndex(h => 
-        (h.includes('category 2') || h.includes('cat 2') || h.includes('danh mục 2') || h.includes('nhóm 2')) &&
-        !h.includes('level 1') && !h.includes('cat 1')
-      );
-    }
-    if (cat2Idx === -1) {
-      cat2Idx = headersLow.findIndex(h => 
-        (h.includes('category') || h.includes('danh mục') || h.includes('product group')) &&
-        !h.includes('level 1') && !h.includes('cat 1')
-      );
-    }
-
-    // CỘT LEVEL 3 (Cột AD)
-    let cat3Idx = -1;
-    if (mapping['cat3']) {
-      const cIdx = headers.indexOf(mapping['cat3']);
-      if (cIdx > -1) cat3Idx = cIdx;
-    }
-    if (cat3Idx === -1) {
-      cat3Idx = headersLow.findIndex(h => 
-        h.includes('category name level 3') || 
-        h.includes('category level 3') || 
-        h.includes('name level 3') || 
-        h.includes('level 3') || 
-        h.includes('category 3') || 
-        h.includes('cat 3')
-      );
-    }
-    if (cat3Idx === -1 && headers.length > 29 && (headersLow[29].includes('category') || headersLow[29].includes('level'))) {
-      cat3Idx = 29;
-    }
-
-    // CỘT LEVEL 5 (Cột AF)
-    let cat5Idx = -1;
-    if (mapping['cat5']) {
-      const cIdx = headers.indexOf(mapping['cat5']);
-      if (cIdx > -1) cat5Idx = cIdx;
-    }
-    if (cat5Idx === -1) {
-      cat5Idx = headersLow.findIndex(h => 
-        h.includes('category name level 5') || 
-        h.includes('category level 5') || 
-        h.includes('name level 5') || 
-        h.includes('level 5') || 
-        h.includes('category 5') || 
-        h.includes('cat 5')
-      );
-    }
-    if (cat5Idx === -1 && headers.length > 31 && (headersLow[31].includes('category') || headersLow[31].includes('level'))) {
-      cat5Idx = 31;
-    }
+    });
 
     // CỘT TRẠNG THÁI (Cột AU: Purchasing Status)
     let statusIdx = headersLow.findIndex(h => h.includes('purchasing status') || h === 'purchasing' || h.includes('status'));
@@ -809,10 +775,31 @@ function getAllDataForCache() {
     }
 
     // CỘT NHÀ CUNG CẤP (Vendor ID & Vendor Name)
-    let vendorIdIdx = headersLow.findIndex(h => h === 'vendor id' || h.includes('vendor id') || h.includes('mã ncc') || h.includes('supplier id'));
+    let vendorIdIdx = resolveReleasedProductSourceColumn_(
+      headers,
+      mapping,
+      ['vendorId', 'vendor id', 'vid', 'supplierId', 'supplier id', 'ncc'],
+      header => (
+        header.includes('vendor id') ||
+        header.includes('vendor code') ||
+        header.includes('vendor account') ||
+        header.includes('supplier id') ||
+        header.includes('supplier code') ||
+        header.includes('ma ncc') ||
+        header.includes('ma nha cung cap')
+      ) && !header.includes('group') && !header.includes('name')
+    );
     if (vendorIdIdx === -1 && headers.length > 37) vendorIdIdx = 37;
 
-    let vendorNameIdx = headersLow.findIndex(h => h === 'vendor name' || h.includes('vendor name') || h.includes('tên ncc') || h.includes('supplier name'));
+    let vendorNameIdx = resolveReleasedProductSourceColumn_(
+      headers,
+      mapping,
+      ['vendorName', 'vendor name', 'vname', 'supplierName', 'supplier name', 'ten ncc'],
+      header => header.includes('vendor name') ||
+        header.includes('supplier name') ||
+        header.includes('ten ncc') ||
+        header.includes('ten nha cung cap')
+    );
     if (vendorNameIdx === -1 && headers.length > 38) vendorNameIdx = 38;
 
     let vendorGroupIdx = headersLow.findIndex(h => h.includes('vendor group') || h.includes('nhóm ncc'));
@@ -826,6 +813,10 @@ function getAllDataForCache() {
     for (let rIdx = 0; rIdx < rows.length; rIdx++) {
       const r = rows[rIdx];
       const val = (i) => (i > -1 && r[i] !== undefined) ? r[i] : "";
+      const categoryValues = categoryLevelIndices.map(i => {
+        const category = String(val(i) || '').trim();
+        return /^(?:n\/?a|none|null|undefined)$/i.test(category) ? '' : category;
+      });
 
       // Chỉ loại sản phẩm có trạng thái Cancel; các trạng thái khác vẫn được cache.
       if (statusIdx > -1) {
@@ -845,6 +836,11 @@ function getAllDataForCache() {
       let cleanBarcode = rawBarcode || cleanId;
 
       if (!cleanId && !cleanBarcode) continue;
+
+      // Loại bỏ các dòng banner, tiêu đề phụ hoặc thông báo bộ lọc từ Excel/Power BI export
+      if (/chưa\s+áp\s+dụng\s+bộ\s+lọc/i.test(cleanId) || /không\s+áp\s+dụng\s+bộ\s+lọc/i.test(cleanId) || /áp\s+dụng\s+bộ\s+lọc/i.test(cleanId) || /^total$/i.test(cleanId) || /^grand\s+total$/i.test(cleanId) || /^tổng\s+cộng$/i.test(cleanId)) {
+        continue;
+      }
 
       const num = (i) => {
         let v = val(i);
@@ -891,9 +887,6 @@ function getAllDataForCache() {
       let priceHN = num(pHNIdx);
       let priceHCM = num(pHCMIdx);
 
-      const cat2Str = String(val(cat2Idx)).trim();
-      const cat3Str = String(val(cat3Idx)).trim();
-      const cat5Str = String(val(cat5Idx)).trim();
       const brandStr = String(val(brandIdx)).trim();
       const statusStr = String(val(statusIdx)).trim();
       const originStr = String(val(originIdx)).trim();
@@ -915,9 +908,14 @@ function getAllDataForCache() {
         pHN: priceHN,                     // Giá HN
         wHN: num(wHNIdx),
         pHCM: priceHCM,                   // Giá HCM
-        c2: cat2Str,                      // Danh mục Level 2 (Cột AC)
-        c3: cat3Str,
-        c5: cat5Str,
+        c1: categoryValues[0],
+        c2: categoryValues[1],             // Danh mục Level 2 (Cột AC)
+        c3: categoryValues[2],
+        c4: categoryValues[3],
+        c5: categoryValues[4],
+        c6: categoryValues[5],
+        c7: categoryValues[6],
+        c8: categoryValues[7],
         br: brandStr,                     // Thương hiệu
         st: statusStr,                    // Trạng thái Purchasing Status
         or: originStr,                    // Xuất xứ
@@ -1538,19 +1536,71 @@ function getUserStoreDetails(token) {
 }
 
 function getLoginUserOptions() {
-  const sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+  const ss = getPurchaseSpreadsheet_();
+  const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
   if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
-  const accountCount = sheet.getLastRow() - 1;
-  if (accountCount < 1) return [];
+  const data = sheet.getDataRange().getValues();
+  if (data.length <= 1) return [];
 
-  const usernames = sheet.getRange(2, 1, accountCount, 1).getValues();
-  const statuses = sheet.getRange(2, 15, accountCount, 1).getValues();
-  const activeStatuses = ['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'];
+  // Xác định vị trí các cột từ header dòng 1
+  const header = data[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+  let userCol = 0;
+  let accountStatusCol = 14; // Mặc định cột 15 (0-indexed 14)
+  let workStatusCol = 13;    // Mặc định cột 14 (0-indexed 13)
+
+  for (let c = 0; c < header.length; c++) {
+    const colName = header[c];
+    if (colName === 'username' || colName === 'tài khoản' || colName === 'tên đăng nhập') {
+      userCol = c;
+    } else if (colName === 'accountstatus' || colName === 'trạng thái tài khoản' || colName === 'trạng thái') {
+      accountStatusCol = c;
+    } else if (colName === 'workstatus' || colName === 'trạng thái làm việc') {
+      workStatusCol = c;
+    }
+  }
+
+  const inactiveKeywords = [
+    'tạm khóa', 'tạm khoá', 'đã khóa', 'đã khoá', 'inactive', 'disabled', 
+    'suspended', 'locked', 'khóa', 'khoá', 'tam khoa', 'da khoa', 
+    'nghỉ việc', 'nghi viec', 'nghỉ', 'nghi', 'thôi việc', 'thoi viec', 'false', '0'
+  ];
+  const activeKeywords = [
+    'active', 'enabled', 'đang sử dụng', 'đang làm việc', 'hoạt động', '1', 'true'
+  ];
+
   const options = [];
-  for (let i = 0; i < accountCount; i++) {
-    const username = String(usernames[i][0] || '').trim();
-    const status = String(statuses[i][0] || '').trim().toLowerCase();
-    if (username && (!status || activeStatuses.includes(status))) options.push(username);
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    const username = String(row[userCol] || '').trim();
+    if (!username) continue;
+
+    const accStatus = (accountStatusCol < row.length ? String(row[accountStatusCol] || '') : '').trim().toLowerCase();
+    const wrkStatus = (workStatusCol < row.length ? String(row[workStatusCol] || '') : '').trim().toLowerCase();
+
+    // 1. Loại bỏ nếu trạng thái tài khoản hoặc trạng thái làm việc chứa từ khóa không hoạt động / tạm khóa
+    const isExplicitlyInactive = inactiveKeywords.some(function(k) {
+      return accStatus.indexOf(k) !== -1 || wrkStatus.indexOf(k) !== -1;
+    });
+    if (isExplicitlyInactive) {
+      continue;
+    }
+
+    // 2. Nếu có giá trị trạng thái tài khoản, bắt buộc phải thuộc danh mục active
+    if (accStatus) {
+      const isExplicitlyActive = activeKeywords.some(function(k) {
+        return accStatus.indexOf(k) !== -1;
+      });
+      if (!isExplicitlyActive) {
+        continue;
+      }
+    }
+
+    // 3. Nếu trạng thái làm việc là nghỉ việc
+    if (wrkStatus && (wrkStatus.indexOf('nghỉ') !== -1 || wrkStatus.indexOf('thôi việc') !== -1)) {
+      continue;
+    }
+
+    options.push(username);
   }
   return options;
 }
@@ -1560,15 +1610,26 @@ function loginUser(username, password) {
   const suppliedPassword = String(password || '');
   if (!cleanUsername || !suppliedPassword) return { success: false, message: "Nhập tài khoản và mật khẩu." };
   const ss = getPurchaseSpreadsheet_();
-  const sheet = ss.getSheetByName("Users");
+  const sheet = ss.getSheetByName("Users") || ss.getSheetByName(USERS_SHEET_NAME);
   if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
   const data = sheet.getDataRange().getValues();
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]).trim().toLowerCase() !== cleanUsername.toLowerCase()) continue;
+    
+    // Kiểm tra trạng thái tài khoản & trạng thái làm việc (Cột 15 & Cột 14)
     var status = String(data[i][14] || '').trim().toLowerCase();
-    if (status && !['active', 'enabled', 'đang sử dụng', 'đang làm việc', '1', 'true'].includes(status)) {
-      return { success: false, message: "Tài khoản đã bị khóa hoặc ngừng hoạt động." };
+    var workStatus = String(data[i][13] || '').trim().toLowerCase();
+    const inactiveKeywords = [
+      'tạm khóa', 'tạm khoá', 'đã khóa', 'đã khoá', 'inactive', 'disabled', 
+      'suspended', 'locked', 'khóa', 'khoá', 'tam khoa', 'da khoa', 
+      'nghỉ việc', 'nghi viec', 'thôi việc'
+    ];
+    if (inactiveKeywords.some(function(k) { return status.indexOf(k) !== -1 || workStatus.indexOf(k) !== -1; })) {
+      return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động. Vui lòng liên hệ Quản trị viên." };
+    }
+    if (status && !['active', 'enabled', 'đang sử dụng', 'đang làm việc', 'hoạt động', '1', 'true'].includes(status)) {
+      return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động." };
     }
     var passwordCheck = userAccessVerifyPassword_(data[i][1], suppliedPassword);
     if (passwordCheck.valid) {
@@ -2545,7 +2606,7 @@ function saveEmployeeShiftSchedule(token, changes) {
 function saveEmployeeFullData(empData, operatorUser, token) {
   try {
     if (!empData) return { success: false, message: "Dữ liệu nhân viên không hợp lệ!" };
-    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
 
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
@@ -2654,10 +2715,56 @@ function saveEmployeeFullData(empData, operatorUser, token) {
   }
 }
 
+function quickToggleEmployeeAccountStatus(empId, targetStatus, token) {
+  try {
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
+    const cleanId = String(empId || '').trim().toUpperCase();
+    if (!cleanId) return { success: false, message: "Mã nhân viên không hợp lệ." };
+
+    const validStatus = (targetStatus === true || targetStatus === 'Đang sử dụng' || targetStatus === 'active')
+      ? 'Đang sử dụng'
+      : 'Tạm khóa';
+
+    const sheet = initOrUpgradeUsersSheet_();
+    const data = sheet.getDataRange().getValues();
+    let targetRowIndex = -1;
+    let username = '';
+
+    for (let i = 1; i < data.length; i++) {
+      const rowEmpId = String(data[i][6] || '').trim().toUpperCase();
+      const rowUser = String(data[i][0] || '').trim().toUpperCase();
+      if ((cleanId && rowEmpId === cleanId) || (cleanId && rowUser === cleanId)) {
+        targetRowIndex = i + 1;
+        username = String(data[i][0] || '');
+        break;
+      }
+    }
+
+    if (targetRowIndex < 0) {
+      return { success: false, message: "Không tìm thấy nhân sự " + cleanId };
+    }
+
+    if (username.toLowerCase() === actor.username.toLowerCase() && validStatus === 'Tạm khóa') {
+      return { success: false, message: "Không thể tự khóa tài khoản Admin đang đăng nhập!" };
+    }
+
+    sheet.getRange(targetRowIndex, 15).setValue(validStatus);
+    return {
+      success: true,
+      message: "Đã " + (validStatus === 'Đang sử dụng' ? "kích hoạt (Active)" : "tạm khóa (Inactive)") + " tài khoản " + (username || cleanId) + "!",
+      empId: cleanId,
+      accountStatus: validStatus
+    };
+  } catch (err) {
+    Logger.log("quickToggleEmployeeAccountStatus error: " + err);
+    return { success: false, message: "Lỗi cập nhật trạng thái: " + err.toString() };
+  }
+}
+
 function deleteEmployeeData(empIdOrUser, operatorUser, token) {
   try {
     if (!empIdOrUser) return { success: false, message: "Mã nhân viên không hợp lệ!" };
-    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
 
     const clean = String(empIdOrUser).trim().toUpperCase();
 
@@ -5793,7 +5900,7 @@ function processWarehouseAction_Dyn(token, payload) {
     if (!payload || !Array.isArray(payload.items) || !payload.items.length) throw new Error('VALIDATION: Chứng từ phải có ít nhất một dòng hàng.');
     var vNum = String(payload.voucherNumber || '').trim();
     var action = String(payload.action || '').trim().toUpperCase();
-    var supportedActions = ['IMPORT', 'EXPORT', 'TRANSFER', 'RETURN', 'ASSEMBLY', 'ADJUSTMENT', 'PNK', 'PXK', 'PCK', 'PRT'];
+    var supportedActions = ['IMPORT', 'EXPORT', 'TRANSFER', 'RETURN', 'ASSEMBLY', 'ADJUSTMENT', 'MOVEMENT_JOURNAL', 'MJ', 'PNK', 'PXK', 'PCK', 'PRT'];
     if (!/^[A-Za-z0-9_-]{3,50}$/.test(vNum) || !supportedActions.includes(action)) {
       throw new Error('VALIDATION: Mã chứng từ hoặc nghiệp vụ kho không hợp lệ.');
     }
@@ -7276,23 +7383,26 @@ function getFestiveInventoryData(token, festiveWarehouse) {
 
     if (!code || code === 'ALL') {
       if (!authorizedMappings.length) {
-        return { warehouse: 'ALL', stock: [], bom: [] };
+        throw new Error('FORBIDDEN: Tài khoản hiện tại không có kho Festive được cấp quyền.');
       }
       var allStock = [];
       var allBom = [];
+      var bomErrors = [];
       var seenStock = {};
       authorizedMappings.forEach(function(m) {
+        var s = getSimpleInventoryFromLog(token, m.code);
+        if (Array.isArray(s)) {
+          s.forEach(function(item) {
+            var itemCode = String(item.code || '').trim().toUpperCase();
+            if (!itemCode) return;
+            if (!seenStock[itemCode]) {
+              seenStock[itemCode] = { code: item.code, name: item.name, unit: item.unit, qty: 0 };
+              allStock.push(seenStock[itemCode]);
+            }
+            seenStock[itemCode].qty = (Number(seenStock[itemCode].qty) || 0) + (Number(item.qty) || 0);
+          });
+        }
         try {
-          var s = getSimpleInventoryFromLog(token, m.code);
-          if (Array.isArray(s)) {
-            s.forEach(function(item) {
-              if (!seenStock[item.code]) {
-                seenStock[item.code] = { code: item.code, name: item.name, unit: item.unit, qty: 0 };
-                allStock.push(seenStock[item.code]);
-              }
-              seenStock[item.code].qty = (Number(seenStock[item.code].qty) || 0) + (Number(item.qty) || 0);
-            });
-          }
           var b = getFestiveBOMList(token, m.code);
           if (Array.isArray(b)) {
             b.forEach(function(bomItem) {
@@ -7301,22 +7411,34 @@ function getFestiveInventoryData(token, festiveWarehouse) {
               }
             });
           }
-        } catch (err) {}
+        } catch (bomError) {
+          bomErrors.push(String(m.code) + ': ' + String(bomError && bomError.message || bomError));
+          Logger.log('getFestiveInventoryData BOM read error for ' + m.code + ': ' + bomError);
+        }
       });
       return {
         warehouse: 'ALL',
         stock: allStock,
-        bom: allBom
+        bom: allBom,
+        bomError: bomErrors.length ? bomErrors.join('; ') : ''
       };
     }
 
     var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, code);
     var stock = getSimpleInventoryFromLog(token, warehouse.code);
-    var bom = getFestiveBOMList(token, warehouse.code);
+    var bom = [];
+    var bomError = '';
+    try {
+      bom = getFestiveBOMList(token, warehouse.code);
+    } catch (error) {
+      bomError = String(error && error.message || error);
+      Logger.log('getFestiveInventoryData BOM read error for ' + warehouse.code + ': ' + error);
+    }
     return {
       warehouse: warehouse.code,
       stock: stock,
-      bom: bom
+      bom: bom,
+      bomError: bomError
     };
   } catch (error) {
     Logger.log('getFestiveInventoryData error: ' + error);

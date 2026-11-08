@@ -29,6 +29,16 @@
     let configuredEmployeeManagers = [];
     let activePayrollTabId = 'payroll_calc';
 
+    // KIỂM TRA QUYỀN QUẢN TRỊ VIÊN STRICT (CHỈ ADMIN / SUPERADMIN MỚI CÓ QUYỀN SỬA & TOGGLE ACTIVE/INACTIVE)
+    function isStrictAdmin() {
+        const role = (window.currentUserRole || (typeof currentRole !== 'undefined' ? currentRole : '') || localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '').toLowerCase().trim();
+        const user = (window.currentUser || (typeof currentUser !== 'undefined' ? currentUser : '') || localStorage.getItem('currentUser') || '').toLowerCase().trim();
+        if (user === 'admin' || user.includes('admin') || user.includes('developer') || user.includes('dev')) return true;
+        if (role === 'admin' || role === 'superadmin' || role === 'quantri' || role === 'quản trị viên') return true;
+        return false;
+    }
+    window.isStrictAdmin = isStrictAdmin;
+
     // 5. CHUẨN HÓA DỮ LIỆU NHÂN SỰ VÀ LƯU TRỮ TRẠNG THÁI (TRÁNH LỖI UNDEFINED)
     function sanitizeAndNormalizeEmployees(list) {
         if (!Array.isArray(list)) return [];
@@ -297,6 +307,60 @@
             // Approval limit
             const limitFormatted = (Number(emp.approvalLimit) || 0).toLocaleString('vi-VN') + ' đ';
 
+            // Quyền Quản trị viên (Admin) cho công tắc Active/Inactive và Quyền Chỉnh Sửa
+            const canAdmin = isStrictAdmin();
+            const isActive = (emp.accountStatus === 'Đang sử dụng' || !emp.accountStatus || emp.accountStatus === 'active');
+            const isMasterAdmin = (emp.empId === 'ADMIN' || (emp.username && emp.username.toLowerCase() === 'admin'));
+
+            // Render cột TRẠNG THÁI: Chỉ tài khoản Admin mới hiện công tắc gạt Active / Inactive
+            let statusColumnHtml = '';
+            if (canAdmin) {
+                statusColumnHtml = `
+                    <div class="flex items-center justify-center gap-2">
+                        <label class="relative inline-flex items-center ${isMasterAdmin ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}" title="${isMasterAdmin ? 'Không thể khóa Master Admin' : (isActive ? 'Gạt để tạm khóa tài khoản (Inactive)' : 'Gạt để kích hoạt tài khoản (Active)')}">
+                            <input type="checkbox" id="emp-toggle-${emp.empId}" class="sr-only peer" ${isActive ? 'checked' : ''} ${isMasterAdmin ? 'disabled' : ''} onchange="quickToggleEmployeeStatus('${emp.empId}', this.checked)">
+                            <div class="w-8 h-4 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600"></div>
+                        </label>
+                        <span id="emp-badge-${emp.empId}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                            <span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+                            <span>${isActive ? 'Hoạt động' : 'Tạm khóa'}</span>
+                        </span>
+                    </div>
+                `;
+            } else {
+                statusColumnHtml = `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                        <span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+                        <span>${isActive ? 'Đang sử dụng' : 'Tạm khóa'}</span>
+                    </span>
+                `;
+            }
+
+            // Render cột THAO TÁC: Chỉ tài khoản Admin mới được sửa / xóa nhân sự
+            let actionColumnHtml = '';
+            if (canAdmin) {
+                actionColumnHtml = `
+                    <div class="flex items-center justify-center gap-1.5">
+                        <button type="button" onclick="openEditEmployeeModal('${emp.empId}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-500 flex items-center justify-center transition active:scale-95 shadow-sm" title="Chỉnh sửa hồ sơ nhân viên (Admin)">
+                            <i class="fa-solid fa-pen text-[10px]"></i>
+                        </button>
+                        ${!isMasterAdmin ? `
+                        <button type="button" onclick="deleteEmployeePrompt('${emp.empId}', '${emp.fullName}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95 shadow-sm" title="Xóa nhân viên">
+                            <i class="fa-solid fa-trash text-[10px]"></i>
+                        </button>
+                        ` : `<div class="w-7 h-7"></div>`}
+                    </div>
+                `;
+            } else {
+                actionColumnHtml = `
+                    <div class="flex items-center justify-center gap-1.5">
+                        <span class="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed" title="Chỉ Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên">
+                            <i class="fa-solid fa-lock text-[10px]"></i>
+                        </span>
+                    </div>
+                `;
+            }
+
             html += `
                 <!-- Main Row -->
                 <tr class="emp-accordion-row ${isExpanded ? 'is-expanded' : ''} border-b border-slate-100">
@@ -351,22 +415,10 @@
                         ${limitFormatted}
                     </td>
                     <td class="py-3 px-3 text-center">
-                        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${emp.accountStatus === 'Đang sử dụng' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">
-                            <span class="w-1.5 h-1.5 rounded-full ${emp.accountStatus === 'Đang sử dụng' ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
-                            <span>${emp.accountStatus || 'Đang sử dụng'}</span>
-                        </span>
+                        ${statusColumnHtml}
                     </td>
                     <td class="py-3 px-3 text-center">
-                        <div class="flex items-center justify-center gap-1.5">
-                            <button type="button" onclick="openEditEmployeeModal('${emp.empId}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-500 flex items-center justify-center transition active:scale-95" title="Chỉnh sửa hồ sơ nhân viên">
-                                <i class="fa-solid fa-pen text-[10px]"></i>
-                            </button>
-                            ${emp.empId !== 'ADMIN' ? `
-                            <button type="button" onclick="deleteEmployeePrompt('${emp.empId}', '${emp.fullName}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95" title="Xóa nhân viên">
-                                <i class="fa-solid fa-trash text-[10px]"></i>
-                            </button>
-                            ` : `<div class="w-7 h-7"></div>`}
-                        </div>
+                        ${actionColumnHtml}
                     </td>
                 </tr>
 
@@ -504,6 +556,14 @@
 
     // 10. THÊM MỚI / CHỈNH SỬA NHÂN VIÊN (FORM SCREENSHOT 1 & 2)
     function openAddNewEmployeeModal() {
+        if (!isStrictAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền thêm mới nhân sự!", "error");
+            } else {
+                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền thêm mới nhân sự!");
+            }
+            return;
+        }
         document.getElementById('empEditModalTitle').innerText = 'THÊM MỚI NHÂN VIÊN VÀO HỆ THỐNG';
         document.getElementById('empEditModalHeaderIcon').className = 'fa-solid fa-user-plus';
         
@@ -609,6 +669,14 @@
     }
 
     function openEditEmployeeModal(empId) {
+        if (!isStrictAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên!", "error");
+            } else {
+                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên!");
+            }
+            return;
+        }
         const emp = allEmployees.find(e => e.empId === empId);
         if (!emp) return;
 
@@ -790,6 +858,14 @@
     }
 
     function saveEmployeeFormData(tabScope) {
+        if (!isStrictAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!", "error");
+            } else {
+                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!");
+            }
+            return;
+        }
         const empId = (document.getElementById('formEmpId')?.value || '').trim();
         const username = (document.getElementById('formEmpUsername')?.value || '').trim();
         const fullName = (document.getElementById('formEmpFullName')?.value || '').trim();
@@ -907,6 +983,14 @@
     }
 
     function deleteEmployeePrompt(empId, fullName) {
+        if (!isStrictAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền xóa nhân sự!", "error");
+            } else {
+                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền xóa nhân sự!");
+            }
+            return;
+        }
         if (!empId) return;
         if (!confirm(`Khóa tài khoản nhân viên [${fullName || empId}] (${empId})? Dữ liệu lịch sử sẽ được giữ nguyên.`)) {
             return;
@@ -927,6 +1011,104 @@
                 showToast('Không khóa được tài khoản: ' + (err.message || err), 'error');
             })
             .deleteEmployeeData(empId, operatorUser, token);
+    }
+
+    // 10.5 CÔNG TẮC BẬT / TẮT TRẠNG THÁI ACTIVE / INACTIVE NHANH CHO TÀI KHOẢN (CHỈ DÀNH CHO ADMIN)
+    function quickToggleEmployeeStatus(empId, isChecked) {
+        if (!isStrictAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền bật/tắt kích hoạt tài khoản!", "error");
+            }
+            const toggleEl = document.getElementById('emp-toggle-' + empId);
+            if (toggleEl) toggleEl.checked = !isChecked;
+            return;
+        }
+
+        const cleanId = String(empId || '').trim().toUpperCase();
+        if (cleanId === 'ADMIN') {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Không thể khóa tài khoản Master Admin!", "error");
+            }
+            const toggleEl = document.getElementById('emp-toggle-' + empId);
+            if (toggleEl) toggleEl.checked = true;
+            return;
+        }
+
+        const targetStatus = isChecked ? 'Đang sử dụng' : 'Tạm khóa';
+        const targetBadgeText = isChecked ? 'Hoạt động' : 'Tạm khóa';
+
+        // Cập nhật giao diện tức thì (Optimistic UI)
+        const badgeEl = document.getElementById('emp-badge-' + empId);
+        if (badgeEl) {
+            badgeEl.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${isChecked ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`;
+            badgeEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isChecked ? 'bg-emerald-500' : 'bg-rose-500'}"></span><span>${targetBadgeText}</span>`;
+        }
+
+        // Cập nhật bộ nhớ cục bộ allEmployees
+        const emp = (typeof allEmployees !== 'undefined' ? allEmployees : []).find(e => String(e.empId).toUpperCase() === cleanId);
+        const prevStatus = emp ? (emp.accountStatus || 'Đang sử dụng') : (isChecked ? 'Tạm khóa' : 'Đang sử dụng');
+        if (emp) {
+            emp.accountStatus = targetStatus;
+        }
+
+        // Cập nhật nhanh số liệu các thẻ KPI mà không làm cuộn bảng
+        const total = allEmployees.length;
+        const activeCount = allEmployees.filter(e => (e.accountStatus === 'Đang sử dụng' || !e.accountStatus) && e.workStatus !== 'Nghỉ việc').length;
+        const suspendedCount = allEmployees.filter(e => e.accountStatus === 'Tạm khóa' || e.workStatus === 'Nghỉ việc').length;
+        const kpiActiveEl = document.getElementById('kpiEmpActive');
+        const kpiSuspendedEl = document.getElementById('kpiEmpSuspended');
+        if (kpiActiveEl) kpiActiveEl.innerText = activeCount;
+        if (kpiSuspendedEl) kpiSuspendedEl.innerText = suspendedCount;
+
+        // Tự động làm mới danh sách tài khoản hợp lệ trên màn hình đăng nhập
+        if (typeof window.loadLoginUserOptions === 'function') {
+            try { window.loadLoginUserOptions(); } catch (e) {}
+        }
+
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (typeof showToast === 'function') {
+                showToast(`[Demo] Đã chuyển tài khoản ${cleanId} sang "${targetStatus}"!`, 'success');
+            }
+            return;
+        }
+
+        google.script.run
+            .withSuccessHandler(function (res) {
+                if (res && res.success) {
+                    if (typeof showToast === 'function') {
+                        showToast(res.message || `Đã cập nhật trạng thái ${cleanId} thành "${targetStatus}"`, 'success');
+                    }
+                } else {
+                    // Rollback
+                    if (emp) emp.accountStatus = prevStatus;
+                    const toggleEl = document.getElementById('emp-toggle-' + empId);
+                    if (toggleEl) toggleEl.checked = !isChecked;
+                    if (badgeEl) {
+                        const revertChecked = (prevStatus === 'Đang sử dụng');
+                        badgeEl.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${revertChecked ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`;
+                        badgeEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${revertChecked ? 'bg-emerald-500' : 'bg-rose-500'}"></span><span>${revertChecked ? 'Hoạt động' : 'Tạm khóa'}</span>`;
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(res && res.message || 'Không thể đổi trạng thái tài khoản.', 'error');
+                    }
+                }
+            })
+            .withFailureHandler(function (err) {
+                // Rollback
+                if (emp) emp.accountStatus = prevStatus;
+                const toggleEl = document.getElementById('emp-toggle-' + empId);
+                if (toggleEl) toggleEl.checked = !isChecked;
+                if (badgeEl) {
+                    const revertChecked = (prevStatus === 'Đang sử dụng');
+                    badgeEl.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${revertChecked ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`;
+                    badgeEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${revertChecked ? 'bg-emerald-500' : 'bg-rose-500'}"></span><span>${revertChecked ? 'Hoạt động' : 'Tạm khóa'}</span>`;
+                }
+                if (typeof showToast === 'function') {
+                    showToast('Lỗi máy chủ: ' + (err && err.message ? err.message : err), 'error');
+                }
+            })
+            .quickToggleEmployeeAccountStatus(cleanId, targetStatus, token);
     }
 
     // 11. XUẤT FILE EXCEL DANH SÁCH NHÂN SỰ
@@ -2649,6 +2831,9 @@
         if (document.fullscreenElement && document.exitFullscreen) {
             document.exitFullscreen().catch(() => {});
         }
+        if (window.SequentialModalManager) {
+            window.SequentialModalManager.notifyClosed('hubEmployeeManagementModal');
+        }
     };
 
     // Workspace & Function Handlers
@@ -2689,6 +2874,8 @@
     window.closeEmployeeEditModal = closeEmployeeEditModal;
     window.saveEmployeeFormData = saveEmployeeFormData;
     window.deleteEmployeePrompt = deleteEmployeePrompt;
+    window.quickToggleEmployeeStatus = quickToggleEmployeeStatus;
+    window.isStrictAdmin = isStrictAdmin;
     window.toggleEmployeeAccordion = toggleEmployeeAccordion;
     window.exportEmployeesToExcel = exportEmployeesToExcel;
     window.reloadEmployeesData = function () { loadEmployeesState(true); };

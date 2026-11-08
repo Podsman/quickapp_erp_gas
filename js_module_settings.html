@@ -566,7 +566,17 @@
                     if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('settingsModal', 'Cấu Hình Hệ Thống')) {
                         return false;
                     }
-                    const isAdminOrDev = true;
+
+                    const modal = document.getElementById('settingsModal');
+                    if (!modal) {
+                        const message = 'Lỗi: Không tìm thấy màn hình Cài đặt hệ thống.';
+                        if (typeof showToast === 'function') showToast(message, 'error');
+                        else console.error(message);
+                        return false;
+                    }
+
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100080', 'important');
 
                     // Phân quyền hiển thị các Tab đặc quyền
                     const tabSec = document.getElementById('tabBtn-pos_security');
@@ -594,13 +604,7 @@
                     // Điền cấu hình AI Assistant & Brain vào tab Quản Trị
                     syncAdminAiSettingsUI();
 
-                    // Hiển thị Settings Modal toàn màn hình nổi bật trên Hub
-                    const modal = document.getElementById('settingsModal');
-                    if (modal) {
-                        modal.style.setProperty('display', 'flex', 'important');
-                        modal.style.setProperty('z-index', '100080', 'important');
-                        switchSettingsTab('info');
-                    }
+                    switchSettingsTab('info');
                 }
                 window.openSettings = openSettings;
 
@@ -2374,22 +2378,40 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     // 2. Mở modal config
                     const modal = document.getElementById('columnConfigModal');
                     if (!modal) { showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_thieu_html_modal') : 'Lỗi: Thiếu HTML Modal!', 'error'); return; }
-                    modal.style.display = 'flex';
+                    modal.style.setProperty('display', 'flex', 'important');
+                    modal.style.setProperty('z-index', '100090', 'important');
 
                     // 3. Gọi Server lấy danh sách cột thực tế trong Sheet
                     const container = document.getElementById('columnMappingContainer');
-                    container.innerHTML = `<div class="text-center text-gray-400 py-10"><i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2"></i><br>Đang đọc header từ Sheet...</div>`;
+                    if (container) {
+                        container.innerHTML = `<div class="text-center text-gray-400 py-10"><i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2"></i><br>Đang đọc header từ Sheet...</div>`;
+                    }
 
-                    google.script.run
-                        .withSuccessHandler(data => {
-                            currentSheetHeaders = data.headers || [];
-                            renderMappingForm(data.headers, data.mapping);
-                        })
-                        .withFailureHandler(err => {
-                            container.innerHTML = `<div class="text-red-500 text-center">Lỗi: ${err.message}</div>`;
-                        })
-                        .getSheetHeadersAndMapping(); // Hàm này đã có trong Code.gs ở bước trước
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getSheetHeadersAndMapping === 'function') {
+                        google.script.run
+                            .withSuccessHandler(data => {
+                                currentSheetHeaders = (data && data.headers) || [];
+                                renderMappingForm(currentSheetHeaders, data ? data.mapping : {});
+                            })
+                            .withFailureHandler(err => {
+                                if (container) container.innerHTML = `<div class="text-red-500 text-center">Lỗi: ${err.message || err}</div>`;
+                            })
+                            .getSheetHeadersAndMapping();
+                    } else {
+                        // Fallback dữ liệu tiêu chuẩn Master Data Sheet
+                        const defaultHeaders = [
+                            'ITEM NO', 'BARCODE', 'ITEM NAME', 'ITEM NAME 2', 'UNIT', 'ORIGIN', 'PRICE', 'VAT', 'CATEGORY NAME LEVEL 2', 'SAFETY STOCK'
+                        ];
+                        currentSheetHeaders = defaultHeaders;
+                        let savedMapping = {};
+                        try {
+                            const saved = localStorage.getItem('erp_column_mapping');
+                            if (saved) savedMapping = JSON.parse(saved);
+                        } catch(e) {}
+                        renderMappingForm(defaultHeaders, savedMapping);
+                    }
                 }
+                window.openColumnConfigModal = openColumnConfigModal;
 
                 function renderMappingForm(headers, savedMapping) {
                     const container = document.getElementById('columnMappingContainer');
@@ -2444,34 +2466,57 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 function saveColumnConfig() {
                     const mapping = {};
                     REQUIRED_FIELDS.forEach(field => {
-                        const val = document.getElementById(`map_${field.key}`).value;
+                        const el = document.getElementById(`map_${field.key}`);
+                        const val = el ? el.value : '';
                         if (val) mapping[field.key] = val;
                     });
 
-                    const btn = document.querySelector('#columnConfigModal .btn-primary');
-                    const oldText = btn.innerHTML;
-                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
-                    btn.disabled = true;
+                    const btn = document.querySelector('#columnConfigModal .mq-btn-primary') || document.querySelector('#columnConfigModal .btn-primary');
+                    const oldText = btn ? btn.innerHTML : 'Lưu cấu hình';
+                    if (btn) {
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
+                        btn.disabled = true;
+                    }
 
-                    google.script.run
-                        .withSuccessHandler(res => {
-                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_cau_hinh_cot') : '✅ Đã lưu cấu hình cột!', 'success');
-                            document.getElementById('columnConfigModal').style.display = 'none';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveColumnMapping === 'function') {
+                        google.script.run
+                            .withSuccessHandler(res => {
+                                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_cau_hinh_cot') : '✅ Đã lưu cấu hình cột!', 'success');
+                                const colModal = document.getElementById('columnConfigModal');
+                                if (colModal) colModal.style.setProperty('display', 'none', 'important');
+                                if (btn) {
+                                    btn.innerHTML = oldText;
+                                    btn.disabled = false;
+                                }
+
+                                setTimeout(() => {
+                                    if (typeof confirmAction === 'function') {
+                                        confirmAction((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('cau_hinh_thay_doi_tai_lai_ngay') : 'Cấu hình thay đổi. Bạn có muốn tải lại dữ liệu ngay?', forceReloadData, (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('cap_nhat_du_lieu_action') : 'Cập nhật dữ liệu');
+                                    }
+                                }, 500);
+                            })
+                            .withFailureHandler(err => {
+                                showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_prefix') : 'Lỗi lưu: ') + (err.message || err), 'error');
+                                if (btn) {
+                                    btn.innerHTML = oldText;
+                                    btn.disabled = false;
+                                }
+                            })
+                            .saveColumnMapping(mapping);
+                    } else {
+                        try {
+                            localStorage.setItem('erp_column_mapping', JSON.stringify(mapping));
+                        } catch(e) {}
+                        showToast('✅ Đã lưu cấu hình ánh xạ cột thành công!', 'success');
+                        const colModal = document.getElementById('columnConfigModal');
+                        if (colModal) colModal.style.setProperty('display', 'none', 'important');
+                        if (btn) {
                             btn.innerHTML = oldText;
                             btn.disabled = false;
-
-                            // Hỏi người dùng có muốn tải lại dữ liệu không
-                            setTimeout(() => {
-                                confirmAction((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('cau_hinh_thay_doi_tai_lai_ngay') : 'Cấu hình thay đổi. Bạn có muốn tải lại dữ liệu ngay?', forceReloadData, (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('cap_nhat_du_lieu_action') : 'Cập nhật dữ liệu');
-                            }, 500);
-                        })
-                        .withFailureHandler(err => {
-                            showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_prefix') : 'Lỗi lưu: ') + err, 'error');
-                            btn.innerHTML = oldText;
-                            btn.disabled = false;
-                        })
-                        .saveColumnMapping(mapping); // Hàm này đã có trong Code.gs
+                        }
+                    }
                 }
+                window.saveColumnConfig = saveColumnConfig;
 
                 /* ==============================================
                   LOGIC ĐỒNG BỘ GIAO DIỆN MOBILE (APP STYLE)

@@ -410,7 +410,9 @@ function warehouseVoucherType_(action) {
     EXPORT: 'EXPORT', PXK: 'EXPORT',
     RETURN: 'RETURN', PRT: 'RETURN',
     TRANSFER: 'TRANSFER', PCK: 'TRANSFER',
-    ADJUSTMENT: 'ADJUSTMENT'
+    ADJUSTMENT: 'ADJUSTMENT',
+    MOVEMENT_JOURNAL: 'MOVEMENT_JOURNAL',
+    MJ: 'MOVEMENT_JOURNAL'
   };
   return types[normalized] || '';
 }
@@ -452,7 +454,7 @@ function warehouseVoucherNormalizeLines_(type, items) {
     var duplicateKey = code.toUpperCase();
     if (seen[duplicateKey]) throw new Error('VALIDATION: Mã hàng bị lặp trong chứng từ.');
     seen[duplicateKey] = true;
-    if (type === 'ADJUSTMENT') {
+    if (type === 'ADJUSTMENT' || type === 'MOVEMENT_JOURNAL' || type === 'MJ') {
       var delta = Number(item.delta !== undefined ? item.delta : item.quantity);
       if (!isFinite(delta) || delta === 0) throw new Error('VALIDATION: Chênh lệch điều chỉnh phải là số hữu hạn khác 0.');
       quantity = Math.abs(delta);
@@ -758,7 +760,7 @@ function warehouseVoucherRecordToObject_(record, sheets, preloadedLines) {
   var amount = lines.reduce(function(total, line) {
     return total + Number(line.quantity || 0) * Number(line.price || 0);
   }, 0);
-  var typeMap = { IMPORT: 'PNK', EXPORT: 'PXK', TRANSFER: 'PCK', RETURN: 'PRT', ADJUSTMENT: 'DC', STOCKTAKE: 'STK' };
+  var typeMap = { IMPORT: 'PNK', EXPORT: 'PXK', TRANSFER: 'PCK', RETURN: 'PRT', ADJUSTMENT: 'DC', STOCKTAKE: 'STK', MOVEMENT_JOURNAL: 'MJ', MJ: 'MJ' };
   var rawType = String(record.Type || '').toUpperCase();
   var normalizedType = typeMap[rawType] || rawType;
   return {
@@ -1907,6 +1909,7 @@ function warehouseVoucherListForActor_(actor, mode, branchFilter) {
     if (modeValue === 'RETURN' && type !== 'RETURN' && type !== 'PRT') return false;
     if (modeValue === 'ADJUSTMENT' && type !== 'ADJUSTMENT' && type !== 'DC') return false;
     if (modeValue === 'STOCKTAKE' && type !== 'STOCKTAKE' && type !== 'STK') return false;
+    if ((modeValue === 'MOVEMENT_JOURNAL' || modeValue === 'MJ') && type !== 'MOVEMENT_JOURNAL' && type !== 'MJ') return false;
     return true;
   });
 

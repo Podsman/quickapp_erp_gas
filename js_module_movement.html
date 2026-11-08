@@ -409,12 +409,12 @@
     }
     window.isMovementWeightUnit = isMovementWeightUnit;
 
-    function processMovementAddCode(code) {
+    function processMovementAddCode(code, explicitQty) {
         const q = String(code).trim().toLowerCase();
         const pool = getMovementProductsPool();
 
         // 1. Kiểm tra tem cân 13 số bắt đầu bằng 23 hoặc 20-29, 02
-        let scanQty = 1;
+        let scanQty = (explicitQty !== undefined && !isNaN(explicitQty) && explicitQty !== null) ? Number(explicitQty) : 1;
         let searchKey = q;
         if (code.length === 13 && /^(2[0-9]|02)/.test(code)) {
             const fragment = code.substring(2, 8).toLowerCase();
@@ -425,9 +425,11 @@
             );
             if (cand) {
                 const u = String(cand.u || '').toLowerCase();
-                if (u === 'kg' || u === 'kilogram') scanQty = weightRaw / 1000;
-                else if (u === 'g' || u === 'gr') scanQty = weightRaw;
-                else scanQty = (weightRaw > 0 && weightRaw <= 100) ? weightRaw : 1;
+                if (explicitQty === undefined) {
+                    if (u === 'kg' || u === 'kilogram') scanQty = weightRaw / 1000;
+                    else if (u === 'g' || u === 'gr') scanQty = weightRaw;
+                    else scanQty = (weightRaw > 0 && weightRaw <= 100) ? weightRaw : 1;
+                }
                 addMovementProductToTable(cand, scanQty);
                 return;
             }
@@ -446,11 +448,11 @@
 
         if (match) {
             const unit = match.u || match.unit;
-            // Nếu đơn vị tính là hàng cân (gr, kg, gram, kilogram) -> Hiển thị màn hình nhập số lượng như view_pos
-            if (isMovementWeightUnit(unit)) {
+            // Nếu đơn vị tính là hàng cân (gr, kg, gram, kilogram) và không truyền số lượng rõ ràng -> Hiển thị màn hình nhập số lượng như view_pos
+            if (isMovementWeightUnit(unit) && explicitQty === undefined) {
                 openMovementWeightQtyModal(match);
             } else {
-                addMovementProductToTable(match, 1);
+                addMovementProductToTable(match, scanQty);
                 if (typeof showToast === 'function') {
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_them_vao_phieu_movement', { name: match.v || match.e || match.i }) : `Đã thêm vào phiếu Movement: ${match.v || match.e || match.i}`, 'success');
                 }
@@ -514,7 +516,9 @@
             cat5: prod.cat5 || prod.c5 || '',
             brand: prod.br || prod.brand || '',
             origin: prod.or || prod.origin || '',
-            stock: prod.stock != null ? prod.stock : Math.floor(Math.random() * 50 + 5),
+            stock: prod.stock != null && prod.stock !== '' && isFinite(Number(prod.stock))
+                ? Number(prod.stock)
+                : null,
             quantity: cleanQty,
             price: price,
             note: ''
@@ -921,7 +925,7 @@
                         <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">${escapeHtml(item.unit)}</span>
                     </td>
                     <td class="py-2 px-2 text-slate-600 truncate max-w-[120px] text-[11px]">${escapeHtml(item.category)}</td>
-                    <td class="text-center py-2 px-2 font-bold text-slate-700">${item.stock}</td>
+                    <td class="text-center py-2 px-2 font-bold text-slate-700">${item.stock === null || item.stock === undefined ? '—' : escapeHtml(item.stock)}</td>
                     <td class="text-center py-2 px-2">
                         <input type="number" step="any" min="0.001" value="${lineQty}"
                             onchange="updateMovementLineQty(${index}, this.value)"
@@ -1170,12 +1174,27 @@
             return;
         }
 
-        // Tách theo dòng hoặc dấu phẩy
-        const codes = val.split(/[\r\n,]+/).map(c => c.trim()).filter(c => c.length > 0);
+        // Tách theo dòng trước để nhận diện cột Excel (Mã SKU [Tab] Số lượng)
+        const lines = val.split(/\r\n|\r|\n/).map(l => l.trim()).filter(Boolean);
         let added = 0;
-        codes.forEach(c => {
-            processMovementAddCode(c);
-            added++;
+        lines.forEach(line => {
+            const parts = line.split('\t').map(p => p.trim());
+            if (parts.length >= 2) {
+                const c = parts[0];
+                const rawQ = parts[1].replace(/,/g, '').replace(/\+/g, '').trim();
+                const q = parseFloat(rawQ);
+                if (!isNaN(q) && isFinite(q)) {
+                    processMovementAddCode(c, q);
+                    added++;
+                    return;
+                }
+            }
+            // Fallback comma/semicolon
+            const subCodes = line.split(/[,;]+/).map(c => c.trim()).filter(Boolean);
+            subCodes.forEach(c => {
+                processMovementAddCode(c);
+                added++;
+            });
         });
 
         closeMovementBatchModal();
@@ -1183,6 +1202,46 @@
             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_nap_ma_vao_phieu_xuat_movement', { count: added }) : `Đã nạp ${added} mã vào phiếu xuất Movement!`, 'info');
         }
     };
+
+    // Lắng nghe phím Ctrl+V trực tiếp khi đang mở Movement Workspace
+    if (typeof document !== 'undefined') {
+        document.addEventListener('paste', function(e) {
+            const workspace = document.getElementById('movementMainWorkspace');
+            if (!workspace || workspace.style.display === 'none' || workspace.classList.contains('hidden')) return;
+
+            const modalBatch = document.getElementById('movementBatchModal');
+            if (modalBatch && modalBatch.style.display !== 'none' && !modalBatch.classList.contains('hidden')) return;
+
+            const clipboardData = e.clipboardData || (typeof window !== 'undefined' && window.clipboardData);
+            if (!clipboardData) return;
+            const text = clipboardData.getData('text');
+            if (!text) return;
+
+            if (text.includes('\t') || (text.includes('\n') && text.trim().split(/\r\n|\r|\n/).length > 1)) {
+                e.preventDefault();
+                const lines = text.split(/\r\n|\r|\n/).map(l => l.trim()).filter(Boolean);
+                let count = 0;
+                lines.forEach(line => {
+                    const parts = line.split('\t').map(p => p.trim());
+                    if (!parts.length || !parts[0]) return;
+                    const p0Upper = parts[0].toUpperCase();
+                    if (p0Upper === 'MÃ' || p0Upper === 'MÃ HÀNG' || p0Upper === 'MÃ SKU' || p0Upper === 'SKU' || p0Upper === 'BARCODE' || p0Upper === 'STT') return;
+
+                    const code = parts[0];
+                    let qty = 1;
+                    if (parts.length >= 2) {
+                        const parsedQ = parseFloat(parts[1].replace(/,/g, ''));
+                        if (!isNaN(parsedQ) && isFinite(parsedQ)) qty = parsedQ;
+                    }
+                    processMovementAddCode(code, qty);
+                    count++;
+                });
+                if (count > 0 && typeof showToast === 'function') {
+                    showToast(`Đã tự động nạp ${count} dòng sản phẩm từ Excel vào bảng Movement!`, 'success');
+                }
+            }
+        });
+    }
 
     // --- WEBCAM SCANNER CHO MOVEMENT ---
     window.startMovementScanner = function() {

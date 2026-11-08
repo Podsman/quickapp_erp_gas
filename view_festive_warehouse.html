@@ -128,6 +128,22 @@
                 </div>
             </div>
 
+            <!-- Movement Journal: direct inventory movements outside PO/SO -->
+            <div class="hub-submodule-card" id="hubCard-festive-movement-journal"
+                onclick="launchFestiveWarehouseAction('MOVEMENT_JOURNAL')">
+                <div>
+                    <div class="hub-card-icon-box" style="background: #d1fae5; color: #047857;">
+                        <i class="fa-solid fa-right-left"></i>
+                    </div>
+                    <div class="hub-card-title" data-i18n="festive_movement_journal_title">Movement Journal</div>
+                    <div class="hub-card-desc" data-i18n="festive_movement_journal_description">Tăng hoặc giảm tồn trực tiếp, không qua PO/SO</div>
+                </div>
+                <div class="hub-card-link">
+                    <span data-i18n="hubStart">Bắt đầu</span>
+                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                </div>
+            </div>
+
             <!-- 3. ĐIỀU CHUYỂN KHO -->
             <div class="hub-submodule-card" id="hubCard-festive-transfer"
                 onclick="launchFestiveWarehouseAction('TRANSFER')">
@@ -765,6 +781,467 @@
     </div>
 </div>
 
+<div id="festiveMovementJournalModal" class="fixed inset-0 z-[100180] hidden items-center justify-center bg-slate-950/60 p-4"
+    style="display: none;" role="dialog" aria-modal="true" aria-labelledby="festiveMovementJournalTitle"
+    onclick="if(event.target === this) closeFestiveMovementJournalModal()">
+    <div class="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+        <div class="flex items-start justify-between gap-4">
+            <div>
+                <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                    <i class="fa-solid fa-right-left"></i>
+                    <span>FESTIVE MOVEMENT JOURNAL</span>
+                </div>
+                <h2 id="festiveMovementJournalTitle" class="mt-2 text-xl font-black text-slate-900"
+                    data-i18n="festive_movement_journal_title">Movement Journal (MJ)</h2>
+                <p class="mt-1 text-sm text-slate-600" data-i18n="festive_movement_journal_description">
+                    Chọn lý do điều chuyển / biến động kho để tạo mẫu phiếu Movement Journal. Cho phép nhập cả số dương (+) tăng kho và số âm (-) trừ kho.
+                </p>
+            </div>
+            <button type="button" class="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                data-i18n-aria="festive_movement_journal_close" aria-label="Đóng"
+                onclick="closeFestiveMovementJournalModal()">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
+        </div>
+        
+        <!-- DANH SÁCH LÝ DO TẠO MẪU GIAO DIỆN CHỨC NĂNG MJ MỚI -->
+        <div class="mt-5 grid gap-3 sm:grid-cols-2">
+            <!-- 1. Thêm số lượng -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-left transition hover:bg-emerald-100/80 hover:border-emerald-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('ADD_STOCK', 'Thêm số lượng', 1)">
+                <div class="rounded-lg bg-emerald-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-boxes-stacked text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-emerald-950 text-sm">Thêm số lượng</span>
+                    <span class="mt-1 block text-xs text-emerald-800 leading-relaxed">Nhập bổ sung số lượng thực tế, tăng tồn kho trực tiếp</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded">Mặc định: Số dương (+) cộng kho</span>
+                </div>
+            </button>
+
+            <!-- 2. Hủy hàng -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-rose-200 bg-rose-50/70 p-4 text-left transition hover:bg-rose-100/80 hover:border-rose-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('SCRAP', 'Hủy hàng', -1)">
+                <div class="rounded-lg bg-rose-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-trash-can text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-rose-950 text-sm">Hủy hàng</span>
+                    <span class="mt-1 block text-xs text-rose-800 leading-relaxed">Xuất hủy hàng hỏng hóc, đổ vỡ, lỗi quy cách hoặc móp méo</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded">Mặc định: Số âm (-) trừ kho</span>
+                </div>
+            </button>
+
+            <!-- 3. Hàng hết date -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-left transition hover:bg-amber-100/80 hover:border-amber-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('EXPIRED', 'Hàng hết date', -1)">
+                <div class="rounded-lg bg-amber-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-calendar-xmark text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-amber-950 text-sm">Hàng hết date</span>
+                    <span class="mt-1 block text-xs text-amber-800 leading-relaxed">Xuất loại bỏ hoặc thanh lý hàng quá hạn sử dụng (FEFO/EXP)</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded">Mặc định: Số âm (-) trừ kho</span>
+                </div>
+            </button>
+
+            <!-- 4. Điều chỉnh kiểm kê -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-left transition hover:bg-sky-100/80 hover:border-sky-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('STOCK_ADJUST', 'Điều chỉnh kiểm kê', 0)">
+                <div class="rounded-lg bg-sky-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-scale-balanced text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-sky-950 text-sm">Điều chỉnh kiểm kê</span>
+                    <span class="mt-1 block text-xs text-sky-800 leading-relaxed">Cân đối chênh lệch tồn kho thực tế sau kỳ đối soát / kiểm kê</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded">Nhập (+) nếu thừa / (-) nếu thiếu</span>
+                </div>
+            </button>
+
+            <!-- 5. Khuyến mại khách dùng thử -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-purple-200 bg-purple-50/70 p-4 text-left transition hover:bg-purple-100/80 hover:border-purple-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('SAMPLING', 'Khuyến mại khách dùng thử', -1)">
+                <div class="rounded-lg bg-purple-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-gift text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-purple-950 text-sm">Khuyến mại khách dùng thử</span>
+                    <span class="mt-1 block text-xs text-purple-800 leading-relaxed">Xuất hàng mẫu dùng thử (sampling), quà tặng trải nghiệm</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded">Mặc định: Số âm (-) trừ kho</span>
+                </div>
+            </button>
+
+            <!-- 6. Lý do khác -->
+            <button type="button" class="group flex items-start gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition hover:bg-slate-100 hover:border-slate-300 hover:shadow-xs cursor-pointer"
+                onclick="openFestiveMovementJournalForm('OTHER', 'Lý do khác', 0)">
+                <div class="rounded-lg bg-slate-600 p-2.5 text-white shadow-2xs group-hover:scale-105 transition-transform">
+                    <i class="fa-solid fa-pen-to-square text-base"></i>
+                </div>
+                <div>
+                    <span class="block font-bold text-slate-900 text-sm">Lý do khác / Tự nhập</span>
+                    <span class="mt-1 block text-xs text-slate-600 leading-relaxed">Tùy biến lý do nghiệp vụ biến động tồn kho khác</span>
+                    <span class="mt-1.5 inline-block text-[11px] font-semibold text-slate-600 bg-slate-200/80 px-2 py-0.5 rounded">Nhập (+) tăng kho hoặc (-) giảm kho</span>
+                </div>
+            </button>
+        </div>
+
+        <div class="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+            <span class="text-xs text-slate-400">💡 Lưu ý: Hệ thống Movement Journal thay thế việc mở phiếu nhập/xuất riêng lẻ.</span>
+            <button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                onclick="closeFestiveMovementJournalModal()" data-i18n="festive_movement_journal_close">Đóng</button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL: MẪU GIAO DIỆN CHỨC NĂNG MOVEMENT JOURNAL (MJ) MỚI CHO KHO FESTIVE (FULL SCREEN)
+     ========================================================================== -->
+<div id="festiveMJFormModal" class="modal-overlay"
+    style="display: none; position: fixed; inset: 0; width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; overflow: hidden; background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(6px); z-index: 100190; align-items: stretch; justify-content: stretch; padding: 0; margin: 0; box-sizing: border-box;"
+    role="dialog" aria-modal="true" aria-labelledby="festiveMJFormTitle">
+    <div class="bg-slate-50 flex flex-col w-full max-w-full h-full overflow-hidden min-w-0">
+        <!-- MODAL HEADER: Full Screen Header Styled like Hamper Voucher -->
+        <div class="px-4 sm:px-6 py-2.5 sm:py-3 border-b border-slate-200 flex items-center justify-between bg-white shrink-0 shadow-xs flex-wrap gap-2.5 min-w-0 max-w-full">
+            <div class="flex items-center gap-2.5 shrink-0 min-w-0">
+                <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center text-base sm:text-lg shrink-0 shadow-sm">
+                    <i class="fa-solid fa-boxes-stacked"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                        <h3 id="festiveMJFormTitle" class="text-sm sm:text-base font-black text-slate-800 tracking-tight uppercase truncate">
+                            Mẫu điều chuyển / biến động kho Movement Journal
+                        </h3>
+                        <span class="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold uppercase shrink-0">Toàn Màn Hình</span>
+                        <span id="festiveMJReasonBadge" class="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] sm:text-xs font-extrabold text-emerald-900 shrink-0">Thêm số lượng</span>
+                    </div>
+                    <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5 hidden xl:block truncate">
+                        Quản lý biến động tăng giảm kho trực tiếp &bull; Hỗ trợ dán cột mã &amp; số lượng từ Excel/Sheets &bull; Kéo thả sắp xếp cột tự động lưu theo tài khoản
+                    </p>
+                </div>
+            </div>
+
+            <!-- Top Actions: Barcode scan input, Quick Excel Paste, Header toggle, Change Reason, Close -->
+            <div class="flex items-center gap-2 ml-auto flex-wrap min-w-0">
+                <!-- Barcode scan input -->
+                <div class="relative flex items-center bg-slate-50 hover:bg-slate-100/80 border border-slate-300 rounded-xl px-2.5 py-1 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-100 transition shadow-2xs">
+                    <i class="fa-solid fa-barcode text-slate-400 mr-1.5 text-sm shrink-0"></i>
+                    <input type="text" id="festiveMJBarcodeInput"
+                        class="bg-transparent text-slate-800 w-32 sm:w-44 md:w-56 font-semibold text-xs focus:outline-none placeholder-slate-400 h-6"
+                        placeholder="Quét barcode / SKU (Enter)..." autocomplete="off"
+                        onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleFestiveMJBarcodeScan(this); }">
+                    <button type="button" onclick="startFestiveMJScanner()"
+                        class="ml-1 w-6 h-6 rounded-lg bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center text-xs transition cursor-pointer shrink-0"
+                        title="Mở Camera quét mã">
+                        <i class="fa-solid fa-camera"></i>
+                    </button>
+                    <button type="button" onclick="openFestiveMJPasteExcelModal()"
+                        class="ml-1 w-6 h-6 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center text-xs transition cursor-pointer shrink-0"
+                        title="Dán từ Excel (Ctrl+V) / Nhập nhanh mã & số lượng">
+                        <i class="fa-solid fa-file-excel"></i>
+                    </button>
+                </div>
+
+                <!-- Collapse / Expand Header Toggle Button -->
+                <button type="button" id="btnToggleFestiveMJHeader" onclick="toggleFestiveMJHeaderCollapse()"
+                    class="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs shrink-0"
+                    title="Thu gọn / Mở rộng thông tin phiếu để tối đa hóa không gian danh sách hàng">
+                    <i id="iconToggleFestiveMJHeader" class="fa-solid fa-chevron-up text-xs transition-transform duration-200"></i>
+                    <span id="textToggleFestiveMJHeader" class="hidden sm:inline">Thu gọn</span>
+                </button>
+
+                <!-- Đổi lý do -->
+                <button type="button" class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition shadow-2xs cursor-pointer flex items-center gap-1.5 shrink-0"
+                    onclick="backToFestiveMJReasonSelect()">
+                    <i class="fa-solid fa-arrow-left text-xs"></i> <span>Đổi lý do</span>
+                </button>
+
+                <!-- Đóng -->
+                <button type="button" onclick="closeFestiveMJFormModal()"
+                    class="w-9 h-9 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 flex items-center justify-center text-slate-500 transition cursor-pointer shrink-0"
+                    title="Đóng">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- COMPACT HEADER BAR (Shown only when header is collapsed) -->
+        <div id="festiveMJHeaderCompactBar" style="display: none;"
+            class="px-6 py-2 bg-emerald-50/80 border-b border-emerald-100 flex items-center justify-between shrink-0 text-xs gap-3">
+            <div class="flex items-center gap-3.5 flex-wrap overflow-hidden">
+                <div class="flex items-center gap-1.5 bg-white px-2 py-0.5 rounded border border-emerald-200 shadow-2xs">
+                    <span class="text-[9px] font-black uppercase text-emerald-700">PHIẾU MJ</span>
+                    <span id="compactMJVoucherNumber" class="font-mono font-bold text-emerald-950">MJ-...</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <i class="fa-solid fa-warehouse text-slate-400 text-xs"></i>
+                    <span id="compactMJWarehouse" class="font-bold text-slate-800 truncate max-w-[220px]">—</span>
+                </div>
+                <div class="flex items-center gap-1.5 text-slate-600">
+                    <i class="fa-regular fa-calendar-check text-slate-400 text-xs"></i>
+                    <span id="compactMJDate">—</span>
+                </div>
+                <div class="flex items-center gap-1.5 text-slate-700">
+                    <i class="fa-solid fa-tag text-emerald-600 text-xs"></i>
+                    <span id="compactMJReason" class="font-bold text-emerald-800">—</span>
+                </div>
+                <div class="hidden xl:flex items-center gap-1.5 text-slate-500 italic truncate max-w-[250px]">
+                    <i class="fa-solid fa-note-sticky text-slate-400 text-xs"></i>
+                    <span id="compactMJNote">Không có ghi chú</span>
+                </div>
+            </div>
+            <button type="button" onclick="toggleFestiveMJHeaderCollapse()"
+                class="text-emerald-700 hover:text-emerald-900 font-bold text-xs flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-emerald-200 hover:bg-emerald-50 transition cursor-pointer shadow-2xs shrink-0">
+                <i class="fa-solid fa-pen-to-square text-xs"></i>
+                <span>Mở rộng chỉnh sửa</span>
+            </button>
+        </div>
+
+        <!-- FULL METADATA SECTION (Collapsible) -->
+        <div id="festiveMJHeaderSection" class="shrink-0 transition-all duration-300">
+            <div class="px-4 sm:px-6 py-2.5 sm:py-3 bg-white border-b border-slate-200 shadow-2xs min-w-0 max-w-full">
+                <!-- Guidance banner -->
+                <div class="mb-2.5 flex items-center gap-2 text-xs text-slate-600 bg-emerald-50/60 border border-emerald-200/80 rounded-xl px-3 py-1.5">
+                    <i class="fa-solid fa-circle-info text-emerald-600 shrink-0"></i>
+                    <span><strong>Quy tắc nhập số lượng:</strong> Nhập <strong>số dương (+10)</strong> để <span class="text-emerald-700 font-bold">CỘNG KHO</span>, nhập <strong>số âm (-5)</strong> để <span class="text-rose-700 font-bold">TRỪ KHO</span>. Tất cả lý do MJ đều hỗ trợ cả số âm và số dương. Bạn có thể copy 2 cột (Mã &amp; Số lượng) từ Excel dán trực tiếp vào bảng (Ctrl+V).</span>
+                </div>
+                <!-- Inputs grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 sm:gap-3 min-w-0 text-xs">
+                    <div class="sm:col-span-1 lg:col-span-3 min-w-0">
+                        <label class="block font-bold text-slate-700 mb-1">Số chứng từ MJ (Tự sinh)</label>
+                        <input id="festiveMJVoucherNumber" type="text" readonly
+                            class="w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 font-mono font-bold text-emerald-800 shadow-inner focus:outline-none"
+                            placeholder="MJ-YYYYMMDD-XXXX">
+                    </div>
+                    <div class="sm:col-span-1 lg:col-span-3 min-w-0">
+                        <label class="block font-bold text-slate-700 mb-1">Kho Festive thao tác <span class="text-rose-500">*</span></label>
+                        <select id="festiveMJWarehouseSelect" onchange="onFestiveMJWarehouseChange()"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-bold text-slate-800 shadow-2xs focus:border-emerald-500 focus:outline-none cursor-pointer">
+                        </select>
+                    </div>
+                    <div class="sm:col-span-1 lg:col-span-2 min-w-0">
+                        <label class="block font-bold text-slate-700 mb-1">Ngày ghi sổ <span class="text-rose-500">*</span></label>
+                        <input id="festiveMJDate" type="date"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-800 shadow-2xs focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div class="sm:col-span-1 lg:col-span-4 min-w-0">
+                        <label class="block font-bold text-slate-700 mb-1">Lý do điều chuyển (MJ Reason)</label>
+                        <input id="festiveMJReason" type="text"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-800 shadow-2xs focus:border-emerald-500 focus:outline-none"
+                            placeholder="Lý do chi tiết...">
+                    </div>
+                    <div class="col-span-1 sm:col-span-2 lg:col-span-12 min-w-0">
+                        <label class="block font-bold text-slate-700 mb-1">Ghi chú bổ sung / Giải trình</label>
+                        <input id="festiveMJNote" type="text"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800 shadow-2xs focus:border-emerald-500 focus:outline-none"
+                            placeholder="Ghi chú chi tiết cho phiếu Movement Journal này...">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ITEMS SECTION & TOOLBAR & TABLE -->
+        <div class="flex flex-col flex-1 overflow-hidden p-4 min-h-0 bg-slate-50">
+            <!-- Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3 shrink-0">
+                <div class="flex items-center gap-2 flex-1 min-w-[260px] max-w-md">
+                    <div class="relative w-full">
+                        <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
+                            <i class="fa-solid fa-magnifying-glass text-xs"></i>
+                        </span>
+                        <input id="festiveMJProductSearch" type="text"
+                            placeholder="Tìm sản phẩm nhanh theo mã SKU hoặc tên..."
+                            oninput="onFestiveMJProductSearchInput(this.value)"
+                            class="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs text-slate-800 shadow-2xs focus:border-emerald-500 focus:outline-none">
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <!-- Nút Dán từ Excel (Ctrl+V) -->
+                    <button type="button" onclick="openFestiveMJPasteExcelModal()"
+                        class="rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                        title="Dán dữ liệu từ bảng tính Excel hoặc Google Sheets (Copy cột Mã & Số lượng rồi bấm)">
+                        <i class="fa-solid fa-file-excel text-emerald-700 text-sm"></i>
+                        <span>Dán từ Excel (Ctrl+V)</span>
+                    </button>
+                    <!-- Nút Thêm dòng hàng -->
+                    <button type="button" onclick="addFestiveMJItemRow()"
+                        class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95">
+                        <i class="fa-solid fa-plus text-xs"></i> <span>Thêm dòng hàng</span>
+                    </button>
+                    <!-- Nạp từ tồn kho hiện tại -->
+                    <button type="button" onclick="populateFestiveMJFromCurrentStock()"
+                        class="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer">
+                        <i class="fa-solid fa-boxes-stacked text-xs text-emerald-700"></i> <span>Nạp từ tồn kho</span>
+                    </button>
+                    <!-- Xóa toàn bộ bảng -->
+                    <button type="button" onclick="quickClearFestiveMJTable()"
+                        class="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        title="Xóa trắng bảng hiện tại để nhập lại">
+                        <i class="fa-regular fa-trash-can text-rose-600 text-xs"></i> <span>Xóa bảng</span>
+                    </button>
+                    <!-- Khôi phục vị trí cột -->
+                    <button type="button" onclick="resetFestiveMJColumnOrder()"
+                        class="rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 px-2.5 py-1.5 text-xs font-semibold transition flex items-center gap-1 shadow-2xs cursor-pointer"
+                        title="Khôi phục lại thứ tự các cột mặc định cho tài khoản này">
+                        <i class="fa-solid fa-arrows-rotate text-[11px] text-slate-500"></i>
+                        <span class="hidden md:inline">Đặt lại cột</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- SEARCH DROPDOWN RESULTS (FLOATING) -->
+            <div id="festiveMJSearchResults" class="hidden rounded-xl border border-slate-200 bg-white p-2 shadow-xl max-h-48 overflow-y-auto mb-2 text-xs shrink-0">
+            </div>
+
+            <!-- MAIN TABLE CONTAINER (FULL HEIGHT EXPAND) -->
+            <div id="festiveMJTableContainer" class="flex-1 overflow-auto rounded-xl border border-slate-200 bg-white relative shadow-2xs min-h-0"
+                tabindex="0" title="Bạn có thể bấm Ctrl+V bất kỳ lúc nào để dán dữ liệu cột từ Excel vào bảng">
+                <table class="w-full text-left text-xs border-collapse min-w-[850px] select-text">
+                    <thead id="festiveMJTableHead" class="sticky top-0 bg-slate-100 text-[11px] font-black uppercase text-slate-600 border-b border-slate-200 z-10 select-none">
+                        <tr>
+                            <th class="w-10 px-3 py-2.5 text-center">STT</th>
+                            <th class="w-36 px-3 py-2.5">Mã hàng (SKU)</th>
+                            <th class="px-3 py-2.5">Tên sản phẩm</th>
+                            <th class="w-20 px-3 py-2.5 text-center">ĐVT</th>
+                            <th class="w-28 px-3 py-2.5 text-right">Tồn hiện tại</th>
+                            <th class="w-52 px-3 py-2.5 text-right bg-emerald-50/60 text-emerald-900 border-x border-emerald-100">SL điều chỉnh (+/-)</th>
+                            <th class="w-28 px-3 py-2.5 text-right">Tồn sau chỉnh</th>
+                            <th class="w-36 px-3 py-2.5">Ghi chú</th>
+                            <th class="w-12 px-3 py-2.5 text-center">Xóa</th>
+                        </tr>
+                    </thead>
+                    <tbody id="festiveMJItemsTableBody" class="divide-y divide-slate-100 font-sans">
+                        <!-- Dynamic item rows rendered according to user's column order -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Quick Hint Bar under table -->
+            <div class="mt-2 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
+                <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                        <i class="fa-solid fa-lightbulb"></i> Mẹo:
+                    </span>
+                    <span>Có thể <strong>kéo giữ tiêu đề cột</strong> để đổi vị trí (tự động lưu theo từng tài khoản) và bấm <strong>Ctrl+V</strong> để dán nhanh từ Excel.</span>
+                </div>
+                <div id="festiveMJUserContextIndicator" class="font-mono text-slate-500 text-[10px]">
+                    User: default
+                </div>
+            </div>
+        </div>
+
+        <!-- SUMMARY & FOOTER ACTIONS (FIXED AT BOTTOM) -->
+        <div class="border-t border-slate-200 bg-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 shrink-0 shadow-lg">
+            <!-- LIVE TOTALS SUMMARY -->
+            <div class="flex flex-wrap items-center gap-3 sm:gap-4 text-xs font-medium text-slate-700">
+                <span class="text-slate-500">Số dòng: <b id="festiveMJTotalLines" class="text-slate-900 font-bold">0</b></span>
+                <span class="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-1 text-emerald-800">
+                    <i class="fa-solid fa-arrow-up text-[10px]"></i> Tổng tăng (+): <b id="festiveMJTotalPositive" class="font-extrabold ml-1">0</b>
+                </span>
+                <span class="inline-flex items-center gap-1 rounded-md bg-rose-50 border border-rose-200 px-2 py-1 text-rose-800">
+                    <i class="fa-solid fa-arrow-down text-[10px]"></i> Tổng giảm (-): <b id="festiveMJTotalNegative" class="font-extrabold ml-1">0</b>
+                </span>
+                <span class="inline-flex items-center gap-1 rounded-md bg-slate-100 border border-slate-300 px-2.5 py-1 text-slate-800 font-bold">
+                    Biến động ròng: <b id="festiveMJNetChange" class="font-black ml-1">0</b>
+                </span>
+            </div>
+
+            <!-- BUTTONS -->
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="closeFestiveMJFormModal()"
+                    class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition shadow-2xs cursor-pointer">
+                    Hủy / Đóng
+                </button>
+                <button type="button" id="btnSaveFestiveMJDraft" onclick="saveFestiveMovementJournal(true)"
+                    class="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs cursor-pointer">
+                    <i class="fa-solid fa-floppy-disk mr-1"></i> Lưu nháp (Draft)
+                </button>
+                <button type="button" id="btnPostFestiveMJ" onclick="saveFestiveMovementJournal(false)"
+                    class="rounded-xl bg-emerald-700 hover:bg-emerald-800 px-5 py-2 text-xs font-extrabold text-white transition flex items-center gap-1.5 shadow-md cursor-pointer active:scale-95">
+                    <i class="fa-solid fa-check-double"></i> Ghi sổ &amp; Cập nhật kho (Post)
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     POPUP MODAL: DÁN DỮ LIỆU TỪ EXCEL / GOOGLE SHEETS VÀO MOVEMENT JOURNAL
+     ========================================================================== -->
+<div id="festiveMJPasteExcelModal" style="display: none; z-index: 100200;"
+    class="fixed inset-0 z-[100200] hidden items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-[fadeIn_0.15s_ease-out]"
+    onclick="if(event.target === this) closeFestiveMJPasteExcelModal()">
+    <div class="bg-white w-full max-w-xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+        <!-- Header -->
+        <div class="p-4 px-5 border-b border-slate-100 flex justify-between items-center bg-emerald-50/70">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-base shadow-xs">
+                    <i class="fa-solid fa-file-excel"></i>
+                </div>
+                <div>
+                    <h3 class="font-extrabold text-sm text-slate-900">Dán dữ liệu từ Excel / Google Sheets</h3>
+                    <p class="text-[11px] text-slate-500">Tự động nạp SKU, số lượng, tên sản phẩm và tồn kho hiện tại</p>
+                </div>
+            </div>
+            <button onclick="closeFestiveMJPasteExcelModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 cursor-pointer">
+                <i class="fa-solid fa-times text-sm"></i>
+            </button>
+        </div>
+        <!-- Body -->
+        <div class="p-4 space-y-3 text-xs">
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-600 leading-relaxed space-y-1">
+                <p class="font-bold text-slate-800 flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-question text-emerald-600"></i> Hướng dẫn định dạng dữ liệu:
+                </p>
+                <p>• Trong Excel, bôi đen cột <strong>Mã SKU</strong> và <strong>Số lượng</strong> rồi nhấn <strong>Ctrl+C</strong>.</p>
+                <p>• Dán (<strong>Ctrl+V</strong>) vào ô bên dưới hoặc nhấn nút "Dán từ Clipboard".</p>
+                <p class="font-mono text-[11px] text-slate-500 bg-white p-1.5 rounded border border-slate-200">
+                    Ví dụ:<br>
+                    F119087 &nbsp; &nbsp;10<br>
+                    F132065 &nbsp; &nbsp;-5<br>
+                    893850123 &nbsp;20
+                </p>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1.5">
+                    <label class="font-bold text-slate-700">Nội dung bảng sao chép:</label>
+                    <button type="button" onclick="pasteFromClipboardToFestiveMJExcelTextarea()"
+                        class="text-emerald-700 hover:text-emerald-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer">
+                        <i class="fa-regular fa-clipboard"></i> Dán từ Clipboard
+                    </button>
+                </div>
+                <textarea id="festiveMJPasteExcelInput" rows="7"
+                    placeholder="Dán dữ liệu bảng từ Excel vào đây (Mã hàng [Tab] Số lượng)..."
+                    class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-mono font-medium text-slate-800 outline-none focus:bg-white focus:border-emerald-600 shadow-inner"></textarea>
+            </div>
+
+            <!-- Options -->
+            <div class="space-y-1.5 pt-1">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="festiveMJPasteReplaceOption" class="rounded text-emerald-600 focus:ring-emerald-500">
+                    <span class="text-slate-700 font-medium">Thay thế toàn bộ bảng hiện tại (bỏ chọn để nối tiếp vào các dòng đã có)</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="festiveMJPasteAutoSignOption" checked class="rounded text-emerald-600 focus:ring-emerald-500">
+                    <span class="text-slate-700 font-medium">Tự động áp dụng chiều tăng/giảm kho theo lý do MJ đang chọn</span>
+                </label>
+            </div>
+        </div>
+        <!-- Footer -->
+        <div class="p-3.5 px-5 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+            <button onclick="closeFestiveMJPasteExcelModal()"
+                class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer">
+                Hủy
+            </button>
+            <button onclick="confirmFestiveMJPasteExcel()"
+                class="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black shadow-md transition cursor-pointer flex items-center gap-1.5 active:scale-95">
+                <i class="fa-solid fa-check"></i> Nạp Dữ Liệu Vào Bảng
+            </button>
+        </div>
+    </div>
+</div>
+
+
 <!-- ==========================================================================
      MODAL 2: QUẢN LÝ PHÂN BỔ & TRỪ TỒN KHO CHUẨN THEO ĐƠN HÀNG (RESERVATION)
      ========================================================================== -->
@@ -837,6 +1314,12 @@
                 <div class="text-xl font-black text-sky-800 mt-0.5" id="resKpiShipped">0</div>
                 <div class="text-[10px] text-sky-600 mt-0.5">Đã tạo phiếu xuất &amp; bàn giao</div>
             </div>
+        </div>
+        <div class="px-6 py-2 bg-white border-b border-slate-200">
+            <p id="resStockLoadStatus" class="text-[11px] font-semibold text-slate-500"
+                role="status" aria-live="polite" data-i18n="festive_inventory_loading">
+                Đang tải tồn kho từ cơ sở dữ liệu…
+            </p>
         </div>
 
         <!-- Toolbar & Filter -->
@@ -1383,12 +1866,11 @@
         <div
             class="px-6 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-xs">
             <div class="flex items-center gap-2 flex-wrap">
-                <!-- Action 1: Đánh dấu đủ hàng trừ tồn khi khách chốt cọc -->
+                <!-- Action 1: Create an export voucher before marking the order as shipped -->
                 <button type="button" id="btnDetailMarkDeduct" onclick="markOrderDepositedAndDeduct()"
-                    class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                    title="Đánh dấu đủ hàng, xác nhận khách chốt cọc và khấu trừ tồn xuất kho">
-                    <i class="fa-solid fa-circle-check"></i>
-                    <span>Chốt Cọc &amp; Trừ Tồn Xuất Kho</span>
+                    class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+                    <i class="fa-solid fa-arrow-up-from-bracket"></i>
+                    <span data-i18n="festive_order_export_voucher">Lập phiếu xuất</span>
                 </button>
 
                 <!-- Action 2: Chuyển tồn cho đơn hàng khác -->

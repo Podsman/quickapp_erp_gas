@@ -510,7 +510,10 @@
                         'IMPORT': 'PNK',
                         'EXPORT': 'PXK',
                         'RETURN': 'PRT',
-                        'TRANSFER': 'PDC'
+                        'TRANSFER': 'PDC',
+                        'ADJUSTMENT': 'DC',
+                        'MOVEMENT_JOURNAL': 'MJ',
+                        'MJ': 'MJ'
                     };
                     const prefix = prefixMap[mode] || 'PNK';
                     const timestamp = new Date().toISOString().replace(/\D/g, '');
@@ -1599,6 +1602,57 @@
                     }).warehouseVoucherTransition(sessionStorage.getItem('purchaseSession'), request);
                 }
 
+                function completeFestiveOrderExport(pending, onComplete) {
+                    function refreshFestiveReservation() {
+                        if (typeof window.openOrderReservationModal === 'function') {
+                            window.openOrderReservationModal(window.currentReservationWarehouseCode);
+                        }
+                    }
+                    if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                        typeof google.script.run.updateFestiveOrderStatus !== 'function') {
+                        showToast('Phiếu đã ghi sổ nhưng chưa thể đồng bộ trạng thái đơn hàng. Hãy liên hệ quản trị viên.', 'error');
+                        window.pendingFestiveOrderExport = null;
+                        refreshFestiveReservation();
+                        if (onComplete) onComplete(false);
+                        return;
+                    }
+
+                    google.script.run.withSuccessHandler(function(res) {
+                        if (!res || !res.success) {
+                            showToast('Phiếu đã ghi sổ nhưng trạng thái đơn hàng chưa được cập nhật: ' +
+                                ((res && res.message) || 'Lỗi không xác định.'), 'error');
+                            window.pendingFestiveOrderExport = null;
+                            refreshFestiveReservation();
+                            if (onComplete) onComplete(false);
+                            return;
+                        }
+                        window.pendingFestiveOrderExport = null;
+                        if (typeof window.completeFestiveOrderExport === 'function') {
+                            window.completeFestiveOrderExport(pending.orderNumber);
+                        }
+                        if (onComplete) onComplete(true);
+                    }).withFailureHandler(function(error) {
+                        showToast('Phiếu đã ghi sổ nhưng không đồng bộ được trạng thái đơn hàng: ' +
+                            (error && error.message || error), 'error');
+                        window.pendingFestiveOrderExport = null;
+                        refreshFestiveReservation();
+                        if (onComplete) onComplete(false);
+                    }).updateFestiveOrderStatus(sessionStorage.getItem('purchaseSession'), {
+                        orderNumber: pending.orderNumber,
+                        action: 'DEDUCT'
+                    });
+                }
+
+                function finishVoucherTransition(voucherNumber, action, onComplete) {
+                    const pendingOrder = window.pendingFestiveOrderExport;
+                    if (pendingOrder && pendingOrder.voucherNumber === voucherNumber &&
+                        currentWarehouseFestiveMode && action === 'POST') {
+                        completeFestiveOrderExport(pendingOrder, onComplete);
+                    } else if (onComplete) {
+                        onComplete(true);
+                    }
+                }
+
                 function saveWarehouseVoucher(intent) {
                     if (currentWarehouseVoucherReadOnly) {
                         showToast('Chứng từ này chỉ được xem; hãy lập phiếu đảo để sửa sai phiếu đã ghi sổ.', 'warning');
@@ -1608,9 +1662,16 @@
                     if (currentWarehousePendingTransition) {
                         runWarehouseTransition(currentWarehousePendingTransition, function(success) {
                             if (success) {
+                                const pendingTransition = currentWarehousePendingTransition;
                                 currentWarehousePendingTransition = null;
-                                closeWarehouseVoucherModal();
-                                loadAndRenderWarehouseVouchers();
+                                finishVoucherTransition(
+                                    document.getElementById('voucherNumber') ? document.getElementById('voucherNumber').value : '',
+                                    pendingTransition.action,
+                                    function() {
+                                        closeWarehouseVoucherModal();
+                                        loadAndRenderWarehouseVouchers();
+                                    }
+                                );
                             }
                         });
                         return;
@@ -1685,6 +1746,10 @@
                     };
 
                     if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                        if (currentWarehouseFestiveMode) {
+                            showToast(warehouseVoucherT('festive_inventory_session_required', 'Không có kết nối cơ sở dữ liệu. Phiếu Festive chưa được lưu.'), 'error');
+                            return;
+                        }
                         let existingIdx = currentWhListVouchers.findIndex(x => (x.voucherNumber === vNum || x.code === vNum));
                         const mockVoucher = {
                             voucherNumber: vNum,
@@ -1771,9 +1836,17 @@
                         };
                         runWarehouseTransition(currentWarehousePendingTransition, function(success) {
                             if (success) {
+                                const pendingTransition = currentWarehousePendingTransition;
                                 currentWarehousePendingTransition = null;
-                                closeWarehouseVoucherModal();
-                                loadAndRenderWarehouseVouchers();
+                                if (payload.warehouseProfile !== 'FESTIVE') {
+                                    closeWarehouseVoucherModal();
+                                    loadAndRenderWarehouseVouchers();
+                                    return;
+                                }
+                                finishVoucherTransition(vNum, pendingTransition.action, function() {
+                                    closeWarehouseVoucherModal();
+                                    loadAndRenderWarehouseVouchers();
+                                });
                             }
                         });
                     }).withFailureHandler(function(error) {
