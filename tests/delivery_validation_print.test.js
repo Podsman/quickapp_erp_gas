@@ -1,0 +1,248 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+function createDeliveryTestContext() {
+    const elements = new Map();
+    const calls = { toasts: [], saves: [], festiveSaves: [], iframePrints: 0, closeCalls: 0, workspaceRestores: 0 };
+
+    function element(id) {
+        if (!elements.has(id)) {
+            elements.set(id, {
+                id: id,
+                value: '',
+                innerText: '',
+                innerHTML: '',
+                textContent: '',
+                checked: false,
+                disabled: false,
+                style: { display: '' },
+                classList: {
+                    classes: new Set(),
+                    add(...c) { c.forEach(item => this.classes.add(item)); },
+                    remove(...c) { c.forEach(item => this.classes.delete(item)); },
+                    contains(c) { return this.classes.has(c); }
+                },
+                focus() { calls.focusedId = id; },
+                select() { calls.selectedId = id; },
+                closest() { return { cells: [{ innerText: '' }, {}, {}, {}, {}, {}, { innerText: '' }] }; }
+            });
+        }
+        return elements.get(id);
+    }
+
+    const context = {
+        console,
+        Date,
+        Math,
+        Number,
+        String,
+        Array,
+        JSON,
+        setTimeout(fn, ms) { return setTimeout(fn, ms); },
+        clearTimeout(id) { clearTimeout(id); },
+        parseCurrency(val) {
+            if (typeof val === 'number') return isNaN(val) ? 0 : val;
+            if (!val) return 0;
+            return parseFloat(String(val).replace(/[^0-9.-]+/g, '')) || 0;
+        },
+        formatCurrency(num) {
+            return (Number(num) || 0).toLocaleString('vi-VN') + ' đ';
+        },
+        formatInputMoney(el) {},
+        showToast(msg, type) {
+            calls.toasts.push({ msg, type });
+        },
+        sessionStorage: {
+            getItem(key) { return 'mock-session-token'; }
+        },
+        localStorage: {
+            getItem(key) { return 'Staff'; },
+            setItem(key, val) {}
+        },
+        document: {
+            getElementById: element,
+            querySelector(sel) {
+                if (sel.includes('dnSource')) return { value: 'cart', checked: true };
+                if (sel.includes('dnPayMethod')) return { value: 'cash', checked: true };
+                return null;
+            },
+            querySelectorAll() { return []; },
+            createElement(tag) {
+                if (tag === 'iframe') {
+                    const iframeObj = {
+                        id: '',
+                        style: {},
+                        setAttribute() {},
+                        contentWindow: {
+                            document: {
+                                open() {},
+                                write(html) { calls.writtenHtml = html; },
+                                close() {}
+                            },
+                            focus() {},
+                            print() { calls.iframePrints++; }
+                        }
+                    };
+                    return iframeObj;
+                }
+                return { id: '', style: {}, setAttribute() {} };
+            },
+            body: {
+                appendChild(node) {
+                    elements.set(node.id, node);
+                }
+            }
+        },
+        window: {
+            open(url, target, features) {
+                calls.windowOpens = (calls.windowOpens || 0) + 1;
+                return {
+                    document: {
+                        open() {},
+                        write(h) { calls.popupWrittenHtml = h; },
+                        close() {}
+                    },
+                    focus() {},
+                    print() { calls.popupPrints = (calls.popupPrints || 0) + 1; }
+                };
+            },
+            systemConfig: {
+                companyName: 'ANNAM GOURMET HANOI CENTRE',
+                legalRep: 'Director'
+            },
+            returnToFestiveWarehouseWorkspace() {
+                calls.workspaceRestores++;
+            }
+        },
+        google: {
+            script: {
+                get run() {
+                    return {
+                        withSuccessHandler(h) { this._success = h; return this; },
+                        withFailureHandler(h) { this._failure = h; return this; },
+                        saveDeliveryNote(data) {
+                            calls.saves.push(data);
+                            if (this._success) this._success({ success: true, newId: 'DN-TEST-999' });
+                        },
+                        saveFestiveDeliveryNote(token, data) {
+                            calls.festiveSaves.push({ token, data });
+                            if (this._success) this._success({ success: true, newId: 'DN-FESTIVE-888' });
+                        },
+                        getNextDeliveryId() {
+                            if (this._success) this._success('DN-NEXT-001');
+                        },
+                        getNextFestiveDeliveryId(token, wh) {
+                            if (this._success) this._success('DN-FESTIVE-001');
+                        }
+                    };
+                }
+            }
+        }
+    };
+    context.window.currentUserStore = 'HAN_FESTIVE';
+    context.window.closeDeliveryModal = function() {
+        calls.closeCalls++;
+        if (typeof context.window.returnToFestiveWarehouseWorkspace === 'function') {
+            context.window.returnToFestiveWarehouseWorkspace();
+        }
+    };
+
+    vm.createContext(context);
+    const html = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
+    const script = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
+    assert.ok(script, 'settings script should exist');
+    vm.runInContext(script[1], context);
+
+    return { context, element, calls };
+}
+
+test('delivery note: validate mandatory customer info (name, phone, address)', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    // 1. Missing all mandatory fields
+    element('dnCustName').value = '';
+    element('dnContact').value = '';
+    element('dnAddress').value = '';
+
+    assert.equal(context.validateDnCustomerInfo(), false);
+    assert.ok(calls.toasts.some(t => t.type === 'error' && t.msg.includes('bắt buộc')));
+    assert.equal(element('dnCustName').classList.contains('border-red-500'), true);
+    assert.equal(element('dnContact').classList.contains('border-red-500'), true);
+    assert.equal(element('dnAddress').classList.contains('border-red-500'), true);
+
+    // 2. Fill name and phone, missing address
+    element('dnCustName').value = 'Nguyen Van A';
+    element('dnContact').value = '0912345678';
+    element('dnAddress').value = '';
+    assert.equal(context.validateDnCustomerInfo(), false);
+    assert.equal(element('dnAddress').classList.contains('border-red-500'), true);
+
+    // 3. Fill all 3
+    element('dnAddress').value = '123 Tran Hung Dao, HN';
+    assert.equal(context.validateDnCustomerInfo(), true);
+});
+
+test('processSaveDeliveryOnly: reveals Lưu & In Phiếu Giao only after valid save', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    const printBtn = element('btnSavePrintDelivery');
+    printBtn.style.display = 'none';
+
+    // 1. Click save without mandatory fields -> rejected, print button stays hidden
+    element('dnCustName').value = '';
+    context.processSaveDeliveryOnly();
+    assert.equal(printBtn.style.display, 'none');
+    assert.equal(calls.saves.length, 0);
+
+    // 2. Fill mandatory fields -> save succeeds and reveals print button
+    element('dnCustName').value = 'Cong ty ABC';
+    element('dnContact').value = '0988776655';
+    element('dnAddress').value = '456 Hai Ba Trung, HCM';
+
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.saves.length, 1);
+    assert.equal(calls.saves[0].customerName, 'Cong ty ABC');
+    assert.equal(calls.saves[0].contact, '0988776655');
+    assert.equal(calls.saves[0].address, '456 Hai Ba Trung, HCM');
+    assert.equal(printBtn.style.display, 'inline-flex');
+    assert.ok(calls.toasts.some(t => t.type === 'success'));
+});
+
+test('processPrintDelivery: validates VAT red invoice if checked and prevents submit if incomplete', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    element('dnCustName').value = 'Nguyen Van B';
+    element('dnContact').value = '0901234567';
+    element('dnAddress').value = '789 Lang Ha, Ha Noi';
+
+    // Check "Có xuất hóa đơn"
+    element('chkCompany').checked = true;
+    element('dnCompName').value = '';
+    element('dnTax').value = '';
+    element('dnCompAddr').value = '';
+
+    // 1. Call print with empty invoice info -> blocked with error toast
+    context.processPrintDelivery();
+    assert.ok(calls.toasts.some(t => t.type === 'error' && t.msg.includes('hóa đơn VAT')));
+    assert.equal(element('dnCompName').classList.contains('border-red-500'), true);
+    assert.equal(calls.saves.length, 0);
+
+    // 2. Partially fill invoice info -> still blocked
+    element('dnCompName').value = 'CÔNG TY TNHH MINH PHÁT';
+    element('dnTax').value = '';
+    context.processPrintDelivery();
+    assert.equal(calls.saves.length, 0);
+
+    // 3. Fill all invoice fields -> proceeds, prints safely, and closes modal restoring workspace
+    element('dnTax').value = '0109988776';
+    element('dnCompAddr').value = '175 Nguyen Thai Hoc, Ba Dinh, Ha Noi';
+
+    context.processPrintDelivery();
+    assert.equal(calls.saves.length, 1);
+    assert.equal(element('deliveryModal').style.display, 'none');
+    assert.equal(calls.workspaceRestores, 1);
+    assert.ok(calls.toasts.some(t => t.type === 'success'));
+});

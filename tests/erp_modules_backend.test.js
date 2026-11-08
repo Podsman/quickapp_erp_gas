@@ -602,6 +602,8 @@ test('Client module scripts and Festive contract services validate expected beha
             festiveWarehouse: 'HAN_FESTIVE',
             grossAmount: 125000000,
             discountAmount: 5000000,
+            deliveryDate: '2026-12-24',
+            deliveryShift: 'MORNING',
             items: [{ code: 'SKU1', name: 'Gift set', qty: 1 }],
             stockAvailable: true
         });
@@ -611,6 +613,37 @@ test('Client module scripts and Festive contract services validate expected beha
         assert.equal(orders.success, true);
         assert.equal(orders.orders[0].grossAmount, 125000000);
         assert.equal(orders.orders[0].discountAmount, 5000000);
+        assert.equal(orders.orders[0].deliveryDate, '2026-12-24');
+        assert.equal(orders.orders[0].deliveryShift, 'MORNING');
+        const schedule = context.getHamperSchedule(token, 'HAN_FESTIVE');
+        assert.equal(schedule.length, 1);
+        assert.equal(schedule[0].orderNumber, 'SO-HAMPER-100');
+        assert.equal(schedule[0].date, '2026-12-24');
+        assert.equal(schedule[0].shift, 'MORNING');
+        assert.equal(schedule[0].items[0].code, 'SKU1');
+
+        const unauthorizedDeliveryUpdate = context.updateFestiveOrderDelivery(session(context, 'hamper_hcm'), {
+            orderNumber: 'SO-HAMPER-100',
+            action: 'RESCHEDULE',
+            deliveryDate: '2026-12-25'
+        });
+        assert.equal(unauthorizedDeliveryUpdate.success, false);
+        assert.match(unauthorizedDeliveryUpdate.message, /FORBIDDEN/);
+
+        const rescheduled = context.updateFestiveOrderDelivery(token, {
+            orderNumber: 'SO-HAMPER-100',
+            action: 'RESCHEDULE',
+            deliveryDate: '2026-12-25'
+        });
+        assert.equal(rescheduled.success, true, rescheduled.message);
+        assert.equal(context.getFestiveOrders(token, 'HAN_FESTIVE').orders[0].deliveryDate, '2026-12-25');
+
+        const completedDelivery = context.updateFestiveOrderDelivery(token, {
+            orderNumber: 'SO-HAMPER-100',
+            action: 'COMPLETE'
+        });
+        assert.equal(completedDelivery.success, true, completedDelivery.message);
+        assert.equal(context.getHamperSchedule(token, 'HAN_FESTIVE')[0].status, 'COMPLETED');
 
         const parties = {
             partyA: {

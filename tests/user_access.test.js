@@ -30,6 +30,7 @@ class MockRange {
     }
     setFontWeight() { return this; }
     setBackground() { return this; }
+    setFontColor() { return this; }
     setValues(values) {
         values.forEach((row, r) => {
             const targetRow = this.row - 1 + r;
@@ -455,16 +456,35 @@ test('export completion and BOM management enforce server session and branch/rol
 
 test('warehouse timeline, schedule, export data, and status updates require token and branch scope', () => {
     const { context, spreadsheet } = createHarness();
+    const warehouseConfig = spreadsheet.getSheetByName('Config_Warehouse');
+    warehouseConfig.getRange(1, 5).setValue('Festive Warehouse');
+    warehouseConfig.getRange(2, 5).setValue('RGSTBP_FESTIVE');
+    const festiveWarehouseLog = spreadsheet.insertSheet('FestiveWarehouseLog');
+    festiveWarehouseLog.appendRow(['Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity', 'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Vendor']);
     const warehouseLog = spreadsheet.insertSheet('WarehouseLog');
     warehouseLog.appendRow(['Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity', 'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Vendor']);
     warehouseLog.appendRow([new Date(), 'EXPORT', 'SKU-1', 'Item One', 'EA', 2, 'worker', 'RGSTBP', 'HAMPER-ONE', '', '2026-10-23', 'PENDING', 'Vendor One']);
     warehouseLog.appendRow([new Date(), 'EXPORT', 'SKU-2', 'Item Two', 'EA', 3, 'other', 'RGSHN', 'HAMPER-TWO', '', '2026-10-23', 'PENDING', 'Vendor Two']);
     const token = context.createPurchaseSession_('worker');
+    const festiveOrder = context.saveFestiveHamperOrder(token, {
+        orderNumber: 'SO-FESTIVE-SCHEDULE-1',
+        customer: 'HAMPER-ONE',
+        phone: '0900000000',
+        address: 'Delivery address',
+        festiveWarehouse: 'RGSTBP_FESTIVE',
+        deliveryDate: '2026-10-23',
+        items: [{ code: 'GIFT-1', name: 'Hamper One', qty: 2, unit: 'Giỏ' }]
+    });
+    assert.equal(festiveOrder.success, true, festiveOrder.message);
 
     assert.throws(() => context.getOrderTimelineData('', 'ALL'));
     const timeline = context.getOrderTimelineData(token, 'ALL');
     assert.deepEqual(Array.from(timeline.orders, order => order.branch), ['RGSTBP']);
-    assert.deepEqual(Array.from(context.getHamperSchedule(token), item => item.branch), ['RGSTBP']);
+    const schedule = context.getHamperSchedule(token, 'RGSTBP_FESTIVE');
+    assert.deepEqual(Array.from(schedule, item => item.branch), ['RGSTBP_FESTIVE']);
+    assert.equal(schedule[0].orderNumber, 'SO-FESTIVE-SCHEDULE-1');
+    assert.equal(schedule[0].date, '2026-10-23');
+    assert.equal(schedule[0].items[0].code, 'GIFT-1');
     assert.throws(() => context.getExportDataWithSortingAndVendor('', 'ALL'));
     const exportData = context.getExportDataWithSortingAndVendor(token, 'ALL');
     assert.deepEqual(Object.keys(exportData.vendorMap), ['SKU-1']);

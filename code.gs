@@ -7466,7 +7466,8 @@ function getFestiveOrdersSheet_() {
     "Số lượng mặt hàng", "Tiền cọc (VNĐ)",
     "Khả dụng kho", "Trạng thái tồn", "Danh sách sản phẩm (JSON)", "Ghi chú", "Cập nhật lúc",
     "Mã số thuế", "Email", "Địa chỉ",
-    "Tổng tiền trước chiết khấu (VNĐ)", "Chiết khấu (VNĐ)", "Thực thu sau chiết khấu (VNĐ)", "Còn lại phải thu (VNĐ)"
+    "Tổng tiền trước chiết khấu (VNĐ)", "Chiết khấu (VNĐ)", "Thực thu sau chiết khấu (VNĐ)", "Còn lại phải thu (VNĐ)",
+    "Ngày giao dự kiến", "Ca giao dự kiến"
   ];
 
   if (!sheet) {
@@ -7474,6 +7475,11 @@ function getFestiveOrdersSheet_() {
     sheet.appendRow(standardHeaders);
     sheet.getRange(1, 1, 1, standardHeaders.length).setFontWeight("bold").setBackground("#059669").setFontColor("white");
     return sheet;
+  }
+
+  if (typeof sheet.getMaxColumns === 'function' && sheet.getMaxColumns() < standardHeaders.length &&
+      typeof sheet.insertColumnsAfter === 'function') {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), standardHeaders.length - sheet.getMaxColumns());
   }
 
   // Ensure all standard header columns are present and properly titled
@@ -7644,7 +7650,9 @@ function getFestiveOrders(token, festiveWarehouse) {
           grossAmount: row[15] === '' || row[15] === undefined ? null : Number(row[15]),
           discountAmount: row[16] === '' || row[16] === undefined ? null : Number(row[16]),
           netAmount: row[17] !== '' && row[17] !== undefined ? Number(row[17]) : (row[15] === '' || row[15] === undefined ? null : Number(row[15]) - (Number(row[16]) || 0)),
-          balanceAmount: row[18] !== '' && row[18] !== undefined ? Number(row[18]) : ((row[15] === '' || row[15] === undefined ? 0 : Number(row[15]) - (Number(row[16]) || 0)) - (Number(row[6]) || 0))
+          balanceAmount: row[18] !== '' && row[18] !== undefined ? Number(row[18]) : ((row[15] === '' || row[15] === undefined ? 0 : Number(row[15]) - (Number(row[16]) || 0)) - (Number(row[6]) || 0)),
+          deliveryDate: String(row[19] || row[1] || ''),
+          deliveryShift: String(row[20] || '')
         });
       }
     }
@@ -8311,6 +8319,11 @@ function saveFestiveHamperOrder(token, orderData) {
     var itemsJsonStr = JSON.stringify(enrichedItems);
     var totalQty = Number(orderData.qty) || enrichedItems.reduce(function(acc, it) { return acc + (Number(it.qty) || 1); }, 0);
 
+    var deliveryShift = String(orderData.deliveryShift || '').trim().toUpperCase();
+    if (deliveryShift && ['MORNING', 'AFTERNOON', 'EVENING'].indexOf(deliveryShift) === -1) {
+      throw new Error('VALIDATION: Ca giao dự kiến không hợp lệ.');
+    }
+
     var newRow = [
       orderNum,
       orderData.date || dateStr,
@@ -8330,7 +8343,9 @@ function saveFestiveHamperOrder(token, orderData) {
       grossAmount,
       discountAmount,
       netAmount,
-      balanceAmount
+      balanceAmount,
+      String(orderData.deliveryDate || orderData.date || dateStr),
+      deliveryShift
     ];
 
     var existingRowIdx = -1;
@@ -8407,6 +8422,8 @@ function saveFestiveHamperOrder(token, orderData) {
         discountAmount: discountAmount,
         netAmount: netAmount,
         balanceAmount: balanceAmount,
+        deliveryDate: String(orderData.deliveryDate || orderData.date || dateStr),
+        deliveryShift: deliveryShift,
         festiveWarehouse: warehouseCode,
         stockAvailable: stockAvailable,
         status: status,
@@ -10465,82 +10482,127 @@ function updateOrderDeliveryDate(token, payload) {
    TÍNH NĂNG: LỊCH GIAO HAMPER (MỚI)
    ========================================================================== */
 function getHamperSchedule(token, requestUserStore) {
-  var actor = purchaseRequireActor_(token);
-  var requestedStore = String(requestUserStore || actor.store || '').trim().toUpperCase();
-  if (requestedStore !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedStore);
-  const data = warehouseLedgerDataForScope_(getPurchaseSpreadsheet_(), requestedStore);
-  if (data.length < 2) return []; 
-
-  const result = [];
-  
-  // --- CẤU HÌNH CỘT (QUAN TRỌNG: A=0, B=1, C=2, ..., I=8) ---
-  // Bạn hãy kiểm tra kỹ file Excel xem Partner nằm ở cột nào
-  const IDX_ACTION = 1;    // Cột B: Action (IMPORT/EXPORT)
-  const IDX_CODE = 2;      // Cột C: Mã hàng
-  const IDX_NAME = 3;      // Cột D: Tên hàng
-  const IDX_QTY = 5;       // Cột E: Số lượng
-  const IDX_PARTNER = 8;   // Cột I: Partner/Buyer (Khách hàng)
-  const IDX_STATUS = 11;   // Cột L: Trạng thái
-  
-  // Cột Ngày Giao: Nếu bạn có cột ngày giao riêng (ví dụ cột M) thì để 12.
-  // Nếu không, ta dùng tạm cột A (Ngày tạo đơn) là 0.
-  const IDX_DELIVERY = 10; // Cột M (Ngày giao dự kiến) - Nếu không có cột M, hãy đổi thành 0 (Cột A)
-
-  for (let i = 1; i < data.length; i++) {
-    const row = data[i];
-    const branch = String(row[7] || '').trim().toUpperCase();
-    if (requestedStore === 'ALL' ? !warehouseActorCanAccessWarehouse_(actor, branch) : branch !== requestedStore) continue;
-    
-    // Chuyển về chuỗi và viết hoa để so sánh không phân biệt hoa thường
-    const action = String(row[IDX_ACTION] || "").toUpperCase().trim();
-    const partner = String(row[IDX_PARTNER] || "").toUpperCase().trim();
-
-    // ĐIỀU KIỆN LỌC:
-    // 1. Phải là đơn Xuất (EXPORT)
-    // 2. Cột Partner phải chứa chữ "HAMPER"
-    if (action === 'EXPORT' && partner.includes('HAMPER')) {
-      
-      // Xử lý ngày tháng an toàn (Tránh lỗi nếu ô ngày bị trống)
-      let deliveryRaw = row[IDX_DELIVERY];
-      if (!deliveryRaw || deliveryRaw === "") {
-        deliveryRaw = row[0]; // Fallback về ngày tạo đơn (Cột A)
-      }
-
-      let dateObj = new Date(); // Mặc định là hôm nay nếu lỗi
-      let dateDisplay = "---";
-
-      try {
-        if (deliveryRaw instanceof Date) {
-          dateObj = deliveryRaw;
-          dateDisplay = Utilities.formatDate(deliveryRaw, "GMT+7", "dd/MM/yyyy");
-        } else {
-          // Nếu là chuỗi text, cố gắng hiển thị nguyên bản
-          dateDisplay = String(deliveryRaw);
-          // Cố parse sang Date để sắp xếp
-          const parsed = new Date(deliveryRaw);
-          if (!isNaN(parsed.getTime())) dateObj = parsed;
-        }
-      } catch (e) {
-        dateDisplay = "N/A";
-      }
-
-      result.push({
-        dateTs: dateObj.getTime(), // Dùng timestamp để sort chính xác
-        dateDisplay: dateDisplay,
-        code: row[IDX_CODE],
-        name: row[IDX_NAME],
-        qty: row[IDX_QTY],
-        partner: row[IDX_PARTNER], // Lấy tên gốc (không viết hoa) để hiển thị đẹp
-        branch: branch,
-        status: row[IDX_STATUS] || "PENDING"
-      });
-    }
+  var requestedWarehouse = String(requestUserStore || 'ALL').trim().toUpperCase();
+  var response = getFestiveOrders(token, requestedWarehouse);
+  if (!response || !response.success) {
+    throw new Error(response && response.message || 'Không tải được danh sách đơn giỏ quà.');
   }
 
-  // SẮP XẾP TĂNG DẦN THEO NGÀY (Gần nhất lên đầu)
-  result.sort((a, b) => a.dateTs - b.dateTs);
+  function toDateValue(value) {
+    if (value instanceof Date && !isNaN(value.getTime())) {
+      return Utilities.formatDate(value, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+    }
+    var text = String(value || '').trim();
+    var iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return iso[1] + '-' + iso[2] + '-' + iso[3];
+    var vn = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (vn) return vn[3] + '-' + ('0' + vn[2]).slice(-2) + '-' + ('0' + vn[1]).slice(-2);
+    var parsed = new Date(text);
+    return isNaN(parsed.getTime()) ? '' : Utilities.formatDate(parsed, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+  }
 
+  var result = response.orders.map(function(order) {
+    var items = Array.isArray(order.items) ? order.items : [];
+    var status = String(order.status || '').trim().toUpperCase();
+    if (['COMPLETED', 'DONE', 'DELIVERED'].indexOf(status) !== -1) status = 'COMPLETED';
+    else if (['IN_TRANSIT', 'SHIPPING', 'DEDUCTED', 'SHIPPED'].indexOf(status) !== -1) status = 'IN_TRANSIT';
+    else status = 'PENDING';
+    var deliveryDate = toDateValue(order.deliveryDate || order.date);
+    var dateParts = deliveryDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var dateDisplay = dateParts ? dateParts[3] + '/' + dateParts[2] + '/' + dateParts[1] : '—';
+    return {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      partner: order.customer,
+      phone: order.phone,
+      address: order.address,
+      code: items.map(function(item) { return item.code; }).filter(Boolean).join(', '),
+      name: items.map(function(item) { return item.name; }).filter(Boolean).join(', ') || 'Giỏ quà Festive',
+      qty: Number(order.qty) || items.reduce(function(total, item) { return total + (Number(item.qty) || 0); }, 0),
+      date: deliveryDate,
+      dateDisplay: dateDisplay,
+      shift: String(order.deliveryShift || ''),
+      deliverer: String(order.deliverer || ''),
+      branch: order.festiveWarehouse,
+      festiveWarehouse: order.festiveWarehouse,
+      status: status,
+      items: items
+    };
+  });
+  result.sort(function(a, b) {
+    var dateA = a.date || '9999-12-31';
+    var dateB = b.date || '9999-12-31';
+    return dateA.localeCompare(dateB) || String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''));
+  });
   return result;
+}
+
+function updateFestiveOrderDelivery(token, payload) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    var actor = purchaseRequireActor_(token);
+    var orderNumber = String(payload && payload.orderNumber || '').trim();
+    var action = String(payload && payload.action || '').trim().toUpperCase();
+    if (!orderNumber || ['COMPLETE', 'RESCHEDULE'].indexOf(action) === -1) {
+      throw new Error('VALIDATION: Thiếu mã đơn hàng hoặc thao tác giao hàng không hợp lệ.');
+    }
+    var deliveryDate = String(payload.deliveryDate || '').trim();
+    if (action === 'RESCHEDULE' && !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
+      throw new Error('VALIDATION: Ngày giao phải có định dạng YYYY-MM-DD.');
+    }
+    if (action === 'RESCHEDULE') {
+      var dateParts = deliveryDate.split('-');
+      var parsedDate = new Date(Number(dateParts[0]), Number(dateParts[1]) - 1, Number(dateParts[2]));
+      if (parsedDate.getFullYear() !== Number(dateParts[0]) ||
+          parsedDate.getMonth() !== Number(dateParts[1]) - 1 ||
+          parsedDate.getDate() !== Number(dateParts[2])) {
+        throw new Error('VALIDATION: Ngày giao không hợp lệ.');
+      }
+    }
+
+    lock.waitLock(10000);
+    lockAcquired = true;
+    var sheet = getFestiveOrdersSheet_();
+    var values = sheet.getDataRange().getValues();
+    var rowNumber = -1;
+    var orderWarehouse = '';
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][0] || '').trim().toUpperCase() === orderNumber.toUpperCase()) {
+        rowNumber = i + 1;
+        orderWarehouse = String(values[i][4] || '').trim().toUpperCase();
+        break;
+      }
+    }
+    if (rowNumber < 0) throw new Error('NOT_FOUND: Không tìm thấy đơn hàng ' + orderNumber + '.');
+    if (orderWarehouse && orderWarehouse !== 'ALL') {
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, orderWarehouse);
+    } else if (!actor.isGlobal) {
+      throw new Error('FORBIDDEN: Chỉ quản trị viên toàn hệ thống được cập nhật đơn chưa gán kho Festive.');
+    } else {
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, orderWarehouse || 'ALL');
+    }
+
+    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    if (action === 'COMPLETE') {
+      sheet.getRange(rowNumber, 9).setValue('COMPLETED');
+    } else {
+      sheet.getRange(rowNumber, 20).setValue(deliveryDate);
+    }
+    sheet.getRange(rowNumber, 12).setValue(now);
+    return {
+      success: true,
+      orderNumber: orderNumber,
+      status: action === 'COMPLETE' ? 'COMPLETED' : String(values[rowNumber - 1][8] || ''),
+      deliveryDate: action === 'RESCHEDULE' ? deliveryDate : String(values[rowNumber - 1][19] || values[rowNumber - 1][1] || ''),
+      message: action === 'COMPLETE' ? 'Đã hoàn tất giao đơn ' + orderNumber + '.' : 'Đã cập nhật ngày giao đơn ' + orderNumber + '.'
+    };
+  } catch (error) {
+    Logger.log('updateFestiveOrderDelivery error: ' + error);
+    return { success: false, message: String(error && error.message || error) };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
 }
 
 /* =========================================================
