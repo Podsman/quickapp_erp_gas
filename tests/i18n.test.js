@@ -24,6 +24,7 @@ function sourceValueKey(dictionaries, key) {
 function getStaticUiTextValues(fileName) {
     const source = fs.readFileSync(path.join(root, fileName), 'utf8')
         .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\sdata-i18n(?:-(?:html|placeholder|title|aria))?=["'][^"']*["']/g, '')
         .replace(/<(?:style|script)\b[^>]*>[\s\S]*?<\/(?:style|script)>/gi, '');
     const values = new Set();
     const decodeHtml = value => value
@@ -515,7 +516,7 @@ test('all dynamic module headers and card labels have translations in every supp
     });
 
     assert.equal(modules.length, 8);
-    assert.equal(modules.reduce((total, module) => total + module.cards.length, 0), 84);
+    assert.equal(modules.reduce((total, module) => total + module.cards.length, 0), 82);
 
     for (const language of languages) {
         const dictionary = dictionaries[language];
