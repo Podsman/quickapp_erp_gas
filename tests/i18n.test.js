@@ -314,6 +314,90 @@ test('all embedded dictionaries parse and cover the login and mobile UI keys', (
     }
 });
 
+test('requested HR, Lounge, and Movement Journal labels translate in all languages', () => {
+    const keys = [
+        'quan_ly_nhan_su_va_phan_quyen_erp',
+        'hr_erp_access_subtitle',
+        'phan_ca_lam_viec',
+        'doanh_so_kpi',
+        'cap_quyen_rbac',
+        'doi_mk_bao_mat',
+        '5_quy_trinh_lounge_sop_van_hanh',
+        '6_recipe_cong_thuc_dinh_luong',
+        'festive_movement_journal_form_title',
+        'festive_analytics_hamper_revenue_status',
+        'festive_analytics_hamper_revenue_status_desc',
+        'festive_ui_reservation_title',
+        'festive_ui_reservation_subtitle',
+        'festive_ui_reservation_total_value',
+        'festive_ui_reservation_total_value_description',
+        'festive_ui_reservation_allocated_value',
+        'festive_ui_reservation_allocated_value_description',
+        'festive_ui_reservation_pending_value',
+        'festive_ui_reservation_pending_value_description',
+        'festive_ui_reservation_shipped_value',
+        'festive_ui_reservation_shipped_value_description'
+    ];
+    const employeeMarkup = fs.readFileSync(path.join(root, 'modal_employee.html'), 'utf8');
+    const loungeScript = fs.readFileSync(path.join(root, 'js_module_lounge.html'), 'utf8');
+    const movementMarkup = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+    const loungeTitleKeys = [
+        '1_menu_lounge_bakery',
+        '2_pos_lounge_ban_hang_quay',
+        '3_movement_lounge_kho_nvl',
+        '4_so_3_buoc_kiem_thuc_attp',
+        '5_quy_trinh_lounge_sop_van_hanh',
+        '6_recipe_cong_thuc_dinh_luong'
+    ];
+
+    for (const language of languages) {
+        const dictionary = readDictionary(language);
+        const fallback = JSON.parse(fs.readFileSync(path.join(root, `${language}.json`), 'utf8'));
+        for (const key of keys) {
+            assert.equal(typeof dictionary[key], 'string', `${language} is missing ${key}`);
+            assert.ok(dictionary[key].trim(), `${language} has an empty ${key}`);
+            assert.equal(fallback[key], dictionary[key], `${language}.json is out of sync for ${key}`);
+        }
+        for (const key of loungeTitleKeys) {
+            assert.equal(typeof dictionary[key], 'string', `${language} is missing Lounge title ${key}`);
+            assert.ok(dictionary[key].trim(), `${language} has an empty Lounge title ${key}`);
+        }
+    }
+
+    for (const key of [
+        'quan_ly_nhan_su_va_phan_quyen_erp',
+        'hr_erp_access_subtitle',
+        'phan_ca_lam_viec',
+        'doanh_so_kpi',
+        'cap_quyen_rbac',
+        'doi_mk_bao_mat'
+    ]) {
+        assert.match(employeeMarkup, new RegExp(`data-i18n="${key}"`));
+    }
+    for (const key of loungeTitleKeys) {
+        assert.match(loungeScript, new RegExp(`key: '${key}'`));
+    }
+    assert.match(loungeScript, /window\.addEventListener\(evt, refreshLoungeTranslations\)/);
+    assert.match(movementMarkup, /id="festiveMJFormTitle"[^>]*data-i18n="festive_movement_journal_form_title"/);
+    for (const key of [
+        'festive_analytics_hamper_revenue_status',
+        'festive_analytics_hamper_revenue_status_desc',
+        'festive_analytics_open',
+        'festive_ui_reservation_title',
+        'festive_ui_reservation_subtitle',
+        'festive_ui_reservation_total_value',
+        'festive_ui_reservation_total_value_description',
+        'festive_ui_reservation_allocated_value',
+        'festive_ui_reservation_allocated_value_description',
+        'festive_ui_reservation_pending_value',
+        'festive_ui_reservation_pending_value_description',
+        'festive_ui_reservation_shipped_value',
+        'festive_ui_reservation_shipped_value_description'
+    ]) {
+        assert.match(movementMarkup, new RegExp(`data-i18n="${key}"`));
+    }
+});
+
 test('literal translation tokens in the requested screens resolve in every language', () => {
     const files = [
         'view_dashboard_hub.html',

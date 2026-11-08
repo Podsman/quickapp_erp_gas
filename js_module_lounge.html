@@ -104,6 +104,34 @@
             });
         }
 
+        function loungeText(key, fallback) {
+            if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                const translated = i18n.t(key);
+                if (translated && translated !== key) return translated;
+            }
+            return fallback;
+        }
+
+        function renderLoungeScreenTitle(screenName) {
+            const screenTitleEl = document.getElementById('loungeCurrentScreenTitle');
+            const screenTitles = {
+                menu: { icon: 'fa-utensils', key: '1_menu_lounge_bakery', fallback: '1. Menu Lounge & Bakery' },
+                pos: { icon: 'fa-cash-register', key: '2_pos_lounge_ban_hang_quay', fallback: '2. POS Lounge Bán Hàng Quầy' },
+                movement: { icon: 'fa-truck-ramp-box', key: '3_movement_lounge_kho_nvl', fallback: '3. Movement Lounge Kiểm Soát Kho NVL' },
+                foodsafety: { icon: 'fa-clipboard-check', key: '4_so_3_buoc_kiem_thuc_attp', fallback: '4. Sổ Kiểm Thực Ba Bước ATTP Chuẩn Bộ Y Tế' },
+                sop: { icon: 'fa-book-bookmark', key: '5_quy_trinh_lounge_sop_van_hanh', fallback: '5. Quy Trình Vận Hành Chuẩn SOP Lounge' },
+                recipe: { icon: 'fa-blender', key: '6_recipe_cong_thuc_dinh_luong', fallback: '6. Recipe & Định Lượng Nguyên Liệu BOM' }
+            };
+            const title = screenTitles[screenName];
+            if (!screenTitleEl || !title) return;
+
+            screenTitleEl.innerHTML = `<i class="fa-solid ${title.icon} text-slate-700 dark:text-slate-300"></i>`;
+            const label = document.createElement('span');
+            label.className = 'text-slate-900 dark:text-white font-black';
+            label.textContent = loungeText(title.key, title.fallback);
+            screenTitleEl.appendChild(label);
+        }
+
         window.applyLoungeI18n = function (root) {
             const scope = root || document.getElementById('loungeWorkspaceLayer');
             if (!scope) return;
@@ -153,8 +181,12 @@
 
         // Dịch lại khi đổi ngôn ngữ (bắt các tên sự kiện phổ biến)
         ['languageChanged', 'i18n:changed', 'languagechange'].forEach(function (evt) {
-            window.addEventListener(evt, function () { window.applyLoungeI18n(); });
-            document.addEventListener(evt, function () { window.applyLoungeI18n(); });
+            const refreshLoungeTranslations = function () {
+                window.applyLoungeI18n();
+                renderLoungeScreenTitle(currentLoungeScreen);
+            };
+            window.addEventListener(evt, refreshLoungeTranslations);
+            document.addEventListener(evt, refreshLoungeTranslations);
         });
         // 5. EXPORT CONTROLLER METHODS TO WINDOW
         window.openLoungeWorkspace = function (defaultScreen) {
@@ -256,28 +288,16 @@
 
             // Handle sub-nav bar visibility and screen title
             const subNav = document.getElementById('loungeSubNavBar');
-            const screenTitleEl = document.getElementById('loungeCurrentScreenTitle');
             const quickNavGroup = document.getElementById('loungeQuickNavGroup');
             const chefConfigBtn = document.getElementById('loungeChefConfigBtn');
             if (quickNavGroup) quickNavGroup.style.display = (screenName === 'foodsafety' || screenName === 'movement') ? 'none' : 'flex';
             if (chefConfigBtn) chefConfigBtn.classList.toggle('hidden', screenName !== 'foodsafety');
 
-            const screenTitles = {
-                'menu': '<i class="fa-solid fa-utensils text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">1. Menu Thực Đơn Lounge &amp; Bakery</span>',
-                'pos': '<i class="fa-solid fa-cash-register text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">2. POS Lounge Bán Hàng Quầy</span>',
-                'movement': '<i class="fa-solid fa-truck-ramp-box text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">3. Movement Lounge Kiểm Soát Kho NVL</span>',
-                'foodsafety': '<i class="fa-solid fa-clipboard-check text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">4. Sổ Kiểm Thực Ba Bước ATTP Chuẩn Bộ Y Tế</span>',
-                'sop': '<i class="fa-solid fa-book-bookmark text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">5. Quy Trình Vận Hành Chuẩn SOP Lounge</span>',
-                'recipe': '<i class="fa-solid fa-blender text-slate-700 dark:text-slate-300"></i> <span class="text-slate-900 dark:text-white font-black">6. Recipe &amp; Định Lượng Nguyên Liệu BOM</span>'
-            };
-
             if (screenName === 'overview') {
                 if (subNav) subNav.style.display = 'none';
             } else {
                 if (subNav) subNav.style.display = 'flex';
-                if (screenTitleEl && screenTitles[screenName]) {
-                    screenTitleEl.innerHTML = screenTitles[screenName];
-                }
+                renderLoungeScreenTitle(screenName);
             }
 
             // Update quick nav pills

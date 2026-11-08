@@ -18,6 +18,9 @@ Festive Movement Journal voucher title is static markup.
   Vietnamese markup.
 - Add a stable key for the Festive Movement Journal voucher form title and
   translate it in Vietnamese, English, and French.
+- Wire the supplied Festive Hamper report-card labels and order stock
+  allocation dashboard heading, subtitle, and four KPI titles/descriptions to
+  their existing or new stable keys.
 - Keep embedded and standalone language dictionaries in sync.
 - Preserve layout, actions, element IDs, and business behavior.
 
