@@ -908,6 +908,7 @@ function getAllDataForCache() {
         pHN: priceHN,                     // Giá HN
         wHN: num(wHNIdx),
         pHCM: priceHCM,                   // Giá HCM
+        wHCM: num(wHCMIdx),               // Giá HCM Chưa VAT
         c1: categoryValues[0],
         c2: categoryValues[1],             // Danh mục Level 2 (Cột AC)
         c3: categoryValues[2],
@@ -11117,11 +11118,15 @@ function initOrGetFefoSheet_(ss) {
 function getFefoBatchesData(token, filterBranch) {
   try {
     const actor = purchaseRequireActor_(token);
+    const requestedBranch = String(filterBranch || 'ALL').trim().toUpperCase();
+    if (requestedBranch !== 'ALL') {
+      warehouseResolveAuthorizedWarehouse_(actor, requestedBranch);
+    }
     const ss = getPurchaseSpreadsheet_();
     const sheet = initOrGetFefoSheet_(ss);
     const data = sheet.getDataRange().getValues();
     const batches = [];
-    const requestedBranch = String(filterBranch || 'ALL').trim().toUpperCase();
+    const allocationsByBatch = fefoPostedAllocationTotals_(ss, true);
 
     for (let i = 1; i < data.length; i++) {
       const r = data[i];
@@ -11129,13 +11134,14 @@ function getFefoBatchesData(token, filterBranch) {
       const branch = String(r[8] || '').trim().toUpperCase();
 
       // Phân quyền theo kho cho tài khoản được gán
-      if (!actor.isGlobal && actor.allowedStores.indexOf(branch) === -1) {
+      if (!branch || !warehouseActorCanAccessWarehouse_(actor, branch)) {
         continue;
       }
       if (requestedBranch !== 'ALL' && branch !== requestedBranch) {
         continue;
       }
 
+      const quantity = Number(r[12]) || 0;
       batches.push({
         id: String(r[0] || ''),
         sku: String(r[1] || ''),
@@ -11149,7 +11155,8 @@ function getFefoBatchesData(token, filterBranch) {
         location: String(r[9] || ''),
         mfgDate: r[10] instanceof Date ? Utilities.formatDate(r[10], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[10] || ''),
         expDate: r[11] instanceof Date ? Utilities.formatDate(r[11], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[11] || ''),
-        quantity: Number(r[12]) || 0,
+        quantity: quantity,
+        availableQuantity: Math.max(0, quantity - (allocationsByBatch[String(r[0] || '').trim()] || 0)),
         price: Number(r[13]) || 0,
         totalVal: Number(r[14]) || 0,
         notes: String(r[15] || ''),
@@ -11177,6 +11184,193 @@ function getFefoBatchesData(token, filterBranch) {
   } catch (err) {
     Logger.log("getFefoBatchesData error: " + err);
     return { success: false, message: err.toString(), batches: [], stores: [] };
+  }
+}
+
+const FEFO_ALLOCATIONS_SHEET_NAME_ = 'FEFO_Allocations';
+const FEFO_ALLOCATIONS_HEADERS_ = [
+  'VoucherId', 'VoucherNumber', 'BatchId', 'Sku', 'Lot', 'Branch',
+  'Quantity', 'OrderNumber', 'CreatedAt', 'CreatedBy'
+];
+
+function fefoAllocationsSheet_(spreadsheet, createMissing) {
+  var sheet = spreadsheet.getSheetByName(FEFO_ALLOCATIONS_SHEET_NAME_);
+  if (!sheet && createMissing) {
+    sheet = spreadsheet.insertSheet(FEFO_ALLOCATIONS_SHEET_NAME_);
+    sheet.getRange(1, 1, 1, FEFO_ALLOCATIONS_HEADERS_.length).setValues([FEFO_ALLOCATIONS_HEADERS_]);
+    sheet.setFrozenRows(1);
+  }
+  if (!sheet) return null;
+
+  if (sheet.getLastRow() === 0) {
+    if (!createMissing) throw new Error('SCHEMA_MISMATCH: FEFO_Allocations chưa có tiêu đề.');
+    sheet.getRange(1, 1, 1, FEFO_ALLOCATIONS_HEADERS_.length).setValues([FEFO_ALLOCATIONS_HEADERS_]);
+    sheet.setFrozenRows(1);
+  } else {
+    var headers = sheet.getRange(1, 1, 1, FEFO_ALLOCATIONS_HEADERS_.length).getValues()[0];
+    for (var i = 0; i < FEFO_ALLOCATIONS_HEADERS_.length; i++) {
+      if (String(headers[i] || '').trim() !== FEFO_ALLOCATIONS_HEADERS_[i]) {
+        throw new Error('SCHEMA_MISMATCH: FEFO_Allocations cột ' + (i + 1) + ' không khớp.');
+      }
+    }
+  }
+  return sheet;
+}
+
+function fefoPostedAllocationTotals_(spreadsheet, includePending, excludeVoucherId) {
+  var allocationSheet = fefoAllocationsSheet_(spreadsheet, false);
+  if (!allocationSheet || allocationSheet.getLastRow() < 2) return {};
+
+  var voucherSheet = spreadsheet.getSheetByName('WarehouseVouchers');
+  if (!voucherSheet || voucherSheet.getLastRow() < 1) {
+    throw new Error('SCHEMA_NOT_INITIALIZED: Không thể đối soát phân bổ FEFO với WarehouseVouchers.');
+  }
+  var voucherHeaders = voucherSheet.getRange(1, 1, 1, voucherSheet.getLastColumn()).getValues()[0]
+    .map(function(value) { return String(value || '').trim(); });
+  var voucherIdIndex = voucherHeaders.indexOf('Id');
+  var statusIndex = voucherHeaders.indexOf('Status');
+  var reversedIndex = voucherHeaders.indexOf('ReversedFromVoucherId');
+  if (voucherIdIndex < 0 || statusIndex < 0) {
+    throw new Error('SCHEMA_MISMATCH: WarehouseVouchers thiếu cột Id hoặc Status.');
+  }
+  var voucherData = voucherSheet.getLastRow() > 1
+    ? voucherSheet.getRange(2, 1, voucherSheet.getLastRow() - 1, voucherHeaders.length).getValues()
+    : [];
+  var posted = Object.create(null);
+  var reversed = Object.create(null);
+  voucherData.forEach(function(row) {
+    var id = String(row[voucherIdIndex] || '').trim();
+    var status = String(row[statusIndex] || '').trim().toUpperCase();
+    if (!id || (status !== 'POSTED' &&
+        !(includePending && ['POSTING', 'RECOVERY_REQUIRED'].includes(status)))) return;
+    if (id !== String(excludeVoucherId || '')) posted[id] = true;
+    if (status === 'POSTED' && reversedIndex > -1) {
+      var originalId = String(row[reversedIndex] || '').trim();
+      if (originalId) reversed[originalId] = true;
+    }
+  });
+
+  var totals = Object.create(null);
+  var allocationRows = allocationSheet.getRange(2, 1, allocationSheet.getLastRow() - 1, FEFO_ALLOCATIONS_HEADERS_.length).getValues();
+  allocationRows.forEach(function(row) {
+    var voucherId = String(row[0] || '').trim();
+    var batchId = String(row[2] || '').trim();
+    var quantity = Number(row[6]);
+    if (!voucherId || !batchId || !posted[voucherId] || reversed[voucherId] ||
+        !isFinite(quantity) || quantity <= 0) return;
+    totals[batchId] = (totals[batchId] || 0) + quantity;
+  });
+  return totals;
+}
+
+function getFestiveFefoData(token, warehouseCode) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var requestedWarehouse = String(warehouseCode || 'ALL').trim().toUpperCase();
+    if (requestedWarehouse !== 'ALL') {
+      var knownMapping = warehouseFestiveMappingsOrEmpty_().some(function(item) {
+        return item.code === requestedWarehouse;
+      });
+      if (!knownMapping) throw new Error('INVALID_BRANCH: Không tìm thấy kho Festive đã chọn.');
+      warehouseResolveAuthorizedFestiveWarehouse_(actor, requestedWarehouse);
+    }
+
+    var ordersResult = getFestiveOrders(token, requestedWarehouse);
+    if (!ordersResult || !ordersResult.success || !Array.isArray(ordersResult.orders)) {
+      throw new Error(ordersResult && ordersResult.message || 'Không tải được đơn hàng Festive.');
+    }
+    var batchesResult = getFefoBatchesData(token, requestedWarehouse);
+    if (!batchesResult || !batchesResult.success || !Array.isArray(batchesResult.batches)) {
+      throw new Error(batchesResult && batchesResult.message || 'Không tải được danh sách lô FEFO.');
+    }
+    if (typeof getReleasedProductsMaster !== 'function' || typeof getReleasedProductsVendorsList !== 'function') {
+      throw new Error('SCHEMA_NOT_INITIALIZED: Thiếu API danh mục sản phẩm hoặc nhà cung cấp.');
+    }
+    var productsResult = getReleasedProductsMaster(token);
+    if (!productsResult || !productsResult.success || !Array.isArray(productsResult.data)) {
+      throw new Error(productsResult && productsResult.message || 'Không tải được danh mục sản phẩm chuẩn.');
+    }
+    var vendorsResult = getReleasedProductsVendorsList(token);
+    if (!vendorsResult || !vendorsResult.success || !Array.isArray(vendorsResult.data)) {
+      throw new Error(vendorsResult && vendorsResult.message || 'Không tải được danh mục nhà cung cấp chuẩn.');
+    }
+
+    var productMap = Object.create(null);
+    productsResult.data.forEach(function(product) {
+      var code = String(product.productId || product.code || product.rawId || '').trim().toUpperCase();
+      if (code) productMap[code] = product;
+    });
+    var vendorMap = Object.create(null);
+    vendorsResult.data.forEach(function(vendor) {
+      var code = String(vendor.id || vendor.code || '').trim().toUpperCase();
+      if (code) vendorMap[code] = vendor;
+    });
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var closedStatuses = ['CANCELLED', 'CANCELED', 'DELIVERED', 'COMPLETED', 'DONE', 'CLOSED', 'SHIPPED', 'RETURNED'];
+    var orders = ordersResult.orders.filter(function(order) {
+      return closedStatuses.indexOf(String(order.status || '').trim().toUpperCase()) === -1;
+    }).map(function(order) {
+      var warehouse = String(order.festiveWarehouse || requestedWarehouse).trim().toUpperCase();
+      var sourceItems = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
+      var items = sourceItems.map(function(item) {
+        var code = String(item.code || item.productSku || item.sku || item.productId || '').trim();
+        var product = productMap[code.toUpperCase()] || {};
+        var supplierId = String(product.vendorId || product.supplierId || item.vendorId || '').trim();
+        var supplier = vendorMap[supplierId.toUpperCase()] || {};
+        var supplierFallback = String(item.vendorName || product.vendorName || '').trim();
+        var reqQty = Number(item.qty !== undefined ? item.qty :
+          (item.reqQty !== undefined ? item.reqQty : item.quantity)) || 0;
+        var lots = batchesResult.batches.filter(function(batch) {
+          if (String(batch.sku || '').trim().toUpperCase() !== code.toUpperCase() ||
+              String(batch.branch || '').trim().toUpperCase() !== warehouse) return false;
+          var available = Number(batch.availableQuantity);
+          if (!isFinite(available) || available <= 0) return false;
+          var status = String(batch.status || '').trim().toUpperCase();
+          if (status && !['ACTIVE', 'AVAILABLE', 'NORMAL'].includes(status)) return false;
+          var expiry = new Date(String(batch.expDate || '').slice(0, 10) + 'T00:00:00');
+          return !isNaN(expiry.getTime()) && expiry >= today;
+        }).map(function(batch) {
+          var expiry = new Date(String(batch.expDate || '').slice(0, 10) + 'T00:00:00');
+          var daysLeft = Math.ceil((expiry.getTime() - today.getTime()) / 86400000);
+          return {
+            id: batch.id,
+            lot: batch.lot,
+            exp: batch.expDate,
+            daysLeft: daysLeft,
+            stock: Number(batch.availableQuantity) || 0,
+            status: daysLeft <= 150 ? 'NEAR' : 'SAFE',
+            branch: batch.branch
+          };
+        }).sort(function(a, b) {
+          return a.daysLeft - b.daysLeft || String(a.lot).localeCompare(String(b.lot));
+        });
+        return {
+          code: code,
+          name: String(product.nameVn || product.name || item.name || item.nameVn || code),
+          unit: String(product.unit || item.unit || 'Cái'),
+          reqQty: reqQty,
+          vendorId: supplierId,
+          vendorName: String(supplier.name || supplier.partnerName || product.vendorName || supplierFallback || supplierId),
+          lots: lots
+        };
+      }).filter(function(item) { return item.code && item.reqQty > 0; });
+      return {
+        id: String(order.id || order.orderNumber || ''),
+        orderNumber: String(order.orderNumber || order.id || ''),
+        customer: String(order.customer || ''),
+        deliveryDate: String(order.deliveryDate || order.date || ''),
+        comboName: String(order.hamperName || order.comboName || (items.length + ' sản phẩm')),
+        warehouse: warehouse,
+        status: String(order.status || ''),
+        items: items
+      };
+    }).filter(function(order) { return order.id && order.items.length; });
+
+    return { success: true, warehouse: requestedWarehouse, orders: orders };
+  } catch (error) {
+    Logger.log('getFestiveFefoData error: ' + error);
+    return { success: false, message: String(error && error.message || error), orders: [] };
   }
 }
 

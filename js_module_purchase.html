@@ -7,8 +7,8 @@
     // --- 1. DỮ LIỆU MASTER DATA NHÀ CUNG CẤP & ĐƠN MUA HÀNG ---
     const DEFAULT_PURCHASE_ORDERS = [
         {
-            id: 'PO260001',
-            orderNumber: 'PO260001',
+            id: 'POS02_14000001',
+            orderNumber: 'POS02_14000001',
             orderDate: '2026-10-15',
             deliveryDate: '2026-10-18',
             vendorCode: 'NCC002',
@@ -44,8 +44,8 @@
             grandTotal: 67122000
         },
         {
-            id: 'PO260002',
-            orderNumber: 'PO260002',
+            id: 'POS01_17000001',
+            orderNumber: 'POS01_17000001',
             orderDate: '2026-10-18',
             deliveryDate: '2026-10-22',
             vendorCode: 'NCC003',
@@ -80,8 +80,8 @@
             grandTotal: 128627400
         },
         {
-            id: 'PO260003',
-            orderNumber: 'PO260003',
+            id: 'POS01_17000002',
+            orderNumber: 'POS01_17000002',
             orderDate: '2026-10-19',
             deliveryDate: '2026-10-20',
             vendorCode: 'NCC001',
@@ -117,8 +117,8 @@
             grandTotal: 27114000
         },
         {
-            id: 'PO260004',
-            orderNumber: 'PO260004',
+            id: 'POS02_14000002',
+            orderNumber: 'POS02_14000002',
             orderDate: '2026-10-20',
             deliveryDate: '2026-10-25',
             vendorCode: 'NCC005',
@@ -153,8 +153,8 @@
             grandTotal: 31617000
         },
         {
-            id: 'PO260005',
-            orderNumber: 'PO260005',
+            id: 'POS02_14000003',
+            orderNumber: 'POS02_14000003',
             orderDate: '2026-10-10',
             deliveryDate: '2026-10-12',
             vendorCode: 'NCC004',
@@ -439,9 +439,302 @@
         return fullWords.charAt(0).toUpperCase() + fullWords.slice(1) + ' đồng chẵn.';
     }
 
+    // --- 2.5. QUẢN LÝ KHO HÀNG CƠ SỞ DỮ LIỆU ERP (Config_Warehouse / StoreConfigs) ---
+    let purchaseWarehousesList = [];
+    let purchaseWarehousesLoaded = false;
+
+    function loadPurchaseWarehouses(forceReload) {
+        if (purchaseWarehousesLoaded && !forceReload && purchaseWarehousesList.length > 0) {
+            populateAllPurchaseWarehouseSelects();
+            return;
+        }
+
+        const token = sessionStorage.getItem('purchaseSession');
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+            if (typeof google.script.run.purchaseGetWarehouseMasterData === 'function') {
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (res && res.success && Array.isArray(res.warehouses) && res.warehouses.length > 0) {
+                            applyPurchaseWarehouses(res.warehouses);
+                        } else {
+                            fallbackLoadWarehouses();
+                        }
+                    })
+                    .withFailureHandler(err => {
+                        console.warn('Lỗi purchaseGetWarehouseMasterData:', err);
+                        fallbackLoadWarehouses();
+                    })
+                    .purchaseGetWarehouseMasterData(token);
+                return;
+            } else if (typeof google.script.run.getBranchNetworkFullData === 'function') {
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (res && res.success && Array.isArray(res.branches) && res.branches.length > 0) {
+                            applyPurchaseWarehouses(res.branches);
+                        } else {
+                            fallbackLoadWarehouses();
+                        }
+                    })
+                    .withFailureHandler(err => {
+                        console.warn('Lỗi getBranchNetworkFullData:', err);
+                        fallbackLoadWarehouses();
+                    })
+                    .getBranchNetworkFullData(token);
+                return;
+            }
+        }
+
+        fallbackLoadWarehouses();
+    }
+
+    function fallbackLoadWarehouses() {
+        let list = [];
+        try {
+            const saved = localStorage.getItem('erp_branches_config');
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+            }
+        } catch(e) {}
+
+        if (!list.length && Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) && window.MASTER_CONFIG_WAREHOUSE_STORES.length > 0) {
+            list = window.MASTER_CONFIG_WAREHOUSE_STORES;
+        }
+        if (!list.length && typeof DEFAULT_ERP_BRANCHES !== 'undefined' && Array.isArray(DEFAULT_ERP_BRANCHES)) {
+            list = DEFAULT_ERP_BRANCHES;
+        }
+        applyPurchaseWarehouses(list);
+    }
+
+    function applyPurchaseWarehouses(rawList) {
+        if (!Array.isArray(rawList)) return;
+        const normalized = [];
+        const seen = new Set();
+        rawList.forEach(w => {
+            if (!w) return;
+            const detailsStore = String(w.detailsStore || w.label || w.name || '').trim();
+            const deptCode = String(w.code || w.dept || '').trim();
+            const whCode = String(w.warehouseCode || w.wh || w.whCode || deptCode || 'S01_17').trim();
+            const siteCode = String(w.site || '').trim();
+            const city = String(w.city || '').trim();
+            if (!detailsStore && !deptCode && !whCode) return;
+            const key = (whCode + '_' + deptCode + '_' + detailsStore).toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            normalized.push({
+                detailsStore: detailsStore,
+                label: detailsStore || deptCode || whCode,
+                code: deptCode || whCode,
+                warehouseCode: whCode || deptCode || 'S01_17',
+                site: siteCode,
+                city: city
+            });
+        });
+
+        if (normalized.length > 0) {
+            purchaseWarehousesList = normalized;
+            purchaseWarehousesLoaded = true;
+            populateAllPurchaseWarehouseSelects();
+        }
+    }
+
+    function populateAllPurchaseWarehouseSelects() {
+        if (!purchaseWarehousesList.length) return;
+        populatePoWarehouseSelect();
+        populatePoListWarehouseFilter();
+        populateReceiptWarehouseSelect();
+    }
+
+    function formatWarehouseOptionText(w) {
+        const whCode = w.warehouseCode || w.code || 'S01_17';
+        const name = w.label || w.detailsStore || whCode;
+        if (name.startsWith(whCode)) return name;
+        return `${whCode} ${name}`;
+    }
+
+    function populatePoWarehouseSelect() {
+        const select = document.getElementById('poWarehouseSelect');
+        if (!select) return;
+        const currentVal = select.value;
+        const optionsHtml = purchaseWarehousesList.map(w => {
+            const whCode = w.warehouseCode || w.code || 'S01_17';
+            const displayText = formatWarehouseOptionText(w);
+            return `<option value="${displayText}" data-wh-code="${whCode}" data-site="${w.site || ''}" data-city="${w.city || ''}">${displayText}</option>`;
+        }).join('');
+        select.innerHTML = optionsHtml;
+        if (currentVal && Array.from(select.options).some(o => o.value === currentVal)) {
+            select.value = currentVal;
+        } else if (select.options.length > 0) {
+            const defaultWh = Array.from(select.options).find(o => o.value.includes('S01_17') || o.value.includes('Kho Tổng Miền Bắc')) || select.options[0];
+            if (defaultWh) select.value = defaultWh.value;
+        }
+    }
+
+    function populatePoListWarehouseFilter() {
+        const filter = document.getElementById('poListWarehouseFilter');
+        if (!filter) return;
+        const currentVal = filter.value || 'all';
+        let optionsHtml = '<option value="all">Tất cả Kho hàng</option>';
+        optionsHtml += purchaseWarehousesList.map(w => {
+            const displayText = formatWarehouseOptionText(w);
+            return `<option value="${displayText}">${displayText}</option>`;
+        }).join('');
+        filter.innerHTML = optionsHtml;
+        if (currentVal && Array.from(filter.options).some(o => o.value === currentVal)) {
+            filter.value = currentVal;
+        }
+    }
+
+    function populateReceiptWarehouseSelect() {
+        const select = document.getElementById('receiptWarehouseSelect');
+        if (!select) return;
+        const currentVal = select.value;
+        const optionsHtml = purchaseWarehousesList.map(w => {
+            const whCode = w.warehouseCode || w.code || 'S01_17';
+            const displayText = formatWarehouseOptionText(w);
+            return `<option value="${displayText}" data-wh-code="${whCode}">${displayText}</option>`;
+        }).join('');
+        select.innerHTML = optionsHtml;
+        if (currentVal && Array.from(select.options).some(o => o.value === currentVal)) {
+            select.value = currentVal;
+        }
+    }
+
+    // Helper: Trích xuất Mã Kho chuẩn từ chuỗi hoặc đối tượng kho
+    function getPoWarehouseCode(whVal) {
+        if (!whVal) {
+            const sel = document.getElementById('poWarehouseSelect');
+            whVal = sel ? sel.value : '';
+        }
+        const valStr = String(whVal || '').trim();
+        if (!valStr) return 'S01_17';
+
+        const matched = purchaseWarehousesList.find(w => {
+            const whCode = w.warehouseCode || w.code || '';
+            const name = w.label || w.detailsStore || '';
+            const full = formatWarehouseOptionText(w);
+            return valStr === full || valStr === name || valStr === whCode;
+        });
+        if (matched && (matched.warehouseCode || matched.code)) {
+            return String(matched.warehouseCode || matched.code).replace(/[^A-Za-z0-9_]/g, '');
+        }
+
+        const codeMatch = valStr.match(/^(S\d{2}_\d{2}|S\d{2}[A-Za-z0-9_]*|WH-[A-Za-z0-9_]+|[A-Za-z0-9_]+)/i);
+        if (codeMatch && codeMatch[1]) {
+            return codeMatch[1].replace(/[^A-Za-z0-9_]/g, '');
+        }
+        return 'S01_17';
+    }
+
+    // Helper: Sinh mã PO theo chuẩn PO + MÃ KHO + 000001
+    function generateNextPoNumber(whVal) {
+        const whCode = getPoWarehouseCode(whVal);
+        const prefix = 'PO' + whCode;
+        const pattern = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$', 'i');
+
+        let maxSeq = 0;
+        purchaseOrdersList.forEach(po => {
+            const numStr = String(po.orderNumber || po.id || '').trim();
+            const m = numStr.match(pattern);
+            if (m && m[1]) {
+                const seq = parseInt(m[1], 10);
+                if (Number.isFinite(seq) && seq > maxSeq) {
+                    maxSeq = seq;
+                }
+            }
+        });
+
+        const nextSeq = maxSeq + 1;
+        const paddedSeq = String(nextSeq).padStart(6, '0');
+        return prefix + paddedSeq;
+    }
+
+    // Helper: Xác định vùng miền kho (Hà Nội 'HN' vs TP.HCM 'HCM')
+    function getPoWarehouseRegion(whVal) {
+        if (!whVal) {
+            const sel = document.getElementById('poWarehouseSelect');
+            whVal = sel ? sel.value : '';
+        }
+        const valStr = String(whVal || '').trim();
+
+        const matched = purchaseWarehousesList.find(w => {
+            const whCode = w.warehouseCode || w.code || '';
+            const name = w.label || w.detailsStore || '';
+            const full = formatWarehouseOptionText(w);
+            return valStr === full || valStr === name || valStr === whCode;
+        });
+        if (matched) {
+            const site = String(matched.site || '').toUpperCase();
+            const city = String(matched.city || '').toUpperCase();
+            if (site.includes('HCM') || site.includes('SGN') || city.includes('HỒ CHÍ MINH') || city.includes('HCM')) return 'HCM';
+            if (site.includes('HAN') || site.includes('HN') || city.includes('HÀ NỘI') || city.includes('HN')) return 'HN';
+        }
+
+        const upper = valStr.toUpperCase();
+        if (upper.includes('HCM') || upper.includes('SGN') || upper.includes('MIỀN NAM') || upper.includes('HỒ CHÍ MINH') || upper.includes('S02') || upper.includes('SAIGON')) {
+            return 'HCM';
+        }
+        return 'HN';
+    }
+
+    // Khi người dùng thay đổi kho tiếp nhận trong form tạo PO
+    function onPoWarehouseChange(selectEl) {
+        if (!selectEl) return;
+        const newWh = selectEl.value;
+        if (!currentEditingPo) {
+            const newPoNum = generateNextPoNumber(newWh);
+            const poNumInput = document.getElementById('poOrderNumber');
+            const poBadge = document.getElementById('poModalCodeBadge');
+            if (poNumInput) poNumInput.value = newPoNum;
+            if (poBadge) poBadge.innerText = newPoNum;
+        }
+
+        // Cập nhật lại đơn giá theo vùng miền của kho mới (HN vs HCM)
+        refreshPoTablePricesForWarehouse(newWh);
+    }
+    window.onPoWarehouseChange = onPoWarehouseChange;
+
+    function refreshPoTablePricesForWarehouse(newWh) {
+        const rows = document.querySelectorAll('#poItemsTableBody tr.po-item-row');
+        if (!rows.length) return;
+        rows.forEach(row => {
+            const codeInput = row.querySelector('.item-code');
+            const priceInput = row.querySelector('.item-price');
+            if (!codeInput || !priceInput) return;
+            const code = (codeInput.value || '').trim().toUpperCase();
+            if (!code) return;
+            const found = findProductForPo(code);
+            if (found) {
+                const info = extractPoProductFields(found, code, newWh);
+                if (info.unitPrice > 0) {
+                    priceInput.value = info.unitPrice;
+                    recalculatePoRow(priceInput);
+                }
+            }
+        });
+        recalculatePoTotals();
+    }
+
     // --- 3. PURCHASE ORDERS LIST VIEW (PO & CHỨNG TỪ MUA HÀNG) ---
     function openPurchaseOrderListView(filterMode) {
+        // Kiểm tra phân quyền truy cập: Chặn tài khoản nhân viên chưa được mở khóa nghiệp vụ PO
+        if (typeof isSubmoduleUnlockedForUser === 'function') {
+            if (!isSubmoduleUnlockedForUser('purchase', 'po_list', true)) {
+                const curUser = window.currentUser || localStorage.getItem('currentUser') || 'Nhân viên';
+                if (typeof showToast === 'function') {
+                    showToast(`🔒 Chức năng Đơn Đặt Hàng Mua (PO) chưa được phân quyền cho tài khoản [${curUser}]. Vui lòng liên hệ Quản trị viên (Admin)!`, "error");
+                }
+                return;
+            }
+        } else if (typeof isUserAdmin === 'function' && !isUserAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền truy cập Đơn Đặt Hàng Mua (PO)!", "error");
+            }
+            return;
+        }
+
         initPurchaseState();
+        loadPurchaseWarehouses();
         currentPoFilterStatus = filterMode || 'ALL';
 
         const listView = document.getElementById('purchaseVoucherListView');
@@ -510,8 +803,11 @@
                 return false;
             }
             // Warehouse filter
-            if (whFilter !== 'all' && po.warehouse !== whFilter) {
-                return false;
+            if (whFilter !== 'all') {
+                const pWh = (po.warehouse || '').toLowerCase();
+                const fWh = whFilter.toLowerCase();
+                const matchWh = (pWh === fWh) || pWh.includes(fWh) || fWh.includes(pWh);
+                if (!matchWh) return false;
             }
             // Search keyword
             if (keyword) {
@@ -752,22 +1048,37 @@
 
     // --- 4. PURCHASE ORDER MODAL / VOUCHER EDITOR ---
     function openCreatePurchaseOrderModal() {
+        // Kiểm tra phân quyền truy cập
+        if (typeof isSubmoduleUnlockedForUser === 'function') {
+            if (!isSubmoduleUnlockedForUser('purchase', 'po_list', true)) {
+                const curUser = window.currentUser || localStorage.getItem('currentUser') || 'Nhân viên';
+                if (typeof showToast === 'function') {
+                    showToast(`🔒 Chức năng Đơn Đặt Hàng Mua (PO) chưa được phân quyền cho tài khoản [${curUser}]. Vui lòng liên hệ Quản trị viên (Admin)!`, "error");
+                }
+                return;
+            }
+        } else if (typeof isUserAdmin === 'function' && !isUserAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền truy cập Đơn Đặt Hàng Mua (PO)!", "error");
+            }
+            return;
+        }
+
         initPurchaseState();
         currentEditingPo = null;
 
-        // Sinh mã PO mới tự động tăng
-        const maxNum = purchaseOrdersList.reduce((max, po) => {
-            const num = parseInt((po.orderNumber || '').replace('PO', ''), 10) || 0;
-            return num > max ? num : max;
-        }, 260000);
-        const newPoNumber = 'PO' + (maxNum + 1);
+        loadPurchaseWarehouses();
+        populatePoVendorSelect();
+        populatePoProductDatalist();
+
+        // Lấy kho tiếp nhận đã chọn hoặc kho mặc định từ danh mục kho CSDL
+        const whSelect = document.getElementById('poWarehouseSelect');
+        const selectedWh = (whSelect && whSelect.value) ? whSelect.value : (purchaseWarehousesList[0] ? formatWarehouseOptionText(purchaseWarehousesList[0]) : 'S01_17 Kho Tổng Miền Bắc (Hà Nội)');
+        const newPoNumber = generateNextPoNumber(selectedWh);
 
         // Khởi tạo form trống với ngày hiện tại
         const today = new Date().toISOString().split('T')[0];
         const nextWeek = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString().split('T')[0];
-
-        populatePoVendorSelect();
-        populatePoProductDatalist();
 
         document.getElementById('poModalTitle').innerText = 'LẬP ĐƠN ĐẶT HÀNG MUA MỚI (PO)';
         document.getElementById('poModalCodeBadge').innerText = newPoNumber;
@@ -777,7 +1088,7 @@
         document.getElementById('poOrderNumber').value = newPoNumber;
         document.getElementById('poOrderDate').value = today;
         document.getElementById('poDeliveryDate').value = nextWeek;
-        document.getElementById('poWarehouseSelect').value = 'S02_14 Kho Tổng Miền Nam';
+        if (whSelect && selectedWh) whSelect.value = selectedWh;
         document.getElementById('poPaymentTermSelect').value = 'CREDIT_30';
         document.getElementById('poBuyerStaff').value = window.currentUser || 'admin';
         document.getElementById('poNote').value = 'Đơn đặt mua hàng hóa bổ sung tồn kho định kỳ';
@@ -812,7 +1123,25 @@
     }
 
     function openEditPurchaseOrderModal(poId) {
+        // Kiểm tra phân quyền truy cập
+        if (typeof isSubmoduleUnlockedForUser === 'function') {
+            if (!isSubmoduleUnlockedForUser('purchase', 'po_list', true)) {
+                const curUser = window.currentUser || localStorage.getItem('currentUser') || 'Nhân viên';
+                if (typeof showToast === 'function') {
+                    showToast(`🔒 Chức năng Đơn Đặt Hàng Mua (PO) chưa được phân quyền cho tài khoản [${curUser}]. Vui lòng liên hệ Quản trị viên (Admin)!`, "error");
+                }
+                return;
+            }
+        } else if (typeof isUserAdmin === 'function' && !isUserAdmin()) {
+            if (typeof showToast === 'function') {
+                showToast("⚠️ Chỉ Quản trị viên (Admin) mới có quyền truy cập Đơn Đặt Hàng Mua (PO)!", "error");
+            }
+            return;
+        }
+
         initPurchaseState();
+        loadPurchaseWarehouses();
+
         const po = purchaseOrdersList.find(p => p.id === poId || p.orderNumber === poId);
         if (!po) {
             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_tim_thay_don_mua_hang_id', { id: poId }) : ('Không tìm thấy đơn mua hàng ' + poId), 'error');
@@ -834,7 +1163,12 @@
         document.getElementById('poOrderNumber').value = po.orderNumber;
         document.getElementById('poOrderDate').value = po.orderDate;
         document.getElementById('poDeliveryDate').value = po.deliveryDate;
-        document.getElementById('poWarehouseSelect').value = po.warehouse || 'S02_14 Kho Tổng Miền Nam';
+        const whSelect = document.getElementById('poWarehouseSelect');
+        if (whSelect) {
+            const foundOption = Array.from(whSelect.options).find(o => o.value === po.warehouse || o.value.includes(po.warehouse) || (po.warehouse && po.warehouse.includes(o.value)));
+            if (foundOption) whSelect.value = foundOption.value;
+            else whSelect.value = po.warehouse || '';
+        }
         document.getElementById('poPaymentTermSelect').value = po.paymentTerm || 'CREDIT_30';
         document.getElementById('poBuyerStaff').value = po.buyerStaff || 'admin';
         document.getElementById('poNote').value = po.note || '';
@@ -1021,7 +1355,7 @@
         return null;
     }
 
-    function extractPoProductFields(found, fallbackCode) {
+    function extractPoProductFields(found, fallbackCode, targetWarehouse) {
         if (!found) {
             return {
                 code: String(fallbackCode || '').trim().toUpperCase(),
@@ -1036,8 +1370,6 @@
         const code = String(found.i || found.code || found.productCode || fallbackCode || '').trim().toUpperCase();
         const name = String(found.v || found.e || found.name || found.productName || '').trim();
         const unit = String(found.u || found.unit || 'Hộp').trim() || 'Hộp';
-        const rawPrice = Number(found.costPrice || found.pHCM || found.pHN || found.wHCM || found.wHN || found.price || 0);
-        const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
 
         let vatPercent = 8;
         if (found.vatPercent !== undefined) {
@@ -1049,6 +1381,69 @@
             else if (taxStr.includes('0') || taxStr.includes('KCT')) vatPercent = 0;
             else if (taxStr.includes('8')) vatPercent = 8;
         }
+
+        // Tách biệt giá Hà Nội và giá TP.HCM dựa trên kho tiếp nhận hàng đã chọn
+        // Lấy đúng cột đơn giá CHƯA VAT (exclude vat) để không bị cộng lặp thuế VAT
+        const region = getPoWarehouseRegion(targetWarehouse);
+        let unitPrice = 0;
+
+        if (region === 'HCM') {
+            // Giá HCM: ưu tiên cột Chưa VAT (wHCM: 'hcm sales price exclude vat')
+            const wHCM = Number(found.wHCM || found.priceHCM_ex || found.price_ex || 0);
+            if (Number.isFinite(wHCM) && wHCM > 0) {
+                unitPrice = wHCM;
+            } else {
+                // Fallback nếu cột wHCM rỗng: lấy giá đã gồm VAT (pHCM) chia ngược (1 + VAT%)
+                const pHCM = Number(found.pHCM || found.priceHCM || 0);
+                if (Number.isFinite(pHCM) && pHCM > 0) {
+                    unitPrice = Math.round(pHCM / (1 + vatPercent / 100));
+                } else {
+                    // Fallback sang giá HN nếu sản phẩm chưa có giá HCM
+                    const wHN = Number(found.wHN || found.priceHN_ex || 0);
+                    if (Number.isFinite(wHN) && wHN > 0) {
+                        unitPrice = wHN;
+                    } else {
+                        const pHN = Number(found.pHN || found.priceHN || 0);
+                        if (Number.isFinite(pHN) && pHN > 0) {
+                            unitPrice = Math.round(pHN / (1 + vatPercent / 100));
+                        }
+                    }
+                }
+            }
+        } else {
+            // Giá Hà Nội: ưu tiên cột Chưa VAT (wHN: 'hanoi sales price exclude vat')
+            const wHN = Number(found.wHN || found.priceHN_ex || found.price_ex || 0);
+            if (Number.isFinite(wHN) && wHN > 0) {
+                unitPrice = wHN;
+            } else {
+                // Fallback nếu cột wHN rỗng: lấy giá đã gồm VAT (pHN) chia ngược (1 + VAT%)
+                const pHN = Number(found.pHN || found.priceHN || 0);
+                if (Number.isFinite(pHN) && pHN > 0) {
+                    unitPrice = Math.round(pHN / (1 + vatPercent / 100));
+                } else {
+                    // Fallback sang giá HCM nếu chưa có giá HN
+                    const wHCM = Number(found.wHCM || found.priceHCM_ex || 0);
+                    if (Number.isFinite(wHCM) && wHCM > 0) {
+                        unitPrice = wHCM;
+                    } else {
+                        const pHCM = Number(found.pHCM || found.priceHCM || 0);
+                        if (Number.isFinite(pHCM) && pHCM > 0) {
+                            unitPrice = Math.round(pHCM / (1 + vatPercent / 100));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback cuối cùng nếu cả 2 miền đều chưa có
+        if (unitPrice <= 0) {
+            const rawCost = Number(found.costPrice || found.price || 0);
+            if (Number.isFinite(rawCost) && rawCost > 0) {
+                unitPrice = Math.round(rawCost);
+            }
+        }
+
+        unitPrice = Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : 0;
 
         const category = String(found.c2 || found.cat2 || found.c3 || found.cat3 || found.category || 'Chưa phân loại').trim() || 'Chưa phân loại';
         const brand = String(found.br || found.brand || found.vendorName || found.c5 || 'Chưa rõ NCC/Brand').trim() || 'Chưa rõ NCC/Brand';
@@ -1136,7 +1531,8 @@
         if (defaultItem.code) {
             const matchedProd = findProductForPo(defaultItem.code);
             if (matchedProd) {
-                const info = extractPoProductFields(matchedProd, defaultItem.code);
+                const curWh = document.getElementById('poWarehouseSelect')?.value;
+                const info = extractPoProductFields(matchedProd, defaultItem.code, curWh);
                 defaultItem.code = info.code || defaultItem.code;
                 if (!defaultItem.name || defaultItem.name === ('Sản phẩm ' + defaultItem.code)) {
                     defaultItem.name = info.name;
@@ -1246,7 +1642,8 @@
 
     function applyPoMatchedProductToRow(row, found, inputEl) {
         if (!row || !found) return false;
-        const info = extractPoProductFields(found, inputEl ? inputEl.value : '');
+        const curWh = document.getElementById('poWarehouseSelect')?.value;
+        const info = extractPoProductFields(found, inputEl ? inputEl.value : '', curWh);
         if (inputEl && info.code) {
             inputEl.value = info.code;
         }
@@ -4857,6 +5254,13 @@
     window.toggleSelectAllPo = toggleSelectAllPo;
     window.refreshPurchaseOrdersList = refreshPurchaseOrdersList;
     window.setupPurchaseBackend = setupPurchaseBackend;
+    window.loadPurchaseWarehouses = loadPurchaseWarehouses;
+    window.generateNextPoNumber = generateNextPoNumber;
+    window.getPoWarehouseCode = getPoWarehouseCode;
+    window.getPoWarehouseRegion = getPoWarehouseRegion;
+    window.onPoWarehouseChange = onPoWarehouseChange;
+    window.extractPoProductFields = extractPoProductFields;
+    window.openPurchaseOrderModal = openCreatePurchaseOrderModal;
 
     // Min/Max Order Calculator (ERP Dynamics 365 Master Planning) exports
     window.openMinMaxOrderModal = openMinMaxOrderModal;

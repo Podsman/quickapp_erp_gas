@@ -299,6 +299,242 @@ test('normal voucher saves as a draft, posts once, and rejects idempotency confl
     assert.equal(log.getLastRow(), 2);
 });
 
+test('FEFO export validates, records, and idempotently consumes the selected lot on posting', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    assert.equal(setup(context).success, true);
+
+    const fefoSheet = spreadsheet.insertSheet('FEFO_Inventory');
+    fefoSheet.appendRow([
+        'ID', 'Mã SKU', 'Mã Barcode', 'Tên Hàng Hóa', 'Đơn Vị Tính', 'Ngành Hàng',
+        'Nhà Cung Cấp', 'Số Lô (Lot/Batch)', 'Mã Kho Lưu Trữ', 'Vị Trí Kệ / Bin',
+        'Ngày Sản Xuất (NSX)', 'Hạn Sử Dụng (HSD)', 'Số Lượng Tồn Lô',
+        'Đơn Giá Tham Chiếu', 'Thành Tiền Ước Tính', 'Ghi Chú Kiểm Tra',
+        'Ngày Kiểm Kê Gần Nhất', 'Người Kiểm Kê', 'Người Tạo', 'Ngày Tạo', 'Trạng Thái'
+    ]);
+    fefoSheet.appendRow([
+        'BATCH-1', 'ITEM-1', 'BAR-1', 'Item One', 'PCS', 'Goods', 'NCC01',
+        'LOT-1', 'SITE-1_FESTIVE', 'A-1', '', '2099-12-31', 10, 2, 20,
+        '', '', '', 'manager-a', '2026-11-09', 'ACTIVE'
+    ]);
+    const metadata = {
+        batchId: 'BATCH-1',
+        sku: 'ITEM-1',
+        lot: 'LOT-1',
+        branch: 'SITE-1_FESTIVE',
+        quantity: 4,
+        orderNumber: 'SO-FEFO-001'
+    };
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'EXPORT',
+        voucherNumber: 'PXK-FEFO-001',
+        warehouse: 'SITE-1_FESTIVE',
+        items: [{
+            code: 'ITEM-1',
+            name: 'Item One',
+            unit: 'PCS',
+            quantity: 4,
+            price: 2,
+            note: `FEFO [[FEFO:${encodeURIComponent(JSON.stringify(metadata))}]]`
+        }]
+    }));
+    assert.equal(draft.success, true, JSON.stringify(draft));
+
+    const postKey = newKey();
+    const posted = transition(context, 'manager-a', draft.data, 'POST', postKey);
+    assert.equal(posted.success, true, JSON.stringify(posted));
+    const allocations = spreadsheet.getSheetByName('FEFO_Allocations');
+    assert.equal(allocations.getLastRow(), 2);
+    assert.equal(allocations.values[1][0], draft.data.id);
+    assert.equal(allocations.values[1][2], 'BATCH-1');
+    assert.equal(Number(allocations.values[1][6]), 4);
+    assert.equal(context.fefoPostedAllocationTotals_(spreadsheet, true)['BATCH-1'], 4);
+
+    const replay = transition(context, 'manager-a', draft.data, 'POST', postKey);
+    assert.equal(replay.success, true);
+    assert.equal(allocations.getLastRow(), 2);
+
+    const available = context.getFefoBatchesData(session(context, 'manager-a'), 'SITE-1_FESTIVE');
+    assert.equal(available.success, true, JSON.stringify(available));
+    assert.equal(available.batches[0].availableQuantity, 6);
+});
+
+test('FEFO export rejects allocations that exceed real lot availability', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    assert.equal(setup(context).success, true);
+    const fefoSheet = spreadsheet.insertSheet('FEFO_Inventory');
+    fefoSheet.appendRow([
+        'ID', 'Mã SKU', 'Mã Barcode', 'Tên Hàng Hóa', 'Đơn Vị Tính', 'Ngành Hàng',
+        'Nhà Cung Cấp', 'Số Lô (Lot/Batch)', 'Mã Kho Lưu Trữ', 'Vị Trí Kệ / Bin',
+        'Ngày Sản Xuất (NSX)', 'Hạn Sử Dụng (HSD)', 'Số Lượng Tồn Lô',
+        'Đơn Giá Tham Chiếu', 'Thành Tiền Ước Tính', 'Ghi Chú Kiểm Tra',
+        'Ngày Kiểm Kê Gần Nhất', 'Người Kiểm Kê', 'Người Tạo', 'Ngày Tạo', 'Trạng Thái'
+    ]);
+    fefoSheet.appendRow([
+        'BATCH-1', 'ITEM-1', 'BAR-1', 'Item One', 'PCS', 'Goods', 'NCC01',
+        'LOT-1', 'SITE-1_FESTIVE', 'A-1', '', '2099-12-31', 3, 2, 6,
+        '', '', '', 'manager-a', '2026-11-09', 'ACTIVE'
+    ]);
+    const metadata = {
+        batchId: 'BATCH-1',
+        sku: 'ITEM-1',
+        lot: 'LOT-1',
+        branch: 'SITE-1_FESTIVE',
+        quantity: 4,
+        orderNumber: 'SO-FEFO-002'
+    };
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'EXPORT',
+        voucherNumber: 'PXK-FEFO-002',
+        warehouse: 'SITE-1_FESTIVE',
+        items: [{
+            code: 'ITEM-1',
+            name: 'Item One',
+            unit: 'PCS',
+            quantity: 4,
+            price: 2,
+            note: `FEFO [[FEFO:${encodeURIComponent(JSON.stringify(metadata))}]]`
+        }]
+    }));
+    assert.equal(draft.success, true, JSON.stringify(draft));
+    const posted = transition(context, 'manager-a', draft.data, 'POST');
+    assert.equal(posted.success, false);
+    assert.match(posted.message, /tồn khả dụng|không hợp lệ/i);
+    assert.equal(spreadsheet.getSheetByName('FEFO_Allocations'), null);
+});
+
+test('FEFO posting recovery reuses its lot reservation without double-consuming inventory', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    assert.equal(setup(context).success, true);
+    const batches = spreadsheet.insertSheet('FEFO_Inventory');
+    batches.appendRow([
+        'ID', 'Mã SKU', 'Mã Barcode', 'Tên Hàng Hóa', 'Đơn Vị Tính', 'Ngành Hàng',
+        'Nhà Cung Cấp', 'Số Lô (Lot/Batch)', 'Mã Kho Lưu Trữ', 'Vị Trí Kệ / Bin',
+        'Ngày Sản Xuất (NSX)', 'Hạn Sử Dụng (HSD)', 'Số Lượng Tồn Lô',
+        'Đơn Giá Tham Chiếu', 'Thành Tiền Ước Tính', 'Ghi Chú Kiểm Tra',
+        'Ngày Kiểm Kê Gần Nhất', 'Người Kiểm Kê', 'Người Tạo', 'Ngày Tạo', 'Trạng Thái'
+    ]);
+    batches.appendRow([
+        'BATCH-RECOVERY', 'ITEM-1', 'BAR-1', 'Item One', 'PCS', 'Goods', 'NCC01',
+        'LOT-RECOVERY', 'SITE-1_FESTIVE', 'A-1', '', '2099-12-31', 10, 2, 20,
+        '', '', '', 'manager-a', '2026-11-09', 'ACTIVE'
+    ]);
+    const metadata = {
+        batchId: 'BATCH-RECOVERY',
+        sku: 'ITEM-1',
+        lot: 'LOT-RECOVERY',
+        branch: 'SITE-1_FESTIVE',
+        quantity: 4,
+        orderNumber: 'SO-FEFO-RECOVERY'
+    };
+    const draft = saveDraft(context, 'manager-a', voucherPayload({
+        action: 'EXPORT',
+        voucherNumber: 'PXK-FEFO-RECOVERY',
+        warehouse: 'SITE-1_FESTIVE',
+        items: [{
+            code: 'ITEM-1',
+            name: 'Item One',
+            unit: 'PCS',
+            quantity: 4,
+            price: 2,
+            note: `FEFO [[FEFO:${encodeURIComponent(JSON.stringify(metadata))}]]`
+        }]
+    }));
+    assert.equal(draft.success, true, JSON.stringify(draft));
+
+    spreadsheet.getSheetByName('FestiveWarehouseLog').failNextWrite = true;
+    const postKey = newKey();
+    const interrupted = transition(context, 'manager-a', draft.data, 'POST', postKey);
+    assert.equal(interrupted.success, false);
+    assert.equal(interrupted.code, 'RECOVERY_REQUIRED');
+    assert.equal(spreadsheet.getSheetByName('FEFO_Allocations').getLastRow(), 2);
+    assert.equal(context.fefoPostedAllocationTotals_(spreadsheet, true)['BATCH-RECOVERY'], 4);
+
+    const recovered = context.warehouseVoucherRecover(session(context, 'manager-a'), draft.data.id);
+    assert.equal(recovered.success, true, JSON.stringify(recovered));
+    assert.equal(spreadsheet.getSheetByName('FEFO_Allocations').getLastRow(), 2);
+    assert.equal(context.fefoPostedAllocationTotals_(spreadsheet, true)['BATCH-RECOVERY'], 4);
+});
+
+test('Festive FEFO data joins real orders with product, supplier, and authorized lot masters', () => {
+    const { context, spreadsheet } = createHarness();
+    context.Logger = { log() {} };
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+
+    const orders = spreadsheet.insertSheet('FESTIVE_ORDERS');
+    orders.appendRow([
+        'Mã đơn hàng', 'Ngày đặt', 'Khách hàng', 'Số điện thoại', 'Kho Festive',
+        'Số lượng mặt hàng', 'Tiền cọc (VNĐ)', 'Khả dụng kho', 'Trạng thái tồn',
+        'Danh sách sản phẩm (JSON)', 'Ghi chú', 'Cập nhật lúc', 'Mã số thuế',
+        'Email', 'Địa chỉ', 'Tổng tiền trước chiết khấu (VNĐ)', 'Chiết khấu (VNĐ)',
+        'Thực thu sau chiết khấu (VNĐ)', 'Còn lại phải thu (VNĐ)', 'Ngày giao dự kiến',
+        'Ca giao dự kiến'
+    ]);
+    orders.appendRow([
+        'SO-FEFO-001', '2026-11-01', 'Customer', '', 'SITE-1_FESTIVE',
+        5, 0, 'AVAILABLE', 'UNALLOCATED',
+        JSON.stringify([{ code: 'ITEM-1', name: 'Order snapshot name', qty: 5, unit: 'PCS' }]),
+        '', '', '', '', '', 0, 0, 0, 0, '2026-11-20', ''
+    ]);
+    const batches = spreadsheet.insertSheet('FEFO_Inventory');
+    batches.appendRow([
+        'ID', 'Mã SKU', 'Mã Barcode', 'Tên Hàng Hóa', 'Đơn Vị Tính', 'Ngành Hàng',
+        'Nhà Cung Cấp', 'Số Lô (Lot/Batch)', 'Mã Kho Lưu Trữ', 'Vị Trí Kệ / Bin',
+        'Ngày Sản Xuất (NSX)', 'Hạn Sử Dụng (HSD)', 'Số Lượng Tồn Lô',
+        'Đơn Giá Tham Chiếu', 'Thành Tiền Ước Tính', 'Ghi Chú Kiểm Tra',
+        'Ngày Kiểm Kê Gần Nhất', 'Người Kiểm Kê', 'Người Tạo', 'Ngày Tạo', 'Trạng Thái'
+    ]);
+    batches.appendRow([
+        'BATCH-A', 'ITEM-1', 'BAR-1', 'Batch name', 'PCS', 'Goods', 'NCC01',
+        'LOT-A', 'SITE-1_FESTIVE', 'A-1', '', '2099-12-31', 10, 2, 20,
+        '', '', '', 'manager-a', '2026-11-09', 'ACTIVE'
+    ]);
+    batches.appendRow([
+        'BATCH-EXPIRED', 'ITEM-1', 'BAR-1', 'Old batch', 'PCS', 'Goods', 'NCC01',
+        'LOT-OLD', 'SITE-1_FESTIVE', 'A-2', '', '2020-01-01', 10, 2, 20,
+        '', '', '', 'manager-a', '2026-11-09', 'ACTIVE'
+    ]);
+    context.getReleasedProductsMaster = () => ({
+        success: true,
+        data: [{ productId: 'ITEM-1', nameVn: 'Master product', unit: 'BOX', vendorId: 'NCC01' }]
+    });
+    context.getReleasedProductsVendorsList = () => ({
+        success: true,
+        data: [{ id: 'NCC01', name: 'Canonical supplier' }]
+    });
+
+    const result = context.getFestiveFefoData(session(context, 'manager-a'), 'SITE-1_FESTIVE');
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.orders.length, 1);
+    assert.equal(result.orders[0].warehouse, 'SITE-1_FESTIVE');
+    assert.equal(result.orders[0].items[0].name, 'Master product');
+    assert.equal(result.orders[0].items[0].unit, 'BOX');
+    assert.equal(result.orders[0].items[0].vendorId, 'NCC01');
+    assert.equal(result.orders[0].items[0].vendorName, 'Canonical supplier');
+    assert.deepEqual(
+        Array.from(result.orders[0].items[0].lots, lot => lot.id),
+        ['BATCH-A']
+    );
+    assert.equal(
+        context.getFestiveFefoData(session(context, 'other-branch'), 'SITE-1_FESTIVE').success,
+        false
+    );
+    assert.equal(
+        context.getFestiveFefoData(session(context, 'manager-a'), 'UNKNOWN_FESTIVE').success,
+        false
+    );
+});
+
 test('interrupted draft line writes recover on the same idempotency key', () => {
     const { context, spreadsheet } = createHarness();
     setup(context);

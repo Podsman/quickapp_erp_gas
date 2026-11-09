@@ -446,12 +446,52 @@ function purchaseKnownWarehouses_() {
   if (!sheet || sheet.getLastRow() < 2) return names;
   var rows = sheet.getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
-    [rows[i][0], rows[i][1], rows[i][2]].forEach(function(value) {
+    var c0 = String(rows[i][0] || '').trim();
+    var c1 = String(rows[i][1] || '').trim();
+    var c2 = String(rows[i][2] || '').trim();
+    [c0, c1, c2, c2 + ' ' + c0, c1 + ' - ' + c0, c2 + ' - ' + c0].forEach(function(value) {
       var text = String(value || '').trim();
       if (text && names.indexOf(text) === -1) names.push(text);
     });
   }
   return names;
+}
+
+function purchaseGetWarehouseMasterData(token) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var ss = getPurchaseSpreadsheet_();
+    var warehouseSheetName = typeof WAREHOUSE_CONFIG !== 'undefined' ? WAREHOUSE_CONFIG : 'Config_Warehouse';
+    var sheet = ss.getSheetByName(warehouseSheetName);
+    if (!sheet || sheet.getLastRow() < 2) {
+      return purchaseResult_(true, 'OK', 'Chưa có cấu hình kho trong CSDL.', []);
+    }
+    var rows = sheet.getDataRange().getValues();
+    var warehouses = [];
+    var seen = {};
+    for (var i = 1; i < rows.length; i++) {
+      var detailsStore = String(rows[i][0] || '').trim();
+      var deptCode = String(rows[i][1] || '').trim();
+      var whCode = String(rows[i][2] || '').trim();
+      var siteCode = String(rows[i][3] || '').trim();
+      if (!detailsStore && !deptCode && !whCode) continue;
+      var key = (whCode + '_' + deptCode + '_' + detailsStore).toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      warehouses.push({
+        label: detailsStore || deptCode || whCode,
+        code: deptCode || whCode,
+        warehouseCode: whCode || deptCode || 'S01_17',
+        site: siteCode,
+        detailsStore: detailsStore
+      });
+    }
+    var res = purchaseResult_(true, 'OK', 'Đã tải danh sách kho từ CSDL.', warehouses);
+    res.warehouses = warehouses;
+    return res;
+  } catch (error) {
+    return purchaseResult_(false, 'WAREHOUSE_READ_FAILED', String(error && error.message || error));
+  }
 }
 
 function purchaseNormalizeOrder_(input, actor) {

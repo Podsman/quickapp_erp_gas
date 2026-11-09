@@ -13,6 +13,9 @@
         // FEFO & Reservation State
         let fefoCurrentOrders = [];
         let fefoSelectedOrder = null;
+        let fefoSelectedWarehouse = 'ALL';
+        let fefoAssignments = Object.create(null);
+        let fefoLoadRequestId = 0;
 
         function escapeFestiveHtml(value) {
             return String(value === undefined || value === null ? '' : value)
@@ -2686,110 +2689,97 @@
             const modal = document.getElementById('fefoOrderModal');
             if (!modal) return;
             modal.style.display = 'flex';
-
-            // Sample / Active Orders for FEFO Check
-            fefoCurrentOrders = [
-                {
-                    id: 'DH-2026-F01',
-                    customer: 'Công ty Cổ Phần Tập Đoàn Vàng Bạc Đá Quý Doji',
-                    deliveryDate: '28/01/2026',
-                    comboName: 'Hộp Quà Như Ý (50 hộp)',
-                    items: [
-                        {
-                            code: 'R-CHIVAS18',
-                            name: 'Rượu Chivas Regal 18 Gold Signature 750ml',
-                            unit: 'Chai',
-                            reqQty: 50,
-                            lots: [
-                                { lot: 'LOT-CHV-202511', mfg: '01/11/2024', exp: '01/11/2029', daysLeft: 1370, stock: 120, status: 'SAFE' }
-                            ]
-                        },
-                        {
-                            code: 'B-DANISA681',
-                            name: 'Bánh Quy Bơ Hoàng Gia Danisa 681g',
-                            unit: 'Hộp',
-                            reqQty: 50,
-                            lots: [
-                                { lot: 'LOT-DNS-2503', mfg: '15/03/2024', exp: '15/03/2026', daysLeft: 135, stock: 35, status: 'NEAR' },
-                                { lot: 'LOT-DNS-2508', mfg: '20/08/2024', exp: '20/08/2026', daysLeft: 292, stock: 90, status: 'SAFE' }
-                            ]
-                        },
-                        {
-                            code: 'H-MACCA500',
-                            name: 'Hạt Mắc Ca Úc Sấy Nứt Vỏ Hộp 500g',
-                            unit: 'Hộp',
-                            reqQty: 50,
-                            lots: [
-                                { lot: 'LOT-MCA-2412', mfg: '10/12/2024', exp: '10/02/2026', daysLeft: 101, stock: 60, status: 'NEAR' },
-                                { lot: 'LOT-MCA-2504', mfg: '15/04/2025', exp: '15/04/2026', daysLeft: 165, stock: 80, status: 'SAFE' }
-                            ]
-                        },
-                        {
-                            code: 'T-OOLONG250',
-                            name: 'Trà Ô Long Thượng Hạng Cầu Tre 250g',
-                            unit: 'Hộp',
-                            reqQty: 50,
-                            lots: [
-                                { lot: 'LOT-TRA-2501', mfg: '01/01/2025', exp: '01/01/2027', daysLeft: 426, stock: 150, status: 'SAFE' }
-                            ]
-                        }
-                    ]
-                },
-                {
-                    id: 'DH-2026-F02',
-                    customer: 'Ngân hàng TMCP Ngoại Thương Việt Nam (Vietcombank)',
-                    deliveryDate: '29/01/2026',
-                    comboName: 'Giỏ Quà Phú Quý Kim Cương (30 giỏ)',
-                    items: [
-                        {
-                            code: 'R-HENNESSY-VSOP',
-                            name: 'Rượu Cognac Hennessy VSOP Privilege 700ml',
-                            unit: 'Chai',
-                            reqQty: 30,
-                            lots: [
-                                { lot: 'LOT-HNS-202509', mfg: '10/09/2024', exp: '10/09/2030', daysLeft: 1680, stock: 45, status: 'SAFE' }
-                            ]
-                        },
-                        {
-                            code: 'S-SOCOLA-FERRERO',
-                            name: 'Kẹo Socola Ferrero Rocher Hộp 24 Viên 300g',
-                            unit: 'Hộp',
-                            reqQty: 30,
-                            lots: [
-                                { lot: 'LOT-FR-2501', mfg: '10/01/2025', exp: '10/04/2026', daysLeft: 160, stock: 50, status: 'SAFE' }
-                            ]
-                        }
-                    ]
-                }
-            ];
-
             const sel = document.getElementById('fefoOrderSelect');
-            if (sel) {
-                sel.innerHTML = fefoCurrentOrders.map(o => 
-                    `<option value="${escapeFestiveHtml(o.id)}">${escapeFestiveHtml(o.id)} — ${escapeFestiveHtml(o.customer)}</option>`
-                ).join('');
-                renderFefoOrderDetails();
+            fefoCurrentOrders = [];
+            fefoSelectedOrder = null;
+            fefoAssignments = Object.create(null);
+            fefoSelectedWarehouse = String(warehouseCode || 'ALL').trim().toUpperCase();
+            if (sel) sel.innerHTML = '<option value="">Đang tải đơn hàng từ CSDL...</option>';
+            fefoShowTableMessage('Đang tải đơn hàng, sản phẩm, nhà cung cấp và lô tồn từ CSDL...', false);
+
+            const token = sessionStorage.getItem('purchaseSession');
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.getFestiveFefoData !== 'function') {
+                fefoShowTableMessage('Không có kết nối CSDL hoặc phiên đăng nhập hợp lệ. Không thể tải dữ liệu FEFO.', true);
+                if (sel) sel.innerHTML = '<option value="">Không thể tải dữ liệu</option>';
+                return;
             }
+            const requestId = ++fefoLoadRequestId;
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    if (requestId !== fefoLoadRequestId) return;
+                    if (!res || !res.success || !Array.isArray(res.orders)) {
+                        fefoShowTableMessage(res && res.message || 'Không tải được dữ liệu FEFO từ CSDL.', true);
+                        if (sel) sel.innerHTML = '<option value="">Lỗi tải dữ liệu FEFO</option>';
+                        return;
+                    }
+                    fefoSelectedWarehouse = String(res.warehouse || fefoSelectedWarehouse).trim().toUpperCase();
+                    fefoCurrentOrders = res.orders;
+                    if (!fefoCurrentOrders.length) {
+                        if (sel) sel.innerHTML = '<option value="">Không có đơn hàng cần phân bổ</option>';
+                        fefoShowTableMessage('Không có đơn hàng Festive đang cần xuất trong phạm vi kho được phân quyền.', false);
+                        return;
+                    }
+                    if (sel) {
+                        sel.innerHTML = fefoCurrentOrders.map(function(order) {
+                            return `<option value="${escapeFestiveHtml(order.id)}">${escapeFestiveHtml(order.orderNumber)} — ${escapeFestiveHtml(order.customer)}</option>`;
+                        }).join('');
+                        sel.value = fefoCurrentOrders[0].id;
+                    }
+                    window.renderFefoOrderDetails();
+                })
+                .withFailureHandler(function(error) {
+                    if (requestId !== fefoLoadRequestId) return;
+                    var message = String(error && error.message || error || 'Lỗi kết nối CSDL khi tải dữ liệu FEFO.');
+                    fefoShowTableMessage(message, true);
+                    if (sel) sel.innerHTML = '<option value="">Lỗi tải dữ liệu FEFO</option>';
+                })
+                .getFestiveFefoData(token, fefoSelectedWarehouse);
         };
+
+        function fefoShowTableMessage(message, isError) {
+            const tbody = document.getElementById('fefoTableBody');
+            if (tbody) {
+                tbody.innerHTML = `<tr><td colspan="11" class="text-center py-10 ${isError ? 'text-rose-700' : 'text-slate-400'}">${escapeFestiveHtml(message)}</td></tr>`;
+            }
+            const badge = document.getElementById('fefoStatusBadge');
+            if (badge) {
+                badge.textContent = isError ? 'Lỗi dữ liệu' : 'Đang tải dữ liệu';
+                badge.className = `px-2.5 py-1 rounded-full text-[11px] font-extrabold ${isError ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'}`;
+            }
+            const button = document.getElementById('btnApplyFefo');
+            if (button) button.disabled = true;
+        }
 
         window.closeFefoOrderModal = function() {
             const modal = document.getElementById('fefoOrderModal');
             if (modal) modal.style.display = 'none';
+            fefoLoadRequestId++;
             window.returnToFestiveWarehouseWorkspace();
         };
 
         window.renderFefoOrderDetails = function() {
             const sel = document.getElementById('fefoOrderSelect');
             const orderId = sel ? sel.value : '';
-            fefoSelectedOrder = fefoCurrentOrders.find(o => o.id === orderId) || fefoCurrentOrders[0];
-            if (!fefoSelectedOrder) return;
+            fefoSelectedOrder = fefoCurrentOrders.find(o => o.id === orderId) || null;
+            fefoAssignments = Object.create(null);
+            if (!fefoSelectedOrder) {
+                fefoShowTableMessage('Vui lòng chọn đơn hàng để xem phân bổ FEFO.', false);
+                return;
+            }
 
-            document.getElementById('fefoCustName').textContent = fefoSelectedOrder.customer;
-            document.getElementById('fefoDeliveryDate').textContent = fefoSelectedOrder.deliveryDate;
+            document.getElementById('fefoCustName').textContent = fefoSelectedOrder.customer || '—';
+            document.getElementById('fefoDeliveryDate').textContent = fefoFormatDate(fefoSelectedOrder.deliveryDate);
             document.getElementById('fefoHamperCombo').textContent = fefoSelectedOrder.comboName;
 
             renderFefoTable();
         };
+
+        function fefoFormatDate(value) {
+            const date = new Date(value);
+            if (!value || isNaN(date.getTime())) return String(value || '—');
+            return date.toLocaleDateString('vi-VN');
+        }
 
         window.renderFefoTable = function() {
             const tbody = document.getElementById('fefoTableBody');
@@ -2800,20 +2790,26 @@
             let rows = [];
             let rowIdx = 1;
 
-            fefoSelectedOrder.items.forEach(item => {
-                // Sort lots by EXP ascending (FEFO rule: earliest expiry first)
-                const sortedLots = (item.lots || []).slice().sort((a, b) => a.daysLeft - b.daysLeft);
-                let remainingReq = item.reqQty;
+            let hasShortage = false;
+            fefoSelectedOrder.items.forEach(function(item, itemIdx) {
+                const sortedLots = (item.lots || []).slice().sort(function(a, b) {
+                    return Number(a.daysLeft) - Number(b.daysLeft) || String(a.lot).localeCompare(String(b.lot));
+                });
+                let remainingReq = Number(item.reqQty) || 0;
+                let itemAssigned = 0;
 
-                sortedLots.forEach((lot, lIdx) => {
+                sortedLots.forEach(function(lot, lotIdx) {
+                    const key = String(lot.id || `${item.code}:${lot.lot}`);
+                    const available = Math.max(0, Number(lot.stock) || 0);
+                    const defaultQty = Math.min(remainingReq, available);
+                    if (!Object.prototype.hasOwnProperty.call(fefoAssignments, key)) {
+                        fefoAssignments[key] = defaultQty;
+                    }
+                    const assignedQty = Math.max(0, Math.min(Number(fefoAssignments[key]) || 0, available));
+                    remainingReq = Math.max(0, remainingReq - defaultQty);
+                    itemAssigned += assignedQty;
                     if (filter === 'NEAR' && lot.status !== 'NEAR') return;
                     if (filter === 'SAFE' && lot.status !== 'SAFE') return;
-
-                    let assignedQty = 0;
-                    if (remainingReq > 0) {
-                        assignedQty = Math.min(remainingReq, lot.stock);
-                        remainingReq -= assignedQty;
-                    }
 
                     let badgeClass = 'bg-emerald-100 text-emerald-800';
                     let badgeText = 'Date an toàn';
@@ -2832,14 +2828,18 @@
                                 <div class="font-bold text-slate-800">${escapeFestiveHtml(item.name)}</div>
                                 <div class="font-mono text-[10px] text-slate-400">${escapeFestiveHtml(item.code)}</div>
                             </td>
+                            <td class="p-3">
+                                <div class="font-semibold text-slate-700">${escapeFestiveHtml(item.vendorName || 'Chưa gắn NCC')}</div>
+                                <div class="font-mono text-[10px] text-slate-400">${escapeFestiveHtml(item.vendorId || '')}</div>
+                            </td>
                             <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(item.unit)}</td>
                             <td class="p-3 text-right font-extrabold text-slate-800">${formatFestiveNumber(item.reqQty)}</td>
                             <td class="p-3 font-mono font-bold text-slate-700 bg-slate-50/50">${escapeFestiveHtml(lot.lot)}</td>
-                            <td class="p-3 text-center font-mono text-slate-600">${escapeFestiveHtml(lot.exp)}</td>
+                            <td class="p-3 text-center font-mono text-slate-600">${escapeFestiveHtml(fefoFormatDate(lot.exp))}</td>
                             <td class="p-3 text-center font-bold ${lot.daysLeft <= 150 ? 'text-amber-600' : 'text-slate-700'}">${lot.daysLeft} ngày</td>
-                            <td class="p-3 text-right font-mono font-semibold">${formatFestiveNumber(lot.stock)}</td>
+                            <td class="p-3 text-right font-mono font-semibold">${formatFestiveNumber(available)}</td>
                             <td class="p-3 text-right">
-                                <input type="number" min="0" max="${lot.stock}" value="${assignedQty}" class="w-16 p-1 text-right border border-slate-300 rounded text-xs font-bold text-rose-700 focus:outline-none focus:border-rose-500">
+                                <input type="number" min="0" max="${available}" step="0.001" value="${assignedQty}" data-batch-id="${escapeFestiveHtml(lot.id)}" data-max="${available}" oninput="onFefoAssignmentChange(this)" class="fefo-assignment w-20 p-1 text-right border border-slate-300 rounded text-xs font-bold text-rose-700 focus:outline-none focus:border-rose-500">
                             </td>
                             <td class="p-3 text-center">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}">${badgeText}</span>
@@ -2847,14 +2847,66 @@
                         </tr>
                     `);
                 });
+                if (itemAssigned < Number(item.reqQty || 0)) hasShortage = true;
+                if (!sortedLots.length) {
+                    hasShortage = true;
+                    rows.push(`<tr class="border-b border-slate-100 bg-rose-50/40"><td class="p-3 text-center text-slate-400">${rowIdx++}</td><td class="p-3"><div class="font-bold text-slate-800">${escapeFestiveHtml(item.name)}</div><div class="font-mono text-[10px] text-slate-400">${escapeFestiveHtml(item.code)}</div></td><td class="p-3"><div class="font-semibold text-slate-700">${escapeFestiveHtml(item.vendorName || 'Chưa gắn NCC')}</div><div class="font-mono text-[10px] text-slate-400">${escapeFestiveHtml(item.vendorId || '')}</div></td><td class="p-3 text-center">${escapeFestiveHtml(item.unit)}</td><td class="p-3 text-right font-bold">${formatFestiveNumber(item.reqQty)}</td><td colspan="6" class="p-3 text-center font-bold text-rose-700">Không có lô còn hạn, còn tồn phù hợp</td></tr>`);
+                }
             });
 
-            tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="10" class="text-center py-8 text-slate-400">Không có lô nào phù hợp bộ lọc.</td></tr>';
+            tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="11" class="text-center py-8 text-slate-400">Không có lô nào phù hợp bộ lọc.</td></tr>';
+            const badge = document.getElementById('fefoStatusBadge');
+            if (badge) {
+                badge.textContent = hasShortage ? 'Thiếu tồn lô' : 'Đủ tồn khả dụng';
+                badge.className = `px-2.5 py-1 rounded-full text-[11px] font-extrabold ${hasShortage ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
+            }
+            const button = document.getElementById('btnApplyFefo');
+            if (button) button.disabled = hasShortage;
         };
 
         window.filterFefoTable = window.renderFefoTable;
 
+        window.onFefoAssignmentChange = function(input) {
+            if (!input) return;
+            const key = String(input.dataset.batchId || '');
+            const max = Math.max(0, Number(input.dataset.max) || 0);
+            const value = Number(input.value);
+            if (!key || !Number.isFinite(value) || value < 0 || value > max) {
+                input.setCustomValidity('Số lượng gán phải nằm trong tồn khả dụng của lô.');
+                input.reportValidity();
+                return;
+            }
+            input.setCustomValidity('');
+            fefoAssignments[key] = value;
+            let hasShortage = false;
+            (fefoSelectedOrder ? fefoSelectedOrder.items : []).forEach(function(item) {
+                let remaining = Number(item.reqQty) || 0;
+                let assigned = 0;
+                (item.lots || []).slice().sort(function(a, b) {
+                    return Number(a.daysLeft) - Number(b.daysLeft);
+                }).forEach(function(lot) {
+                    const batchKey = String(lot.id || `${item.code}:${lot.lot}`);
+                    const available = Math.max(0, Number(lot.stock) || 0);
+                    const autoQty = Math.min(remaining, available);
+                    const lotQty = Object.prototype.hasOwnProperty.call(fefoAssignments, batchKey)
+                        ? Math.max(0, Math.min(Number(fefoAssignments[batchKey]) || 0, available))
+                        : autoQty;
+                    remaining = Math.max(0, remaining - autoQty);
+                    assigned += lotQty;
+                });
+                if (Math.abs(assigned - Number(item.reqQty || 0)) > 0.000001) hasShortage = true;
+            });
+            const badge = document.getElementById('fefoStatusBadge');
+            if (badge) {
+                badge.textContent = hasShortage ? 'Thiếu tồn lô' : 'Đủ tồn khả dụng';
+                badge.className = `px-2.5 py-1 rounded-full text-[11px] font-extrabold ${hasShortage ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
+            }
+            const button = document.getElementById('btnApplyFefo');
+            if (button) button.disabled = hasShortage;
+        };
+
         window.autoAssignFefoLots = function() {
+            fefoAssignments = Object.create(null);
             renderFefoTable();
             if (typeof showToast === 'function') {
                 showToast('Đã tự động phân bổ lô theo nguyên tắc FEFO (hạn dùng gần nhất xuất trước).', 'success');
@@ -2868,12 +2920,61 @@
         };
 
         window.applyFefoToExportVoucher = function() {
+            if (!fefoSelectedOrder || typeof openWarehouseVoucherModal !== 'function' ||
+                typeof addVoucherItemRow !== 'function') {
+                if (typeof showToast === 'function') showToast('Không thể mở phiếu xuất kho cho đơn FEFO này.', 'error');
+                return;
+            }
+            const allocations = [];
+            let incomplete = false;
+            fefoSelectedOrder.items.forEach(function(item) {
+                let assigned = 0;
+                (item.lots || []).forEach(function(lot) {
+                    const key = String(lot.id || `${item.code}:${lot.lot}`);
+                    const quantity = Math.max(0, Number(fefoAssignments[key]) || 0);
+                    assigned += quantity;
+                    if (quantity > 0) allocations.push({ item: item, lot: lot, quantity: quantity });
+                });
+                if (Math.abs(assigned - Number(item.reqQty || 0)) > 0.000001) incomplete = true;
+            });
+            if (incomplete || !allocations.length) {
+                if (typeof showToast === 'function') showToast('Phân bổ phải đủ số lượng đơn hàng cho từng sản phẩm trước khi tạo phiếu xuất.', 'error');
+                return;
+            }
+
+            const order = fefoSelectedOrder;
+            const warehouse = String(order.warehouse || fefoSelectedWarehouse || '').trim().toUpperCase();
             closeFefoOrderModal();
-            if (typeof openWarehouseVoucherModal === 'function') {
-                openWarehouseVoucherModal('EXPORT', undefined, undefined, true);
-                if (typeof showToast === 'function') {
-                    showToast('Đã chuyển số liệu lô FEFO vào phiếu xuất kho PXK.', 'success');
+            openWarehouseVoucherModal('EXPORT', warehouse, undefined, true);
+            const reason = document.getElementById('voucherReason');
+            if (reason) reason.value = `Xuất đơn ${order.orderNumber} theo FEFO`;
+            allocations.forEach(function(allocation) {
+                const metadata = {
+                    batchId: allocation.lot.id,
+                    sku: allocation.item.code,
+                    lot: allocation.lot.lot,
+                    branch: warehouse,
+                    quantity: allocation.quantity,
+                    orderNumber: order.orderNumber
+                };
+                const marker = `[[FEFO:${encodeURIComponent(JSON.stringify(metadata))}]]`;
+                const note = `Đơn ${order.orderNumber}; lô ${allocation.lot.lot}, HSD ${fefoFormatDate(allocation.lot.exp)}; ${marker}`;
+                const row = addVoucherItemRow({
+                    code: allocation.item.code,
+                    name: allocation.item.name,
+                    unit: allocation.item.unit,
+                    qty: allocation.quantity,
+                    note: note
+                });
+                if (!row) {
+                    if (typeof showToast === 'function') {
+                        showToast(`Không thể thêm mã hàng ${allocation.item.code} vào phiếu xuất. Vui lòng kiểm tra danh mục sản phẩm/NCC.`, 'error');
+                    }
+                    return;
                 }
+            });
+            if (typeof showToast === 'function') {
+                showToast('Đã chuyển sản phẩm, NCC và phân bổ lô vào phiếu xuất kho. Tồn lô sẽ được cập nhật khi ghi sổ.', 'success');
             }
         };
 

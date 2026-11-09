@@ -13,7 +13,7 @@ function readScript(fileName) {
     return scripts[0][1];
 }
 
-function createDashboardContext(response, festiveOrders, inventoryResponse = { stock: [] }) {
+function createDashboardContext(response, festiveOrders, inventoryResponse = { stock: [] }, fefoResponse = { success: true, warehouse: 'ALL', orders: [] }) {
     const elements = new Map();
     const listeners = {};
     let dashboardHubOpenCalls = 0;
@@ -96,6 +96,10 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                                     orders: Array.isArray(festiveOrders) ? festiveOrders : []
                                 });
                             }
+                        },
+                        getFestiveFefoData(token, wh) {
+                            assert.equal(token, 'valid-session');
+                            if (this.success) this.success(fefoResponse);
                         },
                         getFestiveInventoryData(token, wh) {
                             assert.equal(token, 'valid-session');
@@ -597,7 +601,7 @@ test('dashboard launcher and application include Festive workspace resources', (
 });
 
 test('FEFO and Order Reservation modals operate correctly in Festive warehouse controller', () => {
-    const sampleOrders = [
+    const activeOrders = [
         {
             id: 'SO-FESTIVE-001',
             orderNumber: 'SO-FESTIVE-001',
@@ -616,17 +620,57 @@ test('FEFO and Order Reservation modals operate correctly in Festive warehouse c
         stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
         vouchers: [],
         summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
-    }, sampleOrders, {
+    }, activeOrders, {
         warehouse: 'SITE-1_FESTIVE',
         stock: [{ code: 'R-CHIVAS18', name: 'Rượu Chivas 18', unit: 'Chai', qty: 100 }]
+    }, {
+        success: true,
+        warehouse: 'SITE-1_FESTIVE',
+        orders: [{
+            id: 'SO-FESTIVE-001',
+            orderNumber: 'SO-FESTIVE-001',
+            customer: 'Tập Đoàn Bất Động Sản Novaland',
+            deliveryDate: '2026-11-20',
+            comboName: 'Đơn hàng thật',
+            warehouse: 'SITE-1_FESTIVE',
+            items: [{
+                code: 'R-CHIVAS18',
+                name: 'Rượu Chivas 18 Master',
+                unit: 'Chai',
+                reqQty: 40,
+                vendorId: 'NCC01',
+                vendorName: 'Nhà cung cấp chuẩn',
+                lots: [{ id: 'BATCH-1', lot: 'LOT-1', exp: '2027-01-01', daysLeft: 418, stock: 60, status: 'SAFE', branch: 'SITE-1_FESTIVE' }]
+            }]
+        }]
     });
 
     // Test FEFO Action
     context.launchFestiveWarehouseAction('FEFO');
     assert.equal(element('fefoOrderModal').style.display, 'flex');
-    assert.match(element('fefoOrderSelect').innerHTML, /DH-2026-F01/);
+    assert.match(element('fefoOrderSelect').innerHTML, /SO-FESTIVE-001/);
     assert.match(element('fefoTableBody').innerHTML, /R-CHIVAS18/);
-    context.closeFefoOrderModal();
+    assert.match(element('fefoTableBody').innerHTML, /Nhà cung cấp chuẩn/);
+    assert.match(element('fefoTableBody').innerHTML, /LOT-1/);
+    const workspaceMarkup = fs.readFileSync(path.join(root, 'view_festive_warehouse.html'), 'utf8');
+    const fefoMarkup = workspaceMarkup.slice(workspaceMarkup.indexOf('id="fefoOrderModal"'), workspaceMarkup.indexOf('id="festiveMovementJournalModal"'));
+    assert.match(fefoMarkup, /100vw/);
+    assert.match(fefoMarkup, /100dvh/);
+    assert.doesNotMatch(fefoMarkup, /Toàn Màn Hình/);
+
+    let exportVoucher = null;
+    const voucherItems = [];
+    context.openWarehouseVoucherModal = (action, warehouse, _destination, festive) => {
+        exportVoucher = { action, warehouse, festive };
+        element('voucherReason').value = '';
+        element('warehouseVoucherModal').style.display = 'flex';
+    };
+    context.addVoucherItemRow = item => voucherItems.push(item);
+    context.applyFefoToExportVoucher();
+    assert.deepEqual(exportVoucher, { action: 'EXPORT', warehouse: 'SITE-1_FESTIVE', festive: true });
+    assert.equal(voucherItems[0].code, 'R-CHIVAS18');
+    assert.match(voucherItems[0].note, /FEFO:/);
+    assert.equal(element('warehouseVoucherModal').style.display, 'flex');
     assert.equal(element('fefoOrderModal').style.display, 'none');
 
     // Test Reservation Action
@@ -637,26 +681,50 @@ test('FEFO and Order Reservation modals operate correctly in Festive warehouse c
     // Test reserving an order
     context.reserveOrderStock('SO-FESTIVE-001');
     assert.match(element('reservationTableBody').innerHTML, /Đã giữ chỗ \(Allocated\)/);
-
+    
     // Export status must follow a posted database voucher, not a local status change.
-    let exportVoucher = null;
-    const voucherItems = [];
     context.openWarehouseVoucherModal = (action, warehouse, _destination, festive) => {
         exportVoucher = { action, warehouse, festive };
         element('voucherNumber').value = 'PXK-TEST-001';
     };
-    context.addVoucherItemRow = item => voucherItems.push(item);
     context.recalculateVoucherTotals = () => {};
-    sampleOrders[0].festiveWarehouse = 'SITE-1_FESTIVE';
+    activeOrders[0].festiveWarehouse = 'SITE-1_FESTIVE';
     context.deductOrderStock('SO-FESTIVE-001');
     assert.deepEqual(exportVoucher, { action: 'EXPORT', warehouse: 'SITE-1_FESTIVE', festive: true });
     assert.equal(element('voucherReason').value, 'Xuất kho bán hàng / Giao khách - SO-FESTIVE-001');
     assert.equal(voucherItems[0].code, 'R-CHIVAS18');
-    assert.equal(sampleOrders[0].status, 'RESERVED');
+    assert.equal(activeOrders[0].status, 'RESERVED');
     assert.doesNotMatch(element('reservationTableBody').innerHTML, /Đã trừ tồn \(Shipped\)/);
 
     context.closeOrderReservationModal();
     assert.equal(element('orderReservationModal').style.display, 'none');
+});
+
+test('FEFO displays database loading failures and empty results without sample orders', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [],
+        vouchers: [],
+        summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
+    }, [], { stock: [] }, {
+        success: false,
+        message: 'Không thể đọc dữ liệu FEFO',
+        orders: []
+    });
+
+    context.openFefoOrderModal('SITE-1_FESTIVE');
+    assert.match(element('fefoTableBody').innerHTML, /Không thể đọc dữ liệu FEFO/);
+    assert.doesNotMatch(element('fefoTableBody').innerHTML, /Chivas|Danisa|Doji/i);
+
+    const emptyResult = createDashboardContext({
+        success: true,
+        stores: [],
+        vouchers: [],
+        summary: { totalVouchers: 0, imports: 0, exports: 0, transfers: 0, pending: 0 }
+    }, [], { stock: [] }, { success: true, warehouse: 'SITE-1_FESTIVE', orders: [] });
+    emptyResult.context.openFefoOrderModal('SITE-1_FESTIVE');
+    assert.match(emptyResult.element('fefoTableBody').innerHTML, /Không có đơn hàng Festive/);
+    assert.doesNotMatch(emptyResult.element('fefoTableBody').innerHTML, /Chivas|Danisa|Doji/i);
 });
 
 test('Hamper contracts support manual creation and orders show contract value sources', () => {

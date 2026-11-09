@@ -403,6 +403,143 @@ function warehouseVoucherWriteLines_(sheets, voucherId, version, lines) {
   sheets.lines.getRange(sheets.lines.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
 
+function warehouseVoucherFefoAllocations_(record, lines) {
+  if (String(record.Type || '').toUpperCase() !== 'EXPORT' || record.ReversedFromVoucherId) return [];
+  var marker = /\[\[FEFO:([^\]]+)\]\]/g;
+  var allocations = [];
+  lines.forEach(function(line) {
+    var note = String(line.note || '');
+    var matches = [];
+    var match;
+    while ((match = marker.exec(note)) !== null) matches.push(match[1]);
+    marker.lastIndex = 0;
+    if (note.indexOf('[[FEFO:') !== -1 && !matches.length) {
+      throw new Error('VALIDATION: Thông tin phân bổ FEFO trong ghi chú phiếu không hợp lệ.');
+    }
+    if (!matches.length) return;
+
+    var allocatedForLine = 0;
+    matches.forEach(function(encoded) {
+      var allocation;
+      try {
+        allocation = JSON.parse(decodeURIComponent(encoded));
+      } catch (error) {
+        throw new Error('VALIDATION: Không đọc được thông tin phân bổ FEFO.');
+      }
+      var batchId = String(allocation.batchId || '').trim();
+      var sku = String(allocation.sku || '').trim().toUpperCase();
+      var lot = String(allocation.lot || '').trim();
+      var branch = String(allocation.branch || '').trim().toUpperCase();
+      var orderNumber = String(allocation.orderNumber || '').trim();
+      var quantity = Number(allocation.quantity);
+      if (!batchId || !sku || !lot || !branch || !orderNumber ||
+          sku !== String(line.code || '').trim().toUpperCase() ||
+          branch !== String(record.SourceBranch || '').trim().toUpperCase() ||
+          !isFinite(quantity) || quantity <= 0) {
+        throw new Error('VALIDATION: Phân bổ FEFO không khớp mã hàng hoặc kho xuất.');
+      }
+      allocatedForLine += quantity;
+      var existing = allocations.find(function(item) { return item.batchId === batchId; });
+      if (existing) {
+        if (existing.sku !== sku || existing.lot !== lot || existing.branch !== branch ||
+            existing.orderNumber !== orderNumber) {
+          throw new Error('VALIDATION: Một mã lô FEFO có thông tin không nhất quán.');
+        }
+        existing.quantity += quantity;
+      } else {
+        allocations.push({
+          batchId: batchId,
+          sku: sku,
+          lot: lot,
+          branch: branch,
+          orderNumber: orderNumber,
+          quantity: quantity
+        });
+      }
+    });
+    if (Math.abs(allocatedForLine - Number(line.quantity || 0)) > 0.000001) {
+      throw new Error('VALIDATION: Số lượng dòng hàng phải khớp tổng phân bổ FEFO cho mã ' + line.code + '.');
+    }
+  });
+  if (!allocations.length) return allocations;
+
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var batchSheet = initOrGetFefoSheet_(spreadsheet);
+  var batchData = batchSheet.getDataRange().getValues();
+  var batchById = Object.create(null);
+  batchData.slice(1).forEach(function(row) {
+    var id = String(row[0] || '').trim();
+    if (!id) return;
+    if (batchById[id]) throw new Error('SCHEMA_MISMATCH: Mã lô FEFO bị trùng trong FEFO_Inventory.');
+    batchById[id] = row;
+  });
+  var allocatedByBatch = fefoPostedAllocationTotals_(spreadsheet, true, record.Id);
+  allocations.forEach(function(allocation) {
+    var row = batchById[allocation.batchId];
+    if (!row ||
+        String(row[1] || '').trim().toUpperCase() !== allocation.sku ||
+        String(row[7] || '').trim() !== allocation.lot ||
+        String(row[8] || '').trim().toUpperCase() !== allocation.branch) {
+      throw new Error('VALIDATION: Không tìm thấy lô FEFO khớp mã hàng và kho trong dữ liệu chuẩn.');
+    }
+    var status = String(row[20] || '').trim().toUpperCase();
+    if (status && !['ACTIVE', 'AVAILABLE', 'NORMAL'].includes(status)) {
+      throw new Error('VALIDATION: Lô ' + allocation.lot + ' không còn trạng thái khả dụng.');
+    }
+    var expiryValue = row[11] instanceof Date ? row[11] : new Date(String(row[11] || '').slice(0, 10) + 'T00:00:00');
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(expiryValue.getTime()) || expiryValue < today) {
+      throw new Error('VALIDATION: Lô ' + allocation.lot + ' đã hết hạn hoặc thiếu ngày HSD hợp lệ.');
+    }
+    var available = (Number(row[12]) || 0) - (allocatedByBatch[allocation.batchId] || 0);
+    if (allocation.quantity > available + 0.000001) {
+      throw new Error('STOCK_CONFLICT: Tồn khả dụng lô ' + allocation.lot + ' đã thay đổi. Hãy tải lại FEFO.');
+    }
+  });
+  return allocations;
+}
+
+function warehouseVoucherRecordFefoAllocations_(record, allocations, actor) {
+  if (!allocations.length) return;
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var sheet = fefoAllocationsSheet_(spreadsheet, true);
+  var existingRows = sheet.getLastRow() > 1
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, FEFO_ALLOCATIONS_HEADERS_.length).getValues()
+    : [];
+  var existingByBatch = Object.create(null);
+  existingRows.forEach(function(row) {
+    if (String(row[0] || '').trim() !== String(record.Id)) return;
+    var batchId = String(row[2] || '').trim();
+    if (!batchId || existingByBatch[batchId]) {
+      throw new Error('LEDGER_CONFLICT: Phân bổ FEFO bị trùng trong cùng chứng từ.');
+    }
+    existingByBatch[batchId] = row;
+  });
+  var rowsToAppend = [];
+  allocations.forEach(function(allocation) {
+    var existing = existingByBatch[allocation.batchId];
+    if (existing) {
+      if (String(existing[3]) !== allocation.sku || String(existing[4]) !== allocation.lot ||
+          String(existing[5]).toUpperCase() !== allocation.branch ||
+          Number(existing[6]) !== allocation.quantity ||
+          String(existing[7]) !== allocation.orderNumber) {
+        throw new Error('LEDGER_CONFLICT: Phân bổ FEFO đã ghi không khớp ý định chứng từ.');
+      }
+      return;
+    }
+    rowsToAppend.push([
+      String(record.Id), String(record.VoucherNumber), allocation.batchId, allocation.sku,
+      allocation.lot, allocation.branch, allocation.quantity, allocation.orderNumber,
+      new Date(), String(actor.username || '')
+    ]);
+  });
+  if (rowsToAppend.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, FEFO_ALLOCATIONS_HEADERS_.length)
+      .setValues(rowsToAppend);
+  }
+}
+
 function warehouseVoucherType_(action) {
   var normalized = String(action || '').trim().toUpperCase();
   var types = {
@@ -1569,6 +1706,9 @@ function warehouseVoucherTransition(token, request) {
         return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'FORBIDDEN', 'Chỉ người lập hoặc quản lý có quyền mới được ghi chứng từ.'));
       }
     }
+    if (action === 'POST' || action === 'APPROVE') {
+      warehouseVoucherFefoAllocations_(record, warehouseVoucherLineRecords_(sheets, record.Id));
+    }
     operation.record.VoucherId = record.Id;
     mutationStarted = true;
     return warehouseVoucherPost_(sheets, actor, record, operation.record, action);
@@ -1690,6 +1830,7 @@ function warehouseVoucherPost_(sheets, actor, record, operation, action) {
   var now = new Date();
   var lines = warehouseVoucherLineRecords_(sheets, record.Id);
   warehouseVoucherValidateTransferStock_(record, lines);
+  var fefoAllocations = warehouseVoucherFefoAllocations_(record, lines);
   var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
   operation.ExpectedLedgerLineIds = JSON.stringify(posting.expected);
   operation.VoucherId = record.Id;
@@ -1709,6 +1850,7 @@ function warehouseVoucherPost_(sheets, actor, record, operation, action) {
     expectedLedgerLineIds: posting.expected
   });
   try {
+    warehouseVoucherRecordFefoAllocations_(record, fefoAllocations, actor);
     warehouseVoucherAppendMissingLedgerRows_(sheets, operation, posting);
     record.Status = 'POSTED';
     record.Version = Number(record.Version) + 1;
@@ -1850,6 +1992,8 @@ function warehouseVoucherResumePosting_(sheets, actor, operation) {
   var lines = warehouseVoucherLineRecords_(sheets, record.Id);
   var posting = warehouseVoucherBuildLedgerRows_(actor, record, operation, lines);
   try {
+    var fefoAllocations = warehouseVoucherFefoAllocations_(record, lines);
+    warehouseVoucherRecordFefoAllocations_(record, fefoAllocations, actor);
     warehouseVoucherAppendMissingLedgerRows_(sheets, operation, posting);
     record.Status = 'POSTED';
     record.Version = Number(record.Version) + 1;

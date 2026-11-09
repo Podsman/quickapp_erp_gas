@@ -34,11 +34,12 @@ voucher backend validates that the referenced lots belong to the source
 warehouse and product, and that allocated quantities do not exceed availability.
 
 An append-only `FEFO_Allocations` ledger records allocations by voucher and lot
-after warehouse ledger posting. A lot's usable quantity is its recorded
-`FEFO_Inventory` quantity less allocations belonging to posted vouchers.
-Voucher/lot uniqueness and the existing posting recovery flow make retries
-idempotent. Draft, cancelled, or incompletely posted vouchers do not consume
-lot quantity.
+as the voucher enters posting, reserving quantity against concurrent exports.
+A lot's usable quantity is its recorded `FEFO_Inventory` quantity less posted
+allocations and active posting-recovery reservations. A reservation is consumed
+only when the voucher reaches `POSTED`; replay/recovery reuses the same
+voucher/lot records. Reversing a posted voucher releases its allocation. Draft
+and cancelled vouchers do not consume or reserve lot quantity.
 
 ## UI
 
