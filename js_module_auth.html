@@ -315,6 +315,7 @@
 
 
     function updateHubUserStoreUI(userData) {
+        const previousStore = String(window.currentUserStore || localStorage.getItem('currentStore') || '').toUpperCase();
         const u = (userData && userData.username) || currentUser || localStorage.getItem('currentUser') || '';
         const r = (userData && userData.role) || currentRole || localStorage.getItem('currentRole') || 'staff';
         const s = (userData && userData.store) || localStorage.getItem('currentStore') || window.currentUserStore || '';
@@ -423,8 +424,171 @@
                 el.innerHTML = `<span class="text-[11px] font-bold text-sky-700">${initials}</span>`;
             }
         });
+        const hub = document.getElementById('dashboardHubLayer');
+        if (previousStore && previousStore !== s && hub && hub.style.display === 'flex' &&
+            typeof loadDashboardKpis === 'function') {
+            loadDashboardKpis(true);
+        }
     }
     window.updateHubUserStoreUI = updateHubUserStoreUI;
+
+    let dashboardKpiRequestId = 0;
+    let dashboardKpiRequestedStore = '';
+    let dashboardKpiLastResult = null;
+
+    function dashboardKpiValue_(metric, path) {
+        return String(path || '').split('.').reduce(function(value, key) {
+            return value == null ? undefined : value[key];
+        }, metric && metric.value);
+    }
+
+    function dashboardKpiText_(metric, path, format) {
+        if (!metric || metric.status === 'loading') return 'Đang tải…';
+        if (metric.status === 'empty') return 'Chưa có dữ liệu';
+        if (metric.status === 'unavailable') return 'Chưa khả dụng';
+        if (metric.status !== 'ready') return 'Lỗi tải dữ liệu';
+        const value = dashboardKpiValue_(metric, path);
+        if (value === undefined || value === null || value === '') return 'Chưa khả dụng';
+        if (typeof value !== 'number') return String(value);
+        if (format === 'currency') return new Intl.NumberFormat('vi-VN').format(value) + ' ₫';
+        if (format === 'percent') return new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 0 }).format(value);
+        return new Intl.NumberFormat('vi-VN').format(value);
+    }
+
+    function applyDashboardKpis_(result) {
+        dashboardKpiLastResult = result;
+        const kpis = result && result.kpis ? result.kpis : {};
+        document.querySelectorAll('[data-dashboard-kpi]').forEach(function(element) {
+            const name = element.getAttribute('data-dashboard-kpi');
+            const metric = kpis[name];
+            const path = element.getAttribute('data-kpi-path') || '';
+            element.innerText = dashboardKpiText_(metric, path, element.getAttribute('data-kpi-format'));
+            element.setAttribute('data-kpi-status', metric ? metric.status : 'error');
+            if (metric && metric.reason) element.title = metric.reason;
+        });
+
+        document.querySelectorAll('[data-dashboard-kpi-list]').forEach(function(element) {
+            const metric = kpis[element.getAttribute('data-dashboard-kpi-list')];
+            element.replaceChildren();
+            if (!metric || metric.status !== 'ready') {
+                element.innerText = dashboardKpiText_(metric, '', '');
+                if (metric && metric.reason) element.title = metric.reason;
+                return;
+            }
+            const items = dashboardKpiValue_(metric, element.getAttribute('data-kpi-path')) || metric.value;
+            if (!items.length) {
+                element.innerText = 'Chưa có dữ liệu hôm nay';
+                return;
+            }
+            items.forEach(function(item, index) {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100';
+                const name = document.createElement('span');
+                name.className = 'truncate font-semibold text-slate-700 text-[11px]';
+                name.innerText = item[element.getAttribute('data-kpi-label') || 'name'];
+                const quantity = document.createElement('span');
+                quantity.className = 'font-extrabold text-amber-700 text-[11px] shrink-0';
+                const itemValue = item[element.getAttribute('data-kpi-value') || 'quantity'];
+                const valueFormat = element.getAttribute('data-kpi-format');
+                quantity.innerText = valueFormat === 'currency'
+                    ? new Intl.NumberFormat('vi-VN').format(itemValue) + ' ₫'
+                    : new Intl.NumberFormat('vi-VN').format(itemValue);
+                row.setAttribute('aria-label', 'Hạng ' + (index + 1));
+                row.append(name, quantity);
+                element.appendChild(row);
+            });
+        });
+
+        document.querySelectorAll('[data-dashboard-kpi-chart]').forEach(function(element) {
+            const metric = kpis[element.getAttribute('data-dashboard-kpi-chart')];
+            element.replaceChildren();
+            if (!metric || metric.status !== 'ready' || !metric.value.trailingSevenDays) {
+                element.innerText = dashboardKpiText_(metric, '', '');
+                if (metric && metric.reason) element.title = metric.reason;
+                return;
+            }
+            const days = metric.value.trailingSevenDays;
+            const max = Math.max.apply(null, days.map(function(day) { return day.total; }));
+            days.forEach(function(day) {
+                const bar = document.createElement('div');
+                bar.className = 'flex-1 rounded-t bg-emerald-500';
+                bar.style.height = (max > 0 ? Math.max(4, day.total / max * 100) : 4) + '%';
+                bar.title = day.date + ': ' + new Intl.NumberFormat('vi-VN').format(day.total) + ' ₫';
+                element.appendChild(bar);
+            });
+        });
+    }
+
+    function loadDashboardKpis(force) {
+        const store = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+        if (!force && store === dashboardKpiRequestedStore) return;
+        dashboardKpiRequestedStore = store;
+        const requestId = ++dashboardKpiRequestId;
+        const loading = {};
+        document.querySelectorAll('[data-dashboard-kpi], [data-dashboard-kpi-list], [data-dashboard-kpi-chart]').forEach(function(element) {
+            const name = element.getAttribute('data-dashboard-kpi') ||
+                element.getAttribute('data-dashboard-kpi-list') ||
+                element.getAttribute('data-dashboard-kpi-chart');
+            loading[name] = { status: 'loading', value: null };
+        });
+        applyDashboardKpis_({ kpis: loading });
+        if (typeof google === 'undefined' || !google.script || !google.script.run ||
+            typeof google.script.run.getDashboardKpis !== 'function') {
+            const failed = {};
+            Object.keys(loading).forEach(function(name) {
+                failed[name] = { status: 'error', reason: 'Dashboard KPI service is unavailable.' };
+            });
+            applyDashboardKpis_({ kpis: failed });
+            console.error('Dashboard KPI service is unavailable.');
+            return;
+        }
+        google.script.run
+            .withSuccessHandler(function(result) {
+                const selectedStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+                if (requestId !== dashboardKpiRequestId || selectedStore !== store) return;
+                if (!result || !result.success) {
+                    const failed = {};
+                    Object.keys(loading).forEach(function(name) {
+                        failed[name] = { status: 'error', reason: result && result.error || 'Không thể tải KPI dashboard.' };
+                    });
+                    applyDashboardKpis_({ kpis: failed });
+                    console.error('Dashboard KPI request failed:', result && result.error);
+                    return;
+                }
+                applyDashboardKpis_(result);
+            })
+            .withFailureHandler(function(error) {
+                const selectedStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+                if (requestId !== dashboardKpiRequestId || selectedStore !== store) return;
+                const failed = {};
+                Object.keys(loading).forEach(function(name) {
+                    failed[name] = { status: 'error', reason: error && error.message || String(error || 'Lỗi RPC dashboard.') };
+                });
+                applyDashboardKpis_({ kpis: failed });
+                console.error('Dashboard KPI RPC failed:', error);
+            })
+            .getDashboardKpis(sessionStorage.getItem('purchaseSession'), store);
+    }
+    window.loadDashboardKpis = loadDashboardKpis;
+    window.dashboardOpenTarget = function(targetName) {
+        const args = Array.prototype.slice.call(arguments, 1);
+        const target = window[targetName];
+        if (typeof target !== 'function') {
+            const message = 'Không thể mở chức năng "' + targetName + '": chức năng chưa khả dụng.';
+            console.error(message);
+            if (typeof showToast === 'function') showToast(message, 'error');
+            return false;
+        }
+        try {
+            target.apply(window, args);
+            return true;
+        } catch (error) {
+            const message = 'Không thể mở chức năng "' + targetName + '": ' + (error && error.message || error);
+            console.error(message, error);
+            if (typeof showToast === 'function') showToast(message, 'error');
+            return false;
+        }
+    };
 
     function openDashboardHub(preloadedUserData) {
         const hub = document.getElementById('dashboardHubLayer');
@@ -460,7 +624,6 @@
             renderHubAssignments();
             renderHubCalendar();
             renderHubTasks();
-            updateHubProductCounts();
             updateHubThemeIndicators();
             if (window.ERPNotificationCenter) window.ERPNotificationCenter.init();
 
@@ -488,32 +651,17 @@
                         .withSuccessHandler(function (details) {
                             if (details && details.store) {
                                 updateHubUserStoreUI(details);
+                                loadDashboardKpis(true);
                             }
                         })
                         .withFailureHandler(function () { })
                         .getUserStoreDetails(sessionStorage.getItem('purchaseSession'));
                 }
-                if (typeof google.script.run.getDashboardStats === 'function') {
-                    google.script.run
-                        .withSuccessHandler(function (stats) {
-                            if (stats && stats.success) {
-                                const statEl = document.getElementById('hubPosStat');
-                                if (statEl) {
-                                    statEl.innerText = 'IN TEM NHÃN';
-                                }
-                                const syncEl = document.getElementById('hubSyncStatus');
-                                if (syncEl) {
-                                    syncEl.innerText = stats.productCount > 0 ? (stats.productCount + ' Sản Phẩm') : 'Đã kết nối';
-                                }
-                            }
-                        })
-                        .withFailureHandler(function () { })
-                        .getDashboardStats(sessionStorage.getItem('purchaseSession'), s);
-                }
             }
         } catch (e) {
             console.error("Hub background sync error: " + e);
         }
+        loadDashboardKpis(true);
     }
 
     // ==========================================================================
@@ -552,12 +700,8 @@
             } catch (e) { }
         }
         const msgEl = document.getElementById('hubProductMsg');
-        if (msgEl) {
-            msgEl.innerText = count > 0 ? (count.toLocaleString('vi-VN') + ' Sản Phẩm đã sẵn sàng') : '54,969 Sản Phẩm';
-        }
-        const syncEl = document.getElementById('hubSyncStatus');
-        if (syncEl) {
-            syncEl.innerText = count > 0 ? ('Đã nạp ' + count.toLocaleString('vi-VN') + ' mặt hàng Master Data') : 'Đã kết nối dữ liệu Master Data';
+        if (msgEl && !msgEl.querySelector('[data-dashboard-kpi="inventory"]')) {
+            msgEl.innerText = count > 0 ? (count.toLocaleString('vi-VN') + ' Sản Phẩm trong bộ nhớ cục bộ') : 'Chưa có dữ liệu danh mục cục bộ';
         }
     }
 
@@ -1272,16 +1416,16 @@
     }
 
     function hubRescheduleMeeting() {
-        const newTime = prompt('Nhập thời gian họp mới (Ví dụ: 15:30):', '15:30 PM');
-        if (newTime) {
-            const el = document.getElementById('hubMeetingDate');
-            if (el) el.innerText = 'Hôm nay lúc ' + newTime;
-            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_lich_hop_giao_ban') : 'Đã cập nhật lịch họp giao ban!', 'success');
-        }
+        const newTime = prompt('Nhập thời gian họp mới:', '');
+        if (!newTime || !newTime.trim()) return;
+        const el = document.getElementById('hubMeetingDate');
+        if (el) el.innerText = newTime.trim();
+        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_lich_hop_giao_ban') : 'Đã cập nhật lịch họp giao ban!', 'success');
     }
 
     // 8. REAL TODAY TASKS CONTROLLER (SWIPE-TO-DELETE & STORE ISOLATION)
-    const DEFAULT_TASKS = [
+    const DEFAULT_TASKS = [];
+    const SAMPLE_TASKS = [
         { id: 1, title: 'Kiểm kê hàng tồn quầy', time: '02h 45m', progress: 90, sub: '4 • 16 sản phẩm', store: 'RGSTBP' },
         { id: 2, title: 'Xử lý đơn giao hàng hôm nay', time: '04h 55m', progress: 50, sub: '4 • 3 đơn chờ', store: 'RGSTBP' },
         { id: 3, title: 'In tem giá các mặt hàng mới', time: '01h 30m', progress: 10, sub: '16 • Kệ thực phẩm', store: 'RGSTBP' }
@@ -1300,8 +1444,19 @@
                 s = localStorage.getItem('userStore');
             }
         } catch (e) { }
-        s = String(s || 'RGSTBP').trim().toUpperCase();
+        s = String(s || '').trim().toUpperCase();
         return s;
+    }
+
+    function isSampleDashboardTask_(task) {
+        return !!task && SAMPLE_TASKS.some(sample =>
+            Number(task.id) === sample.id &&
+            String(task.title || '') === sample.title &&
+            String(task.time || '') === sample.time &&
+            Number(task.progress) === sample.progress &&
+            String(task.sub || '') === sample.sub &&
+            String(task.store || '').trim().toUpperCase() === sample.store
+        );
     }
 
     function getAllStoredTasks() {
@@ -1310,10 +1465,14 @@
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed)) {
-                    return parsed.map(t => ({
+                    const tasks = parsed.filter(t => !isSampleDashboardTask_(t)).map(t => ({
                         ...t,
-                        store: String(t.store || 'RGSTBP').trim().toUpperCase()
+                        store: String(t.store || '').trim().toUpperCase()
                     }));
+                    if (tasks.length !== parsed.length) {
+                        localStorage.setItem('quickapp_hub_tasks', JSON.stringify(tasks));
+                    }
+                    return tasks;
                 }
             }
         } catch (e) { }
@@ -1328,7 +1487,7 @@
         if (curStore === 'ALL' || curStore === 'ADMIN') {
             return all;
         }
-        return all.filter(t => (t.store || 'RGSTBP').toUpperCase() === curStore);
+        return all.filter(t => String(t.store || '').toUpperCase() === curStore);
     }
 
     let _isHubTaskSwiping = false;
@@ -2290,29 +2449,13 @@
     function openHubStorePerformance() {
         const m = document.getElementById('hubStorePerformanceModal');
         if (!m) return;
-
-        let totalRev = 0;
-        let totalOrders = 0;
-
-        if (typeof tableData !== 'undefined' && Array.isArray(tableData)) {
-            tableData.forEach(r => {
-                totalRev += (Number(r.total) || Number(r.subtotal) || 0);
-            });
-            totalOrders = tableData.length;
-        }
-
-        const ordEl = document.getElementById('hubPerfOrders');
-        if (ordEl) ordEl.innerText = totalOrders > 0 ? (totalOrders + ' đơn') : 'Ca trực mới';
-
-        const revEl = document.getElementById('hubPerfRevenue');
-        if (revEl) revEl.innerText = totalRev > 0 ? (totalRev.toLocaleString('vi-VN') + ' ₫') : '0 ₫';
-
         const cashEl = document.getElementById('hubPerfCashier');
         if (cashEl) cashEl.innerText = currentUser || '';
 
         const stEl = document.getElementById('hubPerfStore');
         if (stEl) stEl.innerText = localStorage.getItem('currentStore') || window.currentUserStore || '';
 
+        loadDashboardKpis(false);
         m.style.display = 'flex';
     }
 
@@ -2394,19 +2537,6 @@
     // ==========================================================================
 
     function renderWidgetNotifications() {
-        let countStr = '55.426 Sản Phẩm đã sẵn sàng';
-        let countNum = '55427 Sản Phẩm';
-        try {
-            const raw = localStorage.getItem('quickapp_products_cache');
-            if (raw) {
-                const arr = JSON.parse(raw);
-                if (Array.isArray(arr) && arr.length > 0) {
-                    countStr = arr.length.toLocaleString('vi-VN') + ' Sản Phẩm đã sẵn sàng';
-                    countNum = arr.length + ' Sản Phẩm';
-                }
-            }
-        } catch (e) { }
-
         return `
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-3">
@@ -2430,32 +2560,31 @@
                                         <div>
                                             <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                                                 <span>Lịch Vận Hành</span>
-                                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                                             </div>
                                             <div class="text-[10px] text-slate-400 font-medium">Sự kiện &amp; Ca trực hôm nay</div>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1">
-                                        <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-full uppercase tracking-wider">Hôm nay</span>
+                                        <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase tracking-wider">Lịch</span>
                                         <div class="w-6 h-6 rounded-full bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 group-hover:text-emerald-700 group-hover:bg-emerald-50 transition">
                                             <i class="fa-solid fa-chevron-right text-[9px]"></i>
                                         </div>
                                     </div>
                                 </div>
                                 <div class="text-[11.5px] text-slate-700 font-bold mb-2 group-hover:text-emerald-700 transition line-clamp-1" id="hubUpcomingTitle">
-                                    Giao nhận NCC &amp; Bàn giao ca trực
+                                    Chưa có sự kiện được ghi nhận
                                 </div>
                                 <div class="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-600">
                                     <div class="flex items-center gap-1.5">
                                         <span id="hubUpcomingDate" class="flex items-center gap-1 text-slate-700 font-semibold">
-                                            <i class="fa-regular fa-calendar text-[10px] text-emerald-600"></i> Hôm nay
+                                            <i class="fa-regular fa-calendar text-[10px] text-emerald-600"></i> —
                                         </span>
                                         <span class="text-slate-300">•</span>
                                         <span id="hubUpcomingTime" class="flex items-center gap-1 text-emerald-700 font-bold">
-                                            <i class="fa-regular fa-clock text-[10px]"></i> 11:00 AM - 11:45 AM
+                                            <i class="fa-regular fa-clock text-[10px]"></i> —
                                         </span>
                                     </div>
-                                    <span class="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider group-hover:text-emerald-700 transition">Ca 1</span>
+                                    <span class="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider group-hover:text-emerald-700 transition">LỊCH</span>
                                 </div>
                             </div>
 
@@ -2469,7 +2598,7 @@
                                         <div>
                                             <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                                                 <span>Master Data</span>
-                                                <span class="text-[9px] font-bold text-sky-700 bg-sky-50 border border-sky-200/60 px-1.5 py-0.2 rounded-full">Live Sync</span>
+                                                <span class="text-[9px] font-bold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.2 rounded-full">Danh mục</span>
                                             </div>
                                             <div class="text-[10px] text-slate-400 font-medium">Danh mục &amp; Dữ liệu SKU</div>
                                         </div>
@@ -2481,17 +2610,19 @@
                                 <div class="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-[11px] text-slate-700 font-semibold mb-2 flex items-center justify-between gap-2">
                                     <div class="flex items-center gap-2 truncate">
                                         <i class="fa-solid fa-boxes-stacked text-[11px] text-[#047857] shrink-0"></i>
-                                        <span id="hubProductMsg" class="truncate font-bold text-slate-800">${countStr}</span>
+                                        <span id="hubProductMsg" class="truncate font-bold text-slate-800">
+                                           <span data-dashboard-kpi="inventory" data-kpi-path="itemCount">Đang tải…</span> mặt hàng có tồn
+                                        </span>
                                     </div>
-                                    <span class="text-[9px] font-extrabold text-[#047857] bg-emerald-50 border border-emerald-200/50 px-1.5 py-0.5 rounded-md shrink-0 uppercase tracking-wide">POS Ready</span>
+                                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded-md shrink-0 uppercase tracking-wide">Tồn kho</span>
                                 </div>
                                 <div class="text-[10px] text-slate-400 font-medium flex items-center justify-between">
                                     <div class="flex items-center gap-1.5 truncate">
                                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                                        <span id="hubSyncStatus" class="truncate text-slate-500 font-semibold">${countNum}</span>
-                                        <span id="hubProductMsgSub" class="hidden">${countNum}</span>
+                                        <span id="hubSyncStatus" class="truncate text-slate-500 font-semibold">Theo nhật ký kho của chi nhánh</span>
+                                        <span id="hubProductMsgSub" class="hidden"></span>
                                     </div>
-                                    <span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md shrink-0">EAN-13</span>
+                                    <span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md shrink-0">Kho</span>
                                 </div>
                             </div>
                         </div>
@@ -2547,39 +2678,8 @@
                             <!-- Dynamic days Mon-Sun filled by renderHubCalendar() -->
                         </div>
 
-                        <!-- Schedule Items (Image 2) -->
-                        <div class="space-y-2.5 pt-2 border-t border-slate-100">
-                            <div>
-                                <div class="text-[10px] text-slate-400 font-semibold mb-1">06:00 - 14:00 (Ca Sáng)</div>
-                                <div onclick="openHubShiftHandoverReport()" class="p-2.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-xs transition flex items-center justify-between cursor-pointer group">
-                                    <div class="flex items-center gap-2.5 min-w-0">
-                                        <div class="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-xs shrink-0 group-hover:bg-emerald-50 group-hover:text-emerald-700 transition">
-                                            <i class="fa-solid fa-cash-register"></i>
-                                        </div>
-                                        <div class="min-w-0 truncate">
-                                            <div class="text-xs font-bold text-slate-800 truncate">Team meeting / Ca Thu Ngân</div>
-                                            <div class="text-[10px] text-slate-400 truncate">Giao ca &amp; Quản trị quầy thu ngân</div>
-                                        </div>
-                                    </div>
-                                    <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 group-hover:text-emerald-600 transition"></i>
-                                </div>
-                            </div>
-
-                            <div>
-                                <div class="text-[10px] text-slate-400 font-semibold mb-1">11:30 - 12:30 PM</div>
-                                <div onclick="openHubDeliveryTimelineReport()" class="p-2.5 rounded-2xl border border-slate-100 bg-white hover:border-emerald-200 hover:shadow-xs transition flex items-center justify-between cursor-pointer group">
-                                    <div class="flex items-center gap-2.5 min-w-0">
-                                        <div class="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-xs shrink-0 group-hover:bg-emerald-50 group-hover:text-emerald-700 transition">
-                                            <i class="fa-solid fa-truck-fast"></i>
-                                        </div>
-                                        <div class="min-w-0 truncate">
-                                            <div class="text-xs font-bold text-slate-800 truncate">Meeting with new client / Delivery</div>
-                                            <div class="text-[10px] text-slate-400 truncate">Xuất phiếu giao hàng &amp; Hamper</div>
-                                        </div>
-                                    </div>
-                                    <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 group-hover:text-emerald-600 transition"></i>
-                                </div>
-                            </div>
+                        <div class="flex-1 flex items-center justify-center border-t border-slate-100 pt-3">
+                            <p class="text-xs text-slate-400 text-center">Chưa có sự kiện lịch được ghi nhận.</p>
                         </div>
                     </div>`;
     }
@@ -2589,40 +2689,38 @@
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-2">
                             <h3 class="text-sm font-extrabold text-slate-800">Chỉ Số &amp; Tiến Độ</h3>
-                            <span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">REALTIME</span>
+                            <span class="text-[10px] font-bold text-slate-500 bg-slate-50 px-2 py-0.5 rounded-full">CHƯA CÓ DỮ LIỆU</span>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2.5 flex-1 items-stretch">
-                            <!-- Left Gauge 90% (Image 2) -->
                             <div onclick="openHubMarketingResearchReport()" class="p-3 rounded-2xl border border-slate-100 bg-[#f8fafc] hover:bg-emerald-50/40 hover:border-emerald-200 transition flex flex-col justify-between cursor-pointer">
                                 <div>
                                     <div class="flex items-center gap-2 mb-2">
                                         <div class="relative w-10 h-10 shrink-0">
                                             <svg class="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
                                                 <circle cx="18" cy="18" r="14" fill="none" stroke="#e2e8f0" stroke-width="3"></circle>
-                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#06b6d4" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="8.8" stroke-linecap="round"></circle>
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#cbd5e1" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="88" stroke-linecap="round"></circle>
                                             </svg>
-                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-800">90%</span>
+                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-500">—</span>
                                         </div>
                                         <div class="min-w-0">
                                             <div class="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">Data research</div>
                                             <div class="text-xs font-black text-slate-800 truncate">Marketing</div>
                                         </div>
                                     </div>
-                                    <div class="text-[10px] text-slate-500 leading-tight">You reached 5/5. All assignments are done!</div>
+                                    <div class="text-[10px] text-slate-500 leading-tight">Chưa có dữ liệu tiến độ.</div>
                                 </div>
                             </div>
 
-                            <!-- Right Gauge 65% (Image 2) -->
                             <div onclick="openHubTypographyAuditReport()" class="p-3 rounded-2xl border border-slate-100 bg-[#f8fafc] hover:bg-orange-50/40 hover:border-orange-200 transition flex flex-col justify-between cursor-pointer">
                                 <div>
                                     <div class="flex items-center gap-2 mb-2">
                                         <div class="relative w-10 h-10 shrink-0">
                                             <svg class="w-10 h-10 -rotate-90" viewBox="0 0 36 36">
                                                 <circle cx="18" cy="18" r="14" fill="none" stroke="#e2e8f0" stroke-width="3"></circle>
-                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#f97316" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="30.8" stroke-linecap="round"></circle>
+                                                <circle cx="18" cy="18" r="14" fill="none" stroke="#cbd5e1" stroke-width="3.5" stroke-dasharray="88" stroke-dashoffset="88" stroke-linecap="round"></circle>
                                             </svg>
-                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-800">65%</span>
+                                            <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-500">—</span>
                                         </div>
                                         <div class="min-w-0">
                                             <div class="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">UX/UI Design</div>
@@ -2630,7 +2728,7 @@
                                         </div>
                                     </div>
                                     <div class="flex items-center justify-between gap-1 pt-1">
-                                        <span class="text-[10px] text-slate-500 font-semibold truncate">2 assignments left</span>
+                                        <span class="text-[10px] text-slate-500 font-semibold truncate">Chưa có dữ liệu tiến độ.</span>
                                         <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-[#047857] hover:bg-emerald-100 text-[10px] font-extrabold border border-emerald-200 shrink-0 transition">Check</span>
                                     </div>
                                 </div>
@@ -2650,8 +2748,8 @@
                                     <span class="text-[11px] font-bold">Edit</span>
                                 </button>
                             </div>
-                            <div class="text-xs font-bold text-slate-700 mb-0.5" id="hubMeetingDate">Hôm nay lúc 14:00 PM</div>
-                            <div class="text-[11px] text-slate-400 font-medium" id="hubMeetingDesc">Giao ban ca trực thu ngân &amp; kiểm kê quầy</div>
+                            <div class="text-xs font-bold text-slate-700 mb-0.5" id="hubMeetingDate">Chưa có lịch họp</div>
+                            <div class="text-[11px] text-slate-400 font-medium" id="hubMeetingDesc">Thêm thông tin cuộc họp để hiển thị tại đây.</div>
                         </div>
 
                         <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 mt-2">
@@ -2666,14 +2764,6 @@
     }
 
     function renderWidgetQuickPos() {
-        let invCount = 0;
-        try {
-            const raw = localStorage.getItem('invoiceHistory');
-            if (raw) {
-                const arr = JSON.parse(raw);
-                if (Array.isArray(arr)) invCount = arr.length;
-            }
-        } catch (e) { }
         return `
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-2">
@@ -2686,19 +2776,19 @@
                                     <div class="text-[10px] text-slate-400">Quét barcode &amp; thanh toán</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">READY</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">HÔM NAY</span>
                         </div>
 
                         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 my-1">
                             <div class="flex items-center justify-between text-xs font-bold text-slate-700">
-                                <span>Phiên bán hàng:</span>
-                                <span class="text-emerald-700">${invCount > 0 ? (invCount + ' đơn đã lập') : 'Sẵn sàng bán'}</span>
+                                <span>Hóa đơn thực tế:</span>
+                                <span class="text-emerald-700" data-dashboard-kpi="posInvoices" data-kpi-path="count">Đang tải…</span>
                             </div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">Máy in hóa đơn K80 &amp; QR VNPay sẵn sàng</div>
+                            <div class="text-[10px] text-slate-400 mt-0.5">Theo hóa đơn đã ghi nhận hôm nay tại chi nhánh đang chọn.</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
-                            <button type="button" onclick="if(typeof openRetailPosWorkspace==='function') openRetailPosWorkspace();" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="dashboardOpenTarget('openRetailPosWorkspace')" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-cart-shopping"></i>
                                 <span>Mở Quầy POS</span>
                             </button>
@@ -2723,21 +2813,21 @@
                                     <div class="text-[10px] text-slate-400">Theo dõi cận date &amp; xuất kho</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-black">CẢNH BÁO</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">THEO CHI NHÁNH</span>
                         </div>
 
                         <div class="space-y-1.5 my-1">
                             <div class="p-2 rounded-xl bg-rose-50/60 border border-rose-100 flex items-center justify-between">
                                 <span class="text-xs font-bold text-rose-800">⚠️ Cận date &lt; 30 ngày:</span>
-                                <span class="text-xs font-black text-rose-600">24 SKU</span>
+                                <span class="text-xs font-black text-rose-600" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin30Days">Đang tải…</span>
                             </div>
                             <div class="p-2 rounded-xl bg-amber-50/60 border border-amber-100 flex items-center justify-between">
                                 <span class="text-xs font-bold text-amber-800">⏳ Cận date &lt; 60 ngày:</span>
-                                <span class="text-xs font-black text-amber-700">68 SKU</span>
+                                <span class="text-xs font-black text-amber-700" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin60Days">Đang tải…</span>
                             </div>
                         </div>
 
-                        <button type="button" onclick="if(typeof openExpiryWorkspace==='function') openExpiryWorkspace();" class="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                        <button type="button" onclick="dashboardOpenTarget('openExpiryWorkspace')" class="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                             <i class="fa-solid fa-list-check"></i>
                             <span>Mở Workspace HSD &amp; FEFO</span>
                         </button>
@@ -2757,23 +2847,23 @@
                                     <div class="text-[10px] text-slate-400">Gợi ý Order &amp; Lập PO</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">SMART</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">MIN/MAX</span>
                         </div>
 
                         <div class="p-2.5 rounded-xl bg-indigo-50/40 border border-indigo-100 my-1 text-xs space-y-1">
                             <div class="flex justify-between text-slate-700 font-bold">
                                 <span>Dưới ngưỡng Min Stock:</span>
-                                <span class="text-indigo-700 font-black">18 mặt hàng</span>
+                                <span class="text-indigo-700 font-black" data-dashboard-kpi="minMax">Đang tải…</span>
                             </div>
-                            <div class="text-[10px] text-slate-500">Thuật toán tự tính Lead time 3 ngày &amp; Safety stock</div>
+                            <div class="text-[10px] text-slate-500">Dữ liệu cần ngưỡng kế hoạch hợp lệ theo chi nhánh.</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
-                            <button type="button" onclick="if(typeof openMinMaxOrderModal==='function') openMinMaxOrderModal();" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="dashboardOpenTarget('openMinMaxOrderModal')" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-calculator"></i>
                                 <span>Tính Min/Max</span>
                             </button>
-                            <button type="button" onclick="if(typeof openPurchaseOrderListView==='function') openPurchaseOrderListView('ALL');" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="dashboardOpenTarget('openPurchaseOrderListView', 'ALL')" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-cart-flatbed"></i>
                                 <span>Đơn Mua PO</span>
                             </button>
@@ -2800,17 +2890,17 @@
                         <div class="p-2.5 rounded-xl bg-sky-50/40 border border-sky-100 my-1 text-xs space-y-1">
                             <div class="flex justify-between text-slate-700 font-bold">
                                 <span>Dữ liệu SKU Master:</span>
-                                <span class="text-sky-700 font-black">55.426 mặt hàng</span>
+                                <span class="text-sky-700 font-black" data-dashboard-kpi="inventory" data-kpi-path="itemCount">Đang tải…</span>
                             </div>
-                            <div class="text-[10px] text-slate-400">Hỗ trợ quét máy kiểm kho barcode &amp; kiểm đếm theo kệ</div>
+                            <div class="text-[10px] text-slate-400">Mặt hàng đang có tồn dương từ nhật ký kho của chi nhánh.</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
-                            <button type="button" onclick="if(typeof openStockTakeModal==='function') openStockTakeModal();" class="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="dashboardOpenTarget('openStockTakeModal')" class="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-clipboard-check"></i>
                                 <span>Kiểm Kê Kho</span>
                             </button>
-                            <button type="button" onclick="if(typeof openMovementWorkspace==='function') openMovementWorkspace(); else if(typeof openMovementModal==='function') openMovementModal();" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                            <button type="button" onclick="dashboardOpenTarget(typeof openMovementWorkspace==='function' ? 'openMovementWorkspace' : 'openMovementModal')" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-truck-ramp-box"></i>
                                 <span>Xuất CSV</span>
                             </button>
@@ -2831,15 +2921,15 @@
                                     <div class="text-[10px] text-slate-400">Chuẩn Bộ Y Tế &amp; Lưu mẫu 24h</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">BYT OK</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">TRẠNG THÁI HÔM NAY</span>
                         </div>
 
                         <div class="space-y-1.5 my-1">
                             <div class="p-2 rounded-xl bg-emerald-50/60 border border-emerald-100 text-[11px] font-bold text-slate-700 flex items-center justify-between">
-                                <span>Hôm nay: B1 ✓ B2 ✓ B3 ✓</span>
-                                <span class="text-emerald-700 font-black">100% ĐẠT</span>
+                                <span>Hôm nay: Bước 1 / 2 / 3</span>
+                                <span class="text-slate-700 font-black" data-dashboard-kpi="foodSafety">Đang tải…</span>
                             </div>
-                            <div class="text-[10px] text-slate-400 px-1">Lưu mẫu thức ăn 24h theo quy định: 8 mẫu đạt chuẩn nhiệt độ &lt; 5°C</div>
+                            <div class="text-[10px] text-slate-400 px-1">Trạng thái dựa trên nhật ký thực tế của chi nhánh đang chọn.</div>
                         </div>
 
                         <button type="button" onclick="openLoungeWorkspace('foodsafety')" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
@@ -2852,7 +2942,7 @@
     function renderWidgetLoungeHero() {
         return `
                     <div class="hub-premium-card cursor-pointer group hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 w-full h-full"
-                        onclick="if(typeof openLoungeWorkspace==='function') openLoungeWorkspace();"
+                        onclick="dashboardOpenTarget('openLoungeWorkspace')"
                         title="Bấm để mở Không gian Quản lý Vận hành Lounge &amp; Bakery (6 Modules)">
                         <!-- Coffee & Bakery Icon Art -->
                         <div class="w-16 h-16 mb-1 text-white flex items-center justify-center">
@@ -2888,7 +2978,7 @@
         return `
                     <div class="hub-premium-card cursor-pointer group hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 w-full h-full"
                         style="background: linear-gradient(145deg, #065f46 0%, #064e3b 100%) !important;"
-                        onclick="if(typeof openFestiveWarehouseWorkspace==='function') openFestiveWarehouseWorkspace();"
+                        onclick="dashboardOpenTarget('openFestiveWarehouseWorkspace')"
                         title="Mở trung tâm quản lý kho Festive">
                         <!-- Festive warehouse icon -->
                         <div class="w-16 h-16 mb-1 text-white flex items-center justify-center">
@@ -2950,7 +3040,7 @@
     // --- MINI REPORT WIDGETS RENDERERS (CHUẨN ERP & BCTC) ---
     function renderWidgetRevenueMini() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="if(typeof openReportsTimeRevenueModal==='function')openReportsTimeRevenueModal();" title="Nhấn để xem Báo Cáo Doanh Thu Bán Hàng Chi Tiết">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTimeRevenueModal')" title="Nhấn để xem Báo Cáo Doanh Thu Bán Hàng Chi Tiết">
                 <div class="flex items-center justify-between mb-3">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-sm border border-emerald-100 shrink-0">
@@ -2964,19 +3054,13 @@
                     <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full uppercase tracking-wider">Live</span>
                 </div>
                 <div class="my-auto py-2">
-                    <div class="text-xl font-black text-slate-800 tracking-tight" id="hubMiniRevenueTotal">24.580.000 ₫</div>
-                    <div class="flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 mt-1">
-                        <i class="fa-solid fa-arrow-trend-up"></i>
-                        <span>+12.8% so với hôm qua</span>
+                    <div class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="revenueTrend" data-kpi-path="today" data-kpi-format="currency">Đang tải…</div>
+                    <div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 mt-1">
+                        <span>Hôm trước:</span>
+                        <span data-dashboard-kpi="revenueTrend" data-kpi-path="previousBusinessDay" data-kpi-format="currency">Đang tải…</span>
                     </div>
-                    <div class="flex items-end gap-1.5 h-10 mt-3 pt-1 border-t border-slate-100">
-                        <div class="flex-1 bg-slate-100 rounded-t h-[45%] group-hover:bg-emerald-200 transition" title="T2: 12tr"></div>
-                        <div class="flex-1 bg-slate-100 rounded-t h-[60%] group-hover:bg-emerald-200 transition" title="T3: 16tr"></div>
-                        <div class="flex-1 bg-slate-100 rounded-t h-[50%] group-hover:bg-emerald-200 transition" title="T4: 14tr"></div>
-                        <div class="flex-1 bg-slate-100 rounded-t h-[75%] group-hover:bg-emerald-200 transition" title="T5: 20tr"></div>
-                        <div class="flex-1 bg-slate-100 rounded-t h-[65%] group-hover:bg-emerald-200 transition" title="T6: 18tr"></div>
-                        <div class="flex-1 bg-slate-100 rounded-t h-[90%] group-hover:bg-emerald-300 transition" title="T7: 23tr"></div>
-                        <div class="flex-1 bg-emerald-600 rounded-t h-[100%]" title="Hôm nay: 24.58tr"></div>
+                    <div class="flex items-end gap-1.5 h-10 mt-3 pt-1 border-t border-slate-100" data-dashboard-kpi-chart="revenueTrend">
+                        <span class="text-[10px] text-slate-400">Đang tải xu hướng…</span>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -2988,7 +3072,7 @@
 
     function renderWidgetMarginMini() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-blue-400 transition shadow-sm group" onclick="if(typeof openReportsGrossMarginModal==='function')openReportsGrossMarginModal();" title="Nhấn để xem Báo Cáo Lãi Gộp & Biên Lợi Nhuận">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-blue-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsGrossMarginModal')" title="Nhấn để xem Báo Cáo Lãi Gộp & Biên Lợi Nhuận">
                 <div class="flex items-center justify-between mb-3">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center text-sm border border-blue-100 shrink-0">
@@ -3003,14 +3087,11 @@
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-slate-800 tracking-tight">31.4%</span>
-                        <span class="text-[11px] font-extrabold text-blue-600">Lãi gộp TB</span>
-                    </div>
-                    <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden my-2">
-                        <div class="bg-gradient-to-r from-blue-500 to-indigo-600 h-2.5 rounded-full" style="width: 68%;"></div>
+                        <span class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="grossMargin" data-kpi-path="grossMargin" data-kpi-format="currency">Đang tải…</span>
+                        <span class="text-[11px] font-extrabold text-blue-600">Lãi gộp hôm nay</span>
                     </div>
                     <div class="text-[11px] text-slate-600 font-semibold truncate mt-1">
-                        Top Lãi: <b class="text-blue-700 font-bold">Rượu Vang &amp; Phô Mai (42.5%)</b>
+                        Bao phủ giá vốn:                         <b class="text-blue-700 font-bold" data-dashboard-kpi="grossMargin" data-kpi-path="costCoverage" data-kpi-format="percent">Đang tải…</b>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3022,7 +3103,7 @@
 
     function renderWidgetTopProducts() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-amber-400 transition shadow-sm group" onclick="if(typeof openReportsTopProductsModal==='function')openReportsTopProductsModal();" title="Nhấn để xem Bảng Xếp Hạng Top Mặt Hàng Bán Chạy">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-amber-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTopProductsModal')" title="Nhấn để xem Bảng Xếp Hạng Top Mặt Hàng Bán Chạy">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-sm border border-amber-100 shrink-0">
@@ -3033,30 +3114,10 @@
                             <div class="text-[10px] text-slate-400">Sản phẩm bán chạy trong ngày</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full uppercase">Hot</span>
+                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase">Hôm nay</span>
                 </div>
-                <div class="space-y-1.5 my-auto text-xs py-1">
-                    <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100">
-                        <div class="flex items-center gap-2 truncate">
-                            <span class="w-4 h-4 rounded-full bg-amber-400 text-slate-900 font-black text-[9px] flex items-center justify-center shrink-0">1</span>
-                            <span class="truncate font-bold text-slate-800 text-[11px]">Baguette Nướng Nóng</span>
-                        </div>
-                        <span class="font-extrabold text-amber-700 text-[11px] shrink-0">142 cái</span>
-                    </div>
-                    <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100">
-                        <div class="flex items-center gap-2 truncate">
-                            <span class="w-4 h-4 rounded-full bg-slate-200 text-slate-700 font-black text-[9px] flex items-center justify-center shrink-0">2</span>
-                            <span class="truncate font-semibold text-slate-700 text-[11px]">Cà Phê Sữa Pha Máy</span>
-                        </div>
-                        <span class="font-bold text-slate-700 text-[11px] shrink-0">98 ly</span>
-                    </div>
-                    <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100">
-                        <div class="flex items-center gap-2 truncate">
-                            <span class="w-4 h-4 rounded-full bg-amber-100 text-amber-800 font-black text-[9px] flex items-center justify-center shrink-0">3</span>
-                            <span class="truncate font-semibold text-slate-700 text-[11px]">Phô Mai Brie Paysan</span>
-                        </div>
-                        <span class="font-bold text-slate-700 text-[11px] shrink-0">45 hộp</span>
-                    </div>
+                <div class="space-y-1.5 my-auto text-xs py-1" data-dashboard-kpi-list="bestSellers">
+                    <span class="text-[11px] text-slate-400">Đang tải dữ liệu hôm nay…</span>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
                     <span>Xem toàn bộ danh mục</span>
@@ -3067,7 +3128,7 @@
 
     function renderWidgetSlowStock() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-rose-400 transition shadow-sm group" onclick="if(typeof openReportsSlowInventoryModal==='function')openReportsSlowInventoryModal();" title="Nhấn để xem Báo Cáo Hàng Chậm Luân Chuyển">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-rose-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsSlowInventoryModal')" title="Nhấn để xem Báo Cáo Hàng Chậm Luân Chuyển">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-sm border border-rose-100 shrink-0">
@@ -3082,11 +3143,11 @@
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-rose-600 tracking-tight">18 SKU</span>
+                        <span class="text-xl font-black text-rose-600 tracking-tight" data-dashboard-kpi="slowInventory" data-kpi-path="itemCount">Đang tải…</span>
                         <span class="text-[11px] font-bold text-slate-500">Tồn &gt; 60 ngày</span>
                     </div>
                     <div class="p-2.5 bg-rose-50/60 rounded-xl border border-rose-100 text-xs font-semibold text-rose-900 mt-2">
-                        <i class="fa-solid fa-coins text-rose-600 mr-1.5"></i> Vốn tồn đọng: <b class="font-black text-rose-700">12.450.000 ₫</b>
+                        <i class="fa-solid fa-coins text-rose-600 mr-1.5"></i> Giá trị tồn chậm: <b class="font-black text-rose-700" data-dashboard-kpi="slowInventory" data-kpi-path="inventoryValue" data-kpi-format="currency">Đang tải…</b>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3098,7 +3159,7 @@
 
     function renderWidgetBranchComparison() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-cyan-400 transition shadow-sm group" onclick="if(typeof openReportsBranchComparisonModal==='function')openReportsBranchComparisonModal();" title="Nhấn để xem Báo Cáo Đối Soát Chi Nhánh">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-cyan-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsBranchComparisonModal')" title="Nhấn để xem Báo Cáo Đối Soát Chi Nhánh">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-sm border border-cyan-100 shrink-0">
@@ -3113,16 +3174,10 @@
                 </div>
                 <div class="my-auto py-2 space-y-2">
                     <div class="flex items-center justify-between text-xs font-bold">
-                        <span class="text-slate-700">Hà Nội: <b class="text-emerald-700">48%</b></span>
-                        <span class="text-slate-700">TP.HCM: <b class="text-cyan-700">52%</b></span>
+                        <span class="text-slate-700">Doanh thu hôm nay theo cửa hàng được cấp quyền</span>
                     </div>
-                    <div class="w-full flex h-2.5 rounded-full overflow-hidden bg-slate-100">
-                        <div class="bg-emerald-600 h-2.5" style="width: 48%;"></div>
-                        <div class="bg-cyan-600 h-2.5" style="width: 52%;"></div>
-                    </div>
-                    <div class="text-[11px] text-slate-500 font-semibold flex items-center justify-between pt-1">
-                        <span>HN: 18.2 tr ₫</span>
-                        <span>HCM: 19.8 tr ₫</span>
+                    <div class="space-y-1.5 text-[11px] text-slate-500 font-semibold pt-1" data-dashboard-kpi-list="branchComparison" data-kpi-path="stores" data-kpi-label="store" data-kpi-value="revenue" data-kpi-format="currency">
+                        Đang tải dữ liệu chi nhánh…
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3134,7 +3189,7 @@
 
     function renderWidgetCashFlow() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="if(typeof openAccountingCashBookModal==='function')openAccountingCashBookModal();" title="Nhấn để xem Sổ Quỹ Tiền Mặt (Mẫu S01-DN)">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingCashBookModal')" title="Nhấn để xem Sổ Quỹ Tiền Mặt (Mẫu S01-DN)">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-sm border border-emerald-100 shrink-0">
@@ -3149,10 +3204,10 @@
                 </div>
                 <div class="my-auto py-2">
                     <div class="text-[10px] font-bold text-slate-400 uppercase">TỒN QUỸ HIỆN TẠI</div>
-                    <div class="text-xl font-black text-emerald-700 tracking-tight mt-0.5">15.800.000 ₫</div>
+                    <div class="text-xl font-black text-emerald-700 tracking-tight mt-0.5" data-dashboard-kpi="cashBook" data-kpi-path="closingBalance" data-kpi-format="currency">Đang tải…</div>
                     <div class="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-100 text-[11px] font-bold">
-                        <div class="text-emerald-600"><i class="fa-solid fa-arrow-down mr-1"></i>Thu: +8.45tr</div>
-                        <div class="text-rose-600 text-right"><i class="fa-solid fa-arrow-up mr-1"></i>Chi: -2.10tr</div>
+                        <div class="text-emerald-600"><i class="fa-solid fa-arrow-down mr-1"></i>Thu: <span data-dashboard-kpi="cashBook" data-kpi-path="receiptsToday" data-kpi-format="currency">Đang tải…</span></div>
+                        <div class="text-rose-600 text-right"><i class="fa-solid fa-arrow-up mr-1"></i>Chi: <span data-dashboard-kpi="cashBook" data-kpi-path="paymentsToday" data-kpi-format="currency">Đang tải…</span></div>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3164,7 +3219,7 @@
 
     function renderWidgetDailyPnL() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-indigo-400 transition shadow-sm group" onclick="if(typeof openAccountingDailyFinancialsModal==='function')openAccountingDailyFinancialsModal();" title="Nhấn để xem Báo Cáo Tài Chính Ngày">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-indigo-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingDailyFinancialsModal')" title="Nhấn để xem Báo Cáo Tài Chính Ngày">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-sm border border-indigo-100 shrink-0">
@@ -3179,11 +3234,11 @@
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-indigo-900 tracking-tight">10.330.000 ₫</span>
+                        <span class="text-xl font-black text-indigo-900 tracking-tight" data-dashboard-kpi="dailyPnl">Đang tải…</span>
                         <span class="text-[11px] font-extrabold text-indigo-600">Lãi ròng ngày</span>
                     </div>
                     <p class="text-[11px] text-slate-600 font-semibold mt-1">
-                        Doanh số thực thu: <b class="text-slate-800">32.900.000 ₫</b> (Biên 31.4%)
+                        Chỉ hiển thị khi có đủ giá vốn và chi phí đã ghi sổ theo chi nhánh.
                     </p>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3195,7 +3250,7 @@
 
     function renderWidgetDetentionKPI() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-teal-400 transition shadow-sm group" onclick="if(typeof openDetentionReportWorkspace==='function')openDetentionReportWorkspace();" title="Nhấn để mở Phân hệ Detention Report">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-teal-400 transition shadow-sm group" onclick="dashboardOpenTarget('openDetentionReportWorkspace')" title="Nhấn để mở Phân hệ Detention Report">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center text-sm border border-teal-100 shrink-0">
@@ -3210,11 +3265,11 @@
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-teal-700 tracking-tight">94.2%</span>
-                        <span class="text-[11px] font-extrabold text-emerald-600">ĐẠT CHUẨN</span>
+                        <span class="text-xl font-black text-teal-700 tracking-tight" data-dashboard-kpi="detention">Đang tải…</span>
+                        <span class="text-[11px] font-extrabold text-slate-600">Theo chi nhánh</span>
                     </div>
                     <p class="text-[11px] text-slate-600 font-semibold mt-1">
-                        Tất cả 18 cửa hàng: <b class="text-slate-800">Đã cập nhật Onhand &amp; Sale</b>
+                        Dữ liệu chỉ hiển thị khi nguồn tồn kho và doanh số được xác thực theo chi nhánh.
                     </p>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
@@ -3262,7 +3317,7 @@
             icon: 'fa-chart-pie',
             badge: 'CHỈ SỐ',
             badgeColor: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-            description: 'Vòng tròn tiến độ 90% Marketing / Nghiên cứu & 65% Typography / Nhãn giá (Image 2).',
+            description: 'Hiển thị trạng thái khi có dữ liệu tiến độ đã xác minh.',
             render: renderWidgetGaugesPerformance
         },
         {
@@ -3500,13 +3555,13 @@
         });
 
         container.innerHTML = html;
+        if (dashboardKpiLastResult) applyDashboardKpis_(dashboardKpiLastResult);
 
         // Immediately populate inner dynamic states
         try {
             if (activeIds.includes('today_tasks') && typeof renderHubTasks === 'function') renderHubTasks();
             if (activeIds.includes('calendar_timeline') && typeof renderHubCalendar === 'function') renderHubCalendar();
             if (activeIds.includes('assignments') && typeof renderHubAssignments === 'function') renderHubAssignments();
-            if (activeIds.includes('notifications') && typeof updateHubProductCounts === 'function') updateHubProductCounts();
         } catch (err) {
             console.warn('Error populating widget inner states:', err);
         }
@@ -4148,14 +4203,7 @@
 
     // REPORT 6: SHIFT HANDOVER
     function openHubShiftHandoverReport() {
-        let totalRev = 0;
-        if (typeof tableData !== 'undefined' && Array.isArray(tableData)) {
-            tableData.forEach(r => totalRev += (Number(r.total) || Number(r.subtotal) || 0));
-        }
-        const cashEl = document.getElementById('hubHandoverCash');
-        if (cashEl) {
-            cashEl.innerText = totalRev > 0 ? (totalRev.toLocaleString('vi-VN') + ' ₫') : '2,000,000 ₫ (Tiền mặt khởi tạo)';
-        }
+        loadDashboardKpis(false);
         const m = document.getElementById('hubShiftHandoverReportModal');
         if (m) m.style.display = 'flex';
     }
@@ -4166,13 +4214,13 @@
         if (m) m.style.display = 'flex';
     }
 
-    // REPORT 8: MARKETING & LOYALTY RESEARCH (GAUGE 1 - 90%)
+    // REPORT 8: MARKETING & LOYALTY RESEARCH
     function openHubMarketingResearchReport() {
         const m = document.getElementById('hubMarketingResearchReportModal');
         if (m) m.style.display = 'flex';
     }
 
-    // REPORT 9: TYPOGRAPHY & PRICE TAG AUDIT (GAUGE 2 - 65%)
+    // REPORT 9: TYPOGRAPHY & PRICE TAG AUDIT
     function openHubTypographyAuditReport() {
         const m = document.getElementById('hubTypographyAuditReportModal');
         if (m) m.style.display = 'flex';
@@ -4208,11 +4256,13 @@
 
     function hubConfirmReschedule() {
         const sel = document.getElementById('hubRescheduleSelect');
-        if (sel) {
-            const val = sel.value;
-            const dateEl = document.getElementById('hubMeetingDate');
-            if (dateEl) dateEl.innerText = val;
+        if (!sel || !sel.value) {
+            if (typeof showToast === 'function') showToast('Hãy chọn thời gian trước khi xác nhận.', 'error');
+            return;
         }
+        const val = new Date(sel.value).toLocaleString('vi-VN');
+        const dateEl = document.getElementById('hubMeetingDate');
+        if (dateEl) dateEl.innerText = val;
         closeHubModal('hubRescheduleModal');
         if (typeof showToast === 'function') {
             showToast('Đã dời lịch họp thành công!', 'success');

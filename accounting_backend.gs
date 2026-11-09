@@ -593,93 +593,15 @@ function accountingSaveBankStatement(payload, token) {
  */
 function accountingGetDailyPnl(token) {
   try {
-    var spreadsheet = getAccountingSpreadsheet_();
-    var todayRevenue = 0;
-    var monthRevenue = 0;
-    var todayCogs = 0;
-    var monthCogs = 0;
-    var todayExpenses = 0;
-    var monthExpenses = 0;
-
-    var todayStr = new Date().toISOString().split('T')[0];
-    var thisMonthStr = todayStr.slice(0, 7);
-
-    // 1. Quét InvoiceLog (Bán lẻ)
-    var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
-    if (invSheet && invSheet.getLastRow() > 1) {
-      var invData = invSheet.getDataRange().getValues();
-      var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
-      var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') : invHeaders.indexOf('GrandTotal');
-      var dateIdx = invHeaders.indexOf('Timestamp') !== -1 ? invHeaders.indexOf('Timestamp') : invHeaders.indexOf('Date');
-
-      for (var i = 1; i < invData.length; i++) {
-        var rowTotal = Number(invData[i][totalIdx]) || 0;
-        var rowDate = String(invData[i][dateIdx] || '');
-        if (rowDate.includes(todayStr)) {
-          todayRevenue += rowTotal;
-          todayCogs += Math.round(rowTotal * 0.65);
-        }
-        if (rowDate.includes(thisMonthStr)) {
-          monthRevenue += rowTotal;
-          monthCogs += Math.round(rowTotal * 0.65);
-        }
-      }
+    if (typeof purchaseRequireActor_ !== 'function') {
+      return accountingResult_(false, 'UNAVAILABLE', 'Chưa thể xác thực quyền truy cập báo cáo P&L.');
     }
-
-    // 2. Quét SalesOrders (B2B)
-    var soSheet = spreadsheet.getSheetByName('SalesOrders');
-    if (soSheet && soSheet.getLastRow() > 1) {
-      var soData = soSheet.getDataRange().getValues();
-      var soHeaders = soData[0].map(function(h) { return String(h || '').trim(); });
-      var soTotalIdx = soHeaders.indexOf('GrandTotal');
-      var soDateIdx = soHeaders.indexOf('OrderDate');
-      for (var j = 1; j < soData.length; j++) {
-        var sTotal = Number(soData[j][soTotalIdx]) || 0;
-        var sDate = String(soData[j][soDateIdx] || '');
-        if (sDate.includes(todayStr)) {
-          todayRevenue += sTotal;
-          todayCogs += Math.round(sTotal * 0.65);
-        }
-        if (sDate.includes(thisMonthStr)) {
-          monthRevenue += sTotal;
-          monthCogs += Math.round(sTotal * 0.65);
-        }
-      }
-    }
-
-    // 3. Quét AccountingPayments (Chi phí)
-    var paySheet = spreadsheet.getSheetByName('AccountingPayments');
-    if (paySheet && paySheet.getLastRow() > 1) {
-      var payData = paySheet.getDataRange().getValues();
-      var payHeaders = payData[0].map(function(h) { return String(h || '').trim(); });
-      var pAmtIdx = payHeaders.indexOf('Amount');
-      var pDateIdx = payHeaders.indexOf('Date');
-      for (var k = 1; k < payData.length; k++) {
-        var pAmt = Number(payData[k][pAmtIdx]) || 0;
-        var pDate = String(payData[k][pDateIdx] || '');
-        if (pDate.includes(todayStr)) todayExpenses += pAmt;
-        if (pDate.includes(thisMonthStr)) monthExpenses += pAmt;
-      }
-    }
-
-    var grossProfitToday = todayRevenue - todayCogs;
-    var grossProfitMonth = monthRevenue - monthCogs;
-
-    var netProfitToday = grossProfitToday - todayExpenses;
-    var netProfitMonth = grossProfitMonth - monthExpenses;
-
-    var pnlRows = [
-      { code: '01', title: '1. Doanh thu bán hàng và cung cấp dịch vụ', desc: 'TK 511 (Gồm bán lẻ POS + bán sỉ B2B)', today: todayRevenue, month: monthRevenue, ratio: '100.0%' },
-      { code: '02', title: '2. Các khoản giảm trừ doanh thu', desc: 'TK 521 (Chiết khấu thương mại, giảm giá, hoàn trả)', today: Math.round(todayRevenue * 0.02), month: Math.round(monthRevenue * 0.02), ratio: '2.0%' },
-      { code: '10', title: '3. Doanh thu thuần (Mã 10 = Mã 01 - Mã 02)', desc: 'Doanh thu thuần thực tế sau giảm trừ', today: Math.round(todayRevenue * 0.98), month: Math.round(monthRevenue * 0.98), ratio: '98.0%' },
-      { code: '11', title: '4. Giá vốn hàng bán (COGS)', desc: 'TK 632 (Trị giá vốn xuất kho theo phương pháp FIFO)', today: todayCogs, month: monthCogs, ratio: todayRevenue > 0 ? (Math.round(todayCogs / todayRevenue * 1000) / 10) + '%' : '65.0%' },
-      { code: '20', title: '5. Lợi nhuận gộp về bán hàng (Mã 20 = Mã 10 - Mã 11)', desc: 'Lãi gộp kinh doanh chuỗi siêu thị', today: grossProfitToday, month: grossProfitMonth, ratio: todayRevenue > 0 ? (Math.round(grossProfitToday / todayRevenue * 1000) / 10) + '%' : '33.0%' },
-      { code: '21', title: '6. Chi phí bán hàng & Tiếp thị', desc: 'TK 641 (Khuyến mãi, bao bì, đóng gói quà Tết)', today: Math.round(todayExpenses * 0.4), month: Math.round(monthExpenses * 0.4), ratio: '4.0%' },
-      { code: '22', title: '7. Chi phí quản lý doanh nghiệp & Cửa hàng', desc: 'TK 642 (Tiền điện, nước, mặt bằng, lương ca trực)', today: Math.round(todayExpenses * 0.6), month: Math.round(monthExpenses * 0.6), ratio: '6.0%' },
-      { code: '30', title: '8. LỢI NHUẬN THUẦN TỪ HOẠT ĐỘNG KINH DOANH', desc: 'Mã 30 = Mã 20 - Mã 21 - Mã 22', today: netProfitToday, month: netProfitMonth, ratio: todayRevenue > 0 ? (Math.round(netProfitToday / todayRevenue * 1000) / 10) + '%' : '23.0%' }
-    ];
-
-    return accountingResult_(true, 'OK', 'Tải báo cáo P&L thành công.', pnlRows);
+    purchaseRequireActor_(token);
+    return accountingResult_(
+      false,
+      'UNAVAILABLE',
+      'Chưa thể lập P&L đáng tin cậy: chưa có dữ liệu giá vốn thực tế, khoản giảm trừ đã hạch toán và chi phí đã phân loại theo chi nhánh.'
+    );
   } catch (e) {
     return accountingResult_(false, 'ERROR', 'Lỗi tính toán P&L: ' + e.message, []);
   }
@@ -1082,4 +1004,3 @@ function accountingGetTrialBalance(year, period, token) {
     return accountingResult_(false, 'ERROR', 'Lỗi tải Bảng cân đối phát sinh: ' + e.message, null);
   }
 }
-

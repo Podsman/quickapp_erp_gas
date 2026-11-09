@@ -242,7 +242,7 @@ test('purchase, expiry, delivery, movement scripts parse and support PO code mat
 
     // PO product matching supports minified productCache schema { i, b, v, u, t, pHCM }
     assert.match(purchaseScript, /function findProductForPo\(rawCode\)/);
-    assert.match(purchaseScript, /function extractPoProductFields\(found, fallbackCode\)/);
+    assert.match(purchaseScript, /function extractPoProductFields\(found,\s*fallbackCode,\s*targetWarehouse\)/);
     assert.match(purchaseScript, /function onPoItemCodeInput\(input\)/);
 
     // Dashboard Hub Favorites Dropdown replaces Collaborate and share
@@ -747,11 +747,21 @@ test('Today tasks widget isolates tasks by store and provides swipe-to-delete ma
     vm.createContext(taskContext);
     vm.runInContext(match[0], taskContext);
 
-    // Initial state: default store is RGSTBP
-    assert.equal(taskContext.getActiveStoreForTasks(), 'RGSTBP');
-    const rgstbpTasks = taskContext.getStoredTasks(true);
-    assert.ok(rgstbpTasks.length >= 3);
-    assert.ok(rgstbpTasks.every(t => t.store === 'RGSTBP'));
+    // Missing store selection and fresh storage must not seed sample business tasks.
+    assert.equal(taskContext.getActiveStoreForTasks(), '');
+    assert.deepEqual(Array.from(taskContext.getStoredTasks(true)), []);
+    taskContext.window.currentUserStore = 'RGSTBP';
+    const rgstbpTasks = taskContext.getAllStoredTasks();
+    rgstbpTasks.push({
+        id: 1,
+        title: 'Kiểm kê hàng tại RGSTBP',
+        time: '01h 00m',
+        progress: 10,
+        sub: 'Công việc đã nhập',
+        store: 'RGSTBP'
+    });
+    taskContext.localStorage.setItem('quickapp_hub_tasks', JSON.stringify(rgstbpTasks));
+    assert.equal(taskContext.getStoredTasks(true).length, 1);
 
     // Render for RGSTBP: verify swipe elements are generated
     taskContext.renderHubTasks();
@@ -791,7 +801,7 @@ test('Today tasks widget isolates tasks by store and provides swipe-to-delete ma
     const rgstbpCheck = taskContext.getStoredTasks(true);
     assert.ok(!rgstbpCheck.some(t => t.id === 9999));
 
-    // Delete task 1 from RGSTBP
+    // Delete the user-created task for RGSTBP.
     taskContext.hubDeleteTask(1);
     const afterDelete = taskContext.getStoredTasks(true);
     assert.ok(!afterDelete.some(t => t.id === 1));

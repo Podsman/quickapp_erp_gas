@@ -71,7 +71,7 @@ function reportsGetRevenueByTime(filterType, token) {
           posRevenue: 0,
           b2bRevenue: 0,
           total: 0,
-          growth: '+0.0% ↗'
+          growth: null
         };
       }
       return periodsMap[key];
@@ -82,12 +82,21 @@ function reportsGetRevenueByTime(filterType, token) {
     if (invSheet && invSheet.getLastRow() > 1) {
       var invData = invSheet.getDataRange().getValues();
       var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
-      var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') : (invHeaders.indexOf('TotalAmount') !== -1 ? invHeaders.indexOf('TotalAmount') : invHeaders.indexOf('GrandTotal'));
+      var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') :
+        (invHeaders.indexOf('TotalAmount') !== -1 ? invHeaders.indexOf('TotalAmount') :
+          (invHeaders.indexOf('GrandTotal') !== -1 ? invHeaders.indexOf('GrandTotal') : invHeaders.indexOf('Grand Total')));
       var dateIdx = invHeaders.indexOf('Timestamp') !== -1 ? invHeaders.indexOf('Timestamp') : invHeaders.indexOf('Date');
+      if (totalIdx < 0 || dateIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: InvoiceLog thiếu doanh thu hoặc ngày.');
+      }
 
       for (var i = 1; i < invData.length; i++) {
-        var total = Number(invData[i][totalIdx]) || 0;
+        var total = Number(invData[i][totalIdx]);
+        if (invData[i][totalIdx] === '' || !isFinite(total) || total < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: InvoiceLog có doanh thu không hợp lệ.');
+        }
         var pKey = formatDateKey(invData[i][dateIdx]);
+        if (pKey === 'Khác') throw new Error('DASHBOARD_DATA_INVALID: InvoiceLog có ngày không hợp lệ.');
         var p = ensurePeriod(pKey);
         p.orders++;
         p.posRevenue += total;
@@ -102,10 +111,19 @@ function reportsGetRevenueByTime(filterType, token) {
       var soHeaders = soData[0].map(function(h) { return String(h || '').trim(); });
       var soTotalIdx = soHeaders.indexOf('GrandTotal');
       var soDateIdx = soHeaders.indexOf('OrderDate');
+      var soStatusIdx = soHeaders.indexOf('Status');
+      if (soTotalIdx < 0 || soDateIdx < 0 || soStatusIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: SalesOrders thiếu doanh thu, ngày hoặc trạng thái.');
+      }
 
       for (var j = 1; j < soData.length; j++) {
-        var b2bTotal = Number(soData[j][soTotalIdx]) || 0;
+        if (String(soData[j][soStatusIdx] || '').trim().toUpperCase() !== 'COMPLETED') continue;
+        var b2bTotal = Number(soData[j][soTotalIdx]);
+        if (soData[j][soTotalIdx] === '' || !isFinite(b2bTotal) || b2bTotal < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: SalesOrders có doanh thu không hợp lệ.');
+        }
         var pKeySo = formatDateKey(soData[j][soDateIdx]);
+        if (pKeySo === 'Khác') throw new Error('DASHBOARD_DATA_INVALID: SalesOrders có ngày không hợp lệ.');
         var pSo = ensurePeriod(pKeySo);
         pSo.orders++;
         pSo.b2bRevenue += b2bTotal;
@@ -121,12 +139,7 @@ function reportsGetRevenueByTime(filterType, token) {
     list.forEach(function(item, idx) {
       grandTotalRevenue += item.total;
       totalOrders += item.orders;
-      if (idx > 0 && list[idx - 1].total > 0) {
-        var diff = (item.total - list[idx - 1].total) / list[idx - 1].total * 100;
-        item.growth = (diff >= 0 ? '+' : '') + (Math.round(diff * 10) / 10) + '% ' + (diff >= 0 ? '↗' : '↘');
-      } else {
-        item.growth = '+12.5% ↗';
-      }
+      item.growth = null;
     });
 
     var aov = totalOrders > 0 ? Math.round(grandTotalRevenue / totalOrders) : 0;
@@ -134,7 +147,7 @@ function reportsGetRevenueByTime(filterType, token) {
       totalRevenue: grandTotalRevenue,
       totalOrders: totalOrders,
       aov: aov,
-      growth: '+18.5% ↗'
+      growth: null
     };
 
     return reportsResult_(true, 'OK', 'Tải báo cáo doanh thu thành công.', {
@@ -161,11 +174,17 @@ function reportsGetGrossMargin(token) {
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var pData = prodSheet.getDataRange().getValues();
       var pHeaders = pData[0].map(function(h) { return String(h || '').trim(); });
-      var idIdx = pHeaders.indexOf('i') !== -1 ? pHeaders.indexOf('i') : pHeaders.indexOf('Mã sản phẩm');
-      var nameIdx = pHeaders.indexOf('v') !== -1 ? pHeaders.indexOf('v') : pHeaders.indexOf('Tên sản phẩm');
-      var catIdx = pHeaders.indexOf('c2') !== -1 ? pHeaders.indexOf('c2') : pHeaders.indexOf('Nhóm hàng');
-      var priceIdx = pHeaders.indexOf('pHN') !== -1 ? pHeaders.indexOf('pHN') : pHeaders.indexOf('Giá bán');
-      var costIdx = pHeaders.indexOf('wHN') !== -1 ? pHeaders.indexOf('wHN') : pHeaders.indexOf('Giá vốn');
+      var idIdx = pHeaders.indexOf('i') !== -1 ? pHeaders.indexOf('i') :
+        (pHeaders.indexOf('Mã sản phẩm') !== -1 ? pHeaders.indexOf('Mã sản phẩm') : pHeaders.indexOf('ItemCode'));
+      var nameIdx = pHeaders.indexOf('v') !== -1 ? pHeaders.indexOf('v') :
+        (pHeaders.indexOf('Tên sản phẩm') !== -1 ? pHeaders.indexOf('Tên sản phẩm') : pHeaders.indexOf('ItemName'));
+      var catIdx = pHeaders.indexOf('c2') !== -1 ? pHeaders.indexOf('c2') :
+        (pHeaders.indexOf('Nhóm hàng') !== -1 ? pHeaders.indexOf('Nhóm hàng') : pHeaders.indexOf('Category'));
+      var priceIdx = pHeaders.indexOf('pHN') !== -1 ? pHeaders.indexOf('pHN') :
+        (pHeaders.indexOf('Giá bán') !== -1 ? pHeaders.indexOf('Giá bán') : pHeaders.indexOf('PriceHN'));
+      var costIdx = pHeaders.indexOf('wHN') !== -1 ? pHeaders.indexOf('wHN') :
+        (pHeaders.indexOf('Giá vốn') !== -1 ? pHeaders.indexOf('Giá vốn') : pHeaders.indexOf('CostPrice'));
+      if (idIdx < 0 || costIdx < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: Query result thiếu mã hàng hoặc giá vốn thực tế.');
 
       for (var p = 1; p < pData.length; p++) {
         var sku = String(pData[p][idIdx] || '').trim();
@@ -174,7 +193,7 @@ function reportsGetGrossMargin(token) {
             name: String(pData[p][nameIdx] || sku),
             cat: String(pData[p][catIdx] || 'Thực phẩm'),
             price: Number(pData[p][priceIdx]) || 0,
-            cogs: Number(pData[p][costIdx]) || Math.round((Number(pData[p][priceIdx]) || 100000) * 0.65)
+            cogs: pData[p][costIdx] === '' || pData[p][costIdx] == null ? null : Number(pData[p][costIdx])
           };
         }
       }
@@ -185,13 +204,17 @@ function reportsGetGrossMargin(token) {
     if (invSheet && invSheet.getLastRow() > 1) {
       var invData = invSheet.getDataRange().getValues();
       var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
-      var itemsIdx = invHeaders.indexOf('Items') !== -1 ? invHeaders.indexOf('Items') : invHeaders.indexOf('Chi tiết');
+      var itemsIdx = invHeaders.indexOf('Items') !== -1 ? invHeaders.indexOf('Items') :
+        (invHeaders.indexOf('Chi tiết') !== -1 ? invHeaders.indexOf('Chi tiết') : invHeaders.indexOf('ItemsJson'));
+      if (itemsIdx < 0) throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: InvoiceLog thiếu chi tiết mặt hàng.');
 
       for (var i = 1; i < invData.length; i++) {
         var rawItems = invData[i][itemsIdx];
         var parsed = [];
         if (typeof rawItems === 'string') {
-          try { parsed = JSON.parse(rawItems); } catch (e) {}
+          try { parsed = JSON.parse(rawItems); } catch (e) {
+            throw new Error('DASHBOARD_DATA_INVALID: InvoiceLog có chi tiết mặt hàng không phải JSON hợp lệ.');
+          }
         } else if (Array.isArray(rawItems)) {
           parsed = rawItems;
         }
@@ -201,7 +224,7 @@ function reportsGetGrossMargin(token) {
             var s = String(it.code || it.i || '').trim();
             if (!s) return;
             if (!productMap[s]) {
-              var info = costPriceMap[s] || { name: it.name || s, cat: 'Hàng nhập khẩu', cogs: (Number(it.unitPrice || it.p) || 100000) * 0.65 };
+              var info = costPriceMap[s] || { name: it.name || s, cat: 'Hàng nhập khẩu', cogs: null };
               productMap[s] = {
                 sku: s,
                 name: info.name,
@@ -213,10 +236,19 @@ function reportsGetGrossMargin(token) {
                 pct: 0
               };
             }
-            var q = Number(it.quantity || it.q) || 1;
-            var rev = Number(it.totalAmount || it.amount) || (q * (Number(it.unitPrice || it.p) || 0));
-            var unitCogs = costPriceMap[s] ? costPriceMap[s].cogs : (rev / q * 0.65);
-            var lineCogs = Math.round(unitCogs * q);
+            var rawQuantity = it.quantity !== undefined ? it.quantity : (it.q !== undefined ? it.q : it.qty);
+            var rawRevenue = it.totalAmount !== undefined ? it.totalAmount :
+              (it.amount !== undefined ? it.amount :
+                (it.total !== undefined ? it.total : Number(rawQuantity) * Number(it.unitPrice || it.price || it.p)));
+            var q = Number(rawQuantity);
+            var rev = Number(rawRevenue);
+            if (!isFinite(q) || q <= 0 || !isFinite(rev) || rev < 0) {
+              throw new Error('DASHBOARD_DATA_INVALID: InvoiceLog có số lượng hoặc doanh thu không hợp lệ cho mặt hàng ' + s + '.');
+            }
+            if (!costPriceMap[s] || costPriceMap[s].cogs === null || !isFinite(costPriceMap[s].cogs) || costPriceMap[s].cogs < 0) {
+              throw new Error('DASHBOARD_DATA_INVALID: Thiếu giá vốn thực tế cho mặt hàng ' + s + '.');
+            }
+            var lineCogs = Math.round(costPriceMap[s].cogs * q);
 
             productMap[s].qty += q;
             productMap[s].revenue += rev;
@@ -231,16 +263,38 @@ function reportsGetGrossMargin(token) {
     if (soLineSheet && soLineSheet.getLastRow() > 1) {
       var solData = soLineSheet.getDataRange().getValues();
       var solHeaders = solData[0].map(function(h) { return String(h || '').trim(); });
+      var orderIdIdx = solHeaders.indexOf('OrderId');
       var cIdx = solHeaders.indexOf('ItemCode');
       var nIdx = solHeaders.indexOf('ItemName');
       var qIdx = solHeaders.indexOf('Quantity');
       var tIdx = solHeaders.indexOf('TotalAmount');
+      if (orderIdIdx < 0 || cIdx < 0 || qIdx < 0 || tIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: SalesOrderLines thiếu mã đơn, mã hàng, số lượng hoặc doanh thu.');
+      }
+      var completedOrders = {};
+      var ordersSheet = spreadsheet.getSheetByName('SalesOrders');
+      if (!ordersSheet || ordersSheet.getLastRow() < 1) {
+        throw new Error('DASHBOARD_SOURCE_UNAVAILABLE: Không thể xác minh trạng thái đơn B2B.');
+      }
+      var ordersData = ordersSheet.getDataRange().getValues();
+      var ordersHeaders = ordersData[0].map(function(h) { return String(h || '').trim(); });
+      var orderKeyIdx = ordersHeaders.indexOf('OrderId');
+      var statusIdx = ordersHeaders.indexOf('Status');
+      if (orderKeyIdx < 0 || statusIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: SalesOrders thiếu mã đơn hoặc trạng thái.');
+      }
+      for (var orderRow = 1; orderRow < ordersData.length; orderRow++) {
+        if (String(ordersData[orderRow][statusIdx] || '').trim().toUpperCase() === 'COMPLETED') {
+          completedOrders[String(ordersData[orderRow][orderKeyIdx] || '').trim()] = true;
+        }
+      }
 
       for (var k = 1; k < solData.length; k++) {
+        if (!completedOrders[String(solData[k][orderIdIdx] || '').trim()]) continue;
         var sCode = String(solData[k][cIdx] || '').trim();
         if (!sCode) continue;
         if (!productMap[sCode]) {
-          var sInfo = costPriceMap[sCode] || { name: String(solData[k][nIdx] || sCode), cat: 'Sỉ B2B', cogs: 50000 };
+          var sInfo = costPriceMap[sCode] || { name: String(solData[k][nIdx] || sCode), cat: 'Sỉ B2B', cogs: null };
           productMap[sCode] = {
             sku: sCode,
             name: sInfo.name,
@@ -252,10 +306,15 @@ function reportsGetGrossMargin(token) {
             pct: 0
           };
         }
-        var sQ = Number(solData[k][qIdx]) || 1;
-        var sRev = Number(solData[k][tIdx]) || 0;
-        var sUnitCogs = costPriceMap[sCode] ? costPriceMap[sCode].cogs : (sRev / (sQ || 1) * 0.65);
-        var sLineCogs = Math.round(sUnitCogs * sQ);
+        var sQ = Number(solData[k][qIdx]);
+        var sRev = Number(solData[k][tIdx]);
+        if (!isFinite(sQ) || sQ <= 0 || !isFinite(sRev) || sRev < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: SalesOrderLines có số lượng hoặc doanh thu không hợp lệ.');
+        }
+        if (!costPriceMap[sCode] || costPriceMap[sCode].cogs === null || !isFinite(costPriceMap[sCode].cogs) || costPriceMap[sCode].cogs < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: Thiếu giá vốn thực tế cho mặt hàng ' + sCode + '.');
+        }
+        var sLineCogs = Math.round(costPriceMap[sCode].cogs * sQ);
 
         productMap[sCode].qty += sQ;
         productMap[sCode].revenue += sRev;
@@ -289,7 +348,8 @@ function reportsGetGrossMargin(token) {
       }
     });
   } catch (e) {
-    return reportsResult_(false, 'ERROR', 'Lỗi tải báo cáo lãi gộp: ' + e.message, { items: [], kpis: {} });
+    var code = String(e && e.message || e).indexOf('DASHBOARD_') === 0 ? 'UNAVAILABLE' : 'ERROR';
+    return reportsResult_(false, code, 'Không thể xác minh báo cáo lãi gộp: ' + (e.message || e), { items: [], kpis: {} });
   }
 }
 
@@ -303,6 +363,10 @@ function reportsGetTopProducts(limit, token) {
       limit = 20;
     }
     var marginRes = reportsGetGrossMargin(token);
+    if (!marginRes || !marginRes.success) {
+      return reportsResult_(false, marginRes && marginRes.code || 'UNAVAILABLE',
+        marginRes && marginRes.message || 'Không thể xác minh dữ liệu bán hàng.', []);
+    }
     var items = marginRes.data && marginRes.data.items ? marginRes.data.items : [];
     items.sort(function(a, b) { return b.qty - a.qty; });
 
@@ -766,4 +830,3 @@ function reportsGetInventoryTurnover(token) {
     return reportsResult_(false, 'ERROR', 'Lỗi tải vòng quay tồn kho: ' + e.message, {});
   }
 }
-

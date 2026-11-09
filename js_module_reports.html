@@ -93,7 +93,7 @@
         if (document.getElementById('reportsRevKpiTotal')) document.getElementById('reportsRevKpiTotal').innerText = fmtVND(kpis.totalRevenue);
         if (document.getElementById('reportsRevKpiOrders')) document.getElementById('reportsRevKpiOrders').innerText = (kpis.totalOrders || 0).toLocaleString() + ' đơn';
         if (document.getElementById('reportsRevKpiAov')) document.getElementById('reportsRevKpiAov').innerText = fmtVND(kpis.aov);
-        if (document.getElementById('reportsRevKpiGrowth')) document.getElementById('reportsRevKpiGrowth').innerText = kpis.growth || '+0.0% ↗';
+        if (document.getElementById('reportsRevKpiGrowth')) document.getElementById('reportsRevKpiGrowth').innerText = kpis.growth || '—';
     }
 
     function renderRevenueTimeTable() {
@@ -110,7 +110,7 @@
                 <td class="p-3 text-right font-mono text-emerald-700 font-semibold">${fmtVND(r.posRevenue)}</td>
                 <td class="p-3 text-right font-mono text-blue-700 font-semibold">${fmtVND(r.b2bRevenue)}</td>
                 <td class="p-3 text-right font-mono font-black text-slate-800">${fmtVND(r.total)}</td>
-                <td class="p-3 text-center font-bold text-emerald-600">${r.growth || '+0.0%'}</td>
+                <td class="p-3 text-center font-bold text-slate-500">${r.growth || '—'}</td>
             </tr>
         `).join('');
     }
@@ -136,12 +136,25 @@
         const tbody = document.getElementById('reportsGrossMarginTableBody');
         if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tính toán giá vốn COGS và lãi gộp từng mặt hàng...</td></tr>`;
 
+        const showUnavailable = message => {
+            grossMarginData = [];
+            updateGrossMarginKpis(null);
+            if (!tbody) return;
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 8;
+            cell.className = 'text-center py-8 text-amber-700';
+            cell.textContent = message;
+            row.appendChild(cell);
+            tbody.replaceChildren(row);
+        };
+
         if (isReportsBackendMode()) {
             const token = getReportsSessionToken();
             google.script.run
                 .withSuccessHandler(res => {
                     if (!res || !res.success) {
-                        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải lãi gộp.'}</td></tr>`;
+                        showUnavailable(res?.message || 'Chưa thể xác minh dữ liệu giá vốn thực tế.');
                         return;
                     }
                     grossMarginData = res.data && res.data.items ? res.data.items : [];
@@ -149,7 +162,7 @@
                     renderGrossMarginTable();
                 })
                 .withFailureHandler(err => {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-rose-500">Lỗi kết nối máy chủ: ${err?.message || err}</td></tr>`;
+                    showUnavailable('Lỗi kết nối máy chủ: ' + (err?.message || err));
                 })
                 .reportsGetGrossMargin(token);
             return;

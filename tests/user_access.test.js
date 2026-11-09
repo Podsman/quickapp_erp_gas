@@ -171,6 +171,7 @@ function createHarness() {
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'dashboard_backend.gs'), 'utf8'), context);
     return {
         context,
         spreadsheet,
@@ -524,6 +525,108 @@ test('export completion and BOM management enforce server session and branch/rol
     assert.equal(context.saveBOMItem(managerToken, 'PARENT', 'CHILD', 1).length, 1);
     assert.equal(context.deleteBOMItem(managerToken, 'PARENT', 'CHILD').length, 0);
     assert.equal(context.getDashboardStats('', 'ALL').success, false);
+});
+
+test('dashboard KPIs read live store-scoped data and reject unauthorized stores', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const invoice = spreadsheet.insertSheet('InvoiceLog');
+    invoice.appendRow(['Invoice ID', 'Date', 'Store', 'Grand Total', 'Details']);
+    const today = new Date();
+    invoice.appendRow(['INV-1', today, 'RGSTBP', 120, JSON.stringify([{ code: 'SKU-1', name: 'One', q: 2, total: 120 }])]);
+    invoice.appendRow(['INV-2', today, 'RGSHN', 900, JSON.stringify([{ code: 'SKU-2', name: 'Two', q: 9, total: 900 }])]);
+
+    const sales = spreadsheet.insertSheet('SalesOrders');
+    sales.appendRow(['OrderId', 'OrderDate', 'Branch', 'GrandTotal', 'Status']);
+    sales.appendRow(['SO-1', today, 'RGSTBP', 80, 'COMPLETED']);
+    sales.appendRow(['SO-2', today, 'RGSTBP', 500, 'CANCELLED']);
+
+    const lines = spreadsheet.insertSheet('SalesOrderLines');
+    lines.appendRow(['OrderId', 'ItemCode', 'ItemName', 'Quantity', 'TotalAmount']);
+    lines.appendRow(['SO-1', 'SKU-1', 'One', 1, 80]);
+
+    const master = spreadsheet.insertSheet('Query result');
+    master.appendRow(['i', 'wHN']);
+    master.appendRow(['SKU-1', 40]);
+
+    const result = context.getDashboardKpis(token, 'RGSTBP');
+    assert.equal(result.success, true);
+    assert.equal(result.store, 'RGSTBP');
+    assert.deepEqual(Array.from(result.stores), ['RGSTBP']);
+    assert.equal(result.kpis.posInvoices.status, 'ready');
+    assert.equal(result.kpis.posInvoices.value.count, 1);
+    assert.equal(result.kpis.revenueTrend.value.today, 200);
+    assert.deepEqual(Array.from(result.kpis.bestSellers.value, item => [item.code, item.quantity]), [['SKU-1', 3]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.kpis.grossMargin.value)), {
+        revenue: 200,
+        cost: 120,
+        grossMargin: 80,
+        costCoverage: 1
+    });
+
+    const unauthorized = context.getDashboardKpis(token, 'RGSHN');
+    assert.equal(unauthorized.success, false);
+    assert.match(unauthorized.error, /FORBIDDEN/);
+});
+
+test('dashboard KPI source failures remain unavailable instead of becoming zero', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const invoice = spreadsheet.insertSheet('InvoiceLog');
+    invoice.appendRow(['Invoice ID', 'Date', 'Store']);
+
+    const result = context.getDashboardKpis(token, 'RGSTBP');
+    assert.equal(result.success, true);
+    assert.equal(result.kpis.posInvoices.status, 'unavailable');
+    assert.equal(result.kpis.posInvoices.value, null);
+    assert.match(result.kpis.posInvoices.reason, /Grand Total/);
+    assert.equal(result.kpis.detention.status, 'unavailable');
+});
+
+test('dashboard ALL scope contains only authorized stores and calculates real day periods', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('administrator');
+    const invoice = spreadsheet.insertSheet('InvoiceLog');
+    invoice.appendRow(['Invoice ID', 'Date', 'Store', 'Grand Total', 'Details']);
+    const today = context.dashboardDateKey_(new Date());
+    const previousBusinessDay = context.dashboardPreviousBusinessDay_(today);
+    const sevenDaysAgo = context.dashboardAddDays_(today, -6);
+    invoice.appendRow(['INV-TODAY', today, 'RGSTBP', 100, '[]']);
+    invoice.appendRow(['INV-PREV', previousBusinessDay, 'RGSHN', 200, '[]']);
+    invoice.appendRow(['INV-SEVEN', sevenDaysAgo, 'RGSHN', 300, '[]']);
+    invoice.appendRow(['INV-OUTSIDE', today, 'UNCONFIGURED', 9000, '[]']);
+
+    const sales = spreadsheet.insertSheet('SalesOrders');
+    sales.appendRow(['OrderId', 'OrderDate', 'Branch', 'GrandTotal', 'Status']);
+
+    const result = context.getDashboardKpis(token, 'ALL');
+    assert.equal(result.success, true);
+    assert.deepEqual(Array.from(result.stores), ['RGSTBP', 'RGSHN']);
+    assert.equal(result.kpis.revenueTrend.value.today, 100);
+    assert.equal(result.kpis.revenueTrend.value.previousBusinessDay, 200);
+    assert.equal(result.kpis.revenueTrend.value.trailingSevenDays[0].date, sevenDaysAgo);
+    assert.equal(result.kpis.revenueTrend.value.trailingSevenDays[0].total, 300);
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(result.kpis.branchComparison.value.stores)),
+        [{ store: 'RGSTBP', revenue: 100 }, { store: 'RGSHN', revenue: 0 }]
+    );
+});
+
+test('dashboard gross margin does not estimate missing cost data', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const invoice = spreadsheet.insertSheet('InvoiceLog');
+    invoice.appendRow(['Invoice ID', 'Date', 'Store', 'Grand Total', 'Details']);
+    invoice.appendRow(['INV-1', new Date(), 'RGSTBP', 120, JSON.stringify([{ code: 'SKU-1', name: 'One', q: 2, total: 120 }])]);
+    const sales = spreadsheet.insertSheet('SalesOrders');
+    sales.appendRow(['OrderId', 'OrderDate', 'Branch', 'GrandTotal', 'Status']);
+    const lines = spreadsheet.insertSheet('SalesOrderLines');
+    lines.appendRow(['OrderId', 'ItemCode', 'ItemName', 'Quantity', 'TotalAmount']);
+
+    const result = context.getDashboardKpis(token, 'RGSTBP');
+    assert.equal(result.kpis.grossMargin.status, 'unavailable');
+    assert.equal(result.kpis.grossMargin.value, null);
+    assert.match(result.kpis.grossMargin.reason, /Query result/);
 });
 
 test('warehouse timeline, schedule, export data, and status updates require token and branch scope', () => {

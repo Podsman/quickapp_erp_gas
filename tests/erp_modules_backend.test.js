@@ -502,12 +502,9 @@ test('Accounting & Cash backend: CashBook, Receipts, Payments, and Daily P&L', (
 
     // 5. Daily P&L report
     const pnlRes = context.accountingGetDailyPnl(adminToken);
-    assert.equal(pnlRes.success, true);
-    assert.ok(Array.isArray(pnlRes.data));
-    const grossProfitRow = pnlRes.data.find(r => r.code === '20');
-    assert.ok(grossProfitRow && grossProfitRow.today !== undefined);
-    const netProfitRow = pnlRes.data.find(r => r.code === '30');
-    assert.ok(netProfitRow && netProfitRow.today !== undefined);
+    assert.equal(pnlRes.success, false);
+    assert.equal(pnlRes.code, 'UNAVAILABLE');
+    assert.match(pnlRes.message, /giá vốn thực tế/);
 });
 
 test('Reports & BI backend: aggregations from live Sheet data without mocks', () => {
@@ -525,8 +522,16 @@ test('Reports & BI backend: aggregations from live Sheet data without mocks', ()
 
     // 2. Gross Margin Report
     const marginRes = context.reportsGetGrossMargin(adminToken);
-    assert.equal(marginRes.success, true);
+    assert.equal(marginRes.success, true, marginRes.message);
     assert.ok(Array.isArray(marginRes.data.items));
+    assert.equal(marginRes.data.kpis.totalCogs, 185000);
+    assert.equal(marginRes.data.kpis.grossProfit, 110000);
+
+    // Growth is intentionally omitted until a valid comparison period is selected.
+    const revenueByTime = context.reportsGetRevenueByTime('DAY', adminToken);
+    assert.equal(revenueByTime.success, true);
+    assert.equal(revenueByTime.data.kpis.growth, null);
+    assert.ok(revenueByTime.data.items.every(item => item.growth === null));
 
     // 3. Top Best Selling Products
     const topRes = context.reportsGetTopProducts(adminToken);
@@ -537,6 +542,18 @@ test('Reports & BI backend: aggregations from live Sheet data without mocks', ()
     const branchRes = context.reportsGetBranchComparison(adminToken);
     assert.equal(branchRes.success, true);
     assert.ok(Array.isArray(branchRes.data));
+});
+
+test('Gross margin report refuses estimated costs when a sold item has no master cost', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+    assert.equal(context.setupReportsBackend(adminToken).success, true);
+    spreadsheet.getSheetByName('Query result').getRange(2, 6).setValue('');
+
+    const result = context.reportsGetGrossMargin(adminToken);
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'UNAVAILABLE');
+    assert.match(result.message, /Thiếu giá vốn thực tế/);
 });
 
 test('Client module scripts and Festive contract services validate expected behavior', async (t) => {

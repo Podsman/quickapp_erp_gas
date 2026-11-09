@@ -596,6 +596,18 @@
         }
 
         // --- F. BÁO CÁO TÀI CHÍNH / PNL NGÀY ---
+        function renderDailyPnlUnavailable(message, isError) {
+            const tbody = document.getElementById('dailyFinancialsTableBody');
+            if (!tbody) return;
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 6;
+            cell.className = `text-center py-8 ${isError ? 'text-rose-600' : 'text-amber-700'}`;
+            cell.textContent = message;
+            row.appendChild(cell);
+            tbody.replaceChildren(row);
+        }
+
         function loadDailyPnlData() {
             const tbody = document.getElementById('dailyFinancialsTableBody');
             if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp báo cáo tài chính ngày từ dữ liệu bán hàng &amp; chi phí...</td></tr>`;
@@ -605,15 +617,16 @@
                 google.script.run
                     .withSuccessHandler(res => {
                         if (!res || !res.success || !Array.isArray(res.data) || res.data.length === 0) {
-                            renderDailyPnlTable(dailyPnlData);
+                            dailyPnlData = [];
+                            renderDailyPnlUnavailable(res?.message || 'Chưa thể xác minh số liệu P&L.', false);
                             return;
                         }
                         dailyPnlData = res.data;
                         renderDailyPnlTable(dailyPnlData);
                     })
                     .withFailureHandler(err => {
-                        console.warn('[Accounting] Failed loading P&L from backend, using local:', err);
-                        renderDailyPnlTable(dailyPnlData);
+                        dailyPnlData = [];
+                        renderDailyPnlUnavailable('Lỗi tải P&L: ' + (err?.message || err), true);
                     })
                     .accountingGetDailyPnl(token);
                 return;
