@@ -1155,6 +1155,8 @@ function initUsersSheet() {
 // an toàn hơn rất nhiều so với lưu plaintext, nhưng nhanh hơn ~33 lần.
 const USER_ACCESS_PASSWORD_ITERATIONS_ = 3000;
 const USER_ACCESS_PERMISSION_SHEET_ = 'UserModulePermissions';
+const USER_ACCESS_LOGIN_MAX_FAILURES_ = 5;
+const USER_ACCESS_LOGIN_LOCKOUT_MS_ = 5 * 60 * 1000;
 const USER_ACCESS_PERMISSION_HEADERS_ = [
   'SchemaVersion', 'TargetUser', 'PermissionKey', 'Allowed', 'UpdatedBy', 'UpdatedAt'
 ];
@@ -1292,6 +1294,30 @@ function userAccessVerifyPassword_(stored, password) {
     diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
   }
   return { valid: diff === 0, needsUpgrade: diff === 0 && rounds > USER_ACCESS_PASSWORD_ITERATIONS_ };
+}
+
+function userAccessLoginLockoutKey_(username) {
+  var normalized = String(username || '').trim().toLowerCase();
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    normalized,
+    Utilities.Charset.UTF_8
+  );
+  var hex = '';
+  for (var i = 0; i < digest.length; i++) {
+    hex += ('0' + (digest[i] & 255).toString(16)).slice(-2);
+  }
+  return 'LOGIN_LOCKOUT_' + hex;
+}
+
+function userAccessPasswordHasDisallowedCharacters_(password) {
+  return /[+\-=/{}\[\]()]/.test(String(password || ''));
+}
+
+function userAccessLoginLockoutMessage_(lockedUntil, now) {
+  var remainingMinutes = Math.max(1, Math.ceil((lockedUntil - now) / 60000));
+  return 'Tài khoản tạm khóa do đăng nhập không thành công nhiều lần. Vui lòng thử lại sau ' +
+    remainingMinutes + ' phút.';
 }
 
 function userAccessRequireAdmin_(token) {
@@ -1609,30 +1635,68 @@ function loginUser(username, password) {
   const cleanUsername = String(username || '').trim();
   const suppliedPassword = String(password || '');
   if (!cleanUsername || !suppliedPassword) return { success: false, message: "Nhập tài khoản và mật khẩu." };
-  const ss = getPurchaseSpreadsheet_();
-  const sheet = ss.getSheetByName("Users") || ss.getSheetByName(USERS_SHEET_NAME);
-  if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
-  const data = sheet.getDataRange().getValues();
+  if (userAccessPasswordHasDisallowedCharacters_(suppliedPassword)) {
+    return { success: false, message: "Mật khẩu không được chứa các ký tự + - = / { } [ ] ( )." };
+  }
 
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]).trim().toLowerCase() !== cleanUsername.toLowerCase()) continue;
-    
-    // Kiểm tra trạng thái tài khoản & trạng thái làm việc (Cột 15 & Cột 14)
-    var status = String(data[i][14] || '').trim().toLowerCase();
-    var workStatus = String(data[i][13] || '').trim().toLowerCase();
-    const inactiveKeywords = [
-      'tạm khóa', 'tạm khoá', 'đã khóa', 'đã khoá', 'inactive', 'disabled', 
-      'suspended', 'locked', 'khóa', 'khoá', 'tam khoa', 'da khoa', 
-      'nghỉ việc', 'nghi viec', 'thôi việc'
-    ];
-    if (inactiveKeywords.some(function(k) { return status.indexOf(k) !== -1 || workStatus.indexOf(k) !== -1; })) {
-      return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động. Vui lòng liên hệ Quản trị viên." };
-    }
-    if (status && !['active', 'enabled', 'đang sử dụng', 'đang làm việc', 'hoạt động', '1', 'true'].includes(status)) {
-      return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động." };
-    }
-    var passwordCheck = userAccessVerifyPassword_(data[i][1], suppliedPassword);
-    if (passwordCheck.valid) {
+  var loginLock = LockService.getScriptLock();
+  try {
+    loginLock.waitLock(10000);
+  } catch (lockError) {
+    Logger.log("Unable to acquire login lock: " + String(lockError && lockError.message || lockError));
+    return { success: false, message: "Hệ thống đang bận. Vui lòng thử đăng nhập lại." };
+  }
+
+  try {
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName("Users") || ss.getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
+    const data = sheet.getDataRange().getValues();
+
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim().toLowerCase() !== cleanUsername.toLowerCase()) continue;
+
+      // Kiểm tra trạng thái tài khoản & trạng thái làm việc (Cột 15 & Cột 14)
+      var status = String(data[i][14] || '').trim().toLowerCase();
+      var workStatus = String(data[i][13] || '').trim().toLowerCase();
+      const inactiveKeywords = [
+        'tạm khóa', 'tạm khoá', 'đã khóa', 'đã khoá', 'inactive', 'disabled',
+        'suspended', 'locked', 'khóa', 'khoá', 'tam khoa', 'da khoa',
+        'nghỉ việc', 'nghi viec', 'thôi việc'
+      ];
+      if (inactiveKeywords.some(function(k) { return status.indexOf(k) !== -1 || workStatus.indexOf(k) !== -1; })) {
+        return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động. Vui lòng liên hệ Quản trị viên." };
+      }
+      if (status && !['active', 'enabled', 'đang sử dụng', 'đang làm việc', 'hoạt động', '1', 'true'].includes(status)) {
+        return { success: false, message: "Tài khoản đã bị tạm khóa hoặc ngừng hoạt động." };
+      }
+
+      var loginProperties = PropertiesService.getScriptProperties();
+      var failureKey = userAccessLoginLockoutKey_(cleanUsername);
+      var now = Date.now();
+      var stateValue = loginProperties.getProperty(failureKey) || '';
+      var stateMatch = stateValue.match(/^(\d+)\|(\d+)$/);
+      var failedAttempts = stateMatch ? Number(stateMatch[1]) : 0;
+      var lockedUntil = stateMatch ? Number(stateMatch[2]) : 0;
+      if (lockedUntil > now) {
+        return { success: false, message: userAccessLoginLockoutMessage_(lockedUntil, now) };
+      }
+      if (lockedUntil && lockedUntil <= now) {
+        failedAttempts = 0;
+      }
+
+      var passwordCheck = userAccessVerifyPassword_(data[i][1], suppliedPassword);
+      if (!passwordCheck.valid) {
+        failedAttempts++;
+        if (failedAttempts >= USER_ACCESS_LOGIN_MAX_FAILURES_) {
+          lockedUntil = now + USER_ACCESS_LOGIN_LOCKOUT_MS_;
+          loginProperties.setProperty(failureKey, failedAttempts + '|' + lockedUntil);
+          return { success: false, message: userAccessLoginLockoutMessage_(lockedUntil, now) };
+        }
+        loginProperties.setProperty(failureKey, failedAttempts + '|0');
+        return { success: false, message: "Sai tài khoản hoặc mật khẩu!" };
+      }
+
       const userRole = String(data[i][2] || "").trim().toLowerCase();
       const storeCode = data[i][4]
         ? String(data[i][4]).trim().toUpperCase()
@@ -1653,15 +1717,18 @@ function loginUser(username, password) {
         return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
       }
       if (!purchaseSession) return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
-      return { 
+      loginProperties.deleteProperty(failureKey);
+      return {
         success: true,
-        username: String(data[i][0]), 
+        username: String(data[i][0]),
         role: userRole,
         store: storeCode,
         storeName: storeName,
         purchaseSession: purchaseSession
       };
     }
+  } finally {
+    loginLock.releaseLock();
   }
   return { success: false, message: "Sai tài khoản hoặc mật khẩu!" };
 }
@@ -1734,6 +1801,9 @@ function addNewUser(reqUser, u, p, r, token, store) {
     var password = String(p || '');
     var role = String(r || '').trim().toLowerCase();
     var branch = String(store || (actor.store !== 'ALL' ? actor.store : '')).trim().toUpperCase();
+    if (userAccessPasswordHasDisallowedCharacters_(password)) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu không được chứa các ký tự + - = / { } [ ] ( ).');
+    }
     if (username.length < 2 || username.length > 80 || password.length < 6 ||
         !/^[a-z][a-z0-9_-]{1,39}$/.test(role) || !branch) {
       throw new Error('INVALID_USER: Tài khoản, vai trò, chi nhánh không hợp lệ hoặc mật khẩu dưới 6 ký tự.');
@@ -1807,6 +1877,9 @@ function updateUser(u, p, r, token, store, status) {
       }
       if (p) {
         if (String(p).length < 6) throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 6 ký tự.');
+        if (userAccessPasswordHasDisallowedCharacters_(p)) {
+          throw new Error('INVALID_PASSWORD: Mật khẩu không được chứa các ký tự + - = / { } [ ] ( ).');
+        }
         sheet.getRange(i + 1, 2).setNumberFormat('@');
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(p)));
       }
@@ -1854,6 +1927,9 @@ function changePassword(u, oldP, newP, token) {
     }
     if (String(newP || '').length < 6) {
       throw new Error('INVALID_PASSWORD: Mật khẩu mới phải có ít nhất 6 ký tự.');
+    }
+    if (userAccessPasswordHasDisallowedCharacters_(newP)) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu không được chứa các ký tự + - = / { } [ ] ( ).');
     }
     var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
     if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
@@ -2606,7 +2682,7 @@ function saveEmployeeShiftSchedule(token, changes) {
 function saveEmployeeFullData(empData, operatorUser, token) {
   try {
     if (!empData) return { success: false, message: "Dữ liệu nhân viên không hợp lệ!" };
-    const actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
 
     const sheet = initOrUpgradeUsersSheet_();
     const data = sheet.getDataRange().getValues();
@@ -2671,6 +2747,9 @@ function saveEmployeeFullData(empData, operatorUser, token) {
       throw new Error('INVALID_BRANCH: Chỉ tài khoản quản trị mới được gán ALL.');
     }
     const suppliedPassword = String(empData.password || '');
+    if (userAccessPasswordHasDisallowedCharacters_(suppliedPassword)) {
+      throw new Error('INVALID_PASSWORD: Mật khẩu không được chứa các ký tự + - = / { } [ ] ( ).');
+    }
     const requestedStores = String(empData.allowedStores || store).split(/[,;|]/)
       .map(function(value) { return value.trim().toUpperCase(); }).filter(Boolean);
     if (!requestedStores.length ||
@@ -2764,7 +2843,7 @@ function quickToggleEmployeeAccountStatus(empId, targetStatus, token) {
 function deleteEmployeeData(empIdOrUser, operatorUser, token) {
   try {
     if (!empIdOrUser) return { success: false, message: "Mã nhân viên không hợp lệ!" };
-    const actor = purchaseRequireActor_(token, ['admin', 'superadmin']);
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager']);
 
     const clean = String(empIdOrUser).trim().toUpperCase();
 

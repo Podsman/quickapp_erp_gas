@@ -993,6 +993,26 @@
                         if (el) el.classList.remove('border-red-500', 'ring-2', 'ring-red-200');
                     });
 
+                    // Reset thông tin MST và Cổng thuế
+                    const taxInp = document.getElementById('dnTax');
+                    if (taxInp) taxInp.value = '';
+                    const compInp = document.getElementById('dnCompName');
+                    if (compInp) compInp.value = '';
+                    const compAddrInp = document.getElementById('dnCompAddr');
+                    if (compAddrInp) compAddrInp.value = '';
+                    const taxBadge = document.getElementById('dnTaxStatusBadge');
+                    if (taxBadge) {
+                        taxBadge.className = 'text-[11px] text-slate-400 font-medium py-1.5 flex items-center gap-1.5 truncate';
+                        taxBadge.innerHTML = '<i class="fa-solid fa-bolt text-amber-500 text-[10px]"></i><span>Tự động tra cứu Cổng Thuế khi nhập 10-13 số</span>';
+                    }
+                    const taxSpinner = document.getElementById('dnTaxSpinner');
+                    if (taxSpinner) taxSpinner.classList.add('hidden');
+                    const taxSearchIcon = document.getElementById('dnTaxSearchIcon');
+                    if (taxSearchIcon) taxSearchIcon.classList.remove('hidden');
+                    const btnLookup = document.getElementById('btnLookupDnTax');
+                    if (btnLookup) btnLookup.disabled = false;
+                    lastDnLookedUpMst = '';
+
                     // Default Mode: Cart
                     const radioCart = document.querySelector('input[name="dnSource"][value="cart"]');
                     if (radioCart) radioCart.checked = true;
@@ -1318,6 +1338,284 @@
                     if (el) el.classList.remove('border-red-500', 'ring-2', 'ring-red-200');
                 }
                 window.clearDnFieldAlert = clearDnFieldAlert;
+
+                // Tra cứu Cổng Tổng cục Thuế tự động cho MST hóa đơn
+                let dnTaxDebounceTimer = null;
+                let lastDnLookedUpMst = '';
+                let lastDnLookupTimestamp = 0;
+
+                function onDnTaxInput(rawVal) {
+                    if (dnTaxDebounceTimer) {
+                        clearTimeout(dnTaxDebounceTimer);
+                        dnTaxDebounceTimer = null;
+                    }
+                    const clean = String(rawVal || '').replace(/\D/g, '');
+                    const badge = document.getElementById('dnTaxStatusBadge');
+                    if (badge && !clean) {
+                        badge.className = 'text-[11px] text-slate-400 font-medium py-1.5 flex items-center gap-1.5 truncate';
+                        badge.innerHTML = '<i class="fa-solid fa-bolt text-amber-500 text-[10px]"></i><span>Tự động tra cứu Cổng Thuế khi nhập 10-13 số</span>';
+                    }
+
+                    // Tự động kích hoạt tra cứu Cổng thuế khi nhập đủ từ 10 đến 14 ký tự MST
+                    if (clean.length >= 10 && clean.length <= 14) {
+                        dnTaxDebounceTimer = setTimeout(() => {
+                            lookupDnTaxCode(false);
+                        }, 550);
+                    }
+                }
+                window.onDnTaxInput = onDnTaxInput;
+
+                function onDnTaxBlur(rawVal) {
+                    const clean = String(rawVal || '').replace(/\D/g, '');
+                    if (clean.length >= 10) {
+                        lookupDnTaxCode(false);
+                    }
+                }
+                window.onDnTaxBlur = onDnTaxBlur;
+
+                function lookupDnTaxCode(isManualClick) {
+                    const taxInp = document.getElementById('dnTax');
+                    if (!taxInp) return;
+
+                    if (dnTaxDebounceTimer) {
+                        clearTimeout(dnTaxDebounceTimer);
+                        dnTaxDebounceTimer = null;
+                    }
+
+                    const rawVal = taxInp.value.trim();
+                    const cleanMst = rawVal.replace(/\D/g, '');
+
+                    if (!cleanMst) {
+                        if (isManualClick && typeof showToast === 'function') {
+                            showToast('Vui lòng nhập Mã số thuế trước khi tra cứu!', 'warning');
+                        }
+                        return;
+                    }
+
+                    if (cleanMst.length < 10) {
+                        if (isManualClick && typeof showToast === 'function') {
+                            showToast('Mã số thuế phải có từ 10 đến 13 chữ số!', 'warning');
+                        }
+                        return;
+                    }
+
+                    // Tránh gọi lặp khi oninput và onblur liên tiếp cho cùng 1 MST
+                    if (!isManualClick && cleanMst === lastDnLookedUpMst && (Date.now() - lastDnLookupTimestamp) < 3000) {
+                        return;
+                    }
+
+                    lastDnLookedUpMst = cleanMst;
+                    lastDnLookupTimestamp = Date.now();
+
+                    const spinner = document.getElementById('dnTaxSpinner');
+                    const searchIcon = document.getElementById('dnTaxSearchIcon');
+                    const btnLookup = document.getElementById('btnLookupDnTax');
+                    const badge = document.getElementById('dnTaxStatusBadge');
+                    const compInp = document.getElementById('dnCompName');
+                    const addrInp = document.getElementById('dnCompAddr');
+
+                    if (spinner) spinner.classList.remove('hidden');
+                    if (searchIcon) searchIcon.classList.add('hidden');
+                    if (btnLookup) btnLookup.disabled = true;
+                    if (badge) {
+                        badge.className = 'text-[11px] text-cyan-700 font-bold py-1.5 flex items-center gap-1.5 truncate';
+                        badge.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-cyan-600"></i><span>Đang tra cứu từ Cổng Tổng cục Thuế...</span>';
+                    }
+
+                    function applyTaxResult(info, source) {
+                        if (spinner) spinner.classList.add('hidden');
+                        if (searchIcon) searchIcon.classList.remove('hidden');
+                        if (btnLookup) btnLookup.disabled = false;
+
+                        if (info.name && compInp) {
+                            compInp.value = info.name;
+                            clearDnFieldAlert(compInp);
+                        }
+                        if (info.address && addrInp) {
+                            addrInp.value = info.address;
+                            clearDnFieldAlert(addrInp);
+                        }
+
+                        // Tự động gợi ý điền tên khách và địa chỉ giao nếu đang trống
+                        const custEl = document.getElementById('dnCustName');
+                        const addrEl = document.getElementById('dnAddress');
+                        if (custEl && !custEl.value.trim() && info.name) {
+                            custEl.value = info.name;
+                            clearDnFieldAlert(custEl);
+                        }
+                        if (addrEl && !addrEl.value.trim() && info.address) {
+                            addrEl.value = info.address;
+                            clearDnFieldAlert(addrEl);
+                        }
+
+                        if (badge) {
+                            badge.className = 'text-[11px] text-emerald-700 font-extrabold py-1.5 flex items-center gap-1.5 truncate';
+                            badge.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600"></i><span>Đã khớp [${source || 'Cổng Thuế'}]</span>`;
+                        }
+
+                        if (typeof showToast === 'function') {
+                            showToast(`✅ Cổng Thuế: ${info.name}`, 'success');
+                        }
+                    }
+
+                    function handleTaxNotFound() {
+                        if (spinner) spinner.classList.add('hidden');
+                        if (searchIcon) searchIcon.classList.remove('hidden');
+                        if (btnLookup) btnLookup.disabled = false;
+
+                        if (badge) {
+                            badge.className = 'text-[11px] text-amber-700 font-medium py-1.5 flex items-center gap-1.5 truncate';
+                            badge.innerHTML = '<i class="fa-solid fa-circle-info text-amber-500"></i><span>Không tìm thấy trên Cổng thuế, hãy tự nhập tên & địa chỉ.</span>';
+                        }
+
+                        if (isManualClick && typeof showToast === 'function') {
+                            showToast(`Không tìm thấy thông tin online cho MST ${cleanMst}. Vui lòng tự nhập tên và địa chỉ công ty!`, 'info');
+                        }
+                    }
+
+                    // 1. Kiểm tra cache đối tác đã tải nếu có
+                    if (!window.taxCodeCache) window.taxCodeCache = {};
+                    if (window.taxCodeCache[cleanMst]) {
+                        applyTaxResult(window.taxCodeCache[cleanMst], 'Bộ nhớ đệm');
+                        return;
+                    }
+
+                    // 2. Tra cứu danh bạ khách hàng / đối tác nội bộ
+                    if (window.customerMasterList && Array.isArray(window.customerMasterList)) {
+                        const found = window.customerMasterList.find(c => {
+                            const cTax = String(c.taxId || c.taxCode || c.t || '').trim().replace(/\D/g, '');
+                            return cTax && (cTax === cleanMst || cTax.startsWith(cleanMst));
+                        });
+                        if (found) {
+                            const obj = {
+                                name: found.name || found.n || found.customerName || '',
+                                address: found.address || found.a || '',
+                                phone: found.phone || found.p || '',
+                                email: found.email || ''
+                            };
+                            window.taxCodeCache[cleanMst] = obj;
+                            applyTaxResult(obj, 'CSDL Khách hàng');
+                            return;
+                        }
+                    }
+
+                    // 3. Tra cứu trực tiếp Cổng VietQR (Tổng cục Thuế) & EscoData qua Fetch
+                    if (typeof fetch === 'function') {
+                        const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                        const timeoutId = controller ? setTimeout(() => { controller.abort(); }, 6000) : null;
+
+                        fetch('https://api.vietqr.io/v2/business/' + cleanMst, {
+                            method: 'GET',
+                            headers: { 'Accept': 'application/json' },
+                            signal: controller ? controller.signal : undefined
+                        })
+                        .then(res => {
+                            if (timeoutId) clearTimeout(timeoutId);
+                            if (res && res.ok) return res.json();
+                            return fetchEscoDataTaxFallback(cleanMst);
+                        })
+                        .then(resOrData => {
+                            if (!resOrData) return fetchEscoDataTaxFallback(cleanMst);
+                            if (resOrData.name) {
+                                window.taxCodeCache[cleanMst] = resOrData;
+                                applyTaxResult(resOrData, resOrData._source || 'Cổng Doanh Nghiệp');
+                                return true;
+                            }
+                            if (resOrData.code === '00' && resOrData.data && resOrData.data.name) {
+                                const obj = {
+                                    name: resOrData.data.name,
+                                    address: resOrData.data.address || '',
+                                    representative: resOrData.data.representative || '',
+                                    status: resOrData.data.status || 'Đang hoạt động',
+                                    _source: 'Cổng Tổng cục Thuế (VietQR)'
+                                };
+                                window.taxCodeCache[cleanMst] = obj;
+                                applyTaxResult(obj, 'Cổng Tổng cục Thuế (VietQR)');
+                                return true;
+                            }
+
+                            // Nếu là MST 13 số mà chi nhánh con chưa có, tra cứu MST công ty mẹ (10 số đầu)
+                            if (cleanMst.length === 13) {
+                                const parentMst = cleanMst.substring(0, 10);
+                                return fetch('https://api.vietqr.io/v2/business/' + parentMst, {
+                                    method: 'GET',
+                                    headers: { 'Accept': 'application/json' }
+                                })
+                                .then(pres => pres.ok ? pres.json() : null)
+                                .then(pjson => {
+                                    if (pjson && pjson.code === '00' && pjson.data && pjson.data.name) {
+                                        const obj = {
+                                            name: pjson.data.name + ' - Chi nhánh (' + cleanMst.substring(10) + ')',
+                                            address: pjson.data.address || '',
+                                            representative: pjson.data.representative || '',
+                                            _source: 'Cổng Thuế (Công ty mẹ: ' + parentMst + ')'
+                                        };
+                                        window.taxCodeCache[cleanMst] = obj;
+                                        applyTaxResult(obj, obj._source);
+                                        return true;
+                                    }
+                                    return false;
+                                });
+                            }
+                            return false;
+                        })
+                        .then(found => {
+                            if (found) return;
+                            callBackendTaxLookup(cleanMst, applyTaxResult, handleTaxNotFound);
+                        })
+                        .catch(() => {
+                            callBackendTaxLookup(cleanMst, applyTaxResult, handleTaxNotFound);
+                        });
+                        return;
+                    }
+
+                    // 4. Fallback: Gọi Google Apps Script backend proxy
+                    callBackendTaxLookup(cleanMst, applyTaxResult, handleTaxNotFound);
+                }
+
+                function fetchEscoDataTaxFallback(cleanMst) {
+                    if (typeof fetch !== 'function') return Promise.resolve(null);
+                    return fetch('https://escodata.net/api-mst/' + cleanMst + '.htm', {
+                        method: 'GET',
+                        headers: { 'Accept': 'application/json' }
+                    })
+                    .then(res => res.ok ? res.json() : null)
+                    .then(json => {
+                        if (json && (json.error === 0 || json.error === '0') && json.data && json.data.ten) {
+                            return {
+                                name: json.data.ten,
+                                address: json.data.dc || '',
+                                representative: json.data.daidien || '',
+                                _source: 'Cổng Doanh Nghiệp (EscoData)'
+                            };
+                        }
+                        return null;
+                    })
+                    .catch(() => null);
+                }
+
+                function callBackendTaxLookup(cleanMst, onFound, onNotFound) {
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.taxLookupCompanyByMst === 'function') {
+                        google.script.run
+                            .withSuccessHandler(res => {
+                                if (res && res.success && res.found) {
+                                    if (!window.taxCodeCache) window.taxCodeCache = {};
+                                    window.taxCodeCache[cleanMst] = res;
+                                    onFound(res, res.source || 'Cổng Thuế Backend');
+                                } else {
+                                    onNotFound();
+                                }
+                            })
+                            .withFailureHandler(() => {
+                                onNotFound();
+                            })
+                            .taxLookupCompanyByMst(token, cleanMst);
+                    } else {
+                        onNotFound();
+                    }
+                }
+                window.lookupDnTaxCode = lookupDnTaxCode;
 
                 function onDnCustomerInfoInput() {
                     const custEl = document.getElementById('dnCustName');

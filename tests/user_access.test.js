@@ -91,6 +91,7 @@ class MockSpreadsheet {
 function createHarness() {
     const spreadsheet = new MockSpreadsheet();
     const cache = new Map();
+    const properties = new Map();
     let uuid = 0;
     const context = {
         console,
@@ -149,6 +150,15 @@ function createHarness() {
                 };
             }
         },
+        PropertiesService: {
+            getScriptProperties() {
+                return {
+                    getProperty(key) { return properties.has(key) ? properties.get(key) : null; },
+                    setProperty(key, value) { properties.set(key, String(value)); },
+                    deleteProperty(key) { properties.delete(key); }
+                };
+            }
+        },
         LockService: {
             getScriptLock() { return { waitLock() {}, releaseLock() {} }; }
         },
@@ -161,7 +171,11 @@ function createHarness() {
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
-    return { context, spreadsheet };
+    return {
+        context,
+        spreadsheet,
+        properties
+    };
 }
 
 test('login upgrades a valid legacy password and rejects disabled accounts', () => {
@@ -173,15 +187,73 @@ test('login upgrades a valid legacy password and rejects disabled accounts', () 
     assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
 });
 
+test('login locks an account for five minutes after five incorrect passwords', () => {
+    const { context, properties } = createHarness();
+    const beforeAttempts = Date.now();
+    for (let attempt = 0; attempt < 4; attempt++) {
+        assert.match(context.loginUser('worker', 'wrongPassword').message, /Sai tài khoản hoặc mật khẩu/);
+    }
+
+    const locked = context.loginUser('worker', 'wrongPassword');
+    assert.match(locked.message, /sau 5 phút/);
+    assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
+    const [failureKey, failureValue] = properties.entries().next().value;
+    const lockedUntil = Number(failureValue.split('|')[1]);
+    assert.ok(lockedUntil >= beforeAttempts + 5 * 60 * 1000);
+    assert.ok(lockedUntil <= Date.now() + 5 * 60 * 1000);
+
+    properties.set(failureKey, '5|' + (Date.now() - 1));
+    assert.equal(context.loginUser('worker', 'legacyPassword').success, true);
+    assert.equal(properties.size, 0);
+});
+
+test('successful login resets consecutive failures and prohibited password characters do not count', () => {
+    const { context, properties } = createHarness();
+    for (let attempt = 0; attempt < 3; attempt++) {
+        context.loginUser('worker', 'wrongPassword');
+    }
+    const failureStateBeforeRejectedInput = Array.from(properties.values())[0];
+    for (const character of '+-=/{}[]()') {
+        const rejected = context.loginUser('worker', `wrong${character}Password`);
+        assert.equal(rejected.success, false);
+        assert.match(rejected.message, /không được chứa các ký tự/);
+    }
+    assert.equal(properties.size, 1);
+    assert.equal(Array.from(properties.values())[0], failureStateBeforeRejectedInput);
+    assert.equal(context.loginUser('worker', 'legacyPassword').success, true);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+        assert.match(context.loginUser('worker', 'wrongPassword').message, /Sai tài khoản hoặc mật khẩu/);
+    }
+    assert.match(context.loginUser('worker', 'wrongPassword').message, /sau 5 phút/);
+});
+
 test('password changes require the active account password and persist a hash', () => {
     const { context, spreadsheet } = createHarness();
     const token = context.createPurchaseSession_('administrator');
+    const invalidResult = context.changePassword('administrator', 'SecureAdminPass!123', 'SecureAdmin+Pass!456', token);
+    assert.equal(invalidResult.success, false);
     const result = context.changePassword('administrator', 'SecureAdminPass!123', 'SecureAdminPass!456', token);
     assert.equal(result.success, true);
     assert.match(spreadsheet.getSheetByName('Users').rows[1][1], /^pbkdf2-sha256\$/);
     const updatedLogin = context.loginUser('administrator', 'SecureAdminPass!456');
     assert.equal(updatedLogin.success, true, JSON.stringify(updatedLogin));
     assert.equal(context.changePassword('worker', 'legacyPassword', 'SecureWorkerPass!456', token).success, false);
+});
+
+test('new accounts reject passwords that the login form does not accept', () => {
+    const { context } = createHarness();
+    const token = context.createPurchaseSession_('administrator');
+    const result = context.addNewUser(
+        'administrator',
+        'newaccount',
+        'Strong+Password!2026',
+        'staff',
+        token,
+        'RGSTBP'
+    );
+    assert.equal(result.success, false);
+    assert.match(result.message, /không được chứa các ký tự/);
 });
 
 test('user administration requires an admin session and never returns password fields', () => {

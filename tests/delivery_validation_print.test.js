@@ -246,3 +246,46 @@ test('processPrintDelivery: validates VAT red invoice if checked and prevents su
     assert.equal(calls.workspaceRestores, 1);
     assert.ok(calls.toasts.some(t => t.type === 'success'));
 });
+
+test('lookupDnTaxCode: auto-matches tax code from portal and auto-populates company name and address', async () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    // Mock direct fetch response (VietQR / Tax Portal)
+    context.fetch = async function(url) {
+        if (url.includes('0311187079')) {
+            return {
+                ok: true,
+                json: async () => ({
+                    code: '00',
+                    desc: 'success',
+                    data: {
+                        name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+                        address: '175 Nguyễn Thái Học, Ba Đình, Hà Nội',
+                        representative: 'Nguyễn Minh Quang'
+                    }
+                })
+            };
+        }
+        return { ok: false };
+    };
+
+    element('dnTax').value = '0311187079';
+    element('dnCompName').value = '';
+    element('dnCompAddr').value = '';
+    element('dnCustName').value = '';
+    element('dnAddress').value = '';
+
+    context.lookupDnTaxCode(true);
+
+    // Wait for microtask / promise resolution
+    await new Promise(r => setTimeout(r, 100));
+
+    assert.equal(element('dnCompName').value, 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU');
+    assert.equal(element('dnCompAddr').value, '175 Nguyễn Thái Học, Ba Đình, Hà Nội');
+    // Also auto-suggests empty customer recipient and delivery address
+    assert.equal(element('dnCustName').value, 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU');
+    assert.equal(element('dnAddress').value, '175 Nguyễn Thái Học, Ba Đình, Hà Nội');
+    assert.ok(element('dnTaxStatusBadge').innerText.includes('Đã khớp') || element('dnTaxStatusBadge').innerHTML.includes('Đã khớp'));
+    assert.ok(calls.toasts.some(t => t.type === 'success' && t.msg.includes('SÀNH ĐIỆU')));
+});
+

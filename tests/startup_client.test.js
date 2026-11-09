@@ -96,6 +96,8 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(view, /<label for="loginUser"/);
     assert.match(view, /<select id="loginUser"[^>]*aria-describedby="loginUserStatus"/);
     assert.match(view, /id="loginUserStatus"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.match(view, /id="loginPass"[^>]*onbeforeinput="return blockDisallowedLoginPasswordInput\(event\)"/);
+    assert.match(view, /id="loginPass"[^>]*oninput="filterLoginPasswordInput\(this\)"/);
     assert.match(auth, /\.getLoginUserOptions\(\)/);
     assert.match(auth, /function loadLoginUserOptions\(\)/);
     assert.doesNotMatch(auth, /populateHubPermTargetUserDropdown\(\);/);
@@ -109,6 +111,36 @@ test('core and auth client scripts parse and login selector is accessible', () =
     }
     assert.match(core, /sessionStorage\.removeItem\('purchaseSession'\)/);
     assert.match(core, /!userToLoad \|\| !token \|\| typeof google === 'undefined'/);
+});
+
+test('login password input blocks and filters the prohibited characters', () => {
+    const auth = readScript('js_module_auth.html');
+    const start = auth.indexOf('const LOGIN_PASSWORD_DISALLOWED_CHARACTERS');
+    const end = auth.indexOf('let loginUsernamesForLanguage', start);
+    assert.ok(start >= 0 && end > start, 'login password filters should be available');
+
+    const context = {};
+    vm.createContext(context);
+    vm.runInContext(auth.slice(start, end), context);
+
+    for (const character of '+-=/{}[]()') {
+        let prevented = false;
+        assert.equal(context.blockDisallowedLoginPasswordInput({
+            data: character,
+            preventDefault() { prevented = true; }
+        }), false);
+        assert.equal(prevented, true);
+    }
+
+    const input = {
+        value: 'pa+ss/(word)',
+        selectionStart: 8,
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+    };
+    context.filterLoginPasswordInput(input);
+    assert.equal(input.value, 'password');
+    assert.equal(input.selectionStart, 5);
+    assert.equal(input.selectionEnd, 5);
 });
 
 test('settings screen appears before initialization and missing markup is reported', () => {

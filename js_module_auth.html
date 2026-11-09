@@ -591,39 +591,241 @@
         }, 1200);
     }
 
-    // 4. LIVE COMMAND & PRODUCT SEARCH
+    // 3.5 BẬT / TẮT CHẾ ĐỘ TOÀN MÀN HÌNH (FULLSCREEN TOGGLE)
+    function toggleDashboardFullscreen() {
+        const isDocFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
+        if (!isDocFullscreen) {
+            const root = document.documentElement;
+            const rfs = root.requestFullscreen || root.webkitRequestFullscreen || root.mozRequestFullScreen || root.msRequestFullscreen;
+            if (rfs) {
+                rfs.call(root).catch(function (err) {
+                    console.warn('[Fullscreen] Không thể kích hoạt toàn màn hình:', err);
+                    if (typeof showToast === 'function') {
+                        showToast('Không thể bật toàn màn hình trên trình duyệt này', 'warning');
+                    }
+                });
+            }
+        } else {
+            const efs = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+            if (efs) {
+                efs.call(document).catch(function (err) {
+                    console.warn('[Fullscreen] Lỗi thoát toàn màn hình:', err);
+                });
+            }
+        }
+    }
+
+    function syncDashboardFullscreenUI() {
+        const btn = document.getElementById('hubFullscreenToggleBtn');
+        const icon = document.getElementById('hubFullscreenIcon');
+        const isDocFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
+        if (icon) {
+            if (isDocFullscreen) {
+                icon.className = 'fa-solid fa-compress text-emerald-400';
+                if (btn) btn.title = 'Thu nhỏ màn hình (Esc hoặc F11)';
+            } else {
+                icon.className = 'fa-solid fa-expand';
+                if (btn) btn.title = 'Toàn màn hình trình duyệt (F11)';
+            }
+        }
+    }
+
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(function (evt) {
+        document.addEventListener(evt, syncDashboardFullscreenUI);
+    });
+    window.toggleDashboardFullscreen = toggleDashboardFullscreen;
+    window.syncDashboardFullscreenUI = syncDashboardFullscreenUI;
+
+    // 4. LIVE COMMAND, FEATURE, REPORT & PRODUCT SEARCH (THEO PHÂN QUYỀN NGƯỜI DÙNG)
+    let _hubSearchSelectedIndex = -1;
+
+    function hubNormalizeSearch(text) {
+        if (!text) return '';
+        return text.toString()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'd')
+            .trim();
+    }
+
     function hubLiveSearch(query) {
         const box = document.getElementById('hubSearchResults');
         if (!box) return;
 
-        query = (query || '').trim().toLowerCase();
-        if (!query) {
-            box.style.display = 'none';
-            box.innerHTML = '';
+        const raw = (query || '').trim();
+        const norm = hubNormalizeSearch(raw);
+
+        const results = [];
+        _hubSearchSelectedIndex = -1;
+
+        const modConfigs = (typeof HUB_MODULES_CONFIG !== 'undefined') ? HUB_MODULES_CONFIG : (window.HUB_MODULES_CONFIG || {});
+        const isAdmin = typeof isUserAdmin === 'function' ? isUserAdmin() : false;
+
+        // Nếu chuỗi rỗng: Hiển thị gợi ý các chức năng & báo cáo phổ biến theo phân quyền
+        if (!norm) {
+            let suggestedCards = [];
+            Object.keys(modConfigs).forEach(modKey => {
+                const mod = modConfigs[modKey];
+                if (!mod || !Array.isArray(mod.cards)) return;
+                mod.cards.forEach(c => {
+                    const isUnlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                        ? isSubmoduleUnlockedForUser(modKey, c.id, c.adminOnly)
+                        : (isAdmin || !c.adminOnly);
+                    if (isUnlocked) {
+                        suggestedCards.push({ modKey, mod, card: c });
+                    }
+                });
+            });
+
+            if (suggestedCards.length === 0) {
+                box.style.display = 'none';
+                box.innerHTML = '';
+                return;
+            }
+
+            // Thứ tự ưu tiên hiển thị gợi ý
+            const PRIORITY_CARD_IDS = [
+                'pos', 'quotes', 'stock_movement', 'stock_expiry', 'released_products', 'minmax_order',
+                'retailpos', 'sales_report', 'margin_report', 'balance_sheet', 'vat_declaration',
+                'stock_view', 'user_permissions', 'system_settings'
+            ];
+            suggestedCards.sort((a, b) => {
+                const idxA = PRIORITY_CARD_IDS.indexOf(a.card.id);
+                const idxB = PRIORITY_CARD_IDS.indexOf(b.card.id);
+                const scoreA = idxA !== -1 ? idxA : 999;
+                const scoreB = idxB !== -1 ? idxB : 999;
+                return scoreA - scoreB;
+            });
+
+            suggestedCards.slice(0, 7).forEach(item => {
+                const c = item.card;
+                const modKey = item.modKey;
+                const isReport = modKey === 'reports' || (c.category && ['erp', 'finance', 'tax', 'export'].includes(c.category));
+                results.push({
+                    type: isReport ? 'report' : 'function',
+                    title: c.title,
+                    desc: c.desc,
+                    tag: c.tag || '',
+                    icon: c.icon || (isReport ? 'fa-solid fa-chart-pie' : 'fa-solid fa-cube'),
+                    iconBg: c.iconBg || (isReport ? 'rgba(168, 85, 247, 0.2)' : 'rgba(16, 185, 129, 0.2)'),
+                    iconColor: c.iconColor || (isReport ? '#c084fc' : '#34d399'),
+                    moduleId: modKey,
+                    moduleTitle: item.mod.title || '',
+                    moduleBadge: isReport ? (c.tag || 'BÁO CÁO') : (item.mod.badge || 'CHỨC NĂNG'),
+                    cardId: c.id,
+                    adminOnly: c.adminOnly,
+                    score: 10
+                });
+            });
+
+            renderHubSearchResults(results, '⭐ GỢI Ý TRUY CẬP NHANH THEO PHÂN QUYỀN');
             return;
         }
 
-        const results = [];
+        // TÌM KIẾM TẤT CẢ CHỨC NĂNG & BÁO CÁO THEO PHÂN QUYỀN
+        Object.keys(modConfigs).forEach(modKey => {
+            const mod = modConfigs[modKey];
+            if (!mod || !Array.isArray(mod.cards)) return;
 
-        // Quick system actions
-        const actions = [
-            { name: 'Bán Hàng POS (Mở quầy thu ngân)', icon: 'fa-cash-register', action: () => openModule('pos') },
-            { name: 'Quản Lý Kho & Vận Chuyển', icon: 'fa-diagram-project', action: () => openModule('warehouse') },
-            { name: 'Xuất Phiếu Giao Hàng (Delivery Note)', icon: 'fa-truck-fast', action: () => { closeDashboardHub(); openDeliveryModal(); } },
-            { name: 'In Báo Giá A4 PDF', icon: 'fa-file-pdf', action: () => { closeDashboardHub(); openPrintModal('a4'); } },
-            { name: 'In Tem Giá & Nhãn Kệ', icon: 'fa-tags', action: () => { closeDashboardHub(); openTagModal(); } },
-            { name: 'Tra Cứu Tồn Kho Thực Tế', icon: 'fa-boxes-stacked', action: () => { closeDashboardHub(); checkInventory_Dyn(); } },
-            { name: 'Nhật Ký Bán Hàng & Kiểm Toán', icon: 'fa-clock-rotate-left', action: () => { closeDashboardHub(); openJournal(); } },
-            { name: 'Cài Đặt Hệ Thống', icon: 'fa-gear', action: () => { closeDashboardHub(); openSettings(); } }
+            mod.cards.forEach(c => {
+                // Kiểm tra phân quyền: Chỉ hiển thị nếu tài khoản được phép sử dụng
+                const isUnlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                    ? isSubmoduleUnlockedForUser(modKey, c.id, c.adminOnly)
+                    : (isAdmin || !c.adminOnly);
+
+                if (!isUnlocked) return;
+
+                const title = c.title || '';
+                const desc = c.desc || '';
+                const tag = c.tag || '';
+                const modTitle = mod.title || '';
+                const modBadge = mod.badge || '';
+
+                const normTitle = hubNormalizeSearch(title);
+                const normDesc = hubNormalizeSearch(desc);
+                const normTag = hubNormalizeSearch(tag);
+                const normMod = hubNormalizeSearch(modTitle);
+
+                const matchesTitle = normTitle.includes(norm);
+                const matchesDesc = normDesc.includes(norm);
+                const matchesTag = normTag.includes(norm);
+                const matchesMod = normMod.includes(norm);
+
+                const tokens = norm.split(/\s+/).filter(Boolean);
+                const matchesAllTokens = tokens.length > 1 && tokens.every(t =>
+                    normTitle.includes(t) || normDesc.includes(t) || normTag.includes(t) || normMod.includes(t)
+                );
+
+                if (matchesTitle || matchesDesc || matchesTag || matchesMod || matchesAllTokens) {
+                    const isReport = modKey === 'reports' || 
+                                     (c.category && ['erp', 'finance', 'tax', 'export'].includes(c.category)) ||
+                                     normTitle.includes('bao cao') ||
+                                     normTitle.includes('bang can doi') ||
+                                     normTitle.includes('to khai') ||
+                                     normTitle.includes('thong ke');
+
+                    let score = 0;
+                    if (normTitle === norm) score += 100;
+                    else if (normTitle.startsWith(norm)) score += 60;
+                    else if (matchesTitle) score += 40;
+                    if (matchesTag) score += 25;
+                    if (matchesDesc) score += 15;
+                    if (matchesMod) score += 8;
+
+                    results.push({
+                        type: isReport ? 'report' : 'function',
+                        title: title,
+                        desc: desc,
+                        tag: tag,
+                        icon: c.icon || (isReport ? 'fa-solid fa-chart-pie' : 'fa-solid fa-cube'),
+                        iconBg: c.iconBg || (isReport ? 'rgba(168, 85, 247, 0.2)' : 'rgba(16, 185, 129, 0.2)'),
+                        iconColor: c.iconColor || (isReport ? '#c084fc' : '#34d399'),
+                        moduleId: modKey,
+                        moduleTitle: modTitle,
+                        moduleBadge: isReport ? (tag || 'BÁO CÁO') : (modBadge || 'CHỨC NĂNG'),
+                        cardId: c.id,
+                        adminOnly: c.adminOnly,
+                        score: score
+                    });
+                }
+            });
+        });
+
+        // Quick system actions (Kiểm tra quyền tương ứng)
+        const systemActions = [
+            { name: 'In Báo Giá A4 PDF', icon: 'fa-file-pdf', iconBg: 'rgba(236, 252, 203, 0.2)', iconColor: '#84cc16', modKey: 'sales', cardId: 'quotes', adminOnly: false, action: () => { closeDashboardHub(); if (typeof openPrintModal === 'function') openPrintModal('a4'); } },
+            { name: 'In Tem Giá & Nhãn Kệ', icon: 'fa-tags', iconBg: 'rgba(254, 243, 199, 0.2)', iconColor: '#fbbf24', modKey: 'sales', cardId: 'other', adminOnly: false, action: () => { closeDashboardHub(); if (typeof openTagModal === 'function') openTagModal(); } },
+            { name: 'Xuất Phiếu Giao Hàng (Delivery Note)', icon: 'fa-truck-fast', iconBg: 'rgba(224, 242, 254, 0.2)', iconColor: '#38bdf8', modKey: 'inventory', cardId: 'delivery_note', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openDeliveryModal === 'function') openDeliveryModal(); } },
+            { name: 'Tra Cứu Tồn Kho Thực Tế', icon: 'fa-boxes-stacked', iconBg: 'rgba(220, 252, 231, 0.2)', iconColor: '#4ade80', modKey: 'inventory', cardId: 'stock_view', adminOnly: true, action: () => { closeDashboardHub(); if (typeof checkInventory_Dyn === 'function') checkInventory_Dyn(); } },
+            { name: 'Nhật Ký Bán Hàng & Kiểm Toán', icon: 'fa-clock-rotate-left', iconBg: 'rgba(255, 237, 213, 0.2)', iconColor: '#fb923c', modKey: 'settings', cardId: 'audit_log', adminOnly: true, action: () => { closeDashboardHub(); if (typeof openJournal === 'function') openJournal(); } }
         ];
 
-        actions.forEach(a => {
-            if (a.name.toLowerCase().includes(query)) {
-                results.push({ type: 'action', title: a.name, icon: a.icon, fn: a.action });
+        systemActions.forEach(a => {
+            const isUnlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                ? isSubmoduleUnlockedForUser(a.modKey, a.cardId, a.adminOnly)
+                : (isAdmin || !a.adminOnly);
+            if (!isUnlocked) return;
+
+            const normName = hubNormalizeSearch(a.name);
+            if (normName.includes(norm)) {
+                results.push({
+                    type: 'action',
+                    title: a.name,
+                    desc: 'Lệnh thao tác nhanh hệ thống',
+                    icon: a.icon,
+                    iconBg: a.iconBg || 'rgba(14, 165, 233, 0.2)',
+                    iconColor: a.iconColor || '#38bdf8',
+                    moduleTitle: 'Tiện Ích Nhanh',
+                    moduleBadge: 'LỆNH',
+                    score: normName.startsWith(norm) ? 55 : 35,
+                    fn: a.action
+                });
             }
         });
 
-        // Products search
+        // Tìm kiếm sản phẩm / Barcode (nếu có cache sản phẩm)
         let prods = [];
         if (typeof allProducts !== 'undefined' && Array.isArray(allProducts)) {
             prods = allProducts;
@@ -632,71 +834,191 @@
         }
 
         let matchedProds = 0;
-        for (let i = 0; i < prods.length && matchedProds < 8; i++) {
+        for (let i = 0; i < prods.length && matchedProds < 5; i++) {
             const p = prods[i];
-            const name = (p.name || p.Tên || p.Ten || p.ITEM_NAME || '').toLowerCase();
-            const code = (p.barcode || p.code || p.Mã || p.Ma || p.BARCODE || '').toString().toLowerCase();
-            if (name.includes(query) || code.includes(query)) {
+            const name = (p.name || p.Tên || p.Ten || p.ITEM_NAME || '').toString();
+            const code = (p.barcode || p.code || p.Mã || p.Ma || p.BARCODE || '').toString();
+            const normPName = hubNormalizeSearch(name);
+            const normPCode = hubNormalizeSearch(code);
+
+            if (normPName.includes(norm) || normPCode.includes(norm)) {
                 matchedProds++;
                 const price = p.price || p.Giá || p.Gia || p.UNIT_PRICE || 0;
                 results.push({
                     type: 'product',
-                    title: p.name || p.Tên || p.ITEM_NAME || 'Sản phẩm',
-                    code: p.barcode || p.code || p.BARCODE || '',
+                    title: name || 'Sản phẩm',
+                    code: code,
                     price: Number(price).toLocaleString('vi-VN') + ' ₫',
-                    prod: p
+                    prod: p,
+                    score: (normPCode === norm || normPName.startsWith(norm)) ? 45 : 20
                 });
             }
         }
 
         if (results.length === 0) {
-            box.innerHTML = '<div class="p-3 text-slate-400 text-center text-xs">Không tìm thấy kết quả nào phù hợp</div>';
+            box.innerHTML = `
+                <div class="p-4 text-center">
+                    <div class="w-10 h-10 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-2">
+                        <i class="fa-solid fa-magnifying-glass text-sm"></i>
+                    </div>
+                    <div class="text-xs font-bold text-slate-200">Không tìm thấy kết quả phù hợp</div>
+                    <div class="text-[11px] text-slate-400 mt-1">Từ khóa có thể chưa đúng hoặc chức năng/báo cáo bị giới hạn theo phân quyền của bạn.</div>
+                </div>`;
             box.style.display = 'block';
+            window._hubCurrentSearchResults = [];
             return;
         }
 
+        // Sắp xếp kết quả theo điểm liên quan
+        results.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+        renderHubSearchResults(results);
+    }
+
+    function renderHubSearchResults(results, headerText) {
+        const box = document.getElementById('hubSearchResults');
+        if (!box) return;
+
+        window._hubCurrentSearchResults = results;
+
         let html = '';
-        results.forEach((r, idx) => {
-            if (r.type === 'action') {
-                html += `<div onclick="hubRunAction(${idx})" class="hub-search-item">
-                                <div class="flex items-center gap-2.5">
-                                    <i class="fa-solid ${r.icon} text-[#047857]"></i>
-                                    <span class="font-bold text-slate-700">${r.title}</span>
+        if (headerText) {
+            html += `<div class="px-3 py-1.5 text-[10.5px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between border-b border-white/10 mb-1">
+                        <span>${headerText}</span>
+                        <span class="text-[9.5px] text-emerald-400 font-semibold">${results.length} mục</span>
+                     </div>`;
+        } else {
+            html += `<div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between border-b border-white/10 mb-1">
+                        <span>Kết quả tìm kiếm</span>
+                        <span class="text-[9.5px] text-slate-400 font-normal">Dùng phím ↑ ↓ để chọn, Enter để mở</span>
+                     </div>`;
+        }
+
+        results.slice(0, 20).forEach((r, idx) => {
+            if (r.type === 'report') {
+                html += `
+                    <div onclick="hubRunSearchResult(${idx})" onmouseenter="hubSetSearchSelected(${idx})"
+                         class="hub-search-item ${idx === _hubSearchSelectedIndex ? 'is-selected' : ''}" id="hubSearchItem-${idx}">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs"
+                                 style="background: ${r.iconBg || 'rgba(168, 85, 247, 0.2)'}; color: ${r.iconColor || '#c084fc'};">
+                                <i class="${r.icon || 'fa-solid fa-chart-pie'} text-sm"></i>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-slate-100 text-[12.5px] truncate flex items-center gap-1.5">
+                                    <span>${escapeHubHtml(r.title)}</span>
+                                    ${r.tag ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-purple-900/50 text-purple-200 border border-purple-500/30 font-mono">${escapeHubHtml(r.tag)}</span>` : ''}
                                 </div>
-                                <span class="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-bold">LỆNH</span>
-                            </div>`;
+                                <div class="text-[11px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
+                                    <span class="text-purple-400 font-medium">${escapeHubHtml(r.moduleTitle || 'Báo Cáo')}</span>
+                                    ${r.desc ? `<span>•</span><span class="truncate">${escapeHubHtml(r.desc)}</span>` : ''}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="shrink-0 flex items-center gap-1.5">
+                            <span class="hub-search-badge badge-report"><i class="fa-solid fa-chart-column text-[9px]"></i> BÁO CÁO</span>
+                            <i class="fa-solid fa-chevron-right text-[10px] text-slate-500"></i>
+                        </div>
+                    </div>`;
+            } else if (r.type === 'function') {
+                html += `
+                    <div onclick="hubRunSearchResult(${idx})" onmouseenter="hubSetSearchSelected(${idx})"
+                         class="hub-search-item ${idx === _hubSearchSelectedIndex ? 'is-selected' : ''}" id="hubSearchItem-${idx}">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs"
+                                 style="background: ${r.iconBg || 'rgba(16, 185, 129, 0.2)'}; color: ${r.iconColor || '#34d399'};">
+                                <i class="${r.icon || 'fa-solid fa-cube'} text-sm"></i>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-slate-100 text-[12.5px] truncate flex items-center gap-1.5">
+                                    <span>${escapeHubHtml(r.title)}</span>
+                                    ${r.tag ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-900/50 text-emerald-200 border border-emerald-500/30 font-mono">${escapeHubHtml(r.tag)}</span>` : ''}
+                                </div>
+                                <div class="text-[11px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
+                                    <span class="text-emerald-400 font-medium">${escapeHubHtml(r.moduleTitle || 'Chức Năng')}</span>
+                                    ${r.desc ? `<span>•</span><span class="truncate">${escapeHubHtml(r.desc)}</span>` : ''}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="shrink-0 flex items-center gap-1.5">
+                            <span class="hub-search-badge badge-func"><i class="fa-solid fa-bolt text-[9px]"></i> ${escapeHubHtml(r.moduleBadge || 'CHỨC NĂNG')}</span>
+                            <i class="fa-solid fa-chevron-right text-[10px] text-slate-500"></i>
+                        </div>
+                    </div>`;
+            } else if (r.type === 'action') {
+                html += `
+                    <div onclick="hubRunSearchResult(${idx})" onmouseenter="hubSetSearchSelected(${idx})"
+                         class="hub-search-item ${idx === _hubSearchSelectedIndex ? 'is-selected' : ''}" id="hubSearchItem-${idx}">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs"
+                                 style="background: ${r.iconBg || 'rgba(14, 165, 233, 0.2)'}; color: ${r.iconColor || '#38bdf8'};">
+                                <i class="fa-solid ${r.icon} text-sm"></i>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-slate-100 text-[12.5px] truncate">${escapeHubHtml(r.title)}</div>
+                                <div class="text-[11px] text-slate-400 truncate">${escapeHubHtml(r.desc || '')}</div>
+                            </div>
+                        </div>
+                        <div class="shrink-0 flex items-center gap-1.5">
+                            <span class="hub-search-badge badge-action"><i class="fa-solid fa-terminal text-[9px]"></i> LỆNH</span>
+                            <i class="fa-solid fa-chevron-right text-[10px] text-slate-500"></i>
+                        </div>
+                    </div>`;
             } else {
-                html += `<div onclick="hubSelectSearchProduct(${idx})" class="hub-search-item">
-                                <div>
-                                    <div class="font-bold text-slate-800 line-clamp-1">${r.title}</div>
-                                    <div class="text-[10px] text-slate-400 font-mono">${r.code}</div>
-                                </div>
-                                <div class="text-right">
-                                    <div class="font-bold text-[#047857]">${r.price}</div>
-                                    <div class="text-[9px] text-slate-400">Chọn để bán</div>
-                                </div>
-                            </div>`;
+                html += `
+                    <div onclick="hubRunSearchResult(${idx})" onmouseenter="hubSetSearchSelected(${idx})"
+                         class="hub-search-item ${idx === _hubSearchSelectedIndex ? 'is-selected' : ''}" id="hubSearchItem-${idx}">
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-emerald-950/70 text-emerald-400 border border-emerald-500/30">
+                                <i class="fa-solid fa-barcode text-sm"></i>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-bold text-slate-100 text-[12.5px] truncate">${escapeHubHtml(r.title)}</div>
+                                <div class="text-[11px] text-slate-400 font-mono">${escapeHubHtml(r.code || '')}</div>
+                            </div>
+                        </div>
+                        <div class="text-right shrink-0">
+                            <div class="font-bold text-emerald-400 text-xs">${r.price}</div>
+                            <div class="text-[9px] text-slate-400">Chọn để bán</div>
+                        </div>
+                    </div>`;
             }
         });
 
-        window._hubCurrentSearchResults = results;
         box.innerHTML = html;
         box.style.display = 'block';
     }
 
-    function hubRunAction(idx) {
-        const list = window._hubCurrentSearchResults || [];
-        if (list[idx] && typeof list[idx].fn === 'function') {
-            document.getElementById('hubSearchResults').style.display = 'none';
-            list[idx].fn();
-        }
+    function hubSetSearchSelected(idx) {
+        _hubSearchSelectedIndex = idx;
+        const items = document.querySelectorAll('.hub-search-item');
+        items.forEach((item, i) => {
+            if (i === idx) item.classList.add('is-selected');
+            else item.classList.remove('is-selected');
+        });
     }
 
-    function hubSelectSearchProduct(idx) {
+    function hubRunSearchResult(idx) {
         const list = window._hubCurrentSearchResults || [];
         const item = list[idx];
-        if (item && item.prod) {
-            document.getElementById('hubSearchResults').style.display = 'none';
+        if (!item) return;
+
+        const box = document.getElementById('hubSearchResults');
+        if (box) box.style.display = 'none';
+        const inp = document.getElementById('hubSearchInput');
+        if (inp) inp.blur();
+
+        if (item.type === 'report' || item.type === 'function') {
+            if (typeof handleSubModuleClick === 'function') {
+                handleSubModuleClick(item.moduleId, item.cardId, item.adminOnly);
+            } else if (typeof item.fn === 'function') {
+                item.fn();
+            }
+        } else if (item.type === 'action') {
+            if (typeof item.fn === 'function') {
+                item.fn();
+            }
+        } else if (item.type === 'product') {
             closeDashboardHub();
             if (typeof addItemToCart === 'function') {
                 addItemToCart(item.prod);
@@ -707,10 +1029,13 @@
         }
     }
 
-    // Dynamic Island Search Shortcuts (Ctrl+K / ⌘K / Esc) & Click-Outside Handler
+    // Dynamic Island Search Shortcuts (Ctrl+K / ⌘K / Esc / Phím Mũi Tên / Enter) & Click-Outside Handler
     document.addEventListener('keydown', function (e) {
+        const res = document.getElementById('hubSearchResults');
+        const inp = document.getElementById('hubSearchInput');
+        const isSearchOpen = res && res.style.display === 'block';
+
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-            const inp = document.getElementById('hubSearchInput');
             if (inp) {
                 e.preventDefault();
                 inp.focus();
@@ -718,10 +1043,29 @@
                 if (typeof hubLiveSearch === 'function') hubLiveSearch(inp.value);
             }
         } else if (e.key === 'Escape') {
-            const res = document.getElementById('hubSearchResults');
-            const inp = document.getElementById('hubSearchInput');
             if (res) res.style.display = 'none';
             if (inp) inp.blur();
+        } else if (isSearchOpen && (document.activeElement === inp || (inp && inp.contains(document.activeElement)))) {
+            const list = window._hubCurrentSearchResults || [];
+            if (!list.length) return;
+
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                _hubSearchSelectedIndex = (_hubSearchSelectedIndex + 1) % list.length;
+                hubSetSearchSelected(_hubSearchSelectedIndex);
+                const el = document.getElementById(`hubSearchItem-${_hubSearchSelectedIndex}`);
+                if (el) el.scrollIntoView({ block: 'nearest' });
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                _hubSearchSelectedIndex = (_hubSearchSelectedIndex - 1 + list.length) % list.length;
+                hubSetSearchSelected(_hubSearchSelectedIndex);
+                const el = document.getElementById(`hubSearchItem-${_hubSearchSelectedIndex}`);
+                if (el) el.scrollIntoView({ block: 'nearest' });
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const targetIdx = _hubSearchSelectedIndex >= 0 ? _hubSearchSelectedIndex : 0;
+                hubRunSearchResult(targetIdx);
+            }
         }
     });
 
@@ -3598,6 +3942,7 @@
             ]
         }
     };
+    window.HUB_MODULES_CONFIG = HUB_MODULES_CONFIG;
 
     function openHubModule(moduleId) {
         currentActiveHubModule = moduleId || 'overview';
@@ -5272,6 +5617,31 @@
             if (translated !== key) return translated;
         }
         return fallback;
+    }
+
+    const LOGIN_PASSWORD_DISALLOWED_CHARACTERS = /[+\-=/{}\[\]()]/;
+
+    function blockDisallowedLoginPasswordInput(event) {
+        if (typeof event.data === 'string' && LOGIN_PASSWORD_DISALLOWED_CHARACTERS.test(event.data)) {
+            event.preventDefault();
+            return false;
+        }
+        return true;
+    }
+
+    function filterLoginPasswordInput(input) {
+        const previousValue = input.value;
+        const previousCursor = input.selectionStart;
+        const filteredValue = previousValue.replace(/[+\-=/{}\[\]()]/g, '');
+        if (filteredValue === previousValue) return;
+
+        const cursor = previousCursor === null
+            ? null
+            : previousValue.slice(0, previousCursor).replace(/[+\-=/{}\[\]()]/g, '').length;
+        input.value = filteredValue;
+        if (cursor !== null && typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(cursor, cursor);
+        }
     }
 
     let loginUsernamesForLanguage = null;
