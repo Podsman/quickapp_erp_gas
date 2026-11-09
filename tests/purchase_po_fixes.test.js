@@ -172,12 +172,12 @@ test('2. Admin account can open PO list and loads warehouses from DB', () => {
     // Verify warehouses are loaded from DB into poWarehouseSelect and poListWarehouseFilter
     context.window.loadPurchaseWarehouses();
     const whSelectHtml = getElement('poWarehouseSelect').innerHTML;
-    assert.match(whSelectHtml, /S01_17 Kho Tổng Miền Bắc/);
-    assert.match(whSelectHtml, /S02_14 Kho Tổng Miền Nam/);
-    assert.match(whSelectHtml, /S01_COLD Kho Hàng Lạnh/);
+    assert.match(whSelectHtml, /Kho Tổng Miền Bắc \(WH-MB\)/);
+    assert.match(whSelectHtml, /Kho Tổng Miền Nam \(WH-MN\)/);
+    assert.match(whSelectHtml, /Kho Hàng Lạnh \(WH-COLD\)/);
 });
 
-test('3. Generates PO code formatted as PO + MÃ KHO + 000001', () => {
+test('3. Generates PO code formatted as PO-{MÃ STORE}-{000001}', () => {
     const { context } = loadPurchasePoEnv({
         user: 'admin',
         isAdmin: true,
@@ -186,17 +186,25 @@ test('3. Generates PO code formatted as PO + MÃ KHO + 000001', () => {
 
     context.window.loadPurchaseWarehouses();
 
-    // Check code for S01_17 (starts at 000001 when empty)
-    const poNum1 = context.window.generateNextPoNumber('S01_17 Kho Tổng Miền Bắc (Hà Nội)');
-    assert.equal(poNum1, 'POS01_17000001');
+    // Check code for WH-MB (starts at 000001 when empty)
+    const poNum1 = context.window.generateNextPoNumber('Kho Tổng Miền Bắc (WH-MB)');
+    assert.equal(poNum1, 'PO-WH-MB-000001');
 
-    // Check code for S02_14
-    const poNum2 = context.window.generateNextPoNumber('S02_14 Kho Tổng Miền Nam (HCM)');
-    assert.equal(poNum2, 'POS02_14000001');
+    // Check code for WH-MN
+    const poNum2 = context.window.generateNextPoNumber('Kho Tổng Miền Nam (WH-MN)');
+    assert.equal(poNum2, 'PO-WH-MN-000001');
 
-    // Check code for S01_COLD
-    const poNumCold = context.window.generateNextPoNumber('S01_COLD Kho Hàng Lạnh');
-    assert.equal(poNumCold, 'POS01_COLD000001');
+    // Check code for WH-COLD
+    const poNumCold = context.window.generateNextPoNumber('Kho Hàng Lạnh (WH-COLD)');
+    assert.equal(poNumCold, 'PO-WH-COLD-000001');
+
+    // Check code for Store Hanoi Centre (RGSTBP)
+    const poNumTbp = context.window.generateNextPoNumber('Store Hanoi Centre (RGSTBP)');
+    assert.equal(poNumTbp, 'PO-RGSTBP-000001');
+
+    // Check code for Store Syrena (RGSHN)
+    const poNumHn = context.window.generateNextPoNumber('Store Syrena (RGSHN)');
+    assert.equal(poNumHn, 'PO-RGSHN-000001');
 });
 
 test('4. Correctly extracts exclude-VAT unit price separated by Hanoi vs HCM region', () => {

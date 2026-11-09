@@ -677,11 +677,11 @@ test('FEFO and Order Reservation modals operate correctly in Festive warehouse c
     context.launchFestiveWarehouseAction('RESERVATION');
     assert.equal(element('orderReservationModal').style.display, 'flex');
     assert.match(element('reservationTableBody').innerHTML, /SO-FESTIVE-001/);
-    
+
     // Test reserving an order
     context.reserveOrderStock('SO-FESTIVE-001');
     assert.match(element('reservationTableBody').innerHTML, /Đã giữ chỗ \(Allocated\)/);
-    
+
     // Export status must follow a posted database voucher, not a local status change.
     context.openWarehouseVoucherModal = (action, warehouse, _destination, festive) => {
         exportVoucher = { action, warehouse, festive };

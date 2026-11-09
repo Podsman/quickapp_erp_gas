@@ -1762,7 +1762,6 @@ function getUsersList(token) {
       .map(r => String(r[0] || '').trim())
       .filter(Boolean);
     
-    Logger.log("Danh sách User tìm thấy: " + users);
     return users;
 
   } catch (e) {
@@ -10361,7 +10360,6 @@ function getWarehouseLogHistory(token, filterStore, fromDateStr, toDateStr) {
       });
     }
 
-    Logger.log("Đã lấy thành công " + result.length + " dòng lịch sử.");
     return result;
 
   } catch (e) {

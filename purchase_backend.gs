@@ -446,10 +446,10 @@ function purchaseKnownWarehouses_() {
   if (!sheet || sheet.getLastRow() < 2) return names;
   var rows = sheet.getDataRange().getValues();
   for (var i = 1; i < rows.length; i++) {
-    var c0 = String(rows[i][0] || '').trim();
-    var c1 = String(rows[i][1] || '').trim();
-    var c2 = String(rows[i][2] || '').trim();
-    [c0, c1, c2, c2 + ' ' + c0, c1 + ' - ' + c0, c2 + ' - ' + c0].forEach(function(value) {
+    var c0 = String(rows[i][0] || '').trim(); // Details Store (Cột A)
+    var c1 = String(rows[i][1] || '').trim(); // Dept (Cột B)
+    var c2 = String(rows[i][2] || '').trim(); // Warehouse (Cột C)
+    [c0, c1, c2, c0 + ' (' + c1 + ')', c1 + ' - ' + c0, c0 + ' - ' + c1, c2 + ' ' + c0, c1 + ' - ' + c0, c2 + ' - ' + c0].forEach(function(value) {
       var text = String(value || '').trim();
       if (text && names.indexOf(text) === -1) names.push(text);
     });
@@ -470,20 +470,23 @@ function purchaseGetWarehouseMasterData(token) {
     var warehouses = [];
     var seen = {};
     for (var i = 1; i < rows.length; i++) {
-      var detailsStore = String(rows[i][0] || '').trim();
-      var deptCode = String(rows[i][1] || '').trim();
-      var whCode = String(rows[i][2] || '').trim();
-      var siteCode = String(rows[i][3] || '').trim();
+      var detailsStore = String(rows[i][0] || '').trim(); // Cột A: Details Store
+      var deptCode = String(rows[i][1] || '').trim().toUpperCase(); // Cột B: Dept (Mã store)
+      var whCode = String(rows[i][2] || '').trim();       // Cột C: Warehouse
+      var siteCode = String(rows[i][3] || '').trim();     // Cột D: Site
       if (!detailsStore && !deptCode && !whCode) continue;
-      var key = (whCode + '_' + deptCode + '_' + detailsStore).toLowerCase();
+      var key = (deptCode + '_' + detailsStore).toLowerCase();
       if (seen[key]) continue;
       seen[key] = true;
       warehouses.push({
-        label: detailsStore || deptCode || whCode,
-        code: deptCode || whCode,
+        label: detailsStore + (deptCode ? ' (' + deptCode + ')' : ''),
+        detailsStore: detailsStore,
+        storeName: detailsStore,
+        code: deptCode,
+        dept: deptCode,
+        deptCode: deptCode,
         warehouseCode: whCode || deptCode || 'S01_17',
-        site: siteCode,
-        detailsStore: detailsStore
+        site: siteCode
       });
     }
     var res = purchaseResult_(true, 'OK', 'Đã tải danh sách kho từ CSDL.', warehouses);
@@ -563,7 +566,7 @@ function purchaseNormalizeOrder_(input, actor) {
   var normalized = {
     id: String(input.id || '').trim(),
     orderNumber: orderNumber,
-    branch: actor.store,
+    branch: (actor.isGlobal && input.branch) ? String(input.branch).trim().toUpperCase() : (actor.store !== 'ALL' ? actor.store : (String(input.branch || '').trim().toUpperCase() || 'ALL')),
     warehouse: warehouse,
     vendorCode: vendorCode,
     vendorName: vendorName,
