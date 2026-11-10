@@ -62,9 +62,11 @@ Add focused tests verifying that:
    `Users` row.
 2. A missing address fails explicitly and does not fall back to the general
    system/VAT address.
-3. Quotation Excel and A4 outputs use the account address while retaining
+3. Users with multiple `allowedStores` can switch only among their assigned
+   warehouses in POS, while single-store users remain locked to their store.
+4. Quotation Excel and A4 outputs use the account address while retaining
    company name, MST, and hotline.
-4. POS print outputs use the account address without changing customer VAT
+5. POS print outputs use the account address without changing customer VAT
    details.
 
 Run the relevant profile/authentication and document-output tests, then run
