@@ -13,7 +13,11 @@ an implicit fallback can print the wrong store address.
 Use the authenticated account's `Users.Address` as the store-location address
 on generated POS and quotation documents. Resolve the address server-side from
 the account associated with the validated purchase session; do not accept an
-arbitrary username from the browser as the identity source.
+arbitrary username from the browser as the identity source. Continue using
+the existing username-based multi-warehouse assignment (`Users` allowed-stores
+field) to determine which stores the user can access. The address itself
+remains tied to the signed-in username, including when an authorized user
+switches between assigned stores.
 
 Apply the resolved address consistently to existing document output surfaces:
 
@@ -45,9 +49,9 @@ application's established notification behavior.
 - Do not change login identity, permissions, transaction ownership, or audit
   fields.
 - Do not replace company name, MST, hotline, banking details, or customer data.
-- Do not change store switching or derive a different address from a selected
-  transaction store; this design follows the signed-in account's
-  `Users.Address`.
+- Do not change store switching or warehouse permissions; this design follows
+  the signed-in account's `Users.Address` for every store available to that
+  username.
 - Do not deploy the Apps Script application or write to a live spreadsheet.
 
 ## Verification
