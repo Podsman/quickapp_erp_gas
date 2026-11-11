@@ -15,6 +15,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 // ==========================================================================
 (function() {
     let rposCurrentStore = '';
+    let rposAllowedStoreCodes = [];
     let rposRegisterId = 'Quầy 01';
     let rposSelectedLineIndex = -1;
     let rposCurrentPinAction = null;
@@ -232,6 +233,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         // Strictly prioritize the active logged in account from session storage
         const user = localStorage.getItem('currentUser') || window.currentUser || (typeof currentUser !== 'undefined' && currentUser ? currentUser : '') || sessionStorage.getItem('currentUser') || 'Thu ngân';
+        const displayName = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) || user;
         window.currentUser = user;
 
         const role = (localStorage.getItem('currentRole') || localStorage.getItem('userRole') || window.currentUserRole || window.currentRole || (typeof currentRole !== 'undefined' && currentRole ? currentRole : '') || '').toLowerCase().trim();
@@ -244,12 +246,12 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         // Calculate initials: Prioritize real name initials (e.g. PN for Phú Nguyễn)
         let initials = 'AD';
-        if (user && user.toLowerCase() !== 'admin') {
-            const parts = user.trim().split(/\s+/);
+        if (displayName && displayName.toLowerCase() !== 'admin') {
+            const parts = displayName.trim().split(/\s+/);
             if (parts.length >= 2) {
                 initials = (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
             } else {
-                initials = user.substring(0, 2).toUpperCase();
+                initials = displayName.substring(0, 2).toUpperCase();
             }
         } else if (!admin) {
             initials = 'ST';
@@ -274,11 +276,12 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             storeBadgeText.innerText = `${storeDisplayName} (${rposCurrentStore})`;
         }
 
-        // Store Control: Staff account is locked to their assigned store (view-only), Admin can switch
+        // Staff can switch only when their username is assigned to multiple stores.
         const storeReadOnlyBox = document.getElementById('rposStoreReadOnlyBox');
         const storeReadOnlyText = document.getElementById('rposStoreReadOnlyText');
+        const canSwitchStore = admin || rposAllowedStoreCodes.length > 1;
 
-        if (admin) {
+        if (canSwitchStore) {
             if (storeSelect) {
                 storeSelect.value = rposCurrentStore;
                 storeSelect.style.display = 'block';
@@ -288,7 +291,6 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                 storeReadOnlyBox.style.display = 'none';
             }
         } else {
-            // Staff account: STRICTLY READ-ONLY (Chỉ xem), không cho phép lựa chọn kho
             if (storeSelect) {
                 storeSelect.value = rposCurrentStore;
                 storeSelect.style.display = 'none';
@@ -302,7 +304,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             }
         }
 
-        if (userName) userName.innerText = user;
+        if (userName) userName.innerText = displayName;
         if (userRoleText) {
             userRoleText.innerText = roleLabel;
         } else if (userRole) {
@@ -333,7 +335,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
         }
 
         if (dropdownUserName) {
-            dropdownUserName.innerText = user;
+            dropdownUserName.innerText = displayName;
         }
 
         if (dropdownRoleText) {
@@ -430,6 +432,27 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
         // Load store list from sheet for Admin selection
         loadRposStoresFromSheet();
 
+        // Refresh user fullname if not yet cached or equals username
+        const rposToken = sessionStorage.getItem('purchaseSession');
+        if (rposToken && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getUserStoreDetails === 'function') {
+            const currentDisp = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) || '';
+            const rawUser = String(localStorage.getItem('currentUser') || window.currentUser || '').trim().toLowerCase();
+            const cachedFull = String(localStorage.getItem('currentUserFullName') || window.currentUserFullName || '').trim();
+            if (!cachedFull || !currentDisp || currentDisp.toLowerCase() === rawUser) {
+                google.script.run
+                    .withSuccessHandler(function(details) {
+                        if (details && details.fullName) {
+                            window.currentUserFullName = details.fullName;
+                            try { localStorage.setItem('currentUserFullName', details.fullName); } catch (e) {}
+                            syncRposUserDropdownUI();
+                            if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(details);
+                        }
+                    })
+                    .withFailureHandler(function() {})
+                    .getUserStoreDetails(rposToken);
+            }
+        }
+
         // Customer UI
         updateCustomerUI();
 
@@ -489,9 +512,12 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             select.appendChild(placeholder);
             select.disabled = true;
             rposCurrentStore = '';
+            rposAllowedStoreCodes = [];
+            syncRposUserDropdownUI();
             return;
         }
         select.disabled = false;
+        rposAllowedStoreCodes = storeList.map(s => String(s.code || '').trim().toUpperCase()).filter(Boolean);
 
         storeList.forEach(s => {
             if (s.code && s.name && typeof STORE_NAMES_MAP !== 'undefined') {
@@ -510,6 +536,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         select.value = storeList.some(s => s.code === curVal) ? curVal : storeList[0].code;
         rposCurrentStore = select.value;
+        syncRposUserDropdownUI();
     }
 
     // Live clock ticker
@@ -1090,7 +1117,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                     <div class="rpos-prod-qr-box" title="Mã sản phẩm: ${qrText}">
                         ${qrSvg}
                         <div class="rpos-prod-loc-badge" title="${p.loc}">${p.loc}</div>
-                        <div class="rpos-prod-stock-badge" title="${stockTitle}">Tồn: ${stockLabel}</div>
+                        <div class="rpos-prod-stock-badge" title="${stockTitle}"><span data-i18n="rpos_ui_stock_label">Tồn:</span> <span>${stockLabel}</span></div>
                     </div>
                     <div class="rpos-prod-code">${p.code || 'AG'}</div>
                     <div class="rpos-prod-title" title="${p.name}">${p.name}</div>
@@ -1152,32 +1179,33 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     // Store switcher with cache invalidation
     window.switchRposStore = function(storeCode) {
         if (!storeCode) return;
-        if (!isRposAdminUser()) {
+        const normalizedStore = String(storeCode).trim().toUpperCase();
+        if (!rposAllowedStoreCodes.includes(normalizedStore)) {
             if (typeof showToast === 'function') {
-                showToast('Tài khoản Nhân viên không được phép đổi kho làm việc!', 'warning');
+                showToast('Tài khoản chưa được cấp quyền cho kho này.', 'warning');
             }
             return;
         }
-        rposCurrentStore = storeCode;
+        rposCurrentStore = normalizedStore;
         cachedRposStoreProducts = null;
         cachedCatCounts = null;
         rposCatalogPage = 1;
         rposLastSearchQuery = '';
 
         let storeDisplayName = 'Store Syrena';
-        if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[storeCode]) {
-            storeDisplayName = STORE_NAMES_MAP[storeCode];
+        if (typeof STORE_NAMES_MAP !== 'undefined' && STORE_NAMES_MAP[normalizedStore]) {
+            storeDisplayName = STORE_NAMES_MAP[normalizedStore];
         } else {
-            storeDisplayName = `Store ${storeCode}`;
+            storeDisplayName = `Store ${normalizedStore}`;
         }
 
         const storeBadgeText = document.getElementById('rposStoreBadgeText');
         if (storeBadgeText) {
-            storeBadgeText.innerText = `${storeDisplayName} (${storeCode})`;
+            storeBadgeText.innerText = `${storeDisplayName} (${normalizedStore})`;
         }
         const storeSelect = document.getElementById('rposStoreSelect');
         if (storeSelect) {
-            storeSelect.value = storeCode;
+            storeSelect.value = normalizedStore;
         }
         const pillStoreName = document.getElementById('rposPillStoreName');
         if (pillStoreName) {
@@ -2189,31 +2217,24 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     }
 
     function getRposStoreAddress(code) {
-        const addresses = {
-            'RGSTBP': 'Tầng 1, Tòa nhà Hanoi Centre, Hoàn Kiếm, Hà Nội',
-            'RGSHN': 'Tầng 1, Syrena Shopping Center, 51 Xuân Diệu, Tây Hồ, Hà Nội',
-            'RGSVLB': 'Tầng trệt Vincom Long Biên, Quận Long Biên, Hà Nội',
-            'RGSHBT': 'Số 18 Hai Bà Trưng, Quận Hoàn Kiếm, Hà Nội',
-            'RGSPMH': 'Khu đô thị Phú Mỹ Hưng, Quận 7, TP. Hồ Chí Minh',
-            'RGSTAKA': 'Tầng B2 Saigon Centre, Lê Lợi, Quận 1, TP. Hồ Chí Minh',
-            'RGSFLIZ': 'Khu căn hộ Feliz en Vista, Quận 2, TP. Thủ Đức, TP. HCM',
-            'RGSEST': 'TTTM Estella Place, Song Hành, An Phú, TP. Thủ Đức, TP. HCM',
-            'RGSQ2': 'Thảo Điền, Quận 2, TP. Thủ Đức, TP. HCM',
-            'RGSSGP': 'Khu dân cư Saigon Pearl, Bình Thạnh, TP. HCM',
-            'RGSAST': 'The Ascentia Phú Mỹ Hưng, Quận 7, TP. HCM',
-            'RGSLMK': 'Landmark 81, Vinhomes Central Park, Bình Thạnh, TP. HCM'
-        };
-        return addresses[code] || 'Tầng 1, Tòa nhà Hanoi Centre, Quận Hoàn Kiếm, TP. Hà Nội';
+        return typeof window.getCurrentUserStoreAddress === 'function'
+            ? window.getCurrentUserStoreAddress()
+            : '';
     }
 
     function getRposCashierName() {
+        if (typeof window.getCurrentUserDisplayName === 'function') {
+            const displayName = window.getCurrentUserDisplayName();
+            if (displayName && displayName !== '--' && displayName !== '—') return displayName;
+        }
         const el = document.getElementById('rposUserName');
-        if (el && el.innerText && el.innerText.trim() && el.innerText.trim() !== '--') return el.innerText.trim();
+        if (el && el.innerText && el.innerText.trim() && el.innerText.trim() !== '--' && el.innerText.trim() !== '—') return el.innerText.trim();
         if (typeof currentUser === 'object' && currentUser !== null && currentUser.name) return currentUser.name;
         const sessionUser = sessionStorage.getItem('currentUser') || sessionStorage.getItem('username');
         if (sessionUser) return sessionUser;
         return 'Thu ngân';
     }
+    window.getRposCashierName = getRposCashierName;
 
     function rposCalculateCurrentOrderTotals() {
         let grossSubtotal = 0;
@@ -2813,7 +2834,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         orderData.paymentModalId = 'rposBankTransferModal';
         rposSaveTransactionAndReceipt(orderData);
-    };
+    }
 
     function rposSaveTransactionAndReceipt(orderData) {
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
@@ -2951,6 +2972,10 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
 
         const storeFullName = getRposStoreFullName(orderData.store);
         const storeAddress = getRposStoreAddress(orderData.store);
+        if (!storeAddress) {
+            if (typeof showToast === 'function') showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
+            return;
+        }
         const bankCfg = window.getRposBankConfig();
 
         let itemsHtml = '';
@@ -3376,7 +3401,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                 reason: reason || 'Nghiệp vụ quầy thu ngân',
                 store: rposCurrentStore,
                 register: rposRegisterId,
-                user: (document.getElementById('rposUserName') ? document.getElementById('rposUserName').innerText : 'Thu ngân')
+                user: getRposCashierName()
             });
             if (logs.length > 200) logs.pop();
             localStorage.setItem(key, JSON.stringify(logs));
@@ -4655,7 +4680,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             rate: discRate * 100,
             amount: specialAmt,
             reason: reason,
-            approvedBy: document.getElementById('rposUserName') ? document.getElementById('rposUserName').innerText : 'Quản lý quầy'
+            approvedBy: getRposCashierName()
         };
 
         rposRecordAuditLog('special_discount', `Quản lý phê duyệt "${progName}": Giảm ${formatRposCurrency(specialAmt)} - Lý do: ${reason}`);

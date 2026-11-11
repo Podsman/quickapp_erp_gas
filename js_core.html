@@ -97,6 +97,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         { id: 'vendorDirectoryModal', title: 'Danh Mục Nhà Cung Cấp' },
                         { id: 'purchaseOrderListModal', title: 'Đơn Mua Hàng PO' },
                         { id: 'minMaxOrderModal', title: 'Tính Min/Max Đặt Hàng (Import Sale)' },
+                        { id: 'deliveryModal', title: 'Phiếu Giao Hàng (Delivery Note)' },
                         { id: 'accountingCashBookModal', title: 'Sổ Quỹ Tiền Mặt' },
                         { id: 'reportsTimeRevenueModal', title: 'Báo Cáo Doanh Thu Theo Thời Gian' },
                         { id: 'reportsGrossMarginModal', title: 'Báo Cáo Lãi Gộp Theo Mặt Hàng' },
@@ -359,9 +360,23 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     const storedUser = localStorage.getItem('currentUser');
                     const activeToken = sessionStorage.getItem('purchaseSession');
-                    if (storedUser && activeToken) {
+                    if (storedUser) {
                         if (typeof updateHubUserStoreUI === 'function') {
                             updateHubUserStoreUI();
+                        }
+                        if (typeof window.syncRposUserDropdownUI === 'function') {
+                            window.syncRposUserDropdownUI();
+                        }
+                        if (activeToken && typeof google !== 'undefined' && google.script && google.script.run &&
+                            typeof google.script.run.getUserStoreDetails === 'function') {
+                            google.script.run
+                                .withSuccessHandler(details => {
+                                    if (!details || !details.username) return;
+                                    if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(details);
+                                    if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
+                                })
+                                .withFailureHandler(error => console.error('Unable to refresh current user profile:', error))
+                                .getUserStoreDetails(activeToken);
                         }
                         if (typeof loadStoreConfigJS === 'function') {
                             loadStoreConfigJS();

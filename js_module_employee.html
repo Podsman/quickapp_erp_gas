@@ -108,7 +108,7 @@
             let chkHtml = `
                 <label class="p-2 bg-emerald-50/70 border border-emerald-300 rounded-xl flex items-center gap-2 cursor-pointer col-span-2 md:col-span-4 font-bold text-emerald-900">
                     <input type="checkbox" id="chkStore-ALL" value="ALL" onchange="toggleAllStoreCheckboxes(this)" class="text-emerald-600 focus:ring-emerald-500 rounded">
-                    <span>🌟 Toàn quyền tất cả kho & chi nhánh</span>
+                    <span>🌟 Toàn quyền tất cả kho & chi nhánh (chỉ Admin)</span>
                 </label>
             `;
             configuredEmployeeStores.forEach(st => {
@@ -640,7 +640,11 @@
         if (document.getElementById('empLogLastLogin')) document.getElementById('empLogLastLogin').innerText = 'Chưa đăng nhập (Tài khoản mới)';
         if (document.getElementById('empLogDevice')) document.getElementById('empLogDevice').innerText = 'Hệ thống Quản trị ERP';
         if (document.getElementById('empLogCreatedDate')) document.getElementById('empLogCreatedDate').innerText = 'Tự cấp khi lưu';
-        if (document.getElementById('empLogCreator')) document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + (window.currentUser || 'Quản trị viên');
+        if (document.getElementById('empLogCreator')) {
+            const creatorName = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
+                window.currentUser || 'Quản trị viên';
+            document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + creatorName;
+        }
         if (document.getElementById('formEmpSecurityNotes')) document.getElementById('formEmpSecurityNotes').value = '';
         if (document.getElementById('formEmpSessionTimeout')) document.getElementById('formEmpSessionTimeout').value = 'default';
         if (document.getElementById('formEmpPassPolicy')) document.getElementById('formEmpPassPolicy').value = 'normal';
@@ -878,22 +882,32 @@
             return;
         }
 
-        // Stores
+        // Role & Gender
+        const role = document.querySelector('input[name="formEmpRole"]:checked')?.value || 'staff';
+        const gender = document.querySelector('input[name="empGender"]:checked')?.value || '';
+
+        // ALL is reserved for admin roles; persist concrete branch codes for other roles.
         const isAll = document.getElementById('chkStore-ALL')?.checked;
         const checkedStores = [];
-        if (isAll) {
+        const isGlobalRole = role === 'admin' || role === 'superadmin';
+        const convertedAllScope = isAll && !isGlobalRole;
+        if (convertedAllScope) {
+            const allStoreCheckbox = document.getElementById('chkStore-ALL');
+            if (allStoreCheckbox) allStoreCheckbox.checked = false;
+        }
+        if (isAll && isGlobalRole) {
             checkedStores.push('ALL');
         } else {
             document.querySelectorAll('.store-item-chk:checked').forEach(chk => {
                 checkedStores.push(chk.value);
             });
         }
+        if (!checkedStores.length) {
+            showToast('Vui lòng chọn ít nhất một chi nhánh/kho cụ thể cho tài khoản này.', 'error');
+            return;
+        }
         const allowedStoreStr = checkedStores.includes('ALL') ? 'ALL' : checkedStores.join(',');
-        const primaryStore = checkedStores.includes('ALL') ? 'ALL' : (checkedStores[0] || '');
-
-        // Role & Gender
-        const role = document.querySelector('input[name="formEmpRole"]:checked')?.value || 'staff';
-        const gender = document.querySelector('input[name="empGender"]:checked')?.value || '';
+        const primaryStore = checkedStores.includes('ALL') ? 'ALL' : checkedStores[0];
 
         const empData = {
             empId: empId,
@@ -966,6 +980,9 @@
                     successMsg = '✅ Đã lưu Cấu hình & Nhật ký tài khoản thành công!';
                 } else if (tabScope === 'attendance') {
                     successMsg = '✅ Đã lưu Cấu hình ca trực & Lịch sử chấm công thành công!';
+                }
+                if (convertedAllScope) {
+                    successMsg += ' Phạm vi kho đã được lưu bằng các chi nhánh cụ thể vì ALL chỉ dành cho Admin.';
                 }
 
                 showToast(successMsg, 'success');

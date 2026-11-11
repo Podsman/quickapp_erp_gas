@@ -918,19 +918,24 @@
                 let dnItems = [];
                 let festiveDeliveryWarehouseScope = '';
 
-                function closeDeliveryModal() {
+                window.closeDeliveryModal = function() {
+                    const restoreFestiveWorkspace = Boolean(festiveDeliveryWarehouseScope);
                     const modal = document.getElementById('deliveryModal');
                     if (modal) modal.style.display = 'none';
                     festiveDeliveryWarehouseScope = '';
-                    if (typeof window.returnToFestiveWarehouseWorkspace === 'function') {
+                    if (restoreFestiveWorkspace && typeof window.returnToFestiveWarehouseWorkspace === 'function') {
                         window.returnToFestiveWarehouseWorkspace();
                     }
-                }
-                window.closeDeliveryModal = closeDeliveryModal;
+                    if (window.SequentialModalManager) {
+                        window.SequentialModalManager.notifyClosed('deliveryModal');
+                    }
+                };
+                function closeDeliveryModal() { return window.closeDeliveryModal(); }
 
                 // 1. Open Delivery Modal
                 function openDeliveryModal(festiveWarehouseCode) {
                     festiveDeliveryWarehouseScope = String(festiveWarehouseCode || '').trim().toUpperCase();
+                    if (typeof window.closeDashboardHub === 'function') window.closeDashboardHub();
                     closeExportModal();
                     const modal = document.getElementById('deliveryModal');
                     if (!modal) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_html_modal') : 'Lỗi HTML Modal!', 'error');
@@ -1734,7 +1739,9 @@
                         customerName: (document.getElementById('dnCustName')?.value || '').trim() || "Guest",
                         address: (document.getElementById('dnAddress')?.value || '').trim(),
                         contact: (document.getElementById('dnContact')?.value || '').trim(),
-                        deliverer: document.getElementById('dnDeliverer')?.value || localStorage.getItem('currentUser') || 'Staff',
+                        deliverer: document.getElementById('dnDeliverer')?.value ||
+                            (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
+                            localStorage.getItem('currentUser') || 'Staff',
                         store: festiveDeliveryWarehouseScope || window.currentUserStore || localStorage.getItem('currentStore') || '',
                         isCompany: !!document.getElementById('chkCompany')?.checked,
                         compName: (document.getElementById('dnCompName')?.value || '').trim(),
@@ -5717,7 +5724,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                     const payload = {
                         metadata: {
-                            system: 'Quickapp ERP Distribution System',
+                            system: 'Mini ERP Distribution System',
                             version: 'v2026.1-enterprise',
                             timestamp: new Date().toISOString(),
                             creator: window.currentUser || 'admin',
@@ -5737,7 +5744,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     const payload = buildSystemBackupPayload();
                     const jsonStr = JSON.stringify(payload, null, 2);
                     const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
-                    const filename = `QUICKAPP_ERP_BACKUP_${new Date().toISOString().slice(0,10)}_${Date.now().toString().slice(-4)}.json`;
+                    const filename = `MINI_ERP_BACKUP_${new Date().toISOString().slice(0,10)}_${Date.now().toString().slice(-4)}.json`;
 
                     if (window.saveAs) {
                         window.saveAs(blob, filename);
@@ -5783,7 +5790,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     })));
                     XLSX.utils.book_append_sheet(wb, wsAudit, "AuditLog");
 
-                    const filename = `QUICKAPP_ERP_EXCEL_BACKUP_${new Date().toISOString().slice(0,10)}.xlsx`;
+                    const filename = `MINI_ERP_EXCEL_BACKUP_${new Date().toISOString().slice(0,10)}.xlsx`;
                     XLSX.writeFile(wb, filename);
 
                     logAuditEvent('BACKUP', 'BACKUP_RESTORE', `Xuất file sao lưu Excel tổng hợp: ${filename}`, 'INFO');

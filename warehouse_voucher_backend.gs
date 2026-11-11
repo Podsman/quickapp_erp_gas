@@ -556,7 +556,7 @@ function warehouseVoucherType_(action) {
 
 function warehouseVoucherIsSensitive_(voucher) {
   return !!voucher.ReversedFromVoucherId ||
-    ['ADJUSTMENT', 'STOCKTAKE'].includes(String(voucher.Type || '').toUpperCase());
+    ['TRANSFER', 'ADJUSTMENT', 'STOCKTAKE'].includes(String(voucher.Type || '').toUpperCase());
 }
 
 function warehouseVoucherIsManager_(actor) {
@@ -1699,7 +1699,7 @@ function warehouseVoucherTransition(token, request) {
         return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'SEGREGATION_OF_DUTIES', 'Người lập không được tự duyệt phiếu của mình.'));
       }
     } else if (action === 'POST') {
-      if (warehouseVoucherIsSensitive_(record) || !['DRAFT', 'RETURNED', 'PENDING_APPROVAL', 'CONFIRMED', 'SHIPPED', 'RECEIVED'].includes(String(record.Status))) {
+      if ((warehouseVoucherIsSensitive_(record) && String(record.Type) !== 'TRANSFER') || !['DRAFT', 'RETURNED', 'PENDING_APPROVAL', 'CONFIRMED', 'SHIPPED', 'RECEIVED'].includes(String(record.Status))) {
         return warehouseVoucherFinishOperation_(sheets, operation.record, purchaseResult_(false, 'INVALID_STATE', 'Chứng từ này không được ghi trực tiếp hoặc không ở trạng thái hợp lệ để ghi sổ.'));
       }
       if (String(record.CreatedBy) !== actor.username && !warehouseVoucherIsManager_(actor)) {
@@ -1793,26 +1793,25 @@ function warehouseVoucherValidateTransferStock_(record, lines) {
   if (!sourceBranch) return;
   var ss = getPurchaseSpreadsheet_();
   var logData = warehouseLedgerDataForScope_(ss, sourceBranch);
+  if (!Array.isArray(logData) || logData.length <= 1) return;
   var stockMap = {};
-  if (Array.isArray(logData) && logData.length > 1) {
-    for (var i = 1; i < logData.length; i++) {
-      var row = logData[i];
-      var rowBranch = String(row[7] || '').trim().toUpperCase();
-      if (rowBranch !== sourceBranch) continue;
-      var code = String(row[2] || '').trim().toUpperCase();
-      if (!code) continue;
-      var action = String(row[1] || '').trim().toUpperCase();
-      var qty = Number(row[5]) || 0;
-      var status = String(row[11] || '').trim().toUpperCase();
-      if (!stockMap[code]) stockMap[code] = 0;
-      if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
-        stockMap[code] += qty;
-      } else if (action === 'EXPORT') {
-        stockMap[code] -= qty;
-      } else if (action === 'TRANSFER_OUT' &&
-                 (status === 'DONE' || status === 'COMPLETED' || status === 'HOÀN THÀNH' || status === 'POSTED')) {
-        stockMap[code] -= qty;
-      }
+  for (var i = 1; i < logData.length; i++) {
+    var row = logData[i];
+    var rowBranch = String(row[7] || '').trim().toUpperCase();
+    if (rowBranch !== sourceBranch) continue;
+    var code = String(row[2] || '').trim().toUpperCase();
+    if (!code) continue;
+    var action = String(row[1] || '').trim().toUpperCase();
+    var qty = Number(row[5]) || 0;
+    var status = String(row[11] || '').trim().toUpperCase();
+    if (!stockMap[code]) stockMap[code] = 0;
+    if (action === 'IMPORT' || action === 'RETURN' || action === 'TRANSFER_IN') {
+      stockMap[code] += qty;
+    } else if (action === 'EXPORT') {
+      stockMap[code] -= qty;
+    } else if (action === 'TRANSFER_OUT' &&
+               (status === 'DONE' || status === 'COMPLETED' || status === 'HOÀN THÀNH' || status === 'POSTED')) {
+      stockMap[code] -= qty;
     }
   }
   lines.forEach(function(line) {
@@ -2247,7 +2246,17 @@ function getFestiveWarehouseDashboard(token) {
     var festiveStoresByCode = {};
     stores.forEach(function(store) { festiveStoresByCode[store.festiveWarehouse.toUpperCase()] = store; });
     var vouchersById = {};
-    var accessibleVouchers = stores.length ? getWarehouseVouchersList(token, 'ALL', 'ALL') : [];
+    var accessibleVouchers = [];
+    var voucherWarning = '';
+    if (stores.length) {
+      try {
+        accessibleVouchers = getWarehouseVouchersList(token, 'ALL', 'ALL');
+      } catch (voucherError) {
+        Logger.log('getFestiveWarehouseDashboard voucher loading warning: ' +
+          String(voucherError && voucherError.message || voucherError));
+        voucherWarning = 'Danh sách kho đã tải, nhưng không thể tải chứng từ. Vui lòng thử làm mới hoặc liên hệ quản trị viên.';
+      }
+    }
     accessibleVouchers.forEach(function(voucher) {
       var source = String(voucher.sourceWarehouse || voucher.warehouse || '').trim().toUpperCase();
       var destination = String(voucher.destWarehouse || '').trim().toUpperCase();
@@ -2291,7 +2300,8 @@ function getFestiveWarehouseDashboard(token) {
       success: true,
       stores: stores,
       vouchers: vouchers,
-      summary: summary
+      summary: summary,
+      voucherWarning: voucherWarning
     };
   } catch (error) {
     Logger.log('getFestiveWarehouseDashboard error: ' + String(error && error.message || error));

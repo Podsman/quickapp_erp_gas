@@ -157,3 +157,71 @@ test('shift UI reloads on week navigation and shows sheet errors explicitly', ()
     context.renderShiftScheduleMatrix(true);
     assert.match(elements.get('shiftWorkspaceMatrixBody').innerHTML, /Roster header is invalid/);
 });
+
+function createEmployeeSaveHarness(role) {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'js_module_employee.html'), 'utf8');
+    const start = source.indexOf('function saveEmployeeFormData(tabScope) {');
+    const end = source.indexOf('function deleteEmployeePrompt(', start);
+    assert.notEqual(start, -1, 'employee save implementation should exist');
+    assert.notEqual(end, -1, 'employee save implementation should have a bounded section');
+
+    const values = {
+        formEmpUsername: 'newstaff',
+        formEmpFullName: 'New Staff',
+        formEmpWorkStatus: 'Đang làm việc',
+        formEmpAccountStatus: 'Đang sử dụng'
+    };
+    const allStoreCheckbox = { checked: true };
+    const storeCheckboxes = [{ value: 'S01' }, { value: 'S02' }];
+    const toasts = [];
+    let savedData;
+    const runner = {
+        withSuccessHandler(handler) { this.success = handler; return this; },
+        withFailureHandler(handler) { this.failure = handler; return this; },
+        saveEmployeeFullData(data) {
+            savedData = data;
+            if (this.success) this.success({ success: true, message: 'Saved' });
+        }
+    };
+    const context = {
+        document: {
+            getElementById(id) {
+                if (id === 'chkStore-ALL') return allStoreCheckbox;
+                return { value: values[id] || '' };
+            },
+            querySelector(selector) {
+                if (selector.startsWith('input[name="formEmpRole"]')) return { value: role };
+                return { value: '' };
+            },
+            querySelectorAll(selector) {
+                return selector === '.store-item-chk:checked' ? storeCheckboxes : [];
+            }
+        },
+        window: { currentUser: 'admin' },
+        google: { script: { run: runner } },
+        isStrictAdmin() { return true; },
+        getEmployeeShiftAuthToken() { return 'valid-token'; },
+        showToast(message, type) { toasts.push({ message, type }); },
+        closeEmployeeEditModal() {},
+        loadEmployeesState() {}
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(start, end), context);
+    context.saveEmployeeFormData();
+    return { allStoreCheckbox, savedData, toasts };
+}
+
+test('employee form converts ALL to explicit branches for non-admin roles', () => {
+    const { allStoreCheckbox, savedData, toasts } = createEmployeeSaveHarness('staff');
+    assert.equal(allStoreCheckbox.checked, false);
+    assert.equal(savedData.store, 'S01');
+    assert.equal(savedData.allowedStores, 'S01,S02');
+    assert.ok(toasts.some(toast => toast.type === 'success' && toast.message.includes('ALL chỉ dành cho Admin')));
+});
+
+test('employee form preserves ALL for admin roles', () => {
+    const { allStoreCheckbox, savedData } = createEmployeeSaveHarness('admin');
+    assert.equal(allStoreCheckbox.checked, true);
+    assert.equal(savedData.store, 'ALL');
+    assert.equal(savedData.allowedStores, 'ALL');
+});

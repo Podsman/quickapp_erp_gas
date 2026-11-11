@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 function createDeliveryTestContext() {
     const elements = new Map();
-    const calls = { toasts: [], saves: [], festiveSaves: [], iframePrints: 0, closeCalls: 0, workspaceRestores: 0 };
+    const calls = { toasts: [], saves: [], festiveSaves: [], iframePrints: 0, workspaceRestores: 0, managerCloses: [] };
 
     function element(id) {
         if (!elements.has(id)) {
@@ -27,6 +27,7 @@ function createDeliveryTestContext() {
                 },
                 focus() { calls.focusedId = id; },
                 select() { calls.selectedId = id; },
+                appendChild() {},
                 closest() { return { cells: [{ innerText: '' }, {}, {}, {}, {}, {}, { innerText: '' }] }; }
             });
         }
@@ -88,7 +89,7 @@ function createDeliveryTestContext() {
                     };
                     return iframeObj;
                 }
-                return { id: '', style: {}, setAttribute() {} };
+                return { id: '', style: {}, setAttribute() {}, appendChild() {} };
             },
             body: {
                 appendChild(node) {
@@ -115,6 +116,14 @@ function createDeliveryTestContext() {
             },
             returnToFestiveWarehouseWorkspace() {
                 calls.workspaceRestores++;
+            },
+            closeDashboardHub() {
+                calls.dashboardHubCloses = (calls.dashboardHubCloses || 0) + 1;
+            },
+            SequentialModalManager: {
+                notifyClosed(id) {
+                    calls.managerCloses.push(id);
+                }
             }
         },
         google: {
@@ -142,13 +151,8 @@ function createDeliveryTestContext() {
             }
         }
     };
-    context.window.currentUserStore = 'HAN_FESTIVE';
-    context.window.closeDeliveryModal = function() {
-        calls.closeCalls++;
-        if (typeof context.window.returnToFestiveWarehouseWorkspace === 'function') {
-            context.window.returnToFestiveWarehouseWorkspace();
-        }
-    };
+    context.closeExportModal = function() {};
+    context.tableData = [];
 
     vm.createContext(context);
     const html = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
@@ -158,6 +162,15 @@ function createDeliveryTestContext() {
 
     return { context, element, calls };
 }
+
+test('Delivery Note uses viewport flex sizing without legacy grid overrides', () => {
+    const modal = fs.readFileSync(path.join(__dirname, '..', 'modal_delivery.html'), 'utf8');
+    const styles = fs.readFileSync(path.join(__dirname, '..', 'css_components.html'), 'utf8');
+    assert.match(modal, /delivery-modal-body flex-1 min-h-0/);
+    assert.doesNotMatch(modal, /height:\s*calc\(100vh\s*-\s*65px\)/);
+    assert.match(styles, /#deliveryModal \.delivery-modal-grid/);
+    assert.doesNotMatch(styles, /#deliveryModal \.grid:not\(\.h-full\)/);
+});
 
 test('delivery note: validate mandatory customer info (name, phone, address)', () => {
     const { context, element, calls } = createDeliveryTestContext();
@@ -236,15 +249,30 @@ test('processPrintDelivery: validates VAT red invoice if checked and prevents su
     context.processPrintDelivery();
     assert.equal(calls.saves.length, 0);
 
-    // 3. Fill all invoice fields -> proceeds, prints safely, and closes modal restoring workspace
+    // 3. Fill all invoice fields -> proceeds, prints safely, and closes the modal
     element('dnTax').value = '0109988776';
     element('dnCompAddr').value = '175 Nguyen Thai Hoc, Ba Dinh, Ha Noi';
 
     context.processPrintDelivery();
     assert.equal(calls.saves.length, 1);
     assert.equal(element('deliveryModal').style.display, 'none');
-    assert.equal(calls.workspaceRestores, 1);
+    assert.equal(calls.workspaceRestores, 0);
+    assert.deepEqual(calls.managerCloses, ['deliveryModal']);
     assert.ok(calls.toasts.some(t => t.type === 'success'));
+});
+
+test('Delivery Note restores the Festive workspace only when launched from Festive', () => {
+    const dashboard = createDeliveryTestContext();
+    dashboard.context.openDeliveryModal();
+    dashboard.context.closeDeliveryModal();
+    assert.equal(dashboard.calls.workspaceRestores, 0);
+    assert.equal(dashboard.calls.dashboardHubCloses, 1);
+
+    const festive = createDeliveryTestContext();
+    festive.context.openDeliveryModal('SITE-1_FESTIVE');
+    festive.context.closeDeliveryModal();
+    assert.equal(festive.calls.workspaceRestores, 1);
+    assert.equal(festive.calls.managerCloses.length, 1);
 });
 
 test('lookupDnTaxCode: auto-matches tax code from portal and auto-populates company name and address', async () => {
@@ -288,4 +316,3 @@ test('lookupDnTaxCode: auto-matches tax code from portal and auto-populates comp
     assert.ok(element('dnTaxStatusBadge').innerText.includes('Đã khớp') || element('dnTaxStatusBadge').innerHTML.includes('Đã khớp'));
     assert.ok(calls.toasts.some(t => t.type === 'success' && t.msg.includes('SÀNH ĐIỆU')));
 });
-

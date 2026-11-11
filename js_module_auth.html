@@ -193,33 +193,47 @@
 
     let _lastGreetingTimestamp = 0;
 
-    function getHubGreetingUserName() {
-        let u = '';
+    function getCurrentUserDisplayName() {
+        let fullName = '';
+        let username = '';
         if (typeof window !== 'undefined') {
-            if (typeof window.currentUser === 'string' && window.currentUser) u = window.currentUser;
-            else if (window.currentUser && window.currentUser.username) u = window.currentUser.username;
+            const winFull = String(window.currentUserFullName || '').trim();
+            if (winFull && winFull.toLowerCase() !== 'null' && winFull.toLowerCase() !== 'undefined') {
+                fullName = winFull;
+            }
+            if (typeof window.currentUser === 'string') username = window.currentUser;
+            else if (window.currentUser && window.currentUser.username) username = window.currentUser.username;
         }
-        if (!u && typeof currentUser === 'string' && currentUser) u = currentUser;
-        if (!u && typeof localStorage !== 'undefined') {
-            try { u = localStorage.getItem('currentUser') || ''; } catch (e) { }
-        }
-        if (!u && typeof document !== 'undefined') {
-            const hubUserEl = document.getElementById('hubUserName');
-            if (hubUserEl && hubUserEl.innerText) {
-                const text = hubUserEl.innerText.replace(/[!]/g, '').trim();
-                if (text && !text.toLowerCase().startsWith('store')) {
-                    u = text;
+        if (typeof localStorage !== 'undefined') {
+            try {
+                const lsFull = String(localStorage.getItem('currentUserFullName') || '').trim();
+                if (!fullName && lsFull && lsFull.toLowerCase() !== 'null' && lsFull.toLowerCase() !== 'undefined') {
+                    fullName = lsFull;
                 }
-            }
+                const lsUser = String(localStorage.getItem('currentUser') || '').trim();
+                if (!username && lsUser && lsUser.toLowerCase() !== 'null' && lsUser.toLowerCase() !== 'undefined') {
+                    username = lsUser;
+                }
+            } catch (e) { }
         }
-        if (u) {
-            if (u.includes('@')) u = u.split('@')[0];
-            u = u.trim();
-            if (u.length > 0) {
-                u = u.charAt(0).toUpperCase() + u.slice(1);
-            }
+        if (!username && typeof currentUser === 'string') username = currentUser;
+        return fullName || username.trim();
+    }
+    window.getCurrentUserDisplayName = getCurrentUserDisplayName;
+
+    function getCurrentUserStoreAddress() {
+        let address = typeof window !== 'undefined' ? String(window.currentUserAddress || '').trim() : '';
+        if (!address && typeof localStorage !== 'undefined') {
+            try {
+                address = String(localStorage.getItem('currentUserAddress') || '').trim();
+            } catch (e) { }
         }
-        return u;
+        return address;
+    }
+    window.getCurrentUserStoreAddress = getCurrentUserStoreAddress;
+
+    function getHubGreetingUserName() {
+        return getCurrentUserDisplayName();
     }
 
     function formatHubGreetingText(text, userName, isVi = false) {
@@ -315,12 +329,26 @@
 
 
     function updateHubUserStoreUI(userData) {
-        const previousStore = String(window.currentUserStore || localStorage.getItem('currentStore') || '').toUpperCase();
-        const u = (userData && userData.username) || currentUser || localStorage.getItem('currentUser') || '';
-        const r = (userData && userData.role) || currentRole || localStorage.getItem('currentRole') || 'staff';
-        const s = (userData && userData.store) || localStorage.getItem('currentStore') || window.currentUserStore || '';
+        const previousStore = String((typeof window !== 'undefined' && window.currentUserStore) || (typeof localStorage !== 'undefined' && localStorage.getItem('currentStore')) || '').toUpperCase();
+        const safeUser = typeof currentUser !== 'undefined' ? currentUser : '';
+        const safeRole = typeof currentRole !== 'undefined' ? currentRole : '';
+        const u = (userData && userData.username) || safeUser || (typeof localStorage !== 'undefined' && localStorage.getItem('currentUser')) || '';
+        const serverFullName = String((userData && userData.fullName) || '').trim();
+        const cachedFullName = String(
+            (typeof localStorage !== 'undefined' && localStorage.getItem('currentUserFullName')) ||
+            (typeof window !== 'undefined' && window.currentUserFullName) ||
+            ''
+        ).trim();
+        const isUsername = name => name && u && name.toLowerCase() === String(u).trim().toLowerCase();
+        const displayName = String(
+            (serverFullName && !isUsername(serverFullName) && serverFullName) ||
+            (cachedFullName && !isUsername(cachedFullName) && cachedFullName) ||
+            u
+        ).trim();
+        const r = (userData && userData.role) || safeRole || (typeof localStorage !== 'undefined' && localStorage.getItem('currentRole')) || 'staff';
+        const s = (userData && userData.store) || (typeof localStorage !== 'undefined' && localStorage.getItem('currentStore')) || (typeof window !== 'undefined' && window.currentUserStore) || '';
 
-        let sName = (userData && userData.storeName) || localStorage.getItem('currentStoreName') || window.currentUserStoreName || '';
+        let sName = (userData && userData.storeName) || (typeof localStorage !== 'undefined' && localStorage.getItem('currentStoreName')) || (typeof window !== 'undefined' && window.currentUserStoreName) || '';
 
         if (!sName) {
             if (window.storeConfig && window.storeConfig.branchName) {
@@ -334,26 +362,38 @@
             }
         }
 
+        const validFullName = (serverFullName && !isUsername(serverFullName) && serverFullName) ||
+            (cachedFullName && !isUsername(cachedFullName) && cachedFullName) ||
+            '';
         window.currentUserStore = s;
         window.currentUserStoreName = sName;
+        window.currentUserFullName = validFullName || displayName;
+        const address = userData && typeof userData.address === 'string'
+            ? userData.address.trim()
+            : String(localStorage.getItem('currentUserAddress') || '').trim();
+        window.currentUserAddress = address;
         try {
             localStorage.setItem('currentStore', s);
             localStorage.setItem('currentStoreName', sName);
             localStorage.setItem('currentUser', u);
+            localStorage.setItem('currentUserFullName', validFullName || displayName);
+            localStorage.setItem('currentUserAddress', address);
             localStorage.setItem('currentRole', r);
         } catch (e) { }
 
-        // 1. Chào hỏi theo cấu hình store: Hi, Store Hanoi Centre!
+        // 1. Chào hỏi theo thông tin FullName của người dùng: Hi, [FullName]! (hoặc sName / u)
         const hubUser = document.getElementById('hubUserName');
         if (hubUser) {
-            const displayName = sName ? (sName.endsWith('!') ? sName : (sName + '!')) : (u + '!');
-            hubUser.innerText = displayName;
+            const greetingName = displayName || sName || u || '';
+            hubUser.innerText = greetingName ? (greetingName.endsWith('!') ? greetingName : (greetingName + '!')) : 'User!';
         }
 
-        // 2. Avatar biểu tượng Store
+        // 2. Avatar biểu tượng User / Store
         const hubAvatar = document.getElementById('hubUserAvatar');
         if (hubAvatar) {
-            hubAvatar.innerText = getStoreAvatarInitials(s, sName);
+            hubAvatar.innerText = (displayName && displayName.toLowerCase() !== 'admin')
+                ? getStoreAvatarInitials(s, displayName)
+                : getStoreAvatarInitials(s, sName);
         }
 
         // 3. Chip Chi nhánh: RGSTBP
@@ -387,28 +427,32 @@
 
         // 6. Đồng bộ các Modal phụ trên Hub
         const hubPerfCashier = document.getElementById('hubPerfCashier');
-        if (hubPerfCashier) hubPerfCashier.innerText = sName || u;
+        if (hubPerfCashier) hubPerfCashier.innerText = displayName;
         const hubPerfStore = document.getElementById('hubPerfStore');
         if (hubPerfStore) hubPerfStore.innerText = s;
 
         const hubProfileName = document.getElementById('hubProfileName');
-        if (hubProfileName) hubProfileName.innerText = sName || u;
+        if (hubProfileName) hubProfileName.innerText = displayName;
         const hubProfileBranch = document.getElementById('hubProfileBranch');
         if (hubProfileBranch) hubProfileBranch.innerText = s;
+        const hubProfileAvatar = document.getElementById('hubProfileAvatar');
+        if (hubProfileAvatar) hubProfileAvatar.innerText = getStoreAvatarInitials(s, displayName);
+        const hubProfileRole = document.getElementById('hubProfileRole');
+        if (hubProfileRole) hubProfileRole.innerText = (r || 'staff').toUpperCase();
 
         const hubInfoStoreCode = document.getElementById('hubInfoStoreCode');
         if (hubInfoStoreCode) hubInfoStoreCode.innerText = s + ' - ' + (sName || 'Annam Gourmet');
 
         const hubLogoutUser = document.getElementById('hubLogoutUser');
-        if (hubLogoutUser) hubLogoutUser.innerText = sName || u;
+        if (hubLogoutUser) hubLogoutUser.innerText = displayName;
         const hubLogoutStore = document.getElementById('hubLogoutStore');
         if (hubLogoutStore) hubLogoutStore.innerText = s;
 
         // 7. Đồng bộ Header User Account Profile Badge
         const isAdmin = isUserAdmin();
         document.querySelectorAll('#hubHeaderUserDisplay, .hubHeaderUserDisplay2').forEach(el => {
-            el.innerText = u;
-            el.title = `${u} (${s} - ${sName || 'Annam Gourmet'})`;
+            el.innerText = displayName;
+            el.title = `${displayName} (${s} - ${sName || 'Annam Gourmet'})`;
         });
 
         document.querySelectorAll('#hubHeaderRoleDisplay, .hubHeaderRoleDisplay2').forEach(el => {
@@ -420,10 +464,13 @@
             if (isAdmin) {
                 el.innerHTML = '<i class="fa-solid fa-crown text-amber-500"></i>';
             } else {
-                const initials = getStoreAvatarInitials(s, u);
+                const initials = getStoreAvatarInitials(s, displayName);
                 el.innerHTML = `<span class="text-[11px] font-bold text-sky-700">${initials}</span>`;
             }
         });
+        if (typeof window.syncRposUserDropdownUI === 'function') {
+            window.syncRposUserDropdownUI();
+        }
         const hub = document.getElementById('dashboardHubLayer');
         if (previousStore && previousStore !== s && hub && hub.style.display === 'flex' &&
             typeof loadDashboardKpis === 'function') {
@@ -646,11 +693,23 @@
         // 4. Lấy thống kê ngầm & cập nhật cấu hình Store từ Server (nếu có)
         try {
             if (typeof google !== 'undefined' && google.script && google.script.run) {
-                if ((!preloadedUserData || !preloadedUserData.store) && typeof google.script.run.getUserStoreDetails === 'function') {
+                const preloadedFullName = String((preloadedUserData && preloadedUserData.fullName) || '').trim();
+                const preloadedUsername = String(
+                    (preloadedUserData && preloadedUserData.username) ||
+                    currentUser ||
+                    localStorage.getItem('currentUser') ||
+                    ''
+                ).trim();
+                const needsFullNameRefresh = !preloadedFullName ||
+                    preloadedFullName.toLowerCase() === preloadedUsername.toLowerCase();
+                if (needsFullNameRefresh && typeof google.script.run.getUserStoreDetails === 'function') {
                     google.script.run
                         .withSuccessHandler(function (details) {
-                            if (details && details.store) {
+                            if (details && (details.store || details.username)) {
                                 updateHubUserStoreUI(details);
+                                if (typeof window.syncRposUserDropdownUI === 'function') {
+                                    window.syncRposUserDropdownUI();
+                                }
                                 loadDashboardKpis(true);
                             }
                         })
@@ -1329,7 +1388,7 @@
         if (m) {
             document.getElementById('newAssignTitle').value = '';
             document.getElementById('newAssignTag').value = '';
-            document.getElementById('newAssignUser').value = currentUser || 'Thu ngân';
+            document.getElementById('newAssignUser').value = getCurrentUserDisplayName() || 'Thu ngân';
             m.style.display = 'flex';
         }
     }
@@ -1342,7 +1401,7 @@
         }
         const tag = document.getElementById('newAssignTag').value.trim() || 'Cửa hàng';
         const priority = document.getElementById('newAssignPriority').value;
-        const user = document.getElementById('newAssignUser').value.trim() || (currentUser || 'Staff');
+        const user = document.getElementById('newAssignUser').value.trim() || (getCurrentUserDisplayName() || 'Staff');
 
         const list = getStoredAssignments();
         list.unshift({
@@ -2450,7 +2509,7 @@
         const m = document.getElementById('hubStorePerformanceModal');
         if (!m) return;
         const cashEl = document.getElementById('hubPerfCashier');
-        if (cashEl) cashEl.innerText = currentUser || '';
+        if (cashEl) cashEl.innerText = getCurrentUserDisplayName();
 
         const stEl = document.getElementById('hubPerfStore');
         if (stEl) stEl.innerText = localStorage.getItem('currentStore') || window.currentUserStore || '';
@@ -2467,13 +2526,14 @@
         const r = currentRole || localStorage.getItem('currentRole') || 'staff';
         const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
         const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || (STORE_NAMES_MAP[s] || u);
+        const displayName = getCurrentUserDisplayName();
 
         const pName = document.getElementById('hubProfileName');
-        if (pName) pName.innerText = sName || u;
+        if (pName) pName.innerText = displayName;
         const pRole = document.getElementById('hubProfileRole');
         if (pRole) pRole.innerText = r.toUpperCase();
         const pAvatar = document.getElementById('hubProfileAvatar');
-        if (pAvatar) pAvatar.innerText = getStoreAvatarInitials(s, sName);
+        if (pAvatar) pAvatar.innerText = getStoreAvatarInitials(s, displayName);
         const pBranch = document.getElementById('hubProfileBranch');
         if (pBranch) pBranch.innerText = s + (sName && !sName.toLowerCase().includes(s.toLowerCase()) ? (' - ' + sName) : '');
         const pTime = document.getElementById('hubProfileStartTime');
@@ -2481,6 +2541,8 @@
 
         m.style.display = 'flex';
     }
+    window.openHubUserProfile = openHubUserProfile;
+    window.openHubStoreInfoModal = openHubUserProfile;
 
     function openHubStoreInfo() {
         const m = document.getElementById('hubStoreInfoModal');
@@ -2491,6 +2553,7 @@
         if (codeEl) codeEl.innerText = s + ' - ' + sName;
         m.style.display = 'flex';
     }
+    window.openHubStoreInfo = openHubStoreInfo;
 
     // 13. REAL LOGOUT CONFIRMATION DIALOG
     function confirmLogoutModal() {
@@ -2499,12 +2562,10 @@
             doLogout();
             return;
         }
-        const u = currentUser || localStorage.getItem('currentUser') || '';
         const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
-        const sName = localStorage.getItem('currentStoreName') || window.currentUserStoreName || (STORE_NAMES_MAP[s] || u);
 
         const userEl = document.getElementById('hubLogoutUser');
-        if (userEl) userEl.innerText = sName || u;
+        if (userEl) userEl.innerText = getCurrentUserDisplayName();
         const storeEl = document.getElementById('hubLogoutStore');
         if (storeEl) storeEl.innerText = s;
 
@@ -5807,7 +5868,7 @@
                 void cardEl.offsetWidth; // Force reflow
                 cardEl.classList.add('hub-card-shake');
             }
-            const curUser = window.currentUser || localStorage.getItem('currentUser') || 'Nhân viên';
+            const curUser = getCurrentUserDisplayName() || 'Nhân viên';
             // Bắn thông báo toast cảnh báo đỏ
             if (typeof showToast === 'function') {
                 showToast(`🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản [${curUser}]. Vui lòng liên hệ Admin!`, "error");
@@ -5822,6 +5883,7 @@
             if (card && typeof card.action === 'function') {
                 const CARD_TO_MODAL_MAP = {
                     'system_settings': 'settingsModal',
+                    'delivery_note': 'deliveryModal',
                     'store_config': 'storeConfigManagementModal',
                     'gsheets_sync': 'gsheetsSyncCenterModal',
                     'backup_restore': 'backupRestoreModal',
@@ -6268,7 +6330,7 @@
         }
     }
 
-    let loginUsernamesForLanguage = null;
+    let loginAccountsForLanguage = null;
     let loginUserOptionsMessage = {
         key: 'dang_tai_danh_sach_tai_khoan',
         fallback: 'Đang tải danh sách tài khoản...'
@@ -6279,8 +6341,8 @@
         const status = document.getElementById('loginUserStatus');
         if (!select) return;
 
-        if (Array.isArray(loginUsernamesForLanguage)) {
-            const hasUsers = loginUsernamesForLanguage.length > 0;
+        if (Array.isArray(loginAccountsForLanguage)) {
+            const hasUsers = loginAccountsForLanguage.length > 0;
             select.replaceChildren(new Option(
                 loginText(
                     hasUsers ? 'chon_tai_khoan' : 'khong_co_tai_khoan_dang_hoat_dong',
@@ -6288,13 +6350,13 @@
                 ),
                 ''
             ));
-            loginUsernamesForLanguage.forEach(username => select.add(new Option(username, username)));
+            loginAccountsForLanguage.forEach(account => select.add(new Option(account.fullName, account.username)));
             select.disabled = !hasUsers;
             if (status) {
                 status.textContent = loginText(
                     hasUsers ? 'da_tai_tai_khoan_dang_hoat_dong' : 'khong_co_tai_khoan_dang_hoat_dong',
-                    hasUsers ? `Đã tải ${loginUsernamesForLanguage.length} tài khoản đang hoạt động.` : 'Không có tài khoản đang hoạt động',
-                    hasUsers ? { count: loginUsernamesForLanguage.length } : undefined
+                    hasUsers ? `Đã tải ${loginAccountsForLanguage.length} tài khoản đang hoạt động.` : 'Không có tài khoản đang hoạt động',
+                    hasUsers ? { count: loginAccountsForLanguage.length } : undefined
                 );
             }
             if (!hasUsers) {
@@ -6319,7 +6381,7 @@
     window.addEventListener('i18n:changed', renderLoginUserOptionsLanguage);
 
     function loadLoginUserOptions() {
-        loginUsernamesForLanguage = null;
+        loginAccountsForLanguage = null;
         loginUserOptionsMessage = {
             key: 'dang_tai_danh_sach_tai_khoan',
             fallback: 'Đang tải danh sách tài khoản...'
@@ -6335,7 +6397,11 @@
                     if (wk.includes('nghỉ') || wk.includes('thôi việc')) return false;
                     return true;
                 });
-                loginUsernamesForLanguage = activeEmps.map(e => e.username || e.fullName).filter(Boolean);
+                loginAccountsForLanguage = activeEmps.map(e => {
+                    const username = String(e.username || '').trim();
+                    const fullName = String(e.fullName || '').trim();
+                    return username ? { username, fullName: fullName || username } : null;
+                }).filter(Boolean);
                 renderLoginUserOptionsLanguage();
                 return;
             }
@@ -6348,8 +6414,8 @@
         }
 
         google.script.run
-            .withSuccessHandler(usernames => {
-                if (!Array.isArray(usernames) || usernames.some(username => typeof username !== 'string')) {
+            .withSuccessHandler(options => {
+                if (!Array.isArray(options)) {
                     loginUserOptionsMessage = {
                         key: 'danh_sach_tai_khoan_khong_hop_le',
                         fallback: 'Máy chủ trả về danh sách tài khoản không hợp lệ.'
@@ -6359,9 +6425,26 @@
                     return;
                 }
 
-                loginUsernamesForLanguage = usernames
-                    .map(username => username.trim())
-                    .filter(Boolean);
+                loginAccountsForLanguage = options.map(option => {
+                    if (typeof option === 'string') {
+                        const username = option.trim();
+                        return username ? { username, fullName: username } : null;
+                    }
+                    if (!option || typeof option.username !== 'string') return null;
+                    const username = option.username.trim();
+                    const fullName = typeof option.fullName === 'string' ? option.fullName.trim() : '';
+                    return username ? { username, fullName: fullName || username } : null;
+                });
+                if (loginAccountsForLanguage.some(account => !account)) {
+                    loginAccountsForLanguage = null;
+                    loginUserOptionsMessage = {
+                        key: 'danh_sach_tai_khoan_khong_hop_le',
+                        fallback: 'Máy chủ trả về danh sách tài khoản không hợp lệ.'
+                    };
+                    renderLoginUserOptionsLanguage();
+                    console.error(loginText(loginUserOptionsMessage.key, loginUserOptionsMessage.fallback));
+                    return;
+                }
                 renderLoginUserOptionsLanguage();
             })
             .withFailureHandler(error => {
@@ -6416,6 +6499,8 @@
                     currentUser = res.username;
                     currentRole = res.role;
                     window.currentUser = res.username;
+                    window.currentUserFullName = String(res.fullName || '').trim();
+                    window.currentUserAddress = String(res.address || '').trim();
                     window.currentRole = res.role;
                     window.currentUserRole = res.role;
                     const currentStore = res.store; // Mã kho (VD: RGSHN)
@@ -6423,6 +6508,8 @@
 
                     // B. Lưu vào LocalStorage
                     localStorage.setItem('currentUser', currentUser);
+                    localStorage.setItem('currentUserFullName', window.currentUserFullName);
+                    localStorage.setItem('currentUserAddress', window.currentUserAddress);
                     localStorage.setItem('currentRole', currentRole);
                     localStorage.setItem('currentStore', currentStore);
                     if (currentStoreName) localStorage.setItem('currentStoreName', currentStoreName);
@@ -6505,12 +6592,16 @@
 
         // 3. Xóa dữ liệu phiên
         localStorage.removeItem('currentUser');
+        localStorage.removeItem('currentUserFullName');
+        localStorage.removeItem('currentUserAddress');
         localStorage.removeItem('currentRole');
         localStorage.removeItem('currentStore');
         localStorage.removeItem('currentStoreName');
         currentUser = null;
         currentRole = null;
         window.currentUser = null;
+        window.currentUserFullName = null;
+        window.currentUserAddress = null;
         window.currentRole = null;
         window.currentUserRole = null;
         window.currentUserStore = null;
@@ -6832,15 +6923,22 @@
     }
 
 
-    // Tự động kích hoạt lời chào khi tài liệu sẵn sàng
+    // Tự động kích hoạt hiển thị người dùng và lời chào khi tài liệu sẵn sàng
     if (typeof document !== 'undefined') {
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', function () {
-                if (typeof updateHubBusinessGreeting === 'function') updateHubBusinessGreeting();
-            if (typeof initHubVisibilityGreetingObserver === 'function') initHubVisibilityGreetingObserver();
-            });
-        } else {
+        const initUserAndGreetingDisplays = function () {
             if (typeof updateHubBusinessGreeting === 'function') updateHubBusinessGreeting();
+            if (typeof initHubVisibilityGreetingObserver === 'function') initHubVisibilityGreetingObserver();
+            try {
+                if (typeof localStorage !== 'undefined' && localStorage.getItem('currentUser')) {
+                    if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI();
+                    if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
+                }
+            } catch (e) { }
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initUserAndGreetingDisplays);
+        } else {
+            initUserAndGreetingDisplays();
         }
     }
 //# sourceURL=js_module_auth.js

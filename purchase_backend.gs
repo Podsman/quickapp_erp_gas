@@ -45,6 +45,14 @@ const PURCHASE_SHEETS_ = {
       'EntityType', 'EntityId', 'Summary'
     ]
   },
+  vendorQuotes: {
+    name: 'VendorQuotes',
+    headers: [
+      'SchemaVersion', 'QuoteId', 'VendorCode', 'VendorName', 'ItemCode', 'ItemName',
+      'Unit', 'ListPrice', 'DiscountPercent', 'NetPrice', 'LeadTime', 'ValidUntil',
+      'MinOrderQty', 'Rating', 'Note', 'Status', 'CreatedBy', 'CreatedAt', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
   warehouse: {
     name: 'WarehouseLog',
     headers: [
@@ -293,6 +301,22 @@ function purchaseEnsureSheets_(createMissing) {
     });
   }
   return existing;
+}
+
+function purchaseEnsureSingleSheet_(sheetKey) {
+  var spreadsheet = getPurchaseSpreadsheet_();
+  var definition = PURCHASE_SHEETS_[sheetKey];
+  if (!definition) throw new Error('SCHEMA_NOT_FOUND: ' + sheetKey);
+  var sheet = spreadsheet.getSheetByName(definition.name);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(definition.name);
+    sheet.getRange(1, 1, 1, definition.headers.length).setValues([definition.headers]);
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, definition.headers.length).setValues([definition.headers]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
 }
 
 function setupPurchaseBackend(token) {
@@ -1041,5 +1065,416 @@ function purchaseGetReceivingSchedule(token) {
     return purchaseResult_(true, 'OK', 'Tải lịch giao nhận hàng thành công.', scheduleItems);
   } catch (e) {
     return purchaseResult_(false, 'ERROR', 'Lỗi tải lịch giao nhận: ' + e.message, []);
+  }
+}
+
+// ============================================================================
+// BÁO GIÁ NHÀ CUNG CẤP & SO SÁNH GIÁ MUA CẠNH TRANH (VENDOR QUOTES ERP)
+// ============================================================================
+
+const PURCHASE_DEFAULT_QUOTES_SEED_ = [
+  {
+    quoteId: 'VQ-260001',
+    vendorCode: 'NCC003',
+    vendorName: 'Công Ty TNHH Rượu Vang Red Apron',
+    itemCode: 'WIN-MARGAUX-750',
+    itemName: 'Rượu vang đỏ Château Margaux Premier Grand Cru 750ml',
+    unit: 'Chai',
+    listPrice: 2450000,
+    discountPercent: 10,
+    netPrice: 2205000,
+    leadTime: '1 - 2 ngày',
+    validUntil: '2026-12-31',
+    minOrderQty: 6,
+    rating: 'TỐI ƯU NHẤT (Giá thấp nhất & hàng sẵn có)',
+    note: 'Hàng chính ngạch kèm CO/CQ',
+    status: 'ACTIVE'
+  },
+  {
+    quoteId: 'VQ-260002',
+    vendorCode: 'NCC_ALT1',
+    vendorName: 'Công Ty Cổ Phần Rượu Vang Hà Nội Cellar',
+    itemCode: 'WIN-MARGAUX-750',
+    itemName: 'Rượu vang đỏ Château Margaux Premier Grand Cru 750ml',
+    unit: 'Chai',
+    listPrice: 2600000,
+    discountPercent: 5,
+    netPrice: 2470000,
+    leadTime: '3 - 5 ngày',
+    validUntil: '2026-12-31',
+    minOrderQty: 12,
+    rating: 'Giá cao hơn 12%',
+    note: 'Nhà phân phối miền Bắc',
+    status: 'ACTIVE'
+  },
+  {
+    quoteId: 'VQ-260003',
+    vendorCode: 'NCC002',
+    vendorName: 'Công Ty CP Sữa Quốc Tế Lactalis Việt Nam',
+    itemCode: 'LAC-BRIE-200',
+    itemName: 'Phô mai Camembert / Brie President 200g',
+    unit: 'Hộp',
+    listPrice: 95000,
+    discountPercent: 5,
+    netPrice: 90250,
+    leadTime: '1 ngày',
+    validUntil: '2026-12-31',
+    minOrderQty: 24,
+    rating: 'TỐI ƯU NHẤT (Nhập khẩu độc quyền)',
+    note: 'Bảo quản mát 2-6°C',
+    status: 'ACTIVE'
+  },
+  {
+    quoteId: 'VQ-260004',
+    vendorCode: 'NCC_ALT2',
+    vendorName: 'Công Ty CP Thực Phẩm Nhập Khẩu New Viet Dairy',
+    itemCode: 'LAC-BRIE-200',
+    itemName: 'Phô mai Camembert / Brie President 200g',
+    unit: 'Hộp',
+    listPrice: 98000,
+    discountPercent: 3,
+    netPrice: 95060,
+    leadTime: '2 ngày',
+    validUntil: '2026-12-31',
+    minOrderQty: 48,
+    rating: 'Giá cao hơn 5%',
+    note: 'Giao tại kho trung tâm',
+    status: 'ACTIVE'
+  },
+  {
+    quoteId: 'VQ-260005',
+    vendorCode: 'NCC001',
+    vendorName: 'Công Ty TNHH Thực Phẩm Tươi Sống Dalat GAPs',
+    itemCode: 'VEG-LOLO-KG',
+    itemName: 'Xà lách thủy canh hữu cơ Lôlô Bionda',
+    unit: 'Kg',
+    listPrice: 45000,
+    discountPercent: 0,
+    netPrice: 45000,
+    leadTime: 'Hằng ngày (giao sáng)',
+    validUntil: '2026-12-31',
+    minOrderQty: 10,
+    rating: 'TỐI ƯU NHẤT (Nguồn rau sạch GlobalG.A.P)',
+    note: 'Thu hoạch 4h sáng mỗi ngày',
+    status: 'ACTIVE'
+  },
+  {
+    quoteId: 'VQ-260006',
+    vendorCode: 'NCC004',
+    vendorName: 'Công Ty CP Kỹ Nghệ Súc Sản (VISSAN)',
+    itemCode: 'MEAT-BEEF-AUS',
+    itemName: 'Thịt thăn ngoại bò Úc tươi mát (Striploin Chilled)',
+    unit: 'Kg',
+    listPrice: 320000,
+    discountPercent: 2,
+    netPrice: 313600,
+    leadTime: 'Giao trong 24h',
+    validUntil: '2026-12-31',
+    minOrderQty: 5,
+    rating: 'TỐI ƯU NHẤT (Kiểm dịch an toàn thú y)',
+    note: 'Đạt chuẩn kiểm dịch thú y quốc tế',
+    status: 'ACTIVE'
+  }
+];
+
+function purchaseQuoteObjectFromRow_(row) {
+  var listPrice = Number(row.ListPrice) || 0;
+  var discountPercent = Number(row.DiscountPercent) || 0;
+  var netPrice = Number(row.NetPrice) || Math.round(listPrice * (1 - discountPercent / 100));
+  return {
+    quoteId: String(row.QuoteId || ''),
+    vendorCode: String(row.VendorCode || ''),
+    vendorName: String(row.VendorName || ''),
+    itemCode: String(row.ItemCode || ''),
+    itemName: String(row.ItemName || ''),
+    unit: String(row.Unit || 'Hộp'),
+    listPrice: listPrice,
+    discountPercent: discountPercent,
+    discount: discountPercent,
+    netPrice: netPrice,
+    leadTime: String(row.LeadTime || ''),
+    validUntil: String(row.ValidUntil || ''),
+    minOrderQty: Number(row.MinOrderQty) || 1,
+    rating: String(row.Rating || ''),
+    note: String(row.Note || ''),
+    status: String(row.Status || 'ACTIVE'),
+    createdBy: String(row.CreatedBy || ''),
+    createdAt: row.CreatedAt ? String(row.CreatedAt) : '',
+    updatedBy: String(row.UpdatedBy || ''),
+    updatedAt: row.UpdatedAt ? String(row.UpdatedAt) : ''
+  };
+}
+
+function purchaseGetVendorQuotes(token) {
+  try {
+    var actorResult = token ? getPurchaseActor_(token, null) : null;
+    var actor = actorResult && actorResult.actor ? actorResult.actor : null;
+
+    var sheet = purchaseEnsureSingleSheet_('vendorQuotes');
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      // Bảng báo giá mới khởi tạo, trả về danh sách rỗng để sẵn sàng lưu báo giá thực tế của doanh nghiệp
+      return purchaseResult_(true, 'OK', 'Tải danh sách báo giá nhà cung cấp thành công.', []);
+    }
+
+    var rows = purchaseTableRows_(sheet);
+    var quotes = rows.filter(function(r) {
+      if (String(r.Status || 'ACTIVE').toUpperCase() === 'INACTIVE') return false;
+      // Loại bỏ triệt để các dữ liệu giả lập / mẫu cũ (mock / sample seeds)
+      var qId = String(r.QuoteId || '').trim();
+      var vCode = String(r.VendorCode || '').trim();
+      var iCode = String(r.ItemCode || '').trim();
+      if (/^(VQ-26000[1-6]|QTE-2026-00[1-6])$/i.test(qId)) return false;
+      if (['NCC_ALT1', 'NCC_ALT2'].indexOf(vCode) !== -1) return false;
+      if (['WIN-MARGAUX-750', 'LAC-BRIE-200', 'VEG-LOLO-KG', 'MEAT-BEEF-AUS'].indexOf(iCode) !== -1 && /^NCC00[1-4]$/i.test(vCode)) return false;
+      return true;
+    }).map(purchaseQuoteObjectFromRow_);
+
+    return purchaseResult_(true, 'OK', 'Đã tải danh sách báo giá nhà cung cấp thành công.', quotes);
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return purchaseResult_(false, 'VENDOR_QUOTES_READ_FAILED', String(error && error.message || error));
+  }
+}
+
+function purchaseSaveVendorQuote(quotePayload, token) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager', 'purchasing', 'buyer', 'ketoan']);
+    if (!quotePayload || typeof quotePayload !== 'object') {
+      return purchaseResult_(false, 'INVALID_PAYLOAD', 'Dữ liệu báo giá không hợp lệ.');
+    }
+
+    var itemCode = String(quotePayload.itemCode || '').trim();
+    var itemName = String(quotePayload.itemName || '').trim();
+    var vendorCode = String(quotePayload.vendorCode || '').trim();
+    var vendorName = String(quotePayload.vendorName || '').trim();
+    var listPrice = Number(quotePayload.listPrice) || 0;
+    var discountPercent = Math.max(0, Math.min(100, Number(quotePayload.discountPercent !== undefined ? quotePayload.discountPercent : quotePayload.discount) || 0));
+    var netPrice = Math.round(listPrice * (1 - discountPercent / 100));
+
+    if (!itemCode || !itemName) {
+      return purchaseResult_(false, 'VALIDATION_FAILED', 'Vui lòng nhập mã và tên mặt hàng.');
+    }
+    if (!vendorCode || !vendorName) {
+      return purchaseResult_(false, 'VALIDATION_FAILED', 'Vui lòng chọn hoặc nhập nhà cung cấp.');
+    }
+    if (listPrice <= 0) {
+      return purchaseResult_(false, 'VALIDATION_FAILED', 'Giá niêm yết phải lớn hơn 0.');
+    }
+
+    var sheet = purchaseEnsureSingleSheet_('vendorQuotes');
+
+    lock.waitLock(10000);
+    var rows = purchaseTableRows_(sheet);
+    var quoteId = String(quotePayload.quoteId || '').trim();
+    var now = new Date();
+
+    var existing = quoteId ? rows.find(function(r) { return String(r.QuoteId) === quoteId; }) : null;
+    if (!quoteId || !existing) {
+      quoteId = 'VQ-' + Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000);
+    }
+
+    var rowData = [
+      PURCHASE_SCHEMA_VERSION_,
+      quoteId,
+      vendorCode,
+      vendorName,
+      itemCode,
+      itemName,
+      String(quotePayload.unit || 'Hộp').trim(),
+      listPrice,
+      discountPercent,
+      netPrice,
+      String(quotePayload.leadTime || '1 - 2 ngày').trim(),
+      String(quotePayload.validUntil || '').trim(),
+      Number(quotePayload.minOrderQty) || 1,
+      String(quotePayload.rating || '').trim(),
+      String(quotePayload.note || '').trim(),
+      'ACTIVE',
+      existing ? String(existing.CreatedBy || actor.username) : actor.username,
+      existing ? existing.CreatedAt : now,
+      actor.username,
+      now
+    ];
+
+    if (existing && existing._row) {
+      sheet.getRange(existing._row, 1, 1, PURCHASE_SHEETS_.vendorQuotes.headers.length).setValues([rowData]);
+      try {
+        var auditSheet = purchaseEnsureSingleSheet_('audit');
+        purchaseAppendAudit_(auditSheet, actor, 'UPDATE', 'VENDOR_QUOTE', quoteId, 'Cập nhật báo giá NCC ' + vendorName + ' cho hàng ' + itemCode);
+      } catch (_) {}
+    } else {
+      sheet.appendRow(rowData);
+      try {
+        var auditSheet = purchaseEnsureSingleSheet_('audit');
+        purchaseAppendAudit_(auditSheet, actor, 'CREATE', 'VENDOR_QUOTE', quoteId, 'Tạo mới báo giá NCC ' + vendorName + ' cho hàng ' + itemCode);
+      } catch (_) {}
+    }
+
+    var savedObject = {
+      quoteId: quoteId,
+      vendorCode: vendorCode,
+      vendorName: vendorName,
+      itemCode: itemCode,
+      itemName: itemName,
+      unit: String(quotePayload.unit || 'Hộp').trim(),
+      listPrice: listPrice,
+      discountPercent: discountPercent,
+      discount: discountPercent,
+      netPrice: netPrice,
+      leadTime: String(quotePayload.leadTime || '1 - 2 ngày').trim(),
+      validUntil: String(quotePayload.validUntil || '').trim(),
+      minOrderQty: Number(quotePayload.minOrderQty) || 1,
+      rating: String(quotePayload.rating || '').trim(),
+      note: String(quotePayload.note || '').trim(),
+      status: 'ACTIVE',
+      createdBy: existing ? String(existing.CreatedBy || actor.username) : actor.username,
+      updatedBy: actor.username,
+      updatedAt: now.toISOString ? now.toISOString() : String(now)
+    };
+
+    return purchaseResult_(true, 'OK', 'Đã lưu báo giá nhà cung cấp thành công.', savedObject);
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return purchaseResult_(false, 'SAVE_QUOTE_FAILED', String(error && error.message || error));
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function purchaseSaveVendorQuotesBatch(quotesList, token) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager', 'purchasing', 'buyer', 'ketoan']);
+    if (!Array.isArray(quotesList) || quotesList.length === 0) {
+      return purchaseResult_(false, 'INVALID_PAYLOAD', 'Danh sách báo giá trống.');
+    }
+
+    var sheet = purchaseEnsureSingleSheet_('vendorQuotes');
+
+    lock.waitLock(15000);
+    var rows = purchaseTableRows_(sheet);
+    var now = new Date();
+    var savedResults = [];
+
+    quotesList.forEach(function(quotePayload, idx) {
+      if (!quotePayload || typeof quotePayload !== 'object') return;
+      var itemCode = String(quotePayload.itemCode || '').trim();
+      var itemName = String(quotePayload.itemName || '').trim();
+      var vendorCode = String(quotePayload.vendorCode || '').trim();
+      var vendorName = String(quotePayload.vendorName || '').trim();
+      var listPrice = Number(quotePayload.listPrice) || 0;
+      var discountPercent = Math.max(0, Math.min(100, Number(quotePayload.discountPercent !== undefined ? quotePayload.discountPercent : quotePayload.discount) || 0));
+      var netPrice = Math.round(listPrice * (1 - discountPercent / 100));
+
+      if (!itemCode || !itemName || !vendorCode || listPrice <= 0) return;
+
+      var quoteId = String(quotePayload.quoteId || '').trim();
+      var existing = quoteId ? rows.find(function(r) { return String(r.QuoteId) === quoteId; }) : null;
+      if (!quoteId || !existing) {
+        quoteId = 'VQ-' + Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000) + (quotesList.length > 1 ? ('-' + (idx + 1)) : '');
+      }
+
+      var rowData = [
+        PURCHASE_SCHEMA_VERSION_,
+        quoteId,
+        vendorCode,
+        vendorName,
+        itemCode,
+        itemName,
+        String(quotePayload.unit || 'Hộp').trim(),
+        listPrice,
+        discountPercent,
+        netPrice,
+        String(quotePayload.leadTime || '1 - 2 ngày').trim(),
+        String(quotePayload.validUntil || '').trim(),
+        Number(quotePayload.minOrderQty) || 1,
+        String(quotePayload.rating || '').trim(),
+        String(quotePayload.note || '').trim(),
+        'ACTIVE',
+        existing ? String(existing.CreatedBy || actor.username) : actor.username,
+        existing ? existing.CreatedAt : now,
+        actor.username,
+        now
+      ];
+
+      if (existing && existing._row) {
+        sheet.getRange(existing._row, 1, 1, PURCHASE_SHEETS_.vendorQuotes.headers.length).setValues([rowData]);
+      } else {
+        sheet.appendRow(rowData);
+      }
+
+      savedResults.push({
+        quoteId: quoteId,
+        vendorCode: vendorCode,
+        vendorName: vendorName,
+        itemCode: itemCode,
+        itemName: itemName,
+        unit: String(quotePayload.unit || 'Hộp').trim(),
+        listPrice: listPrice,
+        discountPercent: discountPercent,
+        discount: discountPercent,
+        netPrice: netPrice,
+        leadTime: String(quotePayload.leadTime || '1 - 2 ngày').trim(),
+        validUntil: String(quotePayload.validUntil || '').trim(),
+        minOrderQty: Number(quotePayload.minOrderQty) || 1,
+        rating: String(quotePayload.rating || '').trim(),
+        note: String(quotePayload.note || '').trim(),
+        status: 'ACTIVE',
+        createdBy: existing ? String(existing.CreatedBy || actor.username) : actor.username,
+        updatedBy: actor.username,
+        updatedAt: now.toISOString ? now.toISOString() : String(now)
+      });
+    });
+
+    if (savedResults.length > 0) {
+      try {
+        var auditSheet = purchaseEnsureSingleSheet_('audit');
+        purchaseAppendAudit_(auditSheet, actor, 'BATCH_SAVE', 'VENDOR_QUOTE', savedResults[0].vendorCode, 'Lưu bảng báo giá ' + savedResults.length + ' mặt hàng từ NCC ' + savedResults[0].vendorName);
+      } catch (_) {}
+    }
+
+    return purchaseResult_(true, 'OK', 'Đã lưu ' + savedResults.length + ' báo giá nhà cung cấp thành công.', savedResults);
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return purchaseResult_(false, 'BATCH_SAVE_FAILED', String(error && error.message || error));
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function purchaseDeleteVendorQuote(quoteId, token) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager', 'purchasing', 'buyer', 'ketoan']);
+    if (!quoteId) return purchaseResult_(false, 'INVALID_ID', 'Thiếu mã báo giá cần xóa.');
+
+    var sheet = purchaseEnsureSingleSheet_('vendorQuotes');
+
+    lock.waitLock(10000);
+    var rows = purchaseTableRows_(sheet);
+    var target = rows.find(function(r) { return String(r.QuoteId) === String(quoteId); });
+    if (!target) return purchaseResult_(false, 'NOT_FOUND', 'Không tìm thấy báo giá có mã ' + quoteId);
+
+    var statusColIdx = PURCHASE_SHEETS_.vendorQuotes.headers.indexOf('Status') + 1;
+    var updatedByColIdx = PURCHASE_SHEETS_.vendorQuotes.headers.indexOf('UpdatedBy') + 1;
+    var updatedAtColIdx = PURCHASE_SHEETS_.vendorQuotes.headers.indexOf('UpdatedAt') + 1;
+    var now = new Date();
+
+    sheet.getRange(target._row, statusColIdx).setValue('INACTIVE');
+    sheet.getRange(target._row, updatedByColIdx).setValue(actor.username);
+    sheet.getRange(target._row, updatedAtColIdx).setValue(now);
+
+    try {
+      var auditSheet = purchaseEnsureSingleSheet_('audit');
+      purchaseAppendAudit_(auditSheet, actor, 'DELETE', 'VENDOR_QUOTE', quoteId, 'Xóa báo giá NCC ' + target.VendorName + ' mã ' + quoteId);
+    } catch (_) {}
+    return purchaseResult_(true, 'OK', 'Đã xóa báo giá thành công.', { quoteId: quoteId });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return purchaseResult_(false, 'DELETE_QUOTE_FAILED', String(error && error.message || error));
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
   }
 }

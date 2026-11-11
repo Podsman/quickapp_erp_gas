@@ -179,6 +179,21 @@ test('Festive dashboard displays API failures explicitly', () => {
     assert.match(element('festiveVoucherTableBody').innerHTML, /Không tải được dữ liệu kho Festive/);
 });
 
+test('Festive dashboard keeps authorized warehouse options visible when vouchers fail to load', () => {
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: {},
+        voucherWarning: 'Danh sách kho đã tải, nhưng không thể tải chứng từ.'
+    });
+
+    context.openFestiveWarehouseWorkspace();
+    assert.match(element('festiveWarehouseBranchFilter').innerHTML, /SITE-1_FESTIVE/);
+    assert.match(element('festiveWarehouseStatus').textContent, /không thể tải chứng từ/);
+    assert.match(element('festiveWarehouseStatus').className, /amber/);
+});
+
 test('reservation dashboard KPIs total active order details by status while stock checks use ledger balances', () => {
     const order = {
         id: 'DH-SO-STOCK-001',

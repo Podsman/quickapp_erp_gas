@@ -486,6 +486,29 @@ test('all UI translation attributes and literal translation calls resolve in eve
     assert.deepEqual(missing, [], `Missing UI translations:\n${missing.join('\n')}`);
 });
 
+test('Vietnamese report card tags resolve instead of showing translation keys', async () => {
+    const dictionary = readDictionary('vi');
+    const fallback = JSON.parse(fs.readFileSync(path.join(root, 'vi.json'), 'utf8'));
+    const { i18n } = createI18nHarness(
+        Object.fromEntries(languages.map(language => [language, readDictionary(language)])),
+        []
+    );
+    const tags = {
+        sales_report: 'Báo cáo ERP',
+        export_center: 'EXCEL / XML'
+    };
+
+    await i18n.init();
+    i18n.setLanguage('vi');
+
+    for (const [card, expected] of Object.entries(tags)) {
+        const key = `hubModules.reports.cards.${card}.tag`;
+        assert.equal(dictionary.hubModules.reports.cards[card].tag, expected);
+        assert.equal(fallback.hubModules.reports.cards[card].tag, expected);
+        assert.equal(i18n.t(key), expected);
+    }
+});
+
 test('all dynamic module headers and card labels have translations in every supported language', async () => {
     const dictionaries = Object.fromEntries(languages.map(language => [
         language,
@@ -1457,19 +1480,31 @@ test('translated HTML only changes when its language value changes', async () =>
     assert.equal(writes, 2);
 });
 
-test('login account options and errors stay translated after changing language', () => {
+test('login account options show full names, keep usernames as values, and stay translated', () => {
     const dictionaries = Object.fromEntries(languages.map(language => [
         language,
         readDictionary(language)
     ]));
-    const loaded = createLoginOptionsHarness(dictionaries, { usernames: ['cashier'] });
+    const loaded = createLoginOptionsHarness(dictionaries, {
+        usernames: [{ username: 'cashier', fullName: 'Cashier Full Name' }]
+    });
 
     assert.equal(loaded.select.options[0].text, dictionaries.vi.chon_tai_khoan);
-    assert.equal(loaded.select.options[1].text, 'cashier');
+    assert.equal(loaded.select.options[1].text, 'Cashier Full Name');
+    assert.equal(loaded.select.options[1].value, 'cashier');
     loaded.setLanguage('en');
     assert.equal(loaded.select.options[0].text, dictionaries.en.chon_tai_khoan);
     assert.equal(loaded.status.textContent, dictionaries.en.da_tai_tai_khoan_dang_hoat_dong.replace('{count}', '1'));
-    assert.equal(loaded.select.options[1].text, 'cashier');
+    assert.equal(loaded.select.options[1].text, 'Cashier Full Name');
+    assert.equal(loaded.select.options[1].value, 'cashier');
+
+    const fallback = createLoginOptionsHarness(dictionaries, {
+        usernames: [{ username: 'legacy', fullName: '' }, 'cashier']
+    });
+    assert.equal(fallback.select.options[1].text, 'legacy');
+    assert.equal(fallback.select.options[1].value, 'legacy');
+    assert.equal(fallback.select.options[2].text, 'cashier');
+    assert.equal(fallback.select.options[2].value, 'cashier');
 
     const failed = createLoginOptionsHarness(dictionaries, { error: { message: 'Network unavailable' } });
     assert.match(failed.status.textContent, /Network unavailable/);

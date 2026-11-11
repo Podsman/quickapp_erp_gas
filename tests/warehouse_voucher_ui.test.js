@@ -10,7 +10,7 @@ test('warehouse client script parses and exposes only the active voucher sequenc
     assert.equal(scripts.length, 1);
     const source = scripts[0][1];
     assert.doesNotThrow(() => new Function(source));
-    assert.match(source, /function getNextVoucherSequence\(mode\)/);
+    assert.match(source, /function getNextVoucherSequence\(mode/);
     assert.match(source, /window\.getNextVoucherSequence\s*=\s*getNextVoucherSequence\s*;/);
     assert.doesNotMatch(source, /window\.incrementVoucherSequence\s*=\s*incrementVoucherSequence\s*;/);
 });

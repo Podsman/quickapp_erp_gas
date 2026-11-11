@@ -47,6 +47,14 @@ function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
+/**
+ * Trả về nội dung HTML tĩnh của Sổ tay hướng dẫn sử dụng (không nhận tham số đầu vào để tránh đọc file tùy ý)
+ * @return {string} Nội dung HTML của user_manual.html
+ */
+function getUserManualHtml() {
+  return HtmlService.createHtmlOutputFromFile('user_manual').getContent();
+}
+
 
 /* ==========================================================================
    MASTER DATA CLOUD DATABASE CONFIGURATION (ADMIN & DEVELOPER ONLY)
@@ -1509,26 +1517,80 @@ function resolveStoreName(storeCode, username) {
   return "";
 }
 
+function userAccessFullNameColumn_(headerRow) {
+  const fullNameHeaders = [
+    'fullname',
+    'hoten',
+    'hovaten',
+    'hotendaydu',
+    'hotennhanvien',
+    'hovatennhanvien',
+    'tennhanvien',
+    'employeefullname',
+    'employeename',
+    'displayname',
+    'tendaydu',
+    'tenhienthi',
+    'tennguoidung',
+    'hotenhansu',
+    'hotencanbo',
+    'userfullname',
+    'staffname',
+    'nhanvien',
+    'hotennv',
+    'tennv',
+    'name',
+    'ten'
+  ];
+  const fullNameColumn = headerRow.findIndex(function(header) {
+    const normalizedHeader = String(header || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/[^a-z0-9]/g, '');
+    return fullNameHeaders.includes(normalizedHeader);
+  });
+  return fullNameColumn >= 0 ? fullNameColumn : EMPLOYEE_COLUMNS.indexOf('FullName');
+}
+
+function userAccessAddressColumn_(headerRow) {
+  const headers = headerRow.map(function(header) {
+    return String(header || '').trim().toLowerCase();
+  });
+  return headers.findIndex(function(header) {
+    return header === 'address' || header === 'store address' ||
+      header === 'địa chỉ' || header === 'dia chi';
+  });
+}
+
 function getUserStoreDetails(token) {
   try {
     var resolved = getPurchaseActor_(token);
     if (resolved.error) throw resolved.error;
     var username = resolved.actor.username;
     const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName("Users");
+    const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
     if (!sheet) return null;
     const data = sheet.getDataRange().getValues();
+    const fullNameCol = data.length ? userAccessFullNameColumn_(data[0]) : -1;
+    const addressCol = data.length ? userAccessAddressColumn_(data[0]) : -1;
     const cleanUser = String(username || "").trim().toLowerCase();
 
     for (let i = 1; i < data.length; i++) {
       if (String(data[i][0]).trim().toLowerCase() === cleanUser) {
-        const storeCode = String(data[i][4] || "").trim().toUpperCase();
         const userRole = String(data[i][2] || "").trim();
+        const storeCode = data[i][4]
+          ? String(data[i][4]).trim().toUpperCase()
+          : (['admin', 'superadmin'].includes(String(userRole).toLowerCase()) ? 'ALL' : '');
         if (!storeCode || !userRole) return null;
         const storeName = resolveStoreName(storeCode, data[i][0]);
         return {
           success: true,
           username: String(data[i][0]),
+          fullName: fullNameCol >= 0 ? String(data[i][fullNameCol] || '').trim() : '',
+          address: addressCol >= 0 ? String(data[i][addressCol] || '').trim() : '',
           role: userRole,
           store: storeCode,
           storeName: storeName
@@ -1548,6 +1610,8 @@ function getUserStoreDetails(token) {
             return {
               success: true,
               username: String(data[i][0]),
+              fullName: fullNameCol >= 0 ? String(data[i][fullNameCol] || '').trim() : '',
+              address: addressCol >= 0 ? String(data[i][addressCol] || '').trim() : '',
               role: userRole,
               store: storeCode,
               storeName: storeName
@@ -1572,6 +1636,7 @@ function getLoginUserOptions() {
   // Xác định vị trí các cột từ header dòng 1
   const header = data[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
   let userCol = 0;
+  const fullNameCol = userAccessFullNameColumn_(data[0]);
   let accountStatusCol = 14; // Mặc định cột 15 (0-indexed 14)
   let workStatusCol = 13;    // Mặc định cột 14 (0-indexed 13)
 
@@ -1627,7 +1692,8 @@ function getLoginUserOptions() {
       continue;
     }
 
-    options.push(username);
+    const fullName = fullNameCol >= 0 ? String(row[fullNameCol] || '').trim() : '';
+    options.push({ username: username, fullName: fullName || username });
   }
   return options;
 }
@@ -1710,6 +1776,8 @@ function loginUser(username, password) {
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(suppliedPassword));
       }
       const storeName = resolveStoreName(storeCode, data[i][0]);
+      const fullNameCol = userAccessFullNameColumn_(data[0]);
+      const addressCol = userAccessAddressColumn_(data[0]);
       var purchaseSession = "";
       try {
         purchaseSession = createPurchaseSession_(String(data[i][0]));
@@ -1722,6 +1790,8 @@ function loginUser(username, password) {
       return {
         success: true,
         username: String(data[i][0]),
+        fullName: fullNameCol >= 0 ? String(data[i][fullNameCol] || '').trim() : '',
+        address: addressCol >= 0 ? String(data[i][addressCol] || '').trim() : '',
         role: userRole,
         store: storeCode,
         storeName: storeName,

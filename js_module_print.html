@@ -32,32 +32,76 @@ function translatePrintDocument(printDocument) {
 }
 
 // --- PHẦN 1: XUẤT EXCEL GỘP (STACKED LAYOUT) ---
+function buildQuotationHeader(customerName, phone, email, accountAddress, config, branchInfo, date = new Date()) {
+    const text = value => String(value == null ? '' : value).trim();
+    const branchCode = text(branchInfo && branchInfo.code);
+    const branchLabel = text(branchInfo && branchInfo.name);
+
+    return {
+        customerName: text(customerName) || 'Khách lẻ',
+        phone: text(phone),
+        email: text(email),
+        date: date.toLocaleDateString('vi-VN'),
+        companyName: text(config && config.companyName) || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+        branchName: branchCode && branchLabel
+            ? `${branchCode} - ${branchLabel}`
+            : branchCode || branchLabel || text(config && config.branchName) || 'ANNAM GOURMET',
+        address: text(accountAddress),
+        hotline: text(branchInfo && branchInfo.hotline) || text(config && config.hotline),
+        mst: text(config && config.mst),
+        footerText: text(config && config.footerText)
+    };
+}
+
                 // --- HÀM XUẤT EXCEL GỘP 1 SHEET (STACKED LAYOUT) ---
                 async function downloadExcel() {
                     closeExportModal();
 
                     // 1. Kiểm tra dữ liệu
                     if (!sessions || sessions.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_du_lieu_bao_gia') : 'Không có dữ liệu báo giá!', 'error');
+                    const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
+                        ? window.getCurrentUserStoreAddress()
+                        : '';
+                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_tao_file_excel_tong_hop') : 'Đang tạo file Excel tổng hợp...', 'info');
 
                     // 2. Lấy thông tin chung
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        companyName: "CÔNG TY MẪU", address: "...", branchName: "...", hotline: "..."
+                        companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU",
+                        branchName: "ANNAM GOURMET",
+                        hotline: "",
+                        mst: ""
                     };
 
                     // Lấy thông tin khách từ form
                     const custName = document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : "Khách lẻ";
                     const custPhone = document.getElementById('customerPhoneInput') ? document.getElementById('customerPhoneInput').value : "";
                     const custEmail = document.getElementById('customerEmailInput') ? document.getElementById('customerEmailInput').value : "";
-                    const cardRef = document.getElementById('customerCardInput') ? document.getElementById('customerCardInput').value : "";
+                    const quotationHeader = buildQuotationHeader(
+                        custName,
+                        custPhone,
+                        custEmail,
+                        accountAddress,
+                        cfg,
+                        typeof globalBranchInfo !== 'undefined' ? globalBranchInfo : null
+                    );
 
                     const workbook = new ExcelJS.Workbook();
-                    workbook.creator = currentUser || "Admin";
+                    workbook.creator = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
+                        currentUser || "Admin";
                     workbook.created = new Date();
 
                     // --- TẠO 1 SHEET DUY NHẤT ---
                     const sheet = workbook.addWorksheet("BAO_GIA_CHI_TIET", {
-                        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true }
+                        pageSetup: {
+                            paperSize: 9,
+                            orientation: 'landscape',
+                            fitToPage: true,
+                            fitToWidth: 1,
+                            fitToHeight: 0,
+                            horizontalCentered: true,
+                            margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0, footer: 0 }
+                        }
                     });
 
                     // --- STYLE CHUNG ---
@@ -102,21 +146,39 @@ function translatePrintDocument(printDocument) {
                     // ==========================================
                     // A. HEADER CHUNG (CÔNG TY & KHÁCH HÀNG)
                     // ==========================================
-                    // Merge vùng thông tin công ty
-                    sheet.mergeCells('A1:E5');
-                    const cellComp = sheet.getCell('A1');
-                    cellComp.value = `${cfg.companyName}\n${cfg.address}\n${cfg.branchName}\nHotline: ${cfg.hotline}`;
-                    cellComp.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
-                    cellComp.font = { bold: true, color: { argb: 'FF003366' }, size: 11 };
+                    sheet.mergeCells(`A1:${lastColChar}1`);
+                    const quoteTitle = sheet.getCell('A1');
+                    quoteTitle.value = `BÁO GIÁ: ${quotationHeader.customerName.toUpperCase()} / QUOTATION`;
+                    quoteTitle.font = { name: 'Arial', bold: true, color: { argb: 'FF003366' }, size: 18 };
+                    quoteTitle.alignment = centerAlign;
+                    sheet.getRow(1).height = 30;
+                    sheet.addRow([]);
 
-                    // Merge vùng thông tin khách hàng
-                    sheet.mergeCells(`F1:${lastColChar}5`);
-                    const cellCust = sheet.getCell('F1');
-                    let custInfo = `KHÁCH HÀNG: ${custName}\nSĐT: ${custPhone}\nEmail: ${custEmail}\nNgày: ${new Date().toLocaleDateString('vi-VN')}`;
-                    if (cardRef) custInfo += `\nMember: ${cardRef}`;
-                    cellCust.value = custInfo;
-                    cellCust.alignment = { vertical: 'top', horizontal: 'right', wrapText: true };
-                    cellCust.font = { size: 11 };
+                    const customerInfo = [
+                        `Ngày: ${quotationHeader.date}`,
+                        `Khách hàng: ${quotationHeader.customerName}`,
+                        quotationHeader.phone ? `SĐT: ${quotationHeader.phone}` : '',
+                        quotationHeader.email ? `Email: ${quotationHeader.email}` : ''
+                    ].filter(Boolean);
+                    const storeInfo = [
+                        quotationHeader.companyName,
+                        quotationHeader.branchName,
+                        `Địa chỉ: ${quotationHeader.address}`,
+                        quotationHeader.hotline ? `Hotline: ${quotationHeader.hotline}` : '',
+                        quotationHeader.mst ? `MST: ${quotationHeader.mst}` : ''
+                    ].filter(Boolean);
+
+                    sheet.mergeCells('A3:D7');
+                    const cellCust = sheet.getCell('A3');
+                    cellCust.value = customerInfo.join('\n');
+                    cellCust.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+                    cellCust.font = { name: 'Arial', size: 11 };
+
+                    sheet.mergeCells(`E3:${lastColChar}7`);
+                    const cellComp = sheet.getCell('E3');
+                    cellComp.value = storeInfo.join('\n');
+                    cellComp.alignment = { vertical: 'top', horizontal: 'right', wrapText: true };
+                    cellComp.font = { name: 'Arial', bold: true, color: { argb: 'FF003366' }, size: 11 };
 
                     // ==========================================
                     // B. VÒNG LẶP CÁC SESSIONS (XẾP CHỒNG)
@@ -127,10 +189,10 @@ function translatePrintDocument(printDocument) {
                         if (!sess.items || sess.items.length === 0) return;
 
                         // Thêm khoảng cách nếu không phải bảng đầu tiên
-                        // Dòng hiện tại là sheet.lastRow.number. Nếu là bảng đầu tiên (sau header A1:E5), ta bắt đầu từ dòng 7.
+                        // Dòng hiện tại là sheet.lastRow.number. Nếu là bảng đầu tiên (sau thông tin báo giá), ta bắt đầu từ dòng 9.
                         // Nếu là bảng thứ 2 trở đi, ta thêm 1 dòng trống.
                         if (idx > 0) sheet.addRow([]);
-                        if (idx === 0) sheet.addRow([]); // Dòng 6 trống
+                        if (idx === 0) sheet.addRow([]); // Dòng 8 trống
 
                         // 1. TIÊU ĐỀ SECTION (Vd: HAMPER A / QUOTATION)
                         const titleRow = sheet.addRow([`${sess.name.toUpperCase()} / QUOTATION`]);
@@ -304,9 +366,13 @@ function translatePrintDocument(printDocument) {
                         finalVal.border = { bottom: { style: 'double' } };
                     }
 
+                    sheet.eachRow(row => row.eachCell(cell => {
+                        cell.font = { ...(cell.font || {}), name: 'Arial' };
+                    }));
+
                     // 6. Xuất File
                     const buffer = await workbook.xlsx.writeBuffer();
-                    const fileName = `BaoGia_TongHop_${custName.replace(/ /g, '_')}_${new Date().getTime()}.xlsx`;
+                    const fileName = `BaoGia_TongHop_${quotationHeader.customerName.replace(/ /g, '_')}_${new Date().getTime()}.xlsx`;
                     saveAs(new Blob([buffer]), fileName);
 
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xuat_excel_thanh_cong') : 'Xuất Excel thành công!', 'success');
@@ -393,18 +459,16 @@ function translatePrintDocument(printDocument) {
                     const custName = document.getElementById('customerNameInput').value.trim() || "Khách lẻ";
                     const phone = document.getElementById('customerPhoneInput').value.trim() || "";
                     const email = document.getElementById('customerEmailInput').value.trim() || "";
-                    const cardRef = document.getElementById('customerCardInput').value.trim() || "";
-
                     // 2. Đóng modal
                     closeCustomerModal();
 
                     // 3. Gọi hàm in (Lưu ý: Tên hàm phải chính xác là renderA4Page)
-                    renderA4Page(custName, phone, email, cardRef);
+                    renderA4Page(custName, phone, email);
                 }
 
 
                 // --- HÀM IN PDF ĐA BẢNG (CẬP NHẬT LOGIC LẤY THÔNG TIN KHO TỰ ĐỘNG) ---
-                function renderA4Page(cust, phone, email, cardRef) {
+                function renderA4Page(cust, phone, email) {
                     // 1. Lưu ảnh hiện tại vào session
                     if (typeof saveImagesToCurrentSession === 'function') {
                         saveImagesToCurrentSession();
@@ -412,6 +476,10 @@ function translatePrintDocument(printDocument) {
 
                     // 2. Kiểm tra dữ liệu
                     if (!sessions || sessions.length === 0) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_du_lieu_chung') : 'Không có dữ liệu!', 'error');
+                    const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
+                        ? window.getCurrentUserStoreAddress()
+                        : '';
+                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
 
                     // ========================================================================
                     // [LOGIC MỚI] XÁC ĐỊNH THÔNG TIN CỬA HÀNG/KHO ĐỂ IN
@@ -423,45 +491,38 @@ function translatePrintDocument(printDocument) {
                         footerText: "www.annam-gourmet.com",
                         mst: ""
                     };
-
-                    // b. Cấu hình Chi nhánh (Địa chỉ, Hotline, Tên kho)
-                    // Ưu tiên lấy từ globalBranchInfo (đã load từ User), nếu không có thì lấy từ storeConfig
-                    let branchName = "";
-                    let branchAddress = "";
-                    let branchHotline = "";
-
-                    if (typeof globalBranchInfo !== 'undefined' && globalBranchInfo) {
-                        // Lấy theo kho của nhân viên
-                        branchName = `${globalBranchInfo.code} - ${globalBranchInfo.name}`;
-                        branchAddress = globalBranchInfo.address || "Địa chỉ chưa cập nhật";
-                        branchHotline = globalBranchInfo.hotline || "";
-                    } else {
-                        // Fallback: Lấy cấu hình mặc định nếu chưa load được kho
-                        branchName = generalCfg.branchName || "ANNAM GOURMET";
-                        branchAddress = generalCfg.address || "";
-                        branchHotline = generalCfg.hotline || "";
-                    }
-                    // ========================================================================
-
-                    const date = new Date().toLocaleDateString('vi-VN');
+                    const quotationHeader = buildQuotationHeader(
+                        cust,
+                        phone,
+                        email,
+                        accountAddress,
+                        generalCfg,
+                        typeof globalBranchInfo !== 'undefined' ? globalBranchInfo : null
+                    );
+                    const safeCustomerName = escapeHtml(quotationHeader.customerName);
+                    const safeBranchName = escapeHtml(quotationHeader.branchName);
                     const w = window.open('', '_blank', 'width=1200,height=900');
                     if (!w) { if (typeof ui !== 'undefined') ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); return; }
 
                     // 4. CSS STYLE
                     let css = `
-        @page { size: A4 landscape; margin: 10mm; }
-        body { font-family: 'Arial', sans-serif; margin: 0; color: #003366; -webkit-print-color-adjust: exact; font-size: 9pt; }
+        @page { size: A4 landscape; margin: 0; }
+        html, body { width: 297mm; margin: 0; padding: 0; }
+        body { font-family: Arial, Tahoma, sans-serif; color: #003366; -webkit-print-color-adjust: exact; font-size: 9pt; }
         
         .print-page { 
             page-break-after: always; 
-            min-height: 180mm; 
+            box-sizing: border-box;
+            width: 297mm;
+            min-height: 210mm;
+            padding: 10mm;
             position: relative; 
             display: flex; 
             flex-direction: column; 
         }
         .print-page:last-child { page-break-after: auto; }
         
-        .main-header { text-align: center; font-weight: 900; font-size: 18pt; text-transform: uppercase; margin-bottom: 10px; color: #003366; }
+        .main-header { text-align: center; font-family: Arial, Tahoma, sans-serif; font-weight: 900; font-size: 18pt; text-transform: uppercase; margin-bottom: 10px; color: #003366; }
         .info-container { display: flex; gap: 20px; margin-bottom: 15px; }
         .info-box { flex: 1; border: 1px solid #ccc; background: #fdfdfd; }
         .box-title { background: #f0f4f8; color: #003366; font-weight: bold; text-transform: uppercase; padding: 5px 10px; border-bottom: 1px solid #ccc; font-size: 9.5pt; }
@@ -497,7 +558,7 @@ function translatePrintDocument(printDocument) {
         .img-section-title { font-size: 14pt; font-weight: bold; text-align: center; margin-bottom: 20px; color: #003366; text-decoration: underline; }
     `;
 
-                    let htmlContent = `<html><head><title>Bao_Gia_${cust}</title><style>${css}</style></head><body>`;
+                    let htmlContent = `<html><head><meta charset="UTF-8"><title>Bao_Gia_${safeCustomerName}</title><style>${css}</style></head><body>`;
 
                     let allGrandTotal = 0;
                     let hasData = false;
@@ -548,25 +609,26 @@ function translatePrintDocument(printDocument) {
                         // HTML TRANG
                         htmlContent += `
         <div class="print-page">
-            <div class="main-header">BÁO GIÁ: ${cust.toUpperCase()} / QUOTATION</div>
+            <div class="main-header">BÁO GIÁ: ${safeCustomerName.toUpperCase()} / QUOTATION</div>
             
             <div class="info-container">
                 <div class="info-box">
                     <div class="box-title">THÔNG TIN KHÁCH HÀNG</div>
                     <div class="box-content">
-                        <div>Ngày: <b>${date}</b></div><div>Khách hàng: <b>${cust}</b></div>
-                        <div>SĐT: ${phone}</div><div>Email: ${email}</div>
-                        ${cardRef ? `<div>Member: ${cardRef}</div>` : ''}
+                        <div><b>Ngày:</b> ${escapeHtml(quotationHeader.date)}</div>
+                        <div><b>Khách hàng:</b> ${safeCustomerName}</div>
+                        ${quotationHeader.phone ? `<div><b>SĐT:</b> ${escapeHtml(quotationHeader.phone)}</div>` : ''}
+                        ${quotationHeader.email ? `<div><b>Email:</b> ${escapeHtml(quotationHeader.email)}</div>` : ''}
                     </div>
                 </div>
                 <div class="info-box">
                     <div class="box-title" style="text-align:right">THÔNG TIN CỬA HÀNG</div>
                     <div class="box-content store-info">
-                        <div class="store-name">${generalCfg.companyName}</div>
-                        <div class="branch-name">${branchName}</div>
-                        <div><i class="fa-solid fa-location-dot"></i> ${branchAddress}</div>
-                        <div><i class="fa-solid fa-phone"></i> Hotline: ${branchHotline}</div>
-                        ${generalCfg.mst ? `<div>MST: ${generalCfg.mst}</div>` : ''}
+                        <div class="store-name">${escapeHtml(quotationHeader.companyName)}</div>
+                        <div class="branch-name">${safeBranchName}</div>
+                        <div>Địa chỉ: ${escapeHtml(quotationHeader.address)}</div>
+                        ${quotationHeader.hotline ? `<div>Hotline: ${escapeHtml(quotationHeader.hotline)}</div>` : ''}
+                        ${quotationHeader.mst ? `<div>MST: ${escapeHtml(quotationHeader.mst)}</div>` : ''}
                     </div>
                 </div>
             </div>
@@ -591,7 +653,7 @@ function translatePrintDocument(printDocument) {
             </div>
             <div class="footer-note">
                 * Báo giá có hiệu lực trong vòng 7 ngày kể từ ngày xuất. Giá đã bao gồm VAT.<br>
-                ${generalCfg.footerText}
+                ${escapeHtml(quotationHeader.footerText)}
             </div>
         </div>`;
                     });
@@ -616,7 +678,7 @@ function translatePrintDocument(printDocument) {
         <div class="print-page" style="display:flex; flex-direction:column; justify-content:center;">
             <div style="text-align:center; margin-bottom:30px;"><img src="https://res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png" style="width:200px;"></div>
             <h1>BẢNG TỔNG HỢP THANH TOÁN</h1>
-            <div style="text-align:center; margin-bottom:20px; font-weight:bold; color:#003366;">${branchName}</div>
+            <div style="text-align:center; margin-bottom:20px; font-weight:bold; color:#003366;">${safeBranchName}</div>
             
             <table style="width:80%; margin:20px auto; border:2px solid #003366;">
                 <thead><tr><th>STT</th><th>Bảng Báo Giá</th><th>Số lượng SP</th><th>Chiết Khấu</th><th>Thành Tiền</th></tr></thead>
@@ -625,8 +687,8 @@ function translatePrintDocument(printDocument) {
             </table>
             <div style="margin-top: 50px; text-align: center;">
                 <div style="display:flex; justify-content:space-around;">
-                    <div><p><b>Người lập phiếu</b></p><br><br><br><p>${typeof currentUser !== 'undefined' ? currentUser : "Admin"}</p></div>
-                    <div><p><b>Xác nhận của khách hàng</b></p><br><br><br><p>${cust}</p></div>
+                    <div><p><b>Người lập phiếu</b></p><br><br><br><p>${typeof window.getCurrentUserDisplayName === 'function' ? window.getCurrentUserDisplayName() : (typeof currentUser !== 'undefined' ? currentUser : "Admin")}</p></div>
+                    <div><p><b>Xác nhận của khách hàng</b></p><br><br><br><p>${safeCustomerName}</p></div>
                 </div>
             </div>
         </div>`;
@@ -638,7 +700,7 @@ function translatePrintDocument(printDocument) {
         <div class="print-page">
             <div class="img-section-title">PHỤ LỤC HÌNH ẢNH SẢN PHẨM</div>
             <div class="img-main-grid">${quotationImageBlocks.join('')}</div>
-            <div class="footer-note" style="margin-top:auto;">${generalCfg.footerText}</div>
+            <div class="footer-note" style="margin-top:auto;">${escapeHtml(quotationHeader.footerText)}</div>
         </div>`;
                     }
 
@@ -814,6 +876,10 @@ function translatePrintDocument(printDocument) {
 
                 // --- HÀM VẼ CỬA SỔ IN (PDF/REPRINT) - CÓ LINE DISCOUNT ---
                 function doPrintWindow(invoiceId, data, itemsList) {
+                    const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
+                        ? window.getCurrentUserStoreAddress()
+                        : '';
+                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     const w = window.open('', '_blank', 'width=450,height=600,top=50,left=50');
                     if (!w) { return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up để in!', 'error'); }
 
@@ -907,7 +973,7 @@ function translatePrintDocument(printDocument) {
       <body>
         <div class="header text-center">
           <div class="shop-name">${cfg.branchName}</div>
-          <div style="font-size:11px;">${cfg.address}</div>
+          <div style="font-size:11px;">${accountAddress}</div>
           <div style="font-size:11px;">Hotline: ${cfg.hotline}</div>
           <div style="border: 2px solid #000; padding: 5px; margin: 10px 0; font-size:15px;">NO BILL: ${invoiceId}</div>
           <div style="font-size:11px; display:flex; justify-content:space-between;">
@@ -933,6 +999,10 @@ function translatePrintDocument(printDocument) {
 
                 // --- HÀM RENDER HTML K80 (XEM TRƯỚC) - CÓ HIỂN THỊ LINE DISCOUNT ---
                 function renderFinalReceiptK80() {
+                    const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
+                        ? window.getCurrentUserStoreAddress()
+                        : '';
+                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     const modal = document.getElementById('billReviewModal');
                     const preview = document.getElementById('billPreviewContent');
                     modal.classList.remove('hidden');
@@ -1002,7 +1072,7 @@ function translatePrintDocument(printDocument) {
                     preview.innerHTML = `
         <div id="invoice-node" class="k80-receipt-box" style="font-family: monospace; color: #000; padding: 10px; background: #fff;">
              <div class="k80-title" style="font-weight:bold; font-size:16px; text-align:center;">ANNAM GOURMET</div>
-             <div style="text-align:center; font-size:10px; margin-bottom:5px;">51 Xuan Dieu, Tay Ho, HN</div>
+             <div style="text-align:center; font-size:10px; margin-bottom:5px;">${accountAddress}</div>
              
              <div style="border-bottom: 1px solid #000; margin: 5px 0;"></div>
              <div class="k80-title" style="font-size:12px; margin: 5px 0;">HÓA ĐƠN THANH TOÁN</div>

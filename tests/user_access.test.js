@@ -270,14 +270,34 @@ test('user administration requires an admin session and never returns password f
     ]);
 });
 
-test('login dropdown exposes active usernames only and warehouse lookup uses the configured spreadsheet', () => {
+test('login dropdown exposes active usernames with full names and warehouse lookup uses the configured spreadsheet', () => {
     const { context, spreadsheet } = createHarness();
+    const usersSheet = spreadsheet.getSheetByName('Users');
+    usersSheet.rows[0][0] = 'Username';
+    usersSheet.rows[0][7] = 'FullName';
+    usersSheet.rows[0][8] = 'Address';
+    usersSheet.rows[1][7] = 'Administrator Full Name';
+    usersSheet.rows[1][8] = '18 Hai Ba Trung, Hanoi';
+    usersSheet.rows[2][7] = 'Worker Full Name';
+    usersSheet.rows[2][8] = '51 Xuan Dieu, Hanoi';
     spreadsheet.addUser('disabled', 'staff', 'RGSTBP', 'RGSTBP', 'StrongDisabledPass!2026');
-    spreadsheet.getSheetByName('Users').rows[3][14] = 'Đã khóa';
+    usersSheet.rows[3][14] = 'Đã khóa';
 
     const options = context.getLoginUserOptions();
-    assert.deepEqual(Array.from(options), ['administrator', 'worker']);
-    assert.ok(options.every(option => typeof option === 'string'));
+    assert.deepEqual(JSON.parse(JSON.stringify(Array.from(options))), [
+        { username: 'administrator', fullName: 'Administrator Full Name' },
+        { username: 'worker', fullName: 'Worker Full Name' }
+    ]);
+
+    const login = context.loginUser('worker', 'legacyPassword');
+    assert.equal(login.success, true);
+    assert.equal(login.username, 'worker');
+    assert.equal(login.fullName, 'Worker Full Name');
+    assert.equal(login.address, '51 Xuan Dieu, Hanoi');
+    const profile = context.getUserStoreDetails(login.purchaseSession);
+    assert.equal(profile.username, 'worker');
+    assert.equal(profile.fullName, 'Worker Full Name');
+    assert.equal(profile.address, '51 Xuan Dieu, Hanoi');
 
     context.SpreadsheetApp.getActiveSpreadsheet = () => null;
     context.getMasterSpreadsheet = () => spreadsheet;
@@ -286,6 +306,61 @@ test('login dropdown exposes active usernames only and warehouse lookup uses the
         ['RGSTBP', 'RGSHN']
     );
     assert.equal(context.resolveStoreName('RGSTBP', 'worker'), 'Branch One');
+
+    spreadsheet.addUser(
+        'multiWarehouseStaff',
+        'staff',
+        'RGSTBP',
+        'RGSTBP,RGSHN',
+        'StrongMultiStorePass!2026'
+    );
+    spreadsheet.getSheetByName('Users').rows[4][8] = 'Account specific address';
+    const multiStoreLogin = context.loginUser('multiWarehouseStaff', 'StrongMultiStorePass!2026');
+    assert.equal(context.getUserStoreDetails(multiStoreLogin.purchaseSession).address, 'Account specific address');
+    assert.deepEqual(
+        Array.from(context.getStoreListFromConfig(multiStoreLogin.purchaseSession), store => store.code),
+        ['RGSTBP', 'RGSHN']
+    );
+});
+
+test('login fullname lookup falls back to the schema FullName column when its header is unrecognized', () => {
+    const { context, spreadsheet } = createHarness();
+    const usersSheet = spreadsheet.getSheetByName('Users');
+    usersSheet.rows[0][0] = 'Username';
+    usersSheet.rows[0][7] = 'Employee Display Name';
+    usersSheet.rows[1][7] = 'Administrator Full Name';
+    usersSheet.rows[2][7] = 'Worker Full Name';
+
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions()))),
+        [
+            { username: 'administrator', fullName: 'Administrator Full Name' },
+            { username: 'worker', fullName: 'Worker Full Name' }
+        ]
+    );
+
+    const login = context.loginUser('worker', 'legacyPassword');
+    assert.equal(login.success, true);
+    assert.equal(login.username, 'worker');
+    assert.equal(login.fullName, 'Worker Full Name');
+});
+
+test('login and profile resolve fullname headers with Vietnamese labels and non-canonical column positions', () => {
+    const { context, spreadsheet } = createHarness();
+    const usersSheet = spreadsheet.getSheetByName('Users');
+    usersSheet.rows[0][0] = 'Username';
+    usersSheet.rows[0][9] = 'Họ tên nhân viên';
+    usersSheet.rows[1][9] = 'Administrator Full Name';
+    usersSheet.rows[2][9] = 'Worker Full Name';
+
+    const login = context.loginUser('worker', 'legacyPassword');
+    assert.equal(login.success, true);
+    assert.equal(login.username, 'worker');
+    assert.equal(login.fullName, 'Worker Full Name');
+
+    const profile = context.getUserStoreDetails(login.purchaseSession);
+    assert.equal(profile.username, 'worker');
+    assert.equal(profile.fullName, 'Worker Full Name');
 });
 
 test('module permissions are persisted by username in the permission sheet', () => {

@@ -493,12 +493,12 @@
                     <!-- Bộ chọn đa ngôn ngữ Header -->
                     <div id="i18n-switcher-wrapper"></div>
                     <!-- Authenticated User Profile Badge (Hiển thị thông tin tài khoản đăng nhập) -->
-                    <div id="hubUserAccountBadge" class="hub-user-account-badge" onclick="openHubStoreInfoModal()"
+                    <div id="hubUserAccountBadge" class="hub-user-account-badge" onclick="openHubUserProfile()"
                         title="Tài khoản đang đăng nhập. Bấm để xem chi tiết chi nhánh và phân quyền.">
                         <div class="hub-account-avatar" id="hubHeaderUserAvatar"><i
                                 class="fa-solid fa-crown text-amber-500"></i></div>
                         <div class="hub-account-meta">
-                            <span class="hub-account-name" id="hubHeaderUserDisplay">Phú Nguyễn</span>
+                            <span class="hub-account-name" id="hubHeaderUserDisplay">—</span>
                             <span class="hub-account-role-pill role-admin" id="hubHeaderRoleDisplay">Admin</span>
                         </div>
                     </div>
@@ -519,6 +519,13 @@
                         <span id="hubNavBellBadge"
                             style="display: none;"
                             class="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-extrabold flex items-center justify-center ring-2 ring-white shadow-sm">0</span>
+                    </button>
+
+                    <!-- User Manual Quick Button (VI / FR / EN) -->
+                    <button type="button" id="hubNavManualBtn" class="hub-icon-btn relative"
+                        title="Sổ tay hướng dẫn sử dụng (VI / FR / EN)"
+                        onclick="openUserManualModal()">
+                        <i class="fa-solid fa-book-open text-emerald-700"></i>
                     </button>
 
                     <!-- Fullscreen Toggle Button -->
@@ -544,7 +551,7 @@
                     <div class="hub-greeting-box max-w-md">
                         <div class="flex items-center gap-2">
                             <span class="text-2xl font-extrabold text-slate-800 tracking-tight">Hi, <span
-                                    id="hubUserName">Store Hanoi Centre!</span></span>
+                                    id="hubUserName">—!</span></span>
                             <span
                                 class="inline-flex items-center gap-1 bg-emerald-50 text-[#047857] px-2 py-0.5 rounded-full text-xs font-bold border border-emerald-100">
                                 <span id="hubUserAvatar" class="font-black">—</span>
@@ -1250,12 +1257,12 @@
                     </div>
                     <div class="hub-submodules-header-actions">
                         <!-- Authenticated User Profile Badge in Submodules Header -->
-                        <div class="hub-user-account-badge" onclick="openHubStoreInfoModal()"
+                        <div class="hub-user-account-badge" onclick="openHubUserProfile()"
                             title="Tài khoản đang đăng nhập. Bấm để xem chi tiết chi nhánh và phân quyền.">
                             <div class="hub-account-avatar hubHeaderUserAvatar2"><i
                                     class="fa-solid fa-crown text-amber-500"></i></div>
                             <div class="hub-account-meta">
-                                <span class="hub-account-name hubHeaderUserDisplay2">Phú Nguyễn</span>
+                                <span class="hub-account-name hubHeaderUserDisplay2">—</span>
                                 <span class="hub-account-role-pill role-admin hubHeaderRoleDisplay2">Admin</span>
                             </div>
                         </div>
@@ -2161,7 +2168,7 @@
                 <div><b>Cửa hàng hiện tại:</b> <span id="hubInfoStoreCode">—</span></div>
                 <div><b>Trạng thái kết nối:</b> <span class="text-emerald-600 font-bold">● Google Apps Script Sẵn
                         sàng</span></div>
-                <div><b>Phiên bản:</b> <span>Quickapp Modular v2026.10</span></div>
+                <div><b>Phiên bản:</b> <span>Mini ERP Modular v2026.10</span></div>
             </div>
         </div>
         <div class="flex justify-end pt-3 border-t border-slate-100">
@@ -2479,3 +2486,104 @@
         </div>
     </div>
 </div>
+
+<!-- ==========================================================================
+     MODAL SỔ TAY HƯỚNG DẪN SỬ DỤNG (SANDBOXED IFRAME - KHÔNG TRUY CẬP DỮ LIỆU ERP)
+     ========================================================================== -->
+<div id="userManualModal" class="fixed inset-0 z-[100120] hidden bg-slate-900/75 backdrop-blur-sm p-2 md:p-5 flex flex-col"
+    onclick="if(event.target===this) closeUserManualModal()">
+    <div class="bg-white rounded-2xl shadow-2xl w-full h-full flex flex-col overflow-hidden border border-slate-200/80">
+        <div class="px-4 py-2.5 bg-[#162a21] text-white flex items-center justify-between flex-shrink-0">
+            <div class="flex items-center gap-2.5">
+                <span class="w-7 h-7 rounded-lg bg-white/10 border border-[#ddc89b]/40 flex items-center justify-center">
+                    <i class="fa-solid fa-book-open text-[#ddc89b] text-xs"></i>
+                </span>
+                <div>
+                    <div class="font-bold text-sm leading-tight">Mini ERP — Sổ Tay Hướng Dẫn Sử Dụng</div>
+                    <div class="text-[10px] text-[#ddc89b] font-semibold">Tiếng Việt · Français · English (Isolated Viewer)</div>
+                </div>
+            </div>
+            <button type="button" onclick="closeUserManualModal()"
+                class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-xmark"></i>
+                <span>Đóng</span>
+            </button>
+        </div>
+        <iframe id="userManualFrame"
+            sandbox="allow-scripts allow-modals"
+            referrerpolicy="no-referrer"
+            title="Mini ERP User Manual"
+            class="w-full flex-1 border-0 bg-[#e9e7e0]"></iframe>
+    </div>
+</div>
+
+<script>
+    (function () {
+        let cachedManualHtml = null;
+        let manualLoading = false;
+
+        function getActiveManualLang() {
+            const raw = (window.i18n && window.i18n.currentLang) || localStorage.getItem('quickapp_language') || 'vi';
+            return (raw === 'vi' || raw === 'fr' || raw === 'en') ? raw : 'vi';
+        }
+
+        function syncManualFrameLang(frame) {
+            try {
+                if (frame && frame.contentWindow) {
+                    frame.contentWindow.postMessage({ type: 'QUICKAPP_SET_LANG', lang: getActiveManualLang() }, '*');
+                }
+            } catch (e) { /* ignore cross-origin framing guard */ }
+        }
+
+        window.openUserManualModal = function () {
+            const modal = document.getElementById('userManualModal');
+            const frame = document.getElementById('userManualFrame');
+            if (!modal || !frame) return;
+
+            modal.classList.remove('hidden');
+
+            if (cachedManualHtml) {
+                if (!frame.srcdoc) {
+                    frame.onload = function () { syncManualFrameLang(frame); };
+                    frame.srcdoc = cachedManualHtml;
+                } else {
+                    syncManualFrameLang(frame);
+                }
+                return;
+            }
+
+            if (typeof google !== 'undefined' && google.script && google.script.run) {
+                if (manualLoading) return;
+                manualLoading = true;
+                google.script.run
+                    .withSuccessHandler(function (html) {
+                        manualLoading = false;
+                        cachedManualHtml = html;
+                        frame.onload = function () { syncManualFrameLang(frame); };
+                        frame.srcdoc = html;
+                    })
+                    .withFailureHandler(function () {
+                        manualLoading = false;
+                        if (typeof showToast === 'function') {
+                            showToast('Không thể tải Sổ tay hướng dẫn. Vui lòng thử lại.', 'error');
+                        } else {
+                            alert('Không thể tải Sổ tay hướng dẫn. Vui lòng thử lại.');
+                        }
+                    })
+                    .getUserManualHtml();
+            } else {
+                if (!frame.getAttribute('src')) {
+                    frame.onload = function () { syncManualFrameLang(frame); };
+                    frame.src = 'user_manual.html';
+                } else {
+                    syncManualFrameLang(frame);
+                }
+            }
+        };
+
+        window.closeUserManualModal = function () {
+            const modal = document.getElementById('userManualModal');
+            if (modal) modal.classList.add('hidden');
+        };
+    })();
+</script>

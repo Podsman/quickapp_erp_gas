@@ -197,3 +197,117 @@ test('simple and friendly greetings format properly with username like "Good to 
     assert.equal(formatText('Good to see you, {name}.', '', false), 'Good to see you.');
     assert.equal(formatText('Chào buổi sáng, {name}!', '', true), 'Chào buổi sáng!');
 });
+
+test('current-user greeting prefers FullName while retaining username as the account identity', () => {
+    const authHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const scriptMatch = authHtml.match(/<script>([\s\S]*?)<\/script>/);
+    const sandbox = createMockSandbox();
+    sandbox.window.currentUser = 'NV000000@DMFW';
+    sandbox.window.currentUserFullName = 'Phú Nguyễn';
+    vm.createContext(sandbox);
+    vm.runInContext(scriptMatch[1], sandbox);
+
+    assert.equal(sandbox.window.getCurrentUserDisplayName(), 'Phú Nguyễn');
+    assert.equal(sandbox.window.getHubGreetingUserName(), 'Phú Nguyễn');
+    assert.equal(sandbox.window.currentUser, 'NV000000@DMFW');
+
+    sandbox.window.currentUserFullName = '';
+    assert.equal(sandbox.window.getCurrentUserDisplayName(), 'NV000000@DMFW');
+});
+
+test('signed-in user profile labels use the shared FullName display helper', () => {
+    const root = path.join(__dirname, '..');
+    const auth = fs.readFileSync(path.join(root, 'js_module_auth.html'), 'utf8');
+    const retailPos = fs.readFileSync(path.join(root, 'js_module_retail_pos.html'), 'utf8');
+    const festive = fs.readFileSync(path.join(root, 'js_module_festive_warehouse.html'), 'utf8');
+    const lounge = fs.readFileSync(path.join(root, 'js_module_lounge.html'), 'utf8');
+
+    assert.match(auth, /el\.innerText = displayName/);
+    assert.match(auth, /getCurrentUserDisplayName\(\)/);
+    assert.match(retailPos, /const displayName = .*getCurrentUserDisplayName/);
+    assert.match(retailPos, /userName\.innerText = displayName/);
+    assert.match(retailPos, /dropdownUserName\.innerText = displayName/);
+    assert.match(festive, /nameEl\.textContent = displayName/);
+    assert.match(lounge, /window\.getCurrentUserDisplayName\(\)/);
+});
+
+test('dashboard refreshes the account profile when fullname is missing or equals username', () => {
+    const auth = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    assert.match(auth, /preloadedFullName\.toLowerCase\(\) === preloadedUsername\.toLowerCase\(\)/);
+    assert.match(auth, /needsFullNameRefresh && typeof google\.script\.run\.getUserStoreDetails === 'function'/);
+});
+
+test('updateHubUserStoreUI updates dashboard user labels to FullName', () => {
+    const authHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const scriptMatch = authHtml.match(/<script>([\s\S]*?)<\/script>/);
+    const elements = {
+        hubUserName: { innerText: '' },
+        hubUserAvatar: { innerText: '' },
+        hubHeaderUserDisplay: { innerText: '', title: '' },
+        hubProfileName: { innerText: '' },
+        hubLogoutUser: { innerText: '' },
+        hubPerfCashier: { innerText: '' },
+        hubProfileAvatar: { innerText: '' },
+        hubProfileRole: { innerText: '' }
+    };
+    const headerDisplayElements = [elements.hubHeaderUserDisplay];
+    const sandbox = createMockSandbox(elements);
+    sandbox.document.querySelectorAll = (sel) => {
+        if (sel.includes('hubHeaderUserDisplay')) return headerDisplayElements;
+        return [];
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(scriptMatch[1], sandbox);
+
+    sandbox.window.updateHubUserStoreUI({
+        username: 'staff01',
+        fullName: 'Nguyễn Văn An',
+        role: 'staff',
+        store: 'RGSTBP',
+        storeName: 'Store Hanoi Centre'
+    });
+
+    assert.equal(elements.hubUserName.innerText, 'Nguyễn Văn An!');
+    assert.equal(elements.hubHeaderUserDisplay.innerText, 'Nguyễn Văn An');
+    assert.equal(elements.hubProfileName.innerText, 'Nguyễn Văn An');
+    assert.equal(elements.hubLogoutUser.innerText, 'Nguyễn Văn An');
+    assert.equal(elements.hubPerfCashier.innerText, 'Nguyễn Văn An');
+    assert.equal(sandbox.window.getCurrentUserDisplayName(), 'Nguyễn Văn An');
+});
+
+test('POS syncRposUserDropdownUI and getRposCashierName update labels to FullName', () => {
+    const authHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const authScript = authHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const rposHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_retail_pos.html'), 'utf8');
+    const rposScript = rposHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+    const elements = {
+        rposUserName: { innerText: '' },
+        rposDropdownUserName: { innerText: '' },
+        rposUserAvatar: { innerText: '', style: {} },
+        rposDropdownAvatar: { innerText: '', style: {} },
+        rposUserRoleText: { innerText: '' },
+        rposDropdownRoleText: { innerText: '' },
+        rposStoreBadgeText: { innerText: '' }
+    };
+
+    const sandbox = createMockSandbox(elements);
+    vm.createContext(sandbox);
+    vm.runInContext(authScript, sandbox);
+    vm.runInContext(rposScript, sandbox);
+
+    sandbox.window.currentUser = 'cashier_hn';
+    sandbox.window.currentUserFullName = 'Trần Thị Bích';
+    sandbox.window.syncRposUserDropdownUI();
+
+    assert.equal(elements.rposUserName.innerText, 'Trần Thị Bích');
+    assert.equal(elements.rposDropdownUserName.innerText, 'Trần Thị Bích');
+    assert.equal(sandbox.window.getRposCashierName(), 'Trần Thị Bích');
+
+    // Test fallback when FullName is missing
+    sandbox.window.currentUserFullName = '';
+    sandbox.window.syncRposUserDropdownUI();
+    assert.equal(elements.rposUserName.innerText, 'cashier_hn');
+    assert.equal(elements.rposDropdownUserName.innerText, 'cashier_hn');
+    assert.equal(sandbox.window.getRposCashierName(), 'cashier_hn');
+});

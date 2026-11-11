@@ -303,6 +303,22 @@ test('Festive dashboard reads mapped stores and only returns vouchers in the act
     assert.equal(result.summary.exports, 0);
 });
 
+test('Festive dashboard preserves authorized stores when voucher listing fails', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-1', '', '', 'MJ-1', 'SITE-1_FESTIVE']);
+    context.getWarehouseVouchersList = () => {
+        throw new Error('voucher schema unavailable');
+    };
+
+    const result = context.getFestiveWarehouseDashboard(session(context, 'warehouse'));
+    assert.equal(result.success, true);
+    assert.deepEqual(Array.from(result.stores, store => store.code), ['S01']);
+    assert.deepEqual(Array.from(result.vouchers), []);
+    assert.equal(result.voucherWarning, 'Danh sách kho đã tải, nhưng không thể tải chứng từ. Vui lòng thử làm mới hoặc liên hệ quản trị viên.');
+});
+
 test('Festive warehouse identifiers enforce source, destination, and account branch permissions', () => {
     const { context, spreadsheet } = createHarness();
     const config = spreadsheet.insertSheet('Config_Warehouse');

@@ -67,8 +67,8 @@ test('reads header-mapped vendors and removes duplicates and placeholder rows', 
 
     assert.equal(result.success, true);
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), [
-        { code: 'AFF 01', name: 'Cty TNHH Thực Phẩm Ăn Nam' },
-        { code: 'LS0072', name: 'Cty TNHH TM DV Việt Thành Hưng' }
+        { id: 'AFF 01', code: 'AFF 01', name: 'Cty TNHH Thực Phẩm Ăn Nam', group: 'Nhà cung cấp (Query result)' },
+        { id: 'LS0072', code: 'LS0072', name: 'Cty TNHH TM DV Việt Thành Hưng', group: 'Nhà cung cấp (Query result)' }
     ]);
 });
 
@@ -82,7 +82,7 @@ test('uses AL and AM when Query result does not include vendor headers', () => {
 
     assert.equal(result.success, true);
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), [
-        { code: 'LS1645', name: 'Công Ty Cổ Phần Phúc Long Heritage' }
+        { id: 'LS1645', code: 'LS1645', name: 'Công Ty Cổ Phần Phúc Long Heritage', group: 'Nhà cung cấp (Query result)' }
     ]);
 });
 
@@ -99,7 +99,7 @@ test('reads vendors only from Query result even when a Partners sheet has other 
 
     assert.equal(result.success, true);
     assert.deepEqual(JSON.parse(JSON.stringify(result.data)), [
-        { code: 'AFF 01', name: 'Vendor from Query result' }
+        { id: 'AFF 01', code: 'AFF 01', name: 'Vendor from Query result', group: 'Nhà cung cấp (Query result)' }
     ]);
 });
 
