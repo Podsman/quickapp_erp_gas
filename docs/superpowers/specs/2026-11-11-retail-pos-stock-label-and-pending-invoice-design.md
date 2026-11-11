@@ -15,10 +15,10 @@ The Retail POS browser smoke suite exposes two failures:
 ## Design
 
 Render the stock badge as separate label and value elements. Give the label an
-explicit localization key with Vietnamese and English values; render the
-dynamic stock value independently so punctuation normalization cannot replace
-it. Unknown stock continues to display an em dash, and known stock continues
-to display its numeric quantity.
+explicit localization key in all supported languages; render the dynamic stock
+value independently so punctuation normalization cannot replace it. Unknown
+stock continues to display an em dash, and known stock continues to display
+its numeric quantity.
 
 Update the e-invoice pending-receipt smoke test setup to provide an account
 address, matching the authenticated application state required by POS receipt
