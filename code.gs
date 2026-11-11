@@ -7127,6 +7127,288 @@ function deleteBOMItem(token, parent, child) {
   }
   return getBOMList(token);
 }
+
+function getRecipeCatalogSheet_() {
+  const ss = getPurchaseSpreadsheet_();
+  let sheet = ss.getSheetByName('Recipe_Catalog');
+  const headers = [
+    'ParentCode', 'Category', 'ProductName', 'PrepTime', 'Yield',
+    'ImageUrl', 'IngredientsJson', 'StepsJson', 'TranslationsJson',
+    'UpdatedAt', 'UpdatedBy'
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet('Recipe_Catalog');
+    sheet.appendRow(headers);
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+  } else {
+    const currentHeaders = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    if (headers.some(function(header, index) {
+      return String(currentHeaders[index] || '').trim() !== header;
+    })) {
+      throw new Error('SCHEMA_MISMATCH: Recipe_Catalog chưa đúng cấu trúc.');
+    }
+  }
+  return sheet;
+}
+
+function recipeTranslateFields_(fields, sourceLanguage) {
+  const languages = ['vi', 'en', 'fr'];
+  const source = String(sourceLanguage || 'vi').trim().toLowerCase();
+  if (languages.indexOf(source) < 0) throw new Error('Ngôn ngữ nguồn Recipe không hợp lệ.');
+
+  const translations = {};
+  languages.forEach(function(language) {
+    translations[language] = {};
+    Object.keys(fields).forEach(function(key) {
+      const value = fields[key];
+      if (Array.isArray(value)) {
+        translations[language][key] = value.map(function(text) {
+          const cleanText = String(text || '').trim();
+          if (!cleanText || language === source) return cleanText;
+          return LanguageApp.translate(cleanText, source, language);
+        });
+      } else {
+        const cleanText = String(value || '').trim();
+        if (!cleanText || language === source) {
+          translations[language][key] = cleanText;
+        } else {
+          translations[language][key] = LanguageApp.translate(cleanText, source, language);
+        }
+      }
+    });
+  });
+  return translations;
+}
+
+function recipeValidateText_(value, fieldName, maxLength) {
+  const text = String(value || '').trim();
+  if (text.length > maxLength) throw new Error(fieldName + ' vượt quá ' + maxLength + ' ký tự.');
+  if (/^=/.test(text)) throw new Error(fieldName + ' không được bắt đầu bằng dấu công thức.');
+  return text;
+}
+
+function getLoungeRecipeLibrary(token) {
+  purchaseRequireActor_(token);
+  const ss = getPurchaseSpreadsheet_();
+  const bomSheet = ss.getSheetByName('BOM_Config');
+  const catalogSheet = ss.getSheetByName('Recipe_Catalog');
+  const grouped = {};
+
+  if (bomSheet) {
+    if (bomSheet.getLastColumn() < 3) throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+    const headers = bomSheet.getRange(1, 1, 1, 3).getValues()[0];
+    if (headers[0] !== 'ParentCode' || headers[1] !== 'ChildCode' || headers[2] !== 'Quantity') {
+      throw new Error('SCHEMA_MISMATCH: BOM_Config chưa đúng cấu trúc.');
+    }
+    const data = bomSheet.getDataRange().getValues();
+    const normalizedHeaders = data[0].map(function(value) {
+      return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+    });
+    const festiveColumn = normalizedHeaders.indexOf('FESTIVEWAREHOUSE');
+    for (let i = 1; i < data.length; i++) {
+      if (festiveColumn >= 0 && String(data[i][festiveColumn] || '').trim()) continue;
+      const parentCode = String(data[i][0] || '').trim();
+      const materialSku = String(data[i][1] || '').trim();
+      if (!parentCode || !materialSku) continue;
+      if (!grouped[parentCode]) grouped[parentCode] = [];
+      grouped[parentCode].push({
+        materialSku: materialSku,
+        materialName: materialSku,
+        materialQty: Number(data[i][2] || 0),
+        unit: 'PCS'
+      });
+    }
+  }
+
+  const recipes = {};
+  Object.keys(grouped).forEach(function(parentCode) {
+    recipes[parentCode] = {
+      parentCode: parentCode,
+      category: 'RETAIL',
+      productName: parentCode,
+      prepTime: '3-5 phút',
+      yield: '1 phần',
+      imageUrl: '',
+      ingredients: grouped[parentCode],
+      steps: [
+        'Kiểm tra định lượng nguyên liệu theo bảng BOM chi tiết.',
+        'Thực hiện pha chế / chế biến theo quy trình kỹ thuật tiêu chuẩn.',
+        'Trang trí và phục vụ theo tiêu chuẩn vệ sinh ATTP.'
+      ],
+      translations: {}
+    };
+  });
+
+  if (catalogSheet && catalogSheet.getLastRow() > 1) {
+    const headers = [
+      'ParentCode', 'Category', 'ProductName', 'PrepTime', 'Yield',
+      'ImageUrl', 'IngredientsJson', 'StepsJson', 'TranslationsJson',
+      'UpdatedAt', 'UpdatedBy'
+    ];
+    const currentHeaders = catalogSheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    if (headers.some(function(header, index) {
+      return String(currentHeaders[index] || '').trim() !== header;
+    })) {
+      throw new Error('SCHEMA_MISMATCH: Recipe_Catalog chưa đúng cấu trúc.');
+    }
+    const rows = catalogSheet.getDataRange().getValues();
+    for (let i = 1; i < rows.length; i++) {
+      const parentCode = String(rows[i][0] || '').trim();
+      if (!parentCode) continue;
+      let ingredients = [];
+      let steps = [];
+      let translations = {};
+      try {
+        ingredients = JSON.parse(String(rows[i][6] || '[]'));
+        steps = JSON.parse(String(rows[i][7] || '[]'));
+        translations = JSON.parse(String(rows[i][8] || '{}'));
+      } catch (error) {
+        throw new Error('Dữ liệu Recipe không hợp lệ cho mã ' + parentCode + ': ' + error.message);
+      }
+      if (!Array.isArray(ingredients) || !Array.isArray(steps) || !translations || typeof translations !== 'object') {
+        throw new Error('Dữ liệu Recipe không hợp lệ cho mã ' + parentCode + '.');
+      }
+      const existing = recipes[parentCode] || { parentCode: parentCode, ingredients: [], translations: {} };
+      const savedIngredientsBySku = {};
+      ingredients.forEach(function(ingredient) {
+        const sku = String(ingredient && ingredient.materialSku || '').trim();
+        if (sku) savedIngredientsBySku[sku] = ingredient;
+      });
+      const currentBomIngredients = existing.ingredients || [];
+      const mergedIngredients = currentBomIngredients.length
+        ? currentBomIngredients.map(function(ingredient) {
+          const saved = savedIngredientsBySku[ingredient.materialSku];
+          return {
+            materialSku: ingredient.materialSku,
+            materialName: saved ? saved.materialName : ingredient.materialName,
+            materialQty: ingredient.materialQty,
+            unit: saved ? saved.unit : ingredient.unit
+          };
+        })
+        : ingredients;
+      recipes[parentCode] = Object.assign(existing, {
+        category: String(rows[i][1] || 'RETAIL').trim().toUpperCase(),
+        productName: String(rows[i][2] || parentCode).trim(),
+        prepTime: String(rows[i][3] || '').trim(),
+        yield: String(rows[i][4] || '').trim(),
+        imageUrl: String(rows[i][5] || '').trim(),
+        ingredients: mergedIngredients,
+        steps: steps,
+        translations: translations
+      });
+    }
+  }
+
+  return { success: true, data: Object.keys(recipes).map(function(parentCode) { return recipes[parentCode]; }) };
+}
+
+function saveLoungeRecipe(token, recipeData) {
+  const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'manager', 'production']);
+  if (!recipeData || typeof recipeData !== 'object') throw new Error('Thiếu dữ liệu Recipe.');
+
+  const parentCode = recipeValidateText_(recipeData.parentCode, 'Mã thành phẩm', 100);
+  const productName = recipeValidateText_(recipeData.productName, 'Tên Recipe', 200);
+  const category = String(recipeData.category || '').trim().toUpperCase();
+  const prepTime = recipeValidateText_(recipeData.prepTime, 'Thời gian chuẩn bị', 80);
+  const yieldText = recipeValidateText_(recipeData.yield, 'Khẩu phần', 80);
+  const imageUrl = recipeValidateText_(recipeData.imageUrl, 'Đường dẫn hình ảnh', 1000);
+  const sourceLanguage = String(recipeData.sourceLanguage || 'vi').trim().toLowerCase();
+  const ingredients = Array.isArray(recipeData.ingredients) ? recipeData.ingredients : [];
+  const steps = Array.isArray(recipeData.steps) ? recipeData.steps : [];
+  const allowedCategories = ['RETAIL', 'DRINK', 'FOOD'];
+
+  if (!parentCode || !productName) throw new Error('Vui lòng nhập mã và tên thành phẩm Recipe.');
+  if (allowedCategories.indexOf(category) < 0) throw new Error('Nhóm Recipe không hợp lệ.');
+  if (imageUrl && !/^https?:\/\/\S+$/i.test(imageUrl)) throw new Error('Ảnh Recipe phải dùng đường dẫn HTTP hoặc HTTPS.');
+  if (ingredients.length < 1 || ingredients.length > 100) throw new Error('Recipe cần có từ 1 đến 100 nguyên liệu.');
+  if (steps.length > 50) throw new Error('Recipe không được vượt quá 50 bước chế biến.');
+
+  const cleanIngredients = ingredients.map(function(ingredient) {
+    const materialSku = recipeValidateText_(ingredient && ingredient.materialSku, 'Mã nguyên liệu', 100);
+    const materialName = recipeValidateText_(ingredient && ingredient.materialName || materialSku, 'Tên nguyên liệu', 200);
+    const quantity = Number(ingredient && (ingredient.materialQty || ingredient.qty));
+    const unit = recipeValidateText_(ingredient && ingredient.unit || 'PCS', 'Đơn vị', 30);
+    if (!materialSku || !materialName || !isFinite(quantity) || quantity <= 0 || !unit) {
+      throw new Error('Mã, tên, đơn vị và định lượng nguyên liệu phải hợp lệ.');
+    }
+    return {
+      materialSku: materialSku,
+      materialName: materialName,
+      materialQty: quantity,
+      unit: unit
+    };
+  });
+  const cleanSteps = steps.map(function(step) {
+    return recipeValidateText_(step, 'Bước chế biến', 1000);
+  }).filter(Boolean);
+
+  const translations = recipeTranslateFields_({
+    title: productName,
+    prepTime: prepTime,
+    yield: yieldText,
+    steps: cleanSteps
+  }, sourceLanguage);
+  const translatedIngredients = recipeTranslateFields_({
+    ingredients: cleanIngredients.map(function(ingredient) { return ingredient.materialName; })
+  }, 'vi');
+  ['vi', 'en', 'fr'].forEach(function(language) {
+    translations[language].ingredients = cleanIngredients.map(function(ingredient, index) {
+      return {
+        materialSku: ingredient.materialSku,
+        name: translatedIngredients[language].ingredients[index]
+      };
+    });
+  });
+
+  const ss = getPurchaseSpreadsheet_();
+  const bomSheet = getBOMSheet_();
+  const catalogSheet = getRecipeCatalogSheet_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const bomRows = bomSheet.getDataRange().getValues();
+    const festiveColumn = bomRows.length
+      ? bomRows[0].map(function(value) {
+        return String(value || '').trim().toUpperCase().replace(/[\s_]+/g, '');
+      }).indexOf('FESTIVEWAREHOUSE')
+      : -1;
+    for (let i = bomRows.length - 1; i >= 1; i--) {
+      if (String(bomRows[i][0] || '').trim() === parentCode &&
+          (festiveColumn < 0 || !String(bomRows[i][festiveColumn] || '').trim())) {
+        bomSheet.deleteRow(i + 1);
+      }
+    }
+    cleanIngredients.forEach(function(ingredient) {
+      bomSheet.appendRow([parentCode, ingredient.materialSku, ingredient.materialQty]);
+    });
+
+    const catalogRows = catalogSheet.getDataRange().getValues();
+    let existingRow = -1;
+    for (let i = 1; i < catalogRows.length; i++) {
+      if (String(catalogRows[i][0] || '').trim() === parentCode) {
+        existingRow = i + 1;
+        break;
+      }
+    }
+    const row = [
+      parentCode, category, productName, prepTime, yieldText, imageUrl,
+      JSON.stringify(cleanIngredients), JSON.stringify(cleanSteps), JSON.stringify(translations),
+      new Date().toISOString(), actor.name || actor.email || 'Admin'
+    ];
+    if (existingRow > 0) {
+      catalogSheet.getRange(existingRow, 1, 1, row.length).setValues([row]);
+    } else {
+      catalogSheet.appendRow(row);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  return { success: true, data: { parentCode: parentCode, category: category, translations: translations } };
+}
 /**
  * TÍNH TỒN KHO VỚI LOGIC CUỐN CHIẾU (ROLLING DEDUCTION)
  * 

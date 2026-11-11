@@ -13,6 +13,12 @@
 
         // 3. RECIPES DATABASE (BOM THỰC TẾ TỪ SHEET BOM_Config)
         let loungeRecipesStore = [];
+        let currentLoungeRecipeCategory = 'ALL';
+        let currentLoungeRecipePage = 1;
+        const LOUNGE_RECIPE_PAGE_SIZE = 9;
+        let loungeRecipeIngredientRowCount = 0;
+        let loungeRecipeDetailReturnFocus = null;
+        let loungeRecipeEditorReturnFocus = null;
 
         // 4. CURRENT STATE (DYNAMIC MASTER DATA & POS)
         let currentLoungeMenuData = [];
@@ -184,6 +190,7 @@
             const refreshLoungeTranslations = function () {
                 window.applyLoungeI18n();
                 renderLoungeScreenTitle(currentLoungeScreen);
+                renderLoungeRecipes();
             };
             window.addEventListener(evt, refreshLoungeTranslations);
             document.addEventListener(evt, refreshLoungeTranslations);
@@ -290,7 +297,7 @@
             const subNav = document.getElementById('loungeSubNavBar');
             const quickNavGroup = document.getElementById('loungeQuickNavGroup');
             const chefConfigBtn = document.getElementById('loungeChefConfigBtn');
-            if (quickNavGroup) quickNavGroup.style.display = (screenName === 'foodsafety' || screenName === 'movement') ? 'none' : 'flex';
+            if (quickNavGroup) quickNavGroup.style.display = (screenName === 'foodsafety' || screenName === 'movement' || screenName === 'recipe') ? 'none' : 'flex';
             if (chefConfigBtn) chefConfigBtn.classList.toggle('hidden', screenName !== 'foodsafety');
 
             if (screenName === 'overview') {
@@ -319,6 +326,8 @@
                 initLoungeFoodSafetyScreen();
             } else if (screenName === 'sop') {
                 initLoungeSOPScreen();
+            } else if (screenName === 'recipe') {
+                renderLoungeRecipes();
             }
 
             // Scroll content area back to top
@@ -1025,9 +1034,18 @@
         }
 
         window.goToRecipeDetail = function (recipeId) {
-            switchLoungeTab('recipe');
+            const recipe = loungeRecipesStore.find(function (item) {
+                return item.parentCode === recipeId || item.id === recipeId;
+            });
+            if (!recipe) return;
+            currentLoungeRecipeCategory = 'ALL';
+            const index = loungeRecipesStore.findIndex(function (item) { return item.parentCode === recipe.parentCode; });
+            currentLoungeRecipePage = Math.floor(index / LOUNGE_RECIPE_PAGE_SIZE) + 1;
+            window.showLoungeScreen('recipe');
+            renderLoungeRecipes();
             setTimeout(() => {
-                const card = document.getElementById('loungeRecipeCard_' + recipeId);
+                const cardId = String(recipe.parentCode).replace(/[^a-zA-Z0-9_-]/g, '_');
+                const card = document.getElementById('loungeRecipeCard_' + cardId);
                 if (card) {
                     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     card.classList.add('ring-2', 'ring-slate-400');
@@ -3861,185 +3879,545 @@
         window.printCurrentLoungeFoodSafetyLog = printCurrentLoungeFoodSafetyLog;
 
         // ==========================================================================
-        // RECIPES & BOM LOGIC (CHUẨN HÓA LẤY TỪ SHEET BOM_CONFIG)
+        // RECIPES & BOM LIBRARY
         // ==========================================================================
+        function loungeRecipeText(key, fallback) {
+            return loungeText(key, fallback);
+        }
+
+        function escapeLoungeRecipeHtml(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, function (character) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character];
+            });
+        }
+
+        function encodeLoungeRecipeArgument(value) {
+            return encodeURIComponent(String(value || '')).replace(/[!'()*]/g, function (character) {
+                return '%' + character.charCodeAt(0).toString(16).toUpperCase();
+            });
+        }
+
+        function getLoungeProductCode(product) {
+            return String(product && (product.i || product.id || product.rawId || product.code || product.itemCode || '') || '').trim();
+        }
+
+        function getLoungeProductName(product, fallback) {
+            return String(product && (product.nameVn || product.v || product.name || product.itemName || product.description || '') || fallback || '').trim();
+        }
+
+        function getLoungeProductByCode(code) {
+            const cleanCode = String(code || '').trim();
+            return (getAppMasterProductCache() || []).find(function (product) {
+                return getLoungeProductCode(product) === cleanCode;
+            }) || null;
+        }
+
+        function getLoungeRecipeTranslation(recipe) {
+            const language = (typeof i18n !== 'undefined' && i18n.currentLang) || 'vi';
+            return (recipe.translations && recipe.translations[language]) ||
+                (recipe.translations && recipe.translations.vi) || {};
+        }
+
+        function getLoungeRecipeText(recipe, field) {
+            const translated = getLoungeRecipeTranslation(recipe);
+            const value = translated[field];
+            return value || recipe[field] || '';
+        }
+
+        function getLoungeRecipeIngredientName(recipe, ingredient, index) {
+            const translatedIngredients = getLoungeRecipeTranslation(recipe).ingredients || [];
+            const translated = translatedIngredients.find(function (item) {
+                return item && typeof item === 'object' && item.materialSku === ingredient.materialSku;
+            });
+            if (translated && translated.name) return translated.name;
+            if (typeof translatedIngredients[index] === 'string') return translatedIngredients[index];
+            return ingredient.materialName || ingredient.materialSku;
+        }
+
+        function getLoungeRecipeCategoryLabel(category) {
+            const categories = {
+                RETAIL: ['recipe_bom_retail', 'BOM Retail'],
+                DRINK: ['recipe_drink', 'Recipe Drink'],
+                FOOD: ['recipe_food', 'Recipe Food']
+            };
+            const entry = categories[String(category || 'RETAIL').toUpperCase()] || categories.RETAIL;
+            return loungeRecipeText(entry[0], entry[1]);
+        }
+
+        function getLoungeRecipeSessionToken() {
+            if (typeof getPurchaseSessionToken === 'function') return getPurchaseSessionToken();
+            return (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('purchaseSession')) || '';
+        }
+
         function loadLoungeRecipesFromBOM() {
-            // 1. Kiểm tra cache BOM cục bộ
             try {
                 const cached = localStorage.getItem('lounge_recipes_cache');
                 if (cached) {
                     const parsed = JSON.parse(cached);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
+                    if (Array.isArray(parsed)) {
                         loungeRecipesStore = parsed;
+                        window.loungeRecipesStore = loungeRecipesStore;
                         renderLoungeRecipes();
-                        updateLoungeRecipeBadge();
                     }
                 }
-            } catch (e) { }
+            } catch (error) {
+                console.warn('[Lounge Recipe] Không thể đọc cache công thức:', error);
+            }
 
-            // 2. Tải BOM trực tiếp từ backend Sheet BOM_Config
-            const token = (typeof getPurchaseSessionToken === 'function')
-                ? getPurchaseSessionToken()
-                : (sessionStorage.getItem('purchaseSession') || '');
-
-            if (token && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getBOMList === 'function') {
-                google.script.run
-                    .withSuccessHandler(function (bomList) {
-                        if (Array.isArray(bomList) && bomList.length > 0) {
-                            processBOMDataToRecipes(bomList);
-                        } else {
-                            renderLoungeRecipes();
-                            updateLoungeRecipeBadge();
-                        }
-                    })
-                    .withFailureHandler(function (err) {
-                        console.warn("Lỗi tải BOM_Config cho Lounge:", err);
-                        renderLoungeRecipes();
-                        updateLoungeRecipeBadge();
-                    })
-                    .getBOMList(token);
-            } else {
+            const token = getLoungeRecipeSessionToken();
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.getLoungeRecipeLibrary !== 'function') {
                 renderLoungeRecipes();
                 updateLoungeRecipeBadge();
+                return;
             }
-        }
 
-        function processBOMDataToRecipes(bomList) {
-            if (!Array.isArray(bomList) || bomList.length === 0) return;
-
-            // Gom nhóm theo mã cha ParentCode
-            const groups = {};
-            bomList.forEach(item => {
-                const p = String(item.parent || '').trim();
-                if (!p) return;
-                if (!groups[p]) groups[p] = [];
-                groups[p].push(item);
-            });
-
-            const masterList = getAppMasterProductCache() || [];
-            const recipes = [];
-
-            Object.keys(groups).forEach((parentCode, idx) => {
-                const parentProd = masterList.find(x => (x.i || x.id || x.rawId) === parentCode) ||
-                    currentLoungeMenuData.find(x => x.code === parentCode || x.id === parentCode);
-                const parentName = parentProd ? (parentProd.nameVn || parentProd.v || parentProd.name || parentCode) : parentCode;
-                const category = parentProd ? (parentProd.category || parentProd.cat3 || 'Món Lounge') : 'Món Chế Biến';
-
-                const ingredients = groups[parentCode].map(child => {
-                    const cProd = masterList.find(x => (x.i || x.id || x.rawId) === child.child);
-                    const cName = cProd ? (cProd.nameVn || cProd.v || cProd.name || child.child) : child.child;
-                    const cUnit = cProd ? (cProd.u || cProd.unit || '') : '';
-                    return {
-                        name: cName,
-                        amount: `${child.qty} ${cUnit}`.trim()
-                    };
-                });
-
-                recipes.push({
-                    id: `RCP-${String(idx + 1).padStart(2, '0')}`,
-                    parentCode: parentCode,
-                    title: parentName,
-                    category: category,
-                    prepTime: '3-5 phút',
-                    yield: '1 phần',
-                    costEstimate: 'Theo BOM',
-                    ingredients: ingredients,
-                    steps: [
-                        'Kiểm tra định lượng nguyên liệu theo bảng BOM chi tiết.',
-                        'Thực hiện pha chế / chế biến theo quy trình kỹ thuật tiêu chuẩn.',
-                        'Trang trí và phục vụ theo tiêu chuẩn vệ sinh ATTP.'
-                    ]
-                });
-            });
-
-            loungeRecipesStore = recipes;
-            try {
-                localStorage.setItem('lounge_recipes_cache', JSON.stringify(recipes));
-            } catch (e) { }
-
-            renderLoungeRecipes();
-            updateLoungeRecipeBadge();
+            google.script.run
+                .withSuccessHandler(function (result) {
+                    if (!result || result.success !== true || !Array.isArray(result.data)) {
+                        const message = (result && result.message) || 'Dữ liệu Recipe trả về không hợp lệ.';
+                        if (typeof showToast === 'function') showToast(message, 'error');
+                        return;
+                    }
+                    loungeRecipesStore = result.data.map(function (recipe) {
+                        const code = String(recipe.parentCode || '').trim();
+                        const product = getLoungeProductByCode(code);
+                        const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients.map(function (ingredient) {
+                            const material = getLoungeProductByCode(ingredient.materialSku);
+                            const useMasterName = !ingredient.materialName || ingredient.materialName === ingredient.materialSku;
+                            return Object.assign({}, ingredient, {
+                                materialName: useMasterName ? getLoungeProductName(material, ingredient.materialSku) : ingredient.materialName,
+                                unit: (!ingredient.unit || (useMasterName && ingredient.unit === 'PCS'))
+                                    ? ((material && (material.u || material.unit)) || ingredient.unit || 'PCS')
+                                    : ingredient.unit
+                            });
+                        }) : [];
+                        return Object.assign({}, recipe, {
+                            id: 'RCP-' + code,
+                            parentCode: code,
+                            title: recipe.productName && recipe.productName !== code
+                                ? recipe.productName : getLoungeProductName(product, code),
+                            prepTime: recipe.prepTime || '3-5 phút',
+                            yield: recipe.yield || '1 phần',
+                            category: ['RETAIL', 'DRINK', 'FOOD'].indexOf(String(recipe.category || '').toUpperCase()) >= 0
+                                ? String(recipe.category).toUpperCase() : 'RETAIL',
+                            ingredients: ingredients,
+                            steps: Array.isArray(recipe.steps) ? recipe.steps : [],
+                            translations: recipe.translations || {}
+                        });
+                    });
+                    window.loungeRecipesStore = loungeRecipesStore;
+                    try {
+                        localStorage.setItem('lounge_recipes_cache', JSON.stringify(loungeRecipesStore));
+                    } catch (error) {
+                        console.warn('[Lounge Recipe] Không thể lưu cache công thức:', error);
+                    }
+                    currentLoungeRecipePage = 1;
+                    renderLoungeRecipes();
+                })
+                .withFailureHandler(function (error) {
+                    const message = error && error.message ? error.message : String(error || 'Không thể tải thư viện Recipe.');
+                    console.error('[Lounge Recipe] Không thể tải thư viện:', message);
+                    if (typeof showToast === 'function') showToast(message, 'error');
+                    renderLoungeRecipes();
+                })
+                .getLoungeRecipeLibrary(token);
         }
 
         function updateLoungeRecipeBadge() {
             const badge = document.getElementById('loungeOverviewRecipeCount');
-            if (badge) {
-                badge.innerText = `${loungeRecipesStore.length} Công Thức`;
+            if (badge) badge.innerText = `${loungeRecipesStore.length} ${loungeRecipeText('recipe_count_label', 'Công Thức')}`;
+        }
+
+        function filterLoungeRecipes(category) {
+            currentLoungeRecipeCategory = ['ALL', 'RETAIL', 'DRINK', 'FOOD'].indexOf(category) >= 0 ? category : 'ALL';
+            currentLoungeRecipePage = 1;
+            renderLoungeRecipes();
+        }
+
+        function goToLoungeRecipePage(page) {
+            const filtered = loungeRecipesStore.filter(function (recipe) {
+                return currentLoungeRecipeCategory === 'ALL' || recipe.category === currentLoungeRecipeCategory;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / LOUNGE_RECIPE_PAGE_SIZE));
+            currentLoungeRecipePage = Math.max(1, Math.min(totalPages, Number(page) || 1));
+            renderLoungeRecipes();
+        }
+
+        function renderLoungeRecipePagination(totalPages, totalRecipes) {
+            const controls = document.getElementById('loungeRecipePagination');
+            const summary = document.getElementById('loungeRecipePageSummary');
+            if (summary) {
+                const start = totalRecipes ? ((currentLoungeRecipePage - 1) * LOUNGE_RECIPE_PAGE_SIZE) + 1 : 0;
+                const end = Math.min(totalRecipes, currentLoungeRecipePage * LOUNGE_RECIPE_PAGE_SIZE);
+                summary.textContent = `${start}-${end} / ${totalRecipes}`;
             }
+            if (!controls) return;
+            if (totalPages <= 1) {
+                controls.innerHTML = '';
+                return;
+            }
+            let html = `<button type="button" class="lounge-page-btn" onclick="goToLoungeRecipePage(${currentLoungeRecipePage - 1})" ${currentLoungeRecipePage === 1 ? 'disabled' : ''} aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_previous_page', 'Trang trước'))}"><i class="fa-solid fa-angle-left" aria-hidden="true"></i></button>`;
+            for (let page = 1; page <= totalPages; page++) {
+                html += `<button type="button" class="lounge-page-btn ${page === currentLoungeRecipePage ? 'active' : ''}" onclick="goToLoungeRecipePage(${page})">${page}</button>`;
+            }
+            html += `<button type="button" class="lounge-page-btn" onclick="goToLoungeRecipePage(${currentLoungeRecipePage + 1})" ${currentLoungeRecipePage === totalPages ? 'disabled' : ''} aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_next_page', 'Trang sau'))}"><i class="fa-solid fa-angle-right" aria-hidden="true"></i></button>`;
+            controls.innerHTML = html;
         }
 
         function renderLoungeRecipes() {
             const container = document.getElementById('loungeRecipeGrid');
             if (!container) return;
 
-            if (!loungeRecipesStore || loungeRecipesStore.length === 0) {
+            ['ALL', 'RETAIL', 'DRINK', 'FOOD'].forEach(function (category) {
+                const count = document.getElementById('loungeRecipeCount_' + category);
+                if (!count) return;
+                count.textContent = category === 'ALL' ? loungeRecipesStore.length : loungeRecipesStore.filter(function (recipe) {
+                    return recipe.category === category;
+                }).length;
+            });
+            document.querySelectorAll('[data-recipe-category]').forEach(function (tab) {
+                const active = tab.getAttribute('data-recipe-category') === currentLoungeRecipeCategory;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-pressed', String(active));
+            });
+
+            const filtered = loungeRecipesStore.filter(function (recipe) {
+                return currentLoungeRecipeCategory === 'ALL' || recipe.category === currentLoungeRecipeCategory;
+            });
+            const totalPages = Math.max(1, Math.ceil(filtered.length / LOUNGE_RECIPE_PAGE_SIZE));
+            currentLoungeRecipePage = Math.min(currentLoungeRecipePage, totalPages);
+            const startIndex = (currentLoungeRecipePage - 1) * LOUNGE_RECIPE_PAGE_SIZE;
+            const visible = filtered.slice(startIndex, startIndex + LOUNGE_RECIPE_PAGE_SIZE);
+
+            if (!visible.length) {
                 container.innerHTML = `
-                <div class="col-span-full p-8 text-center lounge-card-box rounded-2xl border flex flex-col items-center justify-center lounge-subtitle-text">
-                    <div class="w-14 h-14 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center text-2xl mb-3 border border-slate-200 dark:border-slate-700">
-                        <i class="fa-solid fa-blender"></i>
-                    </div>
-                    <p class="font-bold text-sm lounge-title-text">Chưa có công thức Recipe / BOM nào.</p>
-                    <p class="text-xs lounge-subtitle-text mt-1 max-w-sm">Định mức nguyên vật liệu sẽ được đồng bộ tự động từ Sheet BOM_Config.</p>
-                    <button onclick="openBOMModal(); closeLoungeWorkspace();" class="mt-4 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 font-bold text-xs transition shadow-sm">
-                        <i class="fa-solid fa-gear mr-1"></i> Mở Cấu Hình BOM
-                    </button>
-                </div>
-            `;
+                    <div class="col-span-full p-8 text-center lounge-card-box rounded-2xl border flex flex-col items-center justify-center lounge-subtitle-text">
+                        <div class="w-14 h-14 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl mb-3"><i class="fa-solid fa-blender"></i></div>
+                        <p class="font-bold text-sm lounge-title-text">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_empty', 'Chưa có Recipe trong nhóm này.'))}</p>
+                        <p class="text-xs mt-1">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_empty_hint', 'Thêm công thức mới hoặc kiểm tra cấu hình BOM.'))}</p>
+                    </div>`;
+                renderLoungeRecipePagination(totalPages, filtered.length);
+                updateLoungeRecipeBadge();
                 return;
             }
 
-            container.innerHTML = loungeRecipesStore.map(rcp => `
-            <div id="loungeRecipeCard_${rcp.id}" class="lounge-card-box rounded-2xl border p-5 flex flex-col justify-between transition duration-200 shadow">
-                <div>
-                    <div class="flex items-start justify-between gap-2 mb-3">
-                        <span class="text-[10px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                            ${rcp.category}
-                        </span>
-                        <span class="text-xs lounge-subtitle-text font-mono">${rcp.parentCode || rcp.id}</span>
-                    </div>
-
-                    <h4 class="text-base font-extrabold lounge-title-text mb-1">${rcp.title}</h4>
-                    <div class="flex items-center gap-3 text-xs lounge-subtitle-text mb-3">
-                        <span><i class="fa-regular fa-clock text-slate-400"></i> ${rcp.prepTime}</span>
-                        <span>•</span>
-                        <span><i class="fa-solid fa-trophy text-slate-500"></i> Định lượng: <b>${rcp.yield}</b></span>
-                    </div>
-
-                    <!-- Ingredients BOM List -->
-                    <div class="p-3 rounded-xl border lounge-bom-box mb-3">
-                        <div class="text-[11px] font-bold lounge-title-text uppercase tracking-wider mb-2 flex items-center justify-between">
-                            <span>Thành Phần BOM Định Lượng:</span>
-                            <span class="text-slate-600 dark:text-slate-300 font-mono text-[10px] font-bold">Cost: ~${rcp.costEstimate}</span>
+            container.innerHTML = visible.map(function (recipe) {
+                const title = getLoungeRecipeText(recipe, 'title') || recipe.title;
+                const ingredients = recipe.ingredients || [];
+                const ingredientPreview = ingredients.slice(0, 3).map(function (ingredient, index) {
+                    const name = getLoungeRecipeIngredientName(recipe, ingredient, index);
+                    return `<li class="flex justify-between gap-2 border-b lounge-border-subtle pb-1"><span class="truncate">${escapeLoungeRecipeHtml(name)}</span><b class="shrink-0">${escapeLoungeRecipeHtml(ingredient.materialQty)} ${escapeLoungeRecipeHtml(ingredient.unit || '')}</b></li>`;
+                }).join('');
+                return `
+                    <button type="button" id="loungeRecipeCard_${escapeLoungeRecipeHtml(String(recipe.parentCode).replace(/[^a-zA-Z0-9_-]/g, '_'))}"
+                        onclick="openLoungeRecipeDetail(decodeURIComponent('${encodeLoungeRecipeArgument(recipe.parentCode)}'))"
+                        class="lounge-card-box rounded-2xl border p-5 text-left flex flex-col justify-between transition duration-200 shadow hover:-translate-y-0.5 hover:shadow-lg">
+                        <div>
+                            <div class="flex items-start justify-between gap-2 mb-3">
+                                <span class="text-[10px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">${escapeLoungeRecipeHtml(getLoungeRecipeCategoryLabel(recipe.category))}</span>
+                                <span class="text-xs lounge-subtitle-text font-mono">${escapeLoungeRecipeHtml(recipe.parentCode)}</span>
+                            </div>
+                            <h4 class="text-base font-extrabold lounge-title-text mb-1">${escapeLoungeRecipeHtml(title)}</h4>
+                            <div class="flex items-center gap-3 text-xs lounge-subtitle-text mb-3">
+                                <span><i class="fa-regular fa-clock"></i> ${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'prepTime') || recipe.prepTime)}</span>
+                                <span>•</span><span>${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'yield') || recipe.yield)}</span>
+                            </div>
+                            <div class="p-3 rounded-xl border lounge-bom-box">
+                                <div class="text-[11px] font-bold lounge-title-text uppercase mb-2">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_ingredients', 'Thành phần BOM'))}</div>
+                                <ul class="space-y-1.5 text-xs lounge-body-text">${ingredientPreview}</ul>
+                                ${ingredients.length > 3 ? `<span class="text-[11px] lounge-subtitle-text mt-2 block">+${ingredients.length - 3} ${escapeLoungeRecipeHtml(loungeRecipeText('recipe_more_ingredients', 'nguyên liệu'))}</span>` : ''}
+                            </div>
                         </div>
-                        <ul class="space-y-1.5 text-xs lounge-body-text">
-                            ${rcp.ingredients.map(ing => `
-                                <li class="flex items-center justify-between border-b lounge-border-subtle pb-1">
-                                    <span>${ing.name}</span>
-                                    <span class="font-mono font-bold text-slate-900 dark:text-white">${ing.amount}</span>
-                                </li>
-                            `).join('')}
-                        </ul>
-                    </div>
+                        <div class="mt-4 pt-3 border-t lounge-card-footer flex items-center justify-between text-xs font-bold">
+                            <span class="text-emerald-700 dark:text-emerald-400">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_view_detail', 'Xem chi tiết'))}</span>
+                            <i class="fa-solid fa-arrow-right text-emerald-600"></i>
+                        </div>
+                    </button>`;
+            }).join('');
+            renderLoungeRecipePagination(totalPages, filtered.length);
+            updateLoungeRecipeBadge();
+            if (typeof window.applyLoungeI18n === 'function') window.applyLoungeI18n(container);
+        }
 
-                    <!-- Steps -->
-                    <div class="text-xs space-y-1.5 lounge-body-text">
-                        <div class="font-bold lounge-title-text text-[11px] uppercase">Quy Trình Chế Biến / BOM:</div>
-                        <ol class="list-decimal list-inside space-y-1 text-[11px] leading-relaxed">
-                            ${rcp.steps.map(s => `<li>${s}</li>`).join('')}
-                        </ol>
+        function openLoungeRecipeDetail(parentCode) {
+            const recipe = loungeRecipesStore.find(function (item) { return item.parentCode === parentCode; });
+            const modal = document.getElementById('loungeRecipeDetailModal');
+            const content = document.getElementById('loungeRecipeDetailContent');
+            if (!recipe || !modal || !content) return;
+            loungeRecipeDetailReturnFocus = document.activeElement;
+            const translated = getLoungeRecipeTranslation(recipe);
+            const ingredients = recipe.ingredients || [];
+            const imageUrl = /^https?:\/\/\S+$/i.test(String(recipe.imageUrl || '')) ? recipe.imageUrl : '';
+            content.innerHTML = `
+                <div class="flex items-start justify-between gap-4 mb-5">
+                    <div>
+                        <span class="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">${escapeLoungeRecipeHtml(getLoungeRecipeCategoryLabel(recipe.category))}</span>
+                        <h3 id="loungeRecipeDetailTitle" class="text-xl font-black lounge-title-text mt-1">${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'title') || recipe.title)}</h3>
+                        <p class="text-xs lounge-subtitle-text mt-1">${escapeLoungeRecipeHtml(recipe.parentCode)}</p>
                     </div>
+                    <button type="button" onclick="closeLoungeRecipeDetail()" class="w-9 h-9 rounded-xl lounge-btn-secondary" aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_close', 'Đóng'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
+                ${imageUrl ? `<img src="${escapeLoungeRecipeHtml(imageUrl)}" alt="${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'title') || recipe.title)}" onerror="this.style.display='none'" class="w-full max-h-72 object-cover rounded-xl mb-5">` : ''}
+                <div class="flex flex-wrap gap-3 text-sm lounge-subtitle-text mb-5"><span><i class="fa-regular fa-clock mr-1"></i>${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'prepTime') || recipe.prepTime)}</span><span>•</span><span><i class="fa-solid fa-bowl-food mr-1"></i>${escapeLoungeRecipeHtml(getLoungeRecipeText(recipe, 'yield') || recipe.yield)}</span></div>
+                <div class="p-4 rounded-xl border lounge-bom-box mb-5">
+                    <h4 class="text-xs font-black lounge-title-text uppercase mb-3">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_ingredients', 'Thành phần BOM'))}</h4>
+                    <ul class="space-y-2 text-sm lounge-body-text">${ingredients.map(function (ingredient, index) {
+                        return `<li class="flex justify-between gap-3 border-b lounge-border-subtle pb-2"><span>${escapeLoungeRecipeHtml(getLoungeRecipeIngredientName(recipe, ingredient, index))}</span><b class="font-mono">${escapeLoungeRecipeHtml(ingredient.materialQty)} ${escapeLoungeRecipeHtml(ingredient.unit || '')}</b></li>`;
+                    }).join('')}</ul>
+                </div>
+                <div>
+                    <h4 class="text-xs font-black lounge-title-text uppercase mb-2">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_steps', 'Quy trình chế biến'))}</h4>
+                    <ol class="list-decimal list-inside space-y-2 text-sm lounge-body-text">${(translated.steps || recipe.steps || []).map(function (step) {
+                        return `<li>${escapeLoungeRecipeHtml(step)}</li>`;
+                    }).join('') || `<li>${escapeLoungeRecipeHtml(loungeRecipeText('recipe_no_steps', 'Chưa có quy trình chế biến.'))}</li>`}</ol>
+                </div>
+                <div class="mt-6 pt-4 border-t lounge-border-subtle flex justify-end gap-2">
+                    <button type="button" onclick="editLoungeRecipe(decodeURIComponent('${encodeLoungeRecipeArgument(recipe.parentCode)}'))" class="px-4 py-2 rounded-xl lounge-btn-secondary text-xs font-bold"><i class="fa-solid fa-pen mr-1"></i>${escapeLoungeRecipeHtml(loungeRecipeText('recipe_edit', 'Chỉnh sửa'))}</button>
+                    <button type="button" onclick="closeLoungeRecipeDetail()" class="px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-xs font-bold">${escapeLoungeRecipeHtml(loungeRecipeText('recipe_close', 'Đóng'))}</button>
+                </div>`;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (typeof window.applyLoungeI18n === 'function') window.applyLoungeI18n(content);
+            focusLoungeRecipeDialog(content);
+        }
 
-                <div class="mt-4 pt-3 border-t lounge-card-footer flex items-center justify-between">
-                    <button onclick="openBOMModal(); closeLoungeWorkspace();" class="text-xs text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-bold flex items-center gap-1">
-                        <i class="fa-solid fa-gear"></i> Mở Cấu Hình BOM
-                    </button>
-                    <button onclick="showLoungeScreen('pos');" class="px-3 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 font-bold text-xs transition shadow-sm">
-                        Order Ngay
-                    </button>
-                </div>
-            </div>
-        `).join('');
+        function closeLoungeRecipeDetail() {
+            const modal = document.getElementById('loungeRecipeDetailModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            restoreLoungeRecipeFocus(loungeRecipeDetailReturnFocus);
+            loungeRecipeDetailReturnFocus = null;
+        }
+
+        function renderLoungeRecipeProductOptions(query) {
+            const list = document.getElementById('loungeRecipeProductOptions');
+            if (!list) return;
+            const search = String(query || '').trim().toLowerCase();
+            list.innerHTML = (getAppMasterProductCache() || []).filter(function (product) {
+                if (!search) return true;
+                const code = getLoungeProductCode(product);
+                return code.toLowerCase().indexOf(search) >= 0 ||
+                    getLoungeProductName(product, '').toLowerCase().indexOf(search) >= 0;
+            }).slice(0, 50).map(function (product) {
+                const code = getLoungeProductCode(product);
+                return code ? `<option value="${escapeLoungeRecipeHtml(code)}" label="${escapeLoungeRecipeHtml(getLoungeProductName(product, code))}"></option>` : '';
+            }).join('');
+        }
+
+        function refreshLoungeRecipeProductOptions(query) {
+            renderLoungeRecipeProductOptions(query);
+        }
+
+        function fillLoungeRecipeProductName() {
+            const codeInput = document.getElementById('loungeRecipeProductCode');
+            const nameInput = document.getElementById('loungeRecipeName');
+            const product = getLoungeProductByCode(codeInput && codeInput.value);
+            if (product && nameInput && !nameInput.value.trim()) {
+                nameInput.value = getLoungeProductName(product, codeInput.value);
+            }
+        }
+
+        function addLoungeRecipeIngredientRow(ingredient) {
+            const container = document.getElementById('loungeRecipeIngredients');
+            if (!container) return;
+            const rowId = ++loungeRecipeIngredientRowCount;
+            const item = ingredient || {};
+            container.insertAdjacentHTML('beforeend', `
+                <div class="grid grid-cols-12 gap-2 items-center" data-recipe-ingredient-row>
+                    <input data-recipe-material-code list="loungeRecipeProductOptions" oninput="refreshLoungeRecipeProductOptions(this.value)" value="${escapeLoungeRecipeHtml(item.materialSku || '')}" maxlength="100" required aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_product_code', 'Mã nguyên liệu'))}" aria-describedby="loungeRecipeFormMessage" placeholder="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_product_code_placeholder', 'Mã nguyên liệu'))}" class="col-span-5 sm:col-span-5 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs">
+                    <input data-recipe-material-qty type="number" min="0.0001" step="any" required value="${escapeLoungeRecipeHtml(item.materialQty || '')}" placeholder="SL" aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_quantity', 'Số lượng'))}" class="col-span-2 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 text-xs">
+                    <input data-recipe-material-unit required value="${escapeLoungeRecipeHtml(item.unit || 'PCS')}" maxlength="30" placeholder="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_unit', 'Đơn vị'))}" aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_unit', 'Đơn vị'))}" class="col-span-3 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 text-xs">
+                    <button type="button" onclick="this.closest('[data-recipe-ingredient-row]').remove()" class="col-span-2 text-rose-600 hover:text-rose-800 text-sm" aria-label="${escapeLoungeRecipeHtml(loungeRecipeText('recipe_remove', 'Xóa nguyên liệu'))}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+                </div>`);
+            const codeInput = container.lastElementChild.querySelector('[data-recipe-material-code]');
+            if (codeInput) codeInput.dataset.rowId = String(rowId);
+        }
+
+        function openLoungeRecipeForm(recipe) {
+            const form = document.getElementById('loungeRecipeForm');
+            const modal = document.getElementById('loungeRecipeEditorModal');
+            const title = document.getElementById('loungeRecipeEditorTitle');
+            const ingredients = document.getElementById('loungeRecipeIngredients');
+            if (!form || !modal || !ingredients) return;
+            loungeRecipeEditorReturnFocus = document.activeElement;
+            setLoungeRecipeFormMessage('');
+            form.reset();
+            ingredients.innerHTML = '';
+            loungeRecipeIngredientRowCount = 0;
+            renderLoungeRecipeProductOptions();
+            document.getElementById('loungeRecipeCategory').value = recipe ? recipe.category : 'RETAIL';
+            document.getElementById('loungeRecipeProductCode').value = recipe ? recipe.parentCode : '';
+            document.getElementById('loungeRecipeName').value = recipe ? recipe.title : '';
+            document.getElementById('loungeRecipePrepTime').value = recipe ? recipe.prepTime : '';
+            document.getElementById('loungeRecipeYield').value = recipe ? recipe.yield : '';
+            document.getElementById('loungeRecipeImageUrl').value = recipe ? recipe.imageUrl || '' : '';
+            const language = (typeof i18n !== 'undefined' && i18n.currentLang) || 'vi';
+            const translated = recipe && recipe.translations && recipe.translations[language];
+            document.getElementById('loungeRecipeName').value = recipe ? (translated && translated.title || recipe.title) : '';
+            document.getElementById('loungeRecipePrepTime').value = recipe ? (translated && translated.prepTime || recipe.prepTime) : '';
+            document.getElementById('loungeRecipeYield').value = recipe ? (translated && translated.yield || recipe.yield) : '';
+            document.getElementById('loungeRecipeSteps').value = recipe
+                ? (translated && translated.steps || recipe.steps || []).join('\n') : '';
+            (recipe && recipe.ingredients && recipe.ingredients.length ? recipe.ingredients : [{}]).forEach(addLoungeRecipeIngredientRow);
+            if (title) title.textContent = loungeRecipeText(recipe ? 'recipe_edit' : 'recipe_add_new', recipe ? 'Chỉnh sửa Recipe' : 'Thêm Recipe');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (typeof window.applyLoungeI18n === 'function') window.applyLoungeI18n(modal);
+            focusLoungeRecipeDialog(modal.querySelector('[role="dialog"]'));
+        }
+
+        function closeLoungeRecipeForm() {
+            const modal = document.getElementById('loungeRecipeEditorModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            restoreLoungeRecipeFocus(loungeRecipeEditorReturnFocus);
+            loungeRecipeEditorReturnFocus = null;
+        }
+
+        function editLoungeRecipe(parentCode) {
+            const recipe = loungeRecipesStore.find(function (item) { return item.parentCode === parentCode; });
+            if (!recipe) return;
+            openLoungeRecipeForm(recipe);
+        }
+
+        function focusLoungeRecipeDialog(dialog) {
+            if (!dialog) return;
+            const firstInput = dialog.querySelector('#loungeRecipeProductCode') ||
+                dialog.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+            (firstInput || dialog).focus();
+        }
+
+        function restoreLoungeRecipeFocus(element) {
+            if (element && element.isConnected && !element.closest('.hidden')) {
+                element.focus();
+                return;
+            }
+            const addButton = document.querySelector('#loungeScreen_recipe button[onclick="openLoungeRecipeForm()"]');
+            if (addButton && !addButton.closest('.hidden')) addButton.focus();
+        }
+
+        function handleLoungeRecipeDialogKeydown(event) {
+            const editor = document.getElementById('loungeRecipeEditorModal');
+            const detail = document.getElementById('loungeRecipeDetailModal');
+            const editorOpen = editor && !editor.classList.contains('hidden');
+            const detailOpen = detail && !detail.classList.contains('hidden');
+            const dialog = editorOpen
+                ? editor.querySelector('[role="dialog"]')
+                : (detailOpen ? detail.querySelector('[role="dialog"]') : null);
+            if (!dialog) return;
+
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                if (editorOpen) closeLoungeRecipeForm();
+                else closeLoungeRecipeDetail();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+
+            const focusable = Array.from(dialog.querySelectorAll(
+                'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )).filter(function (element) { return !element.closest('.hidden'); });
+            if (!focusable.length) {
+                event.preventDefault();
+                dialog.focus();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+
+        function saveLoungeRecipe(event) {
+            if (event) event.preventDefault();
+            const token = getLoungeRecipeSessionToken();
+            const parentCode = document.getElementById('loungeRecipeProductCode').value.trim();
+            const product = getLoungeProductByCode(parentCode);
+            const ingredientRows = Array.from(document.querySelectorAll('#loungeRecipeIngredients [data-recipe-ingredient-row]'));
+            const ingredients = ingredientRows.map(function (row) {
+                const code = row.querySelector('[data-recipe-material-code]').value.trim();
+                const material = getLoungeProductByCode(code);
+                return {
+                    materialSku: code,
+                    materialName: getLoungeProductName(material, code),
+                    materialQty: Number(row.querySelector('[data-recipe-material-qty]').value),
+                    unit: row.querySelector('[data-recipe-material-unit]').value.trim() ||
+                        (material && (material.u || material.unit)) || 'PCS'
+                };
+            });
+            if (!parentCode || !document.getElementById('loungeRecipeName').value.trim() ||
+                ingredients.some(function (ingredient) { return !ingredient.materialSku || !ingredient.materialQty || ingredient.materialQty <= 0; })) {
+                document.getElementById('loungeRecipeProductCode').setAttribute('aria-invalid', String(!parentCode));
+                document.getElementById('loungeRecipeName').setAttribute('aria-invalid', String(!document.getElementById('loungeRecipeName').value.trim()));
+                ingredientRows.forEach(function (row) {
+                    const code = row.querySelector('[data-recipe-material-code]');
+                    const qty = row.querySelector('[data-recipe-material-qty]');
+                    code.setAttribute('aria-invalid', String(!code.value.trim()));
+                    qty.setAttribute('aria-invalid', String(!qty.value || Number(qty.value) <= 0));
+                });
+                setLoungeRecipeFormMessage(loungeRecipeText('recipe_validation_error', 'Vui lòng nhập mã, tên Recipe và nguyên liệu có định lượng hợp lệ.'));
+                if (typeof showToast === 'function') showToast(loungeRecipeText('recipe_validation_error', 'Vui lòng nhập mã, tên Recipe và nguyên liệu có định lượng hợp lệ.'), 'error');
+                return;
+            }
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.saveLoungeRecipe !== 'function') {
+                if (typeof showToast === 'function') showToast(loungeRecipeText('recipe_server_unavailable', 'Không thể kết nối dịch vụ lưu Recipe.'), 'error');
+                return;
+            }
+
+            const saveButton = document.getElementById('loungeRecipeSaveButton');
+            if (saveButton) saveButton.disabled = true;
+            setLoungeRecipeFormMessage('');
+            const recipeData = {
+                parentCode: parentCode,
+                productName: document.getElementById('loungeRecipeName').value.trim(),
+                category: document.getElementById('loungeRecipeCategory').value,
+                prepTime: document.getElementById('loungeRecipePrepTime').value.trim(),
+                yield: document.getElementById('loungeRecipeYield').value.trim(),
+                imageUrl: document.getElementById('loungeRecipeImageUrl').value.trim(),
+                ingredients: ingredients,
+                steps: document.getElementById('loungeRecipeSteps').value.split(/\r?\n/).map(function (step) { return step.trim(); }).filter(Boolean),
+                sourceLanguage: (typeof i18n !== 'undefined' && i18n.currentLang) || 'vi'
+            };
+            google.script.run
+                .withSuccessHandler(function (result) {
+                    if (saveButton) saveButton.disabled = false;
+                    if (!result || result.success !== true) {
+                        const message = (result && result.message) || loungeRecipeText('recipe_save_error', 'Không thể lưu Recipe.');
+                        setLoungeRecipeFormMessage(message);
+                        if (typeof showToast === 'function') showToast(message, 'error');
+                        return;
+                    }
+                    closeLoungeRecipeForm();
+                    closeLoungeRecipeDetail();
+                    if (typeof showToast === 'function') showToast(loungeRecipeText('recipe_save_success', 'Đã lưu Recipe và tạo bản dịch.'), 'success');
+                    loadLoungeRecipesFromBOM();
+                })
+                .withFailureHandler(function (error) {
+                    if (saveButton) saveButton.disabled = false;
+                    const message = error && error.message ? error.message : String(error || loungeRecipeText('recipe_save_error', 'Không thể lưu Recipe.'));
+                    setLoungeRecipeFormMessage(message);
+                    if (typeof showToast === 'function') showToast(message, 'error');
+                    console.error('[Lounge Recipe] Không thể lưu công thức:', message);
+                })
+                .saveLoungeRecipe(token, recipeData);
+        }
+
+        function setLoungeRecipeFormMessage(message) {
+            const element = document.getElementById('loungeRecipeFormMessage');
+            if (!element) return;
+            element.textContent = message || '';
+            element.classList.toggle('hidden', !message);
         }
 
         // Public window exports for Lounge Subsystems
@@ -4735,6 +5113,17 @@
         window.loungeStockStore = loungeStockStore;
         window.loungeRecipesStore = loungeRecipesStore;
         window.clearAndInitFoodSafetyData = clearAndInitFoodSafetyData;
+        window.filterLoungeRecipes = filterLoungeRecipes;
+        window.goToLoungeRecipePage = goToLoungeRecipePage;
+        window.openLoungeRecipeDetail = openLoungeRecipeDetail;
+        window.closeLoungeRecipeDetail = closeLoungeRecipeDetail;
+        window.openLoungeRecipeForm = openLoungeRecipeForm;
+        window.closeLoungeRecipeForm = closeLoungeRecipeForm;
+        window.addLoungeRecipeIngredientRow = addLoungeRecipeIngredientRow;
+        window.refreshLoungeRecipeProductOptions = refreshLoungeRecipeProductOptions;
+        window.fillLoungeRecipeProductName = fillLoungeRecipeProductName;
+        window.editLoungeRecipe = editLoungeRecipe;
+        window.saveLoungeRecipe = saveLoungeRecipe;
 
     })();
     //# sourceURL=js_module_lounge.js

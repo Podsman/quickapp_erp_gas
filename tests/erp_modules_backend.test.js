@@ -194,6 +194,12 @@ function createHarness() {
             },
             getScriptTimeZone() { return 'Asia/Ho_Chi_Minh'; }
         },
+        LanguageApp: {
+            translate(text, _source, target) {
+                if (String(text).indexOf('FAIL_TRANSLATE') >= 0) throw new Error('Translation service unavailable');
+                return `${target}:${text}`;
+            }
+        },
         Logger: { log() {} }
     };
 
@@ -446,6 +452,70 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     const delContractRes = context.salesDeleteContract('HD-METROPOLE-01', adminToken);
     assert.equal(delContractRes.success, true);
     assert.equal(context.salesGetContracts(adminToken).data.length, 0);
+});
+
+test('Lounge Recipe backend saves translations and BOM rows without changing festive BOM rows', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+    const bom = spreadsheet.insertSheet('BOM_Config');
+    bom.appendRow(['ParentCode', 'ChildCode', 'Quantity', 'Festive Warehouse']);
+    bom.appendRow(['DRINK-01', 'OLD-ING', 1, '']);
+    bom.appendRow(['DRINK-01', 'FESTIVE-ING', 2, 'HAN_FESTIVE']);
+
+    const recipe = {
+        parentCode: 'DRINK-01',
+        productName: 'Trà đào',
+        category: 'DRINK',
+        prepTime: '5 phút',
+        yield: '1 ly',
+        imageUrl: 'https://example.com/tea.jpg',
+        ingredients: [
+            { materialSku: 'PEACH', materialName: 'Đào', materialQty: 2, unit: 'PCS' },
+            { materialSku: 'TEA', materialName: 'Trà', materialQty: 10, unit: 'ML' }
+        ],
+        steps: ['Ủ trà', 'Thêm đào và đá'],
+        sourceLanguage: 'vi'
+    };
+
+    const saved = context.saveLoungeRecipe(adminToken, recipe);
+    assert.equal(saved.success, true);
+    assert.equal(saved.data.category, 'DRINK');
+    assert.equal(saved.data.translations.en.title, 'en:Trà đào');
+
+    const library = context.getLoungeRecipeLibrary(adminToken);
+    assert.equal(library.success, true);
+    assert.equal(library.data.length, 1);
+    assert.equal(library.data[0].category, 'DRINK');
+    assert.equal(library.data[0].imageUrl, 'https://example.com/tea.jpg');
+    assert.equal(library.data[0].translations.fr.title, 'fr:Trà đào');
+    assert.equal(library.data[0].translations.en.ingredients[0].name, 'en:Đào');
+    assert.deepEqual(
+        Array.from(library.data[0].ingredients, ingredient => ingredient.materialSku),
+        ['PEACH', 'TEA']
+    );
+    assert.ok(
+        bom.values.some(row => row[0] === 'DRINK-01' && row[1] === 'FESTIVE-ING' && row[3] === 'HAN_FESTIVE'),
+        'Recipe save must preserve festive warehouse BOM rows.'
+    );
+    assert.equal(bom.values.some(row => row[1] === 'OLD-ING'), false);
+
+    const updated = context.saveLoungeRecipe(adminToken, Object.assign({}, recipe, {
+        productName: 'Trà đào cập nhật',
+        ingredients: [{ materialSku: 'PEACH', materialName: 'Đào', materialQty: 3, unit: 'PCS' }]
+    }));
+    assert.equal(updated.success, true);
+    assert.equal(context.getLoungeRecipeLibrary(adminToken).data[0].ingredients[0].materialQty, 3);
+    assert.equal(spreadsheet.getSheetByName('Recipe_Catalog').getLastRow(), 2, 'Updating a recipe should not duplicate its catalog row.');
+
+    const rowsBeforeFailedTranslation = JSON.stringify(bom.values);
+    assert.throws(() => context.saveLoungeRecipe(adminToken, Object.assign({}, recipe, {
+        productName: 'FAIL_TRANSLATE'
+    })), /Translation service unavailable/);
+    assert.equal(JSON.stringify(bom.values), rowsBeforeFailedTranslation, 'Translation failure must not partially replace BOM rows.');
+    assert.throws(() => context.saveLoungeRecipe(adminToken, Object.assign({}, recipe, {
+        productName: '=IMPORTXML("https://example.com", "//item")'
+    })), /không được bắt đầu bằng dấu công thức/);
+    assert.equal(JSON.stringify(bom.values), rowsBeforeFailedTranslation, 'Invalid formula-like text must not change BOM rows.');
 });
 
 test('Accounting & Cash backend: CashBook, Receipts, Payments, and Daily P&L', () => {
