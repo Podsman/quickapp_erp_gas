@@ -650,7 +650,10 @@ function resolveReleasedProductSourceColumn_(headers, mapping, mappingKeys, matc
   return headers.findIndex((header, index) => matchesHeader(normalizedHeaders[index], index));
 }
 
-function getAllDataForCache() {
+function getAllDataForCache(deviceId) {
+  if (!quickappActivationHasActiveBinding_(deviceId)) {
+    throw new Error('ACTIVATION_REQUIRED: Thiết bị chưa được kích hoạt.');
+  }
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
     const ss = getMasterSpreadsheet();
@@ -1698,7 +1701,7 @@ function getLoginUserOptions() {
   return options;
 }
 
-function loginUser(username, password) {
+function loginUser(username, password, deviceId) {
   const cleanUsername = String(username || '').trim();
   const suppliedPassword = String(password || '');
   if (!cleanUsername || !suppliedPassword) return { success: false, message: "Nhập tài khoản và mật khẩu." };
@@ -1771,6 +1774,10 @@ function loginUser(username, password) {
       if (!userRole || !storeCode) {
         return { success: false, message: "Tài khoản chưa được cấu hình vai trò hoặc chi nhánh." };
       }
+      var activationDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
+      if (!activationDeviceId || !quickappActivationHasActiveBinding_(activationDeviceId)) {
+        return { success: false, code: 'ACTIVATION_REQUIRED', message: "Thiết bị chưa được kích hoạt hoặc key đã hết hạn. Vui lòng kích hoạt lại." };
+      }
       if (passwordCheck.needsUpgrade) {
         sheet.getRange(i + 1, 2).setNumberFormat('@');
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(suppliedPassword));
@@ -1780,7 +1787,7 @@ function loginUser(username, password) {
       const addressCol = userAccessAddressColumn_(data[0]);
       var purchaseSession = "";
       try {
-        purchaseSession = createPurchaseSession_(String(data[i][0]));
+        purchaseSession = createPurchaseSession_(String(data[i][0]), activationDeviceId);
       } catch (sessionError) {
         Logger.log("Unable to create purchase session: " + String(sessionError && sessionError.message || sessionError));
         return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };

@@ -43,22 +43,24 @@ browser ID.
    through a context-isolated preload API.
 2. Before login, the frontend asks Apps Script to check the activation sheet
    for an unexpired record bound to that fingerprint.
-3. If an active record exists, the app preselects its activation username and
-   proceeds to the existing login screen. The user must still enter their
-   normal password.
-4. If there is no active record, the activation screen requests a username
-   and xpods.vn-issued key. Apps Script validates the key with the xpods.vn
-   validation endpoint using the hardware fingerprint and desktop platform.
+3. If an active record exists, the app proceeds to the existing login screen.
+   The user must still enter their normal password.
+4. If there is no active record, the activation screen requests only an
+   xpods.vn-issued key. The native shell automatically retrieves the hardware
+   fingerprint and displays a stable `WEB-...` label derived from it. Apps
+   Script validates the key with the xpods.vn validation endpoint using the
+   full hardware fingerprint and its existing `platform: "web"` request
+   contract.
 5. Only a successful xpods.vn response with a valid expiry may create or
    update an activation record. A failed, malformed, or expired response
    never activates the app. Do not copy the hard-coded success-key exception
    present in the reference project's client/server code.
-6. On success, store the username, key, fingerprint, activation/expiry
-   timestamps, validation status, and validator response metadata in a
-   dedicated `App_Activations` sheet. Enforce one active activation per
-   fingerprint and reject conflicting device/key bindings with a clear
-   reactivation message. The full key is retained because the validator must
-   be able to recheck it; protect the sheet as sensitive license data.
+6. On success, store the key, fingerprint, activation/expiry timestamps,
+   validation status, and validator response metadata in a dedicated
+   `App_Activations` sheet. Enforce one active activation per fingerprint and
+   reject conflicting device/key bindings with a clear reactivation message.
+   The full key is retained because the validator must be able to recheck it;
+   protect the sheet as sensitive license data.
 7. Cache the successful activation locally using Electron's OS-protected
    storage. The cache is bound to the same fingerprint and contains the
    validator expiry and last successful server-validation time. On temporary
@@ -79,12 +81,16 @@ browser ID.
 - Treat client-provided fingerprint as an identifier, not trusted proof.
   Bind activation checks, login progression, and any activation-scoped
   session state to the server's activation record.
-- Keep activation data separate from `Users`; do not store passwords or
-  login sessions in the activation sheet.
+- Keep activation data separate from `Users` in a dedicated private
+  spreadsheet whose ID is stored in Script Properties; do not store passwords
+  or login sessions in the activation sheet.
 - Preserve `loginUser`, password validation, lockout behavior, and
   `purchaseSession` semantics. Activation success only advances to login.
-- Restrict access to `App_Activations` to authorized administrators and
-  script execution. Do not return stored keys to the frontend.
+- Bind the activated desktop device to the authenticated session. Any active
+  QuickApp user may sign in on the activated PC.
+- Keep `App_Activations` in the private activation spreadsheet created by the
+  deployment owner. Do not place license keys in the shared ERP workbook or
+  return stored keys to the frontend.
 
 ## Failure behavior
 
@@ -103,8 +109,8 @@ browser ID.
 ## Scope
 
 - Initial native target is Windows desktop.
-- The activation username is remembered for preselection only; existing
-  password login remains mandatory.
+- Activation does not require a QuickApp username; existing password login
+  remains mandatory after device activation.
 - This work does not change the xpods.vn key-generation service or implement
   TPM/client-key attestation.
 - The web-only deployment remains unable to activate without the desktop

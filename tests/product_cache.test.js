@@ -38,13 +38,20 @@ function createContext(productRows, mappingRows) {
         Logger: { log() {} },
         PropertiesService: { getScriptProperties: () => ({ getProperty: () => '' }) },
         SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
-        getPurchaseSpreadsheet_: () => spreadsheet
+        getPurchaseSpreadsheet_: () => spreadsheet,
+        quickappActivationHasActiveBinding_: () => true
     };
     vm.createContext(context);
     const source = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
     vm.runInContext(source, context);
     return context;
 }
+
+test('product data cache is denied unless the device is activated', () => {
+    const context = createContext([['Product Name English', 'Product ID'], ['Test product', 'SKU-1']]);
+    context.quickappActivationHasActiveBinding_ = () => false;
+    assert.throws(() => context.getAllDataForCache('b'.repeat(64)), /ACTIVATION_REQUIRED/);
+});
 
 test('product cache includes every non-Cancel code beyond the former limit', () => {
     const rows = [['Product Name English', 'Product ID', 'Purchasing Status']];

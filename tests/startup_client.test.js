@@ -104,10 +104,14 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(settings, /window\.openSettings\s*=\s*openSettings/);
     assert.match(settings, /clearProductCacheFromIndexedDB\(\)[\s\S]*location\.reload\(\)/);
 
-    const startup = core.slice(core.indexOf('window.onload = () => {'), core.indexOf('// 3. Khôi phục giao diện người dùng'));
+    const startupStart = core.indexOf('window.onload = async () => {');
+    const startupEnd = core.indexOf('// 3. Khôi phục giao diện người dùng', startupStart);
+    assert.ok(startupStart >= 0 && startupEnd > startupStart, 'async startup block should be available');
+    const startup = core.slice(startupStart, startupEnd);
     assert.match(startup, /loadLoginUserOptions\(\)/);
     if (/loadStoreConfigJS\(\)/.test(startup)) {
-        assert.match(startup, /storedUser && activeToken/);
+        assert.match(startup, /if \(storedUser\) \{[\s\S]*loadStoreConfigJS\(\)/);
+        assert.match(startup, /if \(activeToken && typeof google/);
     }
     assert.match(core, /sessionStorage\.removeItem\('purchaseSession'\)/);
     assert.match(core, /!userToLoad \|\| !token \|\| typeof google === 'undefined'/);
@@ -116,7 +120,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
 test('login password input blocks and filters the prohibited characters', () => {
     const auth = readScript('js_module_auth.html');
     const start = auth.indexOf('const LOGIN_PASSWORD_DISALLOWED_CHARACTERS');
-    const end = auth.indexOf('let loginUsernamesForLanguage', start);
+    const end = auth.indexOf('let loginAccountsForLanguage', start);
     assert.ok(start >= 0 && end > start, 'login password filters should be available');
 
     const context = {};

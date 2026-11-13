@@ -55,6 +55,15 @@ class MockSheet {
     appendRow(row) { this.rows.push(row.slice()); }
     deleteRow(row) { this.rows.splice(row - 1, 1); }
     setFrozenRows() {}
+    protect() {
+        return {
+            setDescription() {},
+            getEditors() { return []; },
+            removeEditors() {},
+            canDomainEdit() { return false; },
+            setDomainEdit() {}
+        };
+    }
 }
 
 class MockSpreadsheet {
@@ -90,8 +99,10 @@ class MockSpreadsheet {
 
 function createHarness() {
     const spreadsheet = new MockSpreadsheet();
+    const activationSpreadsheet = new MockSpreadsheet();
     const cache = new Map();
     const properties = new Map();
+    properties.set('QUICKAPP_ACTIVATION_SPREADSHEET_ID', 'activation-test-sheet');
     let uuid = 0;
     const context = {
         console,
@@ -164,6 +175,10 @@ function createHarness() {
         },
         SpreadsheetApp: {
             getActiveSpreadsheet() { return spreadsheet; },
+            openById(id) {
+                if (id === 'activation-test-sheet') return activationSpreadsheet;
+                throw new Error('Spreadsheet not found');
+            },
             flush() {}
         },
         Session: { getScriptTimeZone() { return 'GMT+7'; } }
@@ -172,10 +187,51 @@ function createHarness() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'dashboard_backend.gs'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    const deviceId = 'a'.repeat(64);
+    const issuerCalls = [];
+    context.UrlFetchApp = {
+        fetch(url, options) {
+            issuerCalls.push({ url, options: JSON.parse(options.payload) });
+            return {
+                getResponseCode() { return 200; },
+                getContentText() {
+                    return JSON.stringify({
+                        success: true,
+                        message: 'Key verified',
+                        expiry: '2099-12-31 23:59:59'
+                    });
+                }
+            };
+        }
+    };
+    const activation = context.activateQuickapp('TEST-KEY-0001', deviceId);
+    if (!activation.success) throw new Error(`Failed to initialize activation test fixture: ${activation.message}`);
+    const originalLoginUser = context.loginUser;
+    context.loginUser = function(username, password, requestedDeviceId) {
+        const selectedDeviceId = requestedDeviceId || deviceId;
+        if (arguments.length < 3 &&
+            !context.quickappActivationHasActiveBinding_(selectedDeviceId)) {
+            const testKey = `TEST-${String(username || 'USER').toUpperCase().replace(/[^A-Z0-9-]/g, '')}-KEY`;
+            context.activateQuickapp(testKey, selectedDeviceId);
+        }
+        return originalLoginUser(username, password, selectedDeviceId);
+    };
+    const originalCreatePurchaseSession = context.createPurchaseSession_;
+    context.createPurchaseSession_ = (username, requestedDeviceId = deviceId) => {
+        if (!context.quickappActivationHasActiveBinding_(requestedDeviceId)) {
+            const testKey = `TEST-${String(username || 'USER').toUpperCase().replace(/[^A-Z0-9-]/g, '')}-KEY`;
+            context.activateQuickapp(testKey, requestedDeviceId);
+        }
+        return originalCreatePurchaseSession(username, requestedDeviceId);
+    };
     return {
         context,
         spreadsheet,
-        properties
+        activationSpreadsheet,
+        properties,
+        deviceId,
+        issuerCalls
     };
 }
 
@@ -188,6 +244,89 @@ test('login upgrades a valid legacy password and rejects disabled accounts', () 
     assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
 });
 
+test('QuickApp activation validates with xpods.vn and stores a protected device binding', () => {
+    const { context, activationSpreadsheet, deviceId, issuerCalls } = createHarness();
+    const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    assert.ok(activationSheet);
+    assert.equal(activationSheet.rows.length, 2);
+    assert.deepEqual(issuerCalls.at(-1), {
+        url: 'https://www.xpods.vn/api/validate-key.php',
+        options: {
+            key_value: 'TEST-KEY-0001',
+            hwid: deviceId,
+            remaining_trial_days: 0,
+            platform: 'web'
+        }
+    });
+
+    const status = context.getQuickappActivationStatus(deviceId);
+    assert.equal(status.success, true);
+    assert.equal(status.activated, true);
+    assert.equal(status.expiry, '2099-12-31T16:59:59.000Z');
+    const record = activationSheet.rows[1];
+    assert.equal(record[0], deviceId);
+    assert.equal(record[1], '');
+    assert.equal(record[2], 'TEST-KEY-0001');
+    assert.equal(record[6], 'ACTIVE');
+});
+
+test('QuickApp activation rejects issuer failures and key bindings to another device', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const originalFetch = context.UrlFetchApp.fetch;
+    context.UrlFetchApp.fetch = () => ({
+        getResponseCode() { return 200; },
+        getContentText() { return JSON.stringify({ success: false, message: 'Key không hợp lệ' }); }
+    });
+    const invalid = context.activateQuickapp('INVALID-KEY-123', 'b'.repeat(64));
+    assert.equal(invalid.success, false);
+    assert.match(invalid.message, /Key không hợp lệ/);
+    assert.equal(activationSheet.rows.length, 2);
+
+    context.UrlFetchApp.fetch = originalFetch;
+    const conflict = context.activateQuickapp('TEST-KEY-0001', 'b'.repeat(64));
+    assert.equal(conflict.success, false);
+    assert.match(conflict.message, /thiết bị khác/);
+    assert.equal(activationSheet.rows.length, 2);
+    assert.equal(context.quickappActivationHasActiveBinding_(deviceId), true);
+});
+
+test('QuickApp activation fails closed on missing expiry and distinguishes temporary outages', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    context.UrlFetchApp.fetch = () => ({
+        getResponseCode() { return 200; },
+        getContentText() { return JSON.stringify({ success: true, message: 'Key verified without expiry' }); }
+    });
+    const missingExpiry = context.activateQuickapp('NO-EXPIRY-KEY', 'b'.repeat(64));
+    assert.equal(missingExpiry.success, false);
+    assert.match(missingExpiry.message, /thời hạn hợp lệ/);
+    assert.equal(activationSheet.rows.length, 2);
+
+    context.UrlFetchApp.fetch = () => { throw new Error('network unavailable'); };
+    const offline = context.activateQuickapp('OFFLINE-KEY-001', 'b'.repeat(64));
+    assert.equal(offline.success, false);
+    assert.equal(offline.temporaryFailure, true);
+    const existingDevice = context.getQuickappActivationStatus(deviceId);
+    assert.equal(existingDevice.success, false);
+    assert.equal(existingDevice.temporaryFailure, true);
+    assert.equal(activationSheet.rows[1][6], 'ACTIVE');
+});
+
+test('login and authenticated purchase sessions require a matching active hardware binding', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const missingBindingLogin = context.loginUser('worker', 'legacyPassword', 'b'.repeat(64));
+    assert.equal(missingBindingLogin.success, false);
+    assert.equal(missingBindingLogin.code, 'ACTIVATION_REQUIRED');
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, true);
+
+    const session = context.createPurchaseSession_('administrator', deviceId);
+    assert.equal(context.getPurchaseActor_(session).actor.username, 'administrator');
+    const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    activationSheet.rows[1][4] = new Date('2000-01-01T00:00:00.000Z');
+    assert.equal(context.getPurchaseActor_(session).error.code, 'ACTIVATION_REQUIRED');
+});
+
 test('login locks an account for five minutes after five incorrect passwords', () => {
     const { context, properties } = createHarness();
     const beforeAttempts = Date.now();
@@ -198,14 +337,16 @@ test('login locks an account for five minutes after five incorrect passwords', (
     const locked = context.loginUser('worker', 'wrongPassword');
     assert.match(locked.message, /sau 5 phút/);
     assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
-    const [failureKey, failureValue] = properties.entries().next().value;
+    const failureKey = context.userAccessLoginLockoutKey_('worker');
+    const failureValue = properties.get(failureKey);
     const lockedUntil = Number(failureValue.split('|')[1]);
     assert.ok(lockedUntil >= beforeAttempts + 5 * 60 * 1000);
     assert.ok(lockedUntil <= Date.now() + 5 * 60 * 1000);
 
     properties.set(failureKey, '5|' + (Date.now() - 1));
     assert.equal(context.loginUser('worker', 'legacyPassword').success, true);
-    assert.equal(properties.size, 0);
+    assert.equal(properties.has(failureKey), false);
+    assert.equal(properties.has('QUICKAPP_ACTIVATION_SPREADSHEET_ID'), true);
 });
 
 test('successful login resets consecutive failures and prohibited password characters do not count', () => {
@@ -213,14 +354,14 @@ test('successful login resets consecutive failures and prohibited password chara
     for (let attempt = 0; attempt < 3; attempt++) {
         context.loginUser('worker', 'wrongPassword');
     }
-    const failureStateBeforeRejectedInput = Array.from(properties.values())[0];
+    const failureKey = context.userAccessLoginLockoutKey_('worker');
+    const failureStateBeforeRejectedInput = properties.get(failureKey);
     for (const character of '+-=/{}[]()') {
         const rejected = context.loginUser('worker', `wrong${character}Password`);
         assert.equal(rejected.success, false);
         assert.match(rejected.message, /không được chứa các ký tự/);
     }
-    assert.equal(properties.size, 1);
-    assert.equal(Array.from(properties.values())[0], failureStateBeforeRejectedInput);
+    assert.equal(properties.get(failureKey), failureStateBeforeRejectedInput);
     assert.equal(context.loginUser('worker', 'legacyPassword').success, true);
 
     for (let attempt = 0; attempt < 4; attempt++) {

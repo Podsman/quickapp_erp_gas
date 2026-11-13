@@ -1,0 +1,347 @@
+<script>
+    (function () {
+        const CACHE_VERSION = 1;
+        let currentDeviceId = '';
+
+        function formatWebId(deviceId) {
+            return `WEB-${deviceId.slice(0, 16).toLowerCase()}`;
+        }
+
+        function setStatus(message, state) {
+            const element = document.getElementById('activationStatus');
+            if (!element) return;
+            element.textContent = message;
+            element.dataset.state = state || 'info';
+        }
+
+        function setSettingsMessage(message, state) {
+            const element = document.getElementById('quickappActivationSettingsMessage');
+            if (!element) return;
+            element.textContent = message;
+            element.dataset.state = state || 'info';
+        }
+
+        function setDeviceId(deviceId) {
+            currentDeviceId = deviceId;
+            window.quickappDeviceFingerprint = deviceId;
+            window.quickappDeviceWebId = formatWebId(deviceId);
+            const display = document.getElementById('activationDeviceId');
+            if (display) display.textContent = window.quickappDeviceWebId;
+            const device = document.getElementById('activationDevice');
+            if (device) device.hidden = false;
+            const settingsDisplay = document.getElementById('quickappActivationDeviceId');
+            if (settingsDisplay) settingsDisplay.textContent = window.quickappDeviceWebId;
+        }
+
+        async function getDeviceId() {
+            if (!window.quickappDesktop) {
+                throw new Error('Vui lòng mở ứng dụng bằng QuickApp Desktop cho Windows.');
+            }
+            const deviceId = await window.quickappDesktop.getDeviceFingerprint();
+            if (!/^[a-f0-9]{64}$/.test(deviceId)) {
+                throw new Error('Không đọc được hardware ID hợp lệ trên thiết bị này.');
+            }
+            setDeviceId(deviceId);
+            return deviceId;
+        }
+
+        function formatExpiry(expiry) {
+            const date = new Date(expiry);
+            return Number.isFinite(date.getTime())
+                ? date.toLocaleDateString('vi-VN')
+                : 'Không xác định';
+        }
+
+        function renderSettingsStatus(state, message, expiry) {
+            const status = document.getElementById('quickappActivationStatus');
+            const expiryElement = document.getElementById('quickappActivationExpiry');
+            if (status) {
+                status.textContent = state === 'active' ? 'Đang hoạt động' :
+                    state === 'offline' ? 'Đã kích hoạt (đang ngoại tuyến)' :
+                    state === 'error' ? 'Chưa xác minh' : 'Chưa kích hoạt';
+                status.className = 'text-sm font-semibold mt-1 ' + (
+                    state === 'active' ? 'text-emerald-700' :
+                    state === 'offline' ? 'text-amber-700' :
+                    state === 'error' ? 'text-rose-700' : 'text-slate-600'
+                );
+                status.dataset.state = state;
+            }
+            if (expiryElement) {
+                expiryElement.textContent = expiry ? formatExpiry(expiry) : '—';
+            }
+            setSettingsMessage(message || '', state === 'error' ? 'error' : state === 'active' ? 'success' : 'info');
+        }
+
+        function showActivation(message, error) {
+            const layer = document.getElementById('activationLayer');
+            const form = document.getElementById('activationForm');
+            if (layer) layer.style.display = 'flex';
+            if (form) form.style.display = 'grid';
+            setStatus(message, error ? 'error' : 'info');
+            const keyInput = document.getElementById('activationKey');
+            if (keyInput && typeof keyInput.focus === 'function') keyInput.focus();
+        }
+
+        function serverCall(method, ...args) {
+            return new Promise((resolve, reject) => {
+                if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                    typeof google.script.run[method] !== 'function') {
+                    reject(new Error('Không thể kết nối Apps Script. Hãy mở QuickApp Desktop khi có mạng.'));
+                    return;
+                }
+                let settled = false;
+                const timeout = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    reject(new Error('Máy chủ không phản hồi. Vui lòng kiểm tra kết nối mạng.'));
+                }, 20000);
+                google.script.run
+                    .withSuccessHandler(result => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timeout);
+                        resolve(result);
+                    })
+                    .withFailureHandler(error => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timeout);
+                        reject(new Error(error && error.message || String(error || 'Lỗi kết nối máy chủ.')));
+                    })[method](...args);
+            });
+        }
+
+        function isCacheValid(cache, deviceId) {
+            return !!cache &&
+                cache.version === CACHE_VERSION &&
+                cache.deviceId === deviceId &&
+                Number.isFinite(Date.parse(cache.expiry)) &&
+                Date.parse(cache.expiry) > Date.now();
+        }
+
+        async function readCache() {
+            try {
+                return await window.quickappDesktop.readActivationCache();
+            } catch (error) {
+                console.error('Unable to read encrypted activation cache:', error);
+                return null;
+            }
+        }
+
+        async function saveCache(status) {
+            const cache = {
+                version: CACHE_VERSION,
+                deviceId: currentDeviceId,
+                expiry: status.expiry,
+                serverCheckedAt: status.serverCheckedAt
+            };
+            await window.quickappDesktop.writeActivationCache(cache);
+        }
+
+        async function activateKey(licenseKey) {
+            if (!currentDeviceId) await getDeviceId();
+            const result = await serverCall('activateQuickapp', licenseKey.trim().toUpperCase(), currentDeviceId);
+            if (result && result.success === true) {
+                try {
+                    await saveCache(result);
+                } catch (cacheError) {
+                    console.error('Unable to persist encrypted activation cache:', cacheError);
+                }
+            }
+            return result;
+        }
+
+        async function refreshSettingsStatus() {
+            const status = document.getElementById('quickappActivationStatus');
+            if (status) status.textContent = 'Đang kiểm tra...';
+            try {
+                await getDeviceId();
+                const serverStatus = await serverCall('getQuickappActivationStatus', currentDeviceId);
+                if (!serverStatus || serverStatus.success !== true) {
+                    if (serverStatus && serverStatus.temporaryFailure === true) {
+                        throw new Error(serverStatus.message || 'Máy chủ kích hoạt tạm thời không khả dụng.');
+                    }
+                    renderSettingsStatus('error', serverStatus && serverStatus.message || 'Không thể xác minh key.');
+                    return false;
+                }
+                if (!serverStatus.activated) {
+                    try {
+                        await window.quickappDesktop.clearActivationCache();
+                    } catch (cacheError) {
+                        console.error('Unable to clear stale activation cache:', cacheError);
+                    }
+                    renderSettingsStatus('inactive', serverStatus.message || 'Thiết bị chưa được kích hoạt.');
+                    return true;
+                }
+                try {
+                    await saveCache(serverStatus);
+                } catch (cacheError) {
+                    console.error('Unable to persist encrypted activation cache:', cacheError);
+                }
+                renderSettingsStatus('active', 'Key đã được xác minh với xpods.vn.', serverStatus.expiry);
+                return true;
+            } catch (error) {
+                const cache = await readCache();
+                if (isCacheValid(cache, currentDeviceId)) {
+                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn trên thiết bị này.', cache.expiry);
+                    return true;
+                }
+                renderSettingsStatus('error', error && error.message || 'Không thể xác minh kích hoạt.');
+                return false;
+            }
+        }
+
+        async function initializeActivation() {
+            const layer = document.getElementById('activationLayer');
+            const form = document.getElementById('activationForm');
+            if (!window.quickappDesktop) {
+                const submit = document.getElementById('activationSubmit');
+                if (submit) submit.disabled = true;
+                showActivation('Không tìm thấy hardware ID. Vui lòng mở ứng dụng bằng QuickApp Desktop cho Windows.', true);
+                return false;
+            }
+            if (layer) layer.style.display = 'flex';
+            if (form) form.style.display = 'none';
+            setStatus('Đang kiểm tra kích hoạt thiết bị...', 'info');
+
+            try {
+                await getDeviceId();
+            } catch (error) {
+                const submit = document.getElementById('activationSubmit');
+                if (submit) submit.disabled = true;
+                showActivation(error && error.message || 'Không thể đọc hardware ID của thiết bị.', true);
+                return false;
+            }
+
+            try {
+                const status = await serverCall('getQuickappActivationStatus', currentDeviceId);
+                if (!status || status.success !== true) {
+                    if (!status || status.temporaryFailure !== true) {
+                        const message = status && status.message || 'Không thể xác minh kích hoạt.';
+                        showActivation(message, true);
+                        return false;
+                    }
+                    throw new Error(status.message || 'Máy chủ kích hoạt tạm thời không khả dụng.');
+                }
+                if (status.activated) {
+                    try {
+                        await saveCache(status);
+                    } catch (cacheError) {
+                        console.error('Unable to persist encrypted activation cache:', cacheError);
+                    }
+                    renderSettingsStatus('active', 'Key đã được xác minh với xpods.vn.', status.expiry);
+                    if (layer) layer.style.display = 'none';
+                    return true;
+                }
+                try {
+                    await window.quickappDesktop.clearActivationCache();
+                } catch (cacheError) {
+                    console.error('Unable to clear stale activation cache:', cacheError);
+                }
+                renderSettingsStatus('inactive', status.message || 'Thiết bị chưa được kích hoạt.');
+                showActivation(status.message || 'Thiết bị này chưa được kích hoạt. Nhập key để tiếp tục.', false);
+                return false;
+            } catch (error) {
+                const cache = await readCache();
+                if (isCacheValid(cache, currentDeviceId)) {
+                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn trên thiết bị này.', cache.expiry);
+                    if (layer) layer.style.display = 'none';
+                    console.warn('Using unexpired device activation cache while the server is unavailable.');
+                    return true;
+                }
+                renderSettingsStatus('error', error && error.message || 'Không thể xác minh kích hoạt.');
+                showActivation((error && error.message || 'Không thể xác minh kích hoạt.') +
+                    ' Chỉ thiết bị đã kích hoạt trước đó và còn hạn mới có thể tiếp tục khi mất mạng.', true);
+                return false;
+            }
+        }
+
+        window.initializeQuickappActivation = initializeActivation;
+        window.refreshQuickappActivationSettings = refreshSettingsStatus;
+        window.activateQuickappLicenseKey = activateKey;
+        window.addEventListener('DOMContentLoaded', function () {
+            const activationLayer = document.getElementById('activationLayer');
+            if (activationLayer) {
+                activationLayer.addEventListener('keydown', function (event) {
+                    if (event.key !== 'Tab') return;
+                    const focusable = Array.from(activationLayer.querySelectorAll(
+                        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                    )).filter(function (element) {
+                        return element.getClientRects().length > 0;
+                    });
+                    if (!focusable.length) {
+                        event.preventDefault();
+                        return;
+                    }
+                    const first = focusable[0];
+                    const last = focusable[focusable.length - 1];
+                    if (event.shiftKey && document.activeElement === first) {
+                        event.preventDefault();
+                        last.focus();
+                    } else if (!event.shiftKey && document.activeElement === last) {
+                        event.preventDefault();
+                        first.focus();
+                    }
+                });
+            }
+
+            ['activationCopyDeviceId', 'quickappActivationCopyDeviceId'].forEach(function (buttonId) {
+                const copyButton = document.getElementById(buttonId);
+                if (!copyButton) return;
+                copyButton.addEventListener('click', async function () {
+                    try {
+                        await navigator.clipboard.writeText(window.quickappDeviceWebId || '');
+                        setStatus('Đã sao chép mã máy trạm.', 'success');
+                        setSettingsMessage('Đã sao chép mã máy trạm.', 'success');
+                    } catch (error) {
+                        setStatus('Không thể sao chép mã máy trạm.', 'error');
+                        setSettingsMessage('Không thể sao chép mã máy trạm.', 'error');
+                    }
+                });
+            });
+
+            const activationForms = [
+                { formId: 'activationForm', keyId: 'activationKey', buttonId: 'activationSubmit', reloadOnSuccess: true },
+                { formId: 'quickappActivationSettingsForm', keyId: 'quickappActivationKey', buttonId: 'quickappActivationSubmit', reloadOnSuccess: false }
+            ];
+            activationForms.forEach(function (formConfig) {
+                const form = document.getElementById(formConfig.formId);
+                if (!form) return;
+                form.addEventListener('submit', async function (event) {
+                    event.preventDefault();
+                    const keyInput = document.getElementById(formConfig.keyId);
+                    const button = document.getElementById(formConfig.buttonId);
+                    const key = keyInput.value.trim().toUpperCase();
+                    if (!key) {
+                        if (formConfig.reloadOnSuccess) setStatus('Vui lòng nhập key bản quyền.', 'error');
+                        else setSettingsMessage('Vui lòng nhập key bản quyền.', 'error');
+                        return;
+                    }
+                    button.disabled = true;
+                    if (formConfig.reloadOnSuccess) setStatus('Đang xác thực key với xpods.vn...', 'info');
+                    else setSettingsMessage('Đang xác thực key với xpods.vn...', 'info');
+                    try {
+                        const result = await activateKey(key);
+                        if (!result || result.success !== true) {
+                            if (formConfig.reloadOnSuccess) setStatus(result && result.message || 'Kích hoạt không thành công.', 'error');
+                            else setSettingsMessage(result && result.message || 'Kích hoạt không thành công.', 'error');
+                            return;
+                        }
+                        keyInput.value = '';
+                        renderSettingsStatus('active', 'Kích hoạt thành công. Key đã được xác minh với xpods.vn.', result.expiry);
+                        if (formConfig.reloadOnSuccess) {
+                            setStatus('Kích hoạt thành công. Đang mở màn hình đăng nhập...', 'success');
+                            window.location.reload();
+                        }
+                    } catch (error) {
+                        const message = error && error.message || 'Không thể kết nối máy chủ xác thực.';
+                        if (formConfig.reloadOnSuccess) setStatus(message, 'error');
+                        else setSettingsMessage(message, 'error');
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+            });
+        });
+    })();
+</script>
