@@ -48,11 +48,77 @@ function include(filename) {
 }
 
 /**
+ * Helper bỏ qua các partial nặng lúc khởi tạo (doGet); dữ liệu sẽ được nạp theo nhu cầu.
+ * Lưu ý: Các bundler preview tĩnh offline (bundle_test_preview.py, smoke tests) vẫn giữ đủ các partial này.
+ * @param {string} filename Tên file HTML con
+ * @return {string} Chuỗi rỗng trong live Apps Script
+ */
+function lazyInclude(filename) {
+  return '';
+}
+
+function decodeLazyHtml_(raw) {
+  if (typeof raw === 'string' && raw.indexOf('<!--GZ1:') === 0 && raw.slice(-3) === '-->') {
+    var b64 = raw.slice(8, -3);
+    var blob = Utilities.newBlob(Utilities.base64Decode(b64), 'application/x-gzip');
+    return Utilities.ungzip(blob).getDataAsString('UTF-8');
+  }
+  return raw;
+}
+
+var LAZY_I18N_FILES_ = {
+  vi: 'i18n_vi',
+  en: 'i18n_en',
+  fr: 'i18n_fr'
+};
+
+/**
+ * Trả về chuỗi JSON từ điển đa ngôn ngữ theo yêu cầu (lazy load cho 'en', 'fr', 'vi').
+ * @param {string} lang Mã ngôn ngữ ('vi' | 'en' | 'fr')
+ * @return {string} Chuỗi JSON từ điển
+ */
+function getI18nDictionary(lang) {
+  var key = String(lang || '').toLowerCase();
+  var file = LAZY_I18N_FILES_[key];
+  if (!file) throw new Error('Unsupported language: ' + lang);
+  var raw = decodeLazyHtml_(HtmlService.createHtmlOutputFromFile(file).getContent());
+  var match = raw.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
+  return match ? match[1] : raw;
+}
+
+var LAZY_MODAL_FILES_ = {
+  modal_lounge: true,
+  modal_sales: true,
+  modal_purchase: true,
+  modal_employee: true,
+  modal_settings: true,
+  modal_detention: true,
+  modal_accounting: true,
+  modal_reports: true,
+  modal_released_products: true,
+  modal_warehouse: true,
+  modal_promotions: true
+};
+
+/**
+ * Trả về HTML partial của một modal nghiệp vụ theo danh sách cho phép (whitelist).
+ * @param {string} modalName Tên modal không có đuôi .html
+ * @return {string} HTML của modal partial
+ */
+function getModalPartial(modalName) {
+  var name = String(modalName || '').trim();
+  if (!Object.prototype.hasOwnProperty.call(LAZY_MODAL_FILES_, name)) {
+    throw new Error('Unsupported modal partial: ' + name);
+  }
+  return decodeLazyHtml_(HtmlService.createHtmlOutputFromFile(name).getContent());
+}
+
+/**
  * Trả về nội dung HTML tĩnh của Sổ tay hướng dẫn sử dụng (không nhận tham số đầu vào để tránh đọc file tùy ý)
  * @return {string} Nội dung HTML của user_manual.html
  */
 function getUserManualHtml() {
-  return HtmlService.createHtmlOutputFromFile('user_manual').getContent();
+  return decodeLazyHtml_(HtmlService.createHtmlOutputFromFile('user_manual').getContent());
 }
 
 
@@ -652,7 +718,7 @@ function resolveReleasedProductSourceColumn_(headers, mapping, mappingKeys, matc
 
 function getAllDataForCache(deviceId) {
   if (!quickappActivationHasActiveBinding_(deviceId)) {
-    throw new Error('ACTIVATION_REQUIRED: Thiết bị chưa được kích hoạt.');
+    throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt.');
   }
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
@@ -1776,7 +1842,7 @@ function loginUser(username, password, deviceId) {
       }
       var activationDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
       if (!activationDeviceId || !quickappActivationHasActiveBinding_(activationDeviceId)) {
-        return { success: false, code: 'ACTIVATION_REQUIRED', message: "Thiết bị chưa được kích hoạt hoặc key đã hết hạn. Vui lòng kích hoạt lại." };
+        return { success: false, code: 'ACTIVATION_REQUIRED', message: "WebID chưa được kích hoạt hoặc key đã hết hạn. Vui lòng kích hoạt lại." };
       }
       if (passwordCheck.needsUpgrade) {
         sheet.getRange(i + 1, 2).setNumberFormat('@');

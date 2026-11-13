@@ -6,10 +6,21 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'js_module_activation.html'), 'utf8');
 const script = source.match(/<script>([\s\S]*?)<\/script>/)[1];
-const DEVICE_ID = 'a'.repeat(64);
+const WEB_ID = `WEB-${'a'.repeat(16)}`;
+const OTHER_WEB_ID = `WEB-${'b'.repeat(16)}`;
 
 function createHarness(options = {}) {
     const listeners = {};
+    const storage = new Map();
+    if (options.initialWebId !== undefined) {
+        if (options.initialWebId !== null) storage.set('quickapp_web_id', options.initialWebId);
+    } else {
+        storage.set('quickapp_web_id', WEB_ID);
+    }
+    if (options.cache) {
+        storage.set('quickapp_activation_cache', JSON.stringify(options.cache));
+    }
+
     const elements = {
         activationLayer: {
             style: {},
@@ -18,8 +29,12 @@ function createHarness(options = {}) {
         },
         activationForm: { style: {}, addEventListener(name, handler) { this.submitHandler = handler; } },
         activationStatus: { dataset: {}, textContent: '' },
+        activationLicenseSummary: { hidden: true, textContent: '' },
+        activationRemainingDays: { textContent: '' },
+        activationKeyCount: { textContent: '' },
         activationDevice: { hidden: true },
         activationDeviceId: { textContent: '' },
+        activationCopyDeviceId: { addEventListener(name, handler) { this.clickHandler = handler; } },
         activationKey: { value: '', focus() { this.focused = true; }, getClientRects() { return [{}]; } },
         activationSubmit: { disabled: false },
         quickappActivationSettingsForm: { addEventListener(name, handler) { this.submitHandler = handler; } },
@@ -28,17 +43,19 @@ function createHarness(options = {}) {
         quickappActivationSettingsMessage: { dataset: {}, textContent: '' },
         quickappActivationStatus: { dataset: {}, textContent: '' },
         quickappActivationExpiry: { textContent: '' },
-        quickappActivationDeviceId: { textContent: '' }
+        quickappActivationDaysRemaining: { textContent: '' },
+        quickappActivationDeviceId: { textContent: '' },
+        quickappActivationCopyDeviceId: { addEventListener(name, handler) { this.clickHandler = handler; } }
+    };
+    const localStorage = {
+        getItem: key => (storage.has(key) ? storage.get(key) : null),
+        setItem: (key, value) => storage.set(key, String(value)),
+        removeItem: key => storage.delete(key)
     };
     const window = {
         addEventListener(name, handler) { listeners[name] = handler; },
         location: { reload() { options.reloaded = true; } },
-        quickappDesktop: options.desktop === false ? null : {
-            async getDeviceFingerprint() { return DEVICE_ID; },
-            async readActivationCache() { return options.cache || null; },
-            async writeActivationCache(value) { options.savedCache = value; },
-            async clearActivationCache() { options.clearedCache = true; }
-        }
+        startQuickappAfterActivation() { options.startedAfterActivation = true; }
     };
     const runner = {};
     runner.withSuccessHandler = handler => {
@@ -49,7 +66,8 @@ function createHarness(options = {}) {
         runner.failureHandler = handler;
         return runner;
     };
-    runner[options.serverMethod || 'getQuickappActivationStatus'] = () => {
+    runner[options.serverMethod || 'getQuickappActivationStatus'] = (...args) => {
+        options.statusArguments = args;
         if (options.serverError) runner.failureHandler(options.serverError);
         else runner.successHandler(options.serverResult || { success: true, activated: false });
     };
@@ -65,6 +83,13 @@ function createHarness(options = {}) {
     const google = { script: { run: runner } };
     vm.runInNewContext(script, {
         window,
+        localStorage,
+        crypto: {
+            getRandomValues(arr) {
+                for (let i = 0; i < arr.length; i++) arr[i] = 0xab;
+                return arr;
+            }
+        },
         document: { getElementById: id => elements[id] || null },
         navigator: { clipboard: { async writeText(value) { options.copiedValue = value; } } },
         google,
@@ -74,28 +99,45 @@ function createHarness(options = {}) {
         setTimeout,
         clearTimeout
     });
-    return { window, elements, listeners, options };
+    return { window, elements, listeners, options, storage };
 }
 
-test('browser-only activation fails closed and directs users to QuickApp Desktop', async () => {
-    const { window, elements } = createHarness({ desktop: false });
+test('browser-only activation generates a persistent WebID without requiring Mini ERP Desktop', async () => {
+    const { window, elements, options, storage } = createHarness({ initialWebId: null });
     assert.equal(await window.initializeQuickappActivation(), false);
     assert.equal(elements.activationLayer.style.display, 'flex');
     assert.equal(elements.activationForm.style.display, 'grid');
-    assert.match(elements.activationStatus.textContent, /QuickApp Desktop/);
+    assert.equal(elements.activationSubmit.disabled, false);
+    assert.doesNotMatch(elements.activationStatus.textContent, /Mini ERP Desktop|hardware ID/i);
+    assert.match(window.quickappDeviceWebId, /^WEB-[a-f0-9]{16,64}$/);
+    assert.equal(storage.get('quickapp_web_id'), window.quickappDeviceWebId);
+    assert.deepEqual(options.statusArguments, [window.quickappDeviceWebId]);
+    assert.equal(elements.activationDevice.hidden, false);
+    assert.equal(elements.activationDeviceId.textContent, window.quickappDeviceWebId);
+    assert.equal(elements.quickappActivationDeviceId.textContent, window.quickappDeviceWebId);
     assert.equal(elements.activationKey.focused, true);
 });
 
-test('initial and settings activation screens ask for a key and expose the device status panel', () => {
+test('initial and settings activation screens ask for a key, expose WebID, and remove desktop/HWID requirements', () => {
     const root = path.join(__dirname, '..');
     const activationMarkup = fs.readFileSync(path.join(root, 'view_activation.html'), 'utf8');
     const settingsMarkup = fs.readFileSync(path.join(root, 'modal_settings.html'), 'utf8');
     assert.match(activationMarkup, /id="activationKey"/);
     assert.doesNotMatch(activationMarkup, /activationUsername|Tài khoản QuickApp/);
+    assert.doesNotMatch(activationMarkup, /Mini ERP Desktop|Hardware ID|HWID/i);
     assert.match(activationMarkup, /id="activationDeviceId"/);
+    assert.match(activationMarkup, /WebID/);
     assert.match(settingsMarkup, /id="tabBtn-activation"/);
     assert.match(settingsMarkup, /id="quickappActivationSettingsForm"/);
     assert.match(settingsMarkup, /id="quickappActivationDeviceId"/);
+    assert.doesNotMatch(settingsMarkup, /Mini ERP Desktop|HWID/i);
+    assert.match(settingsMarkup, /WebID/);
+
+    const adminModalMarkup = fs.readFileSync(path.join(root, 'modal_activation_admin.html'), 'utf8');
+    assert.match(adminModalMarkup, /id="softwareLicenseAdminModal"/);
+    assert.match(adminModalMarkup, /id="licenseAdminActivateForm"/);
+    assert.match(adminModalMarkup, /id="licenseAdminTableBody"/);
+    assert.match(adminModalMarkup, /id="licenseAdminWebId"/);
 });
 
 test('online server activation is cached and allows startup', async () => {
@@ -103,21 +145,28 @@ test('online server activation is cached and allows startup', async () => {
         success: true,
         activated: true,
         expiry: '2099-12-31T16:59:59.000Z',
+        keyCount: 2,
         serverCheckedAt: '2026-11-12T00:00:00.000Z'
     };
-    const { window, elements } = createHarness({ serverResult: result });
+    const { window, elements, storage } = createHarness({ serverResult: result });
     assert.equal(await window.initializeQuickappActivation(), true, elements.activationStatus.textContent);
-    assert.equal(window.quickappDeviceFingerprint, DEVICE_ID);
-    assert.equal(window.quickappDeviceWebId, `WEB-${'a'.repeat(16)}`);
-    assert.equal(elements.activationDeviceId.textContent, window.quickappDeviceWebId);
-    assert.equal(elements.quickappActivationDeviceId.textContent, window.quickappDeviceWebId);
+    assert.equal(window.quickappDeviceFingerprint, undefined);
+    assert.equal(window.quickappDeviceWebId, WEB_ID);
+    assert.equal(elements.activationDeviceId.textContent, WEB_ID);
+    assert.equal(elements.quickappActivationDeviceId.textContent, WEB_ID);
     assert.equal(elements.activationLayer.style.display, 'none');
+    assert.equal(elements.activationLicenseSummary.hidden, false);
+    assert.match(elements.activationLicenseSummary.textContent, /2 key/);
+    assert.match(elements.activationRemainingDays.textContent, /ngày/);
+    const saved = JSON.parse(storage.get('quickapp_activation_cache'));
+    assert.equal(saved.webId, WEB_ID);
+    assert.equal(saved.expiry, result.expiry);
 });
 
-test('temporary server failure uses only an unexpired cache matching this device', async () => {
+test('temporary server failure uses only an unexpired cache matching this WebID', async () => {
     const cache = {
         version: 1,
-        deviceId: DEVICE_ID,
+        webId: WEB_ID,
         expiry: '2099-12-31T16:59:59.000Z',
         serverCheckedAt: '2026-11-12T00:00:00.000Z'
     };
@@ -126,17 +175,17 @@ test('temporary server failure uses only an unexpired cache matching this device
     assert.equal(elements.activationLayer.style.display, 'none');
 });
 
-test('expired or different-device cache cannot bypass an unavailable server', async () => {
+test('expired or different-WebID cache cannot bypass an unavailable server', async () => {
     for (const cache of [
         {
             version: 1,
-            deviceId: DEVICE_ID,
+            webId: WEB_ID,
             expiry: '2000-01-01T00:00:00.000Z',
             serverCheckedAt: '2026-11-12T00:00:00.000Z'
         },
         {
             version: 1,
-            deviceId: 'b'.repeat(64),
+            webId: OTHER_WEB_ID,
             expiry: '2099-12-31T16:59:59.000Z',
             serverCheckedAt: '2026-11-12T00:00:00.000Z'
         }
@@ -150,40 +199,45 @@ test('expired or different-device cache cannot bypass an unavailable server', as
 test('an explicit server revocation clears cache instead of falling back offline', async () => {
     const cache = {
         version: 1,
-        deviceId: DEVICE_ID,
+        webId: WEB_ID,
         expiry: '2099-12-31T16:59:59.000Z',
         serverCheckedAt: '2026-11-12T00:00:00.000Z'
     };
-    const { window, elements } = createHarness({
+    const { window, elements, storage } = createHarness({
         serverResult: { success: true, activated: false, requiresActivation: true, message: 'Key revoked' },
         cache
     });
     assert.equal(await window.initializeQuickappActivation(), false);
     assert.equal(elements.activationStatus.textContent, 'Key revoked');
     assert.equal(elements.activationLayer.style.display, 'flex');
+    assert.equal(storage.has('quickapp_activation_cache'), false);
 });
 
-test('key-only activation sends the automatic hardware ID and saves an offline cache', async () => {
-    const { window, elements, listeners, options } = createHarness();
+test('key-only activation sends the WebID and saves an offline cache', async () => {
+    const { window, elements, listeners, options, storage } = createHarness();
     listeners.DOMContentLoaded();
     elements.activationKey.value = ' xpro-e300613ffa1046bc ';
 
     await elements.activationForm.submitHandler({ preventDefault() {} });
 
-    assert.deepEqual(options.activationArguments, ['XPRO-E300613FFA1046BC', DEVICE_ID]);
-    assert.equal(options.savedCache.deviceId, DEVICE_ID);
-    assert.equal(options.savedCache.expiry, '2099-12-31T16:59:59.000Z');
-    assert.equal(Object.prototype.hasOwnProperty.call(options.savedCache, 'username'), false);
-    assert.equal(options.reloaded, true);
-    assert.equal(window.quickappDeviceWebId, `WEB-${'a'.repeat(16)}`);
+    assert.deepEqual(options.activationArguments, ['XPRO-E300613FFA1046BC', WEB_ID]);
+    const savedCache = JSON.parse(storage.get('quickapp_activation_cache'));
+    assert.equal(savedCache.webId, WEB_ID);
+    assert.equal(savedCache.expiry, '2099-12-31T16:59:59.000Z');
+    assert.equal(Object.prototype.hasOwnProperty.call(savedCache, 'username'), false);
+    assert.equal(options.reloaded, undefined);
+    assert.equal(options.startedAfterActivation, true);
+    assert.equal(elements.activationLayer.style.display, 'none');
+    assert.equal(window.quickappDeviceWebId, WEB_ID);
 });
 
-test('settings activation displays current device status and accepts only a key', async () => {
+test('settings activation displays current WebID status and accepts only a key', async () => {
     const { window, elements, listeners, options } = createHarness({
         serverResult: {
             success: true,
             activated: true,
             expiry: '2099-12-31T16:59:59.000Z',
+            keyCount: 2,
             serverCheckedAt: '2026-11-12T00:00:00.000Z'
         }
     });
@@ -191,14 +245,18 @@ test('settings activation displays current device status and accepts only a key'
     assert.equal(await window.refreshQuickappActivationSettings(), true);
     assert.equal(elements.quickappActivationStatus.textContent, 'Đang hoạt động');
     assert.equal(elements.quickappActivationExpiry.textContent, '31/12/2099');
-    assert.equal(elements.quickappActivationDeviceId.textContent, `WEB-${'a'.repeat(16)}`);
+    assert.match(elements.quickappActivationDaysRemaining.textContent, /ngày/);
+    assert.equal(elements.quickappActivationDeviceId.textContent, WEB_ID);
 
     elements.quickappActivationKey.value = 'XPRO-SETTINGS-KEY';
     await elements.quickappActivationSettingsForm.submitHandler({ preventDefault() {} });
 
-    assert.deepEqual(options.activationArguments, ['XPRO-SETTINGS-KEY', DEVICE_ID]);
+    assert.deepEqual(options.activationArguments, ['XPRO-SETTINGS-KEY', WEB_ID]);
     assert.equal(elements.quickappActivationStatus.textContent, 'Đang hoạt động');
-    assert.equal(elements.quickappActivationDeviceId.textContent, `WEB-${'a'.repeat(16)}`);
+    assert.equal(elements.quickappActivationDeviceId.textContent, WEB_ID);
     assert.equal(options.reloaded, undefined);
-    assert.equal(window.quickappDeviceFingerprint, DEVICE_ID);
+    assert.equal(window.quickappDeviceWebId, WEB_ID);
+
+    await elements.activationCopyDeviceId.clickHandler();
+    assert.equal(options.copiedValue, WEB_ID);
 });

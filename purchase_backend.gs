@@ -155,7 +155,7 @@ function purchaseSessionCacheKey_(token) {
 
 function createPurchaseSession_(username, deviceId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
-  if (!normalizedDeviceId) throw new Error('ACTIVATION_REQUIRED: Thiết bị chưa được kích hoạt.');
+  if (!normalizedDeviceId) throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt.');
   var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   CacheService.getScriptCache().put(
     purchaseSessionCacheKey_(token),
@@ -214,15 +214,15 @@ function getPurchaseActor_(token, allowedRoles) {
     return { error: purchaseResult_(false, 'UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.') };
   }
   if (!quickappActivationNormalizeDeviceId_(session.deviceId)) {
-    return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Phiên làm việc chưa được gắn với thiết bị đã kích hoạt. Vui lòng đăng nhập lại.') };
+    return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Phiên làm việc chưa được gắn với WebID đã kích hoạt. Vui lòng đăng nhập lại.') };
   }
   try {
     if (!quickappActivationHasActiveBinding_(session.deviceId)) {
-      return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Key kích hoạt của thiết bị đã hết hạn hoặc bị thu hồi. Vui lòng kích hoạt lại.') };
+      return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Key kích hoạt của WebID đã hết hạn hoặc bị thu hồi. Vui lòng kích hoạt lại.') };
     }
   } catch (activationError) {
     Logger.log('Unable to verify purchase-session activation: ' + String(activationError && activationError.message || activationError));
-    return { error: purchaseResult_(false, 'ACTIVATION_UNAVAILABLE', 'Không thể xác minh kích hoạt thiết bị lúc này.') };
+    return { error: purchaseResult_(false, 'ACTIVATION_UNAVAILABLE', 'Không thể xác minh kích hoạt WebID lúc này.') };
   }
 
   var user;

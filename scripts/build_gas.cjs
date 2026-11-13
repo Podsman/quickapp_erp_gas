@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+/**
+ * Build & Minification Pipeline for Google Apps Script (dist-gas/).
+ * Keeps root source files formatted for development/tests and emits a
+ * size-optimized Apps Script bundle pushed by clasp via rootDir: "dist-gas".
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const zlib = require('node:zlib');
+const acorn = require('acorn');
+const { minify } = require('terser');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const OUT_DIR = path.join(ROOT_DIR, 'dist-gas');
+
+// Partials decoded server-side via decodeLazyHtml_() in code.gs (never directly included in index.html).
+const GZIP_LAZY_FILES = new Set([
+  'i18n_en.html',
+  'i18n_fr.html',
+  'user_manual.html',
+  'modal_lounge.html',
+  'modal_sales.html',
+  'modal_purchase.html',
+  'modal_employee.html',
+  'modal_settings.html',
+  'modal_detention.html',
+  'modal_accounting.html',
+  'modal_reports.html',
+  'modal_released_products.html',
+  'modal_warehouse.html',
+  'modal_promotions.html',
+]);
+
+// Lightweight crisp inline SVG flags (~250 bytes each) to replace 512x512 PNG base64 icons (~23 KB each).
+// Uses %22 URL-encoded quotes so the URI safely embeds inside both '...' (JS) and "..." (HTML).
+const SVG_FLAG_URIS = {
+  vi: 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22%20viewBox%3D%220%200%203%202%22%3E%3Crect%20width%3D%223%22%20height%3D%222%22%20fill%3D%22%23da251d%22/%3E%3Cpolygon%20points%3D%221.5,0.4%201.68,0.95%202.26,0.95%201.79,1.29%201.97,1.84%201.5,1.5%201.03,1.84%201.21,1.29%200.74,0.95%201.32,0.95%22%20fill%3D%22%23ff0%22/%3E%3C/svg%3E',
+  en: 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22%20viewBox%3D%220%200%2060%2030%22%3E%3Crect%20width%3D%2260%22%20height%3D%2230%22%20fill%3D%22%23012169%22/%3E%3Cpath%20d%3D%22M0,0L60,30M60,0L0,30%22%20stroke%3D%22%23fff%22%20stroke-width%3D%226%22/%3E%3Cpath%20d%3D%22M0,0L60,30M60,0L0,30%22%20stroke%3D%22%23C8102E%22%20stroke-width%3D%222%22/%3E%3Cpath%20d%3D%22M30,0V30M0,15H60%22%20stroke%3D%22%23fff%22%20stroke-width%3D%2210%22/%3E%3Cpath%20d%3D%22M30,0V30M0,15H60%22%20stroke%3D%22%23C8102E%22%20stroke-width%3D%226%22/%3E%3C/svg%3E',
+  fr: 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22%20viewBox%3D%220%200%203%202%22%3E%3Crect%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23002395%22/%3E%3Crect%20x%3D%221%22%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23fff%22/%3E%3Crect%20x%3D%222%22%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23ED2939%22/%3E%3C/svg%3E',
+};
+
+function optimizeGiantFlagPngs(content, filename) {
+  if (filename !== 'js_module_i18n.html' && filename !== 'view_auth.html') {
+    return content;
+  }
+  const order = ['vi', 'en', 'fr'];
+  let idx = 0;
+  return content.replace(/data:image\/png;base64,[A-Za-z0-9+/=]{2000,}/g, (match) => {
+    const lang = order[idx % order.length];
+    idx += 1;
+    return SVG_FLAG_URIS[lang] || match;
+  });
+}
+
+function minifyCss(css) {
+  const tokens = [];
+  const protect = (m) => {
+    const idx = tokens.length;
+    tokens.push(m);
+    return `\u0000CSS_${idx}\u0000`;
+  };
+  let out = css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/url\((?:[^)"']|"[^"]*"|'[^']*')*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi, protect)
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,])\s*/g, (m, ch) => {
+      // Preserve descendant combinator before pseudo-selectors like "div :hover"
+      if (ch === ':' && /^\s+:/.test(m)) return ' :';
+      return ch;
+    })
+    .replace(/;}/g, '}')
+    .trim();
+  return out.replace(/\u0000CSS_(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+}
+
+function minifyHtmlFragment(html) {
+  const tokens = [];
+  const protectedHtml = html.replace(
+    /<(pre|textarea|script|style)\b[^>]*>[\s\S]*?<\/\1>|<\?[\s\S]*?\?>/gi,
+    (m) => {
+      const idx = tokens.length;
+      tokens.push(m);
+      return `\u0000PROT_${idx}\u0000`;
+    }
+  );
+
+  const structuralTags =
+    'div|section|header|footer|nav|aside|main|table|thead|tbody|tfoot|tr|th|td|ul|ol|li|form|fieldset|select|option|optgroup|colgroup|col|style|script|head|body|html|meta|link|title|h[1-6]|p|hr|br|template|svg|g|path|circle|rect|line|polygon|polyline';
+
+  let out = protectedHtml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/[ \t\r\n]+/g, ' ')
+    .replace(new RegExp(`>\\s+<(\\/?(?:${structuralTags})\\b)`, 'gi'), '><$1')
+    .replace(new RegExp(`<\\/(${structuralTags})>\\s+<`, 'gi'), '</$1><')
+    .replace(/\s+>/g, '>')
+    .trim();
+
+  return out.replace(/\u0000PROT_(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+}
+
+/**
+ * Compact multi-line HTML markup inside JS template literals (`...`) while
+ * keeping interpolation expressions and non-HTML text intact.
+ */
+function compactHtmlTemplateLiterals(jsCode) {
+  return jsCode.replace(/>[ \t]*\r?\n[ \t]*</g, '><').replace(/\r?\n[ \t]+(<\/?[a-zA-Z])/g, '$1');
+}
+
+/**
+ * Escapes `//`, `<script`, and `</script` inside JS string literals and template
+ * quasis without touching regex literals or comments/operators, avoiding Google
+ * Apps Script HtmlService parser bugs (e.g. Issue 156139610).
+ */
+function sanitizeGasClientStrings(jsCode) {
+  const ast = acorn.parse(jsCode, { ecmaVersion: 'latest', sourceType: 'script' });
+  const edits = [];
+
+  function scanRawSlice(start, end) {
+    if (end <= start) return;
+    const slice = jsCode.slice(start, end);
+    const replaced = slice.replace(/\\(?:.|[\r\n])|(\/\/)|<(\/?script\b)/gi, (match, slashes, scriptTag) => {
+      if (slashes) return '\\x2f\\x2f';
+      if (scriptTag) return `\\x3c${scriptTag}`;
+      return match;
+    });
+    if (replaced !== slice) {
+      edits.push({ start, end, text: replaced });
+    }
+  }
+
+  function walkNode(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walkNode(item);
+      return;
+    }
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      scanRawSlice(node.start + 1, node.end - 1);
+      return;
+    }
+    if (node.type === 'TemplateElement') {
+      scanRawSlice(node.start, node.end);
+      return;
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'loc' || key === 'range') continue;
+      walkNode(node[key]);
+    }
+  }
+
+  walkNode(ast);
+  if (edits.length === 0) return jsCode;
+  edits.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    out += jsCode.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+  }
+  return out + jsCode.slice(cursor);
+}
+
+async function minifyJs(code, { isGas }) {
+  const res = await minify(code, {
+    ecma: 2020,
+    compress: {
+      dead_code: true,
+      unused: false,
+      drop_debugger: true,
+      collapse_vars: true,
+      reduce_vars: true,
+      join_vars: true,
+      sequences: true,
+      passes: 2,
+    },
+    mangle: { toplevel: false },
+    format: {
+      comments: false,
+      ascii_only: !isGas,
+      inline_script: !isGas,
+      max_line_len: 1200,
+      semicolons: true,
+    },
+  });
+  let finalCode = res.code;
+  if (!isGas) {
+    const compacted = compactHtmlTemplateLiterals(finalCode);
+    // Only apply template-literal compaction if it parses cleanly
+    try {
+      new vm.Script(compacted);
+      finalCode = compacted;
+    } catch (_) {
+      // Fallback to uncompacted Terser output if any backtick/regex edge case occurs
+    }
+    finalCode = sanitizeGasClientStrings(finalCode);
+  }
+  new vm.Script(finalCode);
+  return finalCode;
+}
+
+async function processHtmlFile(src, filename) {
+  const cleaned = optimizeGiantFlagPngs(src, filename);
+  let out = '';
+  const blockRegex = /<(script|style)(\b[^>]*)>([\s\S]*?)<\/\1>/gi;
+  let lastIdx = 0;
+  let match;
+  while ((match = blockRegex.exec(cleaned)) !== null) {
+    out += cleaned.slice(lastIdx, match.index);
+    const tag = match[1].toLowerCase();
+    const attrs = match[2] || '';
+    const body = match[3] || '';
+    if (tag === 'style') {
+      out += `<style${attrs}>${minifyCss(body)}</style>`;
+    } else if (/src\s*=/i.test(attrs)) {
+      out += match[0];
+    } else if (/application\/json/i.test(attrs)) {
+      out += `<script${attrs}>${body.trim() ? JSON.stringify(JSON.parse(body)) : ''}</script>`;
+    } else if (body.trim()) {
+      const minJs = await minifyJs(body, { isGas: false });
+      out += `<script${attrs}>${minJs}</script>`;
+    } else {
+      out += match[0];
+    }
+    lastIdx = blockRegex.lastIndex;
+  }
+  out += cleaned.slice(lastIdx);
+  return minifyHtmlFragment(out);
+}
+
+function getDeployableRootFiles() {
+  return fs
+    .readdirSync(ROOT_DIR)
+    .filter((f) => {
+      if (f === 'appsscript.json') return true;
+      if (f.endsWith('.gs')) return true;
+      if (f.endsWith('.html')) {
+        if (/^test_/i.test(f) || /preview/i.test(f)) return false;
+        return true;
+      }
+      return false;
+    })
+    .sort();
+}
+
+async function build() {
+  const start = Date.now();
+  fs.rmSync(OUT_DIR, { recursive: true, force: true });
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  const files = getDeployableRootFiles();
+  let origTotal = 0;
+  let minTotal = 0;
+  const stats = [];
+
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
+    const origBytes = Buffer.byteLength(src, 'utf8');
+    origTotal += origBytes;
+
+    let outContent;
+    if (f === 'appsscript.json') {
+      outContent = JSON.stringify(JSON.parse(src));
+    } else if (f.endsWith('.gs')) {
+      outContent = await minifyJs(src, { isGas: true });
+    } else {
+      outContent = await processHtmlFile(src, f);
+    }
+
+    if (GZIP_LAZY_FILES.has(f)) {
+      const gzPayload = `<!--GZ1:${zlib.gzipSync(Buffer.from(outContent, 'utf8'), { level: 9 }).toString('base64')}-->`;
+      if (Buffer.byteLength(gzPayload, 'utf8') < Buffer.byteLength(outContent, 'utf8')) {
+        outContent = gzPayload;
+      }
+    }
+
+    const minBytes = Buffer.byteLength(outContent, 'utf8');
+    minTotal += minBytes;
+    fs.writeFileSync(path.join(OUT_DIR, f), outContent, 'utf8');
+    stats.push({ file: f, origBytes, minBytes });
+  }
+
+  const savedPct = ((1 - minTotal / origTotal) * 100).toFixed(1);
+  console.log(
+    `Built ${files.length} files into dist-gas/ in ${Date.now() - start}ms: ` +
+      `${(origTotal / 1024 / 1024).toFixed(2)} MB -> ${(minTotal / 1024 / 1024).toFixed(2)} MB (-${savedPct}%)`
+  );
+  return { files, origTotal, minTotal, stats };
+}
+
+if (require.main === module) {
+  build().catch((err) => {
+    console.error('Build failed:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  build,
+  minifyCss,
+  minifyHtmlFragment,
+  compactHtmlTemplateLiterals,
+  optimizeGiantFlagPngs,
+};

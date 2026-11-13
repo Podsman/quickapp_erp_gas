@@ -9,7 +9,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 
 ROOT = Path(__file__).resolve().parents[1]
-INCLUDE_PATTERN = re.compile(r"<\?!=\s*include\(['\"]([^'\"]+)['\"]\);\s*\?>")
+INCLUDE_PATTERN = re.compile(r"<\?!=\s*(?:lazyInclude|include)\(['\"]([^'\"]+)['\"]\);\s*\?>")
 
 
 def render_includes(source):

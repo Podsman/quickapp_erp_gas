@@ -146,7 +146,7 @@ function createWindow(appUrl) {
     minHeight: 700,
     show: false,
     autoHideMenuBar: true,
-    title: 'QuickApp Desktop',
+    title: 'Mini ERP Desktop',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -186,7 +186,7 @@ function createWindow(appUrl) {
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.loadURL(appUrl).catch(error => {
     console.error('Unable to load QuickApp web app:', error);
-    dialog.showErrorBox('QuickApp Desktop', 'Không thể mở QuickApp. Hãy kiểm tra URL triển khai và kết nối mạng.');
+    dialog.showErrorBox('Mini ERP Desktop', 'Không thể mở Mini ERP. Hãy kiểm tra URL triển khai và kết nối mạng.');
     app.quit();
   });
 }
@@ -197,7 +197,7 @@ app.whenReady().then(() => {
     registerBridgeHandlers();
     createWindow(configuredAppUrl);
   } catch (error) {
-    dialog.showErrorBox('QuickApp Desktop chưa được cấu hình', error.message);
+    dialog.showErrorBox('Mini ERP Desktop chưa được cấu hình', error.message);
     app.quit();
   }
 });

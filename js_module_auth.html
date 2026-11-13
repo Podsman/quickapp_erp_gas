@@ -4573,6 +4573,9 @@
             actionText: 'Bảng Phân Quyền Module',
             cards: [
                 { id: 'user_permissions', title: 'Phân Quyền & Mở Khóa Module', desc: 'Cấu hình mở khóa hoặc giới hạn quyền truy cập các module cho từng tài khoản nhân viên / chi nhánh', icon: 'fa-solid fa-user-shield', iconBg: '#fdf2f8', iconColor: '#db2777', adminOnly: true, action: () => openUserPermissionsModal() },
+                { id: 'license_admin', title: 'Kích Hoạt & Quản Trị Key Phần Mềm', desc: 'Màn hình riêng quản lý bản quyền WebID, kích hoạt/gia hạn key và danh sách máy trạm đã cấp phép', icon: 'fa-solid fa-key', iconBg: '#fef3c7', iconColor: '#d97706', adminOnly: true, action: () => {
+                    if (typeof window.openSoftwareLicenseAdminModal === 'function') window.openSoftwareLicenseAdminModal();
+                } },
                 { id: 'system_settings', title: 'Thiết Lập & Cài Đặt Hệ Thống', desc: 'Thông tin cửa hàng, đổi mật khẩu, phân quyền và tiện ích hệ thống', icon: 'fa-solid fa-gear', iconBg: '#f1f5f9', iconColor: '#475569', adminOnly: true, action: () => {
                     if (typeof window.openSettings === 'function') window.openSettings();
                     else if (typeof openSettings === 'function') openSettings();
@@ -5066,7 +5069,7 @@
     function quickSetLockSensitivePreset() {
         const sensitiveKeys = [
             'sales:retailpos', 'sales:customers', 'sales:contracts', 'sales:drafts', 'sales:orders', 'sales:returns', 'sales:discounts',
-            'settings:store_config', 'settings:column_mapping', 'settings:gsheets_sync', 'settings:backup_restore', 'settings:audit_log', 'settings:user_permissions', 'settings:system_settings', 'settings:pos_function_locks',
+            'settings:store_config', 'settings:column_mapping', 'settings:gsheets_sync', 'settings:backup_restore', 'settings:audit_log', 'settings:user_permissions', 'settings:system_settings', 'settings:pos_function_locks', 'settings:license_admin',
             'accounting:cash_book', 'accounting:receipts', 'accounting:payments', 'accounting:bank_statement', 'accounting:daily_financials', 'accounting:shift_reconcile',
             'reports:sales_report', 'reports:margin_report', 'reports:slow_inventory', 'reports:branch_comparison', 'reports:export_center',
             'employees:user_list', 'employees:roles_perm', 'employees:staff_sales', 'employees:shifts', 'employees:timekeeping',
@@ -5908,17 +5911,47 @@
                     'vat_ledger': 'taxVatLedgerModal',
                     'cit_report': 'taxCitReportModal',
                     'treasury_ledger': 'taxTreasuryLedgerModal',
-                    'released_products': 'releasedProductsDashboardModal'
+                    'released_products': 'releasedProductsDashboardModal',
+                    'license_admin': 'softwareLicenseAdminModal'
                 };
                 const targetModalId = CARD_TO_MODAL_MAP[cardId] || cardId;
-                if (window.SequentialModalManager) {
-                    const allowed = window.SequentialModalManager.requestOpen(targetModalId, () => {
-                        card.action();
-                    }, card.title);
-                    if (!allowed) return false;
-                } else {
+                const HUB_MODULE_TO_MODAL = {
+                    lounge: 'modal_lounge',
+                    sales: 'modal_sales',
+                    purchase: 'modal_purchase',
+                    employees: 'modal_employee',
+                    settings: 'modal_settings',
+                    detention: 'modal_detention',
+                    accounting: 'modal_accounting',
+                    reports: 'modal_reports',
+                    released_products: 'modal_released_products',
+                    warehouse: 'modal_warehouse',
+                    promotions: 'modal_promotions'
+                };
+                const INLINE_SETTINGS_CARDS = new Set(['license_admin', 'user_permissions', 'pos_function_locks']);
+                const lazyModalKey = cardId === 'released_products'
+                    ? 'modal_released_products'
+                    : (INLINE_SETTINGS_CARDS.has(cardId) ? null : (HUB_MODULE_TO_MODAL[moduleId] || null));
+
+                const runCardAction = () => {
+                    if (window.SequentialModalManager) {
+                        const allowed = window.SequentialModalManager.requestOpen(targetModalId, () => {
+                            card.action();
+                        }, card.title);
+                        return Boolean(allowed);
+                    }
                     card.action();
+                    return true;
+                };
+
+                if (lazyModalKey && typeof window.ensureModalLoaded === 'function') {
+                    let syncResult = true;
+                    window.ensureModalLoaded(lazyModalKey, () => {
+                        syncResult = runCardAction();
+                    });
+                    return syncResult;
                 }
+                return runCardAction();
             }
         }
         return true;
@@ -6569,7 +6602,7 @@
                 setLoginButtonState(false);
                 showToast(loginText('loi_ket_noi_may_chu', 'Lỗi kết nối máy chủ.') + ': ' + err, "error");
             })
-            .loginUser(u, p, window.quickappDeviceFingerprint || '');
+            .loginUser(u, p, window.quickappDeviceWebId || '');
     }
 
     function doLogout() {

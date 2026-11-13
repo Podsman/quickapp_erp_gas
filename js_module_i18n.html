@@ -134,6 +134,8 @@ const i18n = {
     en: {},
     fr: {}
   },
+  _pendingLoads: {},
+  _targetLang: 'vi',
 
   // Bản sao từ điển gốc để phục vụ khôi phục mặc định
   defaultTranslations: {
@@ -162,9 +164,13 @@ const i18n = {
     } else {
       this.currentLang = 'vi';
     }
+    this._targetLang = this.currentLang;
 
-    // 2. Nạp dữ liệu từ điển
+    // 2. Nạp từ điển sẵn có trong DOM/cache; chỉ lazy-load ngôn ngữ đang chọn nếu chưa nạp
     await this.loadDictionaries();
+    if (this.currentLang !== 'vi' && !this.isDictionaryLoaded(this.currentLang)) {
+      await this.ensureDictionary(this.currentLang);
+    }
 
     // 3. Nạp tùy biến người dùng đã lưu nếu có
     this.loadCustomTranslations();
@@ -184,15 +190,31 @@ const i18n = {
     this.hookGlobalModals();
   },
 
+  isDictionaryLoaded(lang) {
+    const dict = this.translations && this.translations[lang];
+    return Boolean(dict && Object.keys(dict).length > 0);
+  },
+
+  _storeDictionary(lang, data) {
+    const normalized = data || {};
+    this.translations[lang] = normalized;
+    this.defaultTranslations[lang] = JSON.parse(JSON.stringify(normalized));
+    try {
+      if (typeof sessionStorage !== 'undefined' && Object.keys(normalized).length > 0) {
+        sessionStorage.setItem(`quickapp_i18n_dict_${lang}`, JSON.stringify(normalized));
+      }
+    } catch (e) { /* ignore storage quota errors */ }
+  },
+
   /**
-   * Nạp từ điển từ JSON tag hoặc fetch
+   * Nạp từ điển từ JSON tag hoặc sessionStorage (không fetch trước en/fr nếu chưa cần)
    */
   async loadDictionaries() {
     const langs = ['vi', 'en', 'fr'];
     for (const lang of langs) {
       let data = null;
 
-      // Ưu tiên 1: Đọc từ thẻ script type="application/json" (GAS include)
+      // Ưu tiên 1: Đọc từ thẻ script type="application/json" (GAS include / preview / test)
       const scriptTag = document.getElementById(`i18n-data-${lang}`);
       if (scriptTag && scriptTag.textContent.trim()) {
         try {
@@ -202,7 +224,70 @@ const i18n = {
         }
       }
 
-      // Ưu tiên 2: Thử fetch file json nếu chạy web/local
+      // Ưu tiên 2: Đọc từ sessionStorage nếu đã lazy-load trước đó trong phiên
+      if (!data && typeof sessionStorage !== 'undefined') {
+        try {
+          const cached = sessionStorage.getItem(`quickapp_i18n_dict_${lang}`);
+          if (cached) data = JSON.parse(cached);
+        } catch (e) { /* ignore cache errors */ }
+      }
+
+      this.translations[lang] = data || {};
+      this.defaultTranslations[lang] = JSON.parse(JSON.stringify(data || {}));
+    }
+
+    // Fallback fetch local file chỉ cho ngôn ngữ đang active nếu chưa có trong DOM/cache
+    if (!this.isDictionaryLoaded(this.currentLang)) {
+      await this.ensureDictionary(this.currentLang);
+    }
+  },
+
+  /**
+   * Nạp theo nhu cầu (lazy load) từ điển cho một ngôn ngữ cụ thể
+   */
+  async ensureDictionary(lang) {
+    if (!this.availableLangs[lang]) return false;
+    if (this.isDictionaryLoaded(lang)) return true;
+    if (this._pendingLoads[lang]) return this._pendingLoads[lang];
+
+    const loader = (async () => {
+      let data = null;
+
+      const scriptTag = document.getElementById(`i18n-data-${lang}`);
+      if (scriptTag && scriptTag.textContent.trim()) {
+        try {
+          data = JSON.parse(scriptTag.textContent.trim());
+        } catch (e) {
+          console.warn(`[i18n] Lỗi parse JSON nhúng của ${lang}:`, e);
+        }
+      }
+
+      if (!data && typeof sessionStorage !== 'undefined') {
+        try {
+          const cached = sessionStorage.getItem(`quickapp_i18n_dict_${lang}`);
+          if (cached) data = JSON.parse(cached);
+        } catch (e) { /* ignore cache errors */ }
+      }
+
+      if (!data && typeof google !== 'undefined' && google.script && google.script.run) {
+        data = await new Promise((resolve) => {
+          google.script.run
+            .withSuccessHandler((rawJson) => {
+              try {
+                resolve(rawJson ? JSON.parse(rawJson) : null);
+              } catch (e) {
+                console.warn(`[i18n] Lỗi parse JSON server cho ${lang}:`, e);
+                resolve(null);
+              }
+            })
+            .withFailureHandler((err) => {
+              console.warn(`[i18n] Không thể lazy-load từ điển ${lang}:`, err);
+              resolve(null);
+            })
+            .getI18nDictionary(lang);
+        });
+      }
+
       if (!data && typeof fetch === 'function') {
         try {
           const res = await fetch(`${lang}.json`);
@@ -210,14 +295,23 @@ const i18n = {
             data = await res.json();
           }
         } catch (e) {
-          // fetch có thể lỗi trên GAS sandbox do CORS / 404, bỏ qua
+          // Bỏ qua lỗi fetch trên sandbox GAS
         }
       }
 
-      // Lưu trữ
-      this.translations[lang] = data || {};
-      this.defaultTranslations[lang] = JSON.parse(JSON.stringify(data || {}));
-    }
+      if (data && typeof data === 'object') {
+        this._storeDictionary(lang, data);
+        this.loadCustomTranslations();
+        this.rebuildTranslationValueKeys();
+        return true;
+      }
+      return false;
+    })().finally(() => {
+      delete this._pendingLoads[lang];
+    });
+
+    this._pendingLoads[lang] = loader;
+    return loader;
   },
 
   /**
@@ -538,8 +632,7 @@ const i18n = {
   /**
    * Thay đổi ngôn ngữ hiển thị
    */
-  setLanguage(lang) {
-    if (!this.availableLangs[lang]) return;
+  _applyLanguageSwitch(lang) {
     this.currentLang = lang;
     localStorage.setItem('quickapp_language', lang);
 
@@ -549,6 +642,23 @@ const i18n = {
 
     // Bắn sự kiện ra toàn hệ thống
     window.dispatchEvent(new CustomEvent('i18n:changed', { detail: { lang } }));
+    return lang;
+  },
+
+  setLanguage(lang) {
+    if (!this.availableLangs[lang]) return Promise.resolve(this.currentLang);
+    this._targetLang = lang;
+
+    // Nếu từ điển đã có sẵn trong RAM, thực thi đồng bộ ngay (tương thích 100% caller cũ & test)
+    if (this.isDictionaryLoaded(lang)) {
+      return Promise.resolve(this._applyLanguageSwitch(lang));
+    }
+
+    return this.ensureDictionary(lang).then((loaded) => {
+      if (this._targetLang !== lang) return this.currentLang;
+      if (!loaded && lang !== 'vi') return this.currentLang;
+      return this._applyLanguageSwitch(lang);
+    });
   },
 
   /**

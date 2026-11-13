@@ -12,7 +12,7 @@ def bundle():
             with open(filepath, 'r', encoding='utf-8') as inc_file:
                 content = inc_file.read()
                 # recursively resolve includes if any
-                return re.sub(r'<\?!=\s*include\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, content)
+                return re.sub(r'<\?!=\s*(?:lazyInclude|include)\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, content)
         elif os.path.exists(filename):
             with open(filename, 'r', encoding='utf-8') as inc_file:
                 return inc_file.read()
@@ -20,7 +20,7 @@ def bundle():
             print(f"Warning: file {filepath} not found for include!")
             return f"<!-- Include {filename} missing -->"
 
-    bundled = re.sub(r'<\?!=\s*include\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, template)
+    bundled = re.sub(r'<\?!=\s*(?:lazyInclude|include)\([\'"]([^\'"]+)[\'"]\);\s*\?>', replace_include, template)
 
     out_path = os.path.join('tests', 'test_preview.html') if os.path.exists('tests') else 'test_preview.html'
     with open(out_path, 'w', encoding='utf-8') as f:

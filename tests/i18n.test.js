@@ -274,10 +274,11 @@ test('all embedded dictionaries parse and cover the login and mobile UI keys', (
 
     for (const language of languages) {
         assert.ok(Object.keys(dictionaries[language]).length > 2500);
-        assert.match(index, new RegExp(`<\\?!= include\\('i18n_${language}'\\); \\?>`));
+        const includeHelper = language === 'vi' ? 'include' : 'lazyInclude';
+        assert.match(index, new RegExp(`<\\?!= ${includeHelper}\\('i18n_${language}'\\); \\?>`));
         assert.doesNotMatch(
             index,
-            new RegExp(`<script type="application/json" id="i18n-data-${language}">\\s*<\\?!= include`)
+            new RegExp(`<script type="application/json" id="i18n-data-${language}">\\s*<\\?!= (?:lazyInclude|include)`)
         );
         const fallback = JSON.parse(fs.readFileSync(path.join(root, `${language}.json`), 'utf8'));
         for (const key of Object.keys(dictionaries[language]).filter(key =>

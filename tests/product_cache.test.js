@@ -47,10 +47,10 @@ function createContext(productRows, mappingRows) {
     return context;
 }
 
-test('product data cache is denied unless the device is activated', () => {
+test('product data cache is denied unless the WebID is activated', () => {
     const context = createContext([['Product Name English', 'Product ID'], ['Test product', 'SKU-1']]);
     context.quickappActivationHasActiveBinding_ = () => false;
-    assert.throws(() => context.getAllDataForCache('b'.repeat(64)), /ACTIVATION_REQUIRED/);
+    assert.throws(() => context.getAllDataForCache(`WEB-${'b'.repeat(16)}`), /ACTIVATION_REQUIRED/);
 });
 
 test('product cache includes every non-Cancel code beyond the former limit', () => {

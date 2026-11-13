@@ -45,10 +45,16 @@ class MockRange {
 }
 
 class MockSheet {
-    constructor(name) { this.name = name; this.rows = []; }
+    constructor(name, spreadsheet) { this.name = name; this.spreadsheet = spreadsheet; this.rows = []; }
     getLastRow() { return this.rows.length; }
     getLastColumn() { return Math.max(0, ...this.rows.map(row => row.length)); }
     getDataRange() { return this.getRange(1, 1, this.getLastRow(), this.getLastColumn()); }
+    getIndex() { return this.spreadsheet.order.indexOf(this.name) + 1; }
+    setIndex(index) {
+        const order = this.spreadsheet.order;
+        order.splice(order.indexOf(this.name), 1);
+        order.splice(Math.max(0, Math.min(order.length, index - 1)), 0, this.name);
+    }
     getRange(row, column, rowCount = 1, columnCount = 1) {
         return new MockRange(this, row, column, rowCount, columnCount);
     }
@@ -69,6 +75,9 @@ class MockSheet {
 class MockSpreadsheet {
     constructor() {
         this.sheets = new Map();
+        this.order = [];
+        this.id = 'erp-test-sheet';
+        this.insertSheet('FoodSafetyLog');
         const users = this.insertSheet('Users');
         users.appendRow(Array(37).fill('Column'));
         this.addUser('administrator', 'admin', '', 'ALL', 'SecureAdminPass!123');
@@ -89,20 +98,24 @@ class MockSpreadsheet {
         row[36] = allowedStores;
         this.getSheetByName('Users').appendRow(row);
     }
+    getId() { return this.id; }
+    getSheets() { return this.order.map(name => this.sheets.get(name)); }
     getSheetByName(name) { return this.sheets.get(name) || null; }
-    insertSheet(name) {
-        const sheet = new MockSheet(name);
+    insertSheet(name, index) {
+        const sheet = new MockSheet(name, this);
         this.sheets.set(name, sheet);
+        if (typeof index === 'number') this.order.splice(index, 0, name);
+        else this.order.push(name);
         return sheet;
     }
 }
 
 function createHarness() {
     const spreadsheet = new MockSpreadsheet();
-    const activationSpreadsheet = new MockSpreadsheet();
+    const activationSpreadsheet = spreadsheet;
+    const legacyActivationSpreadsheet = new MockSpreadsheet();
     const cache = new Map();
     const properties = new Map();
-    properties.set('QUICKAPP_ACTIVATION_SPREADSHEET_ID', 'activation-test-sheet');
     let uuid = 0;
     const context = {
         console,
@@ -176,7 +189,7 @@ function createHarness() {
         SpreadsheetApp: {
             getActiveSpreadsheet() { return spreadsheet; },
             openById(id) {
-                if (id === 'activation-test-sheet') return activationSpreadsheet;
+                if (id === 'legacy-activation-test-sheet') return legacyActivationSpreadsheet;
                 throw new Error('Spreadsheet not found');
             },
             flush() {}
@@ -188,7 +201,7 @@ function createHarness() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'dashboard_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
-    const deviceId = 'a'.repeat(64);
+    const deviceId = `WEB-${'a'.repeat(16)}`;
     const issuerCalls = [];
     context.UrlFetchApp = {
         fetch(url, options) {
@@ -230,6 +243,7 @@ function createHarness() {
         spreadsheet,
         activationSpreadsheet,
         properties,
+        legacyActivationSpreadsheet,
         deviceId,
         issuerCalls
     };
@@ -244,11 +258,13 @@ test('login upgrades a valid legacy password and rejects disabled accounts', () 
     assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
 });
 
-test('QuickApp activation validates with xpods.vn and stores a protected device binding', () => {
+test('QuickApp activation validates with xpods.vn and stores the key beside FoodSafetyLog', () => {
     const { context, activationSpreadsheet, deviceId, issuerCalls } = createHarness();
     const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
     assert.ok(activationSheet);
     assert.equal(activationSheet.rows.length, 2);
+    const sheetOrder = activationSpreadsheet.order;
+    assert.equal(sheetOrder[sheetOrder.indexOf('FoodSafetyLog') + 1], 'App_Activations');
     assert.deepEqual(issuerCalls.at(-1), {
         url: 'https://www.xpods.vn/api/validate-key.php',
         options: {
@@ -268,54 +284,148 @@ test('QuickApp activation validates with xpods.vn and stores a protected device 
     assert.equal(record[1], '');
     assert.equal(record[2], 'TEST-KEY-0001');
     assert.equal(record[6], 'ACTIVE');
+    assert.equal(record[8].toISOString(), status.expiry);
+    assert.ok(record[9] > 0);
 });
 
-test('QuickApp activation rejects issuer failures and key bindings to another device', () => {
+test('multiple unique keys add time once and are restored without re-entry', () => {
     const { context, activationSpreadsheet, deviceId } = createHarness();
+    const sheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const firstExpiry = context.quickappActivationGetCumulativeExpiry_(
+        context.quickappActivationFindAllByDevice_(sheet, deviceId)
+    );
+
+    const second = context.activateQuickapp('TEST-KEY-0002', deviceId);
+    assert.equal(second.success, true);
+    assert.equal(second.keyCount, 2);
+    assert.ok(Date.parse(second.expiry) > firstExpiry.getTime());
+    assert.equal(sheet.rows.length, 3);
+
+    const repeated = context.activateQuickapp('TEST-KEY-0002', deviceId);
+    assert.equal(repeated.success, true);
+    assert.equal(repeated.keyCount, 2);
+    assert.equal(repeated.expiry, second.expiry);
+    assert.equal(sheet.rows.length, 3);
+
+    const status = context.getQuickappActivationStatus(deviceId);
+    assert.equal(status.success, true);
+    assert.equal(status.activated, true);
+    assert.equal(status.keyCount, 2);
+    assert.equal(status.expiry, second.expiry);
+
+    context.UrlFetchApp.fetch = () => ({
+        getResponseCode() { return 200; },
+        getContentText() { return JSON.stringify({ success: false, message: 'Key expired' }); }
+    });
+    const accumulated = context.getQuickappActivationStatus(deviceId);
+    assert.equal(accumulated.success, true);
+    assert.equal(accumulated.activated, true);
+    assert.equal(accumulated.expiry, second.expiry);
+    assert.equal(accumulated.keyCount, 2);
+    assert.equal(context.quickappActivationHasActiveBinding_(deviceId), true);
+});
+
+test('activation storage migrates legacy key records into the ERP workbook', () => {
+    const { context, properties, spreadsheet, legacyActivationSpreadsheet } = createHarness();
+    const currentSheet = spreadsheet.getSheetByName('App_Activations');
+    currentSheet.rows[0] = [
+        'WebID', 'Username', 'License Key', 'Activated At', 'Expires At',
+        'Last Validated At', 'Status', 'Validator Message'
+    ];
+    currentSheet.rows[1] = currentSheet.rows[1].slice(0, 8);
+    properties.set('QUICKAPP_ACTIVATION_SPREADSHEET_ID', 'legacy-activation-test-sheet');
+    properties.delete('QUICKAPP_ACTIVATION_MIGRATION_DONE');
+    const oldSheet = legacyActivationSpreadsheet.insertSheet('App_Activations');
+    oldSheet.appendRow([
+        'WebID', 'Username', 'License Key', 'Activated At', 'Expires At',
+        'Last Validated At', 'Status', 'Validator Message'
+    ]);
+    oldSheet.appendRow([
+        `WEB-${'c'.repeat(16)}`, '', 'LEGACY-KEY-0001',
+        new Date('2026-01-01T00:00:00.000Z'), new Date('2099-12-31T23:59:59.000Z'),
+        new Date('2026-01-01T00:00:00.000Z'), 'ACTIVE', 'Key verified'
+    ]);
+
+    context.initializeQuickappActivationStorage();
+
+    const migrated = spreadsheet.getSheetByName('App_Activations');
+    assert.equal(migrated.rows.length, 3);
+    assert.equal(migrated.rows[0][8], 'Cumulative Expires At');
+    assert.equal(migrated.rows[0][9], 'Granted Days');
+    assert.equal(migrated.rows[1][2], 'TEST-KEY-0001');
+    assert.equal(migrated.rows[2][0], `WEB-${'c'.repeat(16)}`);
+    assert.equal(migrated.rows[2][2], 'LEGACY-KEY-0001');
+    assert.equal(migrated.rows[2][8].toISOString(), '2099-12-31T23:59:59.000Z');
+    assert.equal(properties.get('QUICKAPP_ACTIVATION_MIGRATION_DONE'), spreadsheet.getId());
+});
+
+test('QuickApp activation rejects issuer failures, non-WebID identifiers, and conflicting WebID bindings', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const otherWebId = `WEB-${'b'.repeat(16)}`;
     const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const legacyHardwareReject = context.activateQuickapp('TEST-KEY-0001', 'a'.repeat(64));
+    assert.equal(legacyHardwareReject.success, false);
+    assert.match(legacyHardwareReject.message, /WebID/);
+
     const originalFetch = context.UrlFetchApp.fetch;
     context.UrlFetchApp.fetch = () => ({
         getResponseCode() { return 200; },
         getContentText() { return JSON.stringify({ success: false, message: 'Key không hợp lệ' }); }
     });
-    const invalid = context.activateQuickapp('INVALID-KEY-123', 'b'.repeat(64));
+    const invalid = context.activateQuickapp('INVALID-KEY-123', otherWebId);
     assert.equal(invalid.success, false);
     assert.match(invalid.message, /Key không hợp lệ/);
     assert.equal(activationSheet.rows.length, 2);
 
     context.UrlFetchApp.fetch = originalFetch;
-    const conflict = context.activateQuickapp('TEST-KEY-0001', 'b'.repeat(64));
+    const conflict = context.activateQuickapp('TEST-KEY-0001', otherWebId);
     assert.equal(conflict.success, false);
-    assert.match(conflict.message, /thiết bị khác/);
+    assert.match(conflict.message, /WebID khác/);
     assert.equal(activationSheet.rows.length, 2);
     assert.equal(context.quickappActivationHasActiveBinding_(deviceId), true);
 });
 
 test('QuickApp activation fails closed on missing expiry and distinguishes temporary outages', () => {
     const { context, activationSpreadsheet, deviceId } = createHarness();
+    const otherWebId = `WEB-${'b'.repeat(16)}`;
     const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
     context.UrlFetchApp.fetch = () => ({
         getResponseCode() { return 200; },
         getContentText() { return JSON.stringify({ success: true, message: 'Key verified without expiry' }); }
     });
-    const missingExpiry = context.activateQuickapp('NO-EXPIRY-KEY', 'b'.repeat(64));
+    const missingExpiry = context.activateQuickapp('NO-EXPIRY-KEY', otherWebId);
     assert.equal(missingExpiry.success, false);
     assert.match(missingExpiry.message, /thời hạn hợp lệ/);
     assert.equal(activationSheet.rows.length, 2);
 
-    context.UrlFetchApp.fetch = () => { throw new Error('network unavailable'); };
-    const offline = context.activateQuickapp('OFFLINE-KEY-001', 'b'.repeat(64));
+    context.UrlFetchApp.fetch = () => { throw new Error('SSL Error for OFFLINE-KEY-001'); };
+    const offline = context.activateQuickapp('OFFLINE-KEY-001', otherWebId);
     assert.equal(offline.success, false);
     assert.equal(offline.temporaryFailure, true);
+    assert.equal(offline.diagnostic, 'SSL Error for ***');
+    assert.match(offline.message, /SSL Error for \*\*\*/);
+    assert.doesNotMatch(offline.message, /OFFLINE-KEY-001/);
     const existingDevice = context.getQuickappActivationStatus(deviceId);
     assert.equal(existingDevice.success, false);
     assert.equal(existingDevice.temporaryFailure, true);
     assert.equal(activationSheet.rows[1][6], 'ACTIVE');
+
+    context.UrlFetchApp.fetch = () => {
+        throw new Error('Bạn không có quyền thực hiện lệnh gọi UrlFetchApp.fetch. Các quyền cần có: https://www.googleapis.com/auth/script.external_request.');
+    };
+    const missingScope = context.activateQuickapp('OFFLINE-KEY-001', otherWebId);
+    assert.equal(missingScope.success, false);
+    assert.equal(missingScope.temporaryFailure, true);
+    assert.match(missingScope.message, /script\.external_request/);
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'appsscript.json'), 'utf8'));
+    assert.ok(Array.isArray(manifest.oauthScopes));
+    assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/script.external_request'));
 });
 
-test('login and authenticated purchase sessions require a matching active hardware binding', () => {
+test('login and authenticated purchase sessions require a matching active WebID binding', () => {
     const { context, activationSpreadsheet, deviceId } = createHarness();
-    const missingBindingLogin = context.loginUser('worker', 'legacyPassword', 'b'.repeat(64));
+    const missingBindingLogin = context.loginUser('worker', 'legacyPassword', `WEB-${'b'.repeat(16)}`);
     assert.equal(missingBindingLogin.success, false);
     assert.equal(missingBindingLogin.code, 'ACTIVATION_REQUIRED');
     assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, true);
@@ -324,6 +434,7 @@ test('login and authenticated purchase sessions require a matching active hardwa
     assert.equal(context.getPurchaseActor_(session).actor.username, 'administrator');
     const activationSheet = activationSpreadsheet.getSheetByName('App_Activations');
     activationSheet.rows[1][4] = new Date('2000-01-01T00:00:00.000Z');
+    activationSheet.rows[1][8] = new Date('2000-01-01T00:00:00.000Z');
     assert.equal(context.getPurchaseActor_(session).error.code, 'ACTIVATION_REQUIRED');
 });
 
@@ -346,7 +457,7 @@ test('login locks an account for five minutes after five incorrect passwords', (
     properties.set(failureKey, '5|' + (Date.now() - 1));
     assert.equal(context.loginUser('worker', 'legacyPassword').success, true);
     assert.equal(properties.has(failureKey), false);
-    assert.equal(properties.has('QUICKAPP_ACTIVATION_SPREADSHEET_ID'), true);
+    assert.equal(properties.get('QUICKAPP_ACTIVATION_MIGRATION_DONE'), 'erp-test-sheet');
 });
 
 test('successful login resets consecutive failures and prohibited password characters do not count', () => {

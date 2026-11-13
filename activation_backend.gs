@@ -1,19 +1,37 @@
 var QUICKAPP_ACTIVATION_SHEET_ = 'App_Activations';
 var QUICKAPP_ACTIVATION_HEADERS_ = [
-  'Device Fingerprint',
+  'WebID',
   'Username',
   'License Key',
   'Activated At',
   'Expires At',
   'Last Validated At',
   'Status',
-  'Validator Message'
+  'Validator Message',
+  'Cumulative Expires At',
+  'Granted Days'
 ];
+var QUICKAPP_ACTIVATION_LEGACY_HEADERS_ = QUICKAPP_ACTIVATION_HEADERS_.slice(0, 8);
 var QUICKAPP_LICENSE_VALIDATION_URL_ = 'https://www.xpods.vn/api/validate-key.php';
 
+/**
+ * Chạy hàm này MỘT LẦN trong trình soạn thảo Apps Script (bằng tài khoản chủ sở hữu)
+ * để cấp quyền script.external_request cho UrlFetchApp.
+ */
+function authorizeQuickappExternalRequest() {
+  var response = UrlFetchApp.fetch(QUICKAPP_LICENSE_VALIDATION_URL_, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({ key_value: 'AUTH-CHECK', hwid: 'WEB-0000000000000000', remaining_trial_days: 0, platform: 'web' }),
+    muteHttpExceptions: true
+  });
+  Logger.log('Đã cấp quyền kết nối ngoài. HTTP ' + response.getResponseCode());
+  return response.getResponseCode();
+}
+
 function quickappActivationNormalizeDeviceId_(deviceId) {
-  var normalized = String(deviceId || '').trim().toLowerCase();
-  return /^[a-f0-9]{64}$/.test(normalized) ? normalized : '';
+  var match = String(deviceId || '').trim().match(/^web-([a-f0-9]{16,64})$/i);
+  return match ? ('WEB-' + match[1].toLowerCase()) : '';
 }
 
 function quickappActivationParseExpiry_(value) {
@@ -42,88 +60,133 @@ function quickappActivationParseExpiry_(value) {
 }
 
 function quickappActivationGetSpreadsheet_() {
-  var properties = PropertiesService.getScriptProperties();
-  var spreadsheetId = properties.getProperty('QUICKAPP_ACTIVATION_SPREADSHEET_ID');
-  if (spreadsheetId) return SpreadsheetApp.openById(spreadsheetId);
-
-  if (typeof SpreadsheetApp.create !== 'function') {
-    throw new Error('QUICKAPP_ACTIVATION_SPREADSHEET_ID is not configured.');
+  if (typeof getPurchaseSpreadsheet_ === 'function') return getPurchaseSpreadsheet_();
+  if (typeof getMasterSpreadsheet === 'function') return getMasterSpreadsheet();
+  if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet()) {
+    return SpreadsheetApp.getActiveSpreadsheet();
   }
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    spreadsheetId = properties.getProperty('QUICKAPP_ACTIVATION_SPREADSHEET_ID');
-    if (spreadsheetId) return SpreadsheetApp.openById(spreadsheetId);
-    var spreadsheet = SpreadsheetApp.create('QuickApp License Activations');
-    properties.setProperty('QUICKAPP_ACTIVATION_SPREADSHEET_ID', spreadsheet.getId());
-    return spreadsheet;
-  } finally {
-    lock.releaseLock();
-  }
+  throw new Error('Không truy cập được workbook ERP để lưu key kích hoạt.');
 }
 
 function quickappActivationEnsureSheet_() {
   var spreadsheet = quickappActivationGetSpreadsheet_();
   var sheet = spreadsheet.getSheetByName(QUICKAPP_ACTIVATION_SHEET_);
   if (!sheet) {
-    var existingSheets = typeof spreadsheet.getSheets === 'function' ? spreadsheet.getSheets() : [];
-    if (existingSheets.length === 1 && typeof existingSheets[0].setName === 'function' &&
-        existingSheets[0].getLastRow() === 0) {
-      existingSheets[0].setName(QUICKAPP_ACTIVATION_SHEET_);
-      sheet = existingSheets[0];
-    } else {
-      try {
-        sheet = spreadsheet.insertSheet(QUICKAPP_ACTIVATION_SHEET_);
-      } catch (insertError) {
-        sheet = spreadsheet.getSheetByName(QUICKAPP_ACTIVATION_SHEET_);
-        if (!sheet) throw insertError;
-      }
+    sheet = spreadsheet.insertSheet(QUICKAPP_ACTIVATION_SHEET_);
+    var foodSafetySheet = spreadsheet.getSheetByName('FoodSafetyLog');
+    if (foodSafetySheet && typeof sheet.setIndex === 'function' &&
+        typeof foodSafetySheet.getIndex === 'function') {
+      sheet.setIndex(foodSafetySheet.getIndex() + 1);
     }
     sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_HEADERS_.length).setValues([QUICKAPP_ACTIVATION_HEADERS_]);
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
     if (typeof sheet.protect === 'function') {
       var protection = sheet.protect();
-      protection.setDescription('QuickApp license activation records');
+      protection.setDescription('QuickApp license activation records; contains product keys');
       protection.removeEditors(protection.getEditors());
       if (protection.canDomainEdit()) protection.setDomainEdit(false);
     }
-    return sheet;
-  }
-
-  if (sheet.getLastRow() === 0) {
+  } else if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_HEADERS_.length).setValues([QUICKAPP_ACTIVATION_HEADERS_]);
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
   } else {
-    var actualHeaders = sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues()[0];
-    for (var i = 0; i < QUICKAPP_ACTIVATION_HEADERS_.length; i++) {
-      if (String(actualHeaders[i] || '').trim() !== QUICKAPP_ACTIVATION_HEADERS_[i]) {
+    var actualHeaders = sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_LEGACY_HEADERS_.length).getValues()[0];
+    for (var i = 0; i < QUICKAPP_ACTIVATION_LEGACY_HEADERS_.length; i++) {
+      var actualHeader = String(actualHeaders[i] || '').trim();
+      if (i === 0 && (actualHeader === 'WebID' || actualHeader === 'Device Fingerprint')) continue;
+      if (actualHeader !== QUICKAPP_ACTIVATION_LEGACY_HEADERS_[i]) {
         throw new Error('SCHEMA_MISMATCH: Cấu trúc sheet App_Activations không hợp lệ.');
       }
     }
+    var extensionHeaders = sheet.getRange(1, 9, 1, 2).getValues()[0];
+    for (var extensionIndex = 0; extensionIndex < extensionHeaders.length; extensionIndex++) {
+      var extensionHeader = String(extensionHeaders[extensionIndex] || '').trim();
+      if (extensionHeader && extensionHeader !== QUICKAPP_ACTIVATION_HEADERS_[8 + extensionIndex]) {
+        throw new Error('SCHEMA_MISMATCH: Cấu trúc phần cộng dồn hạn trong App_Activations không hợp lệ.');
+      }
+    }
+    if (extensionHeaders.some(function (header, index) {
+      return String(header || '').trim() !== QUICKAPP_ACTIVATION_HEADERS_[8 + index];
+    })) {
+      sheet.getRange(1, 9, 1, 2).setValues([QUICKAPP_ACTIVATION_HEADERS_.slice(8)]);
+    }
   }
+  var foodSafetySheet = spreadsheet.getSheetByName('FoodSafetyLog');
+  if (foodSafetySheet && typeof sheet.setIndex === 'function' &&
+      typeof sheet.getIndex === 'function' && typeof foodSafetySheet.getIndex === 'function' &&
+      sheet.getIndex() !== foodSafetySheet.getIndex() + 1) {
+    var targetIndex = foodSafetySheet.getIndex() + 1;
+    if (sheet.getIndex() < foodSafetySheet.getIndex()) targetIndex -= 1;
+    sheet.setIndex(targetIndex);
+  }
+  quickappActivationMigrateLegacyRecords_(spreadsheet, sheet);
   return sheet;
+}
+
+function quickappActivationMigrateLegacyRecords_(spreadsheet, targetSheet) {
+  var properties = PropertiesService.getScriptProperties();
+  var targetId = typeof spreadsheet.getId === 'function' ? spreadsheet.getId() : '';
+  var completedTargetId = properties.getProperty('QUICKAPP_ACTIVATION_MIGRATION_DONE');
+  if (completedTargetId && completedTargetId === targetId) return;
+
+  var legacySpreadsheetId = properties.getProperty('QUICKAPP_ACTIVATION_SPREADSHEET_ID');
+  if (legacySpreadsheetId && typeof spreadsheet.getId === 'function' &&
+      legacySpreadsheetId !== spreadsheet.getId()) {
+    var legacySpreadsheet = SpreadsheetApp.openById(legacySpreadsheetId);
+    var legacySheet = legacySpreadsheet.getSheetByName(QUICKAPP_ACTIVATION_SHEET_);
+    if (legacySheet && legacySheet.getLastRow() > 1) {
+      var legacyRows = legacySheet.getRange(
+        2, 1, legacySheet.getLastRow() - 1, QUICKAPP_ACTIVATION_LEGACY_HEADERS_.length
+      ).getValues();
+      var knownKeys = {};
+      if (targetSheet.getLastRow() > 1) {
+        var currentRows = targetSheet.getRange(
+          2, 1, targetSheet.getLastRow() - 1, QUICKAPP_ACTIVATION_HEADERS_.length
+        ).getValues();
+        currentRows.forEach(function (row) {
+          knownKeys[String(row[0] || '').trim().toLowerCase() + '|' +
+            String(row[2] || '').trim().toUpperCase()] = true;
+        });
+      }
+      legacyRows.forEach(function (row) {
+        var webId = quickappActivationNormalizeDeviceId_(row[0]);
+        var key = String(row[2] || '').trim().toUpperCase();
+        if (!webId || !key || knownKeys[webId.toLowerCase() + '|' + key]) return;
+        var expiry = quickappActivationParseExpiry_(row[4]);
+        var activatedAt = quickappActivationParseExpiry_(row[3]);
+        var grantedDays = expiry && activatedAt
+          ? Math.max(0, Math.ceil((expiry.getTime() - activatedAt.getTime()) / 86400000))
+          : 0;
+        targetSheet.appendRow(row.concat([expiry || '', grantedDays]));
+        knownKeys[webId.toLowerCase() + '|' + key] = true;
+      });
+    }
+  }
+  properties.setProperty('QUICKAPP_ACTIVATION_MIGRATION_DONE', targetId || 'true');
 }
 
 function initializeQuickappActivationStorage() {
   try {
     quickappActivationEnsureSheet_();
-    return { success: true, message: 'Kho lưu trữ kích hoạt riêng tư đã sẵn sàng.' };
+    return { success: true, message: 'Sheet lưu key kích hoạt trong workbook ERP đã sẵn sàng.' };
   } catch (error) {
     Logger.log('Unable to initialize QuickApp activation storage: ' + String(error && error.message || error));
-    throw new Error('Không thể khởi tạo kho lưu trữ kích hoạt riêng tư.');
+    throw new Error('Không thể khởi tạo sheet key trong workbook ERP: ' +
+      String(error && error.message || error || 'Lỗi không xác định.'));
   }
 }
 
-function quickappActivationFindByDevice_(sheet, deviceId) {
+function quickappActivationFindAllByDevice_(sheet, deviceId) {
   var lastRow = sheet.getLastRow();
-  if (lastRow < 2) return null;
+  if (lastRow < 2) return [];
+  var target = String(deviceId || '').trim().toLowerCase();
   var rows = sheet.getRange(2, 1, lastRow - 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues();
-  for (var i = rows.length - 1; i >= 0; i--) {
-    if (String(rows[i][0] || '').trim().toLowerCase() === deviceId) {
-      return { row: rows[i], rowNumber: i + 2 };
+  return rows.reduce(function (matches, row, index) {
+    if (String(row[0] || '').trim().toLowerCase() === target) {
+      matches.push({ row: row, rowNumber: index + 2 });
     }
-  }
-  return null;
+    return matches;
+  }, []);
 }
 
 function quickappActivationValidateWithIssuer_(key, deviceId) {
@@ -134,6 +197,10 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
     var response = UrlFetchApp.fetch(QUICKAPP_LICENSE_VALIDATION_URL_, {
       method: 'post',
       contentType: 'application/json',
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      },
       payload: JSON.stringify({
         key_value: key,
         hwid: deviceId,
@@ -150,21 +217,21 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
       return {
         success: false,
         temporaryFailure: statusCode >= 500,
-        message: 'Máy chủ xpods.vn trả về dữ liệu xác thực không hợp lệ.'
+        message: 'Máy chủ Podsman Enterprise trả về dữ liệu xác thực không hợp lệ.'
       };
     }
     if (statusCode < 200 || statusCode >= 300) {
       return {
         success: false,
         temporaryFailure: statusCode >= 500,
-        message: String(data && data.message || 'Không thể xác thực key với xpods.vn.')
+        message: String(data && data.message || 'Không thể xác thực key với Podsman Enterprise.')
       };
     }
     if (!data || data.success !== true) {
       return {
         success: false,
         temporaryFailure: false,
-        message: String(data && data.message || 'Key không hợp lệ hoặc đã được gắn với thiết bị khác.')
+        message: String(data && data.message || 'Key không hợp lệ hoặc đã được gắn với WebID khác.')
       };
     }
     var expiry = quickappActivationParseExpiry_(data.expiry);
@@ -181,11 +248,25 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
       message: String(data.message || 'Key đã được xác thực.')
     };
   } catch (error) {
-    Logger.log('QuickApp license validation failed: ' + String(error && error.message || error));
+    var rawDetail = String(error && error.message || error || '').replace(/\s+/g, ' ').trim();
+    var detail = key ? rawDetail.split(key).join('***') : rawDetail;
+    if (detail.length > 180) detail = detail.slice(0, 177) + '...';
+    Logger.log('QuickApp license validation failed: ' + detail);
+    if (/script\.external_request|UrlFetchApp\.fetch|do not have permission|không có quyền/i.test(rawDetail)) {
+      return {
+        success: false,
+        temporaryFailure: true,
+        diagnostic: detail,
+        message: 'Apps Script chưa được cấp quyền kết nối ra ngoài (script.external_request). Chủ sở hữu script cần mở trình soạn thảo Apps Script, chạy lại một hàm để cấp quyền và cập nhật bản triển khai Web App.' +
+          (detail ? ' (' + detail + ')' : '')
+      };
+    }
     return {
       success: false,
       temporaryFailure: true,
-      message: 'Không thể kết nối máy chủ xpods.vn. Vui lòng kiểm tra mạng và thử lại.'
+      diagnostic: detail,
+      message: 'Không thể kết nối máy chủ Podsman Enterprise. Vui lòng kiểm tra mạng và thử lại.' +
+        (detail ? ' (' + detail + ')' : '')
     };
   }
 }
@@ -194,55 +275,136 @@ function quickappActivationHasActiveBinding_(deviceId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
   if (!normalizedDeviceId) return false;
   var sheet = quickappActivationEnsureSheet_();
-  var record = quickappActivationFindByDevice_(sheet, normalizedDeviceId);
-  if (!record || String(record.row[6] || '').trim() !== 'ACTIVE') return false;
-  var expiry = quickappActivationParseExpiry_(record.row[4]);
-  if (!expiry || expiry.getTime() <= Date.now()) return false;
-  return true;
+  var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
+  return records.some(function (record) {
+    var status = String(record.row[6] || '').trim();
+    if (status !== 'ACTIVE' && status !== 'EXPIRED') return false;
+    var expiry = quickappActivationParseExpiry_(record.row[8]) ||
+      quickappActivationParseExpiry_(record.row[4]);
+    return !!expiry && expiry.getTime() > Date.now();
+  });
+}
+
+function quickappActivationDaysRemaining_(expiry) {
+  var parsed = quickappActivationParseExpiry_(expiry);
+  return parsed ? Math.max(0, Math.ceil((parsed.getTime() - Date.now()) / 86400000)) : 0;
+}
+
+function quickappActivationFindKey_(sheet, deviceId, key) {
+  var rows = sheet.getLastRow() > 1
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues()
+    : [];
+  var normalizedDeviceId = String(deviceId || '').trim().toLowerCase();
+  var normalizedKey = String(key || '').trim().toUpperCase();
+  for (var i = rows.length - 1; i >= 0; i--) {
+    if (String(rows[i][0] || '').trim().toLowerCase() === normalizedDeviceId &&
+        String(rows[i][2] || '').trim().toUpperCase() === normalizedKey) {
+      return { row: rows[i], rowNumber: i + 2 };
+    }
+  }
+  return null;
+}
+
+function quickappActivationGetCumulativeExpiry_(records) {
+  var maximum = null;
+  records.forEach(function (record) {
+    var status = String(record.row[6] || '').trim();
+    if (status !== 'ACTIVE' && status !== 'EXPIRED') return;
+    var expiry = quickappActivationParseExpiry_(record.row[8]) ||
+      quickappActivationParseExpiry_(record.row[4]);
+    if (expiry && (!maximum || expiry.getTime() > maximum.getTime())) maximum = expiry;
+  });
+  return maximum;
 }
 
 function getQuickappActivationStatus(deviceId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
   if (!normalizedDeviceId) {
-    return { success: false, temporaryFailure: false, message: 'Không nhận được hardware ID hợp lệ từ ứng dụng desktop.' };
+    return { success: false, temporaryFailure: false, message: 'Không nhận được WebID hợp lệ từ trình duyệt.' };
   }
 
   var sheet;
-  var record;
+  var records;
   try {
     sheet = quickappActivationEnsureSheet_();
-    record = quickappActivationFindByDevice_(sheet, normalizedDeviceId);
+    records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
   } catch (error) {
     Logger.log('Unable to read QuickApp activation sheet: ' + String(error && error.message || error));
     return { success: false, temporaryFailure: true, message: 'Không thể đọc dữ liệu kích hoạt. Vui lòng thử lại khi có mạng.' };
   }
-  if (!record || String(record.row[6] || '').trim() !== 'ACTIVE') {
+  if (!records.length) {
     return { success: true, activated: false };
   }
 
-  var currentExpiry = quickappActivationParseExpiry_(record.row[4]);
-  if (!currentExpiry || currentExpiry.getTime() <= Date.now()) {
-    sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
+  var validCount = 0;
+  var temporaryFailure = null;
+  var now = new Date();
+  records.forEach(function (record) {
+    if (String(record.row[6] || '').trim() !== 'ACTIVE') return;
+    var cumulativeExpiry = quickappActivationParseExpiry_(record.row[8]) ||
+      quickappActivationParseExpiry_(record.row[4]);
+    if (!cumulativeExpiry || cumulativeExpiry.getTime() <= now.getTime()) {
+      sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
+      return;
+    }
+
+    var validation = quickappActivationValidateWithIssuer_(String(record.row[2] || ''), normalizedDeviceId);
+    if (!validation.success) {
+      if (validation.temporaryFailure) {
+        temporaryFailure = temporaryFailure || validation;
+        return;
+      }
+      var isExpired = /hết hạn|expired/i.test(validation.message || '');
+      sheet.getRange(record.rowNumber, 7).setValue(isExpired ? 'EXPIRED' : 'REVOKED');
+      sheet.getRange(record.rowNumber, 8).setValue(validation.message);
+      return;
+    }
+    validCount += 1;
+    sheet.getRange(record.rowNumber, 5).setValue(validation.expiry);
+    sheet.getRange(record.rowNumber, 6).setValue(now);
+    sheet.getRange(record.rowNumber, 8).setValue(validation.message);
+    if (!quickappActivationParseExpiry_(record.row[8])) {
+      sheet.getRange(record.rowNumber, 9).setValue(cumulativeExpiry);
+    }
+  });
+
+  var currentRecords = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
+  var aggregateExpiry = quickappActivationGetCumulativeExpiry_(currentRecords);
+  var creditedKeyCount = currentRecords.filter(function (record) {
+    var status = String(record.row[6] || '').trim();
+    var expiry = quickappActivationParseExpiry_(record.row[8]) ||
+      quickappActivationParseExpiry_(record.row[4]);
+    return (status === 'ACTIVE' || status === 'EXPIRED') &&
+      expiry && expiry.getTime() > now.getTime();
+  }).length;
+  if (validCount === 0) {
+    if (temporaryFailure) {
+      return {
+        success: false,
+        temporaryFailure: true,
+        diagnostic: temporaryFailure.diagnostic,
+        message: temporaryFailure.message
+      };
+    }
+    if (creditedKeyCount === 0 || !aggregateExpiry || aggregateExpiry.getTime() <= now.getTime()) {
+      return {
+        success: true,
+        activated: false,
+        requiresActivation: true,
+        message: 'Không còn key hợp lệ cho WebID này. Vui lòng nhập key còn hạn.'
+      };
+    }
+  }
+  if (!aggregateExpiry || aggregateExpiry.getTime() <= now.getTime()) {
     return { success: true, activated: false, requiresActivation: true, message: 'Key kích hoạt đã hết hạn.' };
   }
-  var validation = quickappActivationValidateWithIssuer_(String(record.row[2] || ''), normalizedDeviceId);
-  if (!validation.success) {
-    if (validation.temporaryFailure) {
-      return { success: false, temporaryFailure: true, message: validation.message };
-    }
-    sheet.getRange(record.rowNumber, 7).setValue('REVOKED');
-    sheet.getRange(record.rowNumber, 8).setValue(validation.message);
-    return { success: true, activated: false, requiresActivation: true, message: validation.message };
-  }
 
-  var now = new Date();
-  sheet.getRange(record.rowNumber, 5).setValue(validation.expiry);
-  sheet.getRange(record.rowNumber, 6).setValue(now);
-  sheet.getRange(record.rowNumber, 8).setValue(validation.message);
   return {
     success: true,
     activated: true,
-    expiry: validation.expiry.toISOString(),
+    expiry: aggregateExpiry.toISOString(),
+    daysRemaining: quickappActivationDaysRemaining_(aggregateExpiry),
+    keyCount: creditedKeyCount,
     serverCheckedAt: now.toISOString()
   };
 }
@@ -251,7 +413,7 @@ function activateQuickapp(licenseKey, deviceId) {
   var cleanKey = String(licenseKey || '').trim().toUpperCase();
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
   if (!normalizedDeviceId) {
-    return { success: false, message: 'Không nhận được hardware ID hợp lệ từ ứng dụng desktop.' };
+    return { success: false, message: 'Không nhận được WebID hợp lệ từ trình duyệt.' };
   }
   if (!/^[A-Z0-9][A-Z0-9-]{5,127}$/.test(cleanKey)) {
     return { success: false, message: 'Định dạng key không hợp lệ.' };
@@ -260,11 +422,18 @@ function activateQuickapp(licenseKey, deviceId) {
     quickappActivationEnsureSheet_();
   } catch (error) {
     Logger.log('Unable to initialize QuickApp activation storage: ' + String(error && error.message || error));
-    return { success: false, message: 'Không thể khởi tạo kho lưu trữ kích hoạt riêng tư.' };
+    return { success: false, message: 'Không thể khởi tạo sheet key trong workbook ERP.' };
   }
 
   var validation = quickappActivationValidateWithIssuer_(cleanKey, normalizedDeviceId);
-  if (!validation.success) return { success: false, message: validation.message, temporaryFailure: validation.temporaryFailure };
+  if (!validation.success) {
+    return {
+      success: false,
+      message: validation.message,
+      temporaryFailure: validation.temporaryFailure,
+      diagnostic: validation.diagnostic
+    };
+  }
 
   var lock = LockService.getScriptLock();
   try {
@@ -276,43 +445,178 @@ function activateQuickapp(licenseKey, deviceId) {
   try {
     var sheet = quickappActivationEnsureSheet_();
     var lastRow = sheet.getLastRow();
+    var sameDeviceRecords = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
+    var existingKeyRecord = quickappActivationFindKey_(sheet, normalizedDeviceId, cleanKey);
     if (lastRow >= 2) {
       var existingRows = sheet.getRange(2, 1, lastRow - 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues();
       for (var i = 0; i < existingRows.length; i++) {
-        var existingDevice = String(existingRows[i][0] || '').trim().toLowerCase();
+        var existingDevice = quickappActivationNormalizeDeviceId_(existingRows[i][0]);
         var existingKey = String(existingRows[i][2] || '').trim().toUpperCase();
         var existingStatus = String(existingRows[i][6] || '').trim();
-        if (existingKey === cleanKey && existingDevice !== normalizedDeviceId && existingStatus === 'ACTIVE') {
-          return { success: false, message: 'Key đang được gắn với một thiết bị khác. Vui lòng liên hệ xpods.vn để reset thiết bị cũ.' };
+        var existingExpiry = quickappActivationParseExpiry_(existingRows[i][8]) ||
+          quickappActivationParseExpiry_(existingRows[i][4]);
+        if (existingKey === cleanKey && existingDevice !== normalizedDeviceId &&
+            existingStatus === 'ACTIVE' && existingExpiry && existingExpiry.getTime() > Date.now()) {
+          return { success: false, message: 'Key đang được gắn với một WebID khác. Vui lòng liên hệ Podsman Enterprise để reset kích hoạt cũ.' };
         }
       }
     }
 
     var now = new Date();
+    var aggregateExpiry = quickappActivationGetCumulativeExpiry_(sameDeviceRecords);
+    var existingVendorExpiry = existingKeyRecord
+      ? quickappActivationParseExpiry_(existingKeyRecord.row[4])
+      : null;
+    var rawGrantMilliseconds = existingKeyRecord
+      ? (existingVendorExpiry
+        ? Math.max(0, validation.expiry.getTime() - existingVendorExpiry.getTime())
+        : Math.max(0, validation.expiry.getTime() - now.getTime()))
+      : Math.max(0, validation.expiry.getTime() - now.getTime());
+    var grantMilliseconds = existingKeyRecord && existingVendorExpiry
+      ? Math.floor(rawGrantMilliseconds / 86400000) * 86400000
+      : rawGrantMilliseconds;
+    var extensionBase = aggregateExpiry && aggregateExpiry.getTime() > now.getTime()
+      ? aggregateExpiry.getTime()
+      : now.getTime();
+    if (existingKeyRecord && grantMilliseconds === 0) {
+      var existingCumulativeExpiry = quickappActivationParseExpiry_(existingKeyRecord.row[8]) ||
+        quickappActivationParseExpiry_(existingKeyRecord.row[4]);
+      if (!aggregateExpiry || (existingCumulativeExpiry &&
+          existingCumulativeExpiry.getTime() > aggregateExpiry.getTime())) {
+        aggregateExpiry = existingCumulativeExpiry;
+      }
+    } else {
+      aggregateExpiry = new Date(extensionBase + grantMilliseconds);
+    }
+    if (!aggregateExpiry || aggregateExpiry.getTime() <= now.getTime()) {
+      return { success: false, message: 'Key không còn thời hạn để kích hoạt.' };
+    }
+    var grantedDays = Math.max(
+      Number(existingKeyRecord && existingKeyRecord.row[9] || 0),
+      Math.ceil(grantMilliseconds / 86400000)
+    );
     var row = [
       normalizedDeviceId,
       '',
       cleanKey,
-      now,
+      existingKeyRecord ? existingKeyRecord.row[3] : now,
       validation.expiry,
       now,
       'ACTIVE',
-      validation.message
+      validation.message,
+      aggregateExpiry,
+      grantedDays
     ];
-    var deviceRecord = quickappActivationFindByDevice_(sheet, normalizedDeviceId);
-    if (deviceRecord) {
-      sheet.getRange(deviceRecord.rowNumber, 1, 1, row.length).setValues([row]);
+    if (existingKeyRecord) {
+      sheet.getRange(existingKeyRecord.rowNumber, 1, 1, row.length).setValues([row]);
     } else {
       sheet.appendRow(row);
     }
+    var activeKeyCount = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId).filter(function (record) {
+      return String(record.row[6] || '').trim() === 'ACTIVE';
+    }).length;
     return {
       success: true,
-      expiry: validation.expiry.toISOString(),
+      expiry: aggregateExpiry.toISOString(),
+      daysRemaining: quickappActivationDaysRemaining_(aggregateExpiry),
+      keyCount: activeKeyCount,
       serverCheckedAt: now.toISOString()
     };
   } catch (error) {
     Logger.log('Unable to save QuickApp activation: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể lưu thông tin kích hoạt vào sheet. Vui lòng thử lại.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function quickappActivationFormatIso_(value) {
+  var parsed = quickappActivationParseExpiry_(value);
+  return parsed ? parsed.toISOString() : '';
+}
+
+function listQuickappActivations(token) {
+  if (typeof userAccessRequireAdmin_ === 'function') {
+    userAccessRequireAdmin_(token);
+  }
+  try {
+    var sheet = quickappActivationEnsureSheet_();
+    var lastRow = sheet.getLastRow();
+    var summary = { total: 0, active: 0, expired: 0, revoked: 0 };
+    var records = [];
+    if (lastRow >= 2) {
+      var rows = sheet.getRange(2, 1, lastRow - 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues();
+      for (var i = rows.length - 1; i >= 0; i--) {
+        var row = rows[i];
+        var webId = String(row[0] || '').trim();
+        if (!webId) continue;
+        var rawStatus = String(row[6] || '').trim().toUpperCase() || 'ACTIVE';
+        var issuerExpiry = quickappActivationParseExpiry_(row[4]);
+        var expiresDate = quickappActivationParseExpiry_(row[8]) || issuerExpiry;
+        var effectiveStatus = rawStatus;
+        if (rawStatus === 'ACTIVE' && (!expiresDate || expiresDate.getTime() <= Date.now())) {
+          effectiveStatus = 'EXPIRED';
+        }
+        summary.total += 1;
+        if (effectiveStatus === 'ACTIVE') summary.active += 1;
+        else if (effectiveStatus === 'EXPIRED') summary.expired += 1;
+        else summary.revoked += 1;
+        records.push({
+          webId: webId,
+          username: String(row[1] || '').trim(),
+          licenseKey: String(row[2] || '').trim(),
+          activatedAt: quickappActivationFormatIso_(row[3]),
+          expiresAt: expiresDate ? expiresDate.toISOString() : '',
+          issuerExpiresAt: issuerExpiry ? issuerExpiry.toISOString() : '',
+          daysRemaining: quickappActivationDaysRemaining_(expiresDate),
+          grantedDays: Number(row[9] || 0),
+          lastValidatedAt: quickappActivationFormatIso_(row[5]),
+          status: effectiveStatus,
+          validatorMessage: String(row[7] || '').trim()
+        });
+      }
+    }
+    return { success: true, records: records, summary: summary };
+  } catch (error) {
+    Logger.log('Unable to list QuickApp activations: ' + String(error && error.message || error));
+    return { success: false, message: 'Không thể tải danh sách key kích hoạt.' };
+  }
+}
+
+function updateQuickappActivationStatusAdmin(token, targetWebId, nextStatus) {
+  var actor = (typeof userAccessRequireAdmin_ === 'function') ? userAccessRequireAdmin_(token) : { username: 'admin' };
+  var normalizedDeviceId = quickappActivationNormalizeDeviceId_(targetWebId);
+  if (!normalizedDeviceId) {
+    return { success: false, message: 'WebID không hợp lệ.' };
+  }
+  var cleanStatus = String(nextStatus || '').trim().toUpperCase();
+  if (cleanStatus !== 'ACTIVE' && cleanStatus !== 'REVOKED') {
+    return { success: false, message: 'Trạng thái cập nhật không hợp lệ.' };
+  }
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (lockError) {
+    return { success: false, message: 'Hệ thống đang bận. Vui lòng thử lại.' };
+  }
+  try {
+    var sheet = quickappActivationEnsureSheet_();
+    var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
+    if (!records.length) {
+      return { success: false, message: 'Không tìm thấy bản ghi WebID trong kho lưu trữ.' };
+    }
+    var actorName = String(actor && actor.username || 'admin');
+    var note = cleanStatus === 'REVOKED'
+      ? ('Thu hồi bởi quản trị viên (' + actorName + ')')
+      : ('Kích hoạt lại bởi quản trị viên (' + actorName + ')');
+    records.forEach(function (record) {
+      sheet.getRange(record.rowNumber, 7).setValue(cleanStatus);
+      sheet.getRange(record.rowNumber, 8).setValue(note);
+    });
+    return { success: true, webId: normalizedDeviceId, status: cleanStatus, message: note };
+  } catch (error) {
+    Logger.log('Unable to update QuickApp activation status: ' + String(error && error.message || error));
+    return { success: false, message: 'Không thể cập nhật trạng thái WebID.' };
   } finally {
     lock.releaseLock();
   }

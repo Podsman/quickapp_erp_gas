@@ -77,6 +77,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     PRIMARY_MODALS: [
                         { id: 'settingsModal', title: 'Cấu Hình Hệ Thống (ERP Dynamic Core Settings)' },
+                        { id: 'softwareLicenseAdminModal', title: 'Kích Hoạt & Quản Trị Key Phần Mềm' },
                         { id: 'storeConfigManagementModal', title: 'Mạng Lưới Chi Nhánh & Kho Hàng ERP' },
                         { id: 'gsheetsSyncCenterModal', title: 'Trung Tâm Đồng Bộ Google Sheets & Cloud ERP' },
                         { id: 'backupRestoreModal', title: 'Trung Tâm Sao Lưu & Phục Hồi Hệ Thống' },
@@ -127,6 +128,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     // Phân cấp: Các Sub-Modal con hợp lệ được phép mở đè lên Modal cha
                     SUB_MODAL_PARENTS: {
                         'settingsModal': '*',              // Cho phép mở từ Dashboard hoặc bất kỳ đâu
+                        'softwareLicenseAdminModal': '*',  // Màn hình kích hoạt & quản trị key độc lập
                         'storeConfigManagementModal': '*', // Cho phép mở từ Dashboard hoặc bất kỳ đâu
                         'columnConfigModal': '*',          // Cho phép mở từ Dashboard, Settings hoặc bất kỳ đâu
                         'hubEmployeeManagementModal': '*', // Cho phép mở từ Dashboard hoặc bất kỳ đâu
@@ -327,65 +329,72 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 });
 
                 // --- KHỞI TẠO ỨNG DỤNG ---
+                let quickappBootedAfterActivation = false;
                 window.onload = async () => {
+                    const bootQuickapp = () => {
+                        if (quickappBootedAfterActivation) return;
+                        quickappBootedAfterActivation = true;
+                        // 1. Khôi phục phiên làm việc
+                        checkSession();
+                        if (typeof loadLoginUserOptions === 'function') {
+                            loadLoginUserOptions();
+                        }
+
+                        // 2. Tải dữ liệu hàng hóa
+                        if (typeof loadDataWithCache === 'function') {
+                            loadDataWithCache();
+                        } else if (typeof google !== 'undefined' && google.script && google.script.run) {
+                            google.script.run.withSuccessHandler(d => {
+                                if (d && Array.isArray(d)) {
+                                    productCache = d;
+                                    localProductCache = d;
+                                    window.productCache = d;
+                                    window.localProductCache = d;
+                                }
+                                isDataReady = true;
+                            }).getAllDataForCache(window.quickappDeviceWebId || '');
+                        } else {
+                            isDataReady = true;
+                        }
+
+                        // 3. Khôi phục giao diện
+                        loadSavedTheme();
+                        loadSidebarState();
+
+                        // 4. Khởi tạo tính năng Đa Báo Giá
+                        if (typeof initSessions === 'function') initSessions();
+
+                        const storedUser = localStorage.getItem('currentUser');
+                        const activeToken = sessionStorage.getItem('purchaseSession');
+                        if (storedUser) {
+                            if (typeof updateHubUserStoreUI === 'function') {
+                                updateHubUserStoreUI();
+                            }
+                            if (typeof window.syncRposUserDropdownUI === 'function') {
+                                window.syncRposUserDropdownUI();
+                            }
+                            if (activeToken && typeof google !== 'undefined' && google.script && google.script.run &&
+                                typeof google.script.run.getUserStoreDetails === 'function') {
+                                google.script.run
+                                    .withSuccessHandler(details => {
+                                        if (!details || !details.username) return;
+                                        if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(details);
+                                        if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
+                                    })
+                                    .withFailureHandler(error => console.error('Unable to refresh current user profile:', error))
+                                    .getUserStoreDetails(activeToken);
+                            }
+                            if (typeof loadStoreConfigJS === 'function') {
+                                loadStoreConfigJS();
+                            }
+                        }
+                    };
+                    window.startQuickappAfterActivation = bootQuickapp;
                     if (typeof window.initializeQuickappActivation !== 'function' ||
                         !(await window.initializeQuickappActivation())) {
                         return;
                     }
-                    // 1. Khôi phục phiên làm việc
-                    checkSession();
-                    if (typeof loadLoginUserOptions === 'function') {
-                        loadLoginUserOptions();
-                    }
-
-                    // 2. Tải dữ liệu hàng hóa
-                    if (typeof loadDataWithCache === 'function') {
-                        loadDataWithCache();
-                    } else if (typeof google !== 'undefined' && google.script && google.script.run) {
-                        google.script.run.withSuccessHandler(d => {
-                            if (d && Array.isArray(d)) {
-                                productCache = d;
-                                localProductCache = d;
-                                window.productCache = d;
-                                window.localProductCache = d;
-                            }
-                            isDataReady = true;
-                        }).getAllDataForCache(window.quickappDeviceFingerprint || '');
-                    } else {
-                        isDataReady = true;
-                    }
-
-                    // 3. Khôi phục giao diện
-                    loadSavedTheme();
-                    loadSidebarState();
-
-                    // 4. Khởi tạo tính năng Đa Báo Giá
-                    if (typeof initSessions === 'function') initSessions();
-
-                    const storedUser = localStorage.getItem('currentUser');
-                    const activeToken = sessionStorage.getItem('purchaseSession');
-                    if (storedUser) {
-                        if (typeof updateHubUserStoreUI === 'function') {
-                            updateHubUserStoreUI();
-                        }
-                        if (typeof window.syncRposUserDropdownUI === 'function') {
-                            window.syncRposUserDropdownUI();
-                        }
-                        if (activeToken && typeof google !== 'undefined' && google.script && google.script.run &&
-                            typeof google.script.run.getUserStoreDetails === 'function') {
-                            google.script.run
-                                .withSuccessHandler(details => {
-                                    if (!details || !details.username) return;
-                                    if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(details);
-                                    if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
-                                })
-                                .withFailureHandler(error => console.error('Unable to refresh current user profile:', error))
-                                .getUserStoreDetails(activeToken);
-                        }
-                        if (typeof loadStoreConfigJS === 'function') {
-                            loadStoreConfigJS();
-                        }
-                    }
+                    bootQuickapp();
                 };
 
                 // 3. Khôi phục giao diện người dùng
@@ -1159,7 +1168,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     }
                                     if (dataStatusLayer) dataStatusLayer.style.display = 'none';
                                 })
-                                .getAllDataForCache(window.quickappDeviceFingerprint || '');
+                                .getAllDataForCache(window.quickappDeviceWebId || '');
                         } else {
                             window._isFetchingProductCache = false;
                             // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
@@ -1302,6 +1311,218 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     document.addEventListener('DOMContentLoaded', autoAdjustHubSidebarOnResize);
                 } else {
                     autoAdjustHubSidebarOnResize();
+                }
+
+                // ============================================================================
+                // LAZY MODAL MANAGER (Nạp các modal nghiệp vụ theo nhu cầu)
+                // ============================================================================
+                const LAZY_MODAL_REGISTRY = {
+                    modal_lounge: { sentinelId: 'loungeWorkspaceLayer' },
+                    modal_sales: { sentinelId: 'salesCustomersModal' },
+                    modal_purchase: { sentinelId: 'purchaseVoucherListView' },
+                    modal_employee: { sentinelId: 'hubEmployeeManagementModal' },
+                    modal_settings: { sentinelId: 'settingsModal' },
+                    modal_detention: { sentinelId: 'detentionWorkspaceLayer' },
+                    modal_accounting: { sentinelId: 'accountingCashBookModal' },
+                    modal_reports: { sentinelId: 'reportsTimeRevenueModal' },
+                    modal_released_products: { sentinelId: 'releasedProductsDashboardModal' },
+                    modal_warehouse: { sentinelId: 'warehouseVoucherModal' },
+                    modal_promotions: { sentinelId: 'promotionsPriceListModal' }
+                };
+
+                const LAZY_MODAL_OPENERS = {
+                    modal_lounge: [
+                        'openAddFoodSafetyStep1Modal', 'openAddFoodSafetyStep2Modal', 'openFoodSafetyChefConfig',
+                        'openLoungeFoodSafetyInventoryWorkspace', 'openLoungeHubModal', 'openLoungeInventoryEdit',
+                        'openLoungeMovementCsvConfig', 'openLoungeRecipeDetail', 'openLoungeRecipeForm',
+                        'openLoungeSOPHistoryModal', 'openLoungeTableMapModal', 'openLoungeTransferModal',
+                        'openLoungeWorkspace', 'showLoungeScreen'
+                    ],
+                    modal_sales: [
+                        'openAddCustomerModal', 'openCreateBlanketOrderModal', 'openCreateConsignmentModal',
+                        'openCreateContractModal', 'openCreateRebateModal', 'openCreateRmaModal',
+                        'openCreateSalesOrderModal', 'openCreateSalesReturnModal', 'openCreateVoucherModal',
+                        'openQuickappModalById', 'openSalesArAgingModal', 'openSalesBlanketOrdersModal',
+                        'openSalesChartsModal', 'openSalesConsignmentModal', 'openSalesContractsModal',
+                        'openSalesCreditApprovalModal', 'openSalesCustomersModal', 'openSalesDomRoutingModal',
+                        'openSalesModal', 'openSalesOrdersModal', 'openSalesOtherToolsModal',
+                        'openSalesPromoEngineModal', 'openSalesRebateModal', 'openSalesReturnsModal', 'openSalesRmaModal'
+                    ],
+                    modal_purchase: [
+                        'openAddVendorModal', 'openApAgingModal', 'openCreatePurchaseOrderModal',
+                        'openDeleteVendorQuoteConfirm', 'openEditPurchaseOrderModal', 'openMinMaxNetReqModal',
+                        'openMinMaxOrderModal', 'openPurchaseOrderListView', 'openPurchaseOrderModal',
+                        'openPurchaseReceiptModal', 'openQuoteBatchSkuModal', 'openReceivingScheduleModal',
+                        'openVendorDeleteConfirm', 'openVendorDirectoryModal', 'openVendorQuoteFormModal', 'openVendorQuotesModal'
+                    ],
+                    modal_employee: [
+                        'openAddNewEmployeeModal', 'openEditEmployeeModal', 'openEmployeeManagementModal',
+                        'openEmployeeShiftModal', 'openPaySlipModal', 'openPayrollModal'
+                    ],
+                    modal_settings: [
+                        'openAuditLogModal', 'openBackupRestoreModal', 'openBranchEditorModal',
+                        'openColumnConfigModal', 'openDiscountModal', 'openGSheetsSyncModal',
+                        'openI18nAddModal', 'openI18nEditModal', 'openSettings', 'openStoreConfigModal'
+                    ],
+                    modal_detention: ['openDetentionDb', 'openDetentionReportWorkspace'],
+                    modal_accounting: [
+                        'openAccountingBankStatementModal', 'openAccountingCashBookModal', 'openAccountingDailyFinancialsModal',
+                        'openAccountingModal', 'openAccountingPaymentsModal', 'openAccountingReceiptsModal',
+                        'openAccountingShiftReconcileModal', 'openAccountingSubmodal', 'openCreateBankTransModal',
+                        'openCreatePaymentModal', 'openCreateReceiptFromCashBook', 'openCreateReceiptModal', 'openCreateShiftReconcileModal'
+                    ],
+                    modal_reports: [
+                        'openFinancialBalanceSheetModal', 'openFinancialCashFlowModal', 'openFinancialPnlModal',
+                        'openFinancialTrialBalanceModal', 'openReportsBranchComparisonModal', 'openReportsDebtAgingModal',
+                        'openReportsGrossMarginModal', 'openReportsInventoryTurnoverModal', 'openReportsModal',
+                        'openReportsOmnichannelModal', 'openReportsSlowInventoryModal', 'openReportsTimeRevenueModal',
+                        'openReportsTopProductsModal', 'openTaxCitReportModal', 'openTaxTreasuryLedgerModal',
+                        'openTaxVatDeclarationModal', 'openTaxVatLedgerModal'
+                    ],
+                    modal_released_products: [
+                        'openReleasedProductDetailModal', 'openReleasedProductEditModal', 'openReleasedProductsDashboard'
+                    ],
+                    modal_warehouse: [
+                        'openCreateVoucherFromList', 'openHamperModal', 'openInventoryReportDesktop',
+                        'openMovementModal', 'openOrderReservationModal', 'openPartnerSelectModal',
+                        'openQuickAddPartnerModal', 'openSafetyModal', 'openStockTakeModal',
+                        'openWarehouseVoucherListView', 'openWarehouseVoucherModal'
+                    ],
+                    modal_promotions: [
+                        'openCreatePromotionWizardModal', 'openFlashSaleEditorModal', 'openGiftComboEditorModal',
+                        'openPromotionsFlashSaleModal', 'openPromotionsGiftCombosModal', 'openPromotionsModal',
+                        'openPromotionsPriceListModal', 'openPromotionsRoiModal', 'openPromotionsVipPointsModal',
+                        'openPromotionsVouchersModal', 'openRoiEditorModal', 'openVipTierEditorModal'
+                    ]
+                };
+
+                const _pendingModalLoads = {};
+
+                function injectLazyModalHtml(modalKey, html) {
+                    const reg = LAZY_MODAL_REGISTRY[modalKey];
+                    if (!reg || !html) return false;
+                    if (document.getElementById(reg.sentinelId)) return true;
+
+                    let host = document.getElementById('lazy-modal-host');
+                    if (!host) {
+                        host = document.createElement('div');
+                        host.id = 'lazy-modal-host';
+                        document.body.appendChild(host);
+                    }
+                    const wrapper = document.createElement('div');
+                    wrapper.dataset.lazyModal = modalKey;
+                    wrapper.innerHTML = html;
+                    host.appendChild(wrapper);
+
+                    if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                        i18n.applyTranslations(wrapper);
+                    }
+                    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                        window.dispatchEvent(new CustomEvent('quickapp:modal-loaded', { detail: { modalKey } }));
+                    }
+                    return true;
+                }
+
+                window.ensureModalLoaded = function (modalKey, callback) {
+                    const reg = LAZY_MODAL_REGISTRY[modalKey];
+                    if (!reg) {
+                        if (typeof callback === 'function') callback();
+                        return Promise.resolve(true);
+                    }
+                    if (document.getElementById(reg.sentinelId)) {
+                        if (typeof callback === 'function') callback();
+                        return Promise.resolve(true);
+                    }
+
+                    const cacheKey = `quickapp_modal_html_v1_${modalKey}`;
+                    try {
+                        if (typeof sessionStorage !== 'undefined') {
+                            const cached = sessionStorage.getItem(cacheKey);
+                            if (cached) {
+                                injectLazyModalHtml(modalKey, cached);
+                                if (typeof callback === 'function') callback();
+                                return Promise.resolve(true);
+                            }
+                        }
+                    } catch (e) { /* ignore sessionStorage errors */ }
+
+                    let loader = _pendingModalLoads[modalKey];
+                    if (!loader) {
+                        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                            console.warn(`[LazyModal] Không tìm thấy DOM hoặc GAS backend để nạp ${modalKey}`);
+                            return Promise.resolve(false);
+                        }
+                        loader = new Promise((resolve) => {
+                            let settled = false;
+                            const loadTimeout = setTimeout(() => {
+                                if (settled) return;
+                                settled = true;
+                                console.warn(`[LazyModal] Timeout nạp ${modalKey}`);
+                                if (typeof showToast === 'function') {
+                                    showToast(`Kết nối máy chủ chậm khi nạp giao diện (${modalKey}). Vui lòng kiểm tra mạng và thử lại.`, 'error');
+                                }
+                                resolve(false);
+                            }, 20000);
+                            google.script.run
+                                .withSuccessHandler((html) => {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(loadTimeout);
+                                    const ok = injectLazyModalHtml(modalKey, html);
+                                    if (ok && typeof sessionStorage !== 'undefined') {
+                                        try {
+                                            sessionStorage.setItem(cacheKey, html);
+                                        } catch (e) { /* ignore storage quota errors */ }
+                                    }
+                                    resolve(ok);
+                                })
+                                .withFailureHandler((err) => {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(loadTimeout);
+                                    console.error(`[LazyModal] Lỗi nạp ${modalKey}:`, err);
+                                    if (typeof showToast === 'function') {
+                                        showToast(`Không thể nạp giao diện (${modalKey}). Vui lòng thử lại.`, 'error');
+                                    }
+                                    resolve(false);
+                                })
+                                .getModalPartial(modalKey);
+                        }).finally(() => {
+                            delete _pendingModalLoads[modalKey];
+                        });
+                        _pendingModalLoads[modalKey] = loader;
+                    }
+
+                    return loader.then((ok) => {
+                        if (ok && typeof callback === 'function') callback();
+                        return ok;
+                    });
+                };
+
+                window.LAZY_MODAL_REGISTRY = LAZY_MODAL_REGISTRY;
+                window.LAZY_MODAL_OPENERS = LAZY_MODAL_OPENERS;
+                window.installLazyModalWrappers = function () {
+                    Object.entries(LAZY_MODAL_OPENERS).forEach(([modalKey, fnNames]) => {
+                        const reg = LAZY_MODAL_REGISTRY[modalKey];
+                        fnNames.forEach((fnName) => {
+                            const orig = window[fnName];
+                            if (typeof orig !== 'function' || orig.__isLazyModalWrapper) return;
+                            const wrapped = function (...args) {
+                                if (!reg || document.getElementById(reg.sentinelId)) {
+                                    return orig.apply(this, args);
+                                }
+                                return window.ensureModalLoaded(modalKey, () => orig.apply(this, args));
+                            };
+                            wrapped.__isLazyModalWrapper = true;
+                            window[fnName] = wrapped;
+                        });
+                    });
+                };
+
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', window.installLazyModalWrappers);
+                } else {
+                    window.installLazyModalWrappers();
                 }
 
                 //# sourceURL=js_core.js

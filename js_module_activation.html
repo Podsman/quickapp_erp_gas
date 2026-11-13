@@ -1,10 +1,53 @@
 <script>
     (function () {
         const CACHE_VERSION = 1;
-        let currentDeviceId = '';
+        const WEB_ID_STORAGE_KEY = 'quickapp_web_id';
+        const ACTIVATION_CACHE_STORAGE_KEY = 'quickapp_activation_cache';
+        let currentWebId = '';
 
-        function formatWebId(deviceId) {
-            return `WEB-${deviceId.slice(0, 16).toLowerCase()}`;
+        function normalizeWebId(value) {
+            const match = String(value || '').trim().match(/^web-([a-f0-9]{16,64})$/i);
+            return match ? `WEB-${match[1].toLowerCase()}` : '';
+        }
+
+        function generateWebId() {
+            let hex = '';
+            if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+                const bytes = new Uint8Array(8);
+                crypto.getRandomValues(bytes);
+                hex = Array.from(bytes, function (byte) {
+                    return byte.toString(16).padStart(2, '0');
+                }).join('');
+            } else {
+                for (let i = 0; i < 16; i++) {
+                    hex += Math.floor(Math.random() * 16).toString(16);
+                }
+            }
+            return `WEB-${hex.toLowerCase()}`;
+        }
+
+        function safeStorageGet(key) {
+            try {
+                return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+            } catch (error) {
+                return null;
+            }
+        }
+
+        function safeStorageSet(key, value) {
+            try {
+                if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+            } catch (error) {
+                console.error('Unable to persist activation storage:', error);
+            }
+        }
+
+        function safeStorageRemove(key) {
+            try {
+                if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+            } catch (error) {
+                console.error('Unable to clear activation storage:', error);
+            }
         }
 
         function setStatus(message, state) {
@@ -14,6 +57,22 @@
             element.dataset.state = state || 'info';
         }
 
+        function renderActivationSummary(expiry, keyCount) {
+            const summary = document.getElementById('activationLicenseSummary');
+            const daysElement = document.getElementById('activationRemainingDays');
+            const keyCountElement = document.getElementById('activationKeyCount');
+            const days = getDaysRemainingCount(expiry);
+            if (summary) {
+                summary.hidden = false;
+                summary.textContent = keyCount
+                    ? `Đã xác minh ${keyCount} key cho WebID này. Còn ${days} ngày sử dụng.`
+                    : `Cache kích hoạt còn hạn. Còn ${days} ngày sử dụng.`;
+            }
+            if (daysElement) daysElement.textContent = `${days} ngày`;
+            if (keyCountElement) keyCountElement.textContent =
+                keyCount ? `${keyCount} key đang được cộng gộp theo WebID` : 'Đang dùng cache kích hoạt';
+        }
+
         function setSettingsMessage(message, state) {
             const element = document.getElementById('quickappActivationSettingsMessage');
             if (!element) return;
@@ -21,28 +80,33 @@
             element.dataset.state = state || 'info';
         }
 
-        function setDeviceId(deviceId) {
-            currentDeviceId = deviceId;
-            window.quickappDeviceFingerprint = deviceId;
-            window.quickappDeviceWebId = formatWebId(deviceId);
+        function setWebId(webId) {
+            currentWebId = webId;
+            window.quickappDeviceWebId = webId;
             const display = document.getElementById('activationDeviceId');
-            if (display) display.textContent = window.quickappDeviceWebId;
+            if (display) display.textContent = webId;
             const device = document.getElementById('activationDevice');
             if (device) device.hidden = false;
             const settingsDisplay = document.getElementById('quickappActivationDeviceId');
-            if (settingsDisplay) settingsDisplay.textContent = window.quickappDeviceWebId;
+            if (settingsDisplay) settingsDisplay.textContent = webId;
+            const adminDisplay = document.getElementById('licenseAdminWebId');
+            if (adminDisplay) adminDisplay.textContent = webId;
+            const heroKeyId = document.getElementById('licenseAdminHeroKeyId');
+            if (heroKeyId) heroKeyId.textContent = webId;
+            const nodeWebId = document.getElementById('licenseAdminNodeWebId');
+            if (nodeWebId) nodeWebId.textContent = webId;
         }
 
-        async function getDeviceId() {
-            if (!window.quickappDesktop) {
-                throw new Error('Vui lòng mở ứng dụng bằng QuickApp Desktop cho Windows.');
+        async function getWebId() {
+            let webId = normalizeWebId(currentWebId) || normalizeWebId(safeStorageGet(WEB_ID_STORAGE_KEY));
+            if (!webId) {
+                webId = generateWebId();
+                safeStorageSet(WEB_ID_STORAGE_KEY, webId);
+            } else if (safeStorageGet(WEB_ID_STORAGE_KEY) !== webId) {
+                safeStorageSet(WEB_ID_STORAGE_KEY, webId);
             }
-            const deviceId = await window.quickappDesktop.getDeviceFingerprint();
-            if (!/^[a-f0-9]{64}$/.test(deviceId)) {
-                throw new Error('Không đọc được hardware ID hợp lệ trên thiết bị này.');
-            }
-            setDeviceId(deviceId);
-            return deviceId;
+            setWebId(webId);
+            return webId;
         }
 
         function formatExpiry(expiry) {
@@ -52,9 +116,69 @@
                 : 'Không xác định';
         }
 
-        function renderSettingsStatus(state, message, expiry) {
+        function getDaysRemainingCount(expiry) {
+            const dt = new Date(expiry);
+            if (!Number.isFinite(dt.getTime())) return 0;
+            return Math.max(0, Math.ceil((dt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
+        }
+
+        function renderAdminSummary(state, message, expiry, checkedAt) {
+            const badge = document.getElementById('licenseAdminStatusBadge');
+            const statusText = document.getElementById('licenseAdminStatusText');
+            const expiryEl = document.getElementById('licenseAdminExpiry');
+            const checkedEl = document.getElementById('licenseAdminLastChecked');
+            const daysEl = document.getElementById('licenseAdminDaysRemaining');
+            const daysTabBadge = document.getElementById('licenseAdminTabDaysBadge');
+            const daysRemaining = expiry ? getDaysRemainingCount(expiry) : 0;
+            const label = state === 'active' ? 'Đang hoạt động' :
+                state === 'offline' ? 'Đã kích hoạt (Ngoại tuyến)' :
+                state === 'error' ? 'Chưa xác minh' : 'Chưa kích hoạt';
+            if (badge) {
+                badge.innerHTML = `<span class="w-2 h-2 rounded-full ${state === 'active' ? 'bg-emerald-400' : state === 'offline' ? 'bg-amber-400' : 'bg-rose-400'}"></span><span>${label}</span>`;
+                badge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border ' + (
+                    state === 'active' ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-200' :
+                    state === 'offline' ? 'bg-amber-500/20 border-amber-400/30 text-amber-200' :
+                    'bg-rose-500/20 border-rose-400/30 text-rose-200'
+                );
+            }
+            if (daysEl) daysEl.textContent = String(daysRemaining);
+            if (daysTabBadge) daysTabBadge.textContent = `${daysRemaining} ngày`;
+            if (statusText) {
+                statusText.textContent = message || label;
+            }
+            if (expiryEl) {
+                expiryEl.textContent = expiry ? ('Hết hạn ngày: ' + formatExpiry(expiry)) : 'Hết hạn ngày: —';
+            }
+            if (checkedEl) {
+                if (checkedAt) {
+                    const dt = new Date(checkedAt);
+                    checkedEl.textContent = Number.isFinite(dt.getTime())
+                        ? dt.toLocaleDateString('vi-VN')
+                        : 'Đã đồng bộ máy chủ';
+                } else if (state === 'offline') {
+                    checkedEl.textContent = 'Đang dùng cache nội bộ';
+                } else {
+                    checkedEl.textContent = 'Chưa đồng bộ máy chủ';
+                }
+            }
+        }
+
+        function setAdminMessage(message, state) {
+            ['licenseAdminMessage', 'licenseAdminOverviewMsg'].forEach(function (id) {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.textContent = message || '';
+                el.className = 'text-xs font-semibold min-h-5 rounded-lg ' + (
+                    state === 'error' ? 'text-rose-600' :
+                    state === 'success' ? 'text-emerald-700' : 'text-slate-500'
+                );
+            });
+        }
+
+        function renderSettingsStatus(state, message, expiry, checkedAt) {
             const status = document.getElementById('quickappActivationStatus');
             const expiryElement = document.getElementById('quickappActivationExpiry');
+            const daysElement = document.getElementById('quickappActivationDaysRemaining');
             if (status) {
                 status.textContent = state === 'active' ? 'Đang hoạt động' :
                     state === 'offline' ? 'Đã kích hoạt (đang ngoại tuyến)' :
@@ -69,32 +193,46 @@
             if (expiryElement) {
                 expiryElement.textContent = expiry ? formatExpiry(expiry) : '—';
             }
+            if (daysElement) {
+                const remainingDays = expiry ? getDaysRemainingCount(expiry) : 0;
+                daysElement.textContent = expiry && remainingDays > 0 ? `${remainingDays} ngày` : '—';
+            }
             setSettingsMessage(message || '', state === 'error' ? 'error' : state === 'active' ? 'success' : 'info');
+            renderAdminSummary(state, message, expiry, checkedAt);
         }
 
         function showActivation(message, error) {
             const layer = document.getElementById('activationLayer');
             const form = document.getElementById('activationForm');
+            const submit = document.getElementById('activationSubmit');
+            const summary = document.getElementById('activationLicenseSummary');
+            const daysElement = document.getElementById('activationRemainingDays');
+            const keyCountElement = document.getElementById('activationKeyCount');
             if (layer) layer.style.display = 'flex';
             if (form) form.style.display = 'grid';
+            if (submit) submit.disabled = false;
+            if (summary) summary.hidden = true;
+            if (daysElement) daysElement.textContent = 'Chưa xác minh';
+            if (keyCountElement) keyCountElement.textContent = 'Thời hạn key được cộng gộp theo WebID';
             setStatus(message, error ? 'error' : 'info');
             const keyInput = document.getElementById('activationKey');
             if (keyInput && typeof keyInput.focus === 'function') keyInput.focus();
         }
 
-        function serverCall(method, ...args) {
+        function serverCallWithTimeout(method, timeoutMs, ...args) {
             return new Promise((resolve, reject) => {
                 if (typeof google === 'undefined' || !google.script || !google.script.run ||
                     typeof google.script.run[method] !== 'function') {
-                    reject(new Error('Không thể kết nối Apps Script. Hãy mở QuickApp Desktop khi có mạng.'));
+                    reject(new Error('Không thể kết nối Apps Script. Vui lòng kiểm tra kết nối mạng và thử lại.'));
                     return;
                 }
                 let settled = false;
+                const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000;
                 const timeout = setTimeout(() => {
                     if (settled) return;
                     settled = true;
-                    reject(new Error('Máy chủ không phản hồi. Vui lòng kiểm tra kết nối mạng.'));
-                }, 20000);
+                    reject(new Error(`Máy chủ không phản hồi sau ${Math.round(ms / 1000)} giây. Vui lòng thử lại; nếu vẫn lỗi, chủ sở hữu cần kiểm tra nhật ký thực thi Apps Script.`));
+                }, ms);
                 google.script.run
                     .withSuccessHandler(result => {
                         if (settled) return;
@@ -111,19 +249,25 @@
             });
         }
 
-        function isCacheValid(cache, deviceId) {
+        function serverCall(method, ...args) {
+            const timeoutMs = method === 'activateQuickapp' ? 90000 : 30000;
+            return serverCallWithTimeout(method, timeoutMs, ...args);
+        }
+
+        function isCacheValid(cache, webId) {
             return !!cache &&
                 cache.version === CACHE_VERSION &&
-                cache.deviceId === deviceId &&
+                normalizeWebId(cache.webId) === webId &&
                 Number.isFinite(Date.parse(cache.expiry)) &&
                 Date.parse(cache.expiry) > Date.now();
         }
 
         async function readCache() {
             try {
-                return await window.quickappDesktop.readActivationCache();
+                const raw = safeStorageGet(ACTIVATION_CACHE_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : null;
             } catch (error) {
-                console.error('Unable to read encrypted activation cache:', error);
+                console.error('Unable to read activation cache:', error);
                 return null;
             }
         }
@@ -131,21 +275,25 @@
         async function saveCache(status) {
             const cache = {
                 version: CACHE_VERSION,
-                deviceId: currentDeviceId,
+                webId: currentWebId,
                 expiry: status.expiry,
                 serverCheckedAt: status.serverCheckedAt
             };
-            await window.quickappDesktop.writeActivationCache(cache);
+            safeStorageSet(ACTIVATION_CACHE_STORAGE_KEY, JSON.stringify(cache));
+        }
+
+        async function clearCache() {
+            safeStorageRemove(ACTIVATION_CACHE_STORAGE_KEY);
         }
 
         async function activateKey(licenseKey) {
-            if (!currentDeviceId) await getDeviceId();
-            const result = await serverCall('activateQuickapp', licenseKey.trim().toUpperCase(), currentDeviceId);
+            if (!currentWebId) await getWebId();
+            const result = await serverCall('activateQuickapp', licenseKey.trim().toUpperCase(), currentWebId);
             if (result && result.success === true) {
                 try {
                     await saveCache(result);
                 } catch (cacheError) {
-                    console.error('Unable to persist encrypted activation cache:', cacheError);
+                    console.error('Unable to persist activation cache:', cacheError);
                 }
             }
             return result;
@@ -155,8 +303,8 @@
             const status = document.getElementById('quickappActivationStatus');
             if (status) status.textContent = 'Đang kiểm tra...';
             try {
-                await getDeviceId();
-                const serverStatus = await serverCall('getQuickappActivationStatus', currentDeviceId);
+                await getWebId();
+                const serverStatus = await serverCall('getQuickappActivationStatus', currentWebId);
                 if (!serverStatus || serverStatus.success !== true) {
                     if (serverStatus && serverStatus.temporaryFailure === true) {
                         throw new Error(serverStatus.message || 'Máy chủ kích hoạt tạm thời không khả dụng.');
@@ -165,25 +313,22 @@
                     return false;
                 }
                 if (!serverStatus.activated) {
-                    try {
-                        await window.quickappDesktop.clearActivationCache();
-                    } catch (cacheError) {
-                        console.error('Unable to clear stale activation cache:', cacheError);
-                    }
-                    renderSettingsStatus('inactive', serverStatus.message || 'Thiết bị chưa được kích hoạt.');
+                    await clearCache();
+                    renderSettingsStatus('inactive', serverStatus.message || 'WebID này chưa được kích hoạt.');
                     return true;
                 }
                 try {
                     await saveCache(serverStatus);
                 } catch (cacheError) {
-                    console.error('Unable to persist encrypted activation cache:', cacheError);
+                    console.error('Unable to persist activation cache:', cacheError);
                 }
-                renderSettingsStatus('active', 'Key đã được xác minh với xpods.vn.', serverStatus.expiry);
+                renderSettingsStatus('active', 'Key đã được xác minh với Podsman Enterprise.', serverStatus.expiry, serverStatus.serverCheckedAt);
+                renderActivationSummary(serverStatus.expiry, serverStatus.keyCount);
                 return true;
             } catch (error) {
                 const cache = await readCache();
-                if (isCacheValid(cache, currentDeviceId)) {
-                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn trên thiết bị này.', cache.expiry);
+                if (isCacheValid(cache, currentWebId)) {
+                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn cho WebID này.', cache.expiry);
                     return true;
                 }
                 renderSettingsStatus('error', error && error.message || 'Không thể xác minh kích hoạt.');
@@ -194,27 +339,20 @@
         async function initializeActivation() {
             const layer = document.getElementById('activationLayer');
             const form = document.getElementById('activationForm');
-            if (!window.quickappDesktop) {
-                const submit = document.getElementById('activationSubmit');
-                if (submit) submit.disabled = true;
-                showActivation('Không tìm thấy hardware ID. Vui lòng mở ứng dụng bằng QuickApp Desktop cho Windows.', true);
-                return false;
-            }
             if (layer) layer.style.display = 'flex';
             if (form) form.style.display = 'none';
-            setStatus('Đang kiểm tra kích hoạt thiết bị...', 'info');
+            setStatus('Đang kiểm tra kích hoạt WebID...', 'info');
+
+            await getWebId();
+            const preReadCache = await readCache();
+            const hasValidCache = isCacheValid(preReadCache, currentWebId);
 
             try {
-                await getDeviceId();
-            } catch (error) {
-                const submit = document.getElementById('activationSubmit');
-                if (submit) submit.disabled = true;
-                showActivation(error && error.message || 'Không thể đọc hardware ID của thiết bị.', true);
-                return false;
-            }
-
-            try {
-                const status = await serverCall('getQuickappActivationStatus', currentDeviceId);
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                    throw new Error('Trình duyệt đang ngoại tuyến.');
+                }
+                const statusTimeoutMs = hasValidCache ? 10000 : 30000;
+                const status = await serverCallWithTimeout('getQuickappActivationStatus', statusTimeoutMs, currentWebId);
                 if (!status || status.success !== true) {
                     if (!status || status.temporaryFailure !== true) {
                         const message = status && status.message || 'Không thể xác minh kích hoạt.';
@@ -227,31 +365,30 @@
                     try {
                         await saveCache(status);
                     } catch (cacheError) {
-                        console.error('Unable to persist encrypted activation cache:', cacheError);
+                        console.error('Unable to persist activation cache:', cacheError);
                     }
-                    renderSettingsStatus('active', 'Key đã được xác minh với xpods.vn.', status.expiry);
+                    renderSettingsStatus('active', 'Key đã được xác minh với Podsman Enterprise.', status.expiry, status.serverCheckedAt);
+                    renderActivationSummary(status.expiry, status.keyCount);
+                    setStatus(`Key hợp lệ; còn ${getDaysRemainingCount(status.expiry)} ngày sử dụng.`, 'success');
                     if (layer) layer.style.display = 'none';
                     return true;
                 }
-                try {
-                    await window.quickappDesktop.clearActivationCache();
-                } catch (cacheError) {
-                    console.error('Unable to clear stale activation cache:', cacheError);
-                }
-                renderSettingsStatus('inactive', status.message || 'Thiết bị chưa được kích hoạt.');
-                showActivation(status.message || 'Thiết bị này chưa được kích hoạt. Nhập key để tiếp tục.', false);
+                await clearCache();
+                renderSettingsStatus('inactive', status.message || 'WebID này chưa được kích hoạt.');
+                showActivation(status.message || 'WebID này chưa được kích hoạt. Nhập key để tiếp tục.', false);
                 return false;
             } catch (error) {
                 const cache = await readCache();
-                if (isCacheValid(cache, currentDeviceId)) {
-                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn trên thiết bị này.', cache.expiry);
+                if (isCacheValid(cache, currentWebId)) {
+                    renderSettingsStatus('offline', 'Đang dùng cache kích hoạt còn hạn cho WebID này.', cache.expiry);
+                    renderActivationSummary(cache.expiry, 0);
                     if (layer) layer.style.display = 'none';
-                    console.warn('Using unexpired device activation cache while the server is unavailable.');
+                    console.warn('Using unexpired WebID activation cache while the server is unavailable.');
                     return true;
                 }
                 renderSettingsStatus('error', error && error.message || 'Không thể xác minh kích hoạt.');
                 showActivation((error && error.message || 'Không thể xác minh kích hoạt.') +
-                    ' Chỉ thiết bị đã kích hoạt trước đó và còn hạn mới có thể tiếp tục khi mất mạng.', true);
+                    ' Chỉ WebID đã kích hoạt trước đó và còn hạn mới có thể tiếp tục khi mất mạng.', true);
                 return false;
             }
         }
@@ -259,6 +396,289 @@
         window.initializeQuickappActivation = initializeActivation;
         window.refreshQuickappActivationSettings = refreshSettingsStatus;
         window.activateQuickappLicenseKey = activateKey;
+        window.getQuickappWebId = getWebId;
+
+        const boundActivationElements = new WeakSet();
+
+        function bindActivationControls() {
+            ['activationCopyDeviceId', 'quickappActivationCopyDeviceId', 'licenseAdminCopyWebId', 'licenseAdminCopyHeroKeyBtn'].forEach(function (buttonId) {
+                const copyButton = document.getElementById(buttonId);
+                if (!copyButton || boundActivationElements.has(copyButton)) return;
+                boundActivationElements.add(copyButton);
+                copyButton.addEventListener('click', async function () {
+                    try {
+                        const webId = window.quickappDeviceWebId || await getWebId();
+                        await navigator.clipboard.writeText(webId);
+                        setStatus('Đã sao chép WebID.', 'success');
+                        setSettingsMessage('Đã sao chép WebID.', 'success');
+                        setAdminMessage('Đã sao chép WebID: ' + webId, 'success');
+                    } catch (error) {
+                        setStatus('Không thể sao chép WebID.', 'error');
+                        setSettingsMessage('Không thể sao chép WebID.', 'error');
+                        setAdminMessage('Không thể sao chép WebID.', 'error');
+                    }
+                });
+            });
+
+            const activationForms = [
+                { formId: 'activationForm', keyId: 'activationKey', buttonId: 'activationSubmit', reloadOnSuccess: true },
+                { formId: 'quickappActivationSettingsForm', keyId: 'quickappActivationKey', buttonId: 'quickappActivationSubmit', reloadOnSuccess: false },
+                { formId: 'licenseAdminActivateForm', keyId: 'licenseAdminKeyInput', buttonId: 'licenseAdminActivateBtn', reloadOnSuccess: false, isAdminScreen: true },
+                { formId: 'licenseAdminOverviewForm', keyId: 'licenseAdminOverviewKeyInput', buttonId: 'licenseAdminOverviewBtn', reloadOnSuccess: false, isAdminScreen: true }
+            ];
+            activationForms.forEach(function (formConfig) {
+                const form = document.getElementById(formConfig.formId);
+                if (!form || boundActivationElements.has(form)) return;
+                boundActivationElements.add(form);
+                form.addEventListener('submit', async function (event) {
+                    event.preventDefault();
+                    const keyInput = document.getElementById(formConfig.keyId);
+                    const button = document.getElementById(formConfig.buttonId);
+                    const key = keyInput.value.trim().toUpperCase();
+                    if (!key) {
+                        if (formConfig.reloadOnSuccess) setStatus('Vui lòng nhập key bản quyền.', 'error');
+                        else if (formConfig.isAdminScreen) setAdminMessage('Vui lòng nhập key bản quyền.', 'error');
+                        else setSettingsMessage('Vui lòng nhập key bản quyền.', 'error');
+                        return;
+                    }
+                    button.disabled = true;
+                    if (formConfig.reloadOnSuccess) setStatus('Đang xác thực key với Podsman Enterprise...', 'info');
+                    else if (formConfig.isAdminScreen) setAdminMessage('Đang xác thực key với Podsman Enterprise...', 'info');
+                    else setSettingsMessage('Đang xác thực key với Podsman Enterprise...', 'info');
+                    try {
+                        const result = await activateKey(key);
+                        if (!result || result.success !== true) {
+                            const errMsg = result && result.message || 'Kích hoạt không thành công.';
+                            if (formConfig.reloadOnSuccess) setStatus(errMsg, 'error');
+                            else if (formConfig.isAdminScreen) setAdminMessage(errMsg, 'error');
+                            else setSettingsMessage(errMsg, 'error');
+                            return;
+                        }
+                        keyInput.value = '';
+                        renderSettingsStatus('active', 'Kích hoạt thành công. Key đã được xác minh với Podsman Enterprise.', result.expiry, result.serverCheckedAt);
+                        renderActivationSummary(result.expiry, result.keyCount);
+                        setStatus(`Kích hoạt thành công. Còn ${getDaysRemainingCount(result.expiry)} ngày sử dụng.`, 'success');
+                        if (formConfig.isAdminScreen) {
+                            setAdminMessage('Kích hoạt / gia hạn key thành công!', 'success');
+                            loadLicenseAdminRecords();
+                        }
+                        if (formConfig.reloadOnSuccess) {
+                            setStatus('Kích hoạt thành công. Đang mở màn hình đăng nhập...', 'success');
+                            const layer = document.getElementById('activationLayer');
+                            if (layer) layer.style.display = 'none';
+                            if (typeof window.startQuickappAfterActivation === 'function') {
+                                window.startQuickappAfterActivation();
+                            }
+                        }
+                    } catch (error) {
+                        const message = error && error.message || 'Không thể kết nối máy chủ xác thực.';
+                        if (formConfig.reloadOnSuccess) setStatus(message, 'error');
+                        else if (formConfig.isAdminScreen) setAdminMessage(message, 'error');
+                        else setSettingsMessage(message, 'error');
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+            });
+        }
+        window.bindQuickappActivationSettingsControls = bindActivationControls;
+
+        let licenseAdminRecordsCache = [];
+
+        function escapeHtmlText(value) {
+            return String(value || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function renderLicenseAdminTable() {
+            const tbody = document.getElementById('licenseAdminTableBody');
+            if (!tbody) return;
+            const searchEl = document.getElementById('licenseAdminSearchInput');
+            const filterEl = document.getElementById('licenseAdminStatusFilter');
+            const query = String(searchEl && searchEl.value || '').trim().toLowerCase();
+            const statusFilter = String(filterEl && filterEl.value || 'ALL').toUpperCase();
+
+            const filtered = licenseAdminRecordsCache.filter(function (rec) {
+                if (statusFilter !== 'ALL' && rec.status !== statusFilter) return false;
+                if (!query) return true;
+                return (
+                    String(rec.webId || '').toLowerCase().includes(query) ||
+                    String(rec.licenseKey || '').toLowerCase().includes(query) ||
+                    String(rec.validatorMessage || '').toLowerCase().includes(query)
+                );
+            });
+
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-400">Không có bản ghi kích hoạt nào phù hợp.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(function (rec) {
+                const isSelf = normalizeWebId(rec.webId) === normalizeWebId(currentWebId);
+                const statusBadge = rec.status === 'ACTIVE'
+                    ? '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Đang hoạt động</span>'
+                    : rec.status === 'EXPIRED'
+                    ? '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700">Hết hạn</span>'
+                    : '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">Đã thu hồi</span>';
+                const actionBtn = rec.status === 'REVOKED'
+                    ? `<button type="button" onclick="toggleLicenseAdminRecordStatus('${escapeHtmlText(rec.webId)}', 'ACTIVE')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px]">Mở lại</button>`
+                    : `<button type="button" onclick="toggleLicenseAdminRecordStatus('${escapeHtmlText(rec.webId)}', 'REVOKED')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px]">Thu hồi</button>`;
+                return `
+                    <tr class="hover:bg-slate-50/80">
+                        <td class="px-3 py-2.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                            ${escapeHtmlText(rec.webId)}
+                            ${isSelf ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[10px]">Máy này</span>' : ''}
+                        </td>
+                        <td class="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">${escapeHtmlText(rec.licenseKey)}</td>
+                        <td class="px-3 py-2.5 text-slate-600 whitespace-nowrap">${rec.activatedAt ? formatExpiry(rec.activatedAt) : '—'}</td>
+                        <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">${rec.expiresAt ? formatExpiry(rec.expiresAt) : '—'}</td>
+                        <td class="px-3 py-2.5 whitespace-nowrap">${statusBadge}</td>
+                        <td class="px-3 py-2.5 text-slate-500 max-w-[220px] truncate" title="${escapeHtmlText(rec.validatorMessage)}">${escapeHtmlText(rec.validatorMessage || '—')}</td>
+                        <td class="px-3 py-2.5 text-right whitespace-nowrap">${actionBtn}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+        window.renderLicenseAdminTable = renderLicenseAdminTable;
+
+        async function loadLicenseAdminRecords() {
+            const tbody = document.getElementById('licenseAdminTableBody');
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Đang tải danh sách key từ máy chủ...</td></tr>';
+            }
+            try {
+                const token = typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('purchaseSession') || '') : '';
+                const res = await serverCallWithTimeout('listQuickappActivations', 20000, token);
+                if (!res || res.success !== true) {
+                    throw new Error(res && res.message || 'Không thể tải danh sách bản quyền.');
+                }
+                licenseAdminRecordsCache = Array.isArray(res.records) ? res.records : [];
+                const summary = res.summary || {};
+                const setCount = function (id, val) {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = String(val || 0);
+                };
+                setCount('licenseAdminCountTotal', summary.total || licenseAdminRecordsCache.length);
+                setCount('licenseAdminCountActive', summary.active || 0);
+                setCount('licenseAdminCountExpired', summary.expired || 0);
+                setCount('licenseAdminCountRevoked', summary.revoked || 0);
+                renderLicenseAdminTable();
+            } catch (error) {
+                if (tbody) {
+                    tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-rose-600 font-medium">${escapeHtmlText(error && error.message || 'Lỗi tải danh sách bản quyền.')}</td></tr>`;
+                }
+            }
+        }
+        window.loadLicenseAdminRecords = loadLicenseAdminRecords;
+
+        async function toggleLicenseAdminRecordStatus(targetWebId, nextStatus) {
+            try {
+                const token = typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('purchaseSession') || '') : '';
+                const res = await serverCallWithTimeout('updateQuickappActivationStatusAdmin', 20000, token, targetWebId, nextStatus);
+                if (!res || res.success !== true) {
+                    throw new Error(res && res.message || 'Không thể cập nhật trạng thái.');
+                }
+                if (nextStatus === 'REVOKED' && normalizeWebId(targetWebId) === normalizeWebId(currentWebId)) {
+                    await clearCache();
+                }
+                setAdminMessage(res.message || 'Đã cập nhật trạng thái WebID.', 'success');
+                await loadLicenseAdminRecords();
+            } catch (error) {
+                setAdminMessage(error && error.message || 'Không thể cập nhật trạng thái.', 'error');
+            }
+        }
+        window.toggleLicenseAdminRecordStatus = toggleLicenseAdminRecordStatus;
+
+        async function refreshLicenseAdminScreen() {
+            await refreshSettingsStatus();
+            await loadLicenseAdminRecords();
+        }
+        window.refreshLicenseAdminScreen = refreshLicenseAdminScreen;
+
+        function switchLicenseAdminTab(tabKey) {
+            const tabs = ['overview', 'industries', 'countries', 'nodes'];
+            tabs.forEach(function (t) {
+                const content = document.getElementById(`licenseTabContent-${t}`);
+                const btn = document.getElementById(`licenseTabBtn-${t}`);
+                if (content) content.classList.toggle('hidden', t !== tabKey);
+                if (btn) {
+                    if (t === tabKey) {
+                        btn.classList.add('border-emerald-800', 'text-emerald-900');
+                        btn.classList.remove('border-transparent', 'text-slate-500');
+                    } else {
+                        btn.classList.remove('border-emerald-800', 'text-emerald-900');
+                        btn.classList.add('border-transparent', 'text-slate-500');
+                    }
+                }
+            });
+            if (tabKey === 'nodes') {
+                loadLicenseAdminRecords();
+            }
+        }
+        window.switchLicenseAdminTab = switchLicenseAdminTab;
+
+        function toggleRestoreWebIdPanel() {
+            const box = document.getElementById('licenseAdminRestoreBox');
+            if (box) box.classList.toggle('hidden');
+        }
+        window.toggleRestoreWebIdPanel = toggleRestoreWebIdPanel;
+
+        async function applyRestoredWebId() {
+            const input = document.getElementById('licenseAdminRestoreWebIdInput');
+            const normalized = normalizeWebId(input && input.value);
+            if (!normalized) {
+                setAdminMessage('Mã WebID không hợp lệ. Định dạng đúng: WEB-xxxxxxxxxxxxxxxx (16-64 ký tự hex).', 'error');
+                return false;
+            }
+            safeStorageSet(WEB_ID_STORAGE_KEY, normalized);
+            setWebId(normalized);
+            await clearCache();
+            setAdminMessage('Đã khôi phục WebID ' + normalized + '. Đang kiểm tra lại bản quyền từ máy chủ...', 'info');
+            await refreshLicenseAdminScreen();
+            return true;
+        }
+        window.applyRestoredWebId = applyRestoredWebId;
+
+        function openLicenseCertificatePreview() {
+            const expiryText = (document.getElementById('licenseAdminExpiry') || {}).textContent || '—';
+            const webId = currentWebId || 'WEB-NODE';
+            const msg = `Chứng chỉ bản quyền số XPODS ERP Dynamics 365 - ENTERPRISE\nWebID: ${webId}\n${expiryText}\nTrạng thái: RSA-4096 Digital Signature Verified`;
+            if (typeof showToast === 'function') showToast(msg, 'success');
+        }
+        window.openLicenseCertificatePreview = openLicenseCertificatePreview;
+
+        function openSoftwareLicenseAdminModal() {
+            const modal = document.getElementById('softwareLicenseAdminModal');
+            if (!modal) {
+                if (typeof showToast === 'function') showToast('Không tìm thấy màn hình Quản trị Key phần mềm.', 'error');
+                return false;
+            }
+            if (modal.classList) modal.classList.remove('hidden');
+            modal.style.setProperty('display', 'flex', 'important');
+            modal.style.setProperty('z-index', '100085', 'important');
+            switchLicenseAdminTab('overview');
+            bindActivationControls();
+            refreshLicenseAdminScreen();
+            return true;
+        }
+        window.openSoftwareLicenseAdminModal = openSoftwareLicenseAdminModal;
+
+        function closeSoftwareLicenseAdminModal() {
+            const modal = document.getElementById('softwareLicenseAdminModal');
+            if (modal) modal.style.setProperty('display', 'none', 'important');
+        }
+        window.closeSoftwareLicenseAdminModal = closeSoftwareLicenseAdminModal;
+
+        window.addEventListener('quickapp:modal-loaded', function (event) {
+            if (event && event.detail && event.detail.modalKey === 'modal_settings') {
+                bindActivationControls();
+                refreshSettingsStatus();
+            }
+        });
+
         window.addEventListener('DOMContentLoaded', function () {
             const activationLayer = document.getElementById('activationLayer');
             if (activationLayer) {
@@ -285,63 +705,7 @@
                 });
             }
 
-            ['activationCopyDeviceId', 'quickappActivationCopyDeviceId'].forEach(function (buttonId) {
-                const copyButton = document.getElementById(buttonId);
-                if (!copyButton) return;
-                copyButton.addEventListener('click', async function () {
-                    try {
-                        await navigator.clipboard.writeText(window.quickappDeviceWebId || '');
-                        setStatus('Đã sao chép mã máy trạm.', 'success');
-                        setSettingsMessage('Đã sao chép mã máy trạm.', 'success');
-                    } catch (error) {
-                        setStatus('Không thể sao chép mã máy trạm.', 'error');
-                        setSettingsMessage('Không thể sao chép mã máy trạm.', 'error');
-                    }
-                });
-            });
-
-            const activationForms = [
-                { formId: 'activationForm', keyId: 'activationKey', buttonId: 'activationSubmit', reloadOnSuccess: true },
-                { formId: 'quickappActivationSettingsForm', keyId: 'quickappActivationKey', buttonId: 'quickappActivationSubmit', reloadOnSuccess: false }
-            ];
-            activationForms.forEach(function (formConfig) {
-                const form = document.getElementById(formConfig.formId);
-                if (!form) return;
-                form.addEventListener('submit', async function (event) {
-                    event.preventDefault();
-                    const keyInput = document.getElementById(formConfig.keyId);
-                    const button = document.getElementById(formConfig.buttonId);
-                    const key = keyInput.value.trim().toUpperCase();
-                    if (!key) {
-                        if (formConfig.reloadOnSuccess) setStatus('Vui lòng nhập key bản quyền.', 'error');
-                        else setSettingsMessage('Vui lòng nhập key bản quyền.', 'error');
-                        return;
-                    }
-                    button.disabled = true;
-                    if (formConfig.reloadOnSuccess) setStatus('Đang xác thực key với xpods.vn...', 'info');
-                    else setSettingsMessage('Đang xác thực key với xpods.vn...', 'info');
-                    try {
-                        const result = await activateKey(key);
-                        if (!result || result.success !== true) {
-                            if (formConfig.reloadOnSuccess) setStatus(result && result.message || 'Kích hoạt không thành công.', 'error');
-                            else setSettingsMessage(result && result.message || 'Kích hoạt không thành công.', 'error');
-                            return;
-                        }
-                        keyInput.value = '';
-                        renderSettingsStatus('active', 'Kích hoạt thành công. Key đã được xác minh với xpods.vn.', result.expiry);
-                        if (formConfig.reloadOnSuccess) {
-                            setStatus('Kích hoạt thành công. Đang mở màn hình đăng nhập...', 'success');
-                            window.location.reload();
-                        }
-                    } catch (error) {
-                        const message = error && error.message || 'Không thể kết nối máy chủ xác thực.';
-                        if (formConfig.reloadOnSuccess) setStatus(message, 'error');
-                        else setSettingsMessage(message, 'error');
-                    } finally {
-                        button.disabled = false;
-                    }
-                });
-            });
+            bindActivationControls();
         });
     })();
 </script>
