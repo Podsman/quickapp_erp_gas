@@ -191,6 +191,8 @@ test('LazyModalManager fetches domain modal on demand, wraps opener, and caches 
 
   const ctx = vm.createContext({
     sessionStorage,
+    setTimeout,
+    clearTimeout,
     CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
     document: {
       readyState: 'complete',

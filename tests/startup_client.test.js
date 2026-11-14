@@ -211,7 +211,14 @@ test('sequential modal manager selects the visible modal with the highest z-inde
         classList: { contains: () => false },
         compareDocumentPosition: () => 4
     };
+    const hiddenSettingsModal = {
+        id: 'settingsModal',
+        style: { display: 'flex', zIndex: '100280' },
+        classList: { contains: () => false },
+        getClientRects: () => []
+    };
     const elements = new Map([
+        [hiddenSettingsModal.id, hiddenSettingsModal],
         [keyModal.id, keyModal],
         [employeeModal.id, employeeModal]
     ]);

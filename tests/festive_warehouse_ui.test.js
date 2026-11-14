@@ -304,6 +304,64 @@ test('closing warehouse voucher list view (PCK) returns cleanly to Festive works
     assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
 });
 
+test('Festive import leaves its workspace visible when the lazy warehouse UI fails to load', async () => {
+    const festive = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: {}
+    });
+    festive.context.openFestiveWarehouseWorkspace();
+    festive.context.document.getElementById = function(id) {
+        return id === 'warehouseVoucherModal' ? null : festive.element(id);
+    };
+
+    let requestedModal;
+    festive.context.ensureModalLoaded = function(modalKey) {
+        requestedModal = modalKey;
+        return Promise.resolve(false);
+    };
+
+    await festive.context.launchFestiveWarehouseAction('IMPORT');
+
+    assert.equal(requestedModal, 'modal_warehouse');
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
+});
+
+test('Festive import opens the voucher list only after lazy warehouse markup is ready', async () => {
+    const festive = createDashboardContext({
+        success: true,
+        stores: [{ code: 'S01', name: 'Store One', festiveWarehouse: 'SITE-1_FESTIVE' }],
+        vouchers: [],
+        summary: {}
+    });
+    festive.context.openFestiveWarehouseWorkspace();
+    let warehouseUiLoaded = false;
+    festive.context.document.getElementById = function(id) {
+        if (id === 'warehouseVoucherModal' && !warehouseUiLoaded) return null;
+        return festive.element(id);
+    };
+
+    let resolveLoad;
+    festive.context.ensureModalLoaded = function(modalKey) {
+        assert.equal(modalKey, 'modal_warehouse');
+        return new Promise(function(resolve) { resolveLoad = resolve; });
+    };
+    let launched;
+    festive.context.openWarehouseVoucherListView = function(mode, branch, festiveMode) {
+        launched = { mode, branch, festiveMode };
+    };
+
+    const pending = festive.context.launchFestiveWarehouseAction('IMPORT');
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, false);
+    warehouseUiLoaded = true;
+    resolveLoad(true);
+    await pending;
+
+    assert.equal(festive.element('festiveWarehouseWorkspace').hidden, true);
+    assert.deepEqual(launched, { mode: 'IMPORT', branch: 'SITE-1_FESTIVE', festiveMode: true });
+});
+
 test('Festive analytics opens from the workspace and renders report values as escaped text', () => {
     const componentsCss = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
     assert.match(componentsCss, /#festiveAnalyticsModal\s*\{\s*z-index:\s*100140\s*!important;/);
