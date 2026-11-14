@@ -397,28 +397,6 @@
                     localStorage.setItem('erp_vat_tax_settings', JSON.stringify(erpConfig));
                     window.systemConfig = erpConfig;
 
-                    // Synchronize to storeConfig
-                    if (window.storeConfig) {
-                        window.storeConfig.companyName = companyName;
-                        window.storeConfig.address = address;
-                        window.storeConfig.mst = taxCode;
-                        window.storeConfig.hotline = phone;
-                        window.storeConfig.footerText = printFooter;
-                        window.storeConfig.tradeName = tradeName;
-                        window.storeConfig.branchName = tradeName;
-                        window.storeConfig.legalRep = legalRep;
-                        window.storeConfig.bankAccount = bankAccount;
-                        window.storeConfig.bankName = bankName;
-                    }
-                    // Synchronize to VietQR bank config
-                    const bankCfg = {
-                        bankBin: '970422',
-                        bankName: bankName,
-                        bankAccount: bankAccount,
-                        accountHolder: companyName
-                    };
-                    localStorage.setItem('rpos_bank_config', JSON.stringify(bankCfg));
-
                     // Đồng bộ và lưu thiết lập Trợ lý AI Bản Doanh Nghiệp
                     if (typeof saveAdminAiSettings === 'function') {
                         saveAdminAiSettings(true);
@@ -602,7 +580,7 @@
                         if (saved) erpCfg = JSON.parse(saved);
                     } catch(e) {}
 
-                    const mergedCfg = Object.assign({}, window.storeConfig || {}, erpCfg, window.systemConfig || {});
+                    const mergedCfg = Object.assign({}, erpCfg, window.systemConfig || {});
                     populateSettingsFormFromConfig(mergedCfg);
 
                     // Render Dynamic Industry Profiles
@@ -1935,20 +1913,26 @@
 
                 // 8. Render PDF & Safe Iframe Print (Khắc phục lỗi treo trắng màn hình)
                 function renderDeliveryPDF(data) {
-                    const sys = (typeof window !== 'undefined' && window.systemConfig) ? window.systemConfig : {};
-                    const store = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {};
+                    const store = (typeof window !== 'undefined' && window.storeConfig)
+                        ? window.storeConfig
+                        : ((typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {});
+                    const curStoreName = (typeof localStorage !== 'undefined' && localStorage.getItem('currentStoreName'))
+                        || (typeof window !== 'undefined' && window.currentUserStoreName) || '';
+                    const curAddr = (typeof window !== 'undefined' && typeof window.getCurrentUserStoreAddress === 'function')
+                        ? window.getCurrentUserStoreAddress()
+                        : ((typeof window !== 'undefined' && window.currentUserAddress) || '');
                     const cfg = {
-                        companyName: sys.companyName || store.companyName || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-                        tradeName: sys.tradeName || store.branchName || "ANNAM GOURMET HANOI CENTRE",
-                        branchName: sys.tradeName || store.branchName || "ANNAM GOURMET HANOI CENTRE",
-                        address: sys.address || store.address || "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
-                        taxCode: sys.taxCode || sys.mst || "0311187079",
-                        hotline: sys.phone || sys.hotline || store.hotline || "0914 728 855",
-                        email: sys.email || "finance@annam-gourmet.vn",
-                        legalRep: sys.legalRep || "Nguyễn Minh Quang",
-                        repTitle: sys.repTitle || "Tổng Giám Đốc",
-                        bankAccount: sys.bankAccount || "0909123456",
-                        bankName: sys.bankName || "MBBank (Ngân hàng TMCP Quân Đội)"
+                        companyName: store.companyName || "ANNAM GOURMET",
+                        tradeName: store.branchName || curStoreName || "ANNAM GOURMET",
+                        branchName: store.branchName || curStoreName || "ANNAM GOURMET",
+                        address: store.address || curAddr || "",
+                        taxCode: store.mst || store.taxCode || "",
+                        hotline: store.hotline || store.phone || "",
+                        email: store.email || "",
+                        legalRep: store.legalRep || "",
+                        repTitle: store.repTitle || "",
+                        bankAccount: store.bankAccount || "",
+                        bankName: store.bankName || ""
                     };
 
                     const chkYes = data.isCompany ? "&#9745;" : "&#9744;";
@@ -4273,13 +4257,11 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     cfg.taxNoticeEmail = getVal('cfgTaxNoticeEmail', cfg.taxNoticeEmail);
 
                     localStorage.setItem('erp_vat_tax_settings', JSON.stringify(cfg));
-
-                    // Đồng bộ với storeConfig hiện hữu
-                    if (window.storeConfig) {
-                        window.storeConfig.companyName = cfg.taxCompanyName;
-                        window.storeConfig.mst = cfg.taxCode;
-                        window.storeConfig.address = cfg.taxHeadquartersAddress;
-                    }
+                    window.systemConfig = Object.assign({}, window.systemConfig || {}, {
+                        companyName: cfg.taxCompanyName,
+                        taxCode: cfg.taxCode,
+                        address: cfg.taxHeadquartersAddress
+                    });
 
                     logAuditEvent('CONFIG', 'VAT_TAX', `Cập nhật Hồ sơ Thuế Doanh Nghiệp (MST: ${cfg.taxCode}, CQT: ${cfg.taxAuthorityName})`, 'INFO', cfg.taxCode);
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_ho_so_thue_tt78_nd123') : '✓ Đã lưu Hồ Sơ Thuế Doanh Nghiệp theo Thông tư 78 & NĐ 123!', 'success');
@@ -5440,17 +5422,38 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     const selected = branches[index];
                     window.currentUserStoreName = selected.name;
                     try { localStorage.setItem('currentStoreName', selected.name); } catch(e) {}
+                    if (selected.address) {
+                        window.currentUserAddress = selected.address;
+                        try { localStorage.setItem('currentUserAddress', selected.address); } catch(e) {}
+                    }
 
-                    // Cập nhật ngân hàng cho POS VietQR
+                    // Cập nhật storeConfig & ngân hàng cho POS VietQR theo StoreConfigs của chi nhánh đang chọn (tách biệt với Config_System)
                     try {
                         const bankParts = (selected.bankCode || '').split('|');
                         const bankCfg = {
                             bankBin: selected.bankBin || bankParts[0] || '970422',
                             bankName: bankParts[1] || selected.bankCode || 'MBBank',
                             bankAccount: selected.bankAccount || '0909123456',
-                            accountHolder: selected.accountHolder || 'CONG TY TNHH PHAN PHOI SANH DIEU'
+                            accountHolder: selected.accountHolder || selected.name || 'STORE'
                         };
                         localStorage.setItem('rpos_bank_config', JSON.stringify(bankCfg));
+                        const nextStoreCfg = Object.assign({}, (typeof window !== 'undefined' && window.storeConfig) ? window.storeConfig : {}, {
+                            storeCode: selected.code || '',
+                            branchName: selected.name || '',
+                            companyName: selected.companyName || selected.name || '',
+                            address: selected.address || '',
+                            mst: selected.taxCode || '',
+                            hotline: selected.phone || '',
+                            bankBin: bankCfg.bankBin,
+                            bankName: bankCfg.bankName,
+                            bankAccount: bankCfg.bankAccount,
+                            accountHolder: bankCfg.accountHolder
+                        });
+                        if (typeof window !== 'undefined') window.storeConfig = nextStoreCfg;
+                        try { storeConfig = nextStoreCfg; } catch(e) {}
+                        if (selected.code) {
+                            localStorage.setItem('quickapp_store_config_' + selected.code, JSON.stringify(nextStoreCfg));
+                        }
                     } catch(e) {}
 
                     renderBranchesTable();

@@ -1525,16 +1525,65 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                   ========================================= */
 
                 // 4. HÀM GỌI TỪ NÚT IN (TRIGGER POPUP CHỌN NGÀY & TÙY CHỌN NÂNG CAO)
+                function resolveS3bStoreConfigForDisplay(curStoreCode) {
+                    const normalizedCode = String(curStoreCode || '').trim().toUpperCase();
+                    const fsCfg = (typeof foodSafetyState !== 'undefined' && foodSafetyState && foodSafetyState.storeConfig)
+                        ? foodSafetyState.storeConfig
+                        : null;
+                    const globalCfg = (typeof storeConfig !== 'undefined' && storeConfig)
+                        ? storeConfig
+                        : ((typeof window !== 'undefined' && window.storeConfig) ? window.storeConfig : null);
+                    const cfgMatchesStore = (cfg) => {
+                        if (!cfg || typeof cfg !== 'object') return false;
+                        const cfgCode = String(cfg.storeCode || '').trim().toUpperCase();
+                        return !normalizedCode || normalizedCode === 'ALL' || !cfgCode || cfgCode === normalizedCode;
+                    };
+                    if (cfgMatchesStore(fsCfg) && (fsCfg.address || fsCfg.branchName) && fsCfg.branchName !== 'ANNAM GOURMET') {
+                        return fsCfg;
+                    }
+                    if (cfgMatchesStore(globalCfg) && (globalCfg.address || globalCfg.branchName || globalCfg.companyName)) {
+                        return globalCfg;
+                    }
+                    if (cfgMatchesStore(fsCfg)) return fsCfg;
+                    return globalCfg || {};
+                }
+
+                function updatePrintLogSelectorStoreUI(cfg, expectedStoreCode) {
+                    const modalEl = document.getElementById('dynamicDateSelectModal');
+                    if (!modalEl || !cfg) return;
+                    const activeCode = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+                    const reqCode = String(expectedStoreCode || cfg.storeCode || '').trim().toUpperCase();
+                    if (reqCode && activeCode && reqCode !== activeCode && reqCode !== 'ALL') return;
+
+                    const branchEl = document.getElementById('s3bPreviewBranchName');
+                    const addrEl = document.getElementById('s3bPreviewAddress');
+                    const chkEl = document.getElementById('s3bPreviewChecker');
+                    const accAddr = (typeof window.getCurrentUserStoreAddress === 'function')
+                        ? window.getCurrentUserStoreAddress()
+                        : String(window.currentUserAddress || localStorage.getItem('currentUserAddress') || '').trim();
+                    const nextName = cfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || activeCode || 'ANNAM GOURMET';
+                    const nextAddr = cfg.address || accAddr || 'Quầy chế biến - Khu vực pha chế & bếp';
+                    const nextChecker = cfg.checker || 'Bếp Trưởng/Quản Lý';
+                    if (branchEl) { branchEl.textContent = nextName; branchEl.title = nextName; }
+                    if (addrEl) { addrEl.textContent = nextAddr; addrEl.title = nextAddr; }
+                    if (chkEl) { chkEl.textContent = nextChecker; }
+                }
+                window.updatePrintLogSelectorStoreUI = updatePrintLogSelectorStoreUI;
+
                 function openPrintLogSelector() {
                     // Xóa modal cũ nếu có (để tránh trùng lặp)
                     const oldModal = document.getElementById('dynamicDateSelectModal');
                     if (oldModal) oldModal.remove();
 
-                    // Lấy cấu hình Store hiện tại (chỉ view)
+                    // Lấy cấu hình Store hiện tại từ StoreConfigs (không dùng Config_System)
+                    const curUser = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : (localStorage.getItem('currentUser') || '');
                     const curStoreCode = localStorage.getItem('currentStore') || window.currentUserStore || 'CHÍNH';
-                    const activeCfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : (window.storeConfig || {});
-                    const curStoreName = activeCfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || 'ANNAM GOURMET';
-                    const curAddress = activeCfg.address || 'Quầy chế biến - Khu vực pha chế & bếp';
+                    const activeCfg = resolveS3bStoreConfigForDisplay(curStoreCode);
+                    const accAddress = (typeof window.getCurrentUserStoreAddress === 'function')
+                        ? window.getCurrentUserStoreAddress()
+                        : String(window.currentUserAddress || localStorage.getItem('currentUserAddress') || '').trim();
+                    const curStoreName = activeCfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || curStoreCode || 'ANNAM GOURMET';
+                    const curAddress = activeCfg.address || accAddress || 'Quầy chế biến - Khu vực pha chế & bếp';
                     const curChecker = activeCfg.checker || 'Bếp Trưởng/Quản Lý';
 
                     // Xác định ngày mặc định
@@ -1615,21 +1664,21 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                           <div>
                               <span style="color: var(--s3b-text-sub);">Cơ sở kinh doanh:</span>
-                              <div class="font-bold truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curStoreName}">${curStoreName}</div>
+                              <div id="s3bPreviewBranchName" class="font-bold truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curStoreName}">${curStoreName}</div>
                           </div>
                           <div>
                               <span style="color: var(--s3b-text-sub);">Mã Store / Kho:</span>
                               <div class="mt-0.5">
-                                  <span class="font-mono font-bold px-2 py-0.5 rounded text-[11px]" style="background-color: var(--s3b-card-sub); color: var(--s3b-badge-text); border: 1px solid var(--s3b-border);">${curStoreCode}</span>
+                                  <span id="s3bPreviewStoreCode" class="font-mono font-bold px-2 py-0.5 rounded text-[11px]" style="background-color: var(--s3b-card-sub); color: var(--s3b-badge-text); border: 1px solid var(--s3b-border);">${curStoreCode}</span>
                               </div>
                           </div>
                           <div class="sm:col-span-2">
                               <span style="color: var(--s3b-text-sub);">Địa điểm kiểm tra:</span>
-                              <div class="text-[11px] font-medium truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curAddress}">${curAddress}</div>
+                              <div id="s3bPreviewAddress" class="text-[11px] font-medium truncate mt-0.5" style="color: var(--s3b-text-main);" title="${curAddress}">${curAddress}</div>
                           </div>
                           <div class="sm:col-span-2 flex items-center justify-between pt-1 border-t" style="border-color: var(--s3b-border);">
                               <span class="text-[11px]" style="color: var(--s3b-text-sub);">Người kiểm tra:</span>
-                              <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400">${curChecker}</span>
+                              <span id="s3bPreviewChecker" class="text-xs font-bold text-emerald-600 dark:text-emerald-400">${curChecker}</span>
                           </div>
                       </div>
                   </div>
@@ -1793,6 +1842,29 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
       `;
 
                     document.body.appendChild(overlay);
+
+                    // Làm mới không chặn từ StoreConfigs theo đúng mã Store đang chọn
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getStoreConfig === 'function') {
+                        try {
+                            google.script.run
+                                .withSuccessHandler(freshCfg => {
+                                    if (!freshCfg || typeof freshCfg !== 'object') return;
+                                    const enrichedCfg = Object.assign({}, freshCfg, {
+                                        storeCode: freshCfg.storeCode || curStoreCode
+                                    });
+                                    if (typeof window !== 'undefined') window.storeConfig = enrichedCfg;
+                                    try { storeConfig = enrichedCfg; } catch(e) {}
+                                    if (typeof foodSafetyState !== 'undefined' && foodSafetyState) {
+                                        foodSafetyState.storeConfig = Object.assign({}, foodSafetyState.storeConfig || {}, enrichedCfg);
+                                    }
+                                    if (typeof window.updatePrintLogSelectorStoreUI === 'function') {
+                                        window.updatePrintLogSelectorStoreUI(enrichedCfg, curStoreCode);
+                                    }
+                                })
+                                .withFailureHandler(() => {})
+                                .getStoreConfig(curUser, curStoreCode);
+                        } catch (e) {}
+                    }
 
                     // Helper logic cho modal S3B
                     window.s3bDateMode = 'single';
@@ -2171,8 +2243,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                 // --- HELPER: TẠO KHUNG TRANG HTML ---
                 function createPageHtml(cfg, d, m, y, formName, sectionTitle, tableHtml) {
-                    const cName = (cfg && cfg.branchName) ? cfg.branchName : "ANNAM GOURMET HANOI CENTRE";
-                    const rawAddr = (cfg && cfg.address) ? cfg.address : "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội";
+                    const cName = (cfg && cfg.branchName) ? cfg.branchName : (localStorage.getItem('currentStoreName') || window.currentUserStoreName || "ANNAM GOURMET");
+                    const rawAddr = (cfg && cfg.address) ? cfg.address : ((typeof window.getCurrentUserStoreAddress === 'function' ? window.getCurrentUserStoreAddress() : '') || "Quầy chế biến");
                     const displayAddr = rawAddr.includes("Quầy chế biến") ? rawAddr : `Quầy chế biến - ${rawAddr}`;
                     const checker = (cfg && cfg.checker) ? cfg.checker : "Bếp Trưởng/Quản Lý";
                     return `

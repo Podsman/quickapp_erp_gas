@@ -6,6 +6,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
 const acorn = require('acorn');
@@ -250,12 +251,27 @@ async function build() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const files = getDeployableRootFiles();
+  const sigHash = crypto.createHash('sha256');
+  for (const lf of files) {
+    if (GZIP_LAZY_FILES.has(lf)) {
+      sigHash.update(lf);
+      sigHash.update(fs.readFileSync(path.join(ROOT_DIR, lf)));
+    }
+  }
+  const lazySig = sigHash.digest('hex').slice(0, 12);
+
   let origTotal = 0;
   let minTotal = 0;
   const stats = [];
 
   for (const f of files) {
-    const src = fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
+    let src = fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
+    if (f === 'index.html') {
+      src = src.replace(
+        '<meta charset="UTF-8">',
+        `<meta charset="UTF-8"><meta name="quickapp-build-sig" content="${lazySig}">`
+      );
+    }
     const origBytes = Buffer.byteLength(src, 'utf8');
     origTotal += origBytes;
 
@@ -288,7 +304,7 @@ async function build() {
     `Built ${files.length} files into dist-gas/ in ${Date.now() - start}ms: ` +
       `${(origTotal / 1024 / 1024).toFixed(2)} MB -> ${(minTotal / 1024 / 1024).toFixed(2)} MB (-${savedPct}%)`
   );
-  return { files, origTotal, minTotal, stats };
+  return { files, origTotal, minTotal, stats, lazySig };
 }
 
 if (require.main === module) {

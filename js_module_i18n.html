@@ -195,6 +195,78 @@ const i18n = {
     return Boolean(dict && Object.keys(dict).length > 0);
   },
 
+  _getBuildSig() {
+    try {
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const meta = document.querySelector('meta[name="quickapp-build-sig"]');
+        if (meta && meta.content) return String(meta.content).trim();
+      }
+    } catch (e) {}
+    return 'v1';
+  },
+
+  _openI18nIdb() {
+    if (typeof window === 'undefined' || !window.indexedDB) return Promise.resolve(null);
+    if (!this._idbPromise) {
+      this._idbPromise = new Promise((resolve) => {
+        try {
+          const req = window.indexedDB.open('quickapp-i18n-cache', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('dicts')) {
+              db.createObjectStore('dicts', { keyPath: 'lang' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => { this._idbPromise = null; resolve(null); };
+        } catch (e) {
+          this._idbPromise = null;
+          resolve(null);
+        }
+      });
+    }
+    return this._idbPromise;
+  },
+
+  _readDictFromIdb(lang) {
+    const sig = this._getBuildSig();
+    return this._openI18nIdb().then((db) => {
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction('dicts', 'readonly');
+          const req = tx.objectStore('dicts').get(lang);
+          req.onsuccess = () => {
+            const entry = req.result;
+            resolve(entry && entry.sig === sig && entry.data ? entry.data : null);
+          };
+          req.onerror = () => resolve(null);
+        } catch (e) {
+          resolve(null);
+        }
+      });
+    });
+  },
+
+  _writeDictToIdb(lang, data) {
+    if (!data || Object.keys(data).length === 0) return Promise.resolve();
+    const sig = this._getBuildSig();
+    return this._openI18nIdb().then((db) => {
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction('dicts', 'readwrite');
+          tx.objectStore('dicts').put({ lang: lang, sig: sig, data: data, updatedAt: Date.now() });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch (e) {
+          resolve();
+        }
+      });
+    });
+  },
+
   _storeDictionary(lang, data) {
     const normalized = data || {};
     this.translations[lang] = normalized;
@@ -204,6 +276,7 @@ const i18n = {
         sessionStorage.setItem(`quickapp_i18n_dict_${lang}`, JSON.stringify(normalized));
       }
     } catch (e) { /* ignore storage quota errors */ }
+    this._writeDictToIdb(lang, normalized);
   },
 
   /**
@@ -267,6 +340,10 @@ const i18n = {
           const cached = sessionStorage.getItem(`quickapp_i18n_dict_${lang}`);
           if (cached) data = JSON.parse(cached);
         } catch (e) { /* ignore cache errors */ }
+      }
+
+      if (!data && typeof window !== 'undefined' && window.indexedDB) {
+        data = await this._readDictFromIdb(lang);
       }
 
       const hasAppsScriptRuntime = typeof google !== 'undefined' && google.script && google.script.run;

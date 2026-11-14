@@ -1213,8 +1213,14 @@ test('Festive contract: Party A legal info tab, tax code lookup, and dedicated c
     assert.equal(element('contractAddress').value, '123 Đường Lê Lợi, Q1, TP.HCM');
     assert.equal(element('partyBRepresentative').value, 'Trần Văn Nam');
 
-    // Test Party A lookup
+    // Test Party A lookup (Party A legal entity uses Config_System / systemConfig, isolated from StoreConfigs)
     context.storeConfig = {
+        companyName: 'CỬA HÀNG CHI NHÁNH THẢO ĐIỀN',
+        mst: '0311187079009',
+        address: '41 Thảo Điền, TP.HCM',
+        legalRepresentative: 'OTHER BRANCH MANAGER'
+    };
+    context.systemConfig = {
         companyName: 'CÔNG TY PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH',
         mst: '0311187079004',
         address: 'Syrena Tower, 51 Xuân Diệu, Tây Hồ, Hà Nội',

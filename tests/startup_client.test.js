@@ -651,47 +651,54 @@ test('retail POS client script parses cleanly, exports all window functions, and
     assert.match(qrUrl, /accountName=ANNAM%20GOURMET/);
 });
 
-test('Config_System table and dynamic configuration are referenced on startup, contracts, POS, and delivery notes', () => {
+test('Config_System applies only to VAT invoices and sales contracts, while POS, quotations, Movement, and 3-step logs use StoreConfigs', () => {
     const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
     const coreScript = readScript('js_core.html');
     const posScript = readScript('js_module_retail_pos.html');
     const settingsScript = readScript('js_module_settings.html');
     const salesScript = readScript('js_module_sales.html');
+    const printScript = readScript('js_module_print.html');
+    const reportsScript = readScript('js_module_reports.html');
+    const festiveScript = readScript('js_module_festive_warehouse.html');
 
     // 1. Backend code.gs verification
     assert.match(codeGs, /const SYSTEM_CONFIG_SHEET = 'Config_System';/);
     assert.match(codeGs, /function getSystemConfig\(\)/);
     assert.match(codeGs, /function saveSystemConfig\(config\)/);
-    assert.match(codeGs, /Config_System/);
+    assert.match(codeGs, /function getStoreConfig\(username, requestedStore\)/);
+    assert.doesNotMatch(
+        codeGs.slice(codeGs.indexOf('function saveSystemConfig'), codeGs.indexOf('function getStoreConfig')),
+        /Mirror to StoreConfigs/
+    );
 
-    // 2. Client core startup loading
+    // 2. Client core startup loads both separately without cross-polluting storeConfig
     assert.match(coreScript, /window\.systemConfig\s*=/);
     assert.match(coreScript, /function applySystemConfigToClient\(cfg\)/);
-    assert.match(coreScript, /google\.script\.run\.withSuccessHandler\(\s*sysCfg\s*=>/);
     assert.match(coreScript, /getSystemConfig\(\)/);
+    assert.match(coreScript, /getStoreConfig\(userToLoad, activeStore\)/);
 
-    // 3. Retail POS receipt references window.systemConfig
-    assert.match(posScript, /window\.systemConfig/);
-    assert.match(posScript, /sysCfg\.companyName/);
-    assert.match(posScript, /sysCfg\.tradeName/);
-    assert.match(posScript, /sysCfg\.taxCode/);
-    assert.match(posScript, /sysCfg\.phone/);
-    assert.match(posScript, /sysCfg\.printSlogan/);
-    assert.match(posScript, /sysCfg\.printFooter/);
+    // 3. Retail POS receipt and Quotations and 3-step print selector use StoreConfigs, never window.systemConfig
+    assert.doesNotMatch(posScript, /window\.systemConfig/);
+    assert.doesNotMatch(printScript, /window\.systemConfig/);
 
-    // 4. Delivery note references window.systemConfig
-    assert.match(settingsScript, /window\.systemConfig/);
+    // 4. Delivery note and ERP settings keep storeConfig separate from Config_System
     assert.match(settingsScript, /function renderDeliveryPDF\(data\)/);
-    assert.match(settingsScript, /cfg\.companyName/);
-    assert.match(settingsScript, /cfg\.legalRep/);
+    assert.match(settingsScript, /window\.storeConfig/);
     assert.match(settingsScript, /saveSystemConfig/);
+    const taxSaveSlice = settingsScript.slice(
+        settingsScript.indexOf('function saveTaxProfileSettingsJS()'),
+        settingsScript.indexOf('function saveVatGatewaySettingsJS()')
+    );
+    assert.doesNotMatch(taxSaveSlice, /window\.storeConfig/);
 
-    // 5. Sales contracts reference window.systemConfig for Bên A
+    // 5. Sales contracts (regular + Festive) and VAT declaration XML reference window.systemConfig
     assert.match(salesScript, /function printSalesContractA4\(contractNo\)/);
     assert.match(salesScript, /window\.systemConfig/);
     assert.match(salesScript, /BÊN A \(BÊN BÁN\)/);
     assert.match(salesScript, /printSalesContractA4\('\$\{c\.contractNo\}'\)/);
     assert.match(salesScript, /window\.printSalesContractA4\s*=\s*printSalesContractA4/);
+    assert.match(festiveScript, /window\.systemConfig/);
+    assert.match(reportsScript, /window\.systemConfig/);
 
     // 6. Test evaluation of printSalesContractA4 and K80 receipt builder in VM
     const mockWindow = {
@@ -1834,4 +1841,149 @@ test('Stock On Hand retrieves selling prices according to store region (Hanoi ->
     detentionContext.window.enrichItemFromMasterData(sohItemHcm);
     assert.equal(sohItemHcm.price, 165000);
     assert.equal(sohItemHcm.amount, 25 * 165000); // 4,125,000
+});
+
+test('StoreConfigs stays isolated from Config_System in backend resolvers and client print/POS helpers', () => {
+    const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+    const makeSheet = (rows) => {
+        const data = rows.map((r) => r.slice());
+        return {
+            getLastRow: () => data.length,
+            getLastColumn: () => (data[0] ? data[0].length : 0),
+            getDataRange: () => ({ getValues: () => data.map((r) => r.slice()) }),
+            getRange: (r, c, nr, nc) => ({
+                getValues: () => data.slice(r - 1, r - 1 + nr).map((row) => row.slice(c - 1, c - 1 + nc)),
+                setValues: (vals) => {
+                    for (let i = 0; i < vals.length; i++) {
+                        while (data.length < r - 1 + i + 1) data.push([]);
+                        for (let j = 0; j < vals[i].length; j++) {
+                            data[r - 1 + i][c - 1 + j] = vals[i][j];
+                        }
+                    }
+                }
+            }),
+            appendRow: (row) => data.push(row.slice()),
+            insertSheet: () => null,
+            deleteRow: (idx) => data.splice(idx - 1, 1)
+        };
+    };
+
+    const sysSheet = makeSheet([
+        ['Category', 'ConfigKey', 'ConfigValue', 'Description', 'UpdatedAt', 'UpdatedBy'],
+        ['THONG_TIN_DOANH_NGHIEP', 'companyName', 'CÔNG TY SYSTEM VAT', '', '', ''],
+        ['THONG_TIN_DOANH_NGHIEP', 'tradeName', 'ANNAM GOURMET HANOI CENTRE', '', '', ''],
+        ['THONG_TIN_DOANH_NGHIEP', 'address', '175 Nguyễn Thái Học, Hà Nội', '', '', ''],
+        ['THONG_TIN_DOANH_NGHIEP', 'taxCode', '0311187079', '', '', '']
+    ]);
+    const storeSheet = makeSheet([
+        ['Username', 'CompanyName', 'Address', 'BranchName', 'MST', 'Hotline', 'FooterText', 'BankName', 'BankAccount', 'AccountHolder', 'BankBin'],
+        ['admin', 'CTY HANOI', '175 Nguyễn Thái Học, Hà Nội', 'ANNAM GOURMET HANOI CENTRE', '0311187079', '0900111222', '', 'MBBank', '111', 'CTY HN', '970422'],
+        ['RGSTBP', 'CTY THẢO ĐIỀN', '41 Thảo Điền, Phường An Khánh, Thành phố Hồ Chí Minh, Việt Nam', 'ANNAM GOURMET THẢO ĐIỀN', '0311187079-001', '02837442630', 'Thao Dien Footer', 'ACB', '999888', 'THAO DIEN', '970416']
+    ]);
+    const warehouseSheet = makeSheet([
+        ['StoreName', 'StoreCode'],
+        ['Annam Gourmet Hanoi Centre', 'RGSHN'],
+        ['Annam Gourmet Thao Dien', 'RGSTBP']
+    ]);
+    const usersSheet = makeSheet([
+        ['Username', 'PasswordHash', 'Role', 'FullName', 'Store', 'Status', 'Address'],
+        ['admin', 'x', 'admin', 'Admin', 'RGSHN', 'ACTIVE', '175 Nguyễn Thái Học, Hà Nội'],
+        ['tbp_staff', 'x', 'staff', 'Nhan vien TBP', 'RGSTBP', 'ACTIVE', '41 Thảo Điền, An Khánh, TP.HCM']
+    ]);
+    const sheets = {
+        Config_System: sysSheet,
+        StoreConfigs: storeSheet,
+        Config_Warehouse: warehouseSheet,
+        Users: usersSheet
+    };
+    const mockSS = {
+        getSheetByName: (n) => sheets[n] || null,
+        insertSheet: (n) => { sheets[n] = makeSheet([]); return sheets[n]; }
+    };
+
+    const sysStart = codeGs.indexOf('function ensureSystemConfigSheet_()');
+    const sysEnd = codeGs.indexOf('function saveStoreConfig(', sysStart);
+    const helperStart = codeGs.indexOf('function resolveStoreConfigForAccount_(');
+    const helperEnd = codeGs.indexOf('const FOOD_SAFETY_CHEF_ROLES_', helperStart);
+    const addrHelperStart = codeGs.indexOf('function userAccessAddressColumn_(');
+    const addrHelperEnd = codeGs.indexOf('function getUsersListWithSync_', addrHelperStart);
+
+    const ctx = {
+        CONFIG_SHEET: 'StoreConfigs',
+        SYSTEM_CONFIG_SHEET: 'Config_System',
+        WAREHOUSE_CONFIG: 'Config_Warehouse',
+        getPurchaseSpreadsheet_: () => mockSS,
+        SpreadsheetApp: { getActiveSpreadsheet: () => mockSS },
+        Logger: { log: () => {} },
+        Date
+    };
+    vm.createContext(ctx);
+    vm.runInContext(
+        codeGs.slice(addrHelperStart, addrHelperEnd) + '\n' +
+        codeGs.slice(sysStart, sysEnd) + '\n' +
+        codeGs.slice(helperStart, helperEnd),
+        ctx
+    );
+
+    // 1. saveSystemConfig must NOT overwrite StoreConfigs rows
+    const saveRes = ctx.saveSystemConfig({
+        companyName: 'CÔNG TY VAT MỚI',
+        tradeName: 'SYSTEM VAT HUB',
+        address: 'Số 1 Lê Duẩn, Quận 1'
+    });
+    assert.equal(saveRes.success, true);
+    const tbpRowAfterSysSave = storeSheet.getDataRange().getValues()[2];
+    assert.equal(tbpRowAfterSysSave[1], 'CTY THẢO ĐIỀN');
+    assert.equal(tbpRowAfterSysSave[2], '41 Thảo Điền, Phường An Khánh, Thành phố Hồ Chí Minh, Việt Nam');
+    assert.equal(tbpRowAfterSysSave[3], 'ANNAM GOURMET THẢO ĐIỀN');
+
+    // 2. getStoreConfig for RGSTBP even when logged in as admin returns StoreConfigs RGSTBP row, NOT admin/Config_System
+    const tbpCfg = ctx.getStoreConfig('admin', 'RGSTBP');
+    assert.equal(tbpCfg.branchName, 'ANNAM GOURMET THẢO ĐIỀN');
+    assert.equal(tbpCfg.address, '41 Thảo Điền, Phường An Khánh, Thành phố Hồ Chí Minh, Việt Nam');
+    assert.equal(tbpCfg.mst, '0311187079-001');
+    assert.equal(tbpCfg.bankAccount, '999888');
+
+    // 3. Even when StoreConfigs lacks a requested branch row, resolver uses Config_Warehouse/Users and NEVER falls back to Config_System or row 1
+    storeSheet.deleteRow(3);
+    const fallbackTbp = ctx.getStoreConfig('admin', 'RGSTBP');
+    assert.equal(fallbackTbp.branchName, 'Annam Gourmet Thao Dien');
+    assert.equal(fallbackTbp.address, '41 Thảo Điền, An Khánh, TP.HCM');
+    assert.notEqual(fallbackTbp.branchName, 'ANNAM GOURMET HANOI CENTRE');
+    assert.notEqual(fallbackTbp.address, 'Số 1 Lê Duẩn, Quận 1');
+
+    // 4. Client applySystemConfigToClient leaves window.storeConfig & currentUserStoreName untouched
+    const coreScript = readScript('js_core.html');
+    const applyStart = coreScript.indexOf('function applySystemConfigToClient(cfg)');
+    const applyEnd = coreScript.indexOf('function renderTabs()', applyStart);
+    const lsMap = new Map();
+    const clientCtx = {
+        storeConfig: { storeCode: 'RGSTBP', branchName: 'ANNAM GOURMET THẢO ĐIỀN', address: '41 Thảo Điền' },
+        systemConfig: null,
+        window: {
+            storeConfig: { storeCode: 'RGSTBP', branchName: 'ANNAM GOURMET THẢO ĐIỀN', address: '41 Thảo Điền' },
+            currentUserStoreName: 'ANNAM GOURMET THẢO ĐIỀN'
+        },
+        localStorage: {
+            getItem: (k) => lsMap.get(k) || null,
+            setItem: (k, v) => lsMap.set(k, String(v))
+        },
+        document: { getElementById: () => null },
+        updateHubUserStoreUI: () => { throw new Error('Should not overwrite Hub store UI from Config_System'); },
+        currentUser: 'tbp_staff',
+        sessionStorage: { getItem: () => 'tok' }
+    };
+    vm.createContext(clientCtx);
+    vm.runInContext(coreScript.slice(applyStart, applyEnd), clientCtx);
+    clientCtx.applySystemConfigToClient({
+        companyName: 'CÔNG TY VAT MỚI',
+        tradeName: 'SYSTEM VAT HUB',
+        address: 'Số 1 Lê Duẩn, Quận 1',
+        bankAccount: '777666'
+    });
+    assert.equal(clientCtx.window.systemConfig.tradeName, 'SYSTEM VAT HUB');
+    assert.equal(clientCtx.window.storeConfig.branchName, 'ANNAM GOURMET THẢO ĐIỀN');
+    assert.equal(clientCtx.window.storeConfig.address, '41 Thảo Điền');
+    assert.equal(clientCtx.window.currentUserStoreName, 'ANNAM GOURMET THẢO ĐIỀN');
+    assert.equal(lsMap.get('rpos_bank_config'), undefined);
 });

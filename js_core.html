@@ -15,7 +15,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     if (cachedSystemCfg) {
                         systemConfig = JSON.parse(cachedSystemCfg);
                         window.systemConfig = systemConfig;
-                        storeConfig = Object.assign({}, systemConfig);
+                    }
+                    const initStoreKey = String(localStorage.getItem('currentStore') || localStorage.getItem('currentUser') || '').trim();
+                    const cachedStoreCfg = initStoreKey
+                        ? localStorage.getItem('quickapp_store_config_' + initStoreKey)
+                        : null;
+                    if (cachedStoreCfg) {
+                        storeConfig = JSON.parse(cachedStoreCfg);
                         window.storeConfig = storeConfig;
                     }
                 } catch(e) {}
@@ -526,37 +532,15 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.alert = function (message) {
                     openAlertModal(message);
                 };
-                // --- HÀM TẢI CẤU HÌNH TỪ BẢNG CONFIG_SYSTEM & STORECONFIGS ---
+                // --- HÀM TẢI CẤU HÌNH TỪ BẢNG CONFIG_SYSTEM (CHỈ ÁP DỤNG CHO VAT & HỢP ĐỒNG) & STORECONFIGS ---
                 function applySystemConfigToClient(cfg) {
                     if (!cfg) return;
                     systemConfig = cfg;
                     window.systemConfig = cfg;
-                    storeConfig = Object.assign(window.storeConfig || {}, cfg);
-                    window.storeConfig = storeConfig;
 
                     try {
                         localStorage.setItem('erp_vat_tax_settings', JSON.stringify(cfg));
                     } catch(e) {}
-
-                    if (cfg.bankAccount) {
-                        try {
-                            localStorage.setItem('rpos_bank_config', JSON.stringify({
-                                bankBin: cfg.bankBin || '970422',
-                                bankName: cfg.bankName || 'MBBank (Ngân hàng TMCP Quân Đội)',
-                                bankAccount: cfg.bankAccount || '0909123456',
-                                accountHolder: cfg.accountHolder || cfg.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI'
-                            }));
-                        } catch(e) {}
-                    }
-
-                    const branch = cfg.tradeName || cfg.branchName;
-                    if (branch) {
-                        window.currentUserStoreName = branch;
-                        try { localStorage.setItem('currentStoreName', branch); } catch(e) {}
-                        if (typeof updateHubUserStoreUI === 'function') {
-                            updateHubUserStoreUI({ storeName: branch });
-                        }
-                    }
 
                     const curBadge = document.getElementById('mqHeaderCurrency');
                     if (curBadge && cfg.functionalCurrency) {
@@ -569,14 +553,15 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.applySystemConfigToClient = applySystemConfigToClient;
 
-                function loadStoreConfigJS() {
-                    // Lấy user từ biến toàn cục hoặc localStorage
-                    const userToLoad = currentUser || localStorage.getItem('currentUser');
+                function loadStoreConfigJS(requestedStore) {
+                    // Lấy user và store từ biến toàn cục hoặc localStorage
+                    const userToLoad = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser');
+                    const activeStore = String(requestedStore || localStorage.getItem('currentStore') || window.currentUserStore || '').trim();
 
                     const token = sessionStorage.getItem('purchaseSession');
                     if (!userToLoad || !token || typeof google === 'undefined' || !google.script || !google.script.run) return;
 
-                    // 1. Kéo cấu hình hệ thống tập trung từ bảng Config_System
+                    // 1. Kéo cấu hình hệ thống tập trung từ bảng Config_System (CHỈ dùng cho VAT & Hợp đồng mua bán hàng)
                     if (typeof google.script.run.getSystemConfig === 'function') {
                         google.script.run.withSuccessHandler(sysCfg => {
                             if (sysCfg) {
@@ -587,47 +572,63 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         }).getSystemConfig();
                     }
 
-                    // 2. Kéo cấu hình cửa hàng
+                    // 2. Kéo cấu hình cửa hàng từ bảng StoreConfigs (dùng cho POS, Báo giá, Movement, Sổ 3 bước)
                     google.script.run.withSuccessHandler(cfg => {
                         if (cfg) {
-                            storeConfig = Object.assign(window.storeConfig || {}, cfg); // Cập nhật biến toàn cục
-                            window.storeConfig = storeConfig;
-                            if (cfg.bankAccount) {
+                            const effectiveStoreCode = String(cfg.storeCode || activeStore || '').trim();
+                            const normalizedCfg = Object.assign({}, cfg, effectiveStoreCode ? { storeCode: effectiveStoreCode } : {});
+                            storeConfig = normalizedCfg;
+                            window.storeConfig = normalizedCfg;
+                            try {
+                                const storeCacheKey = effectiveStoreCode || userToLoad;
+                                if (storeCacheKey) {
+                                    localStorage.setItem('quickapp_store_config_' + storeCacheKey, JSON.stringify(normalizedCfg));
+                                }
+                            } catch(e) {}
+                            if (normalizedCfg.bankAccount) {
                                 try {
                                     localStorage.setItem('rpos_bank_config', JSON.stringify({
-                                        bankBin: cfg.bankBin || '970422',
-                                        bankName: cfg.bankName || 'MBBank',
-                                        bankAccount: cfg.bankAccount || '0909123456',
-                                        accountHolder: cfg.accountHolder || 'CTY TNHH TM&BL THUC PHAM CAO CAP'
+                                        bankBin: normalizedCfg.bankBin || '970422',
+                                        bankName: normalizedCfg.bankName || 'MBBank',
+                                        bankAccount: normalizedCfg.bankAccount,
+                                        accountHolder: normalizedCfg.accountHolder || normalizedCfg.branchName || normalizedCfg.companyName || 'ANNAM GOURMET'
                                     }));
                                 } catch(e) {}
                             }
-                            if (cfg.branchName) {
-                                window.currentUserStoreName = cfg.branchName;
-                                try { localStorage.setItem('currentStoreName', cfg.branchName); } catch(e) {}
+                            if (normalizedCfg.branchName) {
+                                window.currentUserStoreName = normalizedCfg.branchName;
+                                try { localStorage.setItem('currentStoreName', normalizedCfg.branchName); } catch(e) {}
                             }
                             if (typeof updateHubUserStoreUI === 'function') {
-                                updateHubUserStoreUI({ storeName: cfg.branchName });
+                                updateHubUserStoreUI({
+                                    store: effectiveStoreCode || undefined,
+                                    storeName: normalizedCfg.branchName || undefined,
+                                    address: normalizedCfg.address || undefined
+                                });
+                            }
+                            if (typeof window.updatePrintLogSelectorStoreUI === 'function') {
+                                window.updatePrintLogSelectorStoreUI(normalizedCfg, effectiveStoreCode);
                             }
 
-                            // Nếu đang mở modal settings thì điền luôn vào form
+                            // Nếu đang mở modal settings thì điền luôn vào form StoreConfigs
                             if (document.getElementById('settingsModal') && document.getElementById('settingsModal').style.display === 'flex') {
-                                if (document.getElementById('cfgCompany')) document.getElementById('cfgCompany').value = cfg.companyName || "";
-                                if (document.getElementById('cfgAddress')) document.getElementById('cfgAddress').value = cfg.address || "";
-                                if (document.getElementById('cfgBranch')) document.getElementById('cfgBranch').value = cfg.branchName || "";
-                                if (document.getElementById('cfgMST')) document.getElementById('cfgMST').value = cfg.mst || "";
-                                if (document.getElementById('cfgHotline')) document.getElementById('cfgHotline').value = cfg.hotline || "";
-                                if (document.getElementById('cfgFooter')) document.getElementById('cfgFooter').value = cfg.footerText || "";
-                                if (document.getElementById('cfgBankAccount') && cfg.bankAccount) document.getElementById('cfgBankAccount').value = cfg.bankAccount;
-                                if (document.getElementById('cfgAccountHolder') && cfg.accountHolder) document.getElementById('cfgAccountHolder').value = cfg.accountHolder;
+                                if (document.getElementById('cfgCompany')) document.getElementById('cfgCompany').value = normalizedCfg.companyName || "";
+                                if (document.getElementById('cfgAddress')) document.getElementById('cfgAddress').value = normalizedCfg.address || "";
+                                if (document.getElementById('cfgBranch')) document.getElementById('cfgBranch').value = normalizedCfg.branchName || "";
+                                if (document.getElementById('cfgMST')) document.getElementById('cfgMST').value = normalizedCfg.mst || "";
+                                if (document.getElementById('cfgHotline')) document.getElementById('cfgHotline').value = normalizedCfg.hotline || "";
+                                if (document.getElementById('cfgFooter')) document.getElementById('cfgFooter').value = normalizedCfg.footerText || "";
+                                if (document.getElementById('cfgBankAccount') && normalizedCfg.bankAccount) document.getElementById('cfgBankAccount').value = normalizedCfg.bankAccount;
+                                if (document.getElementById('cfgAccountHolder') && normalizedCfg.accountHolder) document.getElementById('cfgAccountHolder').value = normalizedCfg.accountHolder;
                             }
                         }
                     }).withFailureHandler(error => {
                         console.error('Không tải được cấu hình cửa hàng:', error);
                         const errMsg = (error && error.message) ? error.message : String(error);
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_tai_duoc_cau_hinh_cua_hang', { error: errMsg }) : ('Không tải được cấu hình cửa hàng: ' + errMsg), 'error');
-                    }).getStoreConfig(userToLoad);
+                    }).getStoreConfig(userToLoad, activeStore);
                 }
+                window.refreshStoreConfigForActiveStore = loadStoreConfigJS;
 
 
                 function renderTabs() {
@@ -1426,6 +1427,137 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 };
 
                 const _pendingModalLoads = {};
+                const _memoryModalHtmlCache = {};
+                const LAZY_MODAL_IDB_NAME = 'quickapp-lazy-cache';
+                const LAZY_MODAL_IDB_STORE = 'modals';
+                let _lazyModalIdbPromise = null;
+                let _warmLazyPromise = null;
+
+                function getLazyBuildSignature() {
+                    try {
+                        if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+                            const meta = document.querySelector('meta[name="quickapp-build-sig"]');
+                            if (meta && meta.content) return String(meta.content).trim();
+                        }
+                    } catch (e) {}
+                    return 'v1';
+                }
+
+                function ensureSessionModalCacheFresh(buildSig) {
+                    if (typeof sessionStorage === 'undefined') return;
+                    try {
+                        const prevSig = sessionStorage.getItem('quickapp_lazy_modal_sig');
+                        if (prevSig && prevSig !== buildSig) {
+                            Object.keys(LAZY_MODAL_REGISTRY).forEach((k) => {
+                                try { sessionStorage.removeItem(`quickapp_modal_html_v1_${k}`); } catch (e) {}
+                            });
+                        }
+                        sessionStorage.setItem('quickapp_lazy_modal_sig', buildSig);
+                    } catch (e) {}
+                }
+
+                function openLazyModalIdb() {
+                    if (typeof window === 'undefined' || !window.indexedDB) {
+                        return Promise.resolve(null);
+                    }
+                    if (!_lazyModalIdbPromise) {
+                        _lazyModalIdbPromise = new Promise((resolve) => {
+                            try {
+                                const req = window.indexedDB.open(LAZY_MODAL_IDB_NAME, 1);
+                                req.onupgradeneeded = () => {
+                                    const db = req.result;
+                                    if (!db.objectStoreNames.contains(LAZY_MODAL_IDB_STORE)) {
+                                        db.createObjectStore(LAZY_MODAL_IDB_STORE, { keyPath: 'key' });
+                                    }
+                                };
+                                req.onsuccess = () => resolve(req.result);
+                                req.onerror = () => { _lazyModalIdbPromise = null; resolve(null); };
+                            } catch (e) {
+                                _lazyModalIdbPromise = null;
+                                resolve(null);
+                            }
+                        });
+                    }
+                    return _lazyModalIdbPromise;
+                }
+
+                function readLazyModalFromIdb(modalKey) {
+                    const sig = getLazyBuildSignature();
+                    return openLazyModalIdb().then((db) => {
+                        if (!db) return null;
+                        return new Promise((resolve) => {
+                            try {
+                                const tx = db.transaction(LAZY_MODAL_IDB_STORE, 'readonly');
+                                const req = tx.objectStore(LAZY_MODAL_IDB_STORE).get(modalKey);
+                                req.onsuccess = () => {
+                                    const entry = req.result;
+                                    if (entry && entry.sig === sig && typeof entry.html === 'string' && entry.html.trim()) {
+                                        resolve(entry.html);
+                                    } else {
+                                        resolve(null);
+                                    }
+                                };
+                                req.onerror = () => resolve(null);
+                            } catch (e) {
+                                resolve(null);
+                            }
+                        });
+                    });
+                }
+
+                function writeLazyModalToIdb(modalKey, html) {
+                    if (typeof html !== 'string' || !html.trim()) return Promise.resolve();
+                    const sig = getLazyBuildSignature();
+                    return openLazyModalIdb().then((db) => {
+                        if (!db) return;
+                        return new Promise((resolve) => {
+                            try {
+                                const tx = db.transaction(LAZY_MODAL_IDB_STORE, 'readwrite');
+                                tx.objectStore(LAZY_MODAL_IDB_STORE).put({
+                                    key: modalKey,
+                                    sig: sig,
+                                    html: html,
+                                    updatedAt: Date.now()
+                                });
+                                tx.oncomplete = () => resolve();
+                                tx.onerror = () => resolve();
+                                tx.onabort = () => resolve();
+                            } catch (e) {
+                                resolve();
+                            }
+                        });
+                    });
+                }
+
+                function cacheLazyModalHtml(modalKey, html) {
+                    if (typeof html !== 'string' || !html.trim()) return;
+                    const buildSig = getLazyBuildSignature();
+                    ensureSessionModalCacheFresh(buildSig);
+                    _memoryModalHtmlCache[modalKey] = html;
+                    if (typeof sessionStorage !== 'undefined') {
+                        try {
+                            sessionStorage.setItem(`quickapp_modal_html_v1_${modalKey}`, html);
+                        } catch (e) { /* ignore storage quota errors */ }
+                    }
+                    writeLazyModalToIdb(modalKey, html);
+                }
+
+                function getSyncCachedModalHtml(modalKey) {
+                    const buildSig = getLazyBuildSignature();
+                    ensureSessionModalCacheFresh(buildSig);
+                    if (_memoryModalHtmlCache[modalKey]) return _memoryModalHtmlCache[modalKey];
+                    const cacheKey = `quickapp_modal_html_v1_${modalKey}`;
+                    if (typeof sessionStorage !== 'undefined') {
+                        try {
+                            const cached = sessionStorage.getItem(cacheKey);
+                            if (cached) {
+                                _memoryModalHtmlCache[modalKey] = cached;
+                                return cached;
+                            }
+                        } catch (e) { /* ignore sessionStorage errors */ }
+                    }
+                    return null;
+                }
 
                 function injectLazyModalHtml(modalKey, html) {
                     const reg = LAZY_MODAL_REGISTRY[modalKey];
@@ -1451,7 +1583,10 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
 
                     if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
-                        i18n.applyTranslations(wrapper);
+                        const activeLang = String(i18n.currentLang || 'vi').toLowerCase();
+                        if (activeLang !== 'vi') {
+                            i18n.applyTranslations(wrapper);
+                        }
                     }
                     if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
                         window.dispatchEvent(new CustomEvent('quickapp:modal-loaded', { detail: { modalKey } }));
@@ -1470,6 +1605,55 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 }
 
+                function fetchSingleModalFromServer(modalKey) {
+                    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                        console.warn(`[LazyModal] Không tìm thấy DOM hoặc GAS backend để nạp ${modalKey}`);
+                        return Promise.resolve(false);
+                    }
+                    return new Promise((resolve) => {
+                        let settled = false;
+                        const loadTimeout = setTimeout(() => {
+                            if (settled) return;
+                            settled = true;
+                            notifyLazyModalError(
+                                modalKey,
+                                `Kết nối máy chủ chậm khi nạp giao diện (${modalKey}). Vui lòng kiểm tra mạng và thử lại.`,
+                                'timeout'
+                            );
+                            resolve(false);
+                        }, 20000);
+                        google.script.run
+                            .withSuccessHandler((html) => {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(loadTimeout);
+                                const ok = injectLazyModalHtml(modalKey, html);
+                                if (!ok) {
+                                    notifyLazyModalError(
+                                        modalKey,
+                                        `Không thể nạp giao diện (${modalKey}). Dữ liệu phản hồi rỗng hoặc không hợp lệ.`,
+                                        'empty-or-invalid-partial'
+                                    );
+                                } else {
+                                    cacheLazyModalHtml(modalKey, html);
+                                }
+                                resolve(ok);
+                            })
+                            .withFailureHandler((err) => {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(loadTimeout);
+                                notifyLazyModalError(
+                                    modalKey,
+                                    `Không thể nạp giao diện (${modalKey}). Vui lòng thử lại.`,
+                                    err
+                                );
+                                resolve(false);
+                            })
+                            .getModalPartial(modalKey);
+                    });
+                }
+
                 window.ensureModalLoaded = function (modalKey, callback) {
                     const reg = LAZY_MODAL_REGISTRY[modalKey];
                     if (!reg) {
@@ -1481,79 +1665,155 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         return Promise.resolve(true);
                     }
 
-                    const cacheKey = `quickapp_modal_html_v1_${modalKey}`;
-                    try {
-                        if (typeof sessionStorage !== 'undefined') {
-                            const cached = sessionStorage.getItem(cacheKey);
-                            if (cached && injectLazyModalHtml(modalKey, cached)) {
-                                if (typeof callback === 'function') callback();
-                                return Promise.resolve(true);
-                            }
-                            if (cached) {
-                                sessionStorage.removeItem(cacheKey);
-                            }
+                    const syncCached = getSyncCachedModalHtml(modalKey);
+                    if (syncCached) {
+                        if (injectLazyModalHtml(modalKey, syncCached)) {
+                            if (typeof callback === 'function') callback();
+                            return Promise.resolve(true);
                         }
-                    } catch (e) { /* ignore sessionStorage errors */ }
+                        delete _memoryModalHtmlCache[modalKey];
+                        if (typeof sessionStorage !== 'undefined') {
+                            try { sessionStorage.removeItem(`quickapp_modal_html_v1_${modalKey}`); } catch (e) {}
+                        }
+                    }
 
                     let loader = _pendingModalLoads[modalKey];
                     if (!loader) {
-                        if (typeof google === 'undefined' || !google.script || !google.script.run) {
-                            console.warn(`[LazyModal] Không tìm thấy DOM hoặc GAS backend để nạp ${modalKey}`);
-                            return Promise.resolve(false);
+                        const hasIDB = (typeof window !== 'undefined' && !!window.indexedDB);
+                        if (!hasIDB) {
+                            loader = fetchSingleModalFromServer(modalKey).finally(() => {
+                                delete _pendingModalLoads[modalKey];
+                            });
+                        } else {
+                            loader = readLazyModalFromIdb(modalKey).then((idbHtml) => {
+                                if (idbHtml && injectLazyModalHtml(modalKey, idbHtml)) {
+                                    cacheLazyModalHtml(modalKey, idbHtml);
+                                    return true;
+                                }
+                                return fetchSingleModalFromServer(modalKey);
+                            }).finally(() => {
+                                delete _pendingModalLoads[modalKey];
+                            });
                         }
-                        loader = new Promise((resolve) => {
-                            let settled = false;
-                            const loadTimeout = setTimeout(() => {
-                                if (settled) return;
-                                settled = true;
-                                notifyLazyModalError(
-                                    modalKey,
-                                    `Kết nối máy chủ chậm khi nạp giao diện (${modalKey}). Vui lòng kiểm tra mạng và thử lại.`,
-                                    'timeout'
-                                );
-                                resolve(false);
-                            }, 20000);
-                            google.script.run
-                                .withSuccessHandler((html) => {
-                                    if (settled) return;
-                                    settled = true;
-                                    clearTimeout(loadTimeout);
-                                    const ok = injectLazyModalHtml(modalKey, html);
-                                    if (!ok) {
-                                        notifyLazyModalError(
-                                            modalKey,
-                                            `Không thể nạp giao diện (${modalKey}). Dữ liệu phản hồi rỗng hoặc không hợp lệ.`,
-                                            'empty-or-invalid-partial'
-                                        );
-                                    } else if (typeof sessionStorage !== 'undefined') {
-                                        try {
-                                            sessionStorage.setItem(cacheKey, html);
-                                        } catch (e) { /* ignore storage quota errors */ }
-                                    }
-                                    resolve(ok);
-                                })
-                                .withFailureHandler((err) => {
-                                    if (settled) return;
-                                    settled = true;
-                                    clearTimeout(loadTimeout);
-                                    notifyLazyModalError(
-                                        modalKey,
-                                        `Không thể nạp giao diện (${modalKey}). Vui lòng thử lại.`,
-                                        err
-                                    );
-                                    resolve(false);
-                                })
-                                .getModalPartial(modalKey);
-                        }).finally(() => {
-                            delete _pendingModalLoads[modalKey];
-                        });
                         _pendingModalLoads[modalKey] = loader;
                     }
 
                     return loader.then((ok) => {
-                        if (ok && typeof callback === 'function') callback();
-                        return ok;
+                        let ready = !!ok;
+                        if (ready && !document.getElementById(reg.sentinelId)) {
+                            const cached = getSyncCachedModalHtml(modalKey);
+                            ready = cached ? injectLazyModalHtml(modalKey, cached) : false;
+                        }
+                        if (ready && typeof callback === 'function') callback();
+                        return ready;
                     });
+                };
+
+                function fetchLazyModalBatchForWarm(batchKeys) {
+                    if (!Array.isArray(batchKeys) || batchKeys.length === 0) return Promise.resolve();
+                    if (typeof google === 'undefined' || !google.script || !google.script.run) return Promise.resolve();
+
+                    const activeKeys = batchKeys.filter((k) => {
+                        const reg = LAZY_MODAL_REGISTRY[k];
+                        if (!reg) return false;
+                        if (document.getElementById(reg.sentinelId)) return false;
+                        if (getSyncCachedModalHtml(k)) return false;
+                        if (_pendingModalLoads[k]) return false;
+                        return true;
+                    });
+                    if (activeKeys.length === 0) return Promise.resolve();
+
+                    if (typeof google.script.run.getModalPartialsBatch !== 'function') {
+                        return Promise.all(activeKeys.map((k) => {
+                            const p = fetchSingleModalFromServer(k).finally(() => { delete _pendingModalLoads[k]; });
+                            _pendingModalLoads[k] = p;
+                            return p;
+                        }));
+                    }
+
+                    const resolvers = {};
+                    activeKeys.forEach((k) => {
+                        _pendingModalLoads[k] = new Promise((resolve) => {
+                            resolvers[k] = resolve;
+                        }).finally(() => {
+                            delete _pendingModalLoads[k];
+                        });
+                    });
+
+                    return new Promise((resolveBatch) => {
+                        let settled = false;
+                        const finishAll = (map) => {
+                            if (settled) return;
+                            settled = true;
+                            activeKeys.forEach((k) => {
+                                const html = map && typeof map[k] === 'string' ? map[k] : '';
+                                if (html) {
+                                    cacheLazyModalHtml(k, html);
+                                    resolvers[k](true);
+                                } else {
+                                    resolvers[k](false);
+                                }
+                            });
+                            resolveBatch();
+                        };
+
+                        const timer = setTimeout(() => finishAll(null), 25000);
+                        google.script.run
+                            .withSuccessHandler((map) => {
+                                clearTimeout(timer);
+                                finishAll(map);
+                            })
+                            .withFailureHandler(() => {
+                                clearTimeout(timer);
+                                finishAll(null);
+                            })
+                            .getModalPartialsBatch(activeKeys);
+                    });
+                }
+
+                window.warmLazyModules = function (priorityGroups) {
+                    if (_warmLazyPromise) return _warmLazyPromise;
+                    const groups = Array.isArray(priorityGroups) && priorityGroups.length > 0 ? priorityGroups : [
+                        ['modal_lounge', 'modal_warehouse', 'modal_sales', 'modal_settings'],
+                        ['modal_purchase', 'modal_reports', 'modal_accounting'],
+                        ['modal_employee', 'modal_promotions', 'modal_released_products', 'modal_detention']
+                    ];
+
+                    _warmLazyPromise = (async () => {
+                        try {
+                            for (let g = 0; g < groups.length; g++) {
+                                const uncachedInGroup = [];
+                                for (let i = 0; i < groups[g].length; i++) {
+                                    const k = groups[g][i];
+                                    const reg = LAZY_MODAL_REGISTRY[k];
+                                    if (!reg) continue;
+                                    if (document.getElementById(reg.sentinelId)) continue;
+                                    const syncHit = getSyncCachedModalHtml(k);
+                                    if (syncHit) continue;
+                                    if (typeof window !== 'undefined' && window.indexedDB) {
+                                        const idbHit = await readLazyModalFromIdb(k);
+                                        if (idbHit) {
+                                            _memoryModalHtmlCache[k] = idbHit;
+                                            if (typeof sessionStorage !== 'undefined') {
+                                                try { sessionStorage.setItem(`quickapp_modal_html_v1_${k}`, idbHit); } catch (e) {}
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                    uncachedInGroup.push(k);
+                                }
+                                if (uncachedInGroup.length > 0) {
+                                    await fetchLazyModalBatchForWarm(uncachedInGroup);
+                                    if (g + 1 < groups.length) {
+                                        await new Promise((r) => setTimeout(r, 120));
+                                    }
+                                }
+                            }
+                        } catch (e) {
+                            console.warn('[LazyModal] Background warmup skipped:', e);
+                        }
+                    })();
+                    return _warmLazyPromise;
                 };
 
                 window.LAZY_MODAL_REGISTRY = LAZY_MODAL_REGISTRY;

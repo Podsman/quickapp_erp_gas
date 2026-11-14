@@ -149,6 +149,33 @@ function getModalPartial(modalName) {
 }
 
 /**
+ * Trả về nhiều HTML modal partial trong một lần gọi RPC để giảm độ trễ mạng.
+ * @param {string[]|string} modalNames Danh sách tên modal trong whitelist LAZY_MODAL_FILES_
+ * @return {Object.<string, string>} Bản đồ { modalName: html }
+ */
+function getModalPartialsBatch(modalNames) {
+  var names = Array.isArray(modalNames)
+    ? modalNames
+    : String(modalNames || '').split(',');
+  var out = {};
+  var seen = {};
+  var count = 0;
+  for (var i = 0; i < names.length; i++) {
+    var name = String(names[i] || '').trim();
+    if (!name || seen[name]) continue;
+    if (!Object.prototype.hasOwnProperty.call(LAZY_MODAL_FILES_, name)) {
+      throw new Error('Unsupported modal partial: ' + name);
+    }
+    seen[name] = true;
+    count++;
+    if (count > 12) break;
+    var html = String(decodeLazyHtml_(readLazyHtmlRaw_(name)) || '').trim();
+    if (html) out[name] = html;
+  }
+  return out;
+}
+
+/**
  * Trả về nội dung HTML tĩnh của Sổ tay hướng dẫn sử dụng (không nhận tham số đầu vào để tránh đọc file tùy ý)
  * @return {string} Nội dung HTML của user_manual.html
  */
@@ -3626,32 +3653,6 @@ function saveSystemConfig(config) {
       sheet.getRange(sheet.getLastRow() + 1, 1, inserts.length, 5).setValues(inserts);
     }
 
-    // Đồng bộ sang StoreConfigs để tương thích ngược 100% với các tính năng cũ
-    try {
-      const storeSheet = ss.getSheetByName(CONFIG_SHEET);
-      if (storeSheet) {
-        const cName = config.companyName || "";
-        const cAddr = config.address || "";
-        const cBranch = config.tradeName || config.branchName || "";
-        const cMst = config.taxCode || config.mst || "";
-        const cPhone = config.phone || config.hotline || "";
-        const cFooter = config.printFooter || config.footerText || "";
-        const cBank = config.bankName || "MBBank";
-        const cAcc = config.bankAccount || "0909123456";
-        const cHolder = config.accountHolder || config.companyName || "";
-        const cBin = config.bankBin || "970422";
-
-        const scData = storeSheet.getDataRange().getValues();
-        if (scData.length > 1) {
-          for (let r = 1; r < scData.length; r++) {
-            storeSheet.getRange(r + 1, 2, 1, 10).setValues([[cName, cAddr, cBranch, cMst, cPhone, cFooter, cBank, cAcc, cHolder, cBin]]);
-          }
-        }
-      }
-    } catch(errSc) {
-      Logger.log("Mirror to StoreConfigs error: " + errSc);
-    }
-
     return { success: true, message: "Đã lưu toàn bộ cấu hình hệ thống vào bảng Config_System thành công!" };
   } catch (e) {
     Logger.log("saveSystemConfig error: " + e.toString());
@@ -3659,60 +3660,21 @@ function saveSystemConfig(config) {
   }
 }
 
-function getStoreConfig(username) {
+function getStoreConfig(username, requestedStore) {
   const ss = getPurchaseSpreadsheet_();
-  let sysConfig = null;
-  try {
-    sysConfig = getSystemConfig();
-  } catch(e) {}
-
-  let sheet = ss.getSheetByName(CONFIG_SHEET);
+  let sheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
   if (!sheet) {
     sheet = ss.insertSheet(CONFIG_SHEET);
     sheet.appendRow(["Username", "CompanyName", "Address", "BranchName", "MST", "Hotline", "FooterText", "BankName", "BankAccount", "AccountHolder", "BankBin"]);
   }
-  const data = sheet.getDataRange().getValues();
-  const userConfig = data.find(r => r[0] === username);
-  if (userConfig) {
-    return {
-      companyName: userConfig[1] || (sysConfig && sysConfig.companyName) || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-      address: userConfig[2] || (sysConfig && sysConfig.address) || "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
-      branchName: userConfig[3] || (sysConfig && sysConfig.tradeName) || "ANNAM GOURMET HANOI CENTRE",
-      mst: userConfig[4] || (sysConfig && sysConfig.taxCode) || "0311187079",
-      hotline: userConfig[5] || (sysConfig && sysConfig.phone) || "0914 728 855",
-      footerText: userConfig[6] || (sysConfig && sysConfig.printFooter) || "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
-      bankName: userConfig[7] || (sysConfig && sysConfig.bankName) || "MBBank (Ngân hàng TMCP Quân Đội)",
-      bankAccount: userConfig[8] || (sysConfig && sysConfig.bankAccount) || "0909123456",
-      accountHolder: userConfig[9] || (sysConfig && sysConfig.accountHolder) || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-      bankBin: userConfig[10] || (sysConfig && sysConfig.bankBin) || "970422"
-    };
-  }
-  if (sysConfig) {
-    return {
-      companyName: sysConfig.companyName,
-      address: sysConfig.address,
-      branchName: sysConfig.tradeName || "ANNAM GOURMET HANOI CENTRE",
-      mst: sysConfig.taxCode || sysConfig.mst,
-      hotline: sysConfig.phone || sysConfig.hotline,
-      footerText: sysConfig.printFooter || sysConfig.footerText,
-      bankName: sysConfig.bankName,
-      bankAccount: sysConfig.bankAccount,
-      accountHolder: sysConfig.accountHolder,
-      bankBin: sysConfig.bankBin
-    };
-  }
-  return {
-    companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-    address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
-    branchName: "ANNAM GOURMET HANOI CENTRE",
-    mst: "0311187079",
-    hotline: "0914 728 855",
-    footerText: "www.annam-gourmet.com",
-    bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
-    bankAccount: "0909123456",
-    accountHolder: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-    bankBin: "970422"
-  };
+  return resolveStoreConfigForAccount_(
+    {
+      username: String(username || '').trim(),
+      store: String(requestedStore || '').trim()
+    },
+    requestedStore || '',
+    ss
+  );
 }
 
 function saveStoreConfig(username, config) {
@@ -4973,25 +4935,69 @@ function updateDailyFoodSafetyLog(token, dateStr, items, options) {
   }
 }
 
-// Helper: Tra cứu cấu hình StoreConfigs động theo Account người dùng và phân quyền Store
+// Helper: Tra cứu cấu hình StoreConfigs động theo Account người dùng và phân quyền Store (KHÔNG đọc Config_System)
 function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
   const storeSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
   let storeConfig = {
+    storeCode: String(requestedStore || (actor ? actor.store : '') || '').trim().toUpperCase(),
     branchName: "ANNAM GOURMET",
-    address: "Quầy chế biến",
-    companyName: "Công Ty TNHH Phân Phối Sành Điệu",
+    address: "",
+    companyName: "ANNAM GOURMET",
+    mst: "",
+    hotline: "",
+    footerText: "",
+    bankName: "",
+    bankAccount: "",
+    accountHolder: "",
+    bankBin: "",
     checker: "Bếp Trưởng/Quản Lý"
   };
 
-  if (!storeSheet || storeSheet.getLastRow() < 2) {
-    return storeConfig;
-  }
-
-  const storeRows = storeSheet.getDataRange().getValues();
   let targetUser = actor ? String(actor.username || '').trim().toLowerCase() : '';
-  let targetStoreCode = String(requestedStore || (actor ? actor.store : '') || '').trim().toUpperCase();
+  const explicitRequestedStore = String(requestedStore || '').trim().toUpperCase();
+  let targetStoreCode = String(explicitRequestedStore || (actor ? actor.store : '') || '').trim().toUpperCase();
+  let userRowAddress = '';
+  let userRowStore = '';
 
-  // 1. Tra cứu tên Store từ Config_Warehouse nếu có targetStoreCode
+  // 1. Tra cứu Users để lấy Store mặc định & Địa chỉ tài khoản (Users col Address)
+  try {
+    const usersSheet = ss.getSheetByName("Users");
+    if (usersSheet && usersSheet.getLastRow() > 1) {
+      const uRows = usersSheet.getDataRange().getValues();
+      const addrCol = typeof userAccessAddressColumn_ === 'function' ? userAccessAddressColumn_(uRows[0]) : -1;
+      for (let u = 1; u < uRows.length; u++) {
+        const uName = String(uRows[u][0] || '').trim().toLowerCase();
+        const uStore = String(uRows[u][4] || '').trim().toUpperCase();
+        const uAddr = addrCol >= 0 ? String(uRows[u][addrCol] || '').trim() : '';
+        if (targetUser && uName === targetUser) {
+          userRowStore = uStore;
+          if (!targetStoreCode) targetStoreCode = uStore;
+          if (uAddr && (!explicitRequestedStore || explicitRequestedStore === 'ALL' || explicitRequestedStore === uStore)) {
+            userRowAddress = uAddr;
+          }
+          break;
+        }
+        if (!targetUser && targetStoreCode && targetStoreCode !== 'ALL' && uStore === targetStoreCode) {
+          targetUser = uName;
+          userRowStore = uStore;
+          if (!userRowAddress && uAddr) userRowAddress = uAddr;
+          break;
+        }
+      }
+      if (!userRowAddress && targetStoreCode && targetStoreCode !== 'ALL') {
+        for (let u2 = 1; u2 < uRows.length; u2++) {
+          const uStore2 = String(uRows[u2][4] || '').trim().toUpperCase();
+          if (uStore2 === targetStoreCode && addrCol >= 0) {
+            const addr2 = String(uRows[u2][addrCol] || '').trim();
+            if (addr2) { userRowAddress = addr2; break; }
+          }
+        }
+      }
+    }
+  } catch (eU) {}
+
+  // 2. Tra cứu tên Store từ Config_Warehouse nếu có targetStoreCode
+  let warehouseBranchNameRaw = '';
   let warehouseBranchName = '';
   try {
     const whSheet = ss.getSheetByName(WAREHOUSE_CONFIG) || ss.getSheetByName("Config_Warehouse");
@@ -5000,7 +5006,8 @@ function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
       for (let w = 1; w < whRows.length; w++) {
         const cCode = String(whRows[w][1] || '').trim().toUpperCase();
         if (cCode === targetStoreCode) {
-          warehouseBranchName = String(whRows[w][0] || '').trim().toLowerCase();
+          warehouseBranchNameRaw = String(whRows[w][0] || '').trim();
+          warehouseBranchName = warehouseBranchNameRaw.toLowerCase();
           break;
         }
       }
@@ -5009,77 +5016,122 @@ function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
     Logger.log("resolveStoreConfig Config_Warehouse lookup error: " + eWh);
   }
 
-  // 2. Tra cứu trong Users để tìm username liên kết với targetStoreCode nếu chưa có targetUser
-  if (!targetUser && targetStoreCode && targetStoreCode !== 'ALL') {
-    try {
-      const usersSheet = ss.getSheetByName("Users");
-      if (usersSheet && usersSheet.getLastRow() > 1) {
-        const uRows = usersSheet.getDataRange().getValues();
-        for (let u = 1; u < uRows.length; u++) {
-          const uStore = String(uRows[u][4] || '').trim().toUpperCase();
-          if (uStore === targetStoreCode) {
-            targetUser = String(uRows[u][0] || '').trim().toLowerCase();
-            break;
-          }
-        }
-      }
-    } catch (eU) {}
+  if (targetStoreCode) storeConfig.storeCode = targetStoreCode;
+  if (warehouseBranchNameRaw) {
+    storeConfig.branchName = warehouseBranchNameRaw;
+    storeConfig.companyName = warehouseBranchNameRaw;
+  }
+  if (userRowAddress) storeConfig.address = userRowAddress;
+
+  if (!storeSheet || storeSheet.getLastRow() < 2) {
+    if (!storeConfig.address) storeConfig.address = "Quầy chế biến";
+    return storeConfig;
   }
 
-  // 3. Tìm dòng khớp trong StoreConfigs theo thứ tự ưu tiên chính xác nhất:
+  const storeRows = storeSheet.getDataRange().getValues();
+  const header = storeRows[0] || [];
+  const isStoreCodeSchema = String(header[0] || '').trim().toLowerCase() === 'storecode';
+  const readCols = (row) => isStoreCodeSchema ? {
+    key: String(row[0] || '').trim(),
+    companyName: String(row[1] || '').trim(),
+    address: String(row[2] || '').trim(),
+    branchName: String(row[1] || row[0] || '').trim(),
+    mst: String(row[4] || '').trim(),
+    hotline: String(row[3] || '').trim(),
+    footerText: '',
+    bankBin: String(row[5] || '').trim(),
+    bankName: String(row[6] || '').trim(),
+    bankAccount: String(row[7] || '').trim(),
+    accountHolder: String(row[8] || '').trim()
+  } : {
+    key: String(row[0] || '').trim(),
+    companyName: String(row[1] || '').trim(),
+    address: String(row[2] || '').trim(),
+    branchName: String(row[3] || '').trim(),
+    mst: String(row[4] || '').trim(),
+    hotline: String(row[5] || '').trim(),
+    footerText: String(row[6] || '').trim(),
+    bankName: String(row[7] || '').trim(),
+    bankAccount: String(row[8] || '').trim(),
+    accountHolder: String(row[9] || '').trim(),
+    bankBin: String(row[10] || '').trim()
+  };
+
+  // 3. Tìm dòng khớp trong StoreConfigs (ưu tiên đúng mã Store nếu đã chọn hoặc có StoreCode cụ thể)
+  const dataRows = storeRows.slice(1);
   let matchedRow = null;
+  const hasSpecificStore = !!(targetStoreCode && targetStoreCode !== 'ALL');
+  const explicitDiffersFromUser = !!(explicitRequestedStore && explicitRequestedStore !== 'ALL' && userRowStore && explicitRequestedStore !== userRowStore);
 
-  // Ưu tiên 1: Khớp chính xác Username trong StoreConfigs (Cột A)
-  if (targetUser) {
-    matchedRow = storeRows.slice(1).find(r => String(r[0] || '').trim().toLowerCase() === targetUser);
-  }
-
-  // Ưu tiên 2: Khớp với tên chi nhánh lấy từ Config_Warehouse (so với Cột A Username hoặc Cột D BranchName)
-  if (!matchedRow && warehouseBranchName) {
-    matchedRow = storeRows.slice(1).find(r => {
-      const uCol = String(r[0] || '').trim().toLowerCase();
-      const bCol = String(r[3] || '').trim().toLowerCase();
-      return uCol === warehouseBranchName || bCol === warehouseBranchName ||
-             uCol.includes(warehouseBranchName) || warehouseBranchName.includes(uCol) ||
-             bCol.includes(warehouseBranchName) || warehouseBranchName.includes(bCol);
-    });
-  }
-
-  // Ưu tiên 3: Khớp theo targetStoreCode (nếu trong StoreConfigs có chứa mã store như RGSHN, RGSTBP...)
-  if (!matchedRow && targetStoreCode && targetStoreCode !== 'ALL') {
+  const matchByStoreCode = () => {
+    if (!hasSpecificStore) return null;
     const scLower = targetStoreCode.toLowerCase();
-    matchedRow = storeRows.slice(1).find(r => {
-      const uCol = String(r[0] || '').trim().toLowerCase();
-      const bCol = String(r[3] || '').trim().toLowerCase();
-      const aCol = String(r[2] || '').trim().toLowerCase();
-      return uCol.includes(scLower) || bCol.includes(scLower) || aCol.includes(scLower);
-    });
-  }
+    return dataRows.find(r => {
+      const cols = readCols(r);
+      const kCol = cols.key.toLowerCase();
+      const bCol = cols.branchName.toLowerCase();
+      const aCol = cols.address.toLowerCase();
+      return kCol === scLower || kCol.includes(scLower) || bCol.includes(scLower) || aCol.includes(scLower);
+    }) || null;
+  };
 
-  // Ưu tiên 4: Khớp tương đối targetUser chứa Cột A/D hoặc ngược lại
-  if (!matchedRow && targetUser) {
-    matchedRow = storeRows.slice(1).find(r => {
-      const uCol = String(r[0] || '').trim().toLowerCase();
-      const bCol = String(r[3] || '').trim().toLowerCase();
-      return (uCol && (targetUser.includes(uCol) || uCol.includes(targetUser))) ||
-             (bCol && (targetUser.includes(bCol) || bCol.includes(targetUser)));
-    });
-  }
+  const matchByWarehouseName = () => {
+    if (!warehouseBranchName) return null;
+    return dataRows.find(r => {
+      const cols = readCols(r);
+      const kCol = cols.key.toLowerCase();
+      const bCol = cols.branchName.toLowerCase();
+      const cCol = cols.companyName.toLowerCase();
+      return kCol === warehouseBranchName || bCol === warehouseBranchName || cCol === warehouseBranchName ||
+             (kCol && (kCol.includes(warehouseBranchName) || warehouseBranchName.includes(kCol))) ||
+             (bCol && (bCol.includes(warehouseBranchName) || warehouseBranchName.includes(bCol)));
+    }) || null;
+  };
 
-  // Ưu tiên 5: Nếu không tìm thấy, lấy dòng cấu hình đầu tiên (trừ tiêu đề)
-  if (!matchedRow && storeRows.length > 1) {
-    matchedRow = storeRows[1];
+  const matchByUserExact = () => {
+    if (!targetUser) return null;
+    return dataRows.find(r => String(r[0] || '').trim().toLowerCase() === targetUser) || null;
+  };
+
+  if (explicitRequestedStore && explicitRequestedStore !== 'ALL') {
+    matchedRow = matchByStoreCode() || matchByWarehouseName();
+    if (!matchedRow && !explicitDiffersFromUser && targetUser) {
+      matchedRow = matchByUserExact();
+    }
+  } else {
+    matchedRow = matchByUserExact() || matchByWarehouseName() || matchByStoreCode();
+    if (!matchedRow && targetUser) {
+      matchedRow = dataRows.find(r => {
+        const cols = readCols(r);
+        const kCol = cols.key.toLowerCase();
+        const bCol = cols.branchName.toLowerCase();
+        return (kCol && (targetUser.includes(kCol) || kCol.includes(targetUser))) ||
+               (bCol && (targetUser.includes(bCol) || bCol.includes(targetUser)));
+      }) || null;
+    }
+    if (!matchedRow && !hasSpecificStore && dataRows.length > 0) {
+      matchedRow = dataRows[0];
+    }
   }
 
   if (matchedRow) {
+    const m = readCols(matchedRow);
     storeConfig = {
-      companyName: matchedRow[1] || storeConfig.companyName,
-      address: matchedRow[2] || storeConfig.address,
-      branchName: matchedRow[3] || matchedRow[0] || storeConfig.branchName,
-      mst: matchedRow[4] || "",
-      hotline: matchedRow[5] || "",
+      storeCode: targetStoreCode || m.key || storeConfig.storeCode,
+      companyName: m.companyName || storeConfig.companyName,
+      address: m.address || storeConfig.address || "Quầy chế biến",
+      branchName: m.branchName || warehouseBranchNameRaw || m.key || storeConfig.branchName,
+      mst: m.mst || "",
+      hotline: m.hotline || "",
+      footerText: m.footerText || "",
+      bankName: m.bankName || "",
+      bankAccount: m.bankAccount || "",
+      accountHolder: m.accountHolder || "",
+      bankBin: m.bankBin || "",
       checker: "Bếp Trưởng/Quản Lý"
     };
+  } else if (!storeConfig.address) {
+    storeConfig.address = "Quầy chế biến";
   }
 
   return storeConfig;

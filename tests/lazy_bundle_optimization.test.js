@@ -424,3 +424,182 @@ test('dist-gas scripts are GAS-safe (no unescaped // in literals, <script>, non-
   }
 });
 
+test('getModalPartialsBatch, warmLazyModules, vi translation skip, and IndexedDB caching work together cleanly', async () => {
+  const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+  const start = codeGs.indexOf('function include(filename)');
+  const end = codeGs.indexOf('function extractSpreadsheetId', start);
+  const partials = {
+    modal_lounge: '<div id="loungeWorkspaceLayer">Lounge</div>',
+    modal_sales: '<div id="salesCustomersModal">Sales</div>'
+  };
+  const context = {
+    HtmlService: {
+      createHtmlOutputFromFile(name) {
+        const html = partials[name];
+        if (html === undefined) throw new Error('Missing file ' + name);
+        return { getContent: () => html };
+      }
+    },
+    Utilities: {
+      base64Decode: (b64) => Buffer.from(b64, 'base64'),
+      newBlob: (bytes, mime) => ({ _bytes: bytes, mime }),
+      ungzip: (blob) => ({ getDataAsString: () => Buffer.from(blob._bytes).toString('utf8') })
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(codeGs.slice(start, end), context);
+
+  const batchRes = context.getModalPartialsBatch(['modal_lounge', 'modal_sales', 'modal_lounge']);
+  assert.deepEqual({ ...batchRes }, {
+    modal_lounge: '<div id="loungeWorkspaceLayer">Lounge</div>',
+    modal_sales: '<div id="salesCustomersModal">Sales</div>'
+  });
+  assert.throws(() => context.getModalPartialsBatch(['modal_lounge', '../secret']), /Unsupported modal partial/);
+
+  // Client warmLazyModules + vi skip + IDB read hit
+  const coreScript = extractScriptFromHtml(path.join(__dirname, '..', 'js_core.html'));
+  const lazyStart = coreScript.indexOf('const LAZY_MODAL_REGISTRY =');
+  const lazySection = coreScript.slice(lazyStart);
+
+  let translateCalls = 0;
+  let batchCalls = [];
+  let singleCalls = [];
+  const domById = new Map();
+  const makeNode = (tag) => ({
+    tag,
+    dataset: {},
+    style: {},
+    children: [],
+    set innerHTML(val) {
+      this._html = val;
+      const re = /\bid\s*=\s*["']([^"']+)["']/gi;
+      let m;
+      while ((m = re.exec(val)) !== null) domById.set(m[1], { id: m[1] });
+    },
+    get innerHTML() { return this._html || ''; },
+    appendChild(c) { this.children.push(c); return c; },
+    remove() {}
+  });
+
+  const idbEntries = new Map([
+    ['modal_warehouse', { key: 'modal_warehouse', sig: 'sig123', html: '<div id="warehouseVoucherListModal">IDB-WH</div>' }],
+    ['modal_settings', { key: 'modal_settings', sig: 'stale_sig', html: '<div id="settingsModal">OLD</div>' }]
+  ]);
+  const mockIndexedDB = {
+    open() {
+      const req = {};
+      setTimeout(() => {
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore() {},
+          transaction() {
+            const tx = {
+              objectStore() {
+                return {
+                  get(key) {
+                    const greq = {};
+                    setTimeout(() => { greq.result = idbEntries.get(key) || undefined; if (greq.onsuccess) greq.onsuccess(); }, 0);
+                    return greq;
+                  },
+                  put(entry) {
+                    idbEntries.set(entry.key, entry);
+                    setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+                  }
+                };
+              }
+            };
+            return tx;
+          }
+        };
+        req.result = db;
+        if (req.onsuccess) req.onsuccess();
+      }, 0);
+      return req;
+    }
+  };
+
+  const sessionStorage = (() => {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k)
+    };
+  })();
+
+  const win = {
+    indexedDB: mockIndexedDB,
+    dispatchEvent() {}
+  };
+  const ctx = {
+    window: win,
+    document: {
+      readyState: 'loading',
+      body: makeNode('body'),
+      addEventListener() {},
+      querySelector: (sel) => (sel.includes('quickapp-build-sig') ? { content: 'sig123' } : null),
+      getElementById: (id) => domById.get(id) || null,
+      createElement: (tag) => makeNode(tag)
+    },
+    sessionStorage,
+    i18n: {
+      currentLang: 'vi',
+      applyTranslations() { translateCalls++; }
+    },
+    google: {
+      script: {
+        get run() {
+          return {
+            _ok: null,
+            _fail: null,
+            withSuccessHandler(fn) { this._ok = fn; return this; },
+            withFailureHandler(fn) { this._fail = fn; return this; },
+            getModalPartial(name) {
+              singleCalls.push(name);
+              setTimeout(() => this._ok && this._ok(`<div id="${name === 'modal_sales' ? 'salesCustomersModal' : 'otherModal'}">Single</div>`), 0);
+            },
+            getModalPartialsBatch(names) {
+              batchCalls.push(names);
+              const out = {};
+              names.forEach((n) => {
+                if (n === 'modal_lounge') out[n] = '<div id="loungeWorkspaceLayer">L</div>';
+                else if (n === 'modal_sales') out[n] = '<div id="salesCustomersModal">S</div>';
+                else if (n === 'modal_settings') out[n] = '<div id="settingsModal">NEW-SETTINGS</div>';
+              });
+              setTimeout(() => this._ok && this._ok(out), 0);
+            }
+          };
+        }
+      }
+    },
+    showToast() {},
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+    setTimeout,
+    clearTimeout,
+    console
+  };
+  vm.createContext(ctx);
+  vm.runInContext(lazySection, ctx);
+
+  // Warm first priority group: modal_warehouse is valid in IDB (should NOT hit network!), modal_settings is stale in IDB (MUST refresh!)
+  await win.warmLazyModules([['modal_lounge', 'modal_warehouse', 'modal_sales', 'modal_settings']]);
+  assert.equal(batchCalls.length, 1);
+  assert.deepEqual(Array.from(batchCalls[0]), ['modal_lounge', 'modal_sales', 'modal_settings']);
+  assert.equal(singleCalls.length, 0);
+  assert.equal(idbEntries.get('modal_settings').sig, 'sig123');
+  assert.match(sessionStorage.getItem('quickapp_modal_html_v1_modal_warehouse'), /IDB-WH/);
+  assert.match(sessionStorage.getItem('quickapp_modal_html_v1_modal_settings'), /NEW-SETTINGS/);
+
+  // Opening warmed modal_sales injects from memory/session cache with 0 server calls and 0 vi translation walks
+  let salesReady = false;
+  await win.ensureModalLoaded('modal_sales', () => { salesReady = true; });
+  assert.equal(salesReady, true);
+  assert.equal(singleCalls.length, 0);
+  assert.equal(translateCalls, 0, 'Should skip DOM i18n walk when active language is vi');
+
+  // Switching language to en triggers i18n walk for newly injected modals
+  ctx.i18n.currentLang = 'en';
+  await win.ensureModalLoaded('modal_settings');
+  assert.equal(translateCalls, 1, 'Should apply translations when active language is en');
+});
+
