@@ -164,21 +164,49 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     // Lấy màn hình chính đang mở hiện tại
                     getActiveModal() {
+                        const candidates = [];
+                        const seen = new Set();
+                        const addCandidate = (item) => {
+                            const element = document.getElementById(item.id);
+                            if (!element || seen.has(item.id)) return;
+                            seen.add(item.id);
+                            candidates.push({ id: item.id, element: element, title: item.title });
+                        };
+
                         for (const item of this.PRIMARY_MODALS) {
-                            const el = document.getElementById(item.id);
-                            if (el && this.isElementVisible(el)) {
-                                return { id: item.id, element: el, title: item.title };
-                            }
+                            addCandidate(item);
                         }
                         const mqModals = document.querySelectorAll('.mq-fullscreen-modal');
                         for (const el of mqModals) {
-                            if (this.isElementVisible(el)) {
-                                const titleEl = el.querySelector('h1, h2, h3, .mq-title, .modal-title');
-                                const title = titleEl ? titleEl.innerText.trim() : (el.id || 'Cửa sổ chức năng');
-                                return { id: el.id, element: el, title: title };
-                            }
+                            if (el && el.id) addCandidate({
+                                id: el.id,
+                                title: this.getModalTitle(el.id)
+                            });
                         }
-                        return null;
+
+                        let active = null;
+                        let activeZIndex = -Infinity;
+                        candidates.forEach((candidate) => {
+                            if (!this.isElementVisible(candidate.element)) return;
+                            let zIndex = Number.NaN;
+                            try {
+                                zIndex = parseInt(window.getComputedStyle(candidate.element).zIndex, 10);
+                            } catch (error) {
+                                zIndex = parseInt(candidate.element.style.zIndex, 10);
+                            }
+                            if (!Number.isFinite(zIndex)) zIndex = 0;
+
+                            let laterInDocument = false;
+                            if (active && zIndex === activeZIndex &&
+                                typeof active.element.compareDocumentPosition === 'function') {
+                                laterInDocument = !!(active.element.compareDocumentPosition(candidate.element) & 4);
+                            }
+                            if (!active || zIndex > activeZIndex || (zIndex === activeZIndex && laterInDocument)) {
+                                active = candidate;
+                                activeZIndex = zIndex;
+                            }
+                        });
+                        return active;
                     },
 
                     // Tra cứu tiêu đề thân thiện

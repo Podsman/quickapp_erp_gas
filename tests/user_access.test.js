@@ -325,6 +325,41 @@ test('multiple unique keys add time once and are restored without re-entry', () 
     assert.equal(context.quickappActivationHasActiveBinding_(deviceId), true);
 });
 
+test('previously granted keys recover after generic issuer rejection but explicit revocations stay blocked', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const sheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const grantedExpiry = sheet.rows[1][8].toISOString();
+    sheet.rows[1][6] = 'REVOKED';
+    sheet.rows[1][7] = 'Key này không hợp lệ';
+    context.UrlFetchApp.fetch = () => ({
+        getResponseCode() { return 200; },
+        getContentText() { return JSON.stringify({ success: false, message: 'Key này không hợp lệ' }); }
+    });
+
+    const restored = context.getQuickappActivationStatus(deviceId);
+    assert.equal(restored.success, true);
+    assert.equal(restored.activated, true);
+    assert.equal(restored.expiry, grantedExpiry);
+    assert.equal(sheet.rows[1][6], 'ACTIVE');
+
+    sheet.rows[1][6] = 'REVOKED';
+    sheet.rows[1][7] = 'Thu hồi bởi quản trị viên (administrator)';
+    const adminRevoked = context.getQuickappActivationStatus(deviceId);
+    assert.equal(adminRevoked.success, true);
+    assert.equal(adminRevoked.activated, false);
+    assert.equal(sheet.rows[1][6], 'REVOKED');
+
+    sheet.rows[1][6] = 'ACTIVE';
+    context.UrlFetchApp.fetch = () => ({
+        getResponseCode() { return 200; },
+        getContentText() { return JSON.stringify({ success: false, message: 'Key đã bị thu hồi' }); }
+    });
+    const issuerRevoked = context.getQuickappActivationStatus(deviceId);
+    assert.equal(issuerRevoked.success, true);
+    assert.equal(issuerRevoked.activated, false);
+    assert.equal(sheet.rows[1][6], 'REVOKED');
+});
+
 test('activation storage migrates legacy key records into the ERP workbook', () => {
     const { context, properties, spreadsheet, legacyActivationSpreadsheet } = createHarness();
     const currentSheet = spreadsheet.getSheetByName('App_Activations');
@@ -436,6 +471,22 @@ test('login and authenticated purchase sessions require a matching active WebID 
     activationSheet.rows[1][4] = new Date('2000-01-01T00:00:00.000Z');
     activationSheet.rows[1][8] = new Date('2000-01-01T00:00:00.000Z');
     assert.equal(context.getPurchaseActor_(session).error.code, 'ACTIVATION_REQUIRED');
+
+    const expiredAdminActor = context.getPurchaseActor_(session, ['admin', 'superadmin'], {
+        allowExpiredActivation: true
+    });
+    assert.equal(expiredAdminActor.actor.username, 'administrator');
+
+    const activationList = context.listQuickappActivations(session);
+    assert.equal(activationList.success, true);
+    assert.equal(activationList.summary.expired, 1);
+    assert.equal(activationList.records[0].daysRemaining, 0);
+
+    const updateResult = context.updateQuickappActivationStatusAdmin(session, deviceId, 'REVOKED');
+    assert.equal(updateResult.success, true);
+
+    const workerSession = context.createPurchaseSession_('worker', deviceId);
+    assert.throws(() => context.listQuickappActivations(workerSession), /FORBIDDEN/);
 });
 
 test('login locks an account for five minutes after five incorrect passwords', () => {

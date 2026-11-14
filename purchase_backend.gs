@@ -197,7 +197,7 @@ function getPurchaseUserByName_(username) {
   return null;
 }
 
-function getPurchaseActor_(token, allowedRoles) {
+function getPurchaseActor_(token, allowedRoles, options) {
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
     return { error: purchaseResult_(false, 'UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.') };
   }
@@ -216,13 +216,15 @@ function getPurchaseActor_(token, allowedRoles) {
   if (!quickappActivationNormalizeDeviceId_(session.deviceId)) {
     return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Phiên làm việc chưa được gắn với WebID đã kích hoạt. Vui lòng đăng nhập lại.') };
   }
-  try {
-    if (!quickappActivationHasActiveBinding_(session.deviceId)) {
-      return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Key kích hoạt của WebID đã hết hạn hoặc bị thu hồi. Vui lòng kích hoạt lại.') };
+  if (!(options && options.allowExpiredActivation === true)) {
+    try {
+      if (!quickappActivationHasActiveBinding_(session.deviceId)) {
+        return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Key kích hoạt của WebID đã hết hạn hoặc bị thu hồi. Vui lòng kích hoạt lại.') };
+      }
+    } catch (activationError) {
+      Logger.log('Unable to verify purchase-session activation: ' + String(activationError && activationError.message || activationError));
+      return { error: purchaseResult_(false, 'ACTIVATION_UNAVAILABLE', 'Không thể xác minh kích hoạt WebID lúc này.') };
     }
-  } catch (activationError) {
-    Logger.log('Unable to verify purchase-session activation: ' + String(activationError && activationError.message || activationError));
-    return { error: purchaseResult_(false, 'ACTIVATION_UNAVAILABLE', 'Không thể xác minh kích hoạt WebID lúc này.') };
   }
 
   var user;

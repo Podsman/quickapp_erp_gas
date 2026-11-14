@@ -55,6 +55,8 @@ days again; an issuer-side increase to that key's expiry only credits the
 whole-day difference. On startup, the app checks the WebID's active keys with
 xpods.vn. Previously validated term remains available until the cumulative
 expiry, so deployment changes do not require entering the same keys again.
+Generic issuer validation failures do not erase a previously granted term;
+explicit issuer revocations and administrator revocations still block access.
 The activation screen and Settings show the remaining cumulative days. The
 browser cache contains the WebID and expiry, not the key.
 

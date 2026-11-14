@@ -169,7 +169,7 @@ test('settings screen appears before initialization and missing markup is report
     assert.throws(() => vm.runInNewContext(`${openSettings}\nopenSettings();`, context), /test initialization failure/);
     assert.deepEqual(modalCalls, [
         ['display', 'flex', 'important'],
-        ['z-index', '100080', 'important']
+        ['z-index', '100280', 'important']
     ]);
 
     const toastMessages = [];
@@ -186,6 +186,51 @@ test('settings screen appears before initialization and missing markup is report
         message: 'Lỗi: Không tìm thấy màn hình Cài đặt hệ thống.',
         type: 'error'
     }]);
+
+    const settingsMarkup = fs.readFileSync(path.join(__dirname, '..', 'modal_settings.html'), 'utf8');
+    assert.match(settingsMarkup, /#settingsModal,[\s\S]*?#storeConfigManagementModal,[\s\S]*?#columnConfigModal\s*\{\s*z-index:\s*100280\s*!important;/);
+    assert.match(settingsMarkup, /#branchEditorModal,[\s\S]*?#i18nEditModal\s*\{\s*z-index:\s*100290\s*!important;/);
+    assert.match(settings, /modal\.style\.setProperty\('z-index', '100280', 'important'\)/);
+    assert.match(settings, /modal\.style\.setProperty\('z-index', '100290', 'important'\)/);
+});
+
+test('sequential modal manager selects the visible modal with the highest z-index', () => {
+    const core = readScript('js_core.html');
+    const managerStart = core.indexOf('const SequentialModalManager = {');
+    const managerEnd = core.indexOf('window.SequentialModalManager = SequentialModalManager;', managerStart);
+    assert.ok(managerStart >= 0 && managerEnd > managerStart, 'sequential modal manager should be available for behavior testing');
+
+    const keyModal = {
+        id: 'softwareLicenseAdminModal',
+        style: { display: 'flex', zIndex: '100040' },
+        classList: { contains: () => false }
+    };
+    const employeeModal = {
+        id: 'hubEmployeeManagementModal',
+        style: { display: 'flex', zIndex: '100085' },
+        classList: { contains: () => false },
+        compareDocumentPosition: () => 4
+    };
+    const elements = new Map([
+        [keyModal.id, keyModal],
+        [employeeModal.id, employeeModal]
+    ]);
+    const context = {
+        window: { getComputedStyle: element => ({ zIndex: element.style.zIndex }) },
+        document: {
+            getElementById: id => elements.get(id) || null,
+            querySelectorAll: () => []
+        },
+        Number,
+        Set,
+        console
+    };
+    vm.runInNewContext(
+        `${core.slice(managerStart, managerEnd)}\nwindow.SequentialModalManager = SequentialModalManager;`,
+        context
+    );
+
+    assert.equal(context.window.SequentialModalManager.getActiveModal().id, 'hubEmployeeManagementModal');
 });
 
 test('IndexedDB product cache round-trips every item without a LocalStorage cap', async () => {

@@ -1398,8 +1398,8 @@ function userAccessLoginLockoutMessage_(lockedUntil, now) {
     remainingMinutes + ' phút.';
 }
 
-function userAccessRequireAdmin_(token) {
-  var resolved = getPurchaseActor_(token, ['admin', 'superadmin']);
+function userAccessRequireAdmin_(token, options) {
+  var resolved = getPurchaseActor_(token, ['admin', 'superadmin'], options);
   if (resolved.error) {
     throw new Error((resolved.error.code || 'FORBIDDEN') + ': ' + (resolved.error.message || 'Không đủ quyền truy cập.'));
   }

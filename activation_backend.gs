@@ -317,6 +317,19 @@ function quickappActivationGetCumulativeExpiry_(records) {
   return maximum;
 }
 
+function quickappActivationIsExplicitRevocation_(message) {
+  return /revoke|revoked|thu hồi|suspend|suspended|đã bị khóa|blocked|gắn với web.?id khác|another web.?id|different web.?id/i
+    .test(String(message || ''));
+}
+
+function quickappActivationHasPriorGrant_(row) {
+  return !!(row && (
+    quickappActivationParseExpiry_(row[8]) ||
+    quickappActivationParseExpiry_(row[5]) ||
+    Number(row[9]) > 0
+  ));
+}
+
 function getQuickappActivationStatus(deviceId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
   if (!normalizedDeviceId) {
@@ -340,11 +353,15 @@ function getQuickappActivationStatus(deviceId) {
   var temporaryFailure = null;
   var now = new Date();
   records.forEach(function (record) {
-    if (String(record.row[6] || '').trim() !== 'ACTIVE') return;
+    var status = String(record.row[6] || '').trim();
+    var validatorMessage = String(record.row[7] || '').trim();
+    var adminRevoked = status === 'REVOKED' &&
+      /^Thu hồi bởi quản trị viên\b/i.test(validatorMessage);
+    if (status !== 'ACTIVE' && (status !== 'REVOKED' || adminRevoked)) return;
     var cumulativeExpiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
     if (!cumulativeExpiry || cumulativeExpiry.getTime() <= now.getTime()) {
-      sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
+      if (status === 'ACTIVE') sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
       return;
     }
 
@@ -355,11 +372,21 @@ function getQuickappActivationStatus(deviceId) {
         return;
       }
       var isExpired = /hết hạn|expired/i.test(validation.message || '');
-      sheet.getRange(record.rowNumber, 7).setValue(isExpired ? 'EXPIRED' : 'REVOKED');
+      var explicitRevocation = quickappActivationIsExplicitRevocation_(validation.message);
+      if (explicitRevocation) {
+        sheet.getRange(record.rowNumber, 7).setValue('REVOKED');
+      } else if (isExpired) {
+        sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
+      } else if (quickappActivationHasPriorGrant_(record.row)) {
+        sheet.getRange(record.rowNumber, 7).setValue('ACTIVE');
+      } else {
+        sheet.getRange(record.rowNumber, 7).setValue('REVOKED');
+      }
       sheet.getRange(record.rowNumber, 8).setValue(validation.message);
       return;
     }
     validCount += 1;
+    sheet.getRange(record.rowNumber, 7).setValue('ACTIVE');
     sheet.getRange(record.rowNumber, 5).setValue(validation.expiry);
     sheet.getRange(record.rowNumber, 6).setValue(now);
     sheet.getRange(record.rowNumber, 8).setValue(validation.message);
@@ -537,7 +564,7 @@ function quickappActivationFormatIso_(value) {
 
 function listQuickappActivations(token) {
   if (typeof userAccessRequireAdmin_ === 'function') {
-    userAccessRequireAdmin_(token);
+    userAccessRequireAdmin_(token, { allowExpiredActivation: true });
   }
   try {
     var sheet = quickappActivationEnsureSheet_();
@@ -584,7 +611,9 @@ function listQuickappActivations(token) {
 }
 
 function updateQuickappActivationStatusAdmin(token, targetWebId, nextStatus) {
-  var actor = (typeof userAccessRequireAdmin_ === 'function') ? userAccessRequireAdmin_(token) : { username: 'admin' };
+  var actor = (typeof userAccessRequireAdmin_ === 'function')
+    ? userAccessRequireAdmin_(token, { allowExpiredActivation: true })
+    : { username: 'admin' };
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(targetWebId);
   if (!normalizedDeviceId) {
     return { success: false, message: 'WebID không hợp lệ.' };

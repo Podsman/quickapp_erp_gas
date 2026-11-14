@@ -138,6 +138,16 @@ test('initial and settings activation screens ask for a key, expose WebID, and r
     assert.match(adminModalMarkup, /id="licenseAdminActivateForm"/);
     assert.match(adminModalMarkup, /id="licenseAdminTableBody"/);
     assert.match(adminModalMarkup, /id="licenseAdminWebId"/);
+    assert.match(adminModalMarkup, /id="softwareLicenseAdminModal"[^>]*z-index:\s*100040/);
+    assert.match(adminModalMarkup, /<th[^>]*>Còn lại<\/th>/);
+    assert.match(source, /rec\.daysRemaining/);
+    assert.match(source, /colspan="8"/);
+
+    const componentStyles = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
+    assert.match(componentStyles, /#softwareLicenseAdminModal > \.mq-modal-shell/);
+    assert.match(componentStyles, /height:\s*100dvh/);
+    assert.match(componentStyles, /#softwareLicenseAdminModal\.modal-overlay[\s\S]*?z-index:\s*100040/);
+    assert.match(source, /modal\.style\.setProperty\('z-index', '100040', 'important'\)/);
 });
 
 test('online server activation is cached and allows startup', async () => {
