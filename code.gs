@@ -57,12 +57,43 @@ function lazyInclude(filename) {
   return '';
 }
 
-function decodeLazyHtml_(raw) {
-  if (typeof raw === 'string' && raw.indexOf('<!--GZ1:') === 0 && raw.slice(-3) === '-->') {
-    var b64 = raw.slice(8, -3);
-    var blob = Utilities.newBlob(Utilities.base64Decode(b64), 'application/x-gzip');
-    return Utilities.ungzip(blob).getDataAsString('UTF-8');
+function readLazyHtmlRaw_(filename) {
+  var raw = HtmlService.createHtmlOutputFromFile(filename).getContent();
+  if (!raw && typeof HtmlService.createTemplateFromFile === 'function') {
+    raw = HtmlService.createTemplateFromFile(filename).getRawContent();
   }
+  return raw;
+}
+
+function ungzipBase64_(b64) {
+  var cleanB64 = String(b64 || '').replace(/\s+/g, '');
+  if (!cleanB64) return '';
+  var blob = Utilities.newBlob(Utilities.base64Decode(cleanB64), 'application/x-gzip');
+  return Utilities.ungzip(blob).getDataAsString('UTF-8');
+}
+
+function decodeLazyHtml_(raw) {
+  if (typeof raw !== 'string') return raw;
+  var trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Định dạng chính: <script type="application/json">{"gz1":"<base64>"}</script> hoặc GZ1:<base64>
+  var scriptMatch = trimmed.match(/^<script\b[^>]*>([\s\S]*?)<\/script>$/i);
+  if (scriptMatch) {
+    var inner = scriptMatch[1].trim();
+    var jsonGzMatch = inner.match(/^\{\s*"gz1"\s*:\s*"([A-Za-z0-9+/=\s]+)"\s*\}$/);
+    if (jsonGzMatch) return ungzipBase64_(jsonGzMatch[1]);
+    if (inner.indexOf('GZ1:') === 0) return ungzipBase64_(inner.slice(4));
+  }
+
+  // Định dạng phần tử HTML bọc GZ1 (<pre>/<div/span/template>)
+  var tagMatch = trimmed.match(/^<(?:pre|div|span|template)\b[^>]*>\s*GZ1:([A-Za-z0-9+/=\s]+)\s*<\/(?:pre|div|span|template)>$/i);
+  if (tagMatch) return ungzipBase64_(tagMatch[1]);
+
+  // Tương thích ngược định dạng comment cũ <!--GZ1:<base64>-->
+  var commentMatch = trimmed.match(/^<!--GZ1:([A-Za-z0-9+/=\s]+)-->$/);
+  if (commentMatch) return ungzipBase64_(commentMatch[1]);
+
   return raw;
 }
 
@@ -81,9 +112,11 @@ function getI18nDictionary(lang) {
   var key = String(lang || '').toLowerCase();
   var file = LAZY_I18N_FILES_[key];
   if (!file) throw new Error('Unsupported language: ' + lang);
-  var raw = decodeLazyHtml_(HtmlService.createHtmlOutputFromFile(file).getContent());
+  var raw = decodeLazyHtml_(readLazyHtmlRaw_(file));
   var match = raw.match(/<script[^>]*>([\s\S]*?)<\/script>/i);
-  return match ? match[1] : raw;
+  var jsonStr = (match ? match[1] : raw || '').trim();
+  if (!jsonStr) throw new Error('Empty i18n dictionary payload: ' + lang);
+  return jsonStr;
 }
 
 var LAZY_MODAL_FILES_ = {
@@ -110,7 +143,9 @@ function getModalPartial(modalName) {
   if (!Object.prototype.hasOwnProperty.call(LAZY_MODAL_FILES_, name)) {
     throw new Error('Unsupported modal partial: ' + name);
   }
-  return decodeLazyHtml_(HtmlService.createHtmlOutputFromFile(name).getContent());
+  var html = String(decodeLazyHtml_(readLazyHtmlRaw_(name)) || '').trim();
+  if (!html) throw new Error('Empty modal partial payload: ' + name);
+  return html;
 }
 
 /**
@@ -118,7 +153,9 @@ function getModalPartial(modalName) {
  * @return {string} Nội dung HTML của user_manual.html
  */
 function getUserManualHtml() {
-  return decodeLazyHtml_(HtmlService.createHtmlOutputFromFile('user_manual').getContent());
+  var html = String(decodeLazyHtml_(readLazyHtmlRaw_('user_manual')) || '').trim();
+  if (!html) throw new Error('Empty user manual payload');
+  return html;
 }
 
 

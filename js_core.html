@@ -1429,7 +1429,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                 function injectLazyModalHtml(modalKey, html) {
                     const reg = LAZY_MODAL_REGISTRY[modalKey];
-                    if (!reg || !html) return false;
+                    if (!reg || typeof html !== 'string' || !html.trim()) return false;
                     if (document.getElementById(reg.sentinelId)) return true;
 
                     let host = document.getElementById('lazy-modal-host');
@@ -1443,6 +1443,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     wrapper.innerHTML = html;
                     host.appendChild(wrapper);
 
+                    if (!document.getElementById(reg.sentinelId)) {
+                        if (typeof wrapper.remove === 'function') wrapper.remove();
+                        else if (typeof host.removeChild === 'function') host.removeChild(wrapper);
+                        console.error(`[LazyModal] Payload thiếu phần tử gốc ${reg.sentinelId} cho ${modalKey}`);
+                        return false;
+                    }
+
                     if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
                         i18n.applyTranslations(wrapper);
                     }
@@ -1450,6 +1457,17 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         window.dispatchEvent(new CustomEvent('quickapp:modal-loaded', { detail: { modalKey } }));
                     }
                     return true;
+                }
+
+                function notifyLazyModalError(modalKey, userMsg, detail) {
+                    if (detail !== undefined) {
+                        console.error(`[LazyModal] Lỗi nạp ${modalKey}:`, detail);
+                    } else {
+                        console.error(`[LazyModal] Không thể nạp ${modalKey}`);
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(userMsg, 'error');
+                    }
                 }
 
                 window.ensureModalLoaded = function (modalKey, callback) {
@@ -1467,10 +1485,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     try {
                         if (typeof sessionStorage !== 'undefined') {
                             const cached = sessionStorage.getItem(cacheKey);
-                            if (cached) {
-                                injectLazyModalHtml(modalKey, cached);
+                            if (cached && injectLazyModalHtml(modalKey, cached)) {
                                 if (typeof callback === 'function') callback();
                                 return Promise.resolve(true);
+                            }
+                            if (cached) {
+                                sessionStorage.removeItem(cacheKey);
                             }
                         }
                     } catch (e) { /* ignore sessionStorage errors */ }
@@ -1486,10 +1506,11 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             const loadTimeout = setTimeout(() => {
                                 if (settled) return;
                                 settled = true;
-                                console.warn(`[LazyModal] Timeout nạp ${modalKey}`);
-                                if (typeof showToast === 'function') {
-                                    showToast(`Kết nối máy chủ chậm khi nạp giao diện (${modalKey}). Vui lòng kiểm tra mạng và thử lại.`, 'error');
-                                }
+                                notifyLazyModalError(
+                                    modalKey,
+                                    `Kết nối máy chủ chậm khi nạp giao diện (${modalKey}). Vui lòng kiểm tra mạng và thử lại.`,
+                                    'timeout'
+                                );
                                 resolve(false);
                             }, 20000);
                             google.script.run
@@ -1498,7 +1519,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     settled = true;
                                     clearTimeout(loadTimeout);
                                     const ok = injectLazyModalHtml(modalKey, html);
-                                    if (ok && typeof sessionStorage !== 'undefined') {
+                                    if (!ok) {
+                                        notifyLazyModalError(
+                                            modalKey,
+                                            `Không thể nạp giao diện (${modalKey}). Dữ liệu phản hồi rỗng hoặc không hợp lệ.`,
+                                            'empty-or-invalid-partial'
+                                        );
+                                    } else if (typeof sessionStorage !== 'undefined') {
                                         try {
                                             sessionStorage.setItem(cacheKey, html);
                                         } catch (e) { /* ignore storage quota errors */ }
@@ -1509,10 +1536,11 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     if (settled) return;
                                     settled = true;
                                     clearTimeout(loadTimeout);
-                                    console.error(`[LazyModal] Lỗi nạp ${modalKey}:`, err);
-                                    if (typeof showToast === 'function') {
-                                        showToast(`Không thể nạp giao diện (${modalKey}). Vui lòng thử lại.`, 'error');
-                                    }
+                                    notifyLazyModalError(
+                                        modalKey,
+                                        `Không thể nạp giao diện (${modalKey}). Vui lòng thử lại.`,
+                                        err
+                                    );
                                     resolve(false);
                                 })
                                 .getModalPartial(modalKey);

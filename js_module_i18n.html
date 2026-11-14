@@ -269,12 +269,18 @@ const i18n = {
         } catch (e) { /* ignore cache errors */ }
       }
 
-      if (!data && typeof google !== 'undefined' && google.script && google.script.run) {
+      const hasAppsScriptRuntime = typeof google !== 'undefined' && google.script && google.script.run;
+      if (!data && hasAppsScriptRuntime) {
         data = await new Promise((resolve) => {
           google.script.run
             .withSuccessHandler((rawJson) => {
               try {
-                resolve(rawJson ? JSON.parse(rawJson) : null);
+                if (!rawJson || !String(rawJson).trim()) {
+                  console.warn(`[i18n] Server trả về từ điển rỗng cho ${lang}`);
+                  resolve(null);
+                  return;
+                }
+                resolve(JSON.parse(rawJson));
               } catch (e) {
                 console.warn(`[i18n] Lỗi parse JSON server cho ${lang}:`, e);
                 resolve(null);
@@ -288,14 +294,13 @@ const i18n = {
         });
       }
 
-      if (!data && typeof fetch === 'function') {
+      if (!data && !hasAppsScriptRuntime && typeof fetch === 'function') {
         try {
           const res = await fetch(`${lang}.json`);
-          if (res.ok) {
-            data = await res.json();
-          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
         } catch (e) {
-          // Bỏ qua lỗi fetch trên sandbox GAS
+          console.warn(`[i18n] Không thể tải từ điển ${lang} từ tệp dự phòng:`, e);
         }
       }
 
@@ -656,7 +661,12 @@ const i18n = {
 
     return this.ensureDictionary(lang).then((loaded) => {
       if (this._targetLang !== lang) return this.currentLang;
-      if (!loaded && lang !== 'vi') return this.currentLang;
+      if (!loaded && lang !== 'vi') {
+        if (typeof showToast === 'function') {
+          showToast(`Không thể tải gói ngôn ngữ (${lang.toUpperCase()}). Vui lòng thử lại.`, 'error');
+        }
+        return this.currentLang;
+      }
       return this._applyLanguageSwitch(lang);
     });
   },
@@ -928,6 +938,10 @@ const i18n = {
     URL.revokeObjectURL(url);
   }
 };
+
+if (typeof window !== 'undefined') {
+  window.i18n = i18n;
+}
 
 // Đóng dropdown khi click ngoài
 document.addEventListener('click', (e) => {

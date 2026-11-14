@@ -269,7 +269,9 @@ async function build() {
     }
 
     if (GZIP_LAZY_FILES.has(f)) {
-      const gzPayload = `<!--GZ1:${zlib.gzipSync(Buffer.from(outContent, 'utf8'), { level: 9 }).toString('base64')}-->`;
+      const b64 = zlib.gzipSync(Buffer.from(outContent, 'utf8'), { level: 9 }).toString('base64');
+      // Wrap GZ1 payload in <script type="application/json"> (not <!--...-->) so GAS HtmlService preserves it.
+      const gzPayload = `<script type="application/json">{"gz1":"${b64}"}</script>`;
       if (Buffer.byteLength(gzPayload, 'utf8') < Buffer.byteLength(outContent, 'utf8')) {
         outContent = gzPayload;
       }

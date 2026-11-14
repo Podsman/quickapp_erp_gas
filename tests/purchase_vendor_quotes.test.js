@@ -143,6 +143,8 @@ function createBackendHarness() {
     };
 
     vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    context.quickappActivationHasActiveBinding_ = () => true;
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'warehouse_voucher_backend.gs'), 'utf8'), context);
     return { context, spreadsheet };
@@ -150,7 +152,7 @@ function createBackendHarness() {
 
 test('1. Backend: setup creates VendorQuotes schema without mock seed pollution', () => {
     const { context, spreadsheet } = createBackendHarness();
-    const adminToken = context.createPurchaseSession_('admin');
+    const adminToken = context.createPurchaseSession_('admin', 'WEB-aaaaaaaaaaaaaaaa');
 
     const setupResult = context.setupPurchaseBackend(adminToken);
     assert.equal(setupResult.success, true);
@@ -170,7 +172,7 @@ test('1. Backend: setup creates VendorQuotes schema without mock seed pollution'
 
 test('2. Backend: saves new quote, calculates net price, and updates existing quote', () => {
     const { context, spreadsheet } = createBackendHarness();
-    const adminToken = context.createPurchaseSession_('admin');
+    const adminToken = context.createPurchaseSession_('admin', 'WEB-aaaaaaaaaaaaaaaa');
     context.setupPurchaseBackend(adminToken);
 
     // Save a new quote
@@ -222,7 +224,7 @@ test('2. Backend: saves new quote, calculates net price, and updates existing qu
 
 test('2b. Backend: saves batch quotes via purchaseSaveVendorQuotesBatch atomically', () => {
     const { context } = createBackendHarness();
-    const adminToken = context.createPurchaseSession_('admin');
+    const adminToken = context.createPurchaseSession_('admin', 'WEB-aaaaaaaaaaaaaaaa');
     context.setupPurchaseBackend(adminToken);
 
     const batchPayload = [
@@ -264,7 +266,7 @@ test('2b. Backend: saves batch quotes via purchaseSaveVendorQuotesBatch atomical
 
 test('3. Backend: soft-deletes quote and removes from active listing', () => {
     const { context } = createBackendHarness();
-    const adminToken = context.createPurchaseSession_('admin');
+    const adminToken = context.createPurchaseSession_('admin', 'WEB-aaaaaaaaaaaaaaaa');
     context.setupPurchaseBackend(adminToken);
 
     // Save a new quote to delete

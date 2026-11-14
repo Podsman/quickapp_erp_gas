@@ -107,6 +107,7 @@ function createHarness() {
         Object,
         RegExp,
         isFinite,
+        Logger: { log() {} },
         Utilities: {
             DigestAlgorithm: { SHA_256: 'SHA_256' },
             Charset: { UTF_8: 'UTF-8' },
@@ -148,10 +149,12 @@ function createHarness() {
         getMasterDataSheet_() { return spreadsheet.getSheetByName('MasterData'); }
     };
     vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    context.quickappActivationHasActiveBinding_ = () => true;
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'retail_pos_backend.gs'), 'utf8'), context);
-    const cashierToken = context.createPurchaseSession_('cashier');
-    const adminToken = context.createPurchaseSession_('admin');
+    const cashierToken = context.createPurchaseSession_('cashier', 'WEB-aaaaaaaaaaaaaaaa');
+    const adminToken = context.createPurchaseSession_('admin', 'WEB-aaaaaaaaaaaaaaaa');
     assert.equal(context.setupRetailPosSheets(adminToken).success, true);
 
     assert.equal(context.saveRetailPosBranchConfig({

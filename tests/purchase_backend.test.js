@@ -112,6 +112,7 @@ function createHarness() {
         Object,
         RegExp,
         isFinite,
+        Logger: { log() {} },
         Utilities: {
             DigestAlgorithm: { SHA_256: 'SHA_256' },
             Charset: { UTF_8: 'UTF-8' },
@@ -146,13 +147,15 @@ function createHarness() {
         }
     };
     vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    context.quickappActivationHasActiveBinding_ = () => true;
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'warehouse_voucher_backend.gs'), 'utf8'), context);
     return { context, spreadsheet };
 }
 
 function token(context, username) {
-    return context.createPurchaseSession_(username);
+    return context.createPurchaseSession_(username, 'WEB-aaaaaaaaaaaaaaaa');
 }
 
 function orderPayload(orderNumber = 'PO-TEST-001', quantity = 10) {

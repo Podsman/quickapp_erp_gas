@@ -34,10 +34,12 @@ test('build_gas pipeline builds dist-gas under target budget and reduces doGet p
   assert.ok(fs.existsSync(path.join(distDir, 'index.html')));
   assert.ok(result.minTotal < 6.0 * 1024 * 1024, `Expected dist-gas < 6 MB, got ${(result.minTotal / 1024 / 1024).toFixed(2)} MB`);
 
-  // Verify GZ1 encoded lazy partial round-trips properly
+  // Verify GZ1 encoded lazy partial uses GAS-safe <script type="application/json"> container (not HTML comments) and round-trips cleanly
   const enGz = fs.readFileSync(path.join(distDir, 'i18n_en.html'), 'utf8');
-  assert.match(enGz, /^<!--GZ1:[A-Za-z0-9+/=]+-->$/);
-  const decodedEn = zlib.gunzipSync(Buffer.from(enGz.slice(8, -3), 'base64')).toString('utf8');
+  const enGzMatch = enGz.match(/^<script type="application\/json">(\{"gz1":"[A-Za-z0-9+/=]+"})<\/script>$/);
+  assert.ok(enGzMatch, 'Expected dist-gas/i18n_en.html to wrap GZ1 JSON inside <script type="application/json">');
+  const enGzObj = JSON.parse(enGzMatch[1]);
+  const decodedEn = zlib.gunzipSync(Buffer.from(enGzObj.gz1, 'base64')).toString('utf8');
   assert.match(decodedEn, /^<script type="application\/json" id="i18n-data-en">/);
 
   // Verify simulated doGet() HTML size with lazyInclude -> '' is much smaller than root raw
@@ -56,24 +58,33 @@ test('build_gas pipeline builds dist-gas under target budget and reduces doGet p
   assert.match(doGetHtml, /id="lazy-modal-host"/);
 });
 
-test('code.gs lazy server endpoints validate whitelists and decode GZ1 payloads', () => {
+test('code.gs lazy server endpoints validate whitelists, survive HTML comment stripping, and decode GZ1 payloads', () => {
   const codeGs = fs.readFileSync(path.join(root, 'code.gs'), 'utf8');
   const start = codeGs.indexOf('function include(filename)');
   const end = codeGs.indexOf('function extractSpreadsheetId', start);
   assert.ok(start >= 0 && end > start);
 
-  const gzModal = '<!--GZ1:' + zlib.gzipSync(Buffer.from('<div id="salesCustomersModal">Sales</div>', 'utf8')).toString('base64') + '-->';
-  const gzEn = '<!--GZ1:' + zlib.gzipSync(Buffer.from('<script type="application/json" id="i18n-data-en">{"hello":"Hello"}</script>', 'utf8')).toString('base64') + '-->';
+  const wrapGzScript = (html) => {
+    const b64 = zlib.gzipSync(Buffer.from(html, 'utf8')).toString('base64');
+    return `<script type="application/json">{"gz1":"${b64}"}</script>\n`;
+  };
   const fileMap = {
-    modal_sales: gzModal,
-    i18n_en: gzEn,
-    user_manual: '<!--GZ1:' + zlib.gzipSync(Buffer.from('<html>Manual</html>', 'utf8')).toString('base64') + '-->',
+    modal_sales: wrapGzScript('<div id="salesCustomersModal">Sales</div>'),
+    i18n_en: wrapGzScript('<script type="application/json" id="i18n-data-en">{"hello":"Hello"}</script>'),
+    user_manual: wrapGzScript('<html>Manual</html>'),
+    modal_reports: '<!--GZ1:' + zlib.gzipSync(Buffer.from('<div id="reportsTimeRevenueModal">Reports</div>', 'utf8')).toString('base64') + '-->',
+    modal_warehouse: '',
   };
 
   const context = vm.createContext({
     HtmlService: {
+      // Simulate live GAS HtmlService stripping HTML comments on createHtmlOutputFromFile
       createHtmlOutputFromFile(name) {
-        return { getContent: () => fileMap[name] || '' };
+        const raw = fileMap[name] || '';
+        return { getContent: () => raw.replace(/<!--[\s\S]*?-->/g, '') };
+      },
+      createTemplateFromFile(name) {
+        return { getRawContent: () => fileMap[name] || '' };
       },
     },
     Utilities: {
@@ -90,8 +101,10 @@ test('code.gs lazy server endpoints validate whitelists and decode GZ1 payloads'
   vm.runInContext(codeGs.slice(start, end), context);
   assert.equal(context.lazyInclude('modal_sales'), '');
   assert.equal(context.getModalPartial('modal_sales'), '<div id="salesCustomersModal">Sales</div>');
+  assert.equal(context.getModalPartial('modal_reports'), '<div id="reportsTimeRevenueModal">Reports</div>');
   assert.equal(context.getI18nDictionary('en'), '{"hello":"Hello"}');
   assert.equal(context.getUserManualHtml(), '<html>Manual</html>');
+  assert.throws(() => context.getModalPartial('modal_warehouse'), /Empty modal partial payload/);
   assert.throws(() => context.getModalPartial('../secret'), /Unsupported modal partial/);
   assert.throws(() => context.getI18nDictionary('de'), /Unsupported language/);
 });
@@ -101,13 +114,14 @@ test('i18n engine loads vi synchronously and lazy-loads en via GAS + sessionStor
   const sessionStorage = makeMemoryStorage();
   const localStorage = makeMemoryStorage();
   const calls = [];
+  const fetchCalls = [];
   const dispatched = [];
 
   const elements = new Map([
     ['i18n-data-vi', { textContent: JSON.stringify({ greeting: 'Xin chào', only_vi: 'Chỉ VI' }) }],
   ]);
 
-  function makeContext() {
+  function makeContext(failDictionary = false) {
     const ctx = vm.createContext({
       localStorage,
       sessionStorage,
@@ -131,10 +145,18 @@ test('i18n engine loads vi synchronously and lazy-loads en via GAS + sessionStor
             withFailureHandler(fn) { this._err = fn; return this; },
             getI18nDictionary(lang) {
               calls.push(lang);
-              this._ok(JSON.stringify({ greeting: 'Hello', only_vi: 'EN value' }));
+              if (failDictionary) {
+                this._err(new Error('Dictionary endpoint unavailable'));
+              } else {
+                this._ok(JSON.stringify({ greeting: 'Hello', only_vi: 'EN value' }));
+              }
             },
           },
         },
+      },
+      fetch(url) {
+        fetchCalls.push(url);
+        return Promise.resolve({ ok: false, status: 404 });
       },
       console: { warn() {}, error() {}, log() {} },
     });
@@ -164,6 +186,15 @@ test('i18n engine loads vi synchronously and lazy-loads en via GAS + sessionStor
   assert.deepEqual(calls, ['en'], 'Second init should read en from sessionStorage without extra server calls');
   assert.equal(ctx2.__i18n.currentLang, 'en');
   assert.equal(ctx2.__i18n.t('greeting'), 'Hello');
+
+  sessionStorage.removeItem('quickapp_i18n_dict_en');
+  localStorage.setItem('quickapp_language', 'vi');
+  const failedContext = makeContext(true);
+  vm.runInContext(i18nScript + '\nthis.__i18n = i18n;', failedContext);
+  await failedContext.__i18n.init();
+  await failedContext.__i18n.setLanguage('en');
+  assert.equal(failedContext.__i18n.currentLang, 'vi');
+  assert.deepEqual(fetchCalls, [], 'GAS dictionary failures must not trigger missing relative JSON requests');
 });
 
 test('LazyModalManager fetches domain modal on demand, wraps opener, and caches in sessionStorage', async () => {
@@ -240,6 +271,88 @@ test('LazyModalManager fetches domain modal on demand, wraps opener, and caches 
   assert.equal(syncRet, 'opened:SO-2');
   assert.deepEqual(serverCalls, ['modal_sales']);
   assert.equal(openerInvocations, 2);
+
+  // Empty or invalid partial response rejects cleanly with error toast and does not cache invalid HTML
+  const toasts = [];
+  const ctxFail = vm.createContext({
+    sessionStorage: makeMemoryStorage(),
+    setTimeout,
+    clearTimeout,
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    document: {
+      readyState: 'complete',
+      body: { appendChild() {} },
+      getElementById(id) { return id === 'lazy-modal-host' ? { id, appendChild() {}, removeChild() {} } : null; },
+      createElement() { return { dataset: {}, innerHTML: '', remove() {} }; },
+      addEventListener() {},
+    },
+    i18n: { applyTranslations() {} },
+    showToast(msg, type) { toasts.push({ msg, type }); },
+    google: {
+      script: {
+        run: {
+          withSuccessHandler(fn) { this._ok = fn; return this; },
+          withFailureHandler(fn) { this._err = fn; return this; },
+          getModalPartial() { this._ok(''); },
+        },
+      },
+    },
+    console: { warn() {}, error() {}, log() {} },
+  });
+  ctxFail.window = ctxFail;
+  ctxFail.window.dispatchEvent = () => {};
+  vm.runInContext(lazySection, ctxFail);
+
+  const emptyOk = await ctxFail.ensureModalLoaded('modal_settings');
+  assert.equal(emptyOk, false);
+  assert.equal(ctxFail.sessionStorage.getItem('quickapp_modal_html_v1_modal_settings'), null);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].type, 'error');
+});
+
+test('handleSubModuleClick opens inline cards immediately and preloads lazy modals including inventory', () => {
+  const authHtml = fs.readFileSync(path.join(root, 'js_module_auth.html'), 'utf8');
+  const hubStart = authHtml.indexOf('const HUB_MODULES_CONFIG =');
+  const hubEnd = authHtml.indexOf('\n    };', hubStart) + 7;
+  const fnStart = authHtml.indexOf('function handleSubModuleClick(');
+  const fnEnd = authHtml.indexOf('function handleSubmoduleHeaderAction(');
+  assert.ok(hubStart > 0 && hubEnd > hubStart && fnStart > 0 && fnEnd > fnStart);
+
+  const ensureCalls = [];
+  const openedActions = [];
+  const ctx = vm.createContext({
+    currentUser: { username: 'admin', role: 'admin', name: 'Admin' },
+    isUserAdmin: () => true,
+    isSubmoduleUnlockedForUser: () => true,
+    ensureModalLoaded(modalKey, cb) {
+      ensureCalls.push(modalKey);
+      if (typeof cb === 'function') cb();
+      return Promise.resolve(true);
+    },
+    openModule: (m) => openedActions.push(`openModule:${m}`),
+    openDeliveryModal: () => openedActions.push('openDeliveryModal'),
+    openStockTakeModal: () => openedActions.push('openStockTakeModal'),
+    openUserPermissionsModal: () => openedActions.push('openUserPermissionsModal'),
+    openSettings: () => openedActions.push('openSettings'),
+    openReleasedProductsDashboard: () => openedActions.push('openReleasedProductsDashboard'),
+    openSalesCustomersModal: () => openedActions.push('openSalesCustomersModal'),
+    window: {},
+    showToast: () => {},
+  });
+  ctx.window = ctx;
+  vm.runInContext(`${authHtml.slice(hubStart, hubEnd)}\n${authHtml.slice(fnStart, fnEnd)}`, ctx);
+
+  ctx.handleSubModuleClick('sales', 'pos', false);
+  ctx.handleSubModuleClick('inventory', 'delivery_note', false);
+  ctx.handleSubModuleClick('settings', 'user_permissions', false);
+  assert.deepEqual(ensureCalls, []);
+  assert.deepEqual(openedActions, ['openModule:pos', 'openDeliveryModal', 'openUserPermissionsModal']);
+
+  ctx.handleSubModuleClick('inventory', 'stock_audit', false);
+  ctx.handleSubModuleClick('inventory', 'released_products', false);
+  ctx.handleSubModuleClick('sales', 'customers', false);
+  ctx.handleSubModuleClick('settings', 'system_settings', false);
+  assert.deepEqual(ensureCalls, ['modal_warehouse', 'modal_released_products', 'modal_sales', 'modal_settings']);
 });
 
 test('dist-gas scripts are GAS-safe (no unescaped // in literals, <script>, non-ASCII, or syntax errors)', () => {

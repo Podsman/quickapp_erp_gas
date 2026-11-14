@@ -204,6 +204,8 @@ function createHarness() {
     };
 
     vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    context.quickappActivationHasActiveBinding_ = () => true;
     // Load code.gs, user_backend.gs if needed
     const codeGs = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
     vm.runInContext(codeGs, context);
@@ -244,7 +246,7 @@ function createHarness() {
 
 function session(context, username) {
     if (typeof context.createPurchaseSession_ === 'function') {
-        return context.createPurchaseSession_(username);
+        return context.createPurchaseSession_(username, 'WEB-aaaaaaaaaaaaaaaa');
     }
     const token = crypto.createHash('sha256').update(username + '-' + Date.now()).digest('hex');
     const userRow = context.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Users').values
