@@ -1055,31 +1055,239 @@
             }, 150);
         };
 
+        function escapeLoungeSearchHtml(val) {
+            return String(val || '').replace(/[&<>"']/g, function (c) {
+                return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+            });
+        }
+
+        function getLoungeSearchFeatures() {
+            return [
+                { id: 'overview', title: 'Tổng quan Lounge & Bakery', keywords: 'tong quan overview home trang chu dashboard lounge', icon: 'fa-house', color: 'text-amber-500' },
+                { id: 'menu', title: '1. Menu Lounge & Bakery', keywords: 'menu mon an thuc don do uong banh 50xxx bakery drinks brunch', icon: 'fa-utensils', color: 'text-orange-500' },
+                { id: 'pos', title: '2. POS Lounge Bán Hàng Quầy', keywords: 'pos ban hang order quay thu ngan ban tinh tien hoa don', icon: 'fa-cash-register', color: 'text-emerald-500' },
+                { id: 'movement', title: '3. Movement Lounge Kho NVL', keywords: 'movement ton kho nvl nguyen vat lieu nhap xuat foodsafetylog', icon: 'fa-truck-ramp-box', color: 'text-sky-500' },
+                { id: 'foodsafety', title: '4. Sổ Kiểm Thực 3 Bước ATTP', keywords: 'so 3 buoc kiem thuc attp an toan thuc pham mau so 1 2 3 luu mau', icon: 'fa-clipboard-check', color: 'text-blue-500' },
+                { id: 'sop', title: '5. Quy Trình Lounge (SOP)', keywords: 'sop quy trinh van hanh checklist mo ca dong ca ve sinh barista bep', icon: 'fa-book-bookmark', color: 'text-violet-500' },
+                { id: 'recipe', title: '6. Recipe & Định Lượng BOM', keywords: 'recipe cong thuc dinh luong bom pha che che bien', icon: 'fa-blender', color: 'text-rose-500' }
+            ];
+        }
+
+        function hideLoungeSearchResults() {
+            const box = document.getElementById('loungeGlobalSearchResults');
+            if (box) box.classList.add('hidden');
+        }
+
+        if (!window._loungeGlobalSearchBound) {
+            window._loungeGlobalSearchBound = true;
+            document.addEventListener('click', function (e) {
+                const wrapper = document.getElementById('loungeGlobalSearchWrapper');
+                if (wrapper && !wrapper.contains(e.target)) {
+                    hideLoungeSearchResults();
+                }
+            });
+        }
+
+        window.selectLoungeSearchResult = function (type, value, extra) {
+            hideLoungeSearchResults();
+            if (type === 'screen') {
+                if (typeof window.showLoungeScreen === 'function') window.showLoungeScreen(value);
+                return;
+            }
+            if (type === 'menu') {
+                if (typeof window.showLoungeScreen === 'function') window.showLoungeScreen('menu');
+                const matched = (currentLoungeMenuData || []).filter(i =>
+                    String(i.code || '') === value || String(i.id || '') === value ||
+                    (i.nameVn && i.nameVn.toLowerCase().includes(String(extra || '').toLowerCase()))
+                );
+                if (matched.length) renderLoungeMenuItems(matched);
+                return;
+            }
+            if (type === 'recipe') {
+                if (typeof window.goToRecipeDetail === 'function') window.goToRecipeDetail(value);
+                return;
+            }
+            if (type === 'foodsafety') {
+                if (typeof window.showLoungeScreen === 'function') window.showLoungeScreen('foodsafety');
+                if (typeof window.switchFoodSafetyStepTab === 'function' && value) {
+                    window.switchFoodSafetyStepTab(value);
+                }
+                if (value === 'step1') {
+                    const fsInput = document.getElementById('fsStep1SearchInput');
+                    if (fsInput) {
+                        fsInput.value = extra || '';
+                        if (typeof renderFoodSafetyStep1 === 'function') renderFoodSafetyStep1();
+                    }
+                }
+                return;
+            }
+            if (type === 'movement') {
+                if (typeof window.showLoungeScreen === 'function') window.showLoungeScreen('movement');
+                return;
+            }
+            if (type === 'sop') {
+                if (typeof window.showLoungeScreen === 'function') window.showLoungeScreen('sop');
+            }
+        };
+
         window.handleLoungeGlobalSearch = function (query) {
             const clearBtn = document.getElementById('loungeClearSearchBtn');
             if (clearBtn) clearBtn.classList.toggle('hidden', !query);
 
             const q = (query || '').toLowerCase().trim();
             if (!q) {
-                filterLoungeMenuCategory(currentSelectedCategory || 'all');
+                hideLoungeSearchResults();
+                if (typeof filterLoungeMenuCategory === 'function') {
+                    filterLoungeMenuCategory(currentSelectedCategory || 'all');
+                }
                 return;
             }
 
-            // Filter menu items
-            const matched = currentLoungeMenuData.filter(i =>
+            // 1. Chức năng trong module
+            const matchedFeatures = getLoungeSearchFeatures().filter(f =>
+                f.title.toLowerCase().includes(q) || f.keywords.includes(q)
+            );
+
+            // 2. Món Menu (currentLoungeMenuData)
+            const matchedMenu = (currentLoungeMenuData || []).filter(i =>
                 (i.nameVn && i.nameVn.toLowerCase().includes(q)) ||
                 (i.nameEn && i.nameEn.toLowerCase().includes(q)) ||
-                (i.code && i.code.toLowerCase().includes(q)) ||
+                (i.code && String(i.code).toLowerCase().includes(q)) ||
                 (i.category && i.category.toLowerCase().includes(q)) ||
                 (i.desc && i.desc.toLowerCase().includes(q))
             );
+            if (currentLoungeScreen === 'menu' && typeof renderLoungeMenuItems === 'function') {
+                renderLoungeMenuItems(matchedMenu);
+            }
 
-            // If on menu tab, show filtered items
-            renderLoungeMenuItems(matched);
+            // 3. Recipe / Công thức (loungeRecipesStore)
+            const matchedRecipes = (loungeRecipesStore || []).filter(r =>
+                (r.parentCode && String(r.parentCode).toLowerCase().includes(q)) ||
+                (r.parentName && r.parentName.toLowerCase().includes(q)) ||
+                (r.name && r.name.toLowerCase().includes(q)) ||
+                (r.category && r.category.toLowerCase().includes(q))
+            );
+
+            // 4. Kho NVL (loungeStockStore + loungeInventoryState.rows)
+            const stockList = (loungeStockStore && loungeStockStore.length ? loungeStockStore : [])
+                .concat((typeof loungeInventoryState !== 'undefined' && Array.isArray(loungeInventoryState.rows)) ? loungeInventoryState.rows : []);
+            const matchedStock = stockList.filter(s =>
+                (s.code && String(s.code).toLowerCase().includes(q)) ||
+                (s.name && s.name.toLowerCase().includes(q)) ||
+                (s.brand && s.brand.toLowerCase().includes(q)) ||
+                (s.category && s.category.toLowerCase().includes(q))
+            );
+
+            // 5. Sổ 3 Bước ATTP (foodSafetyState)
+            const fsMatches = [];
+            if (typeof foodSafetyState !== 'undefined') {
+                (foodSafetyState.step1 || []).forEach(it => {
+                    if (String(it.code || '').toLowerCase().includes(q) || String(it.name || '').toLowerCase().includes(q) || String(it.brand || '').toLowerCase().includes(q)) {
+                        fsMatches.push({ step: 'step1', label: 'Bước 1', code: it.code, name: it.name });
+                    }
+                });
+                (foodSafetyState.step2 || []).forEach(it => {
+                    if (String(it.name || '').toLowerCase().includes(q) || String(it.details || '').toLowerCase().includes(q)) {
+                        fsMatches.push({ step: 'step2', label: 'Bước 2', code: it.shift || 'B2', name: it.name });
+                    }
+                });
+                (foodSafetyState.step3 || []).forEach(it => {
+                    if (String(it.name || '').toLowerCase().includes(q) || String(it.note || '').toLowerCase().includes(q)) {
+                        fsMatches.push({ step: 'step3', label: 'Bước 3', code: it.shift || 'B3', name: it.name });
+                    }
+                });
+            }
+
+            // 6. SOP Checklist items in DOM
+            const sopMatches = [];
+            const sopRoot = document.getElementById('loungeScreen_sop');
+            if (sopRoot) {
+                sopRoot.querySelectorAll('label, .sop-task-title, h4, h5').forEach(el => {
+                    const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (txt && txt.length > 3 && txt.length < 120 && txt.toLowerCase().includes(q) && !sopMatches.some(m => m.title === txt)) {
+                        sopMatches.push({ title: txt });
+                    }
+                });
+            }
+
+            const resultsBox = document.getElementById('loungeGlobalSearchResults');
+            if (!resultsBox) return;
+
+            const sections = [];
+            if (matchedFeatures.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Chức năng (${matchedFeatures.length})</div>` +
+                    matchedFeatures.slice(0, 5).map(f =>
+                        `<button type="button" onclick="selectLoungeSearchResult('screen','${escapeLoungeSearchHtml(f.id)}')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center gap-2.5 text-xs transition cursor-pointer">
+                            <i class="fa-solid ${f.icon} ${f.color} w-4 text-center"></i>
+                            <span class="font-bold truncate">${escapeLoungeSearchHtml(f.title)}</span>
+                        </button>`
+                    ).join(''));
+            }
+            if (matchedMenu.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Menu Lounge (${matchedMenu.length})</div>` +
+                    matchedMenu.slice(0, 6).map(m => {
+                        const code = escapeLoungeSearchHtml(m.code || m.id || '');
+                        const name = escapeLoungeSearchHtml(m.nameVn || m.nameEn || '');
+                        return `<button type="button" onclick="selectLoungeSearchResult('menu','${code}','${name}')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center justify-between gap-2 text-xs transition cursor-pointer">
+                            <span class="truncate font-semibold"><i class="fa-solid fa-utensils text-orange-500 mr-2"></i>${name}</span>
+                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${code}</span>
+                        </button>`;
+                    }).join(''));
+            }
+            if (matchedRecipes.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Recipe / Công thức (${matchedRecipes.length})</div>` +
+                    matchedRecipes.slice(0, 5).map(r => {
+                        const code = escapeLoungeSearchHtml(r.parentCode || r.id || '');
+                        const name = escapeLoungeSearchHtml(r.parentName || r.name || '');
+                        return `<button type="button" onclick="selectLoungeSearchResult('recipe','${code}')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center justify-between gap-2 text-xs transition cursor-pointer">
+                            <span class="truncate font-semibold"><i class="fa-solid fa-blender text-rose-500 mr-2"></i>${name}</span>
+                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${code}</span>
+                        </button>`;
+                    }).join(''));
+            }
+            if (fsMatches.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Sổ 3 Bước ATTP (${fsMatches.length})</div>` +
+                    fsMatches.slice(0, 5).map(it => {
+                        const code = escapeLoungeSearchHtml(it.code || '');
+                        const name = escapeLoungeSearchHtml(it.name || '');
+                        return `<button type="button" onclick="selectLoungeSearchResult('foodsafety','${it.step}','${code || name}')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center justify-between gap-2 text-xs transition cursor-pointer">
+                            <span class="truncate font-semibold"><i class="fa-solid fa-clipboard-check text-blue-500 mr-2"></i>${name}</span>
+                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${it.label}${code ? ' · ' + code : ''}</span>
+                        </button>`;
+                    }).join(''));
+            }
+            if (matchedStock.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Kho NVL (${matchedStock.length})</div>` +
+                    matchedStock.slice(0, 5).map(s => {
+                        const code = escapeLoungeSearchHtml(s.code || '');
+                        const name = escapeLoungeSearchHtml(s.name || '');
+                        return `<button type="button" onclick="selectLoungeSearchResult('movement','${code}')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center justify-between gap-2 text-xs transition cursor-pointer">
+                            <span class="truncate font-semibold"><i class="fa-solid fa-boxes-stacked text-sky-500 mr-2"></i>${name}</span>
+                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${code}</span>
+                        </button>`;
+                    }).join(''));
+            }
+            if (sopMatches.length) {
+                sections.push(`<div class="px-2.5 pt-1.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Quy trình SOP (${sopMatches.length})</div>` +
+                    sopMatches.slice(0, 4).map(s =>
+                        `<button type="button" onclick="selectLoungeSearchResult('sop','')" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-500/10 flex items-center gap-2 text-xs transition cursor-pointer">
+                            <i class="fa-solid fa-book-bookmark text-violet-500 w-4 text-center"></i>
+                            <span class="truncate font-semibold">${escapeLoungeSearchHtml(s.title)}</span>
+                        </button>`
+                    ).join(''));
+            }
+
+            if (sections.length === 0) {
+                resultsBox.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">Không tìm thấy món, NVL, SOP, Recipe hoặc chức năng khớp với "<b>${escapeLoungeSearchHtml(query)}</b>"</div>`;
+            } else {
+                resultsBox.innerHTML = sections.join('');
+            }
+            resultsBox.classList.remove('hidden');
         };
 
         window.clearLoungeSearch = function () {
             const inp = document.getElementById('loungeGlobalSearch');
+            hideLoungeSearchResults();
             if (inp) {
                 inp.value = '';
                 handleLoungeGlobalSearch('');
