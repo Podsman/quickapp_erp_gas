@@ -122,6 +122,7 @@
                     ops: 'mobTabOps',
                     warehouse: 'mobTabWarehouse',
                     employees: 'mobTabEmployees',
+                    erp: 'mobTabErpModule',
                     account: 'mobTabAccount'
                 };
 
@@ -130,7 +131,7 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'erp') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -236,6 +237,14 @@
                     return;
                 }
 
+                // Render dynamic Mobile ERP Module screen from HUB_MODULES_CONFIG
+                if (typeof HUB_MODULES_CONFIG !== 'undefined' && HUB_MODULES_CONFIG[moduleId]) {
+                    this.renderErpModuleScreen(moduleId, HUB_MODULES_CONFIG[moduleId]);
+                    this.showShell();
+                    this.switchTab('erp');
+                    return;
+                }
+
                 this.hideShell();
                 document.body.classList.add('mob-hub-submodule-open');
                 const hub = document.getElementById('dashboardHubLayer');
@@ -247,6 +256,92 @@
 
                 if (typeof openHubModule === 'function') {
                     openHubModule(moduleId);
+                }
+            },
+
+            renderErpModuleScreen: function (moduleId, mod) {
+                const badgeEl = document.getElementById('mobErpBadge');
+                const kickerEl = document.getElementById('mobErpHeroKicker');
+                const titleEl = document.getElementById('mobErpHeroTitle');
+                const descEl = document.getElementById('mobErpHeroDesc');
+                const iconEl = document.getElementById('mobErpHeroIcon');
+                const countEl = document.getElementById('mobErpCardCount');
+                const gridEl = document.getElementById('mobErpGrid');
+                const listEl = document.getElementById('mobErpList');
+
+                if (badgeEl) badgeEl.textContent = mod.badge || mod.title;
+                if (kickerEl) kickerEl.textContent = mod.badge || 'Phân hệ ERP';
+                if (titleEl) titleEl.textContent = mod.title || 'Nghiệp vụ hệ thống';
+                if (descEl) {
+                    descEl.innerHTML = `<i class="fa-solid fa-shield-halved text-emerald-200"></i> ${mod.subtitle || ''}`;
+                }
+
+                const iconMap = {
+                    sales: 'fa-solid fa-cart-shopping',
+                    purchase: 'fa-solid fa-truck-ramp-box',
+                    inventory: 'fa-solid fa-boxes-stacked',
+                    accounting: 'fa-solid fa-wallet',
+                    reports: 'fa-solid fa-chart-pie',
+                    promotions: 'fa-solid fa-tags',
+                    settings: 'fa-solid fa-sliders'
+                };
+                if (iconEl) iconEl.className = `${iconMap[moduleId] || 'fa-solid fa-layer-group'} mob-hero-decor-icon`;
+
+                const cards = Array.isArray(mod.cards) ? mod.cards : [];
+                if (countEl) countEl.textContent = `${cards.length} chức năng`;
+
+                if (gridEl) {
+                    gridEl.innerHTML = cards.map(function (c) {
+                        const unlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                            ? isSubmoduleUnlockedForUser(moduleId, c.id, Boolean(c.adminOnly))
+                            : true;
+                        const lockHtml = unlocked ? '' : '<span class="mob-tile-lock"><i class="fa-solid fa-lock"></i></span>';
+                        const safeTitle = String(c.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        return `
+                            <button type="button" class="mob-tile-item" onclick="MobileApp.triggerErpSubmodule('${moduleId}', '${c.id}', ${Boolean(c.adminOnly)})">
+                                <div class="mob-tile-box">
+                                    <i class="${c.icon || 'fa-solid fa-cube'}"></i>
+                                    ${lockHtml}
+                                </div>
+                                <span class="mob-tile-label">${safeTitle}</span>
+                            </button>
+                        `;
+                    }).join('');
+                }
+
+                if (listEl) {
+                    listEl.innerHTML = cards.slice(0, 6).map(function (c) {
+                        const unlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                            ? isSubmoduleUnlockedForUser(moduleId, c.id, Boolean(c.adminOnly))
+                            : true;
+                        const safeTitle = String(c.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const safeDesc = String(c.desc || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const lockTag = unlocked ? '' : ' <span class="text-[10px] text-amber-600 font-bold">(Khóa)</span>';
+                        return `
+                            <button type="button" class="mob-ops-list-btn" onclick="MobileApp.triggerErpSubmodule('${moduleId}', '${c.id}', ${Boolean(c.adminOnly)})">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <div class="w-9 h-9 rounded-xl bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center shrink-0">
+                                        <i class="${c.icon || 'fa-solid fa-cube'}"></i>
+                                    </div>
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-bold text-slate-800 truncate">${safeTitle}${lockTag}</div>
+                                        <div class="text-xs text-slate-500 truncate">${safeDesc}</div>
+                                    </div>
+                                </div>
+                                <i class="fa-solid fa-chevron-right text-slate-400 text-xs shrink-0"></i>
+                            </button>
+                        `;
+                    }).join('');
+                }
+            },
+
+            triggerErpSubmodule: function (moduleId, cardId, adminOnly) {
+                if (typeof handleSubModuleClick === 'function') {
+                    const ok = handleSubModuleClick(moduleId, cardId, adminOnly);
+                    if (ok !== false && isMobileFlowEnabled()) {
+                        const backPill = document.getElementById('mobBackToHomePill');
+                        if (backPill) backPill.style.display = 'inline-flex';
+                    }
                 }
             },
 
@@ -282,8 +377,8 @@
                     }
                 };
 
-                if (typeof openEmployeeManagementModal !== 'function' && typeof ensureLazyModalLoaded === 'function') {
-                    ensureLazyModalLoaded('modal_employee').then(runOpen);
+                if (typeof openEmployeeManagementModal !== 'function' && typeof window.ensureModalLoaded === 'function') {
+                    window.ensureModalLoaded('modal_employee', runOpen);
                 } else {
                     runOpen();
                 }
