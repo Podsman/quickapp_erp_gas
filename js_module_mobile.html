@@ -134,6 +134,7 @@
                     employees: 'mobTabEmployees',
                     empDetail: 'mobTabEmpDetail',
                     sales: 'mobTabSales',
+                    salesDetail: 'mobTabSalesDetail',
                     settings: 'mobTabSettings',
                     erp: 'mobTabErpModule',
                     account: 'mobTabAccount'
@@ -144,7 +145,7 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'salesDetail' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -394,6 +395,20 @@
             },
 
             triggerErpSubmodule: function (moduleId, cardId, adminOnly) {
+                if (moduleId === 'sales' && cardId !== 'pos' && cardId !== 'retailpos') {
+                    const unlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                        ? isSubmoduleUnlockedForUser('sales', cardId, Boolean(adminOnly))
+                        : true;
+                    if (!unlocked) {
+                        if (typeof showToast === 'function') {
+                            showToast('🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản của bạn!', 'error');
+                        }
+                        return;
+                    }
+                    this.openSalesSubmodule(cardId);
+                    return;
+                }
+
                 if (typeof handleSubModuleClick === 'function') {
                     const ok = handleSubModuleClick(moduleId, cardId, adminOnly);
                     if (ok !== false && isMobileFlowEnabled()) {
@@ -401,6 +416,127 @@
                         if (backPill) backPill.style.display = 'inline-flex';
                     }
                 }
+            },
+
+            currentSalesSubTab: 'quotes',
+
+            openSalesSubmodule: function (subKey) {
+                this.currentSalesSubTab = subKey || 'quotes';
+                this.showShell();
+                this.switchTab('salesDetail');
+
+                document.querySelectorAll('#mobSalesPills .mob-emp-pill').forEach(function (btn) {
+                    btn.classList.toggle('active', btn.getAttribute('data-sales-sub') === subKey);
+                });
+
+                this.renderMobileSalesDetail(subKey);
+            },
+
+            launchSalesCoreModal: function (cardId, adminOnly) {
+                if (typeof handleSubModuleClick === 'function') {
+                    const ok = handleSubModuleClick('sales', cardId, Boolean(adminOnly));
+                    if (ok !== false && isMobileFlowEnabled()) {
+                        const backPill = document.getElementById('mobBackToHomePill');
+                        if (backPill) backPill.style.display = 'inline-flex';
+                    }
+                }
+            },
+
+            renderMobileSalesDetail: function (subKey) {
+                const body = document.getElementById('mobSalesDetailBody');
+                const badge = document.getElementById('mobSalesDetailBadge');
+                if (!body) return;
+
+                const esc = function (s) {
+                    return String(s == null ? '' : s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                };
+
+                if (subKey === 'history') {
+                    if (badge) badge.textContent = 'Lịch sử đơn';
+                    let history = [];
+                    try {
+                        history = JSON.parse(localStorage.getItem('pos_invoice_history') || '[]') || [];
+                    } catch (e) { history = []; }
+                    const list = history.slice().reverse();
+                    const cards = list.map(function (b) {
+                        const total = Number(b.total || 0).toLocaleString('vi-VN') + ' ₫';
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div>
+                                        <div class="text-sm font-extrabold text-slate-900">${esc(b.billId || 'Đơn POS')}</div>
+                                        <div class="text-xs text-slate-500">${esc(b.time || '')} • ${esc(b.customer || 'Khách lẻ')}</div>
+                                    </div>
+                                    <span class="mob-emp-badge">${esc(total)}</span>
+                                </div>
+                                <div class="text-xs text-slate-500">${Number(b.itemsCount || 0)} sản phẩm</div>
+                            </div>
+                        `;
+                    }).join('');
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="text-sm font-extrabold text-slate-900">Lịch Sử Hóa Đơn Mobile</div>
+                            <div class="text-xs text-slate-500">Tổng cộng ${list.length} giao dịch đã lưu trên thiết bị</div>
+                        </div>
+                        ${cards || '<div class="mob-emp-card text-center text-xs text-slate-500 py-8">Chưa có lịch sử đơn hàng nào.</div>'}
+                    `;
+                    return;
+                }
+
+                const meta = {
+                    quotes: { title: 'Báo Giá Khách Hàng', kicker: 'Báo giá & In PDF', icon: 'fa-regular fa-file-lines', desc: 'Tạo, quản lý và xuất báo giá nhanh gửi khách hàng.', admin: false, modalId: null },
+                    customers: { title: 'Khách Hàng & Đối Tác B2B', kicker: 'CRM & Loyalty', icon: 'fa-solid fa-users', desc: 'Danh sách khách hàng VIP, doanh nghiệp B2B, hạn mức tín dụng & công nợ 131.', admin: true, createFn: "openSalesModal('salesAddCustomerModal')" },
+                    contracts: { title: 'Hợp Đồng Bán Hàng', kicker: 'Ký kết & Theo dõi', icon: 'fa-solid fa-layer-group', desc: 'Quản lý tiến độ hợp đồng thương mại, thời hạn giao hàng & thanh toán.', admin: true, createFn: "openSalesModal('salesCreateContractModal')" },
+                    drafts: { title: 'Đơn Nháp (Tạm Hoãn)', kicker: 'Lưu tạm giỏ hàng', icon: 'fa-regular fa-folder-open', desc: 'Xem lại và gọi lại các đơn hàng đang tạm hoãn để thanh toán.', admin: true },
+                    orders: { title: 'Đơn Đặt Hàng (SO)', kicker: 'Xử lý đơn sỉ & lẻ', icon: 'fa-solid fa-box-open', desc: 'Tiếp nhận đơn đặt trước, phân bổ tồn kho & theo dõi giao hàng.', admin: true, createFn: "openSalesModal('salesCreateSalesOrderModal')" },
+                    returns: { title: 'Trả Lại Hàng Bán', kicker: 'Đổi trả & Hoàn tiền', icon: 'fa-solid fa-right-left', desc: 'Tiếp nhận hàng trả về, kiểm định chất lượng và hoàn tiền.', admin: true, createFn: "openSalesModal('salesCreateSalesReturnModal')" },
+                    discounts: { title: 'Giảm Giá Hàng Bán', kicker: 'Chiết khấu trực tiếp', icon: 'fa-solid fa-percent', desc: 'Thiết lập mức giảm giá theo phần trăm hoặc số tiền trên đơn.', admin: true },
+                    charts: { title: 'Biểu Đồ Doanh Số', kicker: 'Phân tích trực quan', icon: 'fa-solid fa-chart-column', desc: 'Biểu đồ doanh thu theo ca, theo nhóm hàng & chi nhánh.', admin: true },
+                    blanket_orders: { title: 'Đơn Hàng Khung', kicker: 'Cam kết sản lượng', icon: 'fa-solid fa-file-invoice', desc: 'Hợp đồng nguyên tắc, cam kết sản lượng năm & giá cố định.', admin: true, createFn: "openSalesModal('salesCreateBlanketOrderModal')" },
+                    credit: { title: 'Thẩm Định Tín Dụng', kicker: 'Kiểm soát hạn mức', icon: 'fa-solid fa-user-shield', desc: 'Kiểm tra giới hạn nợ cho phép trước khi duyệt xuất kho.', admin: true },
+                    ar_aging: { title: 'Tuổi Nợ Phải Thu (AR)', kicker: 'Công nợ 30/60/90+ ngày', icon: 'fa-solid fa-building-columns', desc: 'Phân loại công nợ quá hạn và cảnh báo rủi ro thu hồi nợ.', admin: true },
+                    dom_routing: { title: 'Định Tuyến DOM', kicker: 'Distributed Order Mgmt', icon: 'fa-solid fa-paper-plane', desc: 'Tự động điều phối giao hàng từ kho gần nhất còn tồn.', admin: true },
+                    rebate: { title: 'Chiết Khấu / Rebate', kicker: 'Thưởng bậc thang', icon: 'fa-solid fa-ribbon', desc: 'Tính thưởng doanh số định kỳ cho khách sỉ & đại lý.', admin: true, createFn: "openSalesModal('salesCreateRebateModal')" },
+                    rma: { title: 'Trả Hàng RMA Credit Memo', kicker: 'Quy trình 3 bước', icon: 'fa-solid fa-rotate-left', desc: 'Xác nhận hàng trả, kiểm tra kho & xuất chứng từ giảm trừ công nợ.', admin: true },
+                    promotions_calc: { title: 'Khuyến Mãi & Chiết Khấu', kicker: 'Promotion Engine', icon: 'fa-solid fa-wand-magic-sparkles', desc: 'Tính giá khuyến mãi tự động, quà tặng đính kèm & combo.', admin: true },
+                    other: { title: 'Công Cụ Bán Hàng Khác', kicker: 'Tiện ích hỗ trợ', icon: 'fa-solid fa-ellipsis', desc: 'Kiểm tra mã vạch nhanh, in lại chứng từ & công cụ bổ trợ.', admin: true }
+                };
+
+                const info = meta[subKey] || meta.quotes;
+                if (badge) badge.textContent = info.title;
+
+                const createBtnHtml = info.createFn
+                    ? `<button type="button" class="mob-hero-btn-secondary" onclick="MobileApp.launchSalesCoreModal('${subKey}', ${info.admin}); setTimeout(function(){ if(typeof ${info.createFn.split('(')[0]}==='function') ${info.createFn}; }, 250);"><i class="fa-solid fa-plus"></i> Tạo mới</button>`
+                    : `<button type="button" class="mob-hero-btn-secondary" onclick="MobileApp.switchTab('pos')"><i class="fa-solid fa-cart-shopping"></i> Mở Giỏ POS</button>`;
+
+                body.innerHTML = `
+                    <div class="mob-hero-card" style="flex: none;">
+                        <i class="${info.icon} mob-hero-decor-icon"></i>
+                        <div class="mob-hero-kicker">${esc(info.kicker)}</div>
+                        <h2 class="mob-hero-title">${esc(info.title)}</h2>
+                        <div class="mob-hero-bullets">
+                            <span><i class="fa-solid fa-circle-check text-emerald-200"></i> ${esc(info.desc)}</span>
+                        </div>
+                        <div class="mob-hero-actions">
+                            <button type="button" class="mob-hero-btn-primary" onclick="MobileApp.launchSalesCoreModal('${subKey}', ${info.admin})">
+                                <i class="fa-solid fa-table-list"></i> Mở Bảng &amp; Chi Tiết
+                            </button>
+                            ${createBtnHtml}
+                        </div>
+                    </div>
+
+                    <div class="mob-emp-card">
+                        <div class="text-xs font-bold text-slate-700">Thao tác nhanh trên Mobile</div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button type="button" class="mob-emp-action-btn is-primary" onclick="MobileApp.launchSalesCoreModal('${subKey}', ${info.admin})">
+                                <i class="fa-solid fa-up-right-from-square"></i> Mở dữ liệu Live
+                            </button>
+                            <button type="button" class="mob-emp-action-btn" onclick="MobileApp.openSalesSubmodule('history')">
+                                <i class="fa-solid fa-clock-rotate-left"></i> Lịch sử đơn POS
+                            </button>
+                        </div>
+                    </div>
+                `;
             },
 
             currentEmpSubTab: 'list',
@@ -1120,6 +1256,18 @@
                     return res;
                 };
             }
+
+            // Safe fallback for openHistoryModal on Mobile when #historyModal DOM is absent
+            const origOpenHistory = window.openHistoryModal;
+            window.openHistoryModal = function () {
+                if (isMobileFlowEnabled() && !document.getElementById('historyModal')) {
+                    window.MobileApp.openSalesSubmodule('history');
+                    return;
+                }
+                if (typeof origOpenHistory === 'function') {
+                    return origOpenHistory.apply(this, arguments);
+                }
+            };
         });
 
         function handleViewportChange() {
