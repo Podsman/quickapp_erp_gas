@@ -132,6 +132,7 @@
                     ops: 'mobTabOps',
                     warehouse: 'mobTabWarehouse',
                     employees: 'mobTabEmployees',
+                    empDetail: 'mobTabEmpDetail',
                     sales: 'mobTabSales',
                     erp: 'mobTabErpModule',
                     account: 'mobTabAccount'
@@ -142,7 +143,7 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'sales' || tabName === 'erp') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'erp') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -401,42 +402,415 @@
                 }
             },
 
+            currentEmpSubTab: 'list',
+            empSearchQuery: '',
+            empRoleFilter: 'all',
+
             openEmployeeSubmodule: function (subKey) {
-                const runOpen = () => {
-                    if (subKey === 'reload') {
-                        if (typeof reloadEmployeesData === 'function') {
-                            reloadEmployeesData(true);
-                        } else if (typeof openEmployeeManagementModal === 'function') {
-                            openEmployeeManagementModal('list');
-                        }
-                        return;
-                    }
+                const self = this;
 
-                    this.hideShell();
-                    const backPill = document.getElementById('mobBackToHomePill');
-                    if (backPill && isMobileFlowEnabled()) {
-                        backPill.style.display = 'inline-flex';
-                    }
-
-                    if (subKey === 'add') {
-                        if (typeof openEmployeeManagementModal === 'function') {
-                            openEmployeeManagementModal('list');
-                        }
-                        if (typeof openAddNewEmployeeModal === 'function') {
-                            setTimeout(function () { openAddNewEmployeeModal(); }, 120);
-                        }
-                        return;
-                    }
-
-                    if (typeof openEmployeeManagementModal === 'function') {
-                        openEmployeeManagementModal(subKey || 'list');
+                const ensureLoaded = function (cb) {
+                    if (typeof openEmployeeManagementModal !== 'function' && typeof window.ensureModalLoaded === 'function') {
+                        window.ensureModalLoaded('modal_employee', cb);
+                    } else {
+                        cb();
                     }
                 };
 
+                if (subKey === 'add') {
+                    ensureLoaded(function () {
+                        if (typeof openAddNewEmployeeModal === 'function') {
+                            openAddNewEmployeeModal();
+                            const backPill = document.getElementById('mobBackToHomePill');
+                            if (backPill && isMobileFlowEnabled()) backPill.style.display = 'inline-flex';
+                        }
+                    });
+                    return;
+                }
+
+                if (subKey === 'reload') {
+                    const icon = document.getElementById('mobEmpReloadIcon');
+                    if (icon) icon.classList.add('fa-spin');
+                    ensureLoaded(function () {
+                        if (typeof reloadEmployeesData === 'function') {
+                            reloadEmployeesData(true);
+                        }
+                        setTimeout(function () {
+                            if (icon) icon.classList.remove('fa-spin');
+                            if (self.currentTab === 'empDetail') {
+                                self.renderMobileEmpDetail(self.currentEmpSubTab);
+                            }
+                        }, 900);
+                    });
+                    return;
+                }
+
+                this.currentEmpSubTab = subKey || 'list';
+                this.showShell();
+                this.switchTab('empDetail');
+
+                document.querySelectorAll('#mobEmpPills .mob-emp-pill').forEach(function (btn) {
+                    btn.classList.toggle('active', btn.getAttribute('data-emp-sub') === self.currentEmpSubTab);
+                });
+
+                this.renderMobileEmpDetail(this.currentEmpSubTab);
+
+                ensureLoaded(function () {
+                    const list = (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees)) ? allEmployees : [];
+                    if (!list.length && typeof reloadEmployeesData === 'function') {
+                        reloadEmployeesData(false);
+                        setTimeout(function () {
+                            if (self.currentTab === 'empDetail') self.renderMobileEmpDetail(self.currentEmpSubTab);
+                        }, 1000);
+                    } else {
+                        self.renderMobileEmpDetail(self.currentEmpSubTab);
+                    }
+                });
+            },
+
+            openDesktopEmpModalTab: function (tabKey) {
+                const self = this;
+                const run = function () {
+                    self.hideShell();
+                    const backPill = document.getElementById('mobBackToHomePill');
+                    if (backPill && isMobileFlowEnabled()) backPill.style.display = 'inline-flex';
+                    if (typeof openEmployeeManagementModal === 'function') {
+                        openEmployeeManagementModal(tabKey || 'list');
+                    }
+                };
                 if (typeof openEmployeeManagementModal !== 'function' && typeof window.ensureModalLoaded === 'function') {
-                    window.ensureModalLoaded('modal_employee', runOpen);
+                    window.ensureModalLoaded('modal_employee', run);
                 } else {
-                    runOpen();
+                    run();
+                }
+            },
+
+            editEmployeeOnMobile: function (empId, targetTab) {
+                const run = function () {
+                    if (typeof openEditEmployeeModal === 'function') {
+                        openEditEmployeeModal(empId);
+                        if (targetTab && typeof switchEmpTab === 'function') {
+                            setTimeout(function () { switchEmpTab(targetTab); }, 80);
+                        }
+                    }
+                };
+                if (typeof openEditEmployeeModal !== 'function' && typeof window.ensureModalLoaded === 'function') {
+                    window.ensureModalLoaded('modal_employee', run);
+                } else {
+                    run();
+                }
+            },
+
+            setMobEmpSearch: function (val) {
+                this.empSearchQuery = String(val || '').trim().toLowerCase();
+                this.renderMobileEmpDetail(this.currentEmpSubTab);
+            },
+
+            setMobEmpRoleFilter: function (roleVal) {
+                this.empRoleFilter = roleVal || 'all';
+                this.renderMobileEmpDetail(this.currentEmpSubTab);
+            },
+
+            submitMobilePasswordChange: function () {
+                const cur = document.getElementById('mobSecCurrentPass')?.value || '';
+                const nw = document.getElementById('mobSecNewPass')?.value || '';
+                const cf = document.getElementById('mobSecConfirmPass')?.value || '';
+
+                const run = function () {
+                    const cEl = document.getElementById('secCurrentPass');
+                    const nEl = document.getElementById('secNewPass');
+                    const fEl = document.getElementById('secConfirmPass');
+                    if (cEl) cEl.value = cur;
+                    if (nEl) nEl.value = nw;
+                    if (fEl) fEl.value = cf;
+                    if (typeof handleSecurityPassSubmit === 'function') {
+                        handleSecurityPassSubmit();
+                    }
+                };
+
+                if (typeof handleSecurityPassSubmit !== 'function' && typeof window.ensureModalLoaded === 'function') {
+                    window.ensureModalLoaded('modal_employee', run);
+                } else {
+                    run();
+                }
+            },
+
+            renderMobileEmpDetail: function (subKey) {
+                const body = document.getElementById('mobEmpDetailBody');
+                if (!body) return;
+
+                const allList = (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees)) ? allEmployees : [];
+                const esc = function (s) {
+                    return String(s == null ? '' : s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                };
+
+                if (subKey === 'security') {
+                    const u = window.currentUserFullName || window.currentUser || localStorage.getItem('currentUser') || 'Nhân viên';
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="flex items-center gap-3 pb-2 border-b border-slate-100">
+                                <div class="w-10 h-10 rounded-full bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center">
+                                    <i class="fa-solid fa-key"></i>
+                                </div>
+                                <div>
+                                    <div class="text-sm font-extrabold text-slate-900">Đổi mật khẩu tài khoản</div>
+                                    <div class="text-xs text-slate-500">Tài khoản: ${esc(u)}</div>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-bold text-slate-500 uppercase block mb-1">Mật khẩu hiện tại</label>
+                                <input type="password" id="mobSecCurrentPass" class="mob-emp-input" placeholder="Nhập mật khẩu hiện tại">
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-bold text-slate-500 uppercase block mb-1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+                                <input type="password" id="mobSecNewPass" class="mob-emp-input" placeholder="Nhập mật khẩu mới">
+                            </div>
+                            <div>
+                                <label class="text-[11px] font-bold text-slate-500 uppercase block mb-1">Xác nhận mật khẩu mới</label>
+                                <input type="password" id="mobSecConfirmPass" class="mob-emp-input" placeholder="Nhập lại mật khẩu mới">
+                            </div>
+                            <button type="button" onclick="MobileApp.submitMobilePasswordChange()"
+                                class="w-full h-11 rounded-xl bg-[#1f6e3d] text-white font-bold text-sm border-0 cursor-pointer mt-1">
+                                <i class="fa-solid fa-shield-check mr-1.5"></i> Cập nhật mật khẩu
+                            </button>
+                        </div>
+                    `;
+                    return;
+                }
+
+                if (!allList.length) {
+                    body.innerHTML = `
+                        <div class="mob-emp-card items-center text-center py-8">
+                            <i class="fa-solid fa-circle-notch fa-spin text-2xl text-[#1f6e3d]"></i>
+                            <div class="text-sm font-bold text-slate-700">Đang tải dữ liệu nhân sự...</div>
+                            <button type="button" class="mob-emp-action-btn px-4" onclick="MobileApp.openEmployeeSubmodule('reload')">Tải lại ngay</button>
+                        </div>
+                    `;
+                    return;
+                }
+
+                if (subKey === 'list') {
+                    const q = this.empSearchQuery || '';
+                    const rf = this.empRoleFilter || 'all';
+                    const activeCnt = allList.filter(e => e.accountStatus === 'Đang sử dụng' && e.workStatus !== 'Nghỉ việc').length;
+                    const mgrCnt = allList.filter(e => e.role === 'admin' || e.role === 'manager').length;
+                    const lockCnt = allList.filter(e => e.accountStatus === 'Tạm khóa' || e.workStatus === 'Nghỉ việc').length;
+
+                    const filtered = allList.filter(function (e) {
+                        if (rf !== 'all' && String(e.role || '').toLowerCase() !== rf) return false;
+                        if (!q) return true;
+                        const hay = `${e.fullName || ''} ${e.code || ''} ${e.username || ''} ${e.store || ''} ${e.department || ''} ${e.phone || ''}`.toLowerCase();
+                        return hay.includes(q);
+                    });
+
+                    const cardsHtml = filtered.slice(0, 60).map(function (e) {
+                        const role = String(e.role || 'staff').toUpperCase();
+                        const isLocked = e.accountStatus === 'Tạm khóa' || e.workStatus === 'Nghỉ việc';
+                        const statusCls = isLocked ? 'is-danger' : '';
+                        const statusTxt = isLocked ? (e.workStatus === 'Nghỉ việc' ? 'Nghỉ việc' : 'Tạm khóa') : 'Hoạt động';
+                        const initials = String(e.fullName || e.username || 'NV').trim().slice(0, 2).toUpperCase();
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="w-10 h-10 rounded-full bg-[#eff5f0] text-[#1f6e3d] font-extrabold text-xs flex items-center justify-center shrink-0">${esc(initials)}</div>
+                                        <div class="min-w-0">
+                                            <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
+                                            <div class="text-[11px] text-slate-500 truncate">${esc(e.code || '')} • @${esc(e.username || '')}</div>
+                                        </div>
+                                    </div>
+                                    <span class="mob-emp-badge ${statusCls}">${esc(statusTxt)}</span>
+                                </div>
+                                <div class="flex flex-wrap gap-1.5 text-[11px]">
+                                    <span class="mob-emp-badge"><i class="fa-solid fa-user-tag"></i> ${esc(role)}</span>
+                                    <span class="mob-emp-badge"><i class="fa-solid fa-warehouse"></i> ${esc(e.store || 'ALL')}</span>
+                                    ${e.department ? `<span class="mob-emp-badge">${esc(e.department)}</span>` : ''}
+                                </div>
+                                <div class="flex gap-2 pt-1">
+                                    <button type="button" class="mob-emp-action-btn" onclick="MobileApp.editEmployeeOnMobile('${esc(e.id)}', 'profile')">
+                                        <i class="fa-solid fa-pen"></i> Sửa hồ sơ
+                                    </button>
+                                    <button type="button" class="mob-emp-action-btn is-primary" onclick="MobileApp.editEmployeeOnMobile('${esc(e.id)}', 'permissions')">
+                                        <i class="fa-solid fa-user-shield"></i> Phân quyền
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+
+                    body.innerHTML = `
+                        <div class="mob-emp-kpi-grid">
+                            <div class="mob-emp-kpi-box">
+                                <div class="text-[11px] text-slate-500 font-semibold">Tổng nhân sự</div>
+                                <div class="text-lg font-extrabold text-slate-900">${allList.length}</div>
+                            </div>
+                            <div class="mob-emp-kpi-box">
+                                <div class="text-[11px] text-slate-500 font-semibold">Đang hoạt động</div>
+                                <div class="text-lg font-extrabold text-[#1f6e3d]">${activeCnt}</div>
+                            </div>
+                            <div class="mob-emp-kpi-box">
+                                <div class="text-[11px] text-slate-500 font-semibold">Admin / Manager</div>
+                                <div class="text-lg font-extrabold text-slate-900">${mgrCnt}</div>
+                            </div>
+                            <div class="mob-emp-kpi-box">
+                                <div class="text-[11px] text-slate-500 font-semibold">Tạm khóa / Nghỉ</div>
+                                <div class="text-lg font-extrabold text-rose-600">${lockCnt}</div>
+                            </div>
+                        </div>
+
+                        <div class="mob-search-pill" style="height: 40px;">
+                            <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
+                            <input type="text" value="${esc(this.empSearchQuery)}" placeholder="Tìm tên, mã NV, username, kho..."
+                                oninput="MobileApp.setMobEmpSearch(this.value)">
+                        </div>
+
+                        <div class="mob-emp-pills">
+                            <button type="button" class="mob-emp-pill ${rf === 'all' ? 'active' : ''}" onclick="MobileApp.setMobEmpRoleFilter('all')">Tất cả (${allList.length})</button>
+                            <button type="button" class="mob-emp-pill ${rf === 'admin' ? 'active' : ''}" onclick="MobileApp.setMobEmpRoleFilter('admin')">Admin</button>
+                            <button type="button" class="mob-emp-pill ${rf === 'manager' ? 'active' : ''}" onclick="MobileApp.setMobEmpRoleFilter('manager')">Manager</button>
+                            <button type="button" class="mob-emp-pill ${rf === 'staff' ? 'active' : ''}" onclick="MobileApp.setMobEmpRoleFilter('staff')">Staff</button>
+                        </div>
+
+                        ${cardsHtml || '<div class="mob-emp-card text-center text-xs text-slate-500 py-6">Không tìm thấy nhân viên phù hợp.</div>'}
+                    `;
+                    return;
+                }
+
+                if (subKey === 'shifts') {
+                    const cards = allList.slice(0, 40).map(function (e) {
+                        const shiftName = e.shift || 'Ca Hành Chính (08:00 - 17:30)';
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
+                                        <div class="text-xs text-slate-500">${esc(e.store || 'ALL')} • ${esc(e.department || 'Bán hàng')}</div>
+                                    </div>
+                                    <span class="mob-emp-badge"><i class="fa-regular fa-clock"></i> ${esc(shiftName)}</span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-extrabold text-slate-900">Phân Ca Làm Việc Tuần</div>
+                                    <div class="text-xs text-slate-500">Hiển thị ca trực hiện tại của ${allList.length} nhân sự</div>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn is-primary flex-none px-3" onclick="MobileApp.openDesktopEmpModalTab('shifts')">
+                                    Lập lịch ca
+                                </button>
+                            </div>
+                        </div>
+                        ${cards}
+                    `;
+                    return;
+                }
+
+                if (subKey === 'attendance') {
+                    const cards = allList.slice(0, 40).map(function (e) {
+                        const isActive = e.accountStatus === 'Đang sử dụng' && e.workStatus !== 'Nghỉ việc';
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
+                                        <div class="text-xs text-slate-500">${esc(e.code || '')} • ${esc(e.store || 'ALL')}</div>
+                                    </div>
+                                    <span class="mob-emp-badge ${isActive ? '' : 'is-warn'}">${isActive ? 'Đủ công' : 'Nghỉ / Khóa'}</span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-extrabold text-slate-900">Bảng Chấm Công</div>
+                                    <div class="text-xs text-slate-500">Theo dõi giờ vào ra &amp; đối soát ngày công</div>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn is-primary flex-none px-3" onclick="MobileApp.openDesktopEmpModalTab('attendance')">
+                                    Bảng chi tiết
+                                </button>
+                            </div>
+                        </div>
+                        ${cards}
+                    `;
+                    return;
+                }
+
+                if (subKey === 'sales') {
+                    const cards = allList.slice(0, 40).map(function (e, idx) {
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <span class="w-7 h-7 rounded-full bg-[#eff5f0] text-[#1f6e3d] font-extrabold text-xs flex items-center justify-center shrink-0">#${idx + 1}</span>
+                                        <div class="min-w-0">
+                                            <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
+                                            <div class="text-xs text-slate-500">${esc(e.store || 'ALL')} • ${esc(e.role || 'staff')}</div>
+                                        </div>
+                                    </div>
+                                    <button type="button" class="mob-emp-action-btn flex-none px-3" onclick="MobileApp.openDesktopEmpModalTab('sales')">KPI</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-extrabold text-slate-900">Doanh Số &amp; KPI Nhân Viên</div>
+                                    <div class="text-xs text-slate-500">Thống kê hiệu suất bán hàng &amp; hoa hồng</div>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn is-primary flex-none px-3" onclick="MobileApp.openDesktopEmpModalTab('sales')">
+                                    Mở KPI
+                                </button>
+                            </div>
+                        </div>
+                        ${cards}
+                    `;
+                    return;
+                }
+
+                if (subKey === 'roles') {
+                    const cards = allList.slice(0, 50).map(function (e) {
+                        const role = String(e.role || 'staff').toUpperCase();
+                        return `
+                            <div class="mob-emp-card">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
+                                        <div class="text-xs text-slate-500">@${esc(e.username || '')} • Kho ${esc(e.store || 'ALL')}</div>
+                                    </div>
+                                    <span class="mob-emp-badge">${esc(role)}</span>
+                                </div>
+                                <div class="flex gap-2">
+                                    <button type="button" class="mob-emp-action-btn" onclick="MobileApp.editEmployeeOnMobile('${esc(e.id)}', 'permissions')">
+                                        <i class="fa-solid fa-sliders"></i> Sửa vai trò
+                                    </button>
+                                    <button type="button" class="mob-emp-action-btn is-primary" onclick="if(typeof openUserPermissionsModal==='function') openUserPermissionsModal();">
+                                        <i class="fa-solid fa-user-shield"></i> Mở khóa Module
+                                    </button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    body.innerHTML = `
+                        <div class="mob-emp-card">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <div class="text-sm font-extrabold text-slate-900">Cấp Quyền Tài Khoản (RBAC)</div>
+                                    <div class="text-xs text-slate-500">Phân quyền Admin / Manager / Staff &amp; Module</div>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn is-primary flex-none px-3" onclick="if(typeof openUserPermissionsModal==='function') openUserPermissionsModal();">
+                                    Bảng RBAC
+                                </button>
+                            </div>
+                        </div>
+                        ${cards}
+                    `;
                 }
             },
 
