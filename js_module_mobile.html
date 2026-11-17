@@ -122,6 +122,7 @@
                     ops: 'mobTabOps',
                     warehouse: 'mobTabWarehouse',
                     employees: 'mobTabEmployees',
+                    sales: 'mobTabSales',
                     erp: 'mobTabErpModule',
                     account: 'mobTabAccount'
                 };
@@ -131,7 +132,7 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'erp') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'sales' || tabName === 'erp') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -225,6 +226,13 @@
                 if (moduleId === 'employees') {
                     this.showShell();
                     this.switchTab('employees');
+                    return;
+                }
+
+                if (moduleId === 'sales') {
+                    this.syncSalesLocks();
+                    this.showShell();
+                    this.switchTab('sales');
                     return;
                 }
 
@@ -335,6 +343,29 @@
                 }
             },
 
+            syncSalesLocks: function () {
+                const container = document.getElementById('mobTabSales');
+                if (!container) return;
+                container.querySelectorAll('[data-sales-card]').forEach(function (el) {
+                    const cardId = el.getAttribute('data-sales-card');
+                    const adminOnly = !(cardId === 'pos' || cardId === 'quotes');
+                    const unlocked = typeof isSubmoduleUnlockedForUser === 'function'
+                        ? isSubmoduleUnlockedForUser('sales', cardId, adminOnly)
+                        : true;
+                    const box = el.querySelector('.mob-tile-box');
+                    if (box) {
+                        const oldLock = box.querySelector('.mob-tile-lock');
+                        if (oldLock) oldLock.remove();
+                        if (!unlocked) {
+                            const span = document.createElement('span');
+                            span.className = 'mob-tile-lock';
+                            span.innerHTML = '<i class="fa-solid fa-lock"></i>';
+                            box.appendChild(span);
+                        }
+                    }
+                });
+            },
+
             triggerErpSubmodule: function (moduleId, cardId, adminOnly) {
                 if (typeof handleSubModuleClick === 'function') {
                     const ok = handleSubModuleClick(moduleId, cardId, adminOnly);
@@ -392,6 +423,9 @@
                 if (typeof closeEmployeeManagementModal === 'function') {
                     try { closeEmployeeManagementModal(); } catch (e) { }
                 }
+                document.querySelectorAll('.sales-erp-modal').forEach(function (m) {
+                    m.style.display = 'none';
+                });
                 const fullscreenIds = [
                     'festiveWarehouseWorkspace',
                     'movementMainWorkspace',
