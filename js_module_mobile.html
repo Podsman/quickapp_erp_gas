@@ -27,25 +27,34 @@
         function syncHeaderAndCart() {
             try {
                 const user = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || 'Nhân viên ERP';
-                const store = localStorage.getItem('currentStore') || window.currentUserStore || 'Annam Gourmet';
+                const fullName = window.currentUserFullName || localStorage.getItem('currentUserFullName') || user;
+                const storeCode = window.currentUserStore || localStorage.getItem('currentStore') || '';
+                const storeName = window.currentUserStoreName || localStorage.getItem('currentStoreName') || (storeCode === 'ALL' ? 'Hệ Thống Tổng (Admin)' : storeCode) || 'Kho mặc định';
                 const locEl = document.getElementById('mobLocationLabel') || document.getElementById('mobLocText');
                 const loc = (locEl && locEl.textContent.trim()) || localStorage.getItem('currentLocation') || 'HN';
 
                 const hLoc = document.getElementById('mobHeaderLocation');
-                if (hLoc) hLoc.textContent = `${store} • ${loc}`;
+                if (hLoc) {
+                    hLoc.textContent = storeCode && storeName !== storeCode ? `${storeCode} • ${storeName}` : storeName;
+                }
 
                 const hSub = document.getElementById('mobHeaderUserSub');
-                if (hSub) hSub.textContent = `Đang đăng nhập: ${user}`;
+                if (hSub) hSub.textContent = `Tài khoản: ${fullName}`;
 
                 const accName = document.getElementById('mobAccountName');
-                if (accName) accName.textContent = user;
+                if (accName) accName.textContent = fullName;
 
                 const accStore = document.getElementById('mobAccountStore');
-                if (accStore) accStore.textContent = `${store} • Khu vực ${loc}`;
+                if (accStore) accStore.textContent = `Phân kho: ${storeName}${loc ? ' • ' + loc : ''}`;
 
                 const accAvatar = document.getElementById('mobAccountAvatar');
-                if (accAvatar && user) {
-                    accAvatar.textContent = user.trim().slice(0, 2).toUpperCase();
+                if (accAvatar && fullName) {
+                    accAvatar.textContent = fullName.trim().slice(0, 2).toUpperCase();
+                }
+
+                const whBadge = document.getElementById('mobWhBranchBadge');
+                if (whBadge) {
+                    whBadge.textContent = storeCode && storeName !== storeCode ? `${storeCode} • ${storeName}` : storeName;
                 }
 
                 const itemCountEl = document.getElementById('mobItemCount');
@@ -86,12 +95,15 @@
 
             showShell: function () {
                 if (!isMobileFlowEnabled()) return;
+                const loginL = document.getElementById('loginLayer');
+                if (loginL && window.getComputedStyle(loginL).display !== 'none') {
+                    this.syncLoginVisibility();
+                    return;
+                }
                 const shell = document.getElementById('mobileShellLayer');
                 if (shell) shell.style.display = 'flex';
                 const hub = document.getElementById('dashboardHubLayer');
                 if (hub) hub.style.display = 'none';
-                const loginL = document.getElementById('loginLayer');
-                if (loginL) loginL.style.display = 'none';
                 const backPill = document.getElementById('mobBackToHomePill');
                 if (backPill) backPill.style.display = 'none';
                 syncHeaderAndCart();
@@ -108,6 +120,7 @@
                     home: 'mobTabHome',
                     pos: 'mobTabPos',
                     ops: 'mobTabOps',
+                    warehouse: 'mobTabWarehouse',
                     account: 'mobTabAccount'
                 };
 
@@ -116,8 +129,9 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
+                const activeNavTab = tabName === 'warehouse' ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
-                    btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === tabName);
+                    btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
 
                 const scrollBody = document.getElementById('mobScrollBody');
@@ -130,8 +144,9 @@
                 const track = document.getElementById('mobHeroTrack');
                 const dots = document.querySelectorAll('#mobHeroDots .mob-hero-dot');
                 if (!track || !dots.length) return;
-                const w = track.clientWidth || 1;
-                const idx = Math.min(dots.length - 1, Math.max(0, Math.round(track.scrollLeft / w)));
+                const firstCard = track.querySelector('.mob-hero-card');
+                const step = (firstCard ? firstCard.offsetWidth + 12 : track.clientWidth) || 1;
+                const idx = Math.min(dots.length - 1, Math.max(0, Math.round(track.scrollLeft / step)));
                 dots.forEach(function (d, i) {
                     d.classList.toggle('active', i === idx);
                 });
@@ -166,6 +181,12 @@
             },
 
             launchDesktopModule: function (modKey) {
+                if (modKey === 'warehouse') {
+                    this.showShell();
+                    this.switchTab('warehouse');
+                    return;
+                }
+
                 // Hide Mobile Shell temporarily so module/modal renders cleanly
                 this.hideShell();
                 const backPill = document.getElementById('mobBackToHomePill');
@@ -173,9 +194,7 @@
                     backPill.style.display = 'inline-flex';
                 }
 
-                if (modKey === 'warehouse' && typeof openWarehouseModal_Dynamic === 'function') {
-                    openWarehouseModal_Dynamic();
-                } else if (modKey === 'festive') {
+                if (modKey === 'festive') {
                     const fw = document.getElementById('festiveWarehouseWorkspace');
                     if (typeof openFestiveWarehouseWorkspace === 'function') {
                         openFestiveWarehouseWorkspace();
@@ -200,7 +219,32 @@
                 }
             },
 
+            openErpModule: function (moduleId) {
+                if (moduleId === 'ai') {
+                    if (typeof toggleAgAiPanel === 'function') {
+                        toggleAgAiPanel();
+                    } else if (window.AnnamAi && typeof window.AnnamAi.open === 'function') {
+                        window.AnnamAi.open();
+                    }
+                    return;
+                }
+
+                this.hideShell();
+                document.body.classList.add('mob-hub-submodule-open');
+                const hub = document.getElementById('dashboardHubLayer');
+                if (hub) hub.style.display = 'flex';
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill && isMobileFlowEnabled()) {
+                    backPill.style.display = 'inline-flex';
+                }
+
+                if (typeof openHubModule === 'function') {
+                    openHubModule(moduleId);
+                }
+            },
+
             returnToMobileHome: function () {
+                document.body.classList.remove('mob-hub-submodule-open');
                 const fullscreenIds = [
                     'festiveWarehouseWorkspace',
                     'movementMainWorkspace',
@@ -364,6 +408,23 @@
                 if (typeof doLogin === 'function') {
                     doLogin();
                 }
+            },
+
+            logoutMobile: function () {
+                const mobPass = document.getElementById('mobLoginPass');
+                if (mobPass) mobPass.value = '';
+                this.closeLoginDrawer();
+                this.hideShell();
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
+
+                if (typeof window.doLogout === 'function') {
+                    window.doLogout();
+                } else {
+                    const loginL = document.getElementById('loginLayer');
+                    if (loginL) loginL.style.display = 'flex';
+                }
+                this.syncLoginVisibility();
             }
         };
 
@@ -421,6 +482,21 @@
                         return;
                     }
                     return window.__origOpenDashboardHub(preloadedUserData);
+                };
+            }
+
+            if (typeof window.doLogout === 'function' && !window.__origDoLogout) {
+                window.__origDoLogout = window.doLogout;
+                window.doLogout = function () {
+                    const res = window.__origDoLogout.apply(this, arguments);
+                    if (isMobileFlowEnabled()) {
+                        const mobPass = document.getElementById('mobLoginPass');
+                        if (mobPass) mobPass.value = '';
+                        window.MobileApp.closeLoginDrawer();
+                        window.MobileApp.hideShell();
+                        window.MobileApp.syncLoginVisibility();
+                    }
+                    return res;
                 };
             }
         });
