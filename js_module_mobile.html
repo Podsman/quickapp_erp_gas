@@ -1,0 +1,276 @@
+<!-- JS MODULE: Dedicated Independent Mobile Flow Controller -->
+<script>
+    (function () {
+        const FORCE_DESKTOP_KEY = 'quickapp_force_desktop';
+
+        function isMobileViewport() {
+            return window.innerWidth < 768;
+        }
+
+        function isMobileFlowEnabled() {
+            if (localStorage.getItem(FORCE_DESKTOP_KEY) === '1') return false;
+            return isMobileViewport();
+        }
+
+        function applyFlowClasses() {
+            const body = document.body;
+            if (!body) return;
+            if (isMobileFlowEnabled()) {
+                body.classList.add('mobile-flow-active');
+                body.classList.remove('desktop-flow-active');
+            } else {
+                body.classList.remove('mobile-flow-active');
+                body.classList.add('desktop-flow-active');
+            }
+        }
+
+        function syncHeaderAndCart() {
+            try {
+                const user = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || 'Nhân viên ERP';
+                const store = localStorage.getItem('currentStore') || window.currentUserStore || 'Annam Gourmet';
+                const locEl = document.getElementById('mobLocationLabel') || document.getElementById('mobLocText');
+                const loc = (locEl && locEl.textContent.trim()) || localStorage.getItem('currentLocation') || 'HN';
+
+                const hLoc = document.getElementById('mobHeaderLocation');
+                if (hLoc) hLoc.textContent = `${store} • ${loc}`;
+
+                const hSub = document.getElementById('mobHeaderUserSub');
+                if (hSub) hSub.textContent = `Đang đăng nhập: ${user}`;
+
+                const accName = document.getElementById('mobAccountName');
+                if (accName) accName.textContent = user;
+
+                const accStore = document.getElementById('mobAccountStore');
+                if (accStore) accStore.textContent = `${store} • Khu vực ${loc}`;
+
+                const accAvatar = document.getElementById('mobAccountAvatar');
+                if (accAvatar && user) {
+                    accAvatar.textContent = user.trim().slice(0, 2).toUpperCase();
+                }
+
+                const itemCountEl = document.getElementById('mobItemCount');
+                const count = itemCountEl ? parseInt(itemCountEl.textContent || '0', 10) || 0 : 0;
+
+                const badge = document.getElementById('mobHeaderCartBadge');
+                if (badge) {
+                    badge.textContent = String(count);
+                    badge.classList.toggle('hidden', count <= 0);
+                }
+
+                const cardCount = document.getElementById('mobCardCartCount');
+                if (cardCount) cardCount.textContent = `${count} SP`;
+            } catch (e) {
+                console.warn('MobileApp.syncHeaderAndCart warning:', e);
+            }
+        }
+
+        window.MobileApp = {
+            currentTab: 'home',
+
+            isMobileFlow: isMobileFlowEnabled,
+
+            init: function () {
+                applyFlowClasses();
+                syncHeaderAndCart();
+
+                // Observe cart count & location updates automatically
+                const obsTargets = ['mobItemCount', 'mobLocationLabel', 'mobLocText'];
+                obsTargets.forEach(function (id) {
+                    const el = document.getElementById(id);
+                    if (el && typeof MutationObserver !== 'undefined') {
+                        const mo = new MutationObserver(syncHeaderAndCart);
+                        mo.observe(el, { childList: true, characterData: true, subtree: true });
+                    }
+                });
+            },
+
+            showShell: function () {
+                if (!isMobileFlowEnabled()) return;
+                const shell = document.getElementById('mobileShellLayer');
+                if (shell) shell.style.display = 'flex';
+                const hub = document.getElementById('dashboardHubLayer');
+                if (hub) hub.style.display = 'none';
+                const loginL = document.getElementById('loginLayer');
+                if (loginL) loginL.style.display = 'none';
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
+                syncHeaderAndCart();
+            },
+
+            hideShell: function () {
+                const shell = document.getElementById('mobileShellLayer');
+                if (shell) shell.style.display = 'none';
+            },
+
+            switchTab: function (tabName) {
+                this.currentTab = tabName;
+                const map = {
+                    home: 'mobTabHome',
+                    pos: 'mobTabPos',
+                    ops: 'mobTabOps',
+                    account: 'mobTabAccount'
+                };
+
+                Object.keys(map).forEach(function (k) {
+                    const panel = document.getElementById(map[k]);
+                    if (panel) panel.classList.toggle('is-active', k === tabName);
+                });
+
+                document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
+                    btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === tabName);
+                });
+
+                const scrollBody = document.getElementById('mobScrollBody');
+                if (scrollBody) scrollBody.scrollTop = 0;
+
+                syncHeaderAndCart();
+            },
+
+            onHeroScroll: function () {
+                const track = document.getElementById('mobHeroTrack');
+                const dots = document.querySelectorAll('#mobHeroDots .mob-hero-dot');
+                if (!track || !dots.length) return;
+                const w = track.clientWidth || 1;
+                const idx = Math.min(dots.length - 1, Math.max(0, Math.round(track.scrollLeft / w)));
+                dots.forEach(function (d, i) {
+                    d.classList.toggle('active', i === idx);
+                });
+            },
+
+            onSearchInput: function (val) {
+                const q = (val || '').trim().toLowerCase();
+                const tiles = document.querySelectorAll('#mobPopularGrid .mob-tile-item');
+                tiles.forEach(function (tile) {
+                    if (!q) {
+                        tile.style.display = '';
+                        return;
+                    }
+                    const kw = (tile.getAttribute('data-mob-keywords') || '') + ' ' + (tile.textContent || '');
+                    tile.style.display = kw.toLowerCase().includes(q) ? '' : 'none';
+                });
+            },
+
+            handleSearchSubmit: function (val) {
+                if (typeof handleBatchScan === 'function') {
+                    this.switchTab('pos');
+                    handleBatchScan(val);
+                }
+            },
+
+            openAlerts: function () {
+                if (window.ERPNotificationCenter && typeof window.ERPNotificationCenter.togglePanel === 'function') {
+                    window.ERPNotificationCenter.togglePanel();
+                } else if (typeof showToast === 'function') {
+                    showToast('Hệ thống đang hoạt động bình thường. Chưa có cảnh báo mới.', 'info');
+                }
+            },
+
+            launchDesktopModule: function (modKey) {
+                // Hide Mobile Shell temporarily so module/modal renders cleanly
+                this.hideShell();
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill && isMobileFlowEnabled()) {
+                    backPill.style.display = 'inline-flex';
+                }
+
+                if (modKey === 'warehouse' && typeof openWarehouseModal_Dynamic === 'function') {
+                    openWarehouseModal_Dynamic();
+                } else if (modKey === 'festive') {
+                    const fw = document.getElementById('festiveWarehouseWorkspace');
+                    if (typeof openFestiveWarehouseWorkspace === 'function') {
+                        openFestiveWarehouseWorkspace();
+                    } else if (fw) {
+                        fw.classList.remove('hidden');
+                        fw.style.display = 'block';
+                    }
+                } else if (modKey === 'movement') {
+                    if (typeof openMovementModal === 'function') {
+                        openMovementModal();
+                    } else if (typeof openModule === 'function') {
+                        openModule('movement');
+                    }
+                } else if (modKey === 'expiry') {
+                    if (typeof openExpiryControlWorkspace === 'function') {
+                        openExpiryControlWorkspace();
+                    } else if (typeof openModule === 'function') {
+                        openModule('expiry');
+                    }
+                } else if (modKey === 'retailpos' && typeof openModule === 'function') {
+                    openModule('retailpos');
+                }
+            },
+
+            returnToMobileHome: function () {
+                const fullscreenIds = [
+                    'festiveWarehouseWorkspace',
+                    'movementMainWorkspace',
+                    'expiryMainWorkspace',
+                    'retailPosLayer',
+                    'posMainWorkspace',
+                    'dashboardHubLayer'
+                ];
+                fullscreenIds.forEach(function (id) {
+                    const el = document.getElementById(id);
+                    if (el) {
+                        el.style.display = 'none';
+                        if (id === 'festiveWarehouseWorkspace') el.classList.add('hidden');
+                    }
+                });
+                document.body.classList.remove('in-retail-pos');
+                this.showShell();
+                this.switchTab('home');
+            },
+
+            switchToDesktopWeb: function () {
+                localStorage.setItem(FORCE_DESKTOP_KEY, '1');
+                applyFlowClasses();
+                this.hideShell();
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
+                if (typeof window.__origOpenDashboardHub === 'function') {
+                    window.__origOpenDashboardHub();
+                } else if (typeof openDashboardHub === 'function') {
+                    openDashboardHub();
+                }
+            },
+
+            switchToMobileApp: function () {
+                localStorage.removeItem(FORCE_DESKTOP_KEY);
+                applyFlowClasses();
+                this.showShell();
+                this.switchTab('home');
+            }
+        };
+
+        // Wrap openDashboardHub cleanly so mobile flow never gets covered by desktop Hub
+        document.addEventListener('DOMContentLoaded', function () {
+            window.MobileApp.init();
+
+            if (typeof window.openDashboardHub === 'function' && !window.__origOpenDashboardHub) {
+                window.__origOpenDashboardHub = window.openDashboardHub;
+                window.openDashboardHub = function (preloadedUserData) {
+                    if (isMobileFlowEnabled()) {
+                        window.__origOpenDashboardHub(preloadedUserData);
+                        window.MobileApp.showShell();
+                        return;
+                    }
+                    return window.__origOpenDashboardHub(preloadedUserData);
+                };
+            }
+        });
+
+        window.addEventListener('resize', function () {
+            applyFlowClasses();
+            if (isMobileFlowEnabled()) {
+                const loginL = document.getElementById('loginLayer');
+                const actL = document.getElementById('activationLayer');
+                const isLoggedOut = (loginL && loginL.style.display !== 'none') || (actL && actL.style.display !== 'none');
+                if (!isLoggedOut) {
+                    window.MobileApp.showShell();
+                }
+            } else {
+                window.MobileApp.hideShell();
+            }
+        });
+    })();
+</script>
