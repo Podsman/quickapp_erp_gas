@@ -239,18 +239,184 @@
                 applyFlowClasses();
                 this.showShell();
                 this.switchTab('home');
+            },
+
+            // ======================================================================
+            // MOBILE LOGIN LAYER (INHERITS #loginUser, #loginPass, doLogin & RBAC)
+            // ======================================================================
+            loginIntroIndex: 0,
+
+            syncLoginVisibility: function () {
+                const loginL = document.getElementById('loginLayer');
+                const actL = document.getElementById('activationLayer');
+                const isActVisible = actL && window.getComputedStyle(actL).display !== 'none';
+                const isLoginVisible = loginL && window.getComputedStyle(loginL).display !== 'none' && !isActVisible;
+
+                if (isMobileFlowEnabled() && isLoginVisible) {
+                    document.body.classList.add('mob-login-active');
+                } else {
+                    document.body.classList.remove('mob-login-active');
+                }
+            },
+
+            syncEmployeeListFromCore: function () {
+                const coreSelect = document.getElementById('loginUser');
+                const mobSelect = document.getElementById('mobLoginUser');
+                if (!coreSelect || !mobSelect) return;
+                mobSelect.innerHTML = coreSelect.innerHTML;
+                mobSelect.disabled = coreSelect.disabled;
+                if (coreSelect.value) mobSelect.value = coreSelect.value;
+            },
+
+            syncCacheStatusFromCore: function () {
+                const coreStatus = document.getElementById('cacheStatusText');
+                const mobStatus = document.getElementById('mobCacheStatusText');
+                if (coreStatus && mobStatus) {
+                    mobStatus.innerHTML = coreStatus.innerHTML;
+                }
+                const coreBtn = document.getElementById('btnLogin');
+                const mobBtn = document.getElementById('mobBtnLogin');
+                if (coreBtn && mobBtn) {
+                    mobBtn.disabled = coreBtn.disabled;
+                    const coreSpan = coreBtn.querySelector('[data-i18n]');
+                    const mobSpan = mobBtn.querySelector('[data-i18n]');
+                    if (coreSpan && mobSpan) mobSpan.textContent = coreSpan.textContent;
+                }
+            },
+
+            openLoginDrawer: function () {
+                const layer = document.getElementById('mobileLoginLayer');
+                if (layer) layer.classList.add('is-form-open');
+                this.syncEmployeeListFromCore();
+                const passEl = document.getElementById('mobLoginPass');
+                if (passEl) setTimeout(function () { passEl.focus(); }, 220);
+            },
+
+            closeLoginDrawer: function () {
+                const layer = document.getElementById('mobileLoginLayer');
+                if (layer) layer.classList.remove('is-form-open');
+            },
+
+            cycleLoginIntro: function () {
+                const slides = [
+                    {
+                        l1: 'Quản Lý Kho.',
+                        l2: 'Bán Hàng Nhanh.',
+                        l3: 'Kiểm Soát<br>Mọi Lúc.',
+                        desc: 'Hệ thống phân phối Annam Gourmet — đồng bộ tồn kho, bán hàng & kiểm soát hạn sử dụng theo thời gian thực.'
+                    },
+                    {
+                        l1: 'Quét Mã Vạch.',
+                        l2: 'Xuất K80 Nhanh.',
+                        l3: 'Chính Xác<br>Từng Đơn.',
+                        desc: 'Tìm kiếm sản phẩm, quét barcode trực tiếp bằng camera điện thoại và lưu nhật ký Sổ 3 Bước tức thì.'
+                    },
+                    {
+                        l1: 'Kho Hamper.',
+                        l2: 'Chuẩn FEFO.',
+                        l3: 'Bảo Mật<br>Đa Lớp.',
+                        desc: 'Kế thừa đầy đủ phân quyền RBAC theo tài khoản nhân viên và chi nhánh đang làm việc.'
+                    }
+                ];
+                this.loginIntroIndex = (this.loginIntroIndex + 1) % slides.length;
+                const s = slides[this.loginIntroIndex];
+                const el1 = document.getElementById('mobHeroLine1');
+                const el2 = document.getElementById('mobHeroLine2');
+                const el3 = document.getElementById('mobHeroLine3');
+                const elDesc = document.getElementById('mobHeroDesc');
+                if (el1) el1.textContent = s.l1;
+                if (el2) el2.textContent = s.l2;
+                if (el3) el3.innerHTML = s.l3;
+                if (elDesc) elDesc.textContent = s.desc;
+
+                document.querySelectorAll('#mobileLoginLayer .mob-login-dot').forEach(function (dot, idx) {
+                    dot.classList.toggle('active', idx === window.MobileApp.loginIntroIndex);
+                });
+            },
+
+            syncUserToCore: function (val) {
+                const coreSelect = document.getElementById('loginUser');
+                if (coreSelect) {
+                    coreSelect.value = val;
+                    coreSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            },
+
+            syncPassToCore: function (val) {
+                const corePass = document.getElementById('loginPass');
+                if (corePass) corePass.value = val;
+            },
+
+            toggleLoginPassword: function () {
+                const inp = document.getElementById('mobLoginPass');
+                const icon = document.getElementById('mobLoginEyeIcon');
+                if (!inp || !icon) return;
+                const isPwd = inp.type === 'password';
+                inp.type = isPwd ? 'text' : 'password';
+                icon.className = isPwd ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+            },
+
+            submitMobileLogin: function () {
+                const mobSelect = document.getElementById('mobLoginUser');
+                const mobPass = document.getElementById('mobLoginPass');
+                if (mobSelect) this.syncUserToCore(mobSelect.value);
+                if (mobPass) this.syncPassToCore(mobPass.value);
+                if (typeof doLogin === 'function') {
+                    doLogin();
+                }
             }
         };
 
         // Wrap openDashboardHub cleanly so mobile flow never gets covered by desktop Hub
         document.addEventListener('DOMContentLoaded', function () {
             window.MobileApp.init();
+            window.MobileApp.syncLoginVisibility();
+            window.MobileApp.syncEmployeeListFromCore();
+            window.MobileApp.syncCacheStatusFromCore();
+
+            if (typeof MutationObserver !== 'undefined') {
+                const coreUser = document.getElementById('loginUser');
+                if (coreUser) {
+                    new MutationObserver(function () {
+                        window.MobileApp.syncEmployeeListFromCore();
+                    }).observe(coreUser, { childList: true, attributes: true, attributeFilter: ['disabled'] });
+                }
+
+                const coreStatus = document.getElementById('cacheStatusText');
+                if (coreStatus) {
+                    new MutationObserver(function () {
+                        window.MobileApp.syncCacheStatusFromCore();
+                    }).observe(coreStatus, { childList: true, characterData: true, subtree: true });
+                }
+
+                const coreBtn = document.getElementById('btnLogin');
+                if (coreBtn) {
+                    new MutationObserver(function () {
+                        window.MobileApp.syncCacheStatusFromCore();
+                    }).observe(coreBtn, { childList: true, attributes: true, subtree: true });
+                }
+
+                const loginL = document.getElementById('loginLayer');
+                if (loginL) {
+                    new MutationObserver(function () {
+                        window.MobileApp.syncLoginVisibility();
+                    }).observe(loginL, { attributes: true, attributeFilter: ['style', 'class'] });
+                }
+
+                const actL = document.getElementById('activationLayer');
+                if (actL) {
+                    new MutationObserver(function () {
+                        window.MobileApp.syncLoginVisibility();
+                    }).observe(actL, { attributes: true, attributeFilter: ['style', 'class'] });
+                }
+            }
 
             if (typeof window.openDashboardHub === 'function' && !window.__origOpenDashboardHub) {
                 window.__origOpenDashboardHub = window.openDashboardHub;
                 window.openDashboardHub = function (preloadedUserData) {
                     if (isMobileFlowEnabled()) {
                         window.__origOpenDashboardHub(preloadedUserData);
+                        window.MobileApp.syncLoginVisibility();
                         window.MobileApp.showShell();
                         return;
                     }
@@ -261,10 +427,11 @@
 
         window.addEventListener('resize', function () {
             applyFlowClasses();
+            window.MobileApp.syncLoginVisibility();
             if (isMobileFlowEnabled()) {
                 const loginL = document.getElementById('loginLayer');
                 const actL = document.getElementById('activationLayer');
-                const isLoggedOut = (loginL && loginL.style.display !== 'none') || (actL && actL.style.display !== 'none');
+                const isLoggedOut = (loginL && window.getComputedStyle(loginL).display !== 'none') || (actL && window.getComputedStyle(actL).display !== 'none');
                 if (!isLoggedOut) {
                     window.MobileApp.showShell();
                 }
