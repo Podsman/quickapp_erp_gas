@@ -121,6 +121,7 @@
                     pos: 'mobTabPos',
                     ops: 'mobTabOps',
                     warehouse: 'mobTabWarehouse',
+                    employees: 'mobTabEmployees',
                     account: 'mobTabAccount'
                 };
 
@@ -129,7 +130,7 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = tabName === 'warehouse' ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -220,6 +221,12 @@
             },
 
             openErpModule: function (moduleId) {
+                if (moduleId === 'employees') {
+                    this.showShell();
+                    this.switchTab('employees');
+                    return;
+                }
+
                 if (moduleId === 'ai') {
                     if (typeof toggleAgAiPanel === 'function') {
                         toggleAgAiPanel();
@@ -243,15 +250,62 @@
                 }
             },
 
+            openEmployeeSubmodule: function (subKey) {
+                const runOpen = () => {
+                    if (subKey === 'reload') {
+                        if (typeof reloadEmployeesData === 'function') {
+                            reloadEmployeesData(true);
+                        } else if (typeof openEmployeeManagementModal === 'function') {
+                            openEmployeeManagementModal('list');
+                        }
+                        return;
+                    }
+
+                    this.hideShell();
+                    const backPill = document.getElementById('mobBackToHomePill');
+                    if (backPill && isMobileFlowEnabled()) {
+                        backPill.style.display = 'inline-flex';
+                    }
+
+                    if (subKey === 'add') {
+                        if (typeof openEmployeeManagementModal === 'function') {
+                            openEmployeeManagementModal('list');
+                        }
+                        if (typeof openAddNewEmployeeModal === 'function') {
+                            setTimeout(function () { openAddNewEmployeeModal(); }, 120);
+                        }
+                        return;
+                    }
+
+                    if (typeof openEmployeeManagementModal === 'function') {
+                        openEmployeeManagementModal(subKey || 'list');
+                    }
+                };
+
+                if (typeof openEmployeeManagementModal !== 'function' && typeof ensureLazyModalLoaded === 'function') {
+                    ensureLazyModalLoaded('modal_employee').then(runOpen);
+                } else {
+                    runOpen();
+                }
+            },
+
             returnToMobileHome: function () {
                 document.body.classList.remove('mob-hub-submodule-open');
+                if (typeof closeEmployeeEditModal === 'function') {
+                    try { closeEmployeeEditModal(); } catch (e) { }
+                }
+                if (typeof closeEmployeeManagementModal === 'function') {
+                    try { closeEmployeeManagementModal(); } catch (e) { }
+                }
                 const fullscreenIds = [
                     'festiveWarehouseWorkspace',
                     'movementMainWorkspace',
                     'expiryMainWorkspace',
                     'retailPosLayer',
                     'posMainWorkspace',
-                    'dashboardHubLayer'
+                    'dashboardHubLayer',
+                    'hubEmployeeManagementModal',
+                    'hubEmployeeEditModal'
                 ];
                 fullscreenIds.forEach(function (id) {
                     const el = document.getElementById(id);
@@ -495,6 +549,18 @@
                         window.MobileApp.closeLoginDrawer();
                         window.MobileApp.hideShell();
                         window.MobileApp.syncLoginVisibility();
+                    }
+                    return res;
+                };
+            }
+
+            if (typeof window.closeEmployeeManagementModal === 'function' && !window.__origCloseEmpMgmtModal) {
+                window.__origCloseEmpMgmtModal = window.closeEmployeeManagementModal;
+                window.closeEmployeeManagementModal = function () {
+                    const res = window.__origCloseEmpMgmtModal.apply(this, arguments);
+                    if (isMobileFlowEnabled()) {
+                        window.MobileApp.showShell();
+                        window.MobileApp.switchTab('employees');
                     }
                     return res;
                 };
