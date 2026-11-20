@@ -34,7 +34,8 @@ function doGet() {
       .evaluate()
       .setTitle('Annam Gourmet Distribution System')
       .setFaviconUrl('https://iili.io/nSmjCOP.png')
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+      // DEFAULT => X-Frame-Options: SAMEORIGIN (chống Clickjacking). Desktop shell tải trực tiếp, không nhúng iframe.
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT)
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
@@ -199,44 +200,31 @@ function extractSpreadsheetId(input) {
   return input;
 }
 
-// Kiểm tra quyền hạn: Chỉ Admin hoặc Developer mới có quyền can thiệp CSDL Master Data
-function isUserAdminOrDev_(username) {
-  try {
-    if (Session && typeof Session.getActiveUser === 'function') {
-      const email = Session.getActiveUser().getEmail().toLowerCase().trim();
-      if (email && (email.includes('admin') || email.includes('dev') || email.includes('phu nguyen'))) {
-        return true;
-      }
-    }
-  } catch (e) {}
+/* ==========================================================================
+   SECURITY: Phân quyền dựa trên phiên đăng nhập (session token) phía máy chủ.
+   Không bao giờ tin vào username/role do client gửi lên.
+   ========================================================================== */
+var SECURITY_ADMIN_ROLES_ = ['admin', 'superadmin'];
 
-  if (!username) return false;
-  const clean = String(username).toLowerCase().trim();
-  if (clean === 'admin' || clean.includes('admin') || clean.includes('dev') || clean.includes('developer') || clean.includes('phu nguyen')) {
-    return true;
+/**
+ * Xác thực token phiên và trả về actor, hoặc null nếu không hợp lệ / không đủ quyền.
+ * @param {string} token Session token do loginUser() cấp.
+ * @param {string[]=} allowedRoles Danh sách vai trò được phép (bỏ trống = mọi vai trò).
+ * @return {?Object}
+ */
+function securityResolveActor_(token, allowedRoles) {
+  try {
+    const resolved = getPurchaseActor_(token, allowedRoles || null);
+    return resolved && !resolved.error ? resolved.actor : null;
+  } catch (e) {
+    Logger.log('securityResolveActor_ failed: ' + String(e && e.message || e));
+    return null;
   }
+}
 
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet() || getMasterSpreadsheet();
-    if (ss) {
-      const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
-      if (sheet) {
-        const data = sheet.getDataRange().getValues();
-        for (let i = 1; i < data.length; i++) {
-          const u = String(data[i][0] || '').toLowerCase().trim();
-          const email = String(data[i][5] || '').toLowerCase().trim();
-          if (u === clean || (email && email === clean)) {
-            const role = String(data[i][2] || '').toLowerCase().trim();
-            if (role === 'admin' || role === 'developer' || role === 'superadmin' || role === 'quantri' || role === 'dev') {
-              return true;
-            }
-          }
-        }
-      }
-    }
-  } catch (err) {}
-
-  return false;
+// Chỉ Admin/Superadmin (đã đăng nhập hợp lệ) mới có quyền can thiệp CSDL Master Data
+function isUserAdminOrDev_(token) {
+  return !!securityResolveActor_(token, SECURITY_ADMIN_ROLES_);
 }
 
 // Lấy Spreadsheet chứa Master Data (Mở file ngoài theo ID nếu có cấu hình, fallback về Active)
@@ -309,13 +297,15 @@ function getMasterDataSheet_() {
 }
 
 // API: Lưu cấu hình ID/URL Master Data mới (Bảo mật: Chỉ Admin / Developer)
-function saveMasterSheetConfig(urlOrId, username) {
-  if (!isUserAdminOrDev_(username)) {
+function saveMasterSheetConfig(urlOrId, token) {
+  const actor = securityResolveActor_(token, SECURITY_ADMIN_ROLES_);
+  if (!actor) {
     return {
       success: false,
       message: "Quyền truy cập bị từ chối! Chỉ tài khoản Quản trị viên (Admin) hoặc Nhà phát triển (Developer) mới có quyền thay đổi CSDL Master Data."
     };
   }
+  const username = actor.username;
 
   const id = extractSpreadsheetId(urlOrId);
   if (!id) {
@@ -396,8 +386,8 @@ function getMasterDataUpdateHeaderMap_(headers) {
   return map;
 }
 
-function getMasterDataProductIds(username) {
-  if (!isUserAdminOrDev_(username)) {
+function getMasterDataProductIds(token) {
+  if (!isUserAdminOrDev_(token)) {
     return { success: false, message: 'Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.' };
   }
 
@@ -445,8 +435,8 @@ function masterDataValuesEqual_(current, incoming, isPrice) {
   return String(current).trim() === String(incoming).trim();
 }
 
-function updateMasterDataPriceStatus(username, payload) {
-  if (!isUserAdminOrDev_(username)) {
+function updateMasterDataPriceStatus(token, payload) {
+  if (!isUserAdminOrDev_(token)) {
     return { success: false, message: 'Chỉ tài khoản Admin hoặc Developer mới có quyền cập nhật Master Data.' };
   }
 
@@ -608,7 +598,10 @@ function updateMasterDataPriceStatus(username, payload) {
 }
 
 // API: Lấy thông tin cấu hình Master Data hiện tại
-function getMasterSheetConfig(username) {
+function getMasterSheetConfig(token) {
+  if (!securityResolveActor_(token)) {
+    return { success: false, canConfigure: false, message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' };
+  }
   try {
     const props = PropertiesService.getScriptProperties();
     const customId = props.getProperty('MASTER_DATA_SHEET_ID') || '';
@@ -616,7 +609,7 @@ function getMasterSheetConfig(username) {
     const updatedAt = props.getProperty('MASTER_DATA_UPDATED_AT') || '';
     const updatedBy = props.getProperty('MASTER_DATA_UPDATED_BY') || '';
     
-    const canConfigure = isUserAdminOrDev_(username);
+    const canConfigure = isUserAdminOrDev_(token);
     
     let currentSs = null;
     let isExternal = false;
@@ -675,15 +668,15 @@ function getMasterSheetConfig(username) {
   } catch (err) {
     return {
       success: false,
-      canConfigure: isUserAdminOrDev_(username),
+      canConfigure: isUserAdminOrDev_(token),
       message: err.message
     };
   }
 }
 
 // API: Khôi phục CSDL về bảng tính mặc định (Bảo mật: Chỉ Admin / Developer)
-function resetMasterSheetToDefault(username) {
-  if (!isUserAdminOrDev_(username)) {
+function resetMasterSheetToDefault(token) {
+  if (!isUserAdminOrDev_(token)) {
     return {
       success: false,
       message: "Quyền truy cập bị từ chối! Chỉ tài khoản Quản trị viên (Admin) hoặc Nhà phát triển (Developer) mới có quyền đặt lại CSDL Master Data."
@@ -784,6 +777,10 @@ function getAllDataForCache(deviceId) {
   if (!quickappActivationHasActiveBinding_(deviceId)) {
     throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt.');
   }
+  return getAllDataForCacheInternal_();
+}
+
+function getAllDataForCacheInternal_() {
   try {
     // 1. Tìm sheet theo tên ưu tiên từ Master Spreadsheet (hỗ trợ CSDL ngoài theo ID)
     const ss = getMasterSpreadsheet();
@@ -2478,7 +2475,7 @@ function employeeEnsureRosterSheet_() {
   }
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
-  if (lastRow >= 2 && lastCol >= 9) {
+  if (lastRow >= 1 && lastCol >= 9) {
     return sheet;
   }
 
@@ -2534,10 +2531,6 @@ function employeeEnsureRosterSheet_() {
 
   if (userRows.length > 0) {
     sheet.getRange(2, 1, userRows.length, headerRow.length).setValues(userRows);
-  } else {
-    var sample = ['MQ0001', 'Nhân Viên Mẫu'];
-    for (var k = 0; k < dateHeaders.length; k++) sample.push('CA1');
-    sheet.getRange(2, 1, 1, headerRow.length).setValues([sample]);
   }
   return sheet;
 }
@@ -2655,11 +2648,11 @@ function employeeShiftCatalog_() {
 
 function employeeShiftRosterLayout_() {
   var sheet = getPurchaseSpreadsheet_().getSheetByName('Roster');
-  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() < 9) {
+  if (!sheet || sheet.getLastRow() < 1 || sheet.getLastColumn() < 9) {
     sheet = employeeEnsureRosterSheet_();
   }
   var lastRow = sheet.getLastRow(), lastColumn = sheet.getLastColumn();
-  if (lastRow < 2 || lastColumn < 9) {
+  if (lastRow < 1 || lastColumn < 9) {
     sheet = employeeEnsureRosterSheet_();
     lastRow = sheet.getLastRow();
     lastColumn = sheet.getLastColumn();
@@ -3403,106 +3396,112 @@ function ensureSystemConfigSheet_() {
   throw new Error('Schema Config_System không được nhận diện; không thể đọc hoặc ghi cấu hình an toàn.');
 }
 
+/* --------------------------------------------------------------------------
+   SECURITY: Bí mật cấu hình (mật khẩu HĐĐT, PIN quản lý...) KHÔNG lưu dạng rõ
+   trong Google Sheet và KHÔNG bao giờ trả về trình duyệt. Giá trị thật nằm ở
+   Script Properties; Sheet chỉ giữ dấu che SYSTEM_CONFIG_SECRET_MASK_.
+   -------------------------------------------------------------------------- */
+var SYSTEM_CONFIG_SECRET_KEYS_ = ['vatPassword', 'posPin'];
+var SYSTEM_CONFIG_SECRET_MASK_ = '********';
+var SYSTEM_CONFIG_SECRET_PROP_PREFIX_ = 'SYSCFG_SECRET_';
+
+function systemConfigIsSecretKey_(key) {
+  return SYSTEM_CONFIG_SECRET_KEYS_.indexOf(key) !== -1;
+}
+
+function systemConfigSetSecret_(key, value) {
+  PropertiesService.getScriptProperties().setProperty(SYSTEM_CONFIG_SECRET_PROP_PREFIX_ + key, String(value));
+}
+
+/** Đọc bí mật cấu hình — CHỈ dùng nội bộ phía máy chủ (vd: gọi API HĐĐT). */
+function systemConfigGetSecret_(key) {
+  try {
+    return PropertiesService.getScriptProperties().getProperty(SYSTEM_CONFIG_SECRET_PROP_PREFIX_ + key) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * Che bí mật trước khi trả cấu hình về client; đồng thời di chuyển giá trị
+ * rõ (dữ liệu cũ) từ Sheet sang Script Properties.
+ */
+function systemConfigRedactSecrets_(config, sheet, rowByKey) {
+  SYSTEM_CONFIG_SECRET_KEYS_.forEach(function(key) {
+    const raw = config[key] === undefined || config[key] === null ? '' : String(config[key]).trim();
+    if (raw && raw !== SYSTEM_CONFIG_SECRET_MASK_) {
+      try {
+        systemConfigSetSecret_(key, raw);
+        if (sheet && rowByKey[key]) sheet.getRange(rowByKey[key], 3).setValue(SYSTEM_CONFIG_SECRET_MASK_);
+      } catch (e) {
+        Logger.log('systemConfigRedactSecrets_ migrate failed for ' + key + ': ' + String(e && e.message || e));
+      }
+    }
+    config[key] = '';
+    config[key + 'Configured'] = !!(raw || systemConfigGetSecret_(key));
+  });
+  return config;
+}
+
 function getSystemConfig() {
   try {
     const sheet = ensureSystemConfigSheet_();
     if (sheet.getLastRow() <= 1) {
-      const defaultRows = [
-        // 1. Pháp lý & Doanh nghiệp
-        ["THONG_TIN_DOANH_NGHIEP", "companyName", "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI", "Tên doanh nghiệp đầy đủ tiếng Việt trên ĐKKD", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "englishName", "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED", "Tên bằng tiếng nước ngoài (English Name)", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "tradeName", "ANNAM GOURMET HANOI CENTRE", "Tên viết tắt (Trade Name / Brand)", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "taxCode", "0311187079", "Mã số doanh nghiệp, Mã số thuế, Mã định danh điện tử", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "entityType", "llc_multi", "Loại hình pháp lý - Hình thức doanh nghiệp", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "address", "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội", "Địa chỉ trụ sở chính theo ĐKKD", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "phone", "0914 728 855", "Số điện thoại liên hệ chính thức", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "email", "finance@annam-gourmet.vn", "Email liên hệ chính thức", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "website", "https://annam-gourmet.vn", "Website doanh nghiệp", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "industrySector", "Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS", "Ngành nghề kinh doanh đăng ký", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "estDate", "2020-01-15", "Ngày thành lập - Ngày đăng ký lần đầu", new Date()],
-        ["THONG_TIN_DOANH_NGHIEP", "operatingStatus", "Đang hoạt động - Đã được cấp MST & đủ điều kiện xuất HĐĐT", "Tình trạng hoạt động", new Date()],
-
-        // 2. Đại diện & Ngân hàng
-        ["DAI_DIEN_NGAN_HANG", "legalRep", "Nguyễn Minh Quang", "Họ và tên người đại diện pháp luật", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "repTitle", "Tổng Giám Đốc", "Chức danh / Chức vụ người đại diện", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "repId", "001095012345", "Số CCCD / Hộ chiếu người đại diện", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "bankAccount", "0909123456", "Số tài khoản ngân hàng chính", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "bankName", "MBBank (Ngân hàng TMCP Quân Đội)", "Ngân hàng & Chi nhánh", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "accountHolder", "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI", "Chủ tài khoản ngân hàng", new Date()],
-        ["DAI_DIEN_NGAN_HANG", "bankBin", "970422", "Mã BIN VietQR ngân hàng", new Date()],
-
-        // 3. Đa quốc gia & Tiền tệ
-        ["DA_QUOC_GIA_TIEN_TE", "country", "VN", "Quốc gia pháp nhân", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "timezone", "Asia/Ho_Chi_Minh", "Múi giờ hệ thống", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "functionalCurrency", "VND", "Đồng tiền hạch toán chính", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "reportingCurrency", "USD", "Đồng tiền báo cáo", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "fxSource", "VIETCOMBANK", "Nguồn cấp tỷ giá", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "dateFormat", "DD/MM/YYYY", "Định dạng ngày tháng", new Date()],
-        ["DA_QUOC_GIA_TIEN_TE", "autoFxSync", "true", "Tự động đồng bộ tỷ giá", new Date()],
-
-        // 4. Kế toán & Vận hành
-        ["KE_TOAN_VAN_HANH", "accStandard", "TT99", "Chế độ kế toán áp dụng (Thông tư 99/2025/TT-BTC)", new Date()],
-        ["KE_TOAN_VAN_HANH", "invMethod", "WEIGHTED_AVERAGE", "Phương pháp tính giá xuất kho", new Date()],
-        ["KE_TOAN_VAN_HANH", "vatRate", "8", "Thuế suất GTGT mặc định (%)", new Date()],
-        ["KE_TOAN_VAN_HANH", "accDecentralization", "DEPENDENT", "Phân cấp hạch toán đơn vị trực thuộc", new Date()],
-        ["KE_TOAN_VAN_HANH", "accInternalCapital", "DEBT", "Ghi nhận vốn cấp nội bộ", new Date()],
-        ["KE_TOAN_VAN_HANH", "accInternalTransfer", "INTERNAL_TRANSFER", "Giao dịch luân chuyển nội bộ", new Date()],
-        ["KE_TOAN_VAN_HANH", "accCreditStrict", "true", "Kiểm soát nghiêm ngặt hạn mức công nợ", new Date()],
-
-        // 5. Chữ ký số
-        ["CHU_KY_SO", "sigMode", "USB", "Chế độ ký số", new Date()],
-        ["CHU_KY_SO", "certProvider", "VNPT-CA", "Nhà cung cấp chứng thư số", new Date()],
-        ["CHU_KY_SO", "certSerial", "54040201889988776655", "Số Serial chứng thư số", new Date()],
-        ["CHU_KY_SO", "certSubject", "CN=CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI, MST:0311187079", "Chủ thể chứng thư", new Date()],
-        ["CHU_KY_SO", "signInvoice", "true", "Ký số hóa đơn điện tử", new Date()],
-        ["CHU_KY_SO", "signDelivery", "true", "Ký số phiếu giao hàng", new Date()],
-        ["CHU_KY_SO", "signReceipt", "false", "Ký số phiếu thu", new Date()],
-        ["CHU_KY_SO", "signFinancial", "true", "Ký số báo cáo tài chính", new Date()],
-
-        // 6. Cổng Hóa đơn điện tử
-        ["HOA_DON_DIEN_TU", "vatProvider", "misa", "Nhà cung cấp HĐĐT", new Date()],
-        ["HOA_DON_DIEN_TU", "vatEnv", "production", "Môi trường HĐĐT", new Date()],
-        ["HOA_DON_DIEN_TU", "vatApiUrl", "https://api.meinvoice.vn/v1/publish", "API endpoint phát hành", new Date()],
-        ["HOA_DON_DIEN_TU", "vatInvoiceForm", "1", "Mẫu số hóa đơn", new Date()],
-        ["HOA_DON_DIEN_TU", "vatInvoiceSeries", "1C26TAA", "Ký hiệu hóa đơn", new Date()],
-        ["HOA_DON_DIEN_TU", "vatAccount", "pos_api@annam-gourmet.vn", "Tài khoản kết nối HĐĐT", new Date()],
-        ["HOA_DON_DIEN_TU", "vatPassword", "SecretToken2026@VN", "Mật khẩu kết nối HĐĐT", new Date()],
-        ["HOA_DON_DIEN_TU", "vatAutoIssue", "false", "Tự động phát hành HĐĐT", new Date()],
-        ["HOA_DON_DIEN_TU", "vatAutoEmail", "true", "Tự động gửi email khách hàng", new Date()],
-
-        // 7. CSDL Online
-        ["CSDL_ONLINE", "dbEngine", "gsheets", "Engine CSDL", new Date()],
-        ["CSDL_ONLINE", "dbSyncMode", "realtime", "Chế độ đồng bộ CSDL", new Date()],
-        ["CSDL_ONLINE", "dbConnStr", "https://script.google.com/macros/s/AKfycbz_ERP_MinhQuang_Production/exec", "Chuỗi kết nối CSDL", new Date()],
-
-        // 8. Giao diện & In ấn
-        ["GIAO_DIEN_IN_AN", "printSlogan", "Uy tín - Chất lượng - Vững bền cùng phát triển", "Slogan thương hiệu", new Date()],
-        ["GIAO_DIEN_IN_AN", "printFooter", "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!", "Lời chúc chân trang in", new Date()],
-        ["GIAO_DIEN_IN_AN", "themeColor", "#166534", "Màu sắc giao diện chủ đạo", new Date()],
-        ["GIAO_DIEN_IN_AN", "printShowQR", "true", "Hiển thị QR VietQR trên hóa đơn", new Date()],
-
-        // 9. Bảo mật POS
-        ["BAO_MAT_POS", "posPin", "8888", "Mã PIN bảo mật quản lý POS", new Date()]
-      ];
-
-      sheet.getRange(2, 1, defaultRows.length, 5).setValues(defaultRows);
+      // Bảng Config_System chưa có dữ liệu thật: chỉ giữ dòng tiêu đề, không seed dữ liệu doanh nghiệp cố định.
+      return {
+        companyName: "",
+        englishName: "",
+        tradeName: "",
+        taxCode: "",
+        mst: "",
+        entityType: "",
+        address: "",
+        phone: "",
+        hotline: "",
+        email: "",
+        website: "",
+        industrySector: "",
+        estDate: "",
+        operatingStatus: "",
+        legalRep: "",
+        repTitle: "",
+        repId: "",
+        bankAccount: "",
+        bankName: "",
+        accountHolder: "",
+        bankBin: "",
+        branchName: "",
+        functionalCurrency: "",
+        reportingCurrency: "",
+        accStandard: "",
+        printSlogan: "",
+        printFooter: "",
+        footerText: "",
+        vatPassword: "",
+        vatPasswordConfigured: !!systemConfigGetSecret_('vatPassword'),
+        posPin: "",
+        posPinConfigured: !!systemConfigGetSecret_('posPin')
+      };
     }
 
     const data = sheet.getDataRange().getValues();
     const config = {};
+    const rowByKey = {};
     for (let i = 1; i < data.length; i++) {
       const key = String(data[i][1] || '').trim();
       const val = data[i][2];
       if (key) {
         config[key] = val;
+        rowByKey[key] = i + 1;
       }
     }
+    systemConfigRedactSecrets_(config, sheet, rowByKey);
 
-    // Aliases & fallback normalizations
-    config.mst = config.taxCode || config.mst || "0311187079";
-    config.hotline = config.phone || config.hotline || "0914 728 855";
-    config.branchName = config.tradeName || config.branchName || "ANNAM GOURMET HANOI CENTRE";
-    config.footerText = config.printFooter || config.footerText || "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!";
+    // Aliases & fallback normalizations (chỉ ánh xạ từ dữ liệu thật trong Sheet)
+    config.mst = config.taxCode || config.mst || "";
+    config.hotline = config.phone || config.hotline || "";
+    config.branchName = config.tradeName || config.branchName || "";
+    config.footerText = config.printFooter || config.footerText || "";
 
     // Type boolean conversions for boolean keys
     ['autoFxSync', 'accCreditStrict', 'signInvoice', 'signDelivery', 'signReceipt', 'signFinancial', 'vatAutoIssue', 'vatAutoEmail', 'printShowQR'].forEach(function(k) {
@@ -3515,41 +3514,43 @@ function getSystemConfig() {
   } catch (e) {
     Logger.log("getSystemConfig error: " + e.toString());
     return {
-      companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-      englishName: "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED",
-      tradeName: "ANNAM GOURMET HANOI CENTRE",
-      taxCode: "0311187079",
-      mst: "0311187079",
-      entityType: "llc_multi",
-      address: "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội",
-      phone: "0914 728 855",
-      hotline: "0914 728 855",
-      email: "finance@annam-gourmet.vn",
-      website: "https://annam-gourmet.vn",
-      industrySector: "Bán lẻ thực phẩm cao cấp, chuỗi phân phối POS",
-      estDate: "2020-01-15",
-      operatingStatus: "Đang hoạt động - Đã được cấp MST & đủ điều kiện xuất HĐĐT",
-      legalRep: "Nguyễn Minh Quang",
-      repTitle: "Tổng Giám Đốc",
-      repId: "001095012345",
-      bankAccount: "0909123456",
-      bankName: "MBBank (Ngân hàng TMCP Quân Đội)",
-      accountHolder: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI",
-      bankBin: "970422",
-      branchName: "ANNAM GOURMET HANOI CENTRE",
-      functionalCurrency: "VND",
-      reportingCurrency: "USD",
-      accStandard: "TT99",
-      printSlogan: "Uy tín - Chất lượng - Vững bền cùng phát triển",
-      printFooter: "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
-      footerText: "Cảm ơn Quý khách hàng đã tin tưởng và đồng hành cùng chúng tôi!",
-      posPin: "8888"
+      companyName: "",
+      englishName: "",
+      tradeName: "",
+      taxCode: "",
+      mst: "",
+      entityType: "",
+      address: "",
+      phone: "",
+      hotline: "",
+      email: "",
+      website: "",
+      industrySector: "",
+      estDate: "",
+      operatingStatus: "",
+      legalRep: "",
+      repTitle: "",
+      repId: "",
+      bankAccount: "",
+      bankName: "",
+      accountHolder: "",
+      bankBin: "",
+      branchName: "",
+      functionalCurrency: "",
+      reportingCurrency: "",
+      accStandard: "",
+      printSlogan: "",
+      printFooter: "",
+      footerText: ""
     };
   }
 }
 
-function saveSystemConfig(config) {
+function saveSystemConfig(config, token) {
   try {
+    if (!securityResolveActor_(token, ['admin', 'superadmin'])) {
+      return { success: false, message: "Quyền truy cập bị từ chối! Chỉ Quản trị viên mới được thay đổi cấu hình hệ thống." };
+    }
     if (!config || typeof config !== 'object') {
       return { success: false, message: "Dữ liệu cấu hình không hợp lệ!" };
     }
@@ -3640,7 +3641,15 @@ function saveSystemConfig(config) {
 
     Object.keys(config).forEach(function(k) {
       if (k === 'ALL_CONFIG_JSON' || typeof config[k] === 'function') return;
-      const valStr = String(config[k] !== undefined && config[k] !== null ? config[k] : "");
+      if (/Configured$/.test(k)) return; // cờ hiển thị phía client, không lưu
+      let valStr = String(config[k] !== undefined && config[k] !== null ? config[k] : "");
+      if (systemConfigIsSecretKey_(k)) {
+        const secret = valStr.trim();
+        // Để trống hoặc gửi lại dấu che => giữ nguyên bí mật hiện có
+        if (!secret || secret === SYSTEM_CONFIG_SECRET_MASK_) return;
+        systemConfigSetSecret_(k, secret);
+        valStr = SYSTEM_CONFIG_SECRET_MASK_;
+      }
       const info = meta[k] || { cat: "HE_THONG_KHAC", desc: k };
       if (keyMap[k]) {
         sheet.getRange(keyMap[k], 3, 1, 3).setValues([[valStr, info.desc, now]]);
@@ -3677,7 +3686,15 @@ function getStoreConfig(username, requestedStore) {
   );
 }
 
-function saveStoreConfig(username, config) {
+function saveStoreConfig(token, config) {
+  const actor = securityResolveActor_(token);
+  if (!actor) {
+    return { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại." };
+  }
+  if (!config || typeof config !== 'object') {
+    return { success: false, message: "Dữ liệu cấu hình không hợp lệ!" };
+  }
+  const username = actor.username; // Chỉ ghi vào dòng cấu hình của chính người đang đăng nhập
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(CONFIG_SHEET);
   const data = sheet.getDataRange().getValues();
@@ -3693,10 +3710,10 @@ function saveStoreConfig(username, config) {
     config.mst || "",
     config.hotline || "",
     config.footerText || "",
-    config.bankName || "MBBank",
-    config.bankAccount || "0909123456",
-    config.accountHolder || "CTY TNHH TM&BL THUC PHAM CAO CAP",
-    config.bankBin || "970422"
+    config.bankName || "",
+    config.bankAccount || "",
+    config.accountHolder || "",
+    config.bankBin || ""
   ];
   if(rowIndex > 0) sheet.getRange(rowIndex, 1, 1, rowData.length).setValues([rowData]);
   else sheet.appendRow(rowData);
@@ -3790,34 +3807,36 @@ function getBranchNetworkFullData(token) {
       }
 
       var address = scRow ? String(scRow[2] || '').trim() : '';
-      var city = 'TP. Hồ Chí Minh';
+      var city = '';
       var testStr = (address + ' ' + detailsStore + ' ' + siteCode + ' ' + deptCode).toUpperCase();
       if (testStr.indexOf('HÀ NỘI') !== -1 || testStr.indexOf('HANOI') !== -1 || siteCode.indexOf('HANA') === 0 || testStr.indexOf('XUÂN DIỆU') !== -1 || testStr.indexOf('LONG BIÊN') !== -1) {
         city = 'Hà Nội';
+      } else if (testStr.indexOf('HỒ CHÍ MINH') !== -1 || testStr.indexOf('HCM') !== -1 || siteCode.indexOf('SGNA') === 0 || testStr.indexOf('THẢO ĐIỀN') !== -1 || testStr.indexOf('PHÚ MỸ HƯNG') !== -1) {
+        city = 'TP. Hồ Chí Minh';
       }
 
       var bObj = {
         code: deptCode || detailsStore,
         detailsStore: detailsStore,
-        warehouseCode: whCode || 'S01_17',
+        warehouseCode: whCode || '',
         site: siteCode,
         warehouseMJ: whMJ,
         festiveWarehouse: festiveWarehouse,
         name: scRow ? String(scRow[3] || detailsStore) : detailsStore,
-        companyName: scRow ? String(scRow[1] || 'Công Ty TNHH Phân Phối Sành Điệu') : 'Công Ty TNHH Phân Phối Sành Điệu',
+        companyName: scRow ? String(scRow[1] || '') : '',
         type: type,
         address: address,
         city: city,
-        taxCode: scRow ? String(scRow[4] || '0311187079') : '0311187079',
+        taxCode: scRow ? String(scRow[4] || '') : '',
         phone: scRow ? String(scRow[5] || '') : '',
         manager: '',
         footerText: scRow ? String(scRow[6] || '') : '',
-        bankCode: scRow && scRow[7] ? String(scRow[7]) : '970422|MBBank',
-        bankAccount: scRow && scRow[8] ? String(scRow[8]) : '0909123456',
-        accountHolder: scRow && scRow[9] ? String(scRow[9]) : 'CTY TNHH PHAN PHOI THUC PHAM',
-        bankBin: scRow && scRow[10] ? String(scRow[10]) : '970422',
-        minStock: 10,
-        maxStock: 500,
+        bankCode: scRow && scRow[7] ? String(scRow[7]) : '',
+        bankAccount: scRow && scRow[8] ? String(scRow[8]) : '',
+        accountHolder: scRow && scRow[9] ? String(scRow[9]) : '',
+        bankBin: scRow && scRow[10] ? String(scRow[10]) : '',
+        minStock: 0,
+        maxStock: 0,
         isActive: false
       };
 
@@ -3834,28 +3853,36 @@ function getBranchNetworkFullData(token) {
                b.name.toLowerCase() === bName.toLowerCase();
       });
       if (!already) {
+        var extraAddress = String(cfgRows[k][2] || '');
+        var extraAddrUpper = extraAddress.toUpperCase();
+        var extraCity = '';
+        if (extraAddrUpper.indexOf('HÀ NỘI') !== -1 || extraAddrUpper.indexOf('HANOI') !== -1) {
+          extraCity = 'Hà Nội';
+        } else if (extraAddrUpper.indexOf('HỒ CHÍ MINH') !== -1 || extraAddrUpper.indexOf('HCM') !== -1) {
+          extraCity = 'TP. Hồ Chí Minh';
+        }
         branches.push({
-          code: 'CN-' + (branches.length + 1),
+          code: uStore,
           detailsStore: uStore,
-          warehouseCode: 'S01_17',
-          site: 'HANATBP',
+          warehouseCode: '',
+          site: '',
           warehouseMJ: '',
           festiveWarehouse: '',
           name: bName,
-          companyName: String(cfgRows[k][1] || 'Công Ty TNHH Phân Phối Sành Điệu'),
+          companyName: String(cfgRows[k][1] || ''),
           type: uStore.toLowerCase().indexOf('office') !== -1 ? 'HEAD_OFFICE' : 'POS_RETAIL',
-          address: String(cfgRows[k][2] || ''),
-          city: String(cfgRows[k][2] || '').indexOf('Hà Nội') !== -1 ? 'Hà Nội' : 'TP. Hồ Chí Minh',
-          taxCode: String(cfgRows[k][4] || '0311187079'),
+          address: extraAddress,
+          city: extraCity,
+          taxCode: String(cfgRows[k][4] || ''),
           phone: String(cfgRows[k][5] || ''),
           manager: '',
           footerText: String(cfgRows[k][6] || ''),
-          bankCode: String(cfgRows[k][7] || '970422|MBBank'),
-          bankAccount: String(cfgRows[k][8] || '0909123456'),
-          accountHolder: String(cfgRows[k][9] || 'CTY TNHH PHAN PHOI THUC PHAM'),
-          bankBin: String(cfgRows[k][10] || '970422'),
-          minStock: 10,
-          maxStock: 500,
+          bankCode: String(cfgRows[k][7] || ''),
+          bankAccount: String(cfgRows[k][8] || ''),
+          accountHolder: String(cfgRows[k][9] || ''),
+          bankBin: String(cfgRows[k][10] || ''),
+          minStock: 0,
+          maxStock: 0,
           isActive: false
         });
       }
@@ -3884,7 +3911,7 @@ function saveBranchNetworkItem(token, branch) {
 
     var deptCode = String(branch.code || '').trim().toUpperCase();
     var detailsStore = String(branch.detailsStore || branch.name || deptCode).trim();
-    var warehouse = String(branch.warehouseCode || 'S01_17').trim();
+    var warehouse = String(branch.warehouseCode || '').trim();
     var site = String(branch.site || '').trim();
     var warehouseMJ = String(branch.warehouseMJ || '').trim();
     var festiveWarehouse = String(branch.festiveWarehouse || '').trim().toUpperCase();
@@ -3960,16 +3987,16 @@ function saveBranchNetworkItem(token, branch) {
 
     var storeRowData = [
       detailsStore,
-      branch.companyName || "Công Ty TNHH Phân Phối Sành Điệu",
+      branch.companyName || "",
       branch.address || "",
       branch.name || branch.branchName || detailsStore,
-      branch.taxCode || branch.mst || "0311187079",
+      branch.taxCode || branch.mst || "",
       branch.phone || branch.hotline || "",
-      branch.footerText || "Miễn phí giao hàng trong bán kính 5km.",
-      branch.bankCode || branch.bankName || "MBBank",
-      branch.bankAccount || "0909123456",
-      branch.accountHolder || "CTY TNHH PHAN PHOI THUC PHAM",
-      branch.bankBin || "970422"
+      branch.footerText || "",
+      branch.bankCode || branch.bankName || "",
+      branch.bankAccount || "",
+      branch.accountHolder || "",
+      branch.bankBin || ""
     ];
 
     if (cfgTargetRow > 0) {
@@ -4940,9 +4967,9 @@ function resolveStoreConfigForAccount_(actor, requestedStore, ss) {
   const storeSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
   let storeConfig = {
     storeCode: String(requestedStore || (actor ? actor.store : '') || '').trim().toUpperCase(),
-    branchName: "ANNAM GOURMET",
+    branchName: "",
     address: "",
-    companyName: "ANNAM GOURMET",
+    companyName: "",
     mst: "",
     hotline: "",
     footerText: "",
@@ -6576,11 +6603,11 @@ function getWarehouseMasterData(token) {
     var warehouses = [];
     var reasonCodes = [];
     var companyInfo = {
-      companyName: "Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet",
-      address: "Tầng 1-2, Tòa nhà Hanoi Centre, Hoàn Kiếm, Hà Nội",
-      mst: "0311187079",
-      hotline: "(0246) 6673 9661",
-      branchName: "ANNAM GOURMET HANOI CENTRE"
+      companyName: "",
+      address: "",
+      mst: "",
+      hotline: "",
+      branchName: ""
     };
 
     // 1. Đọc Config_Warehouse
@@ -6625,12 +6652,12 @@ function getWarehouseMasterData(token) {
       warehouses.splice(1, 0, { label: 'S02_14 Kho Tổng Miền Nam (Phú Mỹ Hưng - HCM)', dept: 'WH-MN', warehouse: 'S02_14', site: 'SGNAPMH' });
     }
 
-    // 2. Đọc StoreConfigs
+    // 2. Đọc StoreConfigs, fallback sang Config_System nếu chưa có StoreConfigs
     var cfgSheet = ss.getSheetByName(CONFIG_SHEET) || ss.getSheetByName("StoreConfigs");
+    var matchedRow = null;
     if (cfgSheet && cfgSheet.getLastRow() > 1) {
       var cfgRows = cfgSheet.getDataRange().getValues();
       var targetStore = String(actor.username || '').toLowerCase().trim();
-      var matchedRow = null;
       if (targetStore) {
         matchedRow = cfgRows.slice(1).find(function(r) {
           return String(r[0] || '').toLowerCase().trim() === targetStore;
@@ -6638,13 +6665,23 @@ function getWarehouseMasterData(token) {
       }
       if (matchedRow) {
         companyInfo = {
-          companyName: matchedRow[1] || companyInfo.companyName,
-          address: matchedRow[2] || companyInfo.address,
-          branchName: matchedRow[3] || companyInfo.branchName,
-          mst: matchedRow[4] || companyInfo.mst,
-          hotline: matchedRow[5] || companyInfo.hotline
+          companyName: matchedRow[1] || "",
+          address: matchedRow[2] || "",
+          branchName: matchedRow[3] || "",
+          mst: matchedRow[4] || "",
+          hotline: matchedRow[5] || ""
         };
       }
+    }
+    if (!matchedRow && ss.getSheetByName(SYSTEM_CONFIG_SHEET) && typeof getSystemConfig === 'function') {
+      var sysCfg = getSystemConfig() || {};
+      companyInfo = {
+        companyName: String(sysCfg.companyName || ''),
+        address: String(sysCfg.address || ''),
+        branchName: String(sysCfg.branchName || sysCfg.tradeName || ''),
+        mst: String(sysCfg.taxCode || sysCfg.mst || ''),
+        hotline: String(sysCfg.phone || sysCfg.hotline || '')
+      };
     }
 
     return {
@@ -7037,13 +7074,40 @@ function getStoreListFromConfig_() {
   }
 }
 
-function getStoreListFromConfig(token) {
-  const actor = purchaseRequireActor_(token);
+function getAuthorizedStoreListForActor_(actor) {
   const stores = getStoreListFromConfig_();
   if (!stores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không tải được Config_Warehouse.');
+  const festiveMappings = warehouseFestiveMappingsOrEmpty_();
   return stores.filter(function(store) {
     return actor.isGlobal || actor.allowedStores.indexOf(String(store.code || '').toUpperCase()) !== -1;
+  }).map(function(store) {
+    const mapping = festiveMappings.find(function(item) {
+      return item.branch === String(store.code || '').trim().toUpperCase();
+    });
+    return {
+      name: store.name,
+      code: store.code,
+      dept: store.dept,
+      warehouse: store.warehouse,
+      site: store.site,
+      fullName: store.fullName,
+      branchCode: store.code,
+      festiveWarehouse: mapping ? mapping.code : ''
+    };
   });
+}
+
+function getStoreListFromConfig(token) {
+  return getAuthorizedStoreListForActor_(purchaseRequireActor_(token));
+}
+
+function getAuthorizedWarehouseOptions(token) {
+  const actor = purchaseRequireActor_(token);
+  return {
+    stores: getAuthorizedStoreListForActor_(actor),
+    canSelectAll: actor.isGlobal,
+    defaultStore: actor.store
+  };
 }
 
 /**
@@ -9395,16 +9459,23 @@ function saveFestiveContract(token, payload) {
       : Math.round(contractAmount * advancePercent / 100);
     var balanceAmount = contractAmount - advanceAmount;
 
+    var sysCfg = {};
+    try {
+      var sysSs = getPurchaseSpreadsheet_();
+      if (sysSs && sysSs.getSheetByName(SYSTEM_CONFIG_SHEET) && typeof getSystemConfig === 'function') {
+        sysCfg = getSystemConfig() || {};
+      }
+    } catch (eCfg) {}
     var defaultPartyA = {
-      name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI / GOURMET DISTRIBUTION CO., LTD - HA NOI BRANCH',
-      representative: 'NGUYỄN SƠN BÌNH',
-      position: 'Quản lý vận hành / Operation Manager',
-      address: 'B14, B15, B22, B23, B24, B25, B26 Tòa nhà Syrena, Số 51 phố Xuân Diệu, Phường Tây Hồ, TP. Hà Nội, Việt Nam',
-      taxCode: '0311.187.079-004',
-      authorization: 'Theo giấy ủy quyền số 2806/AGM-UQ ngày 28/06/2025',
-      bankAccountHolder: 'CONG TY TNHH PHAN PHOI SANH DIEU-CN HA NOI',
-      bankName: 'Ngân hàng ACB - Chi nhánh Tân Thuận',
-      bankAccountNumber: '10522427 (VND)'
+      name: String(sysCfg.companyName || ''),
+      representative: String(sysCfg.legalRep || ''),
+      position: String(sysCfg.repTitle || ''),
+      address: String(sysCfg.address || ''),
+      taxCode: String(sysCfg.taxCode || sysCfg.mst || ''),
+      authorization: '',
+      bankAccountHolder: String(sysCfg.accountHolder || sysCfg.companyName || ''),
+      bankName: String(sysCfg.bankName || ''),
+      bankAccountNumber: String(sysCfg.bankAccount || '')
     };
     var partyA = Object.assign({}, defaultPartyA, payload.partyA || {});
     var partyB = payload.partyB || {};
@@ -9868,21 +9939,7 @@ function updateFestiveOrderStatus(token, payload) {
 
 const DISCOUNT_CONFIG_SHEET_NAME = 'discountConfig';
 
-const DEFAULT_DISCOUNT_CONFIG_ROWS = [
-  [1, "Giảm giá 10% hàng cận date", "PERCENT", 10, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [2, "Giảm giá 15% hàng cận date", "PERCENT", 15, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [3, "Giảm giá 20% hàng cận date", "PERCENT", 20, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [4, "Giảm giá 25% hàng cận date", "PERCENT", 25, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [5, "Giảm giá 30% hàng cận date", "PERCENT", 30, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [6, "Giảm giá 50% hàng cận date", "PERCENT", 50, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [7, "Giảm giá 100% mua 1 tặng 1", "PERCENT", 100, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [8, "Hamper Discount Policy 2%", "PERCENT", 2, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [9, "Hamper Discount Policy 3%", "PERCENT", 3, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [10, "Hamper Discount Policy 5%", "PERCENT", 5, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [11, "Hamper Discount Policy 7%", "PERCENT", 7, "ALL", "2023-01-01", "2030-12-31", "OPEN", ""],
-  [12, "Giảm 50k đơn trên 500k", "FIXED", 50000, "ALL", "2023-01-01", "2030-12-31", "OPEN", 500000],
-  [13, "Giảm 100k đơn trên 1000k", "FIXED", 100000, "ALL", "2023-01-01", "2030-12-31", "OPEN", 1000000]
-];
+const DEFAULT_DISCOUNT_CONFIG_ROWS = [];
 
 function getDiscountConfigSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -9891,11 +9948,6 @@ function getDiscountConfigSheet_() {
     sheet = ss.insertSheet(DISCOUNT_CONFIG_SHEET_NAME);
     sheet.appendRow(["STT", "Tên chương trình", "Loại (PERCENT/FIXED)", "Giá trị", "Danh mục áp dụng", "Từ ngày", "Đến ngày", "Trạng thái (OPEN/CLOSE)", "Đơn tối thiểu"]);
     sheet.getRange("A1:I1").setFontWeight("bold").setBackground("#fb923c").setFontColor("white");
-    
-    // Nạp dữ liệu cấu hình chuẩn 13 dòng Annam Gourmet từ Google Sheets
-    DEFAULT_DISCOUNT_CONFIG_ROWS.forEach(function(row) {
-      sheet.appendRow(row);
-    });
   }
   return sheet;
 }
@@ -10194,9 +10246,6 @@ function getPromotionSubmodulesData(token) {
       flashSheet = ss.insertSheet(FLASH_SALE_SHEET);
       flashSheet.appendRow(["STT", "Mã SKU", "Tên mặt hàng Flash Sale", "Giá gốc", "Giá Flash Sale", "Mức giảm", "Khung giờ vàng", "Đã bán", "Giới hạn", "Trạng thái"]);
       flashSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#ef4444").setFontColor("white");
-      flashSheet.appendRow([1, "CHEESE-BRIE-01", "Phô Mai Brie de Meaux AOP 200g", 220000, 149000, "-32%", "Trưa 11:30 - 13:30", 42, 50, "Cháy hàng (84%)"]);
-      flashSheet.appendRow([2, "BAGUETTE-TRAD", "Bánh Mì Baguette Truyền Thống Pháp", 38000, 19000, "-50%", "Trưa 11:30 - 13:30", 98, 100, "Sắp hết"]);
-      flashSheet.appendRow([3, "SALAMI-MILANO", "Thịt Heo Khô Salami Milano Cắt Lát 100g", 115000, 79000, "-31%", "Tối 18:00 - 20:00", 35, 60, "Đang bán tốt"]);
     }
     const fData = flashSheet.getDataRange().getValues();
     for (let i = 1; i < fData.length; i++) {
@@ -10208,10 +10257,10 @@ function getPromotionSubmodulesData(token) {
           originalPrice: Number(fData[i][3]) || 0,
           flashPrice: Number(fData[i][4]) || 0,
           discountPct: String(fData[i][5] || '-20%').trim(),
-          timeSlot: String(fData[i][6] || 'Trưa 11:30 - 13:30').trim(),
+          timeSlot: String(fData[i][6] || '').trim(),
           sold: Number(fData[i][7]) || 0,
-          limit: Number(fData[i][8]) || 50,
-          status: String(fData[i][9] || 'Đang diễn ra').trim()
+          limit: Number(fData[i][8]) || 0,
+          status: String(fData[i][9] || '').trim()
         });
       }
     }
@@ -10223,9 +10272,6 @@ function getPromotionSubmodulesData(token) {
       giftSheet = ss.insertSheet(GIFT_COMBOS_SHEET);
       giftSheet.appendRow(["STT", "Tên chương trình combo", "Loại combo", "Điều kiện áp dụng", "Sản phẩm quà tặng đính kèm", "Trị giá quà", "Đã tặng", "Hạn mức", "Trạng thái"]);
       giftSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#f97316").setFontColor("white");
-      giftSheet.appendRow([1, "Tặng Túi Vải Canvas Annam Gourmet", "MIN_SPEND", "Đơn hàng từ 1,500,000 ₫", "Túi vải Canvas phong cách châu Âu", 120000, 145, 200, "Đang chạy"]);
-      giftSheet.appendRow([2, "Combo Đón Tết: Mua 1 Chai Vang Tặng 1 Hộp Bánh", "BOGO_PRODUCT", "Mua 1 chai Vang Bordeaux bất kỳ", "1 Hộp Bánh Quy Bơ Pháp LU 200g", 85000, 62, 100, "Đang chạy"]);
-      giftSheet.appendRow([3, "Mua 2 Tặng 1: Nước Táo Ép Lên Men Organic", "BOGO", "Mua 2 chai nước ép 750ml", "1 chai cùng loại miễn phí (BOGO)", 110000, 48, 50, "Sắp hết"]);
     }
     const gData = giftSheet.getDataRange().getValues();
     for (let i = 1; i < gData.length; i++) {
@@ -10238,8 +10284,8 @@ function getPromotionSubmodulesData(token) {
           gift: String(gData[i][4]).trim(),
           value: Number(gData[i][5]) || 0,
           countGiven: Number(gData[i][6]) || 0,
-          limit: Number(gData[i][7]) || 100,
-          status: String(gData[i][8] || 'Đang chạy').trim()
+          limit: Number(gData[i][7]) || 0,
+          status: String(gData[i][8] || '').trim()
         });
       }
     }
@@ -10251,10 +10297,6 @@ function getPromotionSubmodulesData(token) {
       vipSheet = ss.insertSheet(VIP_TIERS_SHEET);
       vipSheet.appendRow(["Mã hạng thẻ", "Tên hạng thẻ", "Icon", "Màu sắc", "Hạn mức chi tiêu", "Tỷ lệ tích điểm (%)", "Quy tắc đổi điểm", "Chiết khấu hóa đơn (%)", "Quyền lợi đặc quyền", "Trạng thái"]);
       vipSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#eab308").setFontColor("white");
-      vipSheet.appendRow(["member", "Thành Viên", "fa-user", "slate", "< 5M", 1.0, "100k = 1 điểm (1,000 ₫). Quà sinh nhật cơ bản.", 0, "Quà sinh nhật cơ bản", "OPEN"]);
-      vipSheet.appendRow(["silver", "Hạng Bạc", "fa-medal", "slate", "5M - 20M", 2.0, "Giảm 3% tháng sinh nhật. Ưu đãi đổi điểm voucher.", 0, "Giảm 3% tháng sinh nhật, ưu đãi đổi điểm voucher", "OPEN"]);
-      vipSheet.appendRow(["gold", "Hạng Vàng", "fa-crown", "amber", "20M - 50M", 3.0, "Giảm trực tiếp 5% hóa đơn. Miễn phí giao hàng nội thành.", 5, "Giảm trực tiếp 5% hóa đơn, miễn phí giao hàng nội thành", "OPEN"]);
-      vipSheet.appendRow(["platinum", "Kim Cương", "fa-gem", "cyan", "> 50M", 5.0, "Giảm 10% toàn bộ đơn hàng. Quà tặng Tết Annam VIP.", 10, "Giảm 10% toàn bộ đơn hàng, quà tặng Tết Annam VIP", "OPEN"]);
     }
     const vData = vipSheet.getDataRange().getValues();
     for (let i = 1; i < vData.length; i++) {
@@ -10265,7 +10307,7 @@ function getPromotionSubmodulesData(token) {
           icon: String(vData[i][2] || 'fa-crown').trim(),
           color: String(vData[i][3] || 'amber').trim(),
           spendLabel: String(vData[i][4]).trim(),
-          pointRate: Number(vData[i][5]) || 1.0,
+          pointRate: Number(vData[i][5]) || 0,
           pointNote: String(vData[i][6]).trim(),
           billDiscount: Number(vData[i][7]) || 0,
           benefits: String(vData[i][8]).trim(),
@@ -10281,9 +10323,6 @@ function getPromotionSubmodulesData(token) {
       roiSheet = ss.insertSheet(ROI_SHEET);
       roiSheet.appendRow(["STT", "Chiến dịch khuyến mãi", "Số lượng đơn", "Doanh số mang lại", "Chi phí chiết khấu", "Doanh số gia tăng", "Tỷ số ROI (%)", "Đánh giá hiệu quả", "Ghi chú"]);
       roiSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#0d9488").setFontColor("white");
-      roiSheet.appendRow([1, "Tuần Lễ Ẩm Thực Pháp", 480, 185000000, 18500000, 166500000, "340%", "Xuất sắc ⭐⭐⭐", "Tỷ lệ chốt đơn tăng 35% trên nhóm hàng phô mai và vang Pháp"]);
-      roiSheet.appendRow([2, "Khung Giờ Vàng Flash Sale", 620, 145000000, 21000000, 124000000, "280%", "Rất tốt ⭐⭐", "Tiêu thụ nhanh hàng cận date trong 2 khung giờ trưa và tối"]);
-      roiSheet.appendRow([3, "Voucher Tri Ân Khách VIP", 185, 90000000, 9000000, 81000000, "250%", "Tốt ⭐", "Tăng giá trị đơn hàng trung bình của hội viên Gold và Diamond"]);
     }
     const rData = roiSheet.getDataRange().getValues();
     for (let i = 1; i < rData.length; i++) {
@@ -11295,7 +11334,7 @@ function getDashboardStats(token, storeCode) {
 function aiSearchProducts(query, limit) {
   try {
     const lim = Number(limit) || 10;
-    const all = getAllDataForCache();
+    const all = getAllDataForCacheInternal_();
     if (!all || all.length === 0) return [];
     
     if (!query || String(query).trim() === '') {

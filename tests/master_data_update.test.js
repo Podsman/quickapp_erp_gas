@@ -70,6 +70,18 @@ function createContext(rows) {
                 tryLock: () => true,
                 releaseLock() {}
             })
+        },
+        getPurchaseActor_: (token, allowedRoles) => {
+            if (token === 'admin-session-token') {
+                return { actor: { username: 'Admin', role: 'admin', store: 'ALL' } };
+            }
+            if (token === 'staff-session-token') {
+                if (Array.isArray(allowedRoles) && !allowedRoles.includes('staff')) {
+                    return { error: { code: 'FORBIDDEN', message: 'Không đủ quyền truy cập.' } };
+                }
+                return { actor: { username: 'staff', role: 'staff', store: 'RGS' } };
+            }
+            return { error: { code: 'UNAUTHENTICATED', message: 'Phiên đăng nhập không hợp lệ.' } };
         }
     };
     vm.createContext(context);
@@ -84,7 +96,7 @@ test('Master Data update skips unchanged products without writing', () => {
         ['SKU-1', 100, 90, 200, 180, 'Active', 'Soap', 'keep']
     ]);
 
-    const result = context.updateMasterDataPriceStatus('Admin', {
+    const result = context.updateMasterDataPriceStatus('admin-session-token', {
         sourceHeaders: targetHeaders,
         updates: [['SKU-1', '100', 90, 200, 180, 'Active']],
         newProducts: []
@@ -103,7 +115,7 @@ test('Master Data update writes only changed fields and preserves blank inputs',
         ['SKU-2', 120, 110, 220, 210, 'Active', 'Shampoo', 'keep']
     ]);
 
-    const result = context.updateMasterDataPriceStatus('Admin', {
+    const result = context.updateMasterDataPriceStatus('admin-session-token', {
         sourceHeaders: targetHeaders,
         updates: [
             ['SKU-1', 110, '', 210, '', 'Discontinued'],
@@ -136,7 +148,7 @@ test('new Master Data products append at the bottom with fields mapped by header
         'Hanoi Sales Price Exclude Vat'
     ];
 
-    const result = context.updateMasterDataPriceStatus('Admin', {
+    const result = context.updateMasterDataPriceStatus('admin-session-token', {
         sourceHeaders,
         updates: [],
         newProducts: [['SKU-2', ['Active', 'New Soap', 'SKU-2', 220, 120, 200, 100]]]
@@ -154,7 +166,7 @@ test('invalid duplicate product IDs fail before any Master Data writes', () => {
         ['SKU-1', 100, 90, 200, 180, 'Active', 'Soap', 'keep']
     ]);
 
-    const result = context.updateMasterDataPriceStatus('Admin', {
+    const result = context.updateMasterDataPriceStatus('admin-session-token', {
         sourceHeaders: targetHeaders,
         updates: [
             ['SKU-1', 110, 90, 200, 180, 'Active'],
@@ -175,7 +187,7 @@ test('Master Data update rejects users without Admin or Developer access', () =>
         ['SKU-1', 100, 90, 200, 180, 'Active', 'Soap', 'keep']
     ]);
 
-    const result = context.updateMasterDataPriceStatus('staff', {
+    const result = context.updateMasterDataPriceStatus('staff-session-token', {
         sourceHeaders: targetHeaders,
         updates: [['SKU-1', 110, 90, 200, 180, 'Active']],
         newProducts: []
@@ -194,5 +206,5 @@ test('Master Data settings expose a guarded XLSX upload action', () => {
     assert.match(modal, /id="btnMasterDataUpdate"/);
     assert.match(module, /window\.handleMasterDataUpdateFileSelect = handleMasterDataUpdateFileSelect/);
     assert.match(module, /window\.startMasterDataUpdate = startMasterDataUpdate/);
-    assert.match(module, /\.updateMasterDataPriceStatus\(currentUser, payload\)/);
+    assert.match(module, /\.updateMasterDataPriceStatus\(sessionToken, payload\)/);
 });

@@ -1207,7 +1207,7 @@ test('System configuration: ERP and admin backends share and migrate the Config_
     assert.equal(context.getSystemConfig().companyName, 'Legacy Company');
     assert.equal(context.systemGetConfigs(adminToken).configs.companyName, 'Legacy Company');
 
-    const savedByErp = context.saveSystemConfig({ companyName: 'Updated Company' });
+    const savedByErp = context.saveSystemConfig({ companyName: 'Updated Company' }, adminToken);
     assert.equal(savedByErp.success, true);
     assert.equal(context.systemGetConfigs(adminToken).configs.companyName, 'Updated Company');
 

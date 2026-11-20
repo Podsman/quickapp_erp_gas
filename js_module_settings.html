@@ -51,6 +51,13 @@
                         window.SequentialModalManager.notifyClosed();
                     }
 
+                    const mobileApp = window.MobileApp;
+                    if (document.body && document.body.classList.contains('mobile-flow-active') &&
+                        mobileApp && typeof mobileApp.showShell === 'function') {
+                        mobileApp.showShell();
+                        return;
+                    }
+
                     // Đảm bảo Dashboard Hub luôn hiển thị và giữ đúng tab Quản Trị Hệ Thống
                     const hub = document.getElementById('dashboardHubLayer');
                     if (hub) {
@@ -378,7 +385,7 @@
                     const printFooter = getVal('cfgPrintFooter', '');
                     const themeColor = getVal('cfgThemeColor', '#166534');
                     const printShowQR = getChecked('cfgPrintShowQR', true);
-                    const posPin = getVal('cfgPosPin', getVal('cfgPosManagerPin', '8888'));
+                    const posPin = getVal('cfgPosPin', getVal('cfgPosManagerPin', ''));
 
                     // Save consolidated ERP config
                     const erpConfig = {
@@ -394,8 +401,10 @@
                         printSlogan, printFooter, themeColor, printShowQR, posPin
                     };
 
-                    localStorage.setItem('erp_vat_tax_settings', JSON.stringify(erpConfig));
-                    window.systemConfig = erpConfig;
+                    // Bảo mật: không bao giờ lưu bí mật (mật khẩu HĐĐT, PIN) vào localStorage/bộ nhớ trình duyệt
+                    const publicErpConfig = Object.assign({}, erpConfig, { vatPassword: '', posPin: '' });
+                    localStorage.setItem('erp_vat_tax_settings', JSON.stringify(publicErpConfig));
+                    window.systemConfig = publicErpConfig;
 
                     // Đồng bộ và lưu thiết lập Trợ lý AI Bản Doanh Nghiệp
                     if (typeof saveAdminAiSettings === 'function') {
@@ -447,7 +456,7 @@
                             if (typeof showToast === 'function') {
                                 showToast(`Không thể đồng bộ cấu hình lên máy chủ: ${message}`, 'error');
                             }
-                        }).saveSystemConfig(erpConfig);
+                        }).saveSystemConfig(erpConfig, sessionStorage.getItem('purchaseSession'));
                         return;
                     }
 
@@ -459,6 +468,12 @@
                     if (!cfg) return;
                     const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
                     const setChecked = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.checked = !!val; };
+                    const setSecretField = (id, configured) => {
+                        const el = document.getElementById(id);
+                        if (!el) return;
+                        el.value = '';
+                        el.placeholder = configured ? 'Đã lưu bảo mật – để trống nếu không đổi' : 'Chưa thiết lập';
+                    };
 
                     // 1. Pháp lý
                     setVal('cfgTaxCompanyName', cfg.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI');
@@ -515,7 +530,8 @@
                     setVal('cfgVatInvoiceForm', cfg.vatInvoiceForm || '1');
                     setVal('cfgVatInvoiceSeries', cfg.vatInvoiceSeries || '1C26TAA');
                     setVal('cfgVatAccount', cfg.vatAccount || 'pos_api@annam-gourmet.vn');
-                    setVal('cfgVatPassword', cfg.vatPassword || 'SecretToken2026@VN');
+                    // Bí mật không bao giờ được trả về client: để trống = giữ nguyên giá trị đã lưu trên máy chủ
+                    setSecretField('cfgVatPassword', cfg.vatPasswordConfigured);
                     setChecked('cfgVatAutoIssue', !!cfg.vatAutoIssue);
                     setChecked('cfgVatAutoEmail', cfg.vatAutoEmail !== false);
 
@@ -530,9 +546,8 @@
                     setVal('cfgThemeColor', cfg.themeColor || '#166534');
                     setChecked('cfgPrintShowQR', cfg.printShowQR !== false);
 
-                    // 9. PIN POS
-                    const pinInput = document.getElementById('cfgPosPin') || document.getElementById('cfgPosManagerPin');
-                    if (pinInput && cfg.posPin) pinInput.value = cfg.posPin;
+                    // 9. PIN POS (bí mật — chỉ hiển thị trạng thái đã cấu hình)
+                    setSecretField(document.getElementById('cfgPosPin') ? 'cfgPosPin' : 'cfgPosManagerPin', cfg.posPinConfigured);
                 }
                 window.populateSettingsFormFromConfig = populateSettingsFormFromConfig;
 
@@ -844,7 +859,7 @@
                         }
                     }).withFailureHandler(err => {
                         showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_cuc_bo') : 'Đã lưu cục bộ! ') + (err.message || err), "info");
-                    }).saveStoreConfig(currentUser, info);
+                    }).saveStoreConfig(sessionStorage.getItem('purchaseSession'), info);
                 }
 
                 // =========================================================
@@ -2588,7 +2603,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         ' sản phẩm theo Product ID, chỉ ghi các giá/trạng thái thay đổi và thêm sản phẩm mới vào cuối sheet. Tiếp tục?',
                         function() {
                             setMasterDataUpdateBusy(true, 'Đang kiểm tra danh mục sản phẩm hiện có...');
-                            const currentUser = window.currentUser || localStorage.getItem('currentUser') || '';
+                            const sessionToken = sessionStorage.getItem('purchaseSession') || '';
                             google.script.run
                                 .withSuccessHandler(function(res) {
                                     if (!res || !res.success || !Array.isArray(res.productIds)) {
@@ -2656,7 +2671,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                             }
                                             showMasterDataUpdateError(message);
                                         })
-                                        .updateMasterDataPriceStatus(currentUser, payload);
+                                        .updateMasterDataPriceStatus(sessionToken, payload);
                                 })
                                 .withFailureHandler(function(err) {
                                     setMasterDataUpdateBusy(false);
@@ -2666,7 +2681,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                     }
                                     showMasterDataUpdateError(message);
                                 })
-                                .getMasterDataProductIds(currentUser);
+                                .getMasterDataProductIds(sessionToken);
                         }
                     );
                 }
@@ -2696,8 +2711,6 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         badge.className = "self-start sm:self-center text-[10px] px-2.5 py-1 rounded-full font-bold bg-blue-900/60 text-blue-300 border border-blue-700/50";
                         badge.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1"></i>Đang kiểm tra...';
                     }
-
-                    const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
 
                     // Fallback nếu chạy ở môi trường Preview cục bộ (không có backend google.script.run)
                     if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.getMasterSheetConfig !== 'function') {
@@ -2734,7 +2747,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                 badge.innerHTML = '<i class="fa-solid fa-file-spreadsheet mr-1"></i>Bảng tính nội bộ';
                             }
                         })
-                        .getMasterSheetConfig(currentU);
+                        .getMasterSheetConfig(sessionStorage.getItem('purchaseSession') || '');
                 }
                 window.loadMasterSheetConfigUI = loadMasterSheetConfigUI;
 
@@ -2790,8 +2803,6 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang kết nối CSDL...';
                     }
 
-                    const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
-
                     if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.saveMasterSheetConfig !== 'function') {
                         // Offline mock preview
                         setTimeout(() => {
@@ -2843,7 +2854,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             }
                             showError(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_he_thong_khi_luu_csdl') : 'Lỗi hệ thống khi lưu CSDL: ') + (err.message || err));
                         })
-                        .saveMasterSheetConfig(val, currentU);
+                        .saveMasterSheetConfig(val, sessionStorage.getItem('purchaseSession') || '');
                 }
                 window.saveMasterSheetConfigJS = saveMasterSheetConfigJS;
 
@@ -2856,8 +2867,6 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     confirmAction(
                         ((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_ngat_ket_noi_csdl_ngoai') : 'Bạn có chắc chắn muốn ngắt kết nối CSDL ngoài và <b>khôi phục về bảng tính mặc định</b> của hệ thống không?'),
                         function() {
-                            const currentU = window.currentUser || localStorage.getItem('currentUser') || 'Admin';
-
                             if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.resetMasterSheetToDefault !== 'function') {
                                 localStorage.removeItem('mock_master_sheet_config');
                                 const input = document.getElementById('cfgMasterSheetInput');
@@ -2883,7 +2892,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                 .withFailureHandler(function(err) {
                                     showError(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_he_thong_prefix') : 'Lỗi hệ thống: ') + (err.message || err));
                                 })
-                                .resetMasterSheetToDefault(currentU);
+                                .resetMasterSheetToDefault(sessionStorage.getItem('purchaseSession') || '');
                         }
                     );
                 }
@@ -3094,18 +3103,46 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 function forceReloadData() {
                     if (!confirm((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xoa_cache_va_tai_lai_server') : 'Bạn muốn xóa bộ nhớ đệm và tải lại dữ liệu mới nhất từ Server?')) return;
 
-                    localStorage.removeItem('localProductCache'); // Xóa cache cũ
-                    if (typeof window.clearProductCacheFromIndexedDB === 'function') {
-                        window.clearProductCacheFromIndexedDB()
-                            .then(() => location.reload())
-                            .catch(error => {
-                                console.error('Không xóa được cache IndexedDB:', error);
-                                showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_xoa_duoc_cache_ngoai_tuyen') : 'Không xóa được cache ngoại tuyến: ') + (error.message || error), 'error');
-                            });
+                    if (typeof window.clearBrowserProductCache === 'function') {
+                        window.clearBrowserProductCache(function(success, error) {
+                            if (!success) {
+                                if (typeof showToast === 'function') {
+                                    showToast('Không xóa được cache trình duyệt: ' + (error && error.message ? error.message : error), 'error');
+                                }
+                                return;
+                            }
+                            if (typeof showToast === 'function') {
+                                showToast('Đã xóa cache Master Data. WebID và phiên đăng nhập được giữ nguyên.', 'success');
+                            }
+                        });
+                    }
+                }
+                window.forceReloadData = forceReloadData;
+
+                function clearMasterDataCacheOnly() {
+                    if (!confirm('Xóa cache Master Data trên trình duyệt này?\n\nWebID, phiên đăng nhập và quyền kích hoạt sẽ được giữ nguyên.')) {
                         return;
                     }
-                    location.reload(); // F5 lại trang để code tự chạy luồng tải mới
+                    if (typeof window.clearBrowserProductCache !== 'function') {
+                        if (typeof showToast === 'function') {
+                            showToast('Trình xóa cache chưa sẵn sàng. Vui lòng tải lại trang.', 'error');
+                        }
+                        return;
+                    }
+                    window.clearBrowserProductCache(function(success, error) {
+                        if (!success) {
+                            if (typeof showToast === 'function') {
+                                showToast('Không xóa được cache: ' + (error && error.message ? error.message : String(error || 'Lỗi không xác định')), 'error');
+                            }
+                            return;
+                        }
+                        if (typeof updateHubProductCounts === 'function') updateHubProductCounts();
+                        if (typeof showToast === 'function') {
+                            showToast('Đã xóa cache Master Data. WebID không thay đổi.', 'success');
+                        }
+                    });
                 }
+                window.clearMasterDataCacheOnly = clearMasterDataCacheOnly;
 
                 function closeDiscountModal() {
                     document.getElementById('discountModal').style.display = 'none';
@@ -3414,55 +3451,55 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     // C. Vẽ danh sách (tableData đã unshift nên phần tử mới nhất luôn ở index 0 đầu mảng)
                     let html = '';
                     tableData.forEach((item, realIndex) => {
-
                         const lineTotal = item.priceWithVat * item.quantity * ((100 - (item.lineDiscount || 0)) / 100);
                         const firstLetter = item.nameVn ? item.nameVn.charAt(0).toUpperCase() : "S";
+                        const safeTitle = String(item.nameVn || item.nameEn || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const safeSku = String(item.itemNumber || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const safeBarcode = String(item.barcode || item.itemNumber || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const thumbHtml = item.image
+                            ? `<img src="${item.image}" alt="${safeTitle}" class="mob-pos-row-img">`
+                            : `<span>${firstLetter}</span>`;
 
                         html += `
-          <div class="bg-white p-3 rounded-xl shadow-sm border border-gray-100 flex gap-3 items-start mb-3 animate-[fadeIn_0.3s_ease-out]">
-              <div class="w-12 h-12 bg-teal-50 rounded-lg flex items-center justify-center shrink-0 text-teal-700 font-bold text-lg border border-teal-100">
-                  ${firstLetter}
-              </div>
-
-              <div class="flex-grow min-w-0">
-                  <div class="flex justify-between items-start">
-                      <h4 class="font-bold text-gray-800 text-sm truncate pr-2 line-clamp-1">${item.nameVn || item.nameEn}</h4>
-                      <button onclick="removeRowMobile(${realIndex})" class="text-gray-300 hover:text-red-500 px-2 -mr-2 w-8 h-8 flex items-center justify-center">
-                          <i class="fa-solid fa-times"></i>
-                      </button>
+          <div class="mob-swipe-row">
+              <div class="mob-swipe-track mob-pos-row">
+                  <div class="mob-pos-row-thumb">${thumbHtml}</div>
+                  <div class="mob-pos-row-info">
+                      <div class="mob-pos-row-title">${safeTitle}</div>
+                      <div class="mob-pos-row-meta">SKU: ${safeSku}</div>
+                      <div class="mob-pos-row-meta">Barcode: ${safeBarcode}</div>
                   </div>
-                  
-                  <div class="text-[10px] text-gray-500 mb-2 font-mono bg-gray-50 inline-block px-1 rounded border border-gray-100">
-                      ${item.itemNumber}
-                  </div>
-                  
-                  <div class="flex justify-between items-end">
-                      <div class="flex items-center border border-gray-300 rounded-lg bg-white h-8 shadow-sm">
-                          <button onclick="changeMobileQty(${realIndex}, -1)" class="w-8 h-full flex items-center justify-center text-gray-600 active:bg-gray-200 rounded-l-lg border-r border-gray-100">
-                              <i class="fa-solid fa-minus text-xs"></i>
+                  <div class="mob-pos-row-right">
+                      <div class="mob-pos-stepper">
+                          <button type="button" onclick="changeMobileQty(${realIndex}, -1)" aria-label="Giảm số lượng">
+                              <i class="fa-solid fa-minus"></i>
                           </button>
-                          
-                          <input type="number" 
-                                value="${item.quantity}" 
-                                class="mob-qty-input w-12 text-center text-sm font-bold outline-none text-gray-800 bg-transparent h-full" 
+                          <input type="number"
+                                value="${item.quantity}"
+                                class="mob-qty-input"
                                 onfocus="this.select()"
                                 onchange="updateQuantityMobileDirect(${realIndex}, this.value)">
-                          
-                          <button onclick="changeMobileQty(${realIndex}, 1)" class="w-8 h-full flex items-center justify-center text-gray-600 active:bg-gray-200 rounded-r-lg border-l border-gray-100">
-                              <i class="fa-solid fa-plus text-xs"></i>
+                          <button type="button" onclick="changeMobileQty(${realIndex}, 1)" aria-label="Tăng số lượng">
+                              <i class="fa-solid fa-plus"></i>
                           </button>
                       </div>
-
-                      <div class="text-right">
-                          ${item.lineDiscount > 0 ? `<div class="text-[10px] text-gray-400 line-through">${formatCurrency(item.priceWithVat * item.quantity)}</div>` : ''}
-                          <div class="text-teal-700 font-extrabold text-sm">${formatCurrency(lineTotal)}</div>
+                      <div class="mob-pos-row-price-wrap">
+                          ${item.lineDiscount > 0 ? `<span class="mob-pos-row-oldprice">${formatCurrency(item.priceWithVat * item.quantity)}</span>` : ''}
+                          <span class="mob-pos-row-price">${formatCurrency(lineTotal)}</span>
                       </div>
                   </div>
               </div>
+              <button type="button" class="mob-swipe-delete" onclick="removeRowMobile(${realIndex})" aria-label="Xóa dòng sản phẩm">
+                  <i class="fa-solid fa-trash-can"></i>
+                  <span>Xóa</span>
+              </button>
           </div>`;
                     });
 
                     container.innerHTML = html;
+                    if (window.MobileApp && typeof window.MobileApp.bindSwipeRows === 'function') {
+                        window.MobileApp.bindSwipeRows(container);
+                    }
                     updateMobileUIValues(); // Cập nhật tổng tiền lần cuối
                 }
 
@@ -4171,7 +4208,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     vatEnvironment: 'sandbox',
                     vatApiEndpoint: ['https:', '', 'api-einvoice.vnpt.vn/v2/services/invoice'].join('/'),
                     vatAppId: 'annam_gourmet_api_usr',
-                    vatSecretKey: 'SecKey_AGY_VNPT_2026_Live',
+                    vatSecretKey: '',
                     vatAutoIssue: true,
                     certType: 'CLOUD_CA',
                     certProvider: 'VNPT-CA',
@@ -4180,7 +4217,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     certValidFrom: '2024-01-01',
                     certValidTo: '2027-12-31',
                     certAutoSign: 'AUTO',
-                    certPin: '12345678',
+                    certPin: '',
                     defaultVatRate: '8',
                     vatRoundingRule: 'PER_LINE',
                     vatEditPermission: 'ADMIN_PIN'
@@ -5135,41 +5172,41 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         const festiveDisplay = b.festiveWarehouse ? `<div class="mt-1 text-[10px] font-bold text-emerald-700">Festive: ${b.festiveWarehouse}</div>` : '';
 
                         tr.innerHTML = `
-                            <td class="p-3 font-mono font-bold text-emerald-800">${b.code}</td>
-                            <td class="p-3 font-mono text-slate-700 font-semibold text-xs">
+                            <td data-label="Mã chi nhánh" class="p-3 font-mono font-bold text-emerald-800">${b.code}</td>
+                            <td data-label="Mã kho & site" class="p-3 font-mono text-slate-700 font-semibold text-xs">
                                 <div>${whDisplay}${siteDisplay}</div>
                                 <div class="text-[10px] text-slate-400 font-normal">${mjDisplay}</div>${festiveDisplay}
                             </td>
-                            <td class="p-3">
+                            <td data-label="Tên điểm bán" class="p-3">
                                 <div class="font-bold text-slate-900">${b.name}</div>
                                 <div class="text-[10px] text-slate-400 font-medium">Kho Sheet: <span class="text-slate-600 font-semibold">${b.detailsStore || b.name}</span></div>
                                 <div class="text-[11px] text-slate-500 mt-0.5"><i class="fa-solid fa-phone text-[10px] mr-1"></i>${b.phone || '--'} • Phụ trách: <strong>${b.manager || 'Cửa hàng trưởng'}</strong></div>
                             </td>
-                            <td class="p-3">${typeLabels[b.type] || b.type}</td>
-                            <td class="p-3 text-slate-600 text-xs">
+                            <td data-label="Loại hình" class="p-3">${typeLabels[b.type] || b.type}</td>
+                            <td data-label="Địa chỉ" class="p-3 text-slate-600 text-xs">
                                 <div class="truncate max-w-[200px]" title="${b.address}">${b.address || '--'}</div>
                                 <div class="text-[11px] text-slate-400 font-medium">${b.city || ''}</div>
                             </td>
-                            <td class="p-3 font-mono text-xs font-semibold text-slate-700">${b.taxCode || '--'}</td>
-                            <td class="p-3 font-mono text-xs">
+                            <td data-label="Mã số thuế" class="p-3 font-mono text-xs font-semibold text-slate-700">${b.taxCode || '--'}</td>
+                            <td data-label="Tài khoản QR" class="p-3 font-mono text-xs">
                                 <div class="text-emerald-700 font-bold">${b.bankAccount || '--'}</div>
                                 <div class="text-[10px] text-slate-500 truncate max-w-[130px]">${(b.bankCode || '').split('|')[1] || b.bankCode || ''}</div>
                             </td>
-                            <td class="p-3 text-center font-mono text-[11px] font-bold text-amber-700">
+                            <td data-label="Tồn min / max" class="p-3 text-center font-mono text-[11px] font-bold text-amber-700">
                                 ${b.minStock || 10} / ${b.maxStock || 500}
                             </td>
-                            <td class="p-3 text-center">
+                            <td data-label="POS" class="p-3 text-center">
                                 ${b.isActive 
                                     ? `<span class="bg-emerald-600 text-white font-bold text-[10px] px-2.5 py-0.5 rounded-full shadow-xs flex items-center justify-center gap-1 mx-auto w-fit"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> Đang Chọn</span>`
                                     : `<button onclick="setActiveBranch(${idx})" class="text-xs text-sky-600 hover:text-sky-800 font-bold hover:underline">Chọn chi nhánh</button>`
                                 }
                             </td>
-                            <td class="p-3 text-center">
+                            <td data-label="Thao tác" class="p-3 text-center">
                                 <div class="flex items-center justify-center gap-1.5">
-                                    <button onclick="openBranchEditorModal(${idx})" class="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition" title="Chỉnh sửa">
+                                    <button onclick="openBranchEditorModal(${idx})" class="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs transition" title="Chỉnh sửa" aria-label="Chỉnh sửa chi nhánh">
                                         <i class="fa-solid fa-pen-to-square"></i>
                                     </button>
-                                    <button onclick="deleteBranch(${idx})" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs transition" title="Xóa">
+                                    <button onclick="deleteBranch(${idx})" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-xs transition" title="Xóa" aria-label="Xóa chi nhánh">
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -5595,56 +5632,66 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                 function runGSheetsSyncNow(type) {
                     const syncType = type || 'FULL';
-                    const progContainer = document.getElementById('gsheetSyncProgressContainer');
-                    const progBar = document.getElementById('gsheetSyncProgressBar');
-                    const progPercent = document.getElementById('gsheetSyncProgressPercent');
-                    const progLabel = document.getElementById('gsheetSyncProgressLabel');
+                    const progContainer = document.getElementById('gsheetsSyncProgressBox') || document.getElementById('gsheetSyncProgressContainer');
+                    const progBar = document.getElementById('gsheetsSyncProgressBar') || document.getElementById('gsheetSyncProgressBar');
+                    const progPercent = document.getElementById('gsheetsSyncProgressPercent') || document.getElementById('gsheetSyncProgressPercent');
+                    const progLabel = document.getElementById('gsheetsSyncProgressLabel') || document.getElementById('gsheetSyncProgressLabel');
+                    const mainButton = document.getElementById('btnGSheetsSyncMain');
 
                     if (progContainer) progContainer.style.display = 'block';
+                    if (mainButton) mainButton.disabled = true;
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bat_dau_dong_bo_du_lieu_dam_may') : 'Bắt đầu tiến trình đồng bộ dữ liệu đám mây...', 'info');
 
-                    const steps = [
-                        { percent: 20, label: 'Đang kết nối Google Sheets Spreadsheet ID...' },
-                        { percent: 45, label: 'Đang đọc và xác thực cấu trúc Sheet Query result...' },
-                        { percent: 75, label: 'Đang nạp danh mục sản phẩm vào Cache POS...' },
-                        { percent: 90, label: 'Đang đồng bộ sổ InvoiceLog và kiểm tra đối soát...' },
-                        { percent: 100, label: 'Đồng bộ hoàn tất 100%!' }
-                    ];
+                    const startedAt = Date.now();
+                    if (progBar) progBar.style.width = '20%';
+                    if (progPercent) progPercent.innerText = '20%';
+                    if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang xóa cache trình duyệt...';
 
-                    let stepIdx = 0;
-                    const interval = setInterval(() => {
-                        if (stepIdx < steps.length) {
-                            const s = steps[stepIdx];
-                            if (progBar) progBar.style.width = `${s.percent}%`;
-                            if (progPercent) progPercent.innerText = `${s.percent}%`;
-                            if (progLabel) progLabel.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>${s.label}`;
-                            stepIdx++;
-                        } else {
-                            clearInterval(interval);
-                            setTimeout(() => {
-                                if (progContainer) progContainer.style.display = 'none';
+                    var completeSync = function(success, recordCount, errorMessage) {
+                        if (progBar) progBar.style.width = success ? '100%' : '100%';
+                        if (progPercent) progPercent.innerText = success ? '100%' : 'Lỗi';
+                        if (progLabel) progLabel.innerHTML = success
+                            ? `<i class="fa-solid fa-circle-check text-emerald-500 mr-1.5"></i>Đã nạp ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi Master Data`
+                            : `<i class="fa-solid fa-triangle-exclamation text-rose-500 mr-1.5"></i>${errorMessage || 'Không thể đồng bộ Master Data'}`;
 
-                                // Refresh local product count
-                                if (typeof updateHubProductCounts === 'function') updateHubProductCounts();
+                        setTimeout(function() {
+                            if (progContainer) progContainer.style.display = 'none';
+                            if (mainButton) mainButton.disabled = false;
+                        }, success ? 700 : 1200);
 
-                                const nowStr = new Date().toLocaleString('vi-VN');
-                                const timeDisplay = document.getElementById('gsheetLastSyncTimeDisplay');
-                                if (timeDisplay) timeDisplay.innerText = nowStr;
-
-                                addGSheetSyncLog({
-                                    time: nowStr,
-                                    task: syncType === 'FULL' ? 'Đồng bộ 2 chiều toàn diện' : (syncType === 'PRODUCTS_ONLY' ? 'Nạp lại Master Data' : 'Đẩy hóa đơn POS'),
-                                    sheet: 'Query result & InvoiceLog',
-                                    records: 1250,
-                                    durationMs: 820,
-                                    status: 'SUCCESS'
-                                });
-
-                                logAuditEvent('SYNC', 'GSHEETS', `Đồng bộ thành công (${syncType}): 1.250 sản phẩm nạp thành công`, 'INFO');
-                                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dong_bo_sheets_thanh_cong_hoan_hao') : '✓ Đồng bộ dữ liệu Google Sheets thành công hoàn hảo!', 'success');
-                            }, 400);
+                        if (typeof updateHubProductCounts === 'function') updateHubProductCounts();
+                        const nowStr = new Date().toLocaleString('vi-VN');
+                        const timeDisplay = document.getElementById('gsheetLastSyncTimeDisplay');
+                        if (timeDisplay) timeDisplay.innerText = nowStr;
+                        addGSheetSyncLog({
+                            time: nowStr,
+                            task: 'Xóa cache & đồng bộ Master Data',
+                            sheet: 'Query result',
+                            records: success ? recordCount : 0,
+                            durationMs: Date.now() - startedAt,
+                            status: success ? 'SUCCESS' : 'FAILED'
+                        });
+                        logAuditEvent(success ? 'SYNC' : 'SYNC_FAILED', 'GSHEETS',
+                            success
+                                ? `Xóa cache và nạp lại thành công ${recordCount} sản phẩm từ Query result`
+                                : `Đồng bộ Master Data thất bại: ${errorMessage || 'Không rõ lỗi'}`,
+                            success ? 'INFO' : 'ERROR');
+                        if (typeof showToast === 'function') {
+                            showToast(success
+                                ? `Đã xóa cache và đồng bộ ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi Master Data`
+                                : `Không thể đồng bộ Master Data: ${errorMessage || 'Vui lòng thử lại'}`,
+                                success ? 'success' : 'error');
                         }
-                    }, 280);
+                    };
+
+                    if (typeof clearAndReloadMasterData === 'function') {
+                        if (progBar) progBar.style.width = '45%';
+                        if (progPercent) progPercent.innerText = '45%';
+                        if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang tải lại Query result...';
+                        clearAndReloadMasterData(completeSync);
+                    } else {
+                        completeSync(false, 0, 'Không tìm thấy trình đồng bộ Master Data.');
+                    }
                 }
 
                 function addGSheetSyncLog(entry) {
@@ -5679,12 +5726,12 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         const tr = document.createElement('tr');
                         tr.className = 'hover:bg-slate-50 transition border-b border-slate-100';
                         tr.innerHTML = `
-                            <td class="p-2.5 text-slate-500 font-mono text-[11px]">${l.time}</td>
-                            <td class="p-2.5 font-sans font-bold text-slate-900">${l.task}</td>
-                            <td class="p-2.5 font-mono text-sky-700 font-semibold">${l.sheet}</td>
-                            <td class="p-2.5 text-center font-bold text-emerald-700 font-mono">${(l.records || 0).toLocaleString('vi-VN')}</td>
-                            <td class="p-2.5 text-center text-slate-500 font-mono text-xs">${l.durationMs || 500} ms</td>
-                            <td class="p-2.5 text-center">
+                            <td data-label="Thời gian" class="p-2.5 text-slate-500 font-mono text-[11px]">${l.time}</td>
+                            <td data-label="Loại đồng bộ" class="p-2.5 font-sans font-bold text-slate-900">${l.task}</td>
+                            <td data-label="Phân hệ / Sheet" class="p-2.5 font-mono text-sky-700 font-semibold">${l.sheet}</td>
+                            <td data-label="Bản ghi" class="p-2.5 text-center font-bold text-emerald-700 font-mono">${(l.records || 0).toLocaleString('vi-VN')}</td>
+                            <td data-label="Thời lượng" class="p-2.5 text-center text-slate-500 font-mono text-xs">${l.durationMs || 500} ms</td>
+                            <td data-label="Trạng thái" class="p-2.5 text-center">
                                 <span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold">Thành công</span>
                             </td>
                         `;

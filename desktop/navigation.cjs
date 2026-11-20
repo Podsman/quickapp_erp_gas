@@ -1,3 +1,5 @@
+const LICENSE_SHOP_URL = 'https://xpods.vn/license-shop.html';
+
 function validateConfiguredAppUrl(configured) {
   let url;
   try {
@@ -30,6 +32,10 @@ function isAllowedAppNavigation(rawUrl, configuredAppUrl, trustedGoogleuserconte
     (!!trustedGoogleusercontentUrl && rawUrl === trustedGoogleusercontentUrl);
 }
 
+function isAllowedExternalPurchaseUrl(rawUrl) {
+  return rawUrl === LICENSE_SHOP_URL;
+}
+
 function approveAppRedirect(targetUrl, currentUrl, configuredAppUrl, trustedGoogleusercontentUrl) {
   if (isConfiguredAppPage(targetUrl, configuredAppUrl)) {
     return { allowed: true, trustedGoogleusercontentUrl };
@@ -53,6 +59,7 @@ function approveAppRedirect(targetUrl, currentUrl, configuredAppUrl, trustedGoog
 
 module.exports = {
   approveAppRedirect,
+  isAllowedExternalPurchaseUrl,
   isAllowedAppNavigation,
   isConfiguredAppPage,
   validateConfiguredAppUrl

@@ -6,6 +6,11 @@
      ========================================================================== -->
 <script>
     (function () {
+        function beginAccountingAction(buttonId, key, label) {
+            if (!window.ActionFeedback) return function () {};
+            return window.ActionFeedback.begin(buttonId, { key: key, label: label });
+        }
+
         // ==========================================
         // 1. DATA STATE & HELPER UTILITIES
         // ==========================================
@@ -102,14 +107,38 @@
                 console.warn(`[Accounting] Modal ${modalId} not found!`);
                 return;
             }
+            const accountingModalIds = [
+                'accountingCashBookModal',
+                'accountingReceiptsModal',
+                'accountingPaymentsModal',
+                'accountingShiftReconcileModal',
+                'accountingBankStatementModal',
+                'accountingDailyFinancialsModal'
+            ];
+            accountingModalIds.forEach(function(id) {
+                if (id !== modalId) {
+                    const sibling = document.getElementById(id);
+                    if (sibling) sibling.style.display = 'none';
+                }
+            });
+            if (document.body) document.body.classList.add('in-fullscreen-erp-modal');
             modal.style.display = 'flex';
 
             // Đảm bảo cấu trúc các bảng Google Sheets kế toán đã được khởi tạo
             if (isAccountingBackendMode() && !window._accountingSheetsInitialized) {
                 const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(() => { window._accountingSheetsInitialized = true; })
-                    .setupAccountingBackend(token);
+                if (!window._accountingSheetsInitPending) {
+                    window._accountingSheetsInitPending = true;
+                    google.script.run
+                        .withSuccessHandler(() => {
+                            window._accountingSheetsInitialized = true;
+                            window._accountingSheetsInitPending = false;
+                        })
+                        .withFailureHandler(() => {
+                            window._accountingSheetsInitPending = false;
+                        })
+                        .setupAccountingBackend(token);
+                }
             }
 
             if (modalId === 'accountingCashBookModal') loadCashBookData();
@@ -124,6 +153,20 @@
             const modal = document.getElementById(modalId);
             if (modal) {
                 modal.style.display = 'none';
+            }
+            if (document.body) {
+                const anyAccountingModalOpen = [
+                    'accountingCashBookModal',
+                    'accountingReceiptsModal',
+                    'accountingPaymentsModal',
+                    'accountingShiftReconcileModal',
+                    'accountingBankStatementModal',
+                    'accountingDailyFinancialsModal'
+                ].some(function(id) {
+                    const element = document.getElementById(id);
+                    return element && element.style.display !== 'none' && element.style.display !== '';
+                });
+                if (!anyAccountingModalOpen) document.body.classList.remove('in-fullscreen-erp-modal');
             }
         }
 
@@ -344,7 +387,7 @@
                             <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[10px] transition cursor-pointer">
                                 In Phiếu
                             </button>
-                            <button onclick="deleteReceiptAction('${item.code}')" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
+                            <button onclick="deleteReceiptAction('${item.code}', this)" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
                                 <i class="fa-regular fa-trash-can text-xs"></i>
                             </button>
                         </div>
@@ -432,7 +475,7 @@
                             <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[10px] transition cursor-pointer">
                                 In Phiếu
                             </button>
-                            <button onclick="deletePaymentAction('${item.code}')" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
+                            <button onclick="deletePaymentAction('${item.code}', this)" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
                                 <i class="fa-regular fa-trash-can text-xs"></i>
                             </button>
                         </div>
@@ -805,16 +848,30 @@
                 statusClass: 'bg-emerald-50 text-emerald-700'
             };
 
+            const finishAction = beginAccountingAction('btnSubmitReceipt', 'accounting-receipt-save', 'Đang ghi sổ...');
+            if (!finishAction) return;
+            const backendMode = isAccountingBackendMode();
+
             // Lưu backend nếu có kết nối Google Apps Script
-            if (isAccountingBackendMode()) {
+            if (backendMode) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
+                            if (typeof showToast === 'function') showToast(res.message || `Đã lập thành công Phiếu Thu ${code} (${formatVND(amount)})!`, 'success');
+                        } else if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể lưu phiếu thu lên hệ thống.', 'error');
                         }
                     })
+                    .withFailureHandler(err => {
+                        finishAction();
+                        console.warn('[Accounting] Failed saving receipt:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ phiếu thu lên hệ thống.', 'error');
+                    })
                     .accountingSaveReceipt(receiptPayload, token);
+            } else {
+                finishAction();
             }
 
             // Đồng bộ dữ liệu giao diện tức thời
@@ -841,7 +898,9 @@
             renderCashBookTable(cashBookData);
 
             closeAccountingSubmodal('accountingCreateReceiptSubmodal');
-            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_thu', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Thu ${code} (${formatVND(amount)})!`, 'success');
+            if (!backendMode && typeof showToast === 'function') {
+                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_thu', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Thu ${code} (${formatVND(amount)})!`, 'success');
+            }
 
             if (printAfter) {
                 printVoucherPreview(code, receiptPayload);
@@ -1021,16 +1080,30 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
                 statusClass: 'bg-rose-50 text-rose-700'
             };
 
+            const finishAction = beginAccountingAction('btnSubmitPayment', 'accounting-payment-save', 'Đang ghi sổ...');
+            if (!finishAction) return;
+            const backendMode = isAccountingBackendMode();
+
             // Lưu backend
-            if (isAccountingBackendMode()) {
+            if (backendMode) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
+                            if (typeof showToast === 'function') showToast(res.message || `Đã lập thành công Phiếu Chi ${code} (${formatVND(amount)})!`, 'success');
+                        } else if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể lưu phiếu chi lên hệ thống.', 'error');
                         }
                     })
+                    .withFailureHandler(err => {
+                        finishAction();
+                        console.warn('[Accounting] Failed saving payment:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ phiếu chi lên hệ thống.', 'error');
+                    })
                     .accountingSavePayment(paymentPayload, token);
+            } else {
+                finishAction();
             }
 
             // Đồng bộ dữ liệu giao diện tức thời
@@ -1056,7 +1129,9 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             renderCashBookTable(cashBookData);
 
             closeAccountingSubmodal('accountingCreatePaymentSubmodal');
-            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_chi', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Chi ${code} (${formatVND(amount)})!`, 'success');
+            if (!backendMode && typeof showToast === 'function') {
+                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_chi', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Chi ${code} (${formatVND(amount)})!`, 'success');
+            }
 
             if (printAfter) {
                 printVoucherPreview(code, paymentPayload);
@@ -1282,14 +1357,33 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
                 statusClass: variance === 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
             };
 
+            const autoReceipt = document.getElementById('shiftAutoReceiptCheckbox')?.checked;
+            const saveAutoReceipt = autoReceipt && actualCash > 0;
+            const backendMode = isAccountingBackendMode();
+            const finishAction = beginAccountingAction('btnSubmitShiftReconciliation', 'accounting-shift-reconcile', 'Đang khóa ca...');
+            if (!finishAction) return;
+            let pendingWrites = backendMode ? (saveAutoReceipt ? 2 : 1) : 0;
+            const completeWrite = () => {
+                pendingWrites--;
+                if (pendingWrites === 0) finishAction();
+            };
+
             // Lưu backend
-            if (isAccountingBackendMode()) {
+            if (backendMode) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        completeWrite();
                         if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
+                            if (typeof showToast === 'function') showToast(res.message || `Đã khóa thành công ${shiftCode} và đối soát doanh số ca!`, 'success');
+                        } else if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể lưu biên bản đối soát ca lên hệ thống.', 'error');
                         }
+                    })
+                    .withFailureHandler(err => {
+                        completeWrite();
+                        console.warn('[Accounting] Failed saving shift reconciliation:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ biên bản đối soát ca lên hệ thống.', 'error');
                     })
                     .accountingSaveShiftReconciliation(shiftPayload, token);
             }
@@ -1297,8 +1391,7 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             shiftReconcileData.unshift(shiftPayload);
 
             // Kiểm tra tùy chọn tự động lập Phiếu Thu nộp Két Chính
-            const autoReceipt = document.getElementById('shiftAutoReceiptCheckbox')?.checked;
-            if (autoReceipt && actualCash > 0) {
+            if (saveAutoReceipt) {
                 const ptCode = 'PT-2026-' + ('0000' + (receiptsData.length + 1)).slice(-4);
                 const receiptPayload = {
                     code: ptCode,
@@ -1316,8 +1409,11 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
                 if (isAccountingBackendMode()) {
                     const token = getAccountingSessionToken();
                     google.script.run
+                        .withSuccessHandler(completeWrite)
                         .withFailureHandler(err => {
+                            completeWrite();
                             console.warn('[Accounting] Failed saving auto receipt to Google Sheets:', err);
+                            if (typeof showToast === 'function') showToast('Đã khóa ca nhưng không thể đồng bộ phiếu thu tự động.', 'error');
                         })
                         .accountingSaveReceipt(receiptPayload, token);
                 }
@@ -1347,9 +1443,10 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             renderShiftTable(shiftReconcileData);
 
             closeAccountingSubmodal('accountingCreateShiftSubmodal');
-            if (typeof showToast === 'function') {
+            if (!backendMode && typeof showToast === 'function') {
                 showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_khoa_thanh_cong_ca', { shiftCode }) : `Đã khóa thành công ${shiftCode} và đối soát doanh số ca!`, 'success');
             }
+            if (!backendMode) finishAction();
         };
 
         // --- SUB-MODAL 4: THÊM GIAO DỊCH NGÂN HÀNG & ĐỐI SOÁT VIETQR ---
@@ -1433,19 +1530,31 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
                 statusClass: status.includes('100%') ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
             };
 
+            const finishAction = beginAccountingAction('btnSubmitBankTransaction', 'accounting-bank-transaction-save', 'Đang ghi nhận...');
+            if (!finishAction) return;
+            const backendMode = isAccountingBackendMode();
+
             // Lưu giao dịch vào Google Sheets (BankStatements)
-            if (isAccountingBackendMode()) {
+            if (backendMode) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success && typeof showToast === 'function') {
-                            showToast(res.message, 'success');
+                            showToast(res.message || `Đã ghi nhận giao dịch ngân hàng ${ref}!`, 'success');
+                        }
+                        if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể lưu giao dịch ngân hàng lên hệ thống.', 'error');
                         }
                     })
                     .withFailureHandler(err => {
+                        finishAction();
                         console.warn('[Accounting] Failed saving bank statement to Google Sheets:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ giao dịch ngân hàng lên hệ thống.', 'error');
                     })
                     .accountingSaveBankStatement(item, token);
+            } else {
+                finishAction();
             }
 
             bankStatementData.unshift(item);
@@ -1453,7 +1562,9 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             renderBankTable(bankStatementData);
 
             closeAccountingSubmodal('accountingCreateBankTransSubmodal');
-            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_ghi_nhan_giao_dich_ngan_hang', { ref }) : `Đã ghi nhận giao dịch ngân hàng ${ref}!`, 'success');
+            if (!backendMode && typeof showToast === 'function') {
+                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_ghi_nhan_giao_dich_ngan_hang', { ref }) : `Đã ghi nhận giao dịch ngân hàng ${ref}!`, 'success');
+            }
         };
 
         // ==========================================
@@ -1523,19 +1634,33 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             loadDailyPnlData();
         };
 
-        window.deleteReceiptAction = function (code) {
+        window.deleteReceiptAction = function (code, sourceButton) {
             const delReceiptMsg = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_phieu_thu', { code }) : `Xác nhận xóa phiếu thu ${code}?`;
             if (!confirm(delReceiptMsg)) return;
+            const finishAction = window.ActionFeedback && sourceButton
+                ? window.ActionFeedback.begin(sourceButton, { key: 'accounting-delete-receipt:' + code, label: 'Đang xóa...' })
+                : function () {};
+            if (window.ActionFeedback && sourceButton && !finishAction) return;
             if (isAccountingBackendMode()) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success) {
                             if (typeof showToast === 'function') showToast(res.message, 'success');
                             loadReceiptsData();
+                        } else if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể xóa phiếu thu.', 'error');
                         }
                     })
+                    .withFailureHandler(err => {
+                        finishAction();
+                        console.warn('[Accounting] Failed deleting receipt:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ thao tác xóa phiếu thu.', 'error');
+                    })
                     .accountingDeleteReceipt(code, token);
+            } else {
+                finishAction();
             }
             receiptsData = receiptsData.filter(r => r.code !== code);
             cashBookData = cashBookData.filter(c => c.code !== code);
@@ -1545,19 +1670,33 @@ Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
             renderCashBookTable(cashBookData);
         };
 
-        window.deletePaymentAction = function (code) {
+        window.deletePaymentAction = function (code, sourceButton) {
             const delPaymentMsg = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_phieu_chi', { code }) : `Xác nhận xóa phiếu chi ${code}?`;
             if (!confirm(delPaymentMsg)) return;
+            const finishAction = window.ActionFeedback && sourceButton
+                ? window.ActionFeedback.begin(sourceButton, { key: 'accounting-delete-payment:' + code, label: 'Đang xóa...' })
+                : function () {};
+            if (window.ActionFeedback && sourceButton && !finishAction) return;
             if (isAccountingBackendMode()) {
                 const token = getAccountingSessionToken();
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success) {
                             if (typeof showToast === 'function') showToast(res.message, 'success');
                             loadPaymentsData();
+                        } else if (res && res.success === false && typeof showToast === 'function') {
+                            showToast(res.message || 'Không thể xóa phiếu chi.', 'error');
                         }
                     })
+                    .withFailureHandler(err => {
+                        finishAction();
+                        console.warn('[Accounting] Failed deleting payment:', err);
+                        if (typeof showToast === 'function') showToast('Không thể đồng bộ thao tác xóa phiếu chi.', 'error');
+                    })
                     .accountingDeletePayment(code, token);
+            } else {
+                finishAction();
             }
             paymentsData = paymentsData.filter(p => p.code !== code);
             cashBookData = cashBookData.filter(c => c.code !== code);

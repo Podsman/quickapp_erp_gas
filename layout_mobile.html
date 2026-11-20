@@ -125,15 +125,22 @@
 <div id="mobileShellLayer" aria-label="Giao diện Mobile Quickapp">
 
     <!-- 1. TOP HEADER: PHÂN KHO THEO TÀI KHOẢN + NOTIFICATIONS + CART -->
-    <header class="mob-topbar">
-        <div class="mob-loc-trigger" onclick="MobileApp.switchTab('account')"
-            title="Thông tin phân kho &amp; tài khoản">
+    <header class="mob-topbar" id="mobTopbar">
+        <div class="mob-loc-trigger" title="Chọn kho được phân quyền">
             <div class="mob-loc-pin">
                 <i class="fa-solid fa-warehouse"></i>
             </div>
             <div class="mob-loc-text-group">
                 <div class="mob-loc-title-row">
-                    <span id="mobHeaderLocation">Kho theo tài khoản</span>
+                    <button id="mobHeaderLocationTrigger" type="button" class="mob-warehouse-select"
+                        aria-label="Chọn kho" aria-haspopup="dialog" aria-controls="mobWarehousePicker"
+                        aria-expanded="false" onclick="MobileApp.openWarehousePicker()" disabled>
+                        <span id="mobHeaderLocationLabel">Đang tải danh sách kho...</span>
+                    </button>
+                    <select id="mobHeaderLocation" class="mob-warehouse-select-source" aria-hidden="true"
+                        tabindex="-1" onchange="MobileApp.changeWarehouse(this.value)" disabled>
+                        <option value="">Đang tải danh sách kho...</option>
+                    </select>
                     <i class="fa-solid fa-chevron-down text-[10px] text-slate-500"></i>
                 </div>
                 <div class="mob-loc-sub" id="mobHeaderUserSub">Đang kết nối hệ thống ERP</div>
@@ -151,6 +158,71 @@
             </button>
         </div>
     </header>
+
+    <button type="button" class="mob-topbar-reveal" id="mobTopbarReveal"
+        aria-controls="mobTopbar" aria-expanded="true" aria-label="Ẩn thanh kho và thông báo"
+        onclick="MobileApp.toggleTopbar()">
+        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+    </button>
+
+    <dialog id="mobWarehousePicker" class="mob-warehouse-picker"
+        aria-labelledby="mobWarehousePickerTitle" onclose="MobileApp.onWarehousePickerClosed()"
+        onclick="if(event.target===this) MobileApp.closeWarehousePicker()">
+        <section class="mob-warehouse-picker-content">
+            <div class="mob-warehouse-picker-heading">
+                <div>
+                    <h2 id="mobWarehousePickerTitle">Chọn kho</h2>
+                    <p>Chỉ hiển thị kho được phân quyền</p>
+                </div>
+                <button type="button" class="mob-warehouse-picker-close" aria-label="Đóng danh sách kho"
+                    onclick="MobileApp.closeWarehousePicker()">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </div>
+            <label class="mob-warehouse-search">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input id="mobWarehouseSearch" type="search" aria-label="Tìm kho theo tên hoặc mã"
+                    placeholder="Tìm kho theo tên hoặc mã..." oninput="MobileApp.filterWarehouseOptions(this.value)">
+            </label>
+            <ul id="mobWarehouseOptions" class="mob-warehouse-options" aria-label="Danh sách kho"></ul>
+            <p id="mobWarehouseEmpty" class="mob-warehouse-empty" hidden>Không tìm thấy kho phù hợp.</p>
+        </section>
+    </dialog>
+
+    <dialog id="mobQuickActionsPicker" class="mob-warehouse-picker mob-qa-picker"
+        aria-labelledby="mobQuickActionsPickerTitle" onclose="MobileApp.onQuickActionsPickerClosed()"
+        onclick="if(event.target===this) MobileApp.closeQuickActionsPicker()">
+        <section class="mob-warehouse-picker-content mob-qa-picker-content">
+            <div class="mob-warehouse-picker-heading">
+                <div>
+                    <h2 id="mobQuickActionsPickerTitle">Thêm thao tác nhanh</h2>
+                    <p id="mobQuickActionsPickerSub">Chọn chức năng hiển thị trên màn hình chính (theo phân quyền)</p>
+                </div>
+                <button type="button" class="mob-warehouse-picker-close" aria-label="Đóng danh sách chức năng"
+                    onclick="MobileApp.closeQuickActionsPicker()">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </div>
+            <label class="mob-warehouse-search">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input id="mobQuickActionSearch" type="search" aria-label="Tìm chức năng"
+                    placeholder="Tìm Lounge, Sổ 3 bước, Hamper, FEFO, Movement..."
+                    oninput="MobileApp.filterQuickActionCatalog(this.value)">
+            </label>
+            <div id="mobQuickActionCategories" class="mob-qa-cats" role="tablist" aria-label="Nhóm chức năng"></div>
+            <div id="mobQuickActionCatalog" class="mob-qa-catalog" aria-label="Danh sách toàn bộ chức năng"></div>
+            <p id="mobQuickActionEmpty" class="mob-warehouse-empty" hidden>Không tìm thấy chức năng phù hợp.</p>
+            <div class="mob-qa-footer">
+                <button type="button" class="mob-qa-reset-btn" onclick="MobileApp.resetQuickActions()">
+                    <i class="fa-solid fa-rotate-left"></i> Mặc định
+                </button>
+                <span id="mobQuickActionCount" class="mob-qa-count">0 đã chọn</span>
+                <button type="button" class="mob-qa-done-btn" onclick="MobileApp.closeQuickActionsPicker()">
+                    Xong
+                </button>
+            </div>
+        </section>
+    </dialog>
 
     <!-- 2. SEARCH PILL & BARCODE SCANNER -->
     <div class="mob-search-section">
@@ -272,147 +344,81 @@
                 </div>
             </div>
 
-            <!-- 3.2 Nghiệp vụ ERP chính (9 phân hệ cốt lõi) -->
+            <!-- 3.2 Thao tác nhanh (Tùy biến theo tài khoản & phân quyền RBAC) -->
             <div>
                 <div class="mob-sec-header">
-                    <h3 class="mob-sec-title">Nghiệp vụ ERP chính</h3>
-                    <button type="button" class="mob-sec-link" onclick="MobileApp.switchTab('ops')">
-                        Xem tất cả <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                    <h3 class="mob-sec-title">Thao tác nhanh</h3>
+                    <button type="button" class="mob-quick-add-btn" onclick="MobileApp.openQuickActionsPicker()"
+                        aria-label="Thêm chức năng" title="Thêm chức năng">
+                        <i class="fa-solid fa-plus" aria-hidden="true"></i>
                     </button>
                 </div>
 
-                <div class="mob-grid-3x3" id="mobPopularGrid">
-                    <button type="button" class="mob-tile-item" data-mob-keywords="nhan su phan quyen employees rbac"
-                        onclick="MobileApp.openErpModule('employees')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-user-shield"></i></div>
-                        <span class="mob-tile-label">Nhân Sự &amp; Phân Quyền</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="ban hang phan phoi sales pos"
-                        onclick="MobileApp.openErpModule('sales')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-cart-shopping"></i></div>
-                        <span class="mob-tile-label">Bán Hàng &amp; Phân Phối</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="mua hang nha cung cap purchase po"
-                        onclick="MobileApp.openErpModule('purchase')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-truck-ramp-box"></i></div>
-                        <span class="mob-tile-label">Mua Hàng &amp; Nhà Cung Cấp</span>
-                    </button>
-                    <button type="button" class="mob-tile-item"
-                        data-mob-keywords="kho van logistics inventory warehouse"
-                        onclick="MobileApp.openErpModule('inventory')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-boxes-stacked"></i></div>
-                        <span class="mob-tile-label">Kho Vận &amp; Logistics</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="tai chinh ke toan accounting thu chi"
-                        onclick="MobileApp.openErpModule('accounting')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-wallet"></i></div>
-                        <span class="mob-tile-label">Tài Chính &amp; Kế Toán</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="bao cao phan tich reports"
-                        onclick="MobileApp.openErpModule('reports')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-chart-pie"></i></div>
-                        <span class="mob-tile-label">Báo Cáo &amp; Phân Tích</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="khuyen mai voucher promotions"
-                        onclick="MobileApp.openErpModule('promotions')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-tags"></i></div>
-                        <span class="mob-tile-label">Khuyến Mãi &amp; Voucher</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="quan tri he thong settings admin"
-                        onclick="MobileApp.openErpModule('settings')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-sliders"></i></div>
-                        <span class="mob-tile-label">Quản Trị Hệ Thống</span>
-                    </button>
-                    <button type="button" class="mob-tile-item" data-mob-keywords="tro ly ai assistant"
-                        onclick="MobileApp.openErpModule('ai')">
-                        <div class="mob-tile-box"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
-                        <span class="mob-tile-label">Trợ Lý AI</span>
-                    </button>
-                </div>
+                <div class="mob-grid-3x3" id="mobPopularGrid"></div>
             </div>
 
-            <!-- 3.3 Recommended Horizontal Cards -->
-            <div>
+            <!-- 3.3 Recommended mobile workflows -->
+            <section aria-labelledby="mobRecommendationsTitle">
                 <div class="mob-sec-header">
-                    <h3 class="mob-sec-title">Đề xuất cho bạn</h3>
-                    <button type="button" class="mob-sec-link" onclick="toggleAssistiveMenu()">
-                        Tất cả <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                    </button>
+                    <h3 class="mob-sec-title" id="mobRecommendationsTitle">Gợi ý nghiệp vụ</h3>
                 </div>
-
-                <div class="mob-rec-track">
+                <div class="mob-rec-track" aria-label="Các nghiệp vụ được đề xuất">
                     <article class="mob-rec-card">
                         <div class="mob-rec-cover">
-                            <span class="mob-rec-badge">Phổ biến</span>
-                            <i class="fa-solid fa-cart-plus"></i>
+                            <span class="mob-rec-badge">Kho vận</span>
+                            <i class="fa-solid fa-truck-ramp-box" aria-hidden="true"></i>
                         </div>
                         <div class="mob-rec-body">
-                            <div class="mob-rec-title">Giỏ hàng &amp; Quét mã</div>
-                            <div class="mob-rec-meta">
-                                <span><i class="fa-solid fa-star text-amber-500"></i> 4.9</span>
-                                <span>•</span>
-                                <span><i class="fa-regular fa-clock"></i> Tức thì</span>
-                            </div>
-                            <div class="mob-rec-verified">
-                                <i class="fa-solid fa-shield-check"></i> Kết nối máy in K80
-                            </div>
+                            <h4 class="mob-rec-title">Xuất Movement</h4>
+                            <div class="mob-rec-meta">Tạo file điều chuyển xuất kho</div>
                             <div class="mob-rec-footer">
-                                <span class="mob-rec-tag" id="mobCardCartCount">0 SP</span>
-                                <button type="button" class="mob-rec-cta" onclick="MobileApp.switchTab('pos')">Mở
-                                    ngay</button>
+                                <span class="mob-rec-tag">Movement CSV</span>
+                                <button type="button" class="mob-rec-cta"
+                                    aria-label="Mở Xuất Movement"
+                                    onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_movement', false)">
+                                    Mở
+                                </button>
                             </div>
                         </div>
                     </article>
-
                     <article class="mob-rec-card">
-                        <div class="mob-rec-cover"
-                            style="background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%); color: #0369a1;">
-                            <span class="mob-rec-badge">FEFO</span>
-                            <i class="fa-solid fa-warehouse"></i>
+                        <div class="mob-rec-cover">
+                            <span class="mob-rec-badge">Mùa lễ hội</span>
+                            <i class="fa-solid fa-gifts" aria-hidden="true"></i>
                         </div>
                         <div class="mob-rec-body">
-                            <div class="mob-rec-title">Kho &amp; Tồn kho Live</div>
-                            <div class="mob-rec-meta">
-                                <span><i class="fa-solid fa-star text-amber-500"></i> 4.8</span>
-                                <span>•</span>
-                                <span><i class="fa-solid fa-cubes"></i> Đa kho</span>
-                            </div>
-                            <div class="mob-rec-verified">
-                                <i class="fa-solid fa-shield-check"></i> Phân quyền RBAC
-                            </div>
+                            <h4 class="mob-rec-title">Kho Festive</h4>
+                            <div class="mob-rec-meta">Quản lý đơn hàng và tồn kho quà Tết</div>
                             <div class="mob-rec-footer">
-                                <span class="mob-rec-tag">Real-time</span>
+                                <span class="mob-rec-tag">Festive</span>
                                 <button type="button" class="mob-rec-cta"
-                                    onclick="MobileApp.launchDesktopModule('warehouse')">Mở ngay</button>
+                                    aria-label="Mở Kho Festive"
+                                    onclick="MobileApp.launchDesktopModule('festive')">
+                                    Mở
+                                </button>
                             </div>
                         </div>
                     </article>
-
                     <article class="mob-rec-card">
-                        <div class="mob-rec-cover"
-                            style="background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); color: #b45309;">
-                            <span class="mob-rec-badge">Mới</span>
-                            <i class="fa-solid fa-calendar-days"></i>
+                        <div class="mob-rec-cover">
+                            <span class="mob-rec-badge">Bán hàng</span>
+                            <i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>
                         </div>
                         <div class="mob-rec-body">
-                            <div class="mob-rec-title">Kiểm soát HSD &amp; Date</div>
-                            <div class="mob-rec-meta">
-                                <span><i class="fa-solid fa-star text-amber-500"></i> 4.9</span>
-                                <span>•</span>
-                                <span><i class="fa-solid fa-bell"></i> Cảnh báo</span>
-                            </div>
-                            <div class="mob-rec-verified">
-                                <i class="fa-solid fa-shield-check"></i> Xuất Excel / CSV
-                            </div>
+                            <h4 class="mob-rec-title">Bán hàng POS</h4>
+                            <div class="mob-rec-meta">Tạo đơn nhanh trên điện thoại</div>
                             <div class="mob-rec-footer">
-                                <span class="mob-rec-tag">FEFO</span>
+                                <span class="mob-rec-tag">POS Mobile</span>
                                 <button type="button" class="mob-rec-cta"
-                                    onclick="MobileApp.launchDesktopModule('expiry')">Mở ngay</button>
+                                    aria-label="Mở Bán hàng POS"
+                                    onclick="MobileApp.switchTab('pos')">
+                                    Mở
+                                </button>
                             </div>
                         </div>
                     </article>
                 </div>
-            </div>
+            </section>
 
             <!-- 3.4 4-Column Trust / Status Strip -->
             <div class="mob-trust-strip">
@@ -436,80 +442,84 @@
         </section>
 
         <!-- TAB 2: MOBILE POS & CART (PRESERVES ALL EXISTING JS_MODULE_POS HOOKS) -->
-        <section id="mobTabPos" class="mob-tab-panel">
-            <div class="mob-card-panel flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0 cursor-pointer" onclick="openCustomerModalMobile()">
-                    <div
-                        class="w-8 h-8 rounded-full bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-user text-xs"></i>
-                    </div>
-                    <div class="min-w-0">
-                        <div class="text-[10px] text-slate-400 font-semibold uppercase">Khách hàng</div>
-                        <div class="flex items-center gap-1.5">
-                            <span id="mobCustomerName" class="text-xs font-bold text-slate-800 truncate max-w-[160px]"
-                                data-i18n="khach_le">Khách lẻ</span>
-                            <i class="fa-solid fa-pen text-[10px] text-slate-400"></i>
-                        </div>
-                    </div>
+        <section id="mobTabPos" class="mob-tab-panel mob-pos-v2">
+            <!-- 2.1 Multi-Order Tabs + Warehouse Pill -->
+            <div class="mob-pos-orderbar">
+                <button type="button" class="mob-pos-menu-btn" onclick="MobileApp.toggleSlideMenu()"
+                    aria-label="Mở menu">
+                    <i class="fa-solid fa-bars"></i>
+                </button>
+                <div class="mob-pos-order-tabs" id="mobPosOrderTabs" role="tablist" aria-label="Đơn hàng đang mở">
+                    <button type="button" class="mob-pos-order-tab is-active" onclick="MobileApp.switchPosOrderTab(0)">Đơn 1</button>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-[11px] text-slate-500" data-i18n="gia_colon">Giá:</span>
-                    <span id="mobLocationLabel"
-                        class="font-bold text-[#1f6e3d] bg-[#eff5f0] px-2.5 py-1 rounded-full text-xs border border-[#d6e7da]">HN</span>
+                <button type="button" class="mob-pos-order-add" onclick="MobileApp.addPosOrderTab()"
+                    aria-label="Thêm đơn mới" title="Thêm đơn mới">
+                    <i class="fa-solid fa-plus"></i>
+                </button>
+                <button type="button" class="mob-pos-wh-pill" id="mobPosWhPill" onclick="MobileApp.openWarehousePicker()"
+                    title="Đổi kho">
+                    <span id="mobLocationLabel">HN</span>
+                </button>
+            </div>
+
+            <!-- 2.2 Search & Barcode Scan Bar -->
+            <div class="mob-pos-searchbar">
+                <i class="fa-solid fa-magnifying-glass mob-pos-search-ico"></i>
+                <input type="search" id="mobPosInlineSearch" class="mob-pos-search-input"
+                    placeholder="Tìm kiếm sản phẩm, SKU, barcode..." autocomplete="off"
+                    onkeydown="if(event.key==='Enter'){ event.preventDefault(); MobileApp.submitPosInlineSearch(this.value); }">
+                <button type="button" class="mob-pos-scan-btn" onclick="startScanner('mobPosInlineSearch')"
+                    aria-label="Quét mã vạch" title="Quét mã vạch">
+                    <i class="fa-solid fa-camera"></i>
+                </button>
+            </div>
+
+            <!-- 2.3 Cart List Section -->
+            <div class="mob-pos-cart-section">
+                <div class="mob-pos-sec-head">
+                    <span>DANH SÁCH GIỎ HÀNG</span>
+                    <button type="button" class="mob-pos-trash-btn" onclick="MobileApp.clearPosCart()"
+                        aria-label="Xóa giỏ hàng" title="Xóa toàn bộ giỏ hàng">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                </div>
+                <div class="mob-pos-cart-list" id="mobileProductList">
+                    <div class="flex flex-col items-center justify-center py-10 text-slate-400">
+                        <div class="w-16 h-16 rounded-full bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center mb-3">
+                            <i class="fa-solid fa-cart-shopping text-2xl"></i>
+                        </div>
+                        <p class="font-bold text-slate-700 text-sm" data-i18n="gio_hang_trong_label">Giỏ hàng trống</p>
+                        <p class="text-xs mt-1 text-slate-400" data-i18n="bat_dau_ban_hang_ngay">Tìm hoặc quét mã vạch ở thanh trên để thêm sản phẩm</p>
+                    </div>
                 </div>
             </div>
 
-            <!-- Cart Items List -->
-            <div class="mob-card-panel min-h-[260px] flex flex-col justify-between" id="mobileProductList">
-                <div class="flex flex-col items-center justify-center py-10 text-slate-400">
-                    <div
-                        class="w-16 h-16 rounded-full bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center mb-3">
-                        <i class="fa-solid fa-cart-shopping text-2xl"></i>
-                    </div>
-                    <p class="font-bold text-slate-700 text-sm" data-i18n="gio_hang_trong_label">Giỏ hàng trống</p>
-                    <p class="text-xs mt-1 text-slate-400" data-i18n="bat_dau_ban_hang_ngay">Tìm hoặc quét mã vạch ở
-                        thanh trên để thêm sản phẩm</p>
-                </div>
-            </div>
-
-            <!-- Checkout & Quick Actions Bar -->
-            <div class="mob-pos-checkout-bar">
-                <div class="flex items-center justify-between gap-2 mb-3">
-                    <div>
-                        <div class="text-[11px] text-slate-500 font-medium" data-i18n="tong_thanh_toan">Tổng thanh toán
-                        </div>
-                        <div class="text-2xl font-extrabold text-[#1f6e3d] leading-tight" id="mobGrandTotal">0</div>
-                    </div>
-                    <button type="button" onclick="printPOS()"
-                        class="bg-[#1f6e3d] active:scale-95 text-white h-11 px-5 rounded-full shadow-md flex items-center gap-2 font-bold text-sm transition-transform">
-                        <span data-i18n="thanh_toan_btn">Thanh toán</span>
-                        <span id="mobItemCount" class="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">0</span>
+            <!-- 2.4 Customer & ERP Info + Bottom Navy CTA -->
+            <div class="mob-pos-checkout-bar mob-pos-v2-footer">
+                <div class="mob-pos-sec-head mob-pos-erp-head">
+                    <span>KHU VỰC KHÁCH HÀNG &amp; THÔNG TIN ERP</span>
+                    <button type="button" class="mob-pos-trash-btn" onclick="MobileApp.clearPosCustomer()"
+                        aria-label="Bỏ chọn khách hàng" title="Đặt lại Khách lẻ">
+                        <i class="fa-solid fa-trash-can"></i>
                     </button>
                 </div>
 
-                <div
-                    class="grid grid-cols-4 gap-2 pt-2 border-t border-slate-100 text-[11px] font-semibold text-slate-600">
-                    <button type="button" onclick="saveToDailyLog()"
-                        class="py-1.5 rounded-xl bg-[#f4f7f5] flex flex-col items-center gap-1">
-                        <i class="fa-solid fa-book-medical text-[#1f6e3d]"></i>
-                        <span data-i18n="luu_so">Lưu Sổ</span>
-                    </button>
-                    <button type="button" onclick="actionSuspendBill()"
-                        class="py-1.5 rounded-xl bg-[#f4f7f5] flex flex-col items-center gap-1">
-                        <i class="fa-solid fa-pause text-[#1f6e3d]"></i>
-                        <span data-i18n="tam_hoan">Tạm hoãn</span>
-                    </button>
-                    <button type="button" onclick="openRecallModal()"
-                        class="py-1.5 rounded-xl bg-[#f4f7f5] flex flex-col items-center gap-1">
-                        <i class="fa-solid fa-rotate-left text-[#1f6e3d]"></i>
-                        <span data-i18n="goi_don">Gọi đơn</span>
-                    </button>
-                    <button type="button" onclick="openPrintModal('a4')"
-                        class="py-1.5 rounded-xl bg-[#f4f7f5] flex flex-col items-center gap-1">
-                        <i class="fa-solid fa-file-pdf text-[#1f6e3d]"></i>
-                        <span>Xuất PDF</span>
-                    </button>
+                <div class="mob-pos-cust-line" onclick="openCustomerModalMobile()">
+                    <span class="text-slate-500">Khách hàng:</span>
+                    <span id="mobCustomerName" class="font-bold text-slate-900 truncate" data-i18n="khach_le">Khách lẻ</span>
+                    <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 ml-auto"></i>
                 </div>
+
+                <div class="mob-pos-summary-line">
+                    <span>Tạm tính (<span id="mobItemCount" style="display:inline-block;">0</span> món): <strong id="mobTotalAmount">0</strong></span>
+                    <span class="text-slate-300">|</span>
+                    <span class="cursor-pointer" onclick="if(typeof openDiscountModal==='function') openDiscountModal();">Giảm giá: <strong id="mobDiscountVal">0</strong></span>
+                </div>
+
+                <button type="button" class="mob-pos-cta-navy" onclick="printPOS()">
+                    <span>XÁC NHẬN &amp; THANH TOÁN -</span>
+                    <span id="mobGrandTotal" class="mob-pos-cta-amount">0</span>
+                </button>
             </div>
         </section>
 
@@ -544,6 +554,20 @@
                         <div>
                             <div class="text-sm font-bold text-slate-800">Kho Hamper &amp; Quà Tết</div>
                             <div class="text-xs text-slate-500">Đơn hàng, đặt giữ lô &amp; hợp đồng</div>
+                        </div>
+                    </div>
+                    <i class="fa-solid fa-chevron-right text-slate-400 text-xs"></i>
+                </button>
+
+                <button type="button" class="mob-ops-list-btn" onclick="MobileApp.launchDesktopModule('lounge')">
+                    <div class="flex items-center gap-3">
+                        <div
+                            class="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-lg">
+                            <i class="fa-solid fa-mug-hot"></i>
+                        </div>
+                        <div>
+                            <div class="text-sm font-bold text-slate-800">Lounge Bakery</div>
+                            <div class="text-xs text-slate-500">Menu, POS, kho nguyên liệu, ATTP &amp; SOP</div>
                         </div>
                     </div>
                     <i class="fa-solid fa-chevron-right text-slate-400 text-xs"></i>
@@ -657,42 +681,42 @@
 
                 <div class="mob-grid-4x2">
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('IMPORT'); else if (typeof initAction_Dyn === 'function') initAction_Dyn('IMPORT');">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_in', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-download"></i></div>
                         <span class="mob-tile-label">Nhập Kho</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('EXPORT'); else if (typeof initAction_Dyn === 'function') initAction_Dyn('EXPORT');">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_out', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-upload"></i></div>
                         <span class="mob-tile-label">Xuất Kho</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openTimelineDashboard === 'function') openTimelineDashboard();">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_timeline', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-chart-line"></i></div>
                         <span class="mob-tile-label">Theo Dõi Đơn</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openHamperScheduleModal === 'function') openHamperScheduleModal();">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_schedule', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-calendar-check"></i></div>
                         <span class="mob-tile-label">Lịch Hamper</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('ALL'); else if (typeof openWarehouseHistoryModal === 'function') openWarehouseHistoryModal();">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_history', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-clock-rotate-left"></i></div>
                         <span class="mob-tile-label">Lịch Sử GD</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openWarehouseVoucherListView === 'function') openWarehouseVoucherListView('RETURN'); else if (typeof initAction_Dyn === 'function') initAction_Dyn('RETURN');">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_return', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-rotate-left"></i></div>
                         <span class="mob-tile-label">Trả Hàng</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof checkInventory_Dyn === 'function') checkInventory_Dyn();">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_view', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-magnifying-glass"></i></div>
                         <span class="mob-tile-label">Tra Tồn</span>
                     </button>
                     <button type="button" class="mob-tile-item"
-                        onclick="if (typeof openStockTakeModal === 'function') openStockTakeModal();">
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_audit', true)">
                         <div class="mob-tile-box"><i class="fa-solid fa-clipboard-check"></i></div>
                         <span class="mob-tile-label">Kiểm Kê</span>
                     </button>
@@ -708,11 +732,13 @@
                         <div class="mob-tile-box"><i class="fa-solid fa-gift"></i></div>
                         <span class="mob-tile-label">Kho Hamper</span>
                     </button>
-                    <button type="button" class="mob-tile-item" onclick="MobileApp.launchDesktopModule('movement')">
+                    <button type="button" class="mob-tile-item"
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_movement', false)">
                         <div class="mob-tile-box"><i class="fa-solid fa-right-left"></i></div>
                         <span class="mob-tile-label">Movement</span>
                     </button>
-                    <button type="button" class="mob-tile-item" onclick="MobileApp.launchDesktopModule('expiry')">
+                    <button type="button" class="mob-tile-item"
+                        onclick="MobileApp.triggerErpSubmodule('inventory', 'stock_expiry', false)">
                         <div class="mob-tile-box"><i class="fa-solid fa-hourglass-half"></i></div>
                         <span class="mob-tile-label">Kiểm tra HSD</span>
                     </button>
@@ -825,22 +851,6 @@
                 </div>
             </div>
 
-            <!-- Horizontal 6-Tab Pill Bar -->
-            <div class="mob-emp-pills" id="mobEmpPills">
-                <button type="button" class="mob-emp-pill active" data-emp-sub="list"
-                    onclick="MobileApp.openEmployeeSubmodule('list')">Danh sách NV</button>
-                <button type="button" class="mob-emp-pill" data-emp-sub="shifts"
-                    onclick="MobileApp.openEmployeeSubmodule('shifts')">Phân ca</button>
-                <button type="button" class="mob-emp-pill" data-emp-sub="attendance"
-                    onclick="MobileApp.openEmployeeSubmodule('attendance')">Chấm công</button>
-                <button type="button" class="mob-emp-pill" data-emp-sub="sales"
-                    onclick="MobileApp.openEmployeeSubmodule('sales')">Doanh số NV</button>
-                <button type="button" class="mob-emp-pill" data-emp-sub="roles"
-                    onclick="MobileApp.openEmployeeSubmodule('roles')">Cấp quyền</button>
-                <button type="button" class="mob-emp-pill" data-emp-sub="security"
-                    onclick="MobileApp.openEmployeeSubmodule('security')">Đổi mật khẩu</button>
-            </div>
-
             <!-- Dynamic Content Container -->
             <div id="mobEmpDetailBody" class="flex flex-col gap-3"></div>
         </section>
@@ -868,7 +878,6 @@
                     <span id="mobErpHeroDesc"><i class="fa-solid fa-user-shield text-emerald-200"></i> Chọn chức năng
                         con bên dưới để thao tác</span>
                 </div>
-                <div class="mob-hero-actions" id="mobErpHeroActions"></div>
             </div>
 
             <div class="mob-search-pill" style="height: 40px;">
@@ -926,7 +935,7 @@
             <div>
                 <div class="mob-sec-header">
                     <h3 class="mob-sec-title">Bán hàng, Đơn hàng &amp; Khách hàng</h3>
-                    <span class="text-xs font-semibold text-[#1f6e3d]">8 phân hệ</span>
+                    <span class="text-xs font-semibold text-[#1f6e3d]">9 chức năng</span>
                 </div>
                 <div class="mob-grid-4x2">
                     <button type="button" class="mob-tile-item" data-sales-card="pos"
@@ -969,13 +978,18 @@
                         <div class="mob-tile-box"><i class="fa-solid fa-right-left"></i></div>
                         <span class="mob-tile-label">Trả lại hàng</span>
                     </button>
+                    <button type="button" class="mob-tile-item" data-sales-card="consignment"
+                        onclick="MobileApp.triggerErpSubmodule('sales', 'consignment', true)">
+                        <div class="mob-tile-box"><i class="fa-solid fa-shop"></i></div>
+                        <span class="mob-tile-label">Hàng ký gửi</span>
+                    </button>
                 </div>
             </div>
 
             <div>
                 <div class="mob-sec-header">
                     <h3 class="mob-sec-title">Tín dụng, Công nợ &amp; Phân tích</h3>
-                    <span class="text-xs font-semibold text-[#1f6e3d]">8 phân hệ</span>
+                    <span class="text-xs font-semibold text-[#1f6e3d]">10 chức năng</span>
                 </div>
                 <div class="mob-grid-4x2">
                     <button type="button" class="mob-tile-item" data-sales-card="discounts"
@@ -1045,27 +1059,144 @@
                 </span>
             </div>
 
-            <div class="mob-emp-pills" id="mobSalesPills">
-                <button type="button" class="mob-emp-pill" data-sales-sub="quotes" onclick="MobileApp.openSalesSubmodule('quotes')">Báo giá</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="customers" onclick="MobileApp.openSalesSubmodule('customers')">Khách hàng</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="contracts" onclick="MobileApp.openSalesSubmodule('contracts')">Hợp đồng</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="drafts" onclick="MobileApp.openSalesSubmodule('drafts')">Đơn nháp</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="orders" onclick="MobileApp.openSalesSubmodule('orders')">Đơn đặt hàng</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="returns" onclick="MobileApp.openSalesSubmodule('returns')">Trả lại hàng</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="discounts" onclick="MobileApp.openSalesSubmodule('discounts')">Giảm giá</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="charts" onclick="MobileApp.openSalesSubmodule('charts')">Biểu đồ DS</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="blanket_orders" onclick="MobileApp.openSalesSubmodule('blanket_orders')">Đơn khung</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="credit" onclick="MobileApp.openSalesSubmodule('credit')">Tín dụng</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="ar_aging" onclick="MobileApp.openSalesSubmodule('ar_aging')">Tuổi nợ AR</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="dom_routing" onclick="MobileApp.openSalesSubmodule('dom_routing')">Định tuyến DOM</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="rebate" onclick="MobileApp.openSalesSubmodule('rebate')">Rebate</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="rma" onclick="MobileApp.openSalesSubmodule('rma')">RMA Credit</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="promotions_calc" onclick="MobileApp.openSalesSubmodule('promotions_calc')">KM &amp; Chiết khấu</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="other" onclick="MobileApp.openSalesSubmodule('other')">Công cụ khác</button>
-                <button type="button" class="mob-emp-pill" data-sales-sub="history" onclick="MobileApp.openSalesSubmodule('history')">Lịch sử đơn</button>
+            <div id="mobSalesDetailBody" class="flex flex-col gap-3"></div>
+        </section>
+
+        <!-- TAB 3E-FEFO: NATIVE MOBILE FEFO & EXPIRY CONTROL SCREEN (Synced with #fefoOrderModal UI) -->
+        <section id="mobTabExpiry" class="mob-tab-panel">
+            <!-- Header (Synced with FEFO Order Modal style) -->
+            <div class="mob-fefo-header">
+                <div class="flex items-start gap-3 min-w-0 flex-1">
+                    <div class="mob-fefo-header-icon">
+                        <i class="fa-solid fa-hourglass-half"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="mob-fefo-header-title">KIỂM SOÁT HSD &amp; FEFO (FIRST EXPIRED, FIRST OUT)</h3>
+                        <p class="mob-fefo-header-sub">Kiểm soát hạn dùng lô hàng, cảnh báo cận date &amp; ưu tiên xuất theo nguyên tắc FEFO</p>
+                    </div>
+                </div>
+                <button type="button" onclick="MobileApp.closeMobileFefoWorkspace()" class="mob-fefo-close-btn" aria-label="Đóng">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
             </div>
 
-            <div id="mobSalesDetailBody" class="flex flex-col gap-3"></div>
+            <!-- Filter & Controls Card -->
+            <div class="mob-fefo-controls">
+                <!-- Warehouse Select -->
+                <div class="mob-fefo-field">
+                    <label for="mobFefoBranchFilter">Kho / Chi nhánh áp dụng:</label>
+                    <select id="mobFefoBranchFilter" onchange="MobileApp.onMobileFefoBranchChange(this.value)" class="mob-fefo-select">
+                        <option value="ALL">Tất cả các kho (Toàn hệ thống)</option>
+                    </select>
+                </div>
+
+                <!-- Date Status Select -->
+                <div class="mob-fefo-field">
+                    <label for="mobFefoStatusSelect"><span class="text-slate-300 mr-1">|</span> Lọc date:</label>
+                    <select id="mobFefoStatusSelect" onchange="MobileApp.setMobileFefoStatus(this.value)" class="mob-fefo-select">
+                        <option value="ALL">Tất cả tình trạng date</option>
+                        <option value="EXPIRED">Đã hết hạn (Expired)</option>
+                        <option value="CRITICAL">Cận date khẩn cấp (≤ 30 ngày)</option>
+                        <option value="WARNING">Cảnh báo (31 - 60 ngày)</option>
+                        <option value="SAFE">HSD An toàn (&gt; 60 ngày)</option>
+                        <option value="AUDIT_DUE">Cần kiểm kê tồn (&gt; 7 ngày)</option>
+                    </select>
+                </div>
+
+                <!-- Barcode / Search Row -->
+                <div class="mob-fefo-field">
+                    <div class="mob-fefo-scan-bar">
+                        <i class="fa-solid fa-barcode text-slate-400 text-sm shrink-0"></i>
+                        <input type="text" id="mobFefoBarcodeInput" autocomplete="off"
+                            placeholder="Quét mã vạch, tìm SKU, tên hàng, số lô..."
+                            oninput="MobileApp.renderMobileFefoList()"
+                            onkeydown="if(event.key==='Enter'){event.preventDefault();MobileApp.handleMobileFefoScan(this.value);}">
+                        <button type="button" onclick="MobileApp.startMobileFefoCamera()"
+                            class="w-7 h-7 rounded-lg bg-rose-600 text-white flex items-center justify-center text-xs shrink-0 cursor-pointer border-0"
+                            title="Quét camera">
+                            <i class="fa-solid fa-camera"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Primary Pill Actions (Matching #fefoOrderModal rose pill + white Excel pill) -->
+                <div class="mob-fefo-pill-row">
+                    <button type="button" onclick="MobileApp.openMobileFefoEntry()" class="mob-fefo-pill-primary">
+                        <i class="fa-solid fa-plus"></i>
+                        <span>Nhập Lô &amp; HSD Mới</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.exportMobileFefoExcel()" class="mob-fefo-pill-secondary">
+                        <i class="fa-solid fa-file-excel text-emerald-600"></i>
+                        <span>Xuất Excel</span>
+                    </button>
+                </div>
+
+                <!-- Secondary Quick Tools -->
+                <div class="mob-fefo-subtools">
+                    <button type="button" onclick="MobileApp.openMobileFefoQuickScan()" class="mob-fefo-subtool-btn">
+                        <i class="fa-solid fa-magnifying-glass-chart text-rose-600"></i>
+                        <span>Soi HSD</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.openMobileFefoCsvImport()" class="mob-fefo-subtool-btn">
+                        <i class="fa-solid fa-file-import text-sky-600"></i>
+                        <span>Import CSV</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.loadMobileFefoData(true)" class="mob-fefo-subtool-btn">
+                        <i class="fa-solid fa-rotate text-emerald-600" id="mobFefoReloadIcon"></i>
+                        <span>Làm mới</span>
+                    </button>
+                </div>
+
+                <!-- Category & Supplier Compact Row -->
+                <div class="grid grid-cols-2 gap-2">
+                    <select id="mobFefoCategoryFilter" onchange="MobileApp.renderMobileFefoList()" class="mob-fefo-mini-select">
+                        <option value="ALL">Tất cả ngành hàng</option>
+                        <option value="Sữa & Phô mai">Sữa &amp; Phô mai</option>
+                        <option value="Thịt nguội & Xúc xích">Thịt nguội &amp; Xúc xích</option>
+                        <option value="Bánh kẹo & Đồ khô">Bánh kẹo &amp; Đồ khô</option>
+                        <option value="Rượu vang & Đồ uống">Rượu vang &amp; Đồ uống</option>
+                        <option value="Gia vị & Sốt">Gia vị &amp; Sốt</option>
+                        <option value="Tươi sống & Rau củ">Tươi sống &amp; Rau củ</option>
+                    </select>
+                    <select id="mobFefoSupplierFilter" onchange="MobileApp.renderMobileFefoList()" class="mob-fefo-mini-select">
+                        <option value="ALL">Tất cả NCC</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Soft Rose Summary Ribbon (Matching #fefoOrderModal info strip) -->
+            <div class="mob-fefo-summary-band">
+                <div class="mob-fefo-summary-stats">
+                    <span>Tổng lô: <b id="mobFefoTabAll" class="text-slate-900">0</b></span>
+                    <span>Hết hạn: <b id="mobFefoKpiExpired" class="text-rose-700">0</b></span>
+                    <span>Cận date ≤30d: <b id="mobFefoKpiCritical" class="text-amber-700">0</b></span>
+                    <span>Cảnh báo: <b id="mobFefoKpiWarning" class="text-yellow-700">0</b></span>
+                    <span>An toàn: <b id="mobFefoKpiSafe" class="text-emerald-700">0</b></span>
+                    <span>Cần kiểm kê: <b id="mobFefoKpiAudit" class="text-purple-700">0</b></span>
+                </div>
+                <div class="mob-fefo-summary-footer">
+                    <span class="mob-fefo-summary-badge" id="mobFefoSummaryText">0 lô đang theo dõi</span>
+                    <span class="text-[11px] font-mono font-bold text-slate-500" id="mobFefoCountBadge">0 lô</span>
+                </div>
+            </div>
+
+            <!-- Native Mobile FEFO Batch Cards -->
+            <div id="mobFefoListBody" class="flex flex-col gap-2.5"></div>
+
+            <!-- Bottom Footer (Matching #fefoOrderModal footer) -->
+            <div class="mob-fefo-footer">
+                <div class="mob-fefo-footer-note">
+                    <i class="fa-solid fa-circle-info text-rose-500 mt-0.5 shrink-0"></i>
+                    <span>Nguyên tắc FEFO: Lô có HSD gần nhất sẽ được ưu tiên xuất trước. Tồn lô cập nhật trực tiếp theo kho đang chọn.</span>
+                </div>
+                <button type="button" onclick="MobileApp.closeMobileFefoWorkspace()" class="mob-fefo-footer-close">
+                    Đóng
+                </button>
+                <button type="button" onclick="MobileApp.openMobileFefoEntry()" class="mob-fefo-footer-primary">
+                    <i class="fa-solid fa-plus"></i>
+                    <span>Nhập lô hàng &amp; HSD mới</span>
+                </button>
+            </div>
         </section>
 
         <!-- TAB 3F: DEDICATED MOBILE SYSTEM SETTINGS SCREEN (CẤU HÌNH HỆ THỐNG) -->
@@ -1244,24 +1375,123 @@
 
     </main>
 
-    <!-- 4. STICKY 4-TAB BOTTOM NAVIGATION BAR (EXACT REFERENCE STYLE) -->
-    <nav class="mob-bottom-nav" aria-label="Điều hướng Mobile">
-        <button type="button" class="mob-nav-btn active" data-mob-tab="home" onclick="MobileApp.switchTab('home')">
-            <span class="mob-nav-pill"><i class="fa-solid fa-house"></i></span>
-            <span>Trang chủ</span>
-        </button>
-        <button type="button" class="mob-nav-btn" data-mob-tab="pos" onclick="MobileApp.switchTab('pos')">
-            <span class="mob-nav-pill"><i class="fa-solid fa-cart-shopping"></i></span>
-            <span>Bán hàng</span>
-        </button>
-        <button type="button" class="mob-nav-btn" data-mob-tab="ops" onclick="MobileApp.switchTab('ops')">
-            <span class="mob-nav-pill"><i class="fa-solid fa-boxes-stacked"></i></span>
-            <span>Kho &amp; Phiếu</span>
-        </button>
-        <button type="button" class="mob-nav-btn" data-mob-tab="account" onclick="MobileApp.switchTab('account')">
-            <span class="mob-nav-pill"><i class="fa-regular fa-user"></i></span>
-            <span data-i18n="ca_nhan">Tài khoản</span>
-        </button>
+    <!-- 4. SLIDE-UP BOTTOM SHEET NAVIGATION MENU (COLLAPSED 4-TAB BAR + EXPANDED 4x4 GRID) -->
+    <div id="mobSlideMenuBackdrop" class="mob-slide-backdrop" onclick="MobileApp.closeSlideMenu()"></div>
+    <nav id="mobSlideMenu" class="mob-slide-menu" aria-label="Điều hướng Mobile" aria-expanded="false">
+        <!-- Drag / Tap Handle Area -->
+        <div class="mob-slide-handle-area" id="mobSlideHandle" onclick="MobileApp.toggleSlideMenu()" role="button" tabindex="0" aria-label="Kéo hoặc chạm để mở rộng menu">
+            <span class="mob-slide-chevrons" aria-hidden="true">
+                <i class="fa-solid fa-chevron-up mob-chev-1"></i>
+                <i class="fa-solid fa-chevron-up mob-chev-2"></i>
+            </span>
+        </div>
+
+        <!-- Expanded Header (Tagline + 3-Dots Quick Color Switcher) -->
+        <div class="mob-slide-header">
+            <span class="mob-slide-tagline">Vuốt mượt mà, quản lý thả ga</span>
+            <button type="button" id="mobMenuThemeBtn" class="mob-slide-dots-btn" onclick="event.stopPropagation(); MobileApp.toggleMenuColorPopover()" aria-label="Đổi màu sắc menu" title="Đổi màu menu &amp; đồng bộ giao diện">
+                <i class="fa-solid fa-ellipsis-vertical"></i>
+            </button>
+        </div>
+
+        <!-- Quick Color Picker Popover (Synced with all mobile divs) -->
+        <div id="mobMenuColorPopover" class="mob-color-popover" onclick="event.stopPropagation()">
+            <div class="mob-color-popover-head">
+                <span><i class="fa-solid fa-palette"></i> Màu menu &amp; đồng bộ giao diện</span>
+                <button type="button" class="mob-color-close" onclick="MobileApp.toggleMenuColorPopover(false)" aria-label="Đóng bảng màu">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="mob-color-swatches">
+                <button type="button" class="mob-swatch is-active" data-theme="forest" style="--sw: #1f6e3d" onclick="MobileApp.setMenuTheme('forest')" title="Xanh Chuẩn (Mặc định)"></button>
+                <button type="button" class="mob-swatch" data-theme="ocean" style="--sw: #1e516c" onclick="MobileApp.setMenuTheme('ocean')" title="Xanh Biển (Ocean Teal)"></button>
+                <button type="button" class="mob-swatch" data-theme="royal" style="--sw: #1e40af" onclick="MobileApp.setMenuTheme('royal')" title="Xanh Dương"></button>
+                <button type="button" class="mob-swatch" data-theme="indigo" style="--sw: #3730a3" onclick="MobileApp.setMenuTheme('indigo')" title="Tím Than"></button>
+                <button type="button" class="mob-swatch" data-theme="burgundy" style="--sw: #7f1d1d" onclick="MobileApp.setMenuTheme('burgundy')" title="Đỏ Rượu"></button>
+                <button type="button" class="mob-swatch" data-theme="slate" style="--sw: #1e293b" onclick="MobileApp.setMenuTheme('slate')" title="Tối Sang"></button>
+                <label class="mob-swatch mob-swatch-custom" title="Tùy chọn màu khác">
+                    <i class="fa-solid fa-plus"></i>
+                    <input type="color" id="mobMenuCustomColor" value="#1f6e3d" onchange="MobileApp.setCustomMenuColor(this.value)">
+                </label>
+            </div>
+        </div>
+
+        <!-- Scrollable Menu Body -->
+        <div class="mob-slide-body">
+            <!-- 4 Main Functions (Always visible in collapsed bar, progressively revealed on expand) -->
+            <div class="mob-menu-primary-row">
+                <button type="button" class="mob-nav-btn active" style="--mob-i: 0" data-mob-tab="home" onclick="MobileApp.selectMenuTab('home')">
+                    <span class="mob-nav-pill"><i class="fa-solid fa-house"></i></span>
+                    <span class="mob-nav-label">Trang chủ</span>
+                </button>
+                <button type="button" class="mob-nav-btn" style="--mob-i: 1" data-mob-tab="pos" onclick="MobileApp.selectMenuTab('pos')">
+                    <span class="mob-nav-pill"><i class="fa-solid fa-cart-shopping"></i></span>
+                    <span class="mob-nav-label">Bán hàng</span>
+                </button>
+                <button type="button" class="mob-nav-btn" style="--mob-i: 2" data-mob-tab="ops" onclick="MobileApp.selectMenuTab('ops')">
+                    <span class="mob-nav-pill"><i class="fa-solid fa-boxes-stacked"></i></span>
+                    <span class="mob-nav-label">Kho &amp; Phiếu</span>
+                </button>
+                <button type="button" class="mob-nav-btn" style="--mob-i: 3" data-mob-tab="account" onclick="MobileApp.selectMenuTab('account')">
+                    <span class="mob-nav-pill"><i class="fa-regular fa-user"></i></span>
+                    <span class="mob-nav-label" data-i18n="ca_nhan">Tài khoản</span>
+                </button>
+            </div>
+
+            <!-- Extra Functions Grid (Visible when expanded, 4 columns) -->
+            <div class="mob-menu-extra-grid">
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 4" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('employees'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-user-shield"></i></span>
+                    <span class="mob-menu-item-label">Nhân sự</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 5" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('sales'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-cart-shopping"></i></span>
+                    <span class="mob-menu-item-label">Bán hàng &amp; PP</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 6" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('purchase'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-truck-ramp-box"></i></span>
+                    <span class="mob-menu-item-label">Mua hàng</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 7" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('inventory'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-warehouse"></i></span>
+                    <span class="mob-menu-item-label">Kho vận</span>
+                </button>
+
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 8" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('accounting'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-wallet"></i></span>
+                    <span class="mob-menu-item-label">Kế toán</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 9" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('reports'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-chart-pie"></i></span>
+                    <span class="mob-menu-item-label">Báo cáo</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 10" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('promotions'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-tags"></i></span>
+                    <span class="mob-menu-item-label">Khuyến mãi</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 11" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('ai'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                    <span class="mob-menu-item-label">Trợ lý AI</span>
+                </button>
+
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 12" onclick="MobileApp.runMenuAction(function(){ MobileApp.switchToDesktopWeb(); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-shapes"></i></span>
+                    <span class="mob-menu-item-label">Web Hub</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 13" onclick="MobileApp.runMenuAction(function(){ if(typeof openHistoryModal==='function') openHistoryModal(); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-clock-rotate-left"></i></span>
+                    <span class="mob-menu-item-label">Lịch sử</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 14" onclick="MobileApp.runMenuAction(function(){ if(typeof toggleMobileLocation==='function') toggleMobileLocation(); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-location-dot"></i></span>
+                    <span class="mob-menu-item-label">Đổi vùng</span>
+                </button>
+                <button type="button" class="mob-menu-grid-item" style="--mob-i: 15" onclick="MobileApp.runMenuAction(function(){ MobileApp.openErpModule('settings'); })">
+                    <span class="mob-menu-circle"><i class="fa-solid fa-gear"></i></span>
+                    <span class="mob-menu-item-label">Cài đặt</span>
+                </button>
+            </div>
+        </div>
     </nav>
 </div>
 
@@ -1443,5 +1673,52 @@
 
             </div>
         </div>
+    </div>
+</div>
+
+<!-- MOBILE CUSTOMER INPUT MODAL -->
+<div id="mobileCustomerModal" class="fixed inset-0 z-[10060] hidden bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+    onclick="if(event.target===this && typeof closeCustomerModalMobile==='function') closeCustomerModalMobile()">
+    <div class="bg-white rounded-2xl w-full max-w-sm p-4 shadow-2xl border border-slate-200" onclick="event.stopPropagation()">
+        <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-extrabold text-slate-900">Thông tin Khách hàng</h3>
+            <button type="button" onclick="if(typeof closeCustomerModalMobile==='function') closeCustomerModalMobile()"
+                class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+                <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+        </div>
+        <input id="mobCustPhoneInput" type="text" placeholder="Nhập tên hoặc SĐT khách hàng..."
+            class="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm outline-none focus:border-[#1f6e3d] mb-3"
+            onkeydown="if(event.key==='Enter' && typeof saveCustomerMobile==='function') saveCustomerMobile()">
+        <div class="flex items-center justify-end gap-2">
+            <button type="button" onclick="if(typeof closeCustomerModalMobile==='function') closeCustomerModalMobile()"
+                class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">Hủy</button>
+            <button type="button" onclick="if(typeof saveCustomerMobile==='function') saveCustomerMobile()"
+                class="px-4 py-2 rounded-xl bg-[#0f2942] text-white text-xs font-bold">Lưu khách</button>
+        </div>
+    </div>
+</div>
+
+<!-- FLOATING ASSISTIVE BUTTON & POS/QUOTATION FUNCTION MENU (MOBILE POS & RETAIL POS ONLY) -->
+<button type="button" id="mobPosAssistiveBtn" class="mob-pos-assistive-btn"
+    onclick="MobileApp.togglePosAssistiveMenu()" aria-label="Trợ năng chức năng POS" title="Chức năng POS">
+    <span class="mob-pos-assistive-ring">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+    </span>
+</button>
+
+<div id="mobPosAssistiveMenu" class="mob-pos-assistive-overlay" onclick="MobileApp.togglePosAssistiveMenu(false)">
+    <div class="mob-pos-assistive-sheet" onclick="event.stopPropagation()">
+        <div class="mob-pos-assistive-header">
+            <div>
+                <h3 id="mobPosAssistiveTitle">Chức năng Báo giá &amp; POS</h3>
+                <p>Thao tác nhanh nghiệp vụ bán hàng</p>
+            </div>
+            <button type="button" class="mob-pos-assistive-close" onclick="MobileApp.togglePosAssistiveMenu(false)"
+                aria-label="Đóng menu trợ năng">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <div id="mobPosAssistiveGrid" class="mob-pos-assistive-grid"></div>
     </div>
 </div>

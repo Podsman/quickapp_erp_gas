@@ -3,6 +3,29 @@
 // --- PHẦN 1: QUÉT MÃ, MÃ CÂN, GIỎ HÀNG, SỐ LƯỢNG, CHIẾT KHẤU DÒNG ---
 
                 // --- HÀM AN TOÀN LẤY CHI NHÁNH / KHO ĐANG CHỌN (TRÁNH LỖI NULL) ---
+                let lastPosScanInput = null;
+
+                function focusPosScanInput(scanInput) {
+                    if (scanInput) lastPosScanInput = scanInput;
+                    let input = scanInput || lastPosScanInput;
+                    if (!input && window.MobileApp && window.MobileApp.currentTab === 'pos') {
+                        input = document.getElementById('mobPosInlineSearch');
+                    }
+                    if (!input) input = document.getElementById('barcodeInput');
+                    if (!input || input.disabled) return;
+
+                    const weightModal = document.getElementById('weightQtyModal');
+                    if (weightModal && weightModal.style.display !== 'none' && !weightModal.classList.contains('hidden')) return;
+                    if (typeof input.getClientRects === 'function' && input.getClientRects().length === 0) return;
+
+                    try {
+                        input.focus({ preventScroll: true });
+                    } catch (error) {
+                        input.focus();
+                    }
+                }
+                window.focusPosScanInput = focusPosScanInput;
+
                 function getSelectedLocation() {
                     const el = document.getElementById('locationSelect');
                     if (el && el.value) return el.value;
@@ -324,11 +347,9 @@
                         modal.classList.add('hidden');
                     }
                     activeWeightProduct = null;
-                    const bInput = document.getElementById('barcodeInput');
-                    if (bInput && !bInput.disabled) {
-                        bInput.value = '';
-                        bInput.focus();
-                    }
+                    const scanInput = lastPosScanInput || document.getElementById('barcodeInput');
+                    if (scanInput) scanInput.value = '';
+                    focusPosScanInput(scanInput);
                 }
                 window.closeWeightQtyModal = closeWeightQtyModal;
 
@@ -433,7 +454,8 @@
                 window.confirmWeightQty = confirmWeightQty;
 
                 // --- XỬ LÝ QUÉT MÃ HÀNG LOẠT & MÃ CÂN (LOGIC ƯU TIÊN KG/G) ---
-                function handleBatchScan(inputString) {
+                function handleBatchScan(inputString, scanInput) {
+                    if (scanInput) lastPosScanInput = scanInput;
                     if (!isDataReady) {
                         const hasCache = (typeof productCache !== 'undefined' && productCache && productCache.length > 0) ||
                                          (typeof localProductCache !== 'undefined' && localProductCache && localProductCache.length > 0);
@@ -523,17 +545,15 @@
                     if (successCount > 0) {
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_them_so_san_pham_vao_bang', { count: successCount }) : `Đã thêm ${successCount} sản phẩm vào bảng.`, 'success');
                         // Tự động xóa các ô tìm kiếm nếu có
-                        const inputs = ['mobileSearch', 'headerSearchInput', 'searchInput', 'barcodeInput'];
+                        const inputs = ['mobileSearch', 'headerSearchInput', 'searchInput', 'barcodeInput', 'mobPosInlineSearch'];
                         inputs.forEach(id => {
                             const el = document.getElementById(id);
-                            if (el) {
-                                el.value = '';
-                                if (typeof el.blur === 'function') el.blur();
-                            }
+                            if (el) el.value = '';
                         });
                         if (typeof renderMobileList === 'function') renderMobileList();
                     }
                     if (failCount > 0) showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('co_so_ma_khong_tim_thay', { count: failCount }) : `Có ${failCount} mã không tìm thấy trong dữ liệu.`, 'error');
+                    if (successCount > 0) focusPosScanInput(scanInput);
                 }
                 window.handleBatchScan = handleBatchScan;
 
@@ -709,7 +729,7 @@
                                 <div class="font-bold text-slate-900 text-xs">${r.itemNumber || '-'}</div>
                                 <div class="text-[11px] text-slate-400 font-mono tracking-tight">${r.barcode || ''}</div>
                             </td>
-                            <td class="py-2 px-2">
+                            <td class="py-2 px-2 pos-quote-product-name-cell">
                                 <div class="font-bold text-slate-800 text-xs leading-snug">${r.nameVn || r.nameEn || 'Sản phẩm'}</div>
                                 ${r.nameEn && r.nameVn && r.nameEn !== r.nameVn ? `<div class="text-[11px] text-slate-400 italic">${r.nameEn}</div>` : ''}
                             </td>
@@ -992,6 +1012,9 @@
                 // Biến toàn cục duy nhất
                 var globalQrScanner = null;
                 var isLibLoaded = false;
+                var scannerTargetInputId = 'barcodeInput';
+                var scannerTargetMode = 'quote';
+                var scannerResultHandled = false;
 
                 // 1. HÀM TẢI THƯ VIỆN (CHỈ TẢI 1 LẦN)
                 function loadQrLibrary() {
@@ -1067,9 +1090,9 @@
                         const decodedText = await globalQrScanner.scanFile(compressedFile, true);
 
                         // --- THÀNH CÔNG ---
-                        closeScannerModal(); // Đóng ngay
-                        if (typeof handleBatchScan === 'function') {
-                            handleBatchScan(decodedText);
+                        await closeScannerModal();
+                        if (typeof handleBatchScan === 'function' || typeof window.handleRposSearch === 'function') {
+                            processScannerResult(decodedText, scannerTargetInputId, scannerTargetMode);
                             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_them_item_pos', { name: decodedText }) : ('✅ Đã thêm: ' + decodedText), 'success');
                         } else {
                             ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('ma_san_pham_val', { code: decodedText }) : ('Mã: ' + decodedText));
@@ -1086,47 +1109,82 @@
                 }
 
                 // 4. HÀM MỞ LIVE CAMERA
-                async function startScanner() {
+                function processScannerResult(decodedText, inputId, scanMode) {
+                    const input = document.getElementById(inputId);
+                    if (scanMode === 'retail') {
+                        if (typeof window.handleRposSearch !== 'function') {
+                            console.error('[POS] Retail POS scan handler is unavailable.');
+                            showToast('Không thể xử lý mã quét trong POS lúc này.', 'error');
+                            return;
+                        }
+                        window.handleRposSearch(decodedText, true, input);
+                        setTimeout(() => {
+                            if (typeof window.focusRposSearchInput === 'function') window.focusRposSearchInput(input);
+                        }, 80);
+                        return;
+                    }
+
+                    if (typeof handleBatchScan !== 'function') {
+                        console.error('[POS] Quote scan handler is unavailable.');
+                        showToast('Không thể xử lý mã quét trong báo giá lúc này.', 'error');
+                        return;
+                    }
+                    handleBatchScan(decodedText, input);
+                    setTimeout(() => focusPosScanInput(input), 80);
+                }
+
+                async function startScanner(inputId, scanMode) {
                     // UI: Ẩn menu, hiện modal
                     const menu = document.getElementById('assistiveMenu');
                     if (menu) menu.classList.add('hidden');
-                    const modal = document.getElementById('scannerModal');
+                    const mobilePosSearch = window.MobileApp && window.MobileApp.currentTab === 'pos'
+                        ? document.getElementById('mobPosInlineSearch')
+                        : null;
+                    scannerTargetInputId = inputId || (mobilePosSearch ? mobilePosSearch.id : 'barcodeInput');
+                    scannerTargetMode = scanMode || 'quote';
+                    scannerResultHandled = false;
+                    const modal = document.getElementById('scanner-container') || document.getElementById('scannerModal');
+                    if (!modal) {
+                        console.error('[POS] Camera scanner container is missing.');
+                        showToast('Không tìm thấy giao diện camera quét mã.', 'error');
+                        return;
+                    }
                     if (modal) modal.classList.remove('hidden');
 
                     try {
                         await loadQrLibrary();
                         await hardResetScanner(); // Reset trước khi mở
-
-                        globalQrScanner = new Html5Qrcode("reader");
+                        if (!window.Html5Qrcode) throw new Error('Html5Qrcode library is unavailable.');
+                        globalQrScanner = new window.Html5Qrcode("reader");
 
                         await globalQrScanner.start(
                             { facingMode: "environment" },
                             { fps: 10, qrbox: { width: 250, height: 250 } },
-                            (decodedText) => {
-                                // --- QUÉT TRÚNG ---
-                                closeScannerModal(); // Đóng ngay lập tức
-                                handleBatchScan(decodedText);
+                            async (decodedText) => {
+                                if (scannerResultHandled) return;
+                                scannerResultHandled = true;
+                                await closeScannerModal();
+                                processScannerResult(decodedText, scannerTargetInputId, scannerTargetMode);
                                 showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_quet_ma_code', { code: decodedText }) : ('✅ Đã quét: ' + decodedText), 'success');
                             },
                             () => { }
                         );
                     } catch (err) {
-                        // --- FALLBACK: TỰ ĐỘNG CHUYỂN SANG CHỤP ẢNH ---
-                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_mo_duoc_camera_chuyen_chup_anh') : '⚠️ Không mở được Camera. Đang chuyển sang chụp ảnh...', 'warning');
-
-                        // Tự động kích hoạt input file sau 1s
-                        setTimeout(() => {
-                            const fileInput = document.getElementById('qr-input-file');
-                            if (fileInput) {
-                                fileInput.click();
-                            }
-                        }, 1000);
+                        console.error('[POS] Camera scanner start failed:', err);
+                        await closeScannerModal();
+                        const fileInput = document.getElementById('qr-input-file');
+                        if (fileInput) {
+                            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_mo_duoc_camera_chuyen_chup_anh') : '⚠️ Không mở được Camera. Đang chuyển sang chụp ảnh...', 'warning');
+                            setTimeout(() => fileInput.click(), 1000);
+                        } else {
+                            showToast('Không thể mở camera. Hãy kiểm tra quyền camera và kết nối HTTPS.', 'error');
+                        }
                     }
                 }
 
                 // 5. HÀM ĐÓNG MODAL (DỨT KHOÁT)
                 async function closeScannerModal() {
-                    const modal = document.getElementById('scannerModal');
+                    const modal = document.getElementById('scanner-container') || document.getElementById('scannerModal');
                     if (modal) modal.classList.add('hidden');
                     await hardResetScanner(); // Dọn dẹp bộ nhớ ngay khi đóng
                 }
@@ -1336,9 +1394,22 @@
                 function openCustomerModalMobile() {
                     const modal = document.getElementById('mobileCustomerModal');
                     const input = document.getElementById('mobCustPhoneInput');
+                    if (!modal || !input) {
+                        const cur = (document.getElementById('customerNameInput') && document.getElementById('customerNameInput').value) || '';
+                        const nextVal = window.prompt('Nhập tên hoặc SĐT khách hàng:', cur);
+                        if (nextVal !== null) {
+                            const val = nextVal.trim();
+                            const nameDisplay = document.getElementById('mobCustomerName');
+                            const desktopInput = document.getElementById('customerNameInput');
+                            if (nameDisplay) nameDisplay.innerText = val || 'Khách lẻ';
+                            if (desktopInput) desktopInput.value = val;
+                        }
+                        return;
+                    }
 
                     // Lấy tên hiện tại nếu có
-                    const currentName = document.getElementById('mobCustomerName').innerText;
+                    const mobNameEl = document.getElementById('mobCustomerName');
+                    const currentName = mobNameEl ? mobNameEl.innerText : 'Khách lẻ';
                     if (currentName !== 'Khách lẻ') {
                         input.value = currentName;
                     } else {
@@ -1799,11 +1870,10 @@
                 function executePrintPOS() {
                     const element = document.getElementById('invoice-node');
                     const btn = document.querySelector('#billReviewModal button[onclick="executePrintPOS()"]');
-                    const originalText = btn.innerHTML;
-
-                    // UI Feedback
-                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang tạo PDF...';
-                    btn.disabled = true;
+                    const finishAction = window.ActionFeedback
+                        ? window.ActionFeedback.begin(btn, { label: 'Đang tạo PDF...', key: 'pos-invoice-print' })
+                        : null;
+                    if (window.ActionFeedback && btn && !finishAction) return;
 
                     // Cấu hình PDF K80
                     var opt = {
@@ -1823,9 +1893,7 @@
                         // --- QUAN TRỌNG: THAY VÌ TỰ TẢI, HIỆN MODAL ĐỂ NGƯỜI DÙNG TẢI ---
                         showDownloadModal(url, opt.filename);
 
-                        // Reset nút in
-                        btn.innerHTML = originalText;
-                        btn.disabled = false;
+                        if (finishAction) finishAction();
                         document.getElementById('billReviewModal').classList.add('hidden');
 
                         // (Tùy chọn) Reset giỏ hàng sau khi in thành công
@@ -1833,8 +1901,7 @@
 
                     }).catch(function (err) {
                         console.error(err);
-                        btn.innerHTML = originalText;
-                        btn.disabled = false;
+                        if (finishAction) finishAction();
                         ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_tao_pdf_thu_lai') : 'Lỗi tạo PDF. Vui lòng thử lại.');
                     });
                 }
@@ -2052,20 +2119,20 @@
 
                     // B. Tạo HTML Modal Mới (Z-Index cao nhất: 50000)
                     const html = `
-    <div id="recallModal" class="fixed inset-0 z-[50000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]" style="display:flex;">
+    <div id="recallModal" role="dialog" aria-modal="true" aria-labelledby="recallModalTitle" class="fixed inset-0 z-[50000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]" style="display:flex;">
         <div class="bg-white dark:bg-gray-900 w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] border border-gray-200 dark:border-gray-700 overflow-hidden">
             
-            <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center bg-gray-50 dark:bg-gray-800 shrink-0">
-                <h3 class="font-black text-xl text-gray-800 dark:text-white uppercase tracking-tight flex items-center gap-2">
+            <div class="recall-modal-header p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center bg-gray-50 dark:bg-gray-800 shrink-0">
+                <h3 id="recallModalTitle" class="font-black text-xl text-gray-800 dark:text-white uppercase tracking-tight flex items-center gap-2">
                     <i class="fa-solid fa-clock-rotate-left text-purple-600"></i> DANH SÁCH ĐƠN TẠM
                 </h3>
-                <button onclick="document.getElementById('recallModal').remove()" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors">
+                <button type="button" aria-label="Đóng danh sách đơn tạm" onclick="document.getElementById('recallModal').remove()" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors">
                     <i class="fa-solid fa-times text-xl"></i>
                 </button>
             </div>
 
-            <div class="flex-1 overflow-y-auto bg-white dark:bg-gray-900 custom-scrollbar p-0">
-                <table class="w-full text-sm text-left border-collapse">
+            <div class="recall-modal-content flex-1 overflow-y-auto bg-white dark:bg-gray-900 custom-scrollbar p-0">
+                <table class="recall-orders-table w-full text-sm text-left border-collapse">
                     <thead class="text-xs text-gray-500 uppercase bg-gray-100 dark:bg-gray-800 sticky top-0 z-10 shadow-sm">
                         <tr>
                             <th class="px-6 py-4 font-bold">Thời gian</th>
@@ -2083,8 +2150,9 @@
                 </table>
             </div>
             
-            <div class="p-3 bg-gray-50 dark:bg-gray-800 text-xs text-gray-500 text-center border-t border-gray-200 dark:border-gray-700">
-                * Kích đúp vào dòng để gọi đơn nhanh
+            <div class="recall-modal-footer p-3 bg-gray-50 dark:bg-gray-800 text-xs text-gray-500 text-center border-t border-gray-200 dark:border-gray-700">
+                <span class="recall-desktop-note">* Kích đúp vào dòng để gọi đơn nhanh</span>
+                <span class="recall-mobile-note" hidden>Chạm “Gọi đơn” để tiếp tục đơn tạm.</span>
             </div>
         </div>
     </div>`;
@@ -2149,7 +2217,7 @@
                     tbody.innerHTML = '';
 
                     if (!list || list.length === 0) {
-                        tbody.innerHTML = `<tr><td colspan="5" class="text-center p-10 text-gray-400 italic">Không có đơn hàng nào đang treo trong kho này.</td></tr>`;
+                        tbody.innerHTML = `<tr class="recall-empty-row"><td colspan="5"><div class="recall-empty-state"><i class="fa-regular fa-folder-open"></i><strong>Không có đơn hàng nào đang treo trong kho này.</strong><span>Các đơn tạm hoãn sẽ xuất hiện tại đây.</span></div></td></tr>`;
                         return;
                     }
 
@@ -2162,7 +2230,7 @@
                         } catch (e) { }
 
                         const tr = document.createElement('tr');
-                        tr.className = "hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors cursor-pointer group";
+                        tr.className = "recall-order-row hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors cursor-pointer group";
                         tr.setAttribute('onclick', `/* Click 1 lần nếu cần */`);
                         tr.setAttribute('ondblclick', `executeRecall('${item.id}')`); // Sự kiện kích đúp
 
@@ -2170,17 +2238,17 @@
                         const staffName = item.createdBy || "";
 
                         tr.innerHTML = `
-            <td class="px-6 py-4 font-mono text-gray-600 dark:text-gray-400 group-hover:text-purple-600 dark:group-hover:text-purple-400 whitespace-nowrap">${timeStr}</td>
-            <td class="px-6 py-4 whitespace-nowrap">
+            <td data-label="Thời gian" class="px-6 py-4 font-mono text-gray-600 dark:text-gray-400 group-hover:text-purple-600 dark:group-hover:text-purple-400 whitespace-nowrap">${timeStr}</td>
+            <td data-label="Cửa hàng" class="px-6 py-4 whitespace-nowrap">
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300 border border-purple-300 dark:border-purple-700/60">
                     ${storeCode}
                 </span>
                 ${staffName ? `<span class="text-xs text-gray-400 ml-1">(${staffName})</span>` : ''}
             </td>
-            <td class="px-6 py-4 font-bold text-gray-800 dark:text-gray-200">${item.customer || '<span class="text-gray-400 font-normal">Khách lẻ</span>'}</td>
-            <td class="px-6 py-4 text-right font-bold text-emerald-600 text-base whitespace-nowrap">${item.total}</td>
-            <td class="px-6 py-4 text-center">
-                <button onclick="executeRecall('${item.id}')" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-md transition-transform active:scale-95 flex items-center justify-center gap-2 mx-auto">
+            <td data-label="Khách hàng" class="px-6 py-4 font-bold text-gray-800 dark:text-gray-200">${item.customer || '<span class="text-gray-400 font-normal">Khách lẻ</span>'}</td>
+            <td data-label="Tổng tiền" class="px-6 py-4 text-right font-bold text-emerald-600 text-base whitespace-nowrap">${item.total}</td>
+            <td data-label="Thao tác" class="px-6 py-4 text-center">
+                <button type="button" aria-label="Gọi đơn ${item.id}" onclick="executeRecall('${item.id}')" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-md transition-transform active:scale-95 flex items-center justify-center gap-2 mx-auto">
                     <i class="fa-solid fa-download"></i> Gọi đơn
                 </button>
             </td>

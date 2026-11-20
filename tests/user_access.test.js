@@ -624,6 +624,16 @@ test('login dropdown exposes active usernames with full names and warehouse look
         Array.from(context.getStoreListFromConfig(multiStoreLogin.purchaseSession), store => store.code),
         ['RGSTBP', 'RGSHN']
     );
+    const multiStoreOptions = context.getAuthorizedWarehouseOptions(multiStoreLogin.purchaseSession);
+    assert.deepEqual(Array.from(multiStoreOptions.stores, store => store.code), ['RGSTBP', 'RGSHN']);
+    assert.equal(multiStoreOptions.canSelectAll, false);
+    assert.equal(multiStoreOptions.defaultStore, 'RGSTBP');
+
+    const adminOptions = context.getAuthorizedWarehouseOptions(context.createPurchaseSession_('administrator'));
+    assert.deepEqual(Array.from(adminOptions.stores, store => store.code), ['RGSTBP', 'RGSHN']);
+    assert.equal(adminOptions.canSelectAll, true);
+    assert.equal(adminOptions.defaultStore, 'ALL');
+    assert.throws(() => context.getAuthorizedWarehouseOptions(''));
 });
 
 test('login fullname lookup falls back to the schema FullName column when its header is unrecognized', () => {

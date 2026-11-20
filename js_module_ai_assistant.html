@@ -80,7 +80,8 @@
 
     function saveStoredConfig() {
       try {
-        localStorage.setItem('quickapp_ag_ai_settings', JSON.stringify(state.settings));
+        const safeSettings = Object.assign({}, state.settings, { geminiKey: '', supabaseKey: '' });
+        localStorage.setItem('quickapp_ag_ai_settings', JSON.stringify(safeSettings));
         localStorage.setItem('quickapp_ag_ai_history', JSON.stringify(state.history.slice(-30)));
       } catch (e) { }
     }
@@ -789,11 +790,15 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
 
       const promptText = `Câu hỏi của người dùng: "${query}"`;
       const apiModel = model.replace('gemini-3.0', 'gemini-2.5'); // fallback nếu endpoint v1beta chưa mở tên alias 3.0 trần
-      const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(apiModel || model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+      const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(apiModel || model) + ':generateContent';
+      const requestHeaders = {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': String(apiKey || '')
+      };
 
       let res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: promptText }] }],
           systemInstruction: { parts: [{ text: systemInstruction }] }
@@ -802,10 +807,10 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
 
       if (!res.ok) {
         // Fallback về model ổn định nếu tên mô hình 3.0 chưa phân bổ key
-        const fallbackUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
+        const fallbackUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
         res = await fetch(fallbackUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: requestHeaders,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: promptText }] }],
             systemInstruction: { parts: [{ text: systemInstruction }] }
@@ -1565,6 +1570,7 @@ Nhiệm vụ: Giải đáp câu hỏi về thông tin hàng hoá, quy trình ki�
         btn.title = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t("mo_rong_man_hinh_chat") : "Mở rộng màn hình chat";
         icon.className = "fa-solid fa-up-right-and-down-left-from-center";
       }
+      btn.setAttribute('aria-label', btn.title);
     }
 
     window.toggleAgAiExpand = function (force) {

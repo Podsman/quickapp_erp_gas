@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -6,6 +6,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const {
   approveAppRedirect,
+  isAllowedExternalPurchaseUrl,
   isAllowedAppNavigation,
   validateConfiguredAppUrl
 } = require('./navigation.cjs');
@@ -156,7 +157,14 @@ function createWindow(appUrl) {
     }
   });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalPurchaseUrl(url)) {
+      shell.openExternal(url).catch(error => {
+        console.error('Unable to open the Podsman Enterprise license shop:', error);
+      });
+    }
+    return { action: 'deny' };
+  });
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedAppNavigation(targetUrl, configuredAppUrl, trustedGoogleusercontentUrl)) {
       event.preventDefault();

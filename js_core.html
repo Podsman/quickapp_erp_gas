@@ -64,6 +64,18 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 };
 
+                // Global XSS protection helper: escape untrusted strings before inserting into HTML
+                function escapeHtml(value) {
+                    if (value === null || value === undefined) return '';
+                    return String(value)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                }
+                window.escapeHtml = escapeHtml;
+
                 // ==========================================================================
                 // SEQUENTIAL MODAL MANAGER (CƠ CHẾ QUẢN LÝ MÀN HÌNH POPUP TUẦN TỰ & CHỐNG TREO)
                 // ==========================================================================
@@ -510,9 +522,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     if (val) {
                         // Gọi hàm xử lý quét mã (hỗ trợ Barcode, SKU, mã cân, tìm tên)
                         if (typeof handleBatchScan === 'function') {
-                            handleBatchScan(val);
+                            handleBatchScan(val, inputElement);
                         } else if (typeof window.handleBatchScan === 'function') {
-                            window.handleBatchScan(val);
+                            window.handleBatchScan(val, inputElement);
                         } else {
                             console.warn("Hàm handleBatchScan chưa sẵn sàng");
                             if (typeof showToast === 'function') {
@@ -553,7 +565,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.applySystemConfigToClient = applySystemConfigToClient;
 
+                let storeConfigRequestId = 0;
                 function loadStoreConfigJS(requestedStore) {
+                    const requestId = ++storeConfigRequestId;
                     // Lấy user và store từ biến toàn cục hoặc localStorage
                     const userToLoad = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser');
                     const activeStore = String(requestedStore || localStorage.getItem('currentStore') || window.currentUserStore || '').trim();
@@ -574,6 +588,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
 
                     // 2. Kéo cấu hình cửa hàng từ bảng StoreConfigs (dùng cho POS, Báo giá, Movement, Sổ 3 bước)
                     google.script.run.withSuccessHandler(cfg => {
+                        const selectedStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim();
+                        if (requestId !== storeConfigRequestId || selectedStore.toUpperCase() !== activeStore.toUpperCase()) return;
                         if (cfg) {
                             const effectiveStoreCode = String(cfg.storeCode || activeStore || '').trim();
                             const normalizedCfg = Object.assign({}, cfg, effectiveStoreCode ? { storeCode: effectiveStoreCode } : {});
@@ -623,6 +639,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             }
                         }
                     }).withFailureHandler(error => {
+                        const selectedStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim();
+                        if (requestId !== storeConfigRequestId || selectedStore.toUpperCase() !== activeStore.toUpperCase()) return;
                         console.error('Không tải được cấu hình cửa hàng:', error);
                         const errMsg = (error && error.message) ? error.message : String(error);
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_tai_duoc_cau_hinh_cua_hang', { error: errMsg }) : ('Không tải được cấu hình cửa hàng: ' + errMsg), 'error');
@@ -1000,6 +1018,98 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.clearProductCacheFromIndexedDB = clearProductCacheFromIndexedDB;
 
+                function clearBrowserProductCache(callback) {
+                    productCache = [];
+                    localProductCache = [];
+                    window.productCache = [];
+                    window.localProductCache = [];
+                    window.cachedProducts = [];
+                    window._isFetchingProductCache = false;
+                    window._productCacheIndex = null;
+                    window._productCacheIndexedList = null;
+                    isDataReady = false;
+
+                    [
+                        'localProductCache',
+                        'rpos_product_cache',
+                        'quickapp_products_cache',
+                        'masterDataCache',
+                        'master_data_cache'
+                    ].forEach(function(key) {
+                        try { localStorage.removeItem(key); } catch (error) {}
+                    });
+
+                    if (typeof clearProductCacheFromIndexedDB === 'function') {
+                        clearProductCacheFromIndexedDB()
+                            .then(function() {
+                                if (typeof callback === 'function') callback(true);
+                            })
+                            .catch(function(error) {
+                                console.warn('Không xóa được cache Master Data IndexedDB:', error);
+                                if (typeof callback === 'function') callback(false, error);
+                            });
+                    } else if (typeof callback === 'function') {
+                        callback(true);
+                    }
+                }
+                window.clearBrowserProductCache = clearBrowserProductCache;
+
+                function clearAndReloadMasterData(callback) {
+                    productCache = [];
+                    localProductCache = [];
+                    window.productCache = [];
+                    window.localProductCache = [];
+                    window.cachedProducts = [];
+                    window._isFetchingProductCache = false;
+                    window._productCacheIndex = null;
+                    window._productCacheIndexedList = null;
+                    isDataReady = false;
+
+                    [
+                        'localProductCache',
+                        'rpos_product_cache',
+                        'quickapp_products_cache',
+                        'masterDataCache',
+                        'master_data_cache'
+                    ].forEach(function(key) {
+                        try { localStorage.removeItem(key); } catch (error) {}
+                    });
+
+                    var clearIndexedDb = typeof clearProductCacheFromIndexedDB === 'function'
+                        ? clearProductCacheFromIndexedDB().catch(function(error) {
+                            console.warn('Không xóa được cache Master Data IndexedDB:', error);
+                        })
+                        : Promise.resolve();
+
+                    clearIndexedDb.finally(function() {
+                        if (typeof loadDataWithCache === 'function') {
+                            loadDataWithCache(true, callback);
+                        } else if (typeof google !== 'undefined' && google.script && google.script.run) {
+                            google.script.run
+                                .withSuccessHandler(function(data) {
+                                    if (!Array.isArray(data)) {
+                                        if (typeof callback === 'function') callback(false, 0, 'Phản hồi Master Data không hợp lệ.');
+                                        return;
+                                    }
+                                    var normalized = applyLoadedProductCache(data);
+                                    try {
+                                        localStorage.setItem('localProductCache', JSON.stringify(normalized));
+                                        localStorage.setItem('quickapp_products_cache', JSON.stringify(normalized));
+                                    } catch (error) {}
+                                    writeProductCacheToIndexedDB(normalized).catch(function() {});
+                                    if (typeof callback === 'function') callback(true, normalized.length);
+                                })
+                                .withFailureHandler(function(error) {
+                                    if (typeof callback === 'function') callback(false, 0, error && error.message ? error.message : String(error || 'Không thể tải Master Data.'));
+                                })
+                                .getAllDataForCache(window.quickappDeviceWebId || '');
+                        } else if (typeof callback === 'function') {
+                            callback(false, 0, 'Không có kết nối Google Apps Script.');
+                        }
+                    });
+                }
+                window.clearAndReloadMasterData = clearAndReloadMasterData;
+
                 function normalizeProductCacheRecords(products) {
                     products.forEach(p => {
                         if (!p.cat2 && p.c2) p.cat2 = p.c2;
@@ -1100,7 +1210,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 });
 
-                function loadDataWithCache(forceRefresh) {
+                function loadDataWithCache(forceRefresh, onReloadComplete) {
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
@@ -1148,10 +1258,20 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                         console.error('Lỗi getAllDataForCache:', error);
                                         if (statusText) statusText.innerText = error.message;
                                         if (dataStatusLayer) dataStatusLayer.style.display = 'none';
+                                        if (typeof onReloadComplete === 'function') {
+                                            onReloadComplete(false, 0, error.message);
+                                        }
                                         return;
                                     }
 
                                     const normalized = applyLoadedProductCache(data);
+                                    try {
+                                        localStorage.setItem('localProductCache', JSON.stringify(normalized));
+                                        localStorage.setItem('quickapp_products_cache', JSON.stringify(normalized));
+                                    } catch (error) {}
+                                    if (typeof onReloadComplete === 'function') {
+                                        onReloadComplete(true, normalized.length);
+                                    }
 
                                     // 3. Cập nhật giao diện khi hoàn tất
                                     if (statusText) {
@@ -1187,6 +1307,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 })
                                 .withFailureHandler((err) => {
                                     window._isFetchingProductCache = false;
+                                    if (typeof onReloadComplete === 'function') {
+                                        onReloadComplete(false, 0, err && err.message ? err.message : String(err || 'Không thể tải Master Data.'));
+                                    }
                                     console.error("Lỗi getAllDataForCache:", err);
                                     if (isDataReady && productCache.length > 0) {
                                         updateLoginCacheStatusDisplay(productCache.length, true);
@@ -1357,7 +1480,8 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     modal_reports: { sentinelId: 'reportsTimeRevenueModal' },
                     modal_released_products: { sentinelId: 'releasedProductsDashboardModal' },
                     modal_warehouse: { sentinelId: 'warehouseVoucherModal' },
-                    modal_promotions: { sentinelId: 'promotionsPriceListModal' }
+                    modal_promotions: { sentinelId: 'promotionsPriceListModal' },
+                    modal_activation_admin: { sentinelId: 'softwareLicenseAdminModal' }
                 };
 
                 const LAZY_MODAL_OPENERS = {
@@ -1388,6 +1512,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     modal_employee: [
                         'openAddNewEmployeeModal', 'openEditEmployeeModal', 'openEmployeeManagementModal',
                         'openEmployeeShiftModal', 'openPaySlipModal', 'openPayrollModal'
+                    ],
+                    modal_activation_admin: [
+                        'openSoftwareLicenseAdminModal', 'openLicenseCertificatePreview'
                     ],
                     modal_settings: [
                         'openAuditLogModal', 'openBackupRestoreModal', 'openBranchEditorModal',
@@ -1774,9 +1901,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.warmLazyModules = function (priorityGroups) {
                     if (_warmLazyPromise) return _warmLazyPromise;
                     const groups = Array.isArray(priorityGroups) && priorityGroups.length > 0 ? priorityGroups : [
-                        ['modal_lounge', 'modal_warehouse', 'modal_sales', 'modal_settings'],
-                        ['modal_purchase', 'modal_reports', 'modal_accounting'],
-                        ['modal_employee', 'modal_promotions', 'modal_released_products', 'modal_detention']
+                        ['modal_sales', 'modal_settings'],
+                        ['modal_warehouse', 'modal_purchase', 'modal_reports'],
+                        ['modal_lounge', 'modal_employee', 'modal_promotions', 'modal_released_products', 'modal_detention']
                     ];
 
                     _warmLazyPromise = (async () => {
@@ -1805,7 +1932,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 if (uncachedInGroup.length > 0) {
                                     await fetchLazyModalBatchForWarm(uncachedInGroup);
                                     if (g + 1 < groups.length) {
-                                        await new Promise((r) => setTimeout(r, 120));
+                                        await new Promise((r) => setTimeout(r, 240));
                                     }
                                 }
                             }

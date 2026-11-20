@@ -118,10 +118,28 @@ test('browser-only activation generates a persistent WebID without requiring Min
     assert.equal(elements.activationKey.focused, true);
 });
 
+test('license region cards use equal-height responsive containers without clipped content', () => {
+    const root = path.join(__dirname, '..');
+    const markup = fs.readFileSync(path.join(root, 'modal_activation_admin.html'), 'utf8');
+    const componentsCss = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
+    const mobileCss = fs.readFileSync(path.join(root, 'css_mobile.html'), 'utf8');
+
+    assert.equal((markup.match(/license-region-card/g) || []).length, 6);
+    assert.match(markup, /class="license-region-grid grid/);
+    assert.match(componentsCss, /#softwareLicenseAdminModal \.license-region-grid/);
+    assert.match(componentsCss, /#softwareLicenseAdminModal \.license-region-grid > \.license-region-card/);
+    assert.doesNotMatch(componentsCss, /#softwareLicenseAdminModal \.license-region-card \{[^}]*max-height:\s*110px/s);
+    assert.match(mobileCss, /#softwareLicenseAdminModal \.license-region-grid/);
+});
+
 test('initial and settings activation screens ask for a key, expose WebID, and remove desktop/HWID requirements', () => {
     const root = path.join(__dirname, '..');
     const activationMarkup = fs.readFileSync(path.join(root, 'view_activation.html'), 'utf8');
     const settingsMarkup = fs.readFileSync(path.join(root, 'modal_settings.html'), 'utf8');
+    assert.match(activationMarkup, /<a class="activation-pill activation-pill-outline" href="#activationWebIdSection">[\s\S]*?WebID Browser Auth[\s\S]*?<\/a>/);
+    assert.match(activationMarkup, /<a class="activation-pill activation-pill-primary" href="https:\/\/xpods\.vn\/license-shop\.html"[\s\S]*?target="_blank" rel="noopener noreferrer"[\s\S]*?Podsman Enterprise Verify[\s\S]*?<\/a>/);
+    assert.match(activationMarkup, /<section id="activationWebIdSection" class="activation-panel" tabindex="-1">/);
+    assert.match(source, /a\[href\], button:not\(\[disabled\]\)/);
     assert.match(activationMarkup, /id="activationKey"/);
     assert.doesNotMatch(activationMarkup, /activationUsername|Tài khoản QuickApp/);
     assert.doesNotMatch(activationMarkup, /Mini ERP Desktop|Hardware ID|HWID/i);

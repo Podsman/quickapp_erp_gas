@@ -21,6 +21,8 @@
 ];
 
     let allEmployees = [];
+    let employeeDataStatus = 'idle';
+    let employeeDataMessage = '';
     let serverNextEmpId = '';
     let expandedRowIds = new Set();
     let currentPayrollMonth = new Date().toISOString().slice(0, 7);
@@ -57,31 +59,67 @@
         });
     }
 
+    function getMobileEmployeeSnapshot() {
+        return {
+            status: employeeDataStatus,
+            message: employeeDataMessage,
+            employees: allEmployees.map(employee => ({
+                id: employee.id || employee.empId || '',
+                empId: employee.empId || '',
+                fullName: employee.fullName || '',
+                username: employee.username || '',
+                code: employee.code || '',
+                role: employee.role || '',
+                store: employee.store || '',
+                department: employee.department || '',
+                phone: employee.phone || '',
+                accountStatus: employee.accountStatus || '',
+                workStatus: employee.workStatus || '',
+                shift: employee.shift || ''
+            }))
+        };
+    }
+
+    window.getMobileEmployeeSnapshot = getMobileEmployeeSnapshot;
+
     function saveEmployeesState() {
     }
 
-    function loadEmployeesState(forceServer) {
+    function loadEmployeesState(forceServer, onComplete) {
+        const complete = function () {
+            if (typeof onComplete === 'function') onComplete(getMobileEmployeeSnapshot());
+        };
         const token = sessionStorage.getItem('purchaseSession');
         const reloadIcon = document.getElementById('empReloadIcon');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
             allEmployees = [];
+            employeeDataStatus = 'error';
+            employeeDataMessage = 'Cần phiên Apps Script để tải nhân sự từ Sheet Users.';
             updateKpiAndTable();
             if (forceServer && typeof showToast === 'function') {
-                showToast('Cần phiên Apps Script để tải nhân sự từ Sheet Users.', 'warning');
+                showToast(employeeDataMessage, 'warning');
             }
+            complete();
             return;
         }
+        employeeDataStatus = 'loading';
+        employeeDataMessage = '';
         if (reloadIcon) reloadIcon.classList.add('fa-spin');
         google.script.run
             .withSuccessHandler(function (res) {
                 if (reloadIcon) reloadIcon.classList.remove('fa-spin');
                 if (!res || !res.success || !Array.isArray(res.employees)) {
                     allEmployees = [];
+                    employeeDataStatus = 'error';
+                    employeeDataMessage = res && res.message || 'Không tải được dữ liệu nhân sự.';
                     updateKpiAndTable();
-                    showToast(res && res.message || 'Không tải được dữ liệu nhân sự.', 'error');
+                    showToast(employeeDataMessage, 'error');
+                    complete();
                     return;
                 }
                 allEmployees = sanitizeAndNormalizeEmployees(res.employees);
+                employeeDataStatus = 'loaded';
+                employeeDataMessage = '';
                 if (res.nextEmpId) serverNextEmpId = res.nextEmpId;
                 configuredEmployeeStores = Array.isArray(res.stores) ? res.stores : [];
                 configuredEmployeeManagers = Array.isArray(res.managers) ? res.managers : [];
@@ -90,12 +128,16 @@
                 if (forceServer && typeof showToast === 'function') {
                     showToast("Đã tải " + allEmployees.length + " nhân sự từ Google Sheet.", "success");
                 }
+                complete();
             })
             .withFailureHandler(function (error) {
                 if (reloadIcon) reloadIcon.classList.remove('fa-spin');
                 allEmployees = [];
+                employeeDataStatus = 'error';
+                employeeDataMessage = 'Không tải được nhân sự: ' + (error.message || error);
                 updateKpiAndTable();
-                showToast('Không tải được nhân sự: ' + (error.message || error), 'error');
+                showToast(employeeDataMessage, 'error');
+                complete();
             })
             .getEmployeesFullData(token);
     }
@@ -861,7 +903,7 @@
         reader.readAsDataURL(file);
     }
 
-    function saveEmployeeFormData(tabScope) {
+    function saveEmployeeFormData(tabScope, sourceButton) {
         if (!isStrictAdmin()) {
             if (typeof showToast === 'function') {
                 showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!", "error");
@@ -952,9 +994,17 @@
             showToast('Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.', 'error');
             return;
         }
+        const finishAction = window.ActionFeedback
+            ? window.ActionFeedback.begin(sourceButton, {
+                label: 'Đang lưu thông tin nhân sự...',
+                key: 'employee-save-' + (tabScope || 'all')
+            })
+            : null;
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         const operatorUser = window.currentUser || '';
         google.script.run
             .withSuccessHandler(function (res) {
+                if (finishAction) finishAction();
                 if (!res || !res.success) {
                     showToast(res && res.message || 'Không lưu được nhân sự.', 'error');
                     return;
@@ -994,6 +1044,7 @@
                 loadEmployeesState(true);
             })
             .withFailureHandler(function (err) {
+                if (finishAction) finishAction();
                 showToast('Không lưu được nhân sự: ' + (err.message || err), 'error');
             })
             .saveEmployeeFullData(empData, operatorUser, authToken);
@@ -2020,29 +2071,45 @@
     function updateShiftActionButtons() {
         const autoButton = document.getElementById('shiftAutoScheduleBtn');
         const saveButton = document.getElementById('shiftSaveBtn');
+        const mobileAutoButton = document.getElementById('mobEmpShiftAutoBtn');
+        const mobileSaveButton = document.getElementById('mobEmpShiftSaveBtn');
         const currentWeek = getShiftWeekDates(currentShiftWeekOffset)[0].dateKey;
         const loadedCurrentWeek = employeeShiftLoadedWeek === currentWeek;
         const hasCurrentWeekColumns = getShiftWeekDates(currentShiftWeekOffset)
             .some(date => employeeShiftAvailableDates.indexOf(date.dateKey) >= 0);
-        if (autoButton) autoButton.disabled = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !hasCurrentWeekColumns || !employeeShiftCatalog.length || !employeeShiftEmployees.length;
-        if (saveButton) saveButton.disabled = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !Object.keys(employeeShiftDirty).length;
+        const canAutoSchedule = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !hasCurrentWeekColumns || !employeeShiftCatalog.length || !employeeShiftEmployees.length;
+        const canSave = employeeShiftSaving || employeeShiftLoading || !loadedCurrentWeek || !Object.keys(employeeShiftDirty).length;
+        if (autoButton) autoButton.disabled = canAutoSchedule;
+        if (saveButton) saveButton.disabled = canSave;
+        if (mobileAutoButton) mobileAutoButton.disabled = canAutoSchedule;
+        if (mobileSaveButton) mobileSaveButton.disabled = canSave;
     }
 
     function setShiftMatrixMessage(message, kind) {
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
         const summary = document.getElementById('shiftWeeklySummaryBar');
+        const mobileRows = document.getElementById('mobEmpShiftRows');
+        const mobileSummary = document.getElementById('mobEmpShiftSummary');
+        const mobileMessage = document.getElementById('mobEmpShiftMessage');
         const color = kind === 'error' ? 'text-rose-600' : 'text-slate-500';
         if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 ${color}">${shiftHtml(message)}</td></tr>`;
         if (summary) summary.innerHTML = '';
+        if (mobileRows) mobileRows.innerHTML = '';
+        if (mobileSummary) mobileSummary.innerHTML = '';
+        if (mobileMessage) {
+            mobileMessage.textContent = message;
+            mobileMessage.className = `text-xs ${color}`;
+        }
         updateShiftActionButtons();
     }
 
     function populateShiftStoreFilter(stores, defaultStore) {
         const filter = document.getElementById('shiftStoreFilter');
-        if (!filter) return;
-        const currentStore = filter.value;
+        const mobileFilter = document.getElementById('mobEmpShiftStoreFilter');
+        if (!filter && !mobileFilter) return;
+        const currentStore = filter ? filter.value : mobileFilter.value;
         const accessibleStores = Array.isArray(stores) ? stores : [];
-        filter.innerHTML = '<option value="">🏪 Tất cả cửa hàng được phân quyền</option>' +
+        const optionsHtml = '<option value="">Tất cả cửa hàng được phân quyền</option>' +
             accessibleStores.map(store =>
                 `<option value="${shiftHtml(store.code)}">${shiftHtml(store.name)} (${shiftHtml(store.code)})</option>`
             ).join('');
@@ -2050,17 +2117,28 @@
         const selectedStore = availableCodes.indexOf(String(currentStore || '').toUpperCase()) >= 0
             ? currentStore
             : (availableCodes.indexOf(String(defaultStore || '').toUpperCase()) >= 0 ? defaultStore : '');
-        filter.value = selectedStore;
-        filter.disabled = accessibleStores.length <= 1;
+        if (filter) {
+            filter.innerHTML = optionsHtml;
+            filter.value = selectedStore;
+            filter.disabled = accessibleStores.length <= 1;
+        }
+        if (mobileFilter) {
+            mobileFilter.innerHTML = optionsHtml;
+            mobileFilter.value = selectedStore;
+            mobileFilter.disabled = accessibleStores.length <= 1;
+        }
     }
 
     function renderShiftScheduleMatrix(forceReload) {
         const dates = getShiftWeekDates(currentShiftWeekOffset);
         const weekStart = dates[0].dateKey;
         const weekLabel = document.getElementById('shiftCurrentWeekLabel');
+        const mobileWeekLabel = document.getElementById('mobEmpShiftWeekLabel');
+        const weekText = `Tuần: ${dates[0].dateText} - ${dates[6].dateText}/${dates[6].fullDate.getFullYear()}`;
         if (weekLabel) {
-            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>Tuần: ${dates[0].dateText} - ${dates[6].dateText}/${dates[6].fullDate.getFullYear()}`;
+            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>${weekText}`;
         }
+        if (mobileWeekLabel) mobileWeekLabel.textContent = weekText;
         dates.forEach(date => {
             const header = document.getElementById(`shiftHeadDay${date.index}`);
             if (header) header.innerText = `${date.dayTitle} (${date.dateText})`;
@@ -2071,7 +2149,8 @@
             return;
         }
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
-        if (!tbody) return;
+        const mobileRows = document.getElementById('mobEmpShiftRows');
+        if (!tbody && !mobileRows) return;
         const authToken = getEmployeeShiftAuthToken();
         if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
             employeeShiftLoading = false;
@@ -2117,8 +2196,11 @@
 
     function renderLoadedShiftSchedule(dates) {
         const tbody = document.getElementById('shiftWorkspaceMatrixBody');
-        if (!tbody) return;
-        const storeFilter = String(document.getElementById('shiftStoreFilter')?.value || '').toUpperCase();
+        const mobileRows = document.getElementById('mobEmpShiftRows');
+        if (!tbody && !mobileRows) return;
+        const desktopStoreFilter = document.getElementById('shiftStoreFilter');
+        const mobileStoreFilter = document.getElementById('mobEmpShiftStoreFilter');
+        const storeFilter = String((desktopStoreFilter && desktopStoreFilter.value) || (mobileStoreFilter && mobileStoreFilter.value) || '').toUpperCase();
         const filtered = employeeShiftEmployees.filter(employee => {
             return !storeFilter || String(employee.store || '').toUpperCase() === storeFilter;
         });
@@ -2182,7 +2264,50 @@
                 <td class="p-3 text-center font-extrabold text-xs text-emerald-700">${employeeHours.toFixed(1)}h</td>
             </tr>`;
         }).join('');
-        tbody.innerHTML = html;
+        if (tbody) tbody.innerHTML = html;
+        if (mobileRows) {
+            mobileRows.innerHTML = filtered.map(employee => {
+                let employeeShifts = 0;
+                let employeeHours = 0;
+                const dayRows = dates.map(date => {
+                    const key = shiftCellKey(employee.employeeId, date.dateKey);
+                    const value = employeeShiftValues[key] || '';
+                    const item = shiftCatalogItem(value);
+                    const known = !value || Boolean(item);
+                    if (item && item.hours > 0) {
+                        employeeShifts++;
+                        employeeHours += item.hours;
+                    }
+                    const options = [
+                        '<option value="">— Chưa xếp —</option>',
+                        ...employeeShiftCatalog.map(option =>
+                            `<option value="${shiftHtml(option.value)}" ${item && option.value === item.value ? 'selected' : ''}>${shiftHtml(shiftLabel(option))}</option>`
+                        )
+                    ];
+                    if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong danh mục ca)</option>`);
+                    const disabled = !availableDates.has(date.dateKey) || employeeShiftSaving ? 'disabled' : '';
+                    return `<label class="mob-shift-day">
+                        <span class="mob-shift-day-label">${shiftHtml(date.dayTitle)}<small>${shiftHtml(date.dateText)}</small></span>
+                        <select aria-label="${shiftHtml(employee.fullName)} ${shiftHtml(date.dayTitle)} ${shiftHtml(date.dateText)}"
+                            onchange="setEmployeeShift('${shiftHtml(employee.employeeId)}','${date.dateKey}',this.value)"
+                            ${disabled}
+                            class="mob-emp-input mob-shift-select ${!known ? 'border-rose-400 text-rose-700' : ''}">
+                            ${options.join('')}
+                        </select>
+                    </label>`;
+                }).join('');
+                return `<article class="mob-emp-card mob-shift-employee-card">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="text-sm font-extrabold text-slate-900 truncate">${shiftHtml(employee.fullName || employee.username || employee.employeeId)}</div>
+                            <div class="text-xs text-slate-500 truncate">${shiftHtml(employee.title || 'Nhân viên')} · ${shiftHtml(employee.store || '—')}</div>
+                        </div>
+                        <span class="mob-emp-badge">${employeeShifts} ca · ${employeeHours.toFixed(1)}h</span>
+                    </div>
+                    <div class="mob-shift-day-list">${dayRows}</div>
+                </article>`;
+            }).join('');
+        }
         const summary = document.getElementById('shiftWeeklySummaryBar');
         if (summary) {
             const dirtyCount = Object.keys(employeeShiftDirty).length;
@@ -2192,7 +2317,27 @@
                 <span class="text-emerald-700"><i class="fa-solid fa-clock"></i> Tổng giờ: <strong>${totalHours.toFixed(1)}h</strong></span>
                 ${dirtyCount ? `<span class="text-amber-700">Chưa lưu: ${dirtyCount}</span>` : '<span class="text-emerald-700">Đã đồng bộ Sheet</span>'}`;
         }
+        const mobileSummary = document.getElementById('mobEmpShiftSummary');
+        const mobileMessage = document.getElementById('mobEmpShiftMessage');
+        if (mobileSummary) {
+            const dirtyCount = Object.keys(employeeShiftDirty).length;
+            mobileSummary.innerHTML = `
+                <span>${totalWorkShifts} ca</span>
+                <span>${totalOffDays} ngày nghỉ</span>
+                <span>${totalHours.toFixed(1)} giờ</span>
+                <span class="${dirtyCount ? 'is-dirty' : ''}">${dirtyCount ? `Chưa lưu: ${dirtyCount}` : 'Đã đồng bộ Sheet'}</span>`;
+        }
+        if (mobileMessage) {
+            mobileMessage.textContent = '';
+            mobileMessage.className = 'text-xs text-slate-500';
+        }
         updateShiftActionButtons();
+    }
+
+    function setMobileEmployeeShiftStore(storeCode) {
+        const filter = document.getElementById('shiftStoreFilter');
+        if (filter) filter.value = storeCode || '';
+        renderShiftScheduleMatrix();
     }
 
     function setEmployeeShift(employeeId, dateKey, value) {
@@ -2233,7 +2378,7 @@
         showToast('Đã tạo đề xuất xoay ca. Nhấn “Lưu lịch phân ca” để ghi vào Sheet.', 'info');
     }
 
-    function saveShiftScheduleToStorage() {
+    function saveShiftScheduleToStorage(sourceButton) {
         const changes = Object.values(employeeShiftDirty);
         if (!changes.length) {
             showToast('Không có thay đổi lịch ca cần lưu.', 'info');
@@ -2246,10 +2391,22 @@
             showToast('Chưa thể kết nối Google Sheets để lưu lịch.', 'error');
             return;
         }
+        const saveButtons = ['shiftSaveBtn', 'mobEmpShiftSaveBtn']
+            .map(id => document.getElementById(id))
+            .filter(Boolean);
+        const finishAction = window.ActionFeedback
+            ? window.ActionFeedback.begin(saveButtons, {
+                label: 'Đang lưu lịch...',
+                key: 'employee-shift-save',
+                busyButtons: [sourceButton || saveButtons[0]]
+            })
+            : null;
+        if (window.ActionFeedback && saveButtons.length && !finishAction) return;
         employeeShiftSaving = true;
         renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
         google.script.run
             .withSuccessHandler(function(result) {
+                if (finishAction) finishAction();
                 employeeShiftSaving = false;
                 if (!result || !result.success) {
                     renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
@@ -2265,6 +2422,7 @@
                 showToast(result.message || 'Đã lưu lịch phân ca vào Roster.', 'success');
             })
             .withFailureHandler(function(error) {
+                if (finishAction) finishAction();
                 employeeShiftSaving = false;
                 renderLoadedShiftSchedule(getShiftWeekDates(currentShiftWeekOffset));
                 showToast(error && error.message ? error.message : 'Lỗi kết nối khi lưu lịch phân ca.', 'error');
@@ -2859,6 +3017,7 @@
     window.navigateShiftWeek = navigateShiftWeek;
     window.renderShiftScheduleMatrix = renderShiftScheduleMatrix;
     window.setEmployeeShift = setEmployeeShift;
+    window.setMobileEmployeeShiftStore = setMobileEmployeeShiftStore;
     window.autoScheduleWeeklyShifts = autoScheduleWeeklyShifts;
     window.saveShiftScheduleToStorage = saveShiftScheduleToStorage;
     window.changeAttendanceMonth = changeAttendanceMonth;
@@ -2895,7 +3054,7 @@
     window.isStrictAdmin = isStrictAdmin;
     window.toggleEmployeeAccordion = toggleEmployeeAccordion;
     window.exportEmployeesToExcel = exportEmployeesToExcel;
-    window.reloadEmployeesData = function () { loadEmployeesState(true); };
+    window.reloadEmployeesData = function (forceServer, onComplete) { loadEmployeesState(forceServer !== false, onComplete); };
     window.applyEmployeeFilters = applyEmployeeFilters;
     window.updateKpiSummary = updateKpiAndTable;
     window.updateKpiAndTable = updateKpiAndTable;

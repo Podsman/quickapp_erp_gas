@@ -324,13 +324,13 @@ function systemGetStoreConfigs(token) {
         list.push({
           storeCode: dept,
           storeName: storeName || dept,
-          address: 'Chi nhánh ' + storeName,
-          phone: '0914 728 855',
-          taxCode: '0311187079',
-          bankBin: '970422',
-          bankName: 'MBBank',
-          bankAccount: '0909123456',
-          accountHolder: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI',
+          address: '',
+          phone: '',
+          taxCode: '',
+          bankBin: '',
+          bankName: '',
+          bankAccount: '',
+          accountHolder: '',
           active: true
         });
       }
@@ -352,8 +352,8 @@ function systemGetStoreConfigs(token) {
       address: String(row[2] || '').trim(),
       phone: String(row[3] || '').trim(),
       taxCode: String(row[4] || '').trim(),
-      bankBin: String(row[5] || '970422').trim(),
-      bankName: String(row[6] || 'MBBank').trim(),
+      bankBin: String(row[5] || '').trim(),
+      bankName: String(row[6] || '').trim(),
       bankAccount: String(row[7] || '').trim(),
       accountHolder: String(row[8] || '').trim(),
       active: row[9] === true || String(row[9]).toLowerCase() === 'true' || row[9] === 1

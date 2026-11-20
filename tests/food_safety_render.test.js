@@ -46,7 +46,7 @@ test('Lounge food safety tables render into modal_lounge tables without collisio
     assert.match(jsClean, /getLoungeFoodSafetyTbody\(3\)/);
 });
 
-test('Chef settings replace the quick nav only while the Step 3 screen is active', () => {
+test('Chef settings are exclusive to the Step 3 screen and focused views hide the quick nav', () => {
     const modalLounge = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
     const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');
 
@@ -55,7 +55,8 @@ test('Chef settings replace the quick nav only while the Step 3 screen is active
     assert.match(modalLounge, /id="modalFoodSafetyChefConfig"/);
     assert.match(modalLounge, /id="foodSafetyChefRole"/);
     assert.match(modalLounge, /id="foodSafetyChefName"/);
-    assert.match(jsLounge, /quickNavGroup\.style\.display = \(screenName === 'foodsafety' \|\| screenName === 'movement'\) \? 'none' : 'flex'/);
+    assert.match(jsLounge, /quickNavGroup\.style\.display = \(screenName === 'foodsafety' \|\| screenName === 'movement' \|\| screenName === 'recipe'\) \? 'none' : 'flex'/);
+    assert.match(jsLounge, /chefConfigBtn\.classList\.toggle\('hidden', screenName !== 'foodsafety'\)/);
     assert.match(jsLounge, /getFoodSafetyChefs\(token,/);
     assert.match(jsLounge, /saveFoodSafetyChef\(token, chef\)/);
     assert.match(jsLounge, /deleteFoodSafetyChef\(token, rowNumber,/);

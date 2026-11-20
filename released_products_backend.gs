@@ -569,7 +569,9 @@ function releasedProductsNormalizeStatus_(raw) {
  */
 function getReleasedProductsMaster(token, filters) {
   try {
-    var rawList = getAllDataForCache();
+    var rawList = typeof getAllDataForCacheInternal_ === 'function'
+      ? getAllDataForCacheInternal_()
+      : getAllDataForCache();
     if (!Array.isArray(rawList)) rawList = [];
 
     // Bỏ qua các dòng rác hoặc banner bộ lọc của Excel/Power BI

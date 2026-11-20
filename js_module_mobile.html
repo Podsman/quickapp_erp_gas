@@ -25,9 +25,15 @@
             if (isMobileFlowEnabled()) {
                 body.classList.add('mobile-flow-active');
                 body.classList.remove('desktop-flow-active');
+                if (!window.MobileApp || !window.MobileApp.isMobileSessionAuthenticated()) {
+                    body.classList.add('mob-auth-unverified');
+                } else {
+                    body.classList.remove('mob-auth-unverified');
+                }
             } else {
                 body.classList.remove('mobile-flow-active');
                 body.classList.add('desktop-flow-active');
+                body.classList.remove('mob-auth-unverified');
             }
         }
 
@@ -44,8 +50,22 @@
                 const loc = (locEl && locEl.textContent.trim()) || localStorage.getItem('currentLocation') || 'HN';
 
                 const hLoc = document.getElementById('mobHeaderLocation');
-                if (hLoc) {
+                if (hLoc && hLoc.tagName !== 'SELECT') {
                     hLoc.textContent = storeCode && storeName !== storeCode ? `${storeCode} • ${storeName}` : storeName;
+                }
+                if (hLoc && hLoc.tagName === 'SELECT' && Array.from(hLoc.options).some(option => option.value === storeCode)) {
+                    hLoc.value = storeCode;
+                }
+                const warehouseTrigger = document.getElementById('mobHeaderLocationTrigger');
+                const warehouseLabel = document.getElementById('mobHeaderLocationLabel');
+                if (warehouseTrigger && hLoc && hLoc.tagName === 'SELECT') {
+                    const selectedOption = Array.from(hLoc.options).find(option => option.value === hLoc.value);
+                    if (warehouseLabel) warehouseLabel.textContent = selectedOption ? selectedOption.textContent : 'Chọn kho';
+                    warehouseTrigger.setAttribute(
+                        'aria-label',
+                        selectedOption ? `Kho đang chọn: ${selectedOption.textContent}. Chạm để đổi kho.` : 'Chọn kho'
+                    );
+                    warehouseTrigger.disabled = hLoc.disabled || hLoc.options.length < 2;
                 }
 
                 const hSub = document.getElementById('mobHeaderUserSub');
@@ -85,12 +105,31 @@
 
         window.MobileApp = {
             currentTab: 'home',
+            authorizedWarehouses: [],
+            canSelectAllWarehouses: false,
+            warehouseOptionsRequestId: 0,
+            mobileSessionStatus: 'unknown',
+            topbarAutoCollapseBound: false,
+            topbarCollapsed: false,
 
             isMobileFlow: isMobileFlowEnabled,
 
+            setMobileSessionStatus: function (status) {
+                this.mobileSessionStatus = status;
+                if (document.body && isMobileFlowEnabled()) {
+                    document.body.classList.toggle('mob-auth-unverified', status !== 'valid');
+                }
+            },
+
             init: function () {
                 applyFlowClasses();
+                this.setTopbarCollapsed(false);
+                this.bindTopbarAutoCollapse();
+                this.initSlideMenu();
+                this.restoreMenuTheme();
+                this.renderQuickActions();
                 syncHeaderAndCart();
+                if (isMobileFlowEnabled()) this.loadAuthorizedWarehouses();
 
                 // Observe cart count & location updates automatically
                 const obsTargets = ['mobItemCount', 'mobLocationLabel', 'mobLocText'];
@@ -103,34 +142,424 @@
                 });
             },
 
+            bindTopbarAutoCollapse: function () {
+                if (this.topbarAutoCollapseBound) return;
+                const scrollBody = document.getElementById('mobScrollBody');
+                if (!scrollBody || typeof scrollBody.addEventListener !== 'function') {
+                    console.error('Không tìm thấy vùng cuộn để tự thu gọn thanh kho và thông báo.');
+                    return;
+                }
+
+                let previousTop = scrollBody.scrollTop || 0;
+                let downwardDistance = 0;
+                scrollBody.addEventListener('scroll', () => {
+                    const currentTop = scrollBody.scrollTop || 0;
+                    const delta = currentTop - previousTop;
+                    if (currentTop <= 8) {
+                        downwardDistance = 0;
+                        this.setTopbarCollapsed(false);
+                    } else if (delta > 0) {
+                        downwardDistance += delta;
+                        if (currentTop > 64 && downwardDistance >= 18) this.setTopbarCollapsed(true);
+                    } else if (delta < 0) {
+                        downwardDistance = 0;
+                    }
+                    previousTop = currentTop;
+                }, { passive: true });
+                this.topbarAutoCollapseBound = true;
+            },
+
+            setTopbarCollapsed: function (collapsed, focusWarehouseTrigger) {
+                const nextState = Boolean(collapsed);
+                const wasCollapsed = this.topbarCollapsed;
+                const header = document.getElementById('mobTopbar');
+                const reveal = document.getElementById('mobTopbarReveal');
+                const trigger = document.getElementById('mobHeaderLocationTrigger');
+                this.topbarCollapsed = nextState;
+
+                if (document.body) document.body.classList.toggle('mob-topbar-collapsed', nextState);
+                if (header) {
+                    if (nextState && typeof header.contains === 'function' && header.contains(document.activeElement) && reveal) {
+                        reveal.focus();
+                    }
+                    header.inert = nextState;
+                    if (nextState) header.setAttribute('inert', '');
+                    else header.removeAttribute('inert');
+                }
+                if (reveal) {
+                    reveal.setAttribute('aria-expanded', String(!nextState));
+                    reveal.setAttribute('aria-label', nextState
+                        ? 'Hiện thanh kho và thông báo'
+                        : 'Ẩn thanh kho và thông báo');
+                }
+                if (focusWarehouseTrigger && wasCollapsed && !nextState && trigger && !trigger.disabled) trigger.focus();
+            },
+
+            toggleTopbar: function () {
+                this.setTopbarCollapsed(!this.topbarCollapsed, this.topbarCollapsed);
+            },
+
+            loadAuthorizedWarehouses: function (onComplete) {
+                const select = document.getElementById('mobHeaderLocation');
+                const user = String((typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || '').trim();
+                const token = sessionStorage.getItem('purchaseSession');
+                const requestId = ++this.warehouseOptionsRequestId;
+                const complete = typeof onComplete === 'function' ? onComplete : function () {};
+                if (!select) {
+                    this.setMobileSessionStatus('invalid');
+                    console.error('Không tìm thấy danh sách kho để xác thực phiên mobile.');
+                    this.requireMobileLogin('Không thể xác thực phiên đăng nhập. Vui lòng tải lại ứng dụng.');
+                    complete(false);
+                    return;
+                }
+                if (!user || !token) {
+                    this.setMobileSessionStatus('invalid');
+                    this.authorizedWarehouses = [];
+                    this.canSelectAllWarehouses = false;
+                    select.disabled = true;
+                    select.innerHTML = '<option value="">Đăng nhập để chọn kho</option>';
+                    syncHeaderAndCart();
+                    this.requireMobileLogin();
+                    complete(false);
+                    return;
+                }
+                this.setMobileSessionStatus('pending');
+                this.hideShell();
+                if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                    typeof google.script.run.getAuthorizedWarehouseOptions !== 'function') {
+                    this.setMobileSessionStatus('invalid');
+                    select.disabled = true;
+                    select.innerHTML = '<option value="">Không thể tải danh sách kho</option>';
+                    syncHeaderAndCart();
+                    this.requireMobileLogin();
+                    if (typeof showToast === 'function') showToast('Dịch vụ tải danh sách kho chưa sẵn sàng. Vui lòng tải lại ứng dụng.', 'error');
+                    complete(false);
+                    return;
+                }
+
+                select.disabled = true;
+                select.innerHTML = '<option value="">Đang tải danh sách kho...</option>';
+                syncHeaderAndCart();
+                google.script.run
+                    .withSuccessHandler(result => {
+                        const activeUser = String((typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || '').trim();
+                        if (requestId !== this.warehouseOptionsRequestId ||
+                            activeUser.toLowerCase() !== user.toLowerCase() ||
+                            sessionStorage.getItem('purchaseSession') !== token) return;
+                        if (!result || !Array.isArray(result.stores)) {
+                            this.setMobileSessionStatus('invalid');
+                            select.innerHTML = '<option value="">Không tải được danh sách kho</option>';
+                            syncHeaderAndCart();
+                            this.requireMobileLogin();
+                            if (typeof showToast === 'function') showToast('Dữ liệu danh sách kho không hợp lệ. Vui lòng thử tải lại.', 'error');
+                            complete(false);
+                            return;
+                        }
+
+                        this.setMobileSessionStatus('valid');
+                        this.authorizedWarehouses = result.stores.filter(store =>
+                            store && String(store.code || '').trim() && String(store.name || '').trim()
+                        ).map(store => ({
+                            code: String(store.code).trim().toUpperCase(),
+                            name: String(store.name).trim(),
+                            festiveWarehouse: String(store.festiveWarehouse || store.warehouse || store.wh || '').trim().toUpperCase()
+                        }));
+                        this.canSelectAllWarehouses = result.canSelectAll === true;
+                        if (!this.authorizedWarehouses.length) {
+                            select.innerHTML = '<option value="">Tài khoản chưa được phân quyền kho</option>';
+                            syncHeaderAndCart();
+                            if (typeof showToast === 'function') showToast('Tài khoản của bạn chưa được phân quyền kho.', 'error');
+                            if (this.showShell()) this.switchTab('home');
+                            complete(true);
+                            return;
+                        }
+
+                        const preferenceKey = 'quickapp_mobile_warehouse_' + user.toLowerCase();
+                        const savedStore = String(localStorage.getItem(preferenceKey) || '').trim().toUpperCase();
+                        const currentStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+                        const defaultStore = String(result.defaultStore || '').trim().toUpperCase();
+                        const isAuthorized = code => code === 'ALL'
+                            ? this.canSelectAllWarehouses
+                            : this.authorizedWarehouses.some(store => store.code === code);
+                        let selectedStore = isAuthorized(savedStore) ? savedStore : '';
+                        if (!selectedStore && savedStore) localStorage.removeItem(preferenceKey);
+                        if (!selectedStore && isAuthorized(currentStore)) selectedStore = currentStore;
+                        if (!selectedStore && isAuthorized(defaultStore)) selectedStore = defaultStore;
+                        if (!selectedStore) selectedStore = this.canSelectAllWarehouses ? 'ALL' : this.authorizedWarehouses[0].code;
+                        const activeStore = String(window.currentUserStore || '').trim().toUpperCase();
+
+                        select.innerHTML = '';
+                        if (this.canSelectAllWarehouses) {
+                            const allOption = document.createElement('option');
+                            allOption.value = 'ALL';
+                            allOption.textContent = 'Tất cả kho';
+                            select.appendChild(allOption);
+                        }
+                        this.authorizedWarehouses.forEach(store => {
+                            const option = document.createElement('option');
+                            option.value = store.code;
+                            option.textContent = `${store.code} • ${store.name}`;
+                            select.appendChild(option);
+                        });
+                        select.value = selectedStore;
+                        select.disabled = select.options.length < 2;
+                        syncHeaderAndCart();
+                        if (selectedStore !== currentStore || selectedStore !== activeStore) {
+                            this.applyWarehouseSelection(selectedStore, false, false);
+                        }
+                        if (typeof onComplete === 'function') {
+                            complete(true);
+                        } else if (this.showShell()) {
+                            this.switchTab('home');
+                        }
+                    })
+                    .withFailureHandler(error => {
+                        if (requestId !== this.warehouseOptionsRequestId) return;
+                        this.setMobileSessionStatus('invalid');
+                        this.authorizedWarehouses = [];
+                        this.canSelectAllWarehouses = false;
+                        select.disabled = true;
+                        select.innerHTML = '<option value="">Không tải được danh sách kho</option>';
+                        syncHeaderAndCart();
+                        const message = error && error.message ? error.message : String(error || 'Lỗi máy chủ.');
+                        console.error('Không tải được danh sách kho được phân quyền:', error);
+                        this.requireMobileLogin();
+                        if (typeof showToast === 'function') showToast('Không tải được danh sách kho: ' + message, 'error');
+                        complete(false);
+                    })
+                    .getAuthorizedWarehouseOptions(token);
+            },
+
+            openWarehousePicker: function () {
+                const select = document.getElementById('mobHeaderLocation');
+                const picker = document.getElementById('mobWarehousePicker');
+                const search = document.getElementById('mobWarehouseSearch');
+                if (!select || !picker) {
+                    console.error('Không tìm thấy hộp thoại hoặc danh sách chọn kho.');
+                    return;
+                }
+                if (select.disabled || picker.open) return;
+                if (typeof picker.showModal !== 'function') {
+                    console.error('Trình duyệt không hỗ trợ hộp thoại chọn kho.');
+                    if (typeof showToast === 'function') showToast('Trình duyệt chưa hỗ trợ chọn kho trên giao diện này.', 'error');
+                    return;
+                }
+
+                if (search) search.value = '';
+                this.renderWarehouseOptions('');
+                picker.showModal();
+                const trigger = document.getElementById('mobHeaderLocationTrigger');
+                if (trigger) trigger.setAttribute('aria-expanded', 'true');
+                if (search) search.focus();
+            },
+
+            closeWarehousePicker: function () {
+                const picker = document.getElementById('mobWarehousePicker');
+                if (picker && picker.open) picker.close();
+            },
+
+            onWarehousePickerClosed: function () {
+                const trigger = document.getElementById('mobHeaderLocationTrigger');
+                if (trigger) {
+                    trigger.setAttribute('aria-expanded', 'false');
+                    trigger.focus();
+                }
+            },
+
+            filterWarehouseOptions: function (query) {
+                this.renderWarehouseOptions(query);
+            },
+
+            renderWarehouseOptions: function (query) {
+                const select = document.getElementById('mobHeaderLocation');
+                const list = document.getElementById('mobWarehouseOptions');
+                const empty = document.getElementById('mobWarehouseEmpty');
+                if (!select || !list || !empty) {
+                    console.error('Không tìm thấy thành phần để hiển thị danh sách kho.');
+                    return;
+                }
+
+                while (list.firstChild) list.removeChild(list.firstChild);
+                const normalizedQuery = String(query || '').trim().toLocaleLowerCase();
+                const options = Array.from(select.options).filter(option =>
+                    String(option.textContent || '').toLocaleLowerCase().includes(normalizedQuery)
+                );
+                options.forEach(option => {
+                    const item = document.createElement('li');
+                    const button = document.createElement('button');
+                    const label = document.createElement('span');
+                    button.type = 'button';
+                    button.className = 'mob-warehouse-option';
+                    button.setAttribute('aria-pressed', option.value === select.value ? 'true' : 'false');
+                    label.textContent = option.textContent;
+                    button.appendChild(label);
+                    if (option.value === select.value) {
+                        const selectedIcon = document.createElement('i');
+                        selectedIcon.className = 'fa-solid fa-check';
+                        selectedIcon.setAttribute('aria-hidden', 'true');
+                        button.appendChild(selectedIcon);
+                    }
+                    button.addEventListener('click', () => {
+                        this.changeWarehouse(option.value);
+                        this.closeWarehousePicker();
+                    });
+                    item.appendChild(button);
+                    list.appendChild(item);
+                });
+                empty.hidden = options.length > 0;
+            },
+
+            changeWarehouse: function (storeCode) {
+                this.applyWarehouseSelection(storeCode, true, true);
+            },
+
+            applyWarehouseSelection: function (storeCode, persistPreference, notify) {
+                const code = String(storeCode || '').trim().toUpperCase();
+                const select = document.getElementById('mobHeaderLocation');
+                const user = String((typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || '').trim();
+                const isAllowed = code === 'ALL'
+                    ? this.canSelectAllWarehouses
+                    : this.authorizedWarehouses.some(store => store.code === code);
+                if (!user || !isAllowed) {
+                    if (select) select.value = String(window.currentUserStore || localStorage.getItem('currentStore') || '');
+                    if (notify && typeof showToast === 'function') showToast('Kho được chọn không nằm trong danh sách phân quyền của tài khoản.', 'error');
+                    return;
+                }
+
+                const previousStore = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+                const warehouse = this.authorizedWarehouses.find(store => store.code === code);
+                const storeName = code === 'ALL' ? 'Hệ Thống Tổng (Admin)' : warehouse.name;
+                try {
+                    localStorage.setItem('currentStore', code);
+                    localStorage.setItem('currentStoreName', storeName);
+                } catch (error) {
+                    if (select) select.value = previousStore;
+                    console.error('Không thể lưu kho đang chọn:', error);
+                    if (typeof showToast === 'function') showToast('Không thể lưu kho đang chọn trên thiết bị này.', 'error');
+                    return;
+                }
+
+                window.currentUserStore = code;
+                window.currentUserStoreName = storeName;
+                const desktopFestiveFilter = document.getElementById('festiveWarehouseBranchFilter');
+                if (desktopFestiveFilter) {
+                    const festiveWarehouse = code === 'ALL'
+                        ? 'ALL'
+                        : String(warehouse && (warehouse.festiveWarehouse || warehouse.warehouse || warehouse.wh) || '').trim().toUpperCase();
+                    if (festiveWarehouse) desktopFestiveFilter.value = festiveWarehouse;
+                }
+                if (persistPreference) {
+                    try {
+                        localStorage.setItem('quickapp_mobile_warehouse_' + user.toLowerCase(), code);
+                    } catch (error) {
+                        console.error('Không thể lưu lựa chọn kho theo tài khoản:', error);
+                        if (typeof showToast === 'function') showToast('Đã đổi kho nhưng không thể lưu lựa chọn riêng cho tài khoản này.', 'warning');
+                    }
+                }
+                if (select) select.value = code;
+
+                if (typeof updateHubUserStoreUI === 'function') {
+                    updateHubUserStoreUI({ store: code, storeName: storeName });
+                }
+                if (typeof applyStoreRestriction === 'function') applyStoreRestriction(code);
+                if (typeof updatePricesByLocation === 'function') updatePricesByLocation();
+                if (typeof window.refreshStoreConfigForActiveStore === 'function') {
+                    window.refreshStoreConfigForActiveStore(code);
+                } else if (typeof loadStoreConfigJS === 'function') {
+                    loadStoreConfigJS(code);
+                }
+                if (typeof window.loadDashboardKpis === 'function') window.loadDashboardKpis(true);
+                syncHeaderAndCart();
+                if (notify && code !== previousStore && typeof showToast === 'function') {
+                    showToast('Đã chuyển sang ' + storeName + '.', 'success');
+                }
+            },
+
+            isMobileSessionAuthenticated: function () {
+                if (!isMobileFlowEnabled()) return true;
+                const user = String((typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || '').trim();
+                return this.mobileSessionStatus === 'valid' && Boolean(user) && Boolean(sessionStorage.getItem('purchaseSession'));
+            },
+
+            requireMobileAuthentication: function () {
+                if (!isMobileFlowEnabled() || this.isMobileSessionAuthenticated()) return true;
+                this.hideShell();
+                if (this.mobileSessionStatus !== 'pending') this.requireMobileLogin();
+                return false;
+            },
+
+            requireMobileLogin: function () {
+                this.setMobileSessionStatus('invalid');
+                this.warehouseOptionsRequestId++;
+                this.authorizedWarehouses = [];
+                this.canSelectAllWarehouses = false;
+                this.hideShell();
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
+
+                const warehouseSelect = document.getElementById('mobHeaderLocation');
+                if (warehouseSelect) {
+                    warehouseSelect.disabled = true;
+                    warehouseSelect.innerHTML = '<option value="">Đăng nhập để chọn kho</option>';
+                }
+                const loginLayer = document.getElementById('loginLayer');
+                if (loginLayer) loginLayer.style.display = 'flex';
+                this.syncLoginVisibility();
+                return false;
+            },
+
             showShell: function () {
                 if (!isMobileFlowEnabled()) return;
+                if (!this.requireMobileAuthentication()) return false;
                 const loginL = document.getElementById('loginLayer');
                 if (loginL && window.getComputedStyle(loginL).display !== 'none') {
                     this.syncLoginVisibility();
-                    return;
+                    return false;
                 }
+                this.setTopbarCollapsed(false);
                 const shell = document.getElementById('mobileShellLayer');
                 if (shell) shell.style.display = 'flex';
+                if (document.body) document.body.classList.toggle('mob-in-pos', this.currentTab === 'pos');
                 const hub = document.getElementById('dashboardHubLayer');
                 if (hub) hub.style.display = 'none';
                 const backPill = document.getElementById('mobBackToHomePill');
                 if (backPill) backPill.style.display = 'none';
                 syncHeaderAndCart();
+                return true;
             },
 
             hideShell: function () {
+                this.setTopbarCollapsed(false);
                 const shell = document.getElementById('mobileShellLayer');
                 if (shell) shell.style.display = 'none';
+                if (document.body) document.body.classList.remove('mob-in-pos');
             },
 
             switchTab: function (tabName) {
+                if (!this.requireMobileAuthentication()) return false;
                 this.currentTab = tabName;
+                const shell = document.getElementById('mobileShellLayer');
+                if (shell) {
+                    shell.classList.toggle('mob-in-pos', tabName === 'pos');
+                }
+                if (document.body) {
+                    document.body.classList.toggle('mob-in-pos', tabName === 'pos');
+                }
+                if (tabName === 'home') {
+                    this.renderQuickActions();
+                    const searchInput = document.getElementById('mobileSearch');
+                    if (searchInput) searchInput.value = '';
+                    this.onSearchInput('');
+                } else if (tabName === 'pos') {
+                    this.renderPosOrderTabs();
+                    if (typeof renderMobileList === 'function') renderMobileList();
+                }
                 const map = {
                     home: 'mobTabHome',
                     pos: 'mobTabPos',
                     ops: 'mobTabOps',
                     warehouse: 'mobTabWarehouse',
+                    expiry: 'mobTabExpiry',
                     employees: 'mobTabEmployees',
                     empDetail: 'mobTabEmpDetail',
                     sales: 'mobTabSales',
@@ -145,15 +574,284 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'salesDetail' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'expiry' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'salesDetail' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
 
                 const scrollBody = document.getElementById('mobScrollBody');
                 if (scrollBody) scrollBody.scrollTop = 0;
+                this.setTopbarCollapsed(false);
 
                 syncHeaderAndCart();
+                return true;
+            },
+
+            slideMenuOpen: false,
+            slideMenuBound: false,
+            _slideRevealTimer: null,
+            _menuThemes: {
+                forest: {
+                    menuBg: '#164e2b', menuBgEnd: '#1f6e3d',
+                    green: '#1f6e3d', greenDark: '#164e2b', greenLight: '#2e854e',
+                    sage: '#eff5f0', sageStrong: '#e3efe6', active: '#fbbf24'
+                },
+                ocean: {
+                    menuBg: '#163e54', menuBgEnd: '#1e516c',
+                    green: '#1e516c', greenDark: '#163e54', greenLight: '#296d90',
+                    sage: '#eef5f8', sageStrong: '#dcebf1', active: '#fbbf24'
+                },
+                royal: {
+                    menuBg: '#1e3a8a', menuBgEnd: '#1d4ed8',
+                    green: '#1d4ed8', greenDark: '#1e3a8a', greenLight: '#3b82f6',
+                    sage: '#eff6ff', sageStrong: '#dbeafe', active: '#fde047'
+                },
+                indigo: {
+                    menuBg: '#312e81', menuBgEnd: '#4338ca',
+                    green: '#4338ca', greenDark: '#312e81', greenLight: '#6366f1',
+                    sage: '#eef2ff', sageStrong: '#e0e7ff', active: '#fde047'
+                },
+                burgundy: {
+                    menuBg: '#7f1d1d', menuBgEnd: '#991b1b',
+                    green: '#991b1b', greenDark: '#7f1d1d', greenLight: '#dc2626',
+                    sage: '#fef2f2', sageStrong: '#fee2e2', active: '#fde047'
+                },
+                slate: {
+                    menuBg: '#0f172a', menuBgEnd: '#1e293b',
+                    green: '#1e293b', greenDark: '#0f172a', greenLight: '#475569',
+                    sage: '#f1f5f9', sageStrong: '#e2e8f0', active: '#fbbf24'
+                }
+            },
+
+            initSlideMenu: function () {
+                if (this.slideMenuBound) return;
+                const menu = document.getElementById('mobSlideMenu');
+                const backdrop = document.getElementById('mobSlideMenuBackdrop');
+                const handle = document.getElementById('mobSlideHandle');
+                if (!menu || !handle) return;
+
+                this.slideMenuBound = true;
+                const self = this;
+                let startY = 0;
+                let currentDelta = 0;
+                let dragging = false;
+                let activePointerId = null;
+                let maxCollapsedY = 0;
+                let startTranslateY = 0;
+                let suppressNextClick = false;
+
+                const getPeekHeight = function () {
+                    const raw = getComputedStyle(menu).getPropertyValue('--mob-sheet-peek');
+                    const parsed = parseFloat(raw);
+                    return Number.isFinite(parsed) && parsed > 0 ? parsed : 92;
+                };
+
+                const onPointerDown = function (e) {
+                    if (e.button !== undefined && e.button !== 0) return;
+                    if (e.target && e.target.closest && e.target.closest('#mobMenuThemeBtn, #mobMenuColorPopover')) return;
+                    activePointerId = e.pointerId;
+                    startY = e.clientY;
+                    currentDelta = 0;
+                    dragging = false;
+                    maxCollapsedY = Math.max(0, menu.offsetHeight - getPeekHeight());
+                    startTranslateY = self.slideMenuOpen ? 0 : maxCollapsedY;
+                };
+
+                const onPointerMove = function (e) {
+                    if (activePointerId === null || e.pointerId !== activePointerId) return;
+                    const dy = e.clientY - startY;
+                    if (!dragging && Math.abs(dy) < 7) return;
+                    if (!dragging) {
+                        dragging = true;
+                        menu.classList.add('is-dragging');
+                        if (handle.setPointerCapture && e.target === handle) {
+                            try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+                        }
+                    }
+                    currentDelta = dy;
+                    const nextY = Math.max(0, Math.min(maxCollapsedY, startTranslateY + dy));
+                    menu.style.transform = 'translateY(' + nextY + 'px)';
+                    if (backdrop && maxCollapsedY > 0) {
+                        const progress = 1 - (nextY / maxCollapsedY);
+                        backdrop.style.opacity = String(Math.max(0, Math.min(1, progress)));
+                    }
+                };
+
+                const onPointerEnd = function (e) {
+                    if (activePointerId === null || e.pointerId !== activePointerId) return;
+                    activePointerId = null;
+                    if (!dragging) return;
+                    dragging = false;
+                    suppressNextClick = true;
+                    setTimeout(function () { suppressNextClick = false; }, 120);
+
+                    menu.classList.remove('is-dragging');
+                    menu.style.transform = '';
+                    if (backdrop) backdrop.style.opacity = '';
+
+                    const threshold = Math.min(52, Math.max(28, maxCollapsedY * 0.22));
+                    if (self.slideMenuOpen) {
+                        if (currentDelta > threshold) self.closeSlideMenu();
+                        else self.openSlideMenu();
+                    } else {
+                        if (currentDelta < -threshold) self.openSlideMenu();
+                        else self.closeSlideMenu();
+                    }
+                };
+
+                handle.addEventListener('pointerdown', onPointerDown);
+                menu.addEventListener('pointerdown', function (e) {
+                    const inDragZone = e.target.closest('.mob-slide-handle-area, .mob-slide-header, .mob-menu-primary-row');
+                    if (inDragZone && !e.target.closest('#mobSlideHandle')) onPointerDown(e);
+                });
+                window.addEventListener('pointermove', onPointerMove, { passive: true });
+                window.addEventListener('pointerup', onPointerEnd);
+                window.addEventListener('pointercancel', onPointerEnd);
+
+                handle.addEventListener('click', function (e) {
+                    if (suppressNextClick) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                }, true);
+                handle.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        self.toggleSlideMenu();
+                    }
+                });
+            },
+
+            openSlideMenu: function () {
+                const menu = document.getElementById('mobSlideMenu');
+                const backdrop = document.getElementById('mobSlideMenuBackdrop');
+                if (!menu) return;
+                this.slideMenuOpen = true;
+                menu.classList.remove('is-revealing');
+                void menu.offsetWidth;
+                menu.classList.add('is-open', 'is-revealing');
+                menu.setAttribute('aria-expanded', 'true');
+                if (backdrop) backdrop.classList.add('is-open');
+
+                if (this._slideRevealTimer) clearTimeout(this._slideRevealTimer);
+                this._slideRevealTimer = setTimeout(function () {
+                    menu.classList.remove('is-revealing');
+                }, 760);
+            },
+
+            closeSlideMenu: function () {
+                const menu = document.getElementById('mobSlideMenu');
+                const backdrop = document.getElementById('mobSlideMenuBackdrop');
+                if (!menu) return;
+                this.slideMenuOpen = false;
+                menu.classList.remove('is-open', 'is-revealing');
+                menu.setAttribute('aria-expanded', 'false');
+                if (backdrop) backdrop.classList.remove('is-open');
+                this.toggleMenuColorPopover(false);
+            },
+
+            toggleSlideMenu: function () {
+                if (this.slideMenuOpen) this.closeSlideMenu();
+                else this.openSlideMenu();
+            },
+
+            selectMenuTab: function (tabName) {
+                this.switchTab(tabName);
+                if (this.slideMenuOpen) this.closeSlideMenu();
+            },
+
+            runMenuAction: function (fn) {
+                this.closeSlideMenu();
+                if (typeof fn === 'function') {
+                    setTimeout(fn, 110);
+                }
+            },
+
+            toggleMenuColorPopover: function (forceState) {
+                const pop = document.getElementById('mobMenuColorPopover');
+                if (!pop) return;
+                const next = typeof forceState === 'boolean' ? forceState : !pop.classList.contains('is-open');
+                pop.classList.toggle('is-open', next);
+            },
+
+            applyMenuPalette: function (palette, activeKey) {
+                const shell = document.getElementById('mobileShellLayer');
+                const backPill = document.getElementById('mobBackToHomePill');
+                const targets = [shell, backPill].filter(Boolean);
+                targets.forEach(function (el) {
+                    el.style.setProperty('--mob-menu-bg', palette.menuBg);
+                    el.style.setProperty('--mob-menu-bg-end', palette.menuBgEnd);
+                    el.style.setProperty('--mob-menu-active', palette.active || '#fbbf24');
+                    el.style.setProperty('--mob-green', palette.green);
+                    el.style.setProperty('--mob-green-dark', palette.greenDark);
+                    el.style.setProperty('--mob-green-light', palette.greenLight);
+                    el.style.setProperty('--mob-sage', palette.sage);
+                    el.style.setProperty('--mob-sage-strong', palette.sageStrong);
+                });
+
+                document.querySelectorAll('#mobMenuColorPopover .mob-swatch').forEach(function (sw) {
+                    const key = sw.getAttribute('data-theme');
+                    sw.classList.toggle('is-active', activeKey ? key === activeKey : false);
+                });
+            },
+
+            setMenuTheme: function (themeKey) {
+                const palette = this._menuThemes[themeKey] || this._menuThemes.forest;
+                this.applyMenuPalette(palette, themeKey);
+                try {
+                    localStorage.setItem('quickapp_mob_menu_theme', JSON.stringify({ key: themeKey }));
+                } catch (_) {}
+            },
+
+            setCustomMenuColor: function (hex) {
+                if (!/^#[0-9a-fA-F]{6}$/.test(hex || '')) return;
+                const r = parseInt(hex.slice(1, 3), 16);
+                const g = parseInt(hex.slice(3, 5), 16);
+                const b = parseInt(hex.slice(5, 7), 16);
+                const mix = function (ch, target, amount) {
+                    return Math.round(ch + (target - ch) * amount);
+                };
+                const toHex = function (rr, gg, bb) {
+                    return '#' + [rr, gg, bb].map(function (v) {
+                        return Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+                    }).join('');
+                };
+                const palette = {
+                    menuBg: toHex(mix(r, 0, 0.25), mix(g, 0, 0.25), mix(b, 0, 0.25)),
+                    menuBgEnd: hex,
+                    green: hex,
+                    greenDark: toHex(mix(r, 0, 0.28), mix(g, 0, 0.28), mix(b, 0, 0.28)),
+                    greenLight: toHex(mix(r, 255, 0.18), mix(g, 255, 0.18), mix(b, 255, 0.18)),
+                    sage: toHex(mix(r, 255, 0.9), mix(g, 255, 0.9), mix(b, 255, 0.9)),
+                    sageStrong: toHex(mix(r, 255, 0.82), mix(g, 255, 0.82), mix(b, 255, 0.82)),
+                    active: '#fbbf24'
+                };
+                this.applyMenuPalette(palette, null);
+                try {
+                    localStorage.setItem('quickapp_mob_menu_theme', JSON.stringify({ key: 'custom', hex: hex }));
+                } catch (_) {}
+            },
+
+            restoreMenuTheme: function () {
+                try {
+                    const raw = localStorage.getItem('quickapp_mob_menu_theme');
+                    if (!raw) {
+                        this.setMenuTheme('forest');
+                        return;
+                    }
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.key === 'custom' && parsed.hex) {
+                        const picker = document.getElementById('mobMenuCustomColor');
+                        if (picker) picker.value = parsed.hex;
+                        this.setCustomMenuColor(parsed.hex);
+                    } else if (parsed && parsed.key && this._menuThemes[parsed.key]) {
+                        this.setMenuTheme(parsed.key);
+                    } else {
+                        this.setMenuTheme('forest');
+                    }
+                } catch (_) {
+                    this.setMenuTheme('forest');
+                }
             },
 
             onHeroScroll: function () {
@@ -161,7 +859,7 @@
                 const dots = document.querySelectorAll('#mobHeroDots .mob-hero-dot');
                 if (!track || !dots.length) return;
                 const firstCard = track.querySelector('.mob-hero-card');
-                const step = (firstCard ? firstCard.offsetWidth + 12 : track.clientWidth) || 1;
+                const step = (firstCard ? firstCard.offsetWidth + 24 : track.clientWidth) || 1;
                 const idx = Math.min(dots.length - 1, Math.max(0, Math.round(track.scrollLeft / step)));
                 dots.forEach(function (d, i) {
                     d.classList.toggle('active', i === idx);
@@ -188,6 +886,733 @@
                 }
             },
 
+            posOrders: [{ label: 'Đơn 1', items: null, customer: '' }],
+            posActiveOrderIdx: 0,
+
+            _snapshotCurrentPosOrder: function () {
+                const idx = this.posActiveOrderIdx || 0;
+                if (!this.posOrders[idx]) this.posOrders[idx] = { label: `Đơn ${idx + 1}`, items: [], customer: '' };
+                const custInput = document.getElementById('customerNameInput');
+                this.posOrders[idx].items = (typeof tableData !== 'undefined' && Array.isArray(tableData))
+                    ? JSON.parse(JSON.stringify(tableData))
+                    : [];
+                this.posOrders[idx].customer = custInput ? custInput.value : '';
+            },
+
+            renderPosOrderTabs: function () {
+                const wrap = document.getElementById('mobPosOrderTabs');
+                if (!wrap) return;
+                const active = this.posActiveOrderIdx || 0;
+                const canClose = this.posOrders.length > 1;
+                wrap.innerHTML = this.posOrders.map(function (o, i) {
+                    const cls = i === active ? 'mob-pos-order-tab is-active' : 'mob-pos-order-tab';
+                    const closeBtn = canClose
+                        ? `<span class="mob-pos-tab-close" role="button" tabindex="0" aria-label="Đóng ${o.label}" onclick="event.stopPropagation(); MobileApp.closePosOrderTab(${i})"><i class="fa-solid fa-xmark"></i></span>`
+                        : '';
+                    return `<button type="button" class="${cls}" role="tab" aria-selected="${i === active}" onclick="MobileApp.switchPosOrderTab(${i})"><span>${o.label}</span>${closeBtn}</button>`;
+                }).join('');
+            },
+
+            closePosOrderTab: function (idx) {
+                if (this.posOrders.length <= 1) {
+                    if (typeof showToast === 'function') showToast('Không thể đóng tab đơn hàng cuối cùng.', 'warning');
+                    return;
+                }
+                if (idx < 0 || idx >= this.posOrders.length) return;
+                this._snapshotCurrentPosOrder();
+                const items = this.posOrders[idx].items || [];
+                if (items.length > 0) {
+                    if (idx !== this.posActiveOrderIdx) {
+                        this.switchPosOrderTab(idx);
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(`⚠️ ${this.posOrders[idx].label} đang có ${items.length} sản phẩm! Vui lòng chuyển hết sản phẩm sang đơn khác hoặc Lưu đơn trước khi đóng.`, 'error');
+                    }
+                    return;
+                }
+
+                this.posOrders.splice(idx, 1);
+                if (this.posActiveOrderIdx >= this.posOrders.length) {
+                    this.posActiveOrderIdx = this.posOrders.length - 1;
+                } else if (idx < this.posActiveOrderIdx) {
+                    this.posActiveOrderIdx -= 1;
+                }
+                const target = this.posOrders[this.posActiveOrderIdx] || { items: [], customer: '' };
+                if (typeof tableData !== 'undefined' && Array.isArray(tableData)) {
+                    tableData.length = 0;
+                    if (Array.isArray(target.items)) {
+                        target.items.forEach(function (it) { tableData.push(it); });
+                    }
+                }
+                const custInput = document.getElementById('customerNameInput');
+                if (custInput) custInput.value = target.customer || '';
+                if (typeof calculateTotal === 'function') calculateTotal();
+                if (typeof renderMobileList === 'function') renderMobileList();
+                if (typeof updateMobileUIValues === 'function') updateMobileUIValues();
+                this.renderPosOrderTabs();
+            },
+
+            bindSwipeRows: function (container) {
+                if (!container) return;
+                const rows = container.querySelectorAll('.mob-swipe-row');
+                const closeOthers = function (except) {
+                    rows.forEach(function (r) {
+                        if (r !== except) r.classList.remove('is-swiped');
+                    });
+                };
+                rows.forEach(function (row) {
+                    let startX = 0;
+                    let startY = 0;
+                    let dragging = false;
+                    const track = row.querySelector('.mob-swipe-track');
+                    if (!track) return;
+
+                    const onStart = function (x, y) {
+                        startX = x;
+                        startY = y;
+                        dragging = true;
+                    };
+                    const onEnd = function (x, y) {
+                        if (!dragging) return;
+                        dragging = false;
+                        const dx = x - startX;
+                        const dy = y - startY;
+                        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 28) {
+                            if (dx < -28) {
+                                closeOthers(row);
+                                row.classList.add('is-swiped');
+                            } else if (dx > 28) {
+                                row.classList.remove('is-swiped');
+                            }
+                        }
+                    };
+
+                    track.addEventListener('touchstart', function (e) {
+                        if (e.touches && e.touches[0]) onStart(e.touches[0].clientX, e.touches[0].clientY);
+                    }, { passive: true });
+                    track.addEventListener('touchend', function (e) {
+                        if (e.changedTouches && e.changedTouches[0]) onEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+                    }, { passive: true });
+                    track.addEventListener('mousedown', function (e) {
+                        if (e.button === 0) onStart(e.clientX, e.clientY);
+                    });
+                    track.addEventListener('mouseup', function (e) {
+                        onEnd(e.clientX, e.clientY);
+                    });
+                });
+            },
+
+            togglePosAssistiveMenu: function (forceState) {
+                const overlay = document.getElementById('mobPosAssistiveMenu');
+                if (!overlay) return;
+                const next = typeof forceState === 'boolean' ? forceState : !overlay.classList.contains('is-open');
+                if (next) {
+                    this.renderPosAssistiveMenu();
+                }
+                overlay.classList.toggle('is-open', next);
+            },
+
+            renderPosAssistiveMenu: function () {
+                const grid = document.getElementById('mobPosAssistiveGrid');
+                const titleEl = document.getElementById('mobPosAssistiveTitle');
+                if (!grid) return;
+                const isRpos = Boolean(document.body && document.body.classList.contains('in-retail-pos'));
+                if (titleEl) {
+                    titleEl.textContent = isRpos ? 'Chức năng POS Retail' : 'Chức năng Báo giá & POS';
+                }
+
+                const items = isRpos
+                    ? [
+                        { id: 'rpos_catalog', icon: 'fa-solid fa-grid-2', label: 'Danh mục SP', color: '#0f766e', fn: function () { if (typeof switchRposMainTab === 'function') switchRposMainTab('catalog'); } },
+                        { id: 'rpos_customer', icon: 'fa-solid fa-user', label: 'Khách hàng', color: '#1d4ed8', fn: function () { if (typeof switchRposMobilePane === 'function') switchRposMobilePane('customer'); } },
+                        { id: 'rpos_actions', icon: 'fa-solid fa-percent', label: 'Giảm giá & Thao tác', color: '#b45309', fn: function () { if (typeof switchRposMobilePane === 'function') switchRposMobilePane('actions'); } },
+                        { id: 'rpos_hold', icon: 'fa-solid fa-pause', label: 'Lưu đơn tạm', color: '#475569', fn: function () { if (typeof rposMobileAddOrder === 'function') rposMobileAddOrder(); } },
+                        { id: 'rpos_recall', icon: 'fa-solid fa-rotate-left', label: 'Gọi lại đơn', color: '#7c3aed', fn: function () { if (typeof openRecallModal === 'function') openRecallModal(); } },
+                        { id: 'rpos_delivery', icon: 'fa-solid fa-truck-fast', label: 'Giao hàng', color: '#0284c7', fn: function () { if (typeof switchRposMainTab === 'function') switchRposMainTab('delivery'); } },
+                        { id: 'rpos_pay', icon: 'fa-solid fa-credit-card', label: 'Thanh toán', color: '#16a34a', fn: function () { if (typeof switchRposMainTab === 'function') switchRposMainTab('payments'); } },
+                        { id: 'rpos_history', icon: 'fa-solid fa-clock-rotate-left', label: 'Lịch sử GD', color: '#334155', fn: function () { if (typeof openHistoryModal === 'function') openHistoryModal(); } },
+                        { id: 'rpos_clear', icon: 'fa-solid fa-trash-can', label: 'Xóa giỏ hàng', color: '#dc2626', fn: function () { if (typeof rposMobileClearCart === 'function') rposMobileClearCart(); } },
+                        { id: 'rpos_home', icon: 'fa-solid fa-house', label: 'Về Trang chủ', color: '#1f6e3d', fn: function () { MobileApp.returnToMobileHome(); } }
+                    ]
+                    : [
+                        { id: 'pos_save_log', icon: 'fa-solid fa-book-medical', label: 'Lưu Sổ', color: '#1f6e3d', fn: function () { if (typeof saveToDailyLog === 'function') saveToDailyLog(); } },
+                        { id: 'pos_suspend', icon: 'fa-solid fa-pause', label: 'Lưu đơn hàng', color: '#d97706', fn: function () { if (typeof actionSuspendBill === 'function') actionSuspendBill(); } },
+                        { id: 'pos_recall', icon: 'fa-solid fa-rotate-left', label: 'Gọi lại đơn', color: '#7c3aed', fn: function () { if (typeof openRecallModal === 'function') openRecallModal(); } },
+                        { id: 'pos_discount', icon: 'fa-solid fa-percent', label: 'Giảm giá', color: '#e11d48', fn: function () { if (typeof openDiscountModal === 'function') openDiscountModal(); } },
+                        { id: 'pos_pdf', icon: 'fa-solid fa-file-pdf', label: 'Xuất PDF / In', color: '#dc2626', fn: function () { if (typeof openPrintModal === 'function') openPrintModal('a4'); } },
+                        { id: 'pos_excel', icon: 'fa-solid fa-file-excel', label: 'Xuất Excel', color: '#16a34a', fn: function () { if (typeof exportQuoteExcel === 'function') exportQuoteExcel(); } },
+                        { id: 'pos_image', icon: 'fa-regular fa-image', label: 'Chèn ảnh', color: '#0284c7', fn: function () { const inp = document.getElementById('imageInput'); if (inp) inp.click(); } },
+                        { id: 'pos_bulk_qty', icon: 'fa-solid fa-pen-to-square', label: 'Sửa nhanh SL', color: '#2563eb', fn: function () { if (typeof openBulkQtyModal === 'function') openBulkQtyModal(); } },
+                        { id: 'pos_batch', icon: 'fa-solid fa-list-ol', label: 'Nhập mã nhanh', color: '#0f766e', fn: function () { if (typeof openBatchModal === 'function') openBatchModal(); } },
+                        { id: 'pos_history', icon: 'fa-solid fa-clock-rotate-left', label: 'Lịch sử GD', color: '#334155', fn: function () { if (typeof openHistoryModal === 'function') openHistoryModal(); } },
+                        { id: 'pos_customer', icon: 'fa-solid fa-user', label: 'Khách hàng', color: '#0891b2', fn: function () { if (typeof openCustomerModalMobile === 'function') openCustomerModalMobile(); } },
+                        { id: 'pos_home', icon: 'fa-solid fa-house', label: 'Về Trang chủ', color: '#1f6e3d', fn: function () { MobileApp.switchTab('home'); } }
+                    ];
+
+                this._posAssistiveActions = items;
+                grid.innerHTML = items.map(function (it, idx) {
+                    return `
+                        <button type="button" class="mob-pos-assistive-item" onclick="MobileApp.runPosAssistiveAction(${idx})">
+                            <span class="mob-pos-assistive-ico" style="background: ${it.color}18; color: ${it.color};">
+                                <i class="${it.icon}"></i>
+                            </span>
+                            <span class="mob-pos-assistive-lbl">${it.label}</span>
+                        </button>
+                    `;
+                }).join('');
+            },
+
+            runPosAssistiveAction: function (idx) {
+                const items = this._posAssistiveActions || [];
+                const item = items[idx];
+                this.togglePosAssistiveMenu(false);
+                if (item && typeof item.fn === 'function') {
+                    setTimeout(item.fn, 90);
+                }
+            },
+
+            switchPosOrderTab: function (idx) {
+                if (idx < 0 || idx >= this.posOrders.length || idx === this.posActiveOrderIdx) return;
+                this._snapshotCurrentPosOrder();
+                this.posActiveOrderIdx = idx;
+                const target = this.posOrders[idx];
+                if (typeof tableData !== 'undefined' && Array.isArray(tableData)) {
+                    tableData.length = 0;
+                    if (Array.isArray(target.items)) {
+                        target.items.forEach(function (it) { tableData.push(it); });
+                    }
+                }
+                const custInput = document.getElementById('customerNameInput');
+                if (custInput) custInput.value = target.customer || '';
+                if (typeof calculateTotal === 'function') calculateTotal();
+                if (typeof renderMobileList === 'function') renderMobileList();
+                if (typeof updateMobileUIValues === 'function') updateMobileUIValues();
+                this.renderPosOrderTabs();
+            },
+
+            addPosOrderTab: function () {
+                if (this.posOrders.length >= 6) {
+                    if (typeof showToast === 'function') showToast('Tối đa 6 đơn nháp cùng lúc.', 'warning');
+                    return;
+                }
+                this._snapshotCurrentPosOrder();
+                const nextNum = this.posOrders.length + 1;
+                this.posOrders.push({ label: `Đơn ${nextNum}`, items: [], customer: '' });
+                this.switchPosOrderTab(this.posOrders.length - 1);
+            },
+
+            submitPosInlineSearch: function (val) {
+                const q = String(val || '').trim();
+                if (!q) return;
+                const inp = document.getElementById('mobPosInlineSearch');
+                if (typeof handleBatchScan === 'function') {
+                    handleBatchScan(q, inp);
+                }
+                if (inp) {
+                    inp.value = '';
+                    if (typeof focusPosScanInput === 'function') focusPosScanInput(inp);
+                }
+            },
+
+            clearPosCart: function () {
+                if (typeof tableData === 'undefined' || !Array.isArray(tableData) || tableData.length === 0) return;
+                tableData.length = 0;
+                if (typeof calculateTotal === 'function') calculateTotal();
+                if (typeof renderMobileList === 'function') renderMobileList();
+                if (typeof updateMobileUIValues === 'function') updateMobileUIValues();
+                if (typeof showToast === 'function') showToast('Đã xóa toàn bộ giỏ hàng.', 'info');
+            },
+
+            clearPosCustomer: function () {
+                const custInput = document.getElementById('customerNameInput');
+                if (custInput) custInput.value = '';
+                const mobCust = document.getElementById('mobCustomerName');
+                if (mobCust) mobCust.innerText = 'Khách lẻ';
+                if (typeof updateMobileUIValues === 'function') updateMobileUIValues();
+            },
+
+            quickActionCategory: 'all',
+            quickActionSearchQuery: '',
+
+            getQuickActionUserKey: function () {
+                if (typeof getCurrentUserKey === 'function') {
+                    const k = getCurrentUserKey();
+                    if (k) return String(k).trim().toLowerCase();
+                }
+                const raw = (typeof currentUser !== 'undefined' && currentUser) || localStorage.getItem('currentUser') || 'guest';
+                return String(raw).trim().toLowerCase() || 'guest';
+            },
+
+            getQuickActionStorageKey: function () {
+                return 'quickapp_mob_quick_actions_' + this.getQuickActionUserKey();
+            },
+
+            isQuickActionUnlocked: function (item) {
+                if (!item) return false;
+                if (item.alwaysUnlocked) return true;
+                if (item.moduleId === 'lounge') {
+                    if (typeof isUserAdmin === 'function' && isUserAdmin()) return true;
+                }
+                if (typeof isSubmoduleUnlockedForUser === 'function') {
+                    return isSubmoduleUnlockedForUser(item.moduleId, item.cardId, Boolean(item.adminOnly));
+                }
+                return !item.adminOnly;
+            },
+
+            getAllQuickActionCatalog: function () {
+                const self = this;
+                const seen = {};
+                const list = [];
+                const pushItem = function (item) {
+                    if (!item || !item.id || seen[item.id]) return;
+                    seen[item.id] = true;
+                    list.push(item);
+                };
+
+                const coreItems = [
+                    {
+                        id: 'core:lounge',
+                        title: 'Lounge Bakery',
+                        desc: 'Menu, POS, kho nguyên liệu, ATTP & SOP',
+                        icon: 'fa-solid fa-mug-hot',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'lounge',
+                        cardId: 'workspace',
+                        adminOnly: true,
+                        keywords: 'lounge bakery banh ca phe menu pos attp sop'
+                    },
+                    {
+                        id: 'core:so_3_buoc',
+                        title: 'Sổ 3 Bước',
+                        desc: 'Ghi nhận nhật ký bán hàng theo ngày',
+                        icon: 'fa-solid fa-book-open',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'sales',
+                        cardId: 'so_3_buoc',
+                        alwaysUnlocked: true,
+                        keywords: 'so 3 buoc nhat ky ban hang in so'
+                    },
+                    {
+                        id: 'core:festive',
+                        title: 'Quản lý Kho Hamper',
+                        desc: 'Đơn hàng, đặt giữ lô & hợp đồng quà Tết',
+                        icon: 'fa-solid fa-gift',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'inventory',
+                        cardId: 'hamper',
+                        adminOnly: true,
+                        keywords: 'quan ly kho hamper qua tet gio qua'
+                    },
+                    {
+                        id: 'inventory:festive_fefo',
+                        title: 'FEFO Kho Hamper',
+                        desc: 'Phân bổ lô theo đơn hàng và hạn sử dụng',
+                        icon: 'fa-solid fa-calendar-check',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'inventory',
+                        cardId: 'hamper',
+                        adminOnly: true,
+                        keywords: 'fefo kho hamper quan ly kho han su dung lot expiry'
+                    },
+                    {
+                        id: 'inventory:stock_movement',
+                        title: 'Xuất Movement CSV',
+                        desc: 'Luân chuyển hàng hóa giữa các kho',
+                        icon: 'fa-solid fa-right-left',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'inventory',
+                        cardId: 'stock_movement',
+                        adminOnly: false,
+                        keywords: 'xuat movement csv luan chuyen kho dieu chuyen'
+                    },
+                    {
+                        id: 'core:warehouse',
+                        title: 'Quản Lý Kho',
+                        desc: 'Nhập/Xuất, Tra tồn, Kiểm kê & Theo dõi đơn',
+                        icon: 'fa-solid fa-warehouse',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'inventory',
+                        cardId: 'stock_view',
+                        adminOnly: true,
+                        keywords: 'quan ly kho ton kho live nhap xuat kiem ke'
+                    },
+                    {
+                        id: 'core:history',
+                        title: 'Lịch Sử Giao Dịch',
+                        desc: 'Xem lại đơn hàng & hóa đơn đã tạo',
+                        icon: 'fa-solid fa-clock-rotate-left',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'sales',
+                        cardId: 'orders',
+                        adminOnly: true,
+                        keywords: 'lich su giao dich don hang hoa don'
+                    },
+                    {
+                        id: 'core:ai',
+                        title: 'Trợ Lý AI',
+                        desc: 'Hỏi đáp nghiệp vụ & tra cứu nhanh',
+                        icon: 'fa-solid fa-wand-magic-sparkles',
+                        category: 'featured',
+                        categoryLabel: 'Vận hành nhanh',
+                        moduleId: 'ai',
+                        cardId: 'assistant',
+                        alwaysUnlocked: true,
+                        keywords: 'tro ly ai assistant hoi dap'
+                    }
+                ];
+                coreItems.forEach(pushItem);
+
+                if (typeof HUB_MODULES_CONFIG !== 'undefined' && HUB_MODULES_CONFIG) {
+                    const moduleOrder = ['sales', 'inventory', 'purchase', 'employees', 'accounting', 'reports', 'promotions', 'settings'];
+                    moduleOrder.forEach(function (moduleId) {
+                        const mod = HUB_MODULES_CONFIG[moduleId];
+                        if (!mod || !Array.isArray(mod.cards)) return;
+                        const catLabel = mod.badge || mod.title || moduleId;
+                        mod.cards.forEach(function (card) {
+                            if (!card || !card.id || !card.title) return;
+                            const id = `${moduleId}:${card.id}`;
+                            pushItem({
+                                id: id,
+                                title: card.title,
+                                desc: card.desc || catLabel,
+                                icon: self.normalizeMobileIcon(card.icon),
+                                category: moduleId,
+                                categoryLabel: catLabel,
+                                moduleId: moduleId,
+                                cardId: card.id,
+                                adminOnly: Boolean(card.adminOnly),
+                                keywords: `${card.title} ${card.desc || ''} ${catLabel} ${moduleId} ${card.id}`
+                            });
+                        });
+                    });
+                }
+
+                return list;
+            },
+
+            getDefaultQuickActionIds: function () {
+                const self = this;
+                const catalog = this.getAllQuickActionCatalog();
+                const byId = {};
+                catalog.forEach(function (item) { byId[item.id] = item; });
+
+                const preferred = [
+                    'sales:pos',
+                    'core:lounge',
+                    'core:so_3_buoc',
+                    'core:festive',
+                    'inventory:festive_fefo',
+                    'inventory:stock_movement',
+                    'core:warehouse',
+                    'core:history',
+                    'core:ai',
+                    'sales:quotes',
+                    'inventory:released_products',
+                    'purchase:minmax_order'
+                ];
+
+                const unlocked = preferred.filter(function (id) {
+                    return byId[id] && self.isQuickActionUnlocked(byId[id]);
+                });
+                if (unlocked.length > 0) return unlocked.slice(0, 9);
+                return ['sales:pos', 'core:so_3_buoc', 'inventory:festive_fefo', 'inventory:stock_movement', 'core:ai'];
+            },
+
+            getSavedQuickActionIds: function () {
+                try {
+                    const raw = localStorage.getItem(this.getQuickActionStorageKey());
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) {
+                            let ids = parsed.filter(function (id) {
+                                return id !== 'inventory:stock_expiry';
+                            });
+                            if (ids.indexOf('inventory:festive_fefo') === -1) {
+                                ids.unshift('inventory:festive_fefo');
+                            }
+                            return ids.slice(0, 9);
+                        }
+                    }
+                } catch (_) {}
+                return this.getDefaultQuickActionIds();
+            },
+
+            saveQuickActionIds: function (ids) {
+                try {
+                    localStorage.setItem(this.getQuickActionStorageKey(), JSON.stringify(ids || []));
+                } catch (_) {}
+            },
+
+            renderQuickActions: function () {
+                const grid = document.getElementById('mobPopularGrid');
+                if (!grid) return;
+                const self = this;
+                const catalog = this.getAllQuickActionCatalog();
+                const byId = {};
+                catalog.forEach(function (item) { byId[item.id] = item; });
+
+                const savedIds = this.getSavedQuickActionIds();
+                const items = savedIds.map(function (id) { return byId[id]; }).filter(Boolean);
+
+                if (items.length === 0) {
+                    grid.innerHTML = '<div class="mob-qa-empty-grid">Chưa có thao tác nhanh nào. Nhấn nút <strong>+</strong> ở góc phải để chọn chức năng từ danh sách.</div>';
+                    return;
+                }
+
+                const escapeHtml = function (val) {
+                    return String(val == null ? '' : val).replace(/[&<>"']/g, function (ch) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+                    });
+                };
+
+                grid.innerHTML = items.map(function (item) {
+                    const unlocked = self.isQuickActionUnlocked(item);
+                    const lockHtml = unlocked ? '' : '<span class="mob-tile-lock" title="Chưa cấp quyền"><i class="fa-solid fa-lock"></i></span>';
+                    const safeTitle = escapeHtml(item.title);
+                    const safeKw = escapeHtml(item.keywords || item.title);
+                    const safeId = escapeHtml(item.id);
+                    return `
+                        <button type="button" class="mob-tile-item" data-mob-keywords="${safeKw}" aria-label="${safeTitle}" title="${safeTitle}" onclick="MobileApp.runQuickAction('${safeId}')">
+                            <div class="mob-tile-box">
+                                <i class="${escapeHtml(item.icon)}"></i>
+                                ${lockHtml}
+                            </div>
+                            <span class="mob-tile-label">${safeTitle}</span>
+                        </button>
+                    `;
+                }).join('');
+            },
+
+            runQuickAction: function (actionId) {
+                if (!this.requireMobileAuthentication()) return;
+                const catalog = this.getAllQuickActionCatalog();
+                const item = catalog.find(function (x) { return x.id === actionId; });
+                if (!item) return;
+
+                if (!this.isQuickActionUnlocked(item)) {
+                    if (typeof showToast === 'function') {
+                        showToast('🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản của bạn!', 'error');
+                    }
+                    return;
+                }
+
+                if (actionId === 'core:lounge') {
+                    this.launchDesktopModule('lounge');
+                    return;
+                }
+                if (actionId === 'core:so_3_buoc') {
+                    if (typeof openDateSelectModal === 'function') openDateSelectModal();
+                    return;
+                }
+                if (actionId === 'core:festive') {
+                    this.launchDesktopModule('festive');
+                    return;
+                }
+                if (actionId === 'inventory:festive_fefo') {
+                    this.launchDesktopModule('festive_fefo');
+                    return;
+                }
+                if (actionId === 'inventory:stock_movement') {
+                    this.launchDesktopModule('movement');
+                    return;
+                }
+                if (actionId === 'core:warehouse') {
+                    this.launchDesktopModule('warehouse');
+                    return;
+                }
+                if (actionId === 'core:history') {
+                    if (typeof openHistoryModal === 'function') openHistoryModal();
+                    return;
+                }
+                if (actionId === 'core:ai') {
+                    this.openErpModule('ai');
+                    return;
+                }
+
+                this.triggerErpSubmodule(item.moduleId, item.cardId, Boolean(item.adminOnly));
+            },
+
+            openQuickActionsPicker: function () {
+                const dialog = document.getElementById('mobQuickActionsPicker');
+                if (!dialog) return;
+                this.quickActionCategory = 'all';
+                this.quickActionSearchQuery = '';
+                const searchInput = document.getElementById('mobQuickActionSearch');
+                if (searchInput) searchInput.value = '';
+
+                this.renderQuickActionCategories();
+                this.renderQuickActionCatalog();
+
+                if (typeof dialog.showModal === 'function') {
+                    if (!dialog.open) dialog.showModal();
+                } else {
+                    dialog.setAttribute('open', 'open');
+                }
+            },
+
+            closeQuickActionsPicker: function () {
+                const dialog = document.getElementById('mobQuickActionsPicker');
+                if (!dialog) return;
+                if (typeof dialog.close === 'function' && dialog.open) {
+                    dialog.close();
+                } else {
+                    dialog.removeAttribute('open');
+                }
+            },
+
+            onQuickActionsPickerClosed: function () {
+                this.renderQuickActions();
+            },
+
+            setQuickActionCategory: function (catKey) {
+                this.quickActionCategory = catKey || 'all';
+                this.renderQuickActionCategories();
+                this.renderQuickActionCatalog();
+            },
+
+            filterQuickActionCatalog: function (query) {
+                this.quickActionSearchQuery = String(query || '').trim().toLowerCase();
+                this.renderQuickActionCatalog();
+            },
+
+            renderQuickActionCategories: function () {
+                const wrap = document.getElementById('mobQuickActionCategories');
+                if (!wrap) return;
+                const active = this.quickActionCategory || 'all';
+                const cats = [
+                    { key: 'all', label: 'Tất cả' },
+                    { key: 'featured', label: 'Vận hành nhanh' },
+                    { key: 'sales', label: 'Bán hàng' },
+                    { key: 'inventory', label: 'Kho vận' },
+                    { key: 'purchase', label: 'Mua hàng' },
+                    { key: 'employees', label: 'Nhân sự' },
+                    { key: 'accounting', label: 'Tài chính' },
+                    { key: 'reports', label: 'Báo cáo' },
+                    { key: 'promotions', label: 'Khuyến mãi' },
+                    { key: 'settings', label: 'Hệ thống' }
+                ];
+                wrap.innerHTML = cats.map(function (c) {
+                    const cls = c.key === active ? 'mob-qa-cat-pill is-active' : 'mob-qa-cat-pill';
+                    return `<button type="button" class="${cls}" role="tab" aria-selected="${c.key === active}" onclick="MobileApp.setQuickActionCategory('${c.key}')">${c.label}</button>`;
+                }).join('');
+            },
+
+            renderQuickActionCatalog: function () {
+                const container = document.getElementById('mobQuickActionCatalog');
+                const emptyEl = document.getElementById('mobQuickActionEmpty');
+                const countEl = document.getElementById('mobQuickActionCount');
+                if (!container) return;
+
+                const self = this;
+                const catalog = this.getAllQuickActionCatalog();
+                const savedIds = this.getSavedQuickActionIds();
+                const selectedSet = {};
+                savedIds.forEach(function (id) { selectedSet[id] = true; });
+
+                if (countEl) countEl.textContent = `${savedIds.length} đã chọn`;
+
+                const cat = this.quickActionCategory || 'all';
+                const q = this.quickActionSearchQuery || '';
+
+                const filtered = catalog.filter(function (item) {
+                    if (cat !== 'all' && item.category !== cat) return false;
+                    if (!q) return true;
+                    const hay = `${item.title} ${item.desc} ${item.categoryLabel} ${item.keywords}`.toLowerCase();
+                    return hay.includes(q);
+                });
+
+                if (emptyEl) emptyEl.hidden = filtered.length > 0;
+                if (filtered.length === 0) {
+                    container.innerHTML = '';
+                    return;
+                }
+
+                const escapeHtml = function (val) {
+                    return String(val == null ? '' : val).replace(/[&<>"']/g, function (ch) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+                    });
+                };
+
+                container.innerHTML = filtered.map(function (item) {
+                    const unlocked = self.isQuickActionUnlocked(item);
+                    const selected = Boolean(selectedSet[item.id]);
+                    const cls = 'mob-qa-item' + (selected ? ' is-selected' : '') + (!unlocked ? ' is-locked' : '');
+                    const toggleIcon = !unlocked
+                        ? '<i class="fa-solid fa-lock"></i>'
+                        : (selected ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-plus"></i>');
+                    const lockTag = !unlocked ? '<span class="mob-qa-item-cat text-rose-600 bg-rose-50">Chưa cấp quyền</span>' : '';
+                    const safeId = escapeHtml(item.id);
+                    return `
+                        <button type="button" class="${cls}" onclick="MobileApp.toggleQuickActionItem('${safeId}')">
+                            <div class="mob-qa-item-left">
+                                <div class="mob-qa-item-icon"><i class="${escapeHtml(item.icon)}"></i></div>
+                                <div class="mob-qa-item-info">
+                                    <div class="mob-qa-item-title">
+                                        <span>${escapeHtml(item.title)}</span>
+                                        <span class="mob-qa-item-cat">${escapeHtml(item.categoryLabel)}</span>
+                                        ${lockTag}
+                                    </div>
+                                    <div class="mob-qa-item-desc">${escapeHtml(item.desc)}</div>
+                                </div>
+                            </div>
+                            <span class="mob-qa-item-toggle" aria-hidden="true">${toggleIcon}</span>
+                        </button>
+                    `;
+                }).join('');
+            },
+
+            toggleQuickActionItem: function (actionId) {
+                const catalog = this.getAllQuickActionCatalog();
+                const item = catalog.find(function (x) { return x.id === actionId; });
+                if (!item) return;
+
+                if (!this.isQuickActionUnlocked(item)) {
+                    if (typeof showToast === 'function') {
+                        showToast('🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản của bạn!', 'error');
+                    }
+                    return;
+                }
+
+                const current = this.getSavedQuickActionIds().slice();
+                const idx = current.indexOf(actionId);
+                if (idx >= 0) {
+                    current.splice(idx, 1);
+                } else {
+                    current.push(actionId);
+                }
+                this.saveQuickActionIds(current);
+                this.renderQuickActionCatalog();
+                this.renderQuickActions();
+            },
+
+            resetQuickActions: function () {
+                try {
+                    localStorage.removeItem(this.getQuickActionStorageKey());
+                } catch (_) {}
+                this.renderQuickActionCatalog();
+                this.renderQuickActions();
+                if (typeof showToast === 'function') {
+                    showToast('Đã khôi phục danh sách thao tác nhanh mặc định.', 'success');
+                }
+            },
+
+            canOpenMobileSubmodule: function (moduleId, cardId, adminOnly) {
+                const unlocked = typeof isSubmoduleUnlockedForUser !== 'function'
+                    || isSubmoduleUnlockedForUser(moduleId, cardId, Boolean(adminOnly));
+                if (unlocked) return true;
+                if (typeof showToast === 'function') {
+                    showToast('🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản của bạn!', 'error');
+                }
+                return false;
+            },
+
             openAlerts: function () {
                 if (window.ERPNotificationCenter && typeof window.ERPNotificationCenter.togglePanel === 'function') {
                     window.ERPNotificationCenter.togglePanel();
@@ -197,9 +1622,83 @@
             },
 
             launchDesktopModule: function (modKey) {
+                if (!this.requireMobileAuthentication()) return;
                 if (modKey === 'warehouse') {
                     this.showShell();
                     this.switchTab('warehouse');
+                    return;
+                }
+
+                if (modKey === 'lounge') {
+                    if (typeof openModule !== 'function') {
+                        if (typeof showToast === 'function') {
+                            showToast('Không thể mở phân hệ Lounge lúc này. Vui lòng tải lại ứng dụng.', 'error');
+                        }
+                        return;
+                    }
+
+                    openModule('lounge');
+                    const loungeLayer = document.getElementById('loungeWorkspaceLayer');
+                    if (loungeLayer && loungeLayer.style.display === 'flex') {
+                        this.hideShell();
+                        const loungeBackPill = document.getElementById('mobBackToHomePill');
+                        if (loungeBackPill && isMobileFlowEnabled()) {
+                            loungeBackPill.style.display = 'inline-flex';
+                        }
+                    }
+                    return;
+                }
+
+                if (modKey === 'retailpos') {
+                    if (typeof openModule !== 'function') {
+                        if (typeof showToast === 'function') {
+                            showToast('Không thể mở POS bán lẻ lúc này. Vui lòng tải lại ứng dụng.', 'error');
+                        }
+                        return;
+                    }
+
+                    openModule('retailpos');
+                    const retailPosLayer = document.getElementById('retailPosLayer');
+                    if (retailPosLayer && isMobileFlowEnabled()) {
+                        if (typeof window.switchRposMobilePane === 'function') {
+                            window.switchRposMobilePane('cart');
+                        } else {
+                            retailPosLayer.setAttribute('data-mobile-pane', 'cart');
+                        }
+                    }
+                    if (retailPosLayer && retailPosLayer.style.display === 'flex') {
+                        this.hideShell();
+                        const retailPosBackPill = document.getElementById('mobBackToHomePill');
+                        if (retailPosBackPill && isMobileFlowEnabled()) retailPosBackPill.style.display = 'none';
+                    }
+                    return;
+                }
+
+                if (modKey === 'festive' && !this.canOpenMobileSubmodule('inventory', 'hamper', true)) {
+                    return;
+                }
+
+                if (modKey === 'expiry') {
+                    this.openMobileFefoWorkspace();
+                    return;
+                }
+                if (modKey === 'festive_fefo') {
+                    if (!this.canOpenMobileSubmodule('inventory', 'hamper', true)) return;
+                    this.hideShell();
+                    if (typeof openFestiveWarehouseWorkspace === 'function') {
+                        openFestiveWarehouseWorkspace();
+                    }
+                    if (typeof launchFestiveWarehouseAction === 'function') {
+                        const selectedStore = String(window.currentUserStore || localStorage.getItem('currentStore') || '').trim().toUpperCase();
+                        const selectedWarehouse = selectedStore === 'ALL'
+                            ? 'ALL'
+                            : String((this.authorizedWarehouses.find(store => store.code === selectedStore) || {}).festiveWarehouse || '').trim().toUpperCase();
+                        launchFestiveWarehouseAction('FEFO', selectedWarehouse || 'ALL');
+                    } else if (typeof openFefoOrderModal === 'function') {
+                        openFefoOrderModal('ALL');
+                    } else if (typeof showToast === 'function') {
+                        showToast('Không tìm thấy màn hình phân bổ FEFO Kho Hamper.', 'error');
+                    }
                     return;
                 }
 
@@ -219,24 +1718,19 @@
                         fw.style.display = 'block';
                     }
                 } else if (modKey === 'movement') {
-                    if (typeof openMovementModal === 'function') {
-                        openMovementModal();
+                    if (backPill && isMobileFlowEnabled()) backPill.style.display = 'none';
+                    if (typeof openMovementWorkspace === 'function') {
+                        openMovementWorkspace();
                     } else if (typeof openModule === 'function') {
                         openModule('movement');
                     }
-                } else if (modKey === 'expiry') {
-                    if (typeof openExpiryControlWorkspace === 'function') {
-                        openExpiryControlWorkspace();
-                    } else if (typeof openModule === 'function') {
-                        openModule('expiry');
-                    }
-                } else if (modKey === 'retailpos' && typeof openModule === 'function') {
-                    openModule('retailpos');
                 }
             },
 
             openErpModule: function (moduleId) {
+                if (!this.requireMobileAuthentication()) return;
                 if (moduleId === 'employees') {
+                    if (!this.canOpenMobileSubmodule('employees', 'user_list', true)) return;
                     this.showShell();
                     this.switchTab('employees');
                     return;
@@ -246,6 +1740,11 @@
                     this.syncSalesLocks();
                     this.showShell();
                     this.switchTab('sales');
+                    return;
+                }
+
+                if (moduleId === 'lounge') {
+                    this.launchDesktopModule('lounge');
                     return;
                 }
 
@@ -286,7 +1785,10 @@
                     'fa-arrow-down-to-bracket': 'fa-solid fa-download',
                     'fa-file-invoice-dollar': 'fa-solid fa-file-invoice-dollar',
                     'fa-shield-halved': 'fa-solid fa-user-shield',
-                    'fa-grid-2': 'fa-solid fa-table-cells-large'
+                    'fa-grid-2': 'fa-solid fa-table-cells-large',
+                    'fa-boxes-packing': 'fa-solid fa-boxes-stacked',
+                    'fa-money-bill-transfer': 'fa-solid fa-money-bill-wave',
+                    'fa-ranking-star': 'fa-solid fa-trophy'
                 };
                 let out = raw;
                 Object.keys(map).forEach(function (k) {
@@ -313,12 +1815,23 @@
                 const titleEl = document.getElementById('mobErpHeroTitle');
                 const descEl = document.getElementById('mobErpHeroDesc');
                 const iconEl = document.getElementById('mobErpHeroIcon');
-                const actionsEl = document.getElementById('mobErpHeroActions');
                 const searchEl = document.getElementById('mobErpSearchInput');
                 const countEl = document.getElementById('mobErpCardCount');
                 const gridEl = document.getElementById('mobErpGrid');
+                const escapeHtml = function (value) {
+                    return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+                    });
+                };
 
                 if (searchEl) searchEl.value = '';
+                if (!mod || typeof mod !== 'object') {
+                    if (countEl) countEl.textContent = '0 chức năng';
+                    if (gridEl) {
+                        gridEl.innerHTML = '<div class="mob-emp-card text-center text-xs text-slate-500 py-6">Không tải được cấu hình phân hệ.</div>';
+                    }
+                    return;
+                }
                 if (badgeEl) badgeEl.textContent = mod.badge || mod.title;
                 if (kickerEl) kickerEl.textContent = mod.badge || 'Phân hệ ERP';
                 if (titleEl) titleEl.textContent = mod.title || 'Nghiệp vụ hệ thống';
@@ -337,18 +1850,14 @@
                 };
                 if (iconEl) iconEl.className = `${iconMap[moduleId] || 'fa-solid fa-layer-group'} mob-hero-decor-icon`;
 
-                const cards = Array.isArray(mod.cards) ? mod.cards : [];
+                const cards = Array.isArray(mod.cards)
+                    ? mod.cards.filter(function (card) {
+                        return card && typeof card === 'object'
+                            && typeof card.id === 'string'
+                            && typeof card.title === 'string';
+                    })
+                    : [];
                 if (countEl) countEl.textContent = `${cards.length} chức năng`;
-
-                if (actionsEl) {
-                    const topTwo = cards.slice(0, 2);
-                    actionsEl.innerHTML = topTwo.map(function (c, idx) {
-                        const cls = idx === 0 ? 'mob-hero-btn-primary' : 'mob-hero-btn-secondary';
-                        const safeTitle = String(c.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                        const ic = window.MobileApp.normalizeMobileIcon(c.icon);
-                        return `<button type="button" class="${cls}" onclick="MobileApp.triggerErpSubmodule('${moduleId}', '${c.id}', ${Boolean(c.adminOnly)})"><i class="${ic}"></i> <span class="truncate">${safeTitle}</span></button>`;
-                    }).join('');
-                }
 
                 if (gridEl) {
                     gridEl.innerHTML = cards.map(function (c) {
@@ -356,10 +1865,10 @@
                             ? isSubmoduleUnlockedForUser(moduleId, c.id, Boolean(c.adminOnly))
                             : true;
                         const lockHtml = unlocked ? '' : '<span class="mob-tile-lock"><i class="fa-solid fa-lock"></i></span>';
-                        const safeTitle = String(c.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const safeTitle = escapeHtml(c.title);
                         const ic = window.MobileApp.normalizeMobileIcon(c.icon);
                         return `
-                            <button type="button" class="mob-tile-item" onclick="MobileApp.triggerErpSubmodule('${moduleId}', '${c.id}', ${Boolean(c.adminOnly)})">
+                            <button type="button" class="mob-tile-item" aria-label="${safeTitle}" title="${safeTitle}" onclick="MobileApp.triggerErpSubmodule('${moduleId}', '${c.id}', ${Boolean(c.adminOnly)})">
                                 <div class="mob-tile-box">
                                     <i class="${ic}"></i>
                                     ${lockHtml}
@@ -367,7 +1876,7 @@
                                 <span class="mob-tile-label">${safeTitle}</span>
                             </button>
                         `;
-                    }).join('');
+                    }).join('') || '<div class="mob-emp-card text-center text-xs text-slate-500 py-6">Chưa có chức năng khả dụng trong phân hệ này.</div>';
                 }
             },
 
@@ -395,26 +1904,469 @@
             },
 
             triggerErpSubmodule: function (moduleId, cardId, adminOnly) {
+                if (!this.requireMobileAuthentication()) return;
+                if (moduleId === 'inventory' && cardId === 'stock_expiry') {
+                    if (!this.canOpenMobileSubmodule(moduleId, cardId, adminOnly)) return;
+                    this.openMobileFefoWorkspace();
+                    return;
+                }
+
+                if (moduleId === 'sales' && cardId === 'pos') {
+                    if (!this.canOpenMobileSubmodule(moduleId, cardId, adminOnly)) return;
+                    this.showShell();
+                    this.switchTab('pos');
+                    return;
+                }
+
+                if (moduleId === 'sales' && cardId === 'retailpos') {
+                    this.launchDesktopModule('retailpos');
+                    return;
+                }
+
                 if (moduleId === 'sales' && cardId !== 'pos' && cardId !== 'retailpos') {
-                    const unlocked = typeof isSubmoduleUnlockedForUser === 'function'
-                        ? isSubmoduleUnlockedForUser('sales', cardId, Boolean(adminOnly))
-                        : true;
-                    if (!unlocked) {
-                        if (typeof showToast === 'function') {
-                            showToast('🔒 Chức năng này chưa được Quản trị viên mở khóa cho tài khoản của bạn!', 'error');
-                        }
-                        return;
-                    }
+                    if (!this.canOpenMobileSubmodule(moduleId, cardId, adminOnly)) return;
                     this.openSalesSubmodule(cardId);
                     return;
                 }
 
-                if (typeof handleSubModuleClick === 'function') {
-                    const ok = handleSubModuleClick(moduleId, cardId, adminOnly);
-                    if (ok !== false && isMobileFlowEnabled()) {
-                        const backPill = document.getElementById('mobBackToHomePill');
-                        if (backPill) backPill.style.display = 'inline-flex';
+                if (typeof window.handleSubModuleClick !== 'function') {
+                    if (typeof showToast === 'function') {
+                        showToast('Chức năng đang tải chưa sẵn sàng. Vui lòng thử lại.', 'warning');
                     }
+                    return;
+                }
+                const ok = window.handleSubModuleClick(moduleId, cardId, adminOnly);
+                if (ok !== false && isMobileFlowEnabled()) {
+                    const backPill = document.getElementById('mobBackToHomePill');
+                    if (backPill) backPill.style.display = 'inline-flex';
+                }
+            },
+
+            // =========================================================================
+            // NATIVE MOBILE FEFO & EXPIRY CONTROL CONTROLLER (#mobTabExpiry)
+            // =========================================================================
+            mobFefoBatches: [],
+            mobFefoStores: [],
+            mobFefoStatus: 'ALL',
+            mobFefoLoading: false,
+            mobFefoError: '',
+            mobFefoHooked: false,
+            mobFefoReturnTab: 'home',
+
+            openMobileFefoWorkspace: function () {
+                if (!this.requireMobileAuthentication()) return;
+                const activePanel = document.querySelector('#mobileShellLayer .mob-tab-panel.is-active');
+                if (activePanel && activePanel.id && activePanel.id !== 'mobTabExpiry') {
+                    const reverseMap = {
+                        mobTabHome: 'home',
+                        mobTabPos: 'pos',
+                        mobTabOps: 'ops',
+                        mobTabWarehouse: 'warehouse',
+                        mobTabErpModule: 'erp',
+                        mobTabAccount: 'account'
+                    };
+                    this.mobFefoReturnTab = reverseMap[activePanel.id] || 'home';
+                }
+                const desktopWs = document.getElementById('expiryMainWorkspace');
+                if (desktopWs) {
+                    desktopWs.classList.add('hidden');
+                    desktopWs.style.display = 'none';
+                }
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
+
+                this.showShell();
+                this.switchTab('expiry');
+                this.hookMobileFefoSync();
+
+                if (typeof window.initExpiryWarehouseConfig === 'function') {
+                    try { window.initExpiryWarehouseConfig(true); } catch (e) {}
+                }
+                this.loadMobileFefoData(false);
+            },
+
+            closeMobileFefoWorkspace: function () {
+                this.switchTab(this.mobFefoReturnTab || 'home');
+            },
+
+            hookMobileFefoSync: function () {
+                if (this.mobFefoHooked) return;
+                this.mobFefoHooked = true;
+                const self = this;
+                if (typeof window.renderExpiryTable === 'function') {
+                    const origRender = window.renderExpiryTable;
+                    window.renderExpiryTable = function () {
+                        const res = origRender.apply(this, arguments);
+                        const panel = document.getElementById('mobTabExpiry');
+                        if (panel && panel.classList.contains('is-active') && !self._mobFefoReloadTimer) {
+                            self._mobFefoReloadTimer = setTimeout(function () {
+                                self._mobFefoReloadTimer = null;
+                                self.loadMobileFefoData(false);
+                            }, 250);
+                        }
+                        return res;
+                    };
+                }
+            },
+
+            loadMobileFefoData: function (showFeedback) {
+                const self = this;
+                const icon = document.getElementById('mobFefoReloadIcon');
+                if (icon) icon.classList.add('fa-spin');
+                this.mobFefoLoading = true;
+                this.mobFefoError = '';
+                this.renderMobileFefoList();
+
+                const branchEl = document.getElementById('mobFefoBranchFilter');
+                const branchVal = branchEl ? (branchEl.value || 'ALL') : 'ALL';
+                const token = sessionStorage.getItem('purchaseSession') || '';
+
+                if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+                    this.mobFefoLoading = false;
+                    this.mobFefoError = 'Không có phiên đăng nhập hoặc kết nối Google Apps Script.';
+                    if (icon) icon.classList.remove('fa-spin');
+                    this.populateMobileFefoFilters();
+                    this.renderMobileFefoList();
+                    return;
+                }
+
+                google.script.run
+                    .withSuccessHandler(function (res) {
+                        self.mobFefoLoading = false;
+                        if (icon) icon.classList.remove('fa-spin');
+                        if (!res || !res.success) {
+                            self.mobFefoError = (res && res.message) || 'Không tải được dữ liệu FEFO.';
+                            if (typeof showToast === 'function') {
+                                showToast((res && res.message) || 'Không tải được dữ liệu FEFO.', 'error');
+                            }
+                            self.mobFefoBatches = [];
+                            self.renderMobileFefoList();
+                            return;
+                        }
+                        self.mobFefoError = '';
+                        self.mobFefoBatches = Array.isArray(res.batches) ? res.batches : [];
+                        if (Array.isArray(res.stores) && res.stores.length > 0) {
+                            self.mobFefoStores = res.stores.map(function (s) {
+                                return {
+                                    code: s.code || s.dept || '',
+                                    name: s.name || s.label || s.code || '',
+                                    fullName: s.fullName || s.label || ((s.name || s.code) + ' (' + (s.code || '') + ')'),
+                                    festiveWarehouse: s.festiveWarehouse || s.warehouse || s.wh || s.code || s.dept || ''
+                                };
+                            });
+                        }
+                        self.populateMobileFefoFilters();
+                        self.renderMobileFefoList();
+                        if (showFeedback && typeof showToast === 'function') {
+                            showToast('Đã nạp ' + self.mobFefoBatches.length + ' lô hàng FEFO.', 'success');
+                        }
+                    })
+                    .withFailureHandler(function (err) {
+                        self.mobFefoLoading = false;
+                        self.mobFefoError = err && err.message ? err.message : String(err || 'Lỗi kết nối dữ liệu FEFO.');
+                        self.mobFefoBatches = [];
+                        if (icon) icon.classList.remove('fa-spin');
+                        if (typeof showToast === 'function') {
+                            showToast('Lỗi tải dữ liệu FEFO: ' + (err && err.message ? err.message : err), 'error');
+                        }
+                        self.renderMobileFefoList();
+                    })
+                    .getFefoBatchesData(token, branchVal);
+            },
+
+            populateMobileFefoFilters: function () {
+                const branchSelect = document.getElementById('mobFefoBranchFilter');
+                if (branchSelect) {
+                    const prev = branchSelect.value || 'ALL';
+                    const stores = this.mobFefoStores.length > 0
+                        ? this.mobFefoStores
+                        : (Array.isArray(window.MASTER_CONFIG_WAREHOUSE_STORES) ? window.MASTER_CONFIG_WAREHOUSE_STORES : []);
+                    let html = '<option value="ALL">Tất cả các kho (Toàn hệ thống)</option>';
+                    stores.forEach(function (s) {
+                        const code = String(s.festiveWarehouse || s.warehouse || s.wh || s.code || s.dept || '').trim();
+                        if (!code) return;
+                        const label = s.fullName || s.label || s.name || code;
+                        html += '<option value="' + MobileApp.escapeHtml(code) + '">' + MobileApp.escapeHtml(label) + '</option>';
+                    });
+                    branchSelect.innerHTML = html;
+                    branchSelect.value = prev;
+                    if (!branchSelect.value) branchSelect.value = 'ALL';
+                }
+
+                const supSelect = document.getElementById('mobFefoSupplierFilter');
+                if (supSelect) {
+                    const prevSup = supSelect.value || 'ALL';
+                    const seen = {};
+                    const suppliers = [];
+                    this.mobFefoBatches.forEach(function (b) {
+                        const sup = String(b && b.supplier || '').trim();
+                        if (sup && !seen[sup]) {
+                            seen[sup] = true;
+                            suppliers.push(sup);
+                        }
+                    });
+                    suppliers.sort();
+                    let sHtml = '<option value="ALL">Tất cả NCC</option>';
+                    suppliers.forEach(function (sup) {
+                        sHtml += '<option value="' + MobileApp.escapeHtml(sup) + '">' + MobileApp.escapeHtml(sup) + '</option>';
+                    });
+                    supSelect.innerHTML = sHtml;
+                    supSelect.value = prevSup;
+                    if (!supSelect.value) supSelect.value = 'ALL';
+                }
+            },
+
+            onMobileFefoBranchChange: function (val) {
+                const desktopBranch = document.getElementById('expiryFilterBranch');
+                if (desktopBranch) desktopBranch.value = val || 'ALL';
+                this.loadMobileFefoData(false);
+            },
+
+            setMobileFefoStatus: function (status) {
+                this.mobFefoStatus = status || 'ALL';
+                const sel = document.getElementById('mobFefoStatusSelect');
+                if (sel && sel.value !== this.mobFefoStatus) sel.value = this.mobFefoStatus;
+                this.renderMobileFefoList();
+            },
+
+            calcMobileFefoDays: function (expDateStr) {
+                if (!expDateStr) return 9999;
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                const exp = new Date(expDateStr);
+                if (isNaN(exp.getTime())) return 9999;
+                exp.setHours(0, 0, 0, 0);
+                return Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+            },
+
+            isMobileFefoAuditDue: function (batch) {
+                if (!batch || !batch.lastAuditDate) return true;
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                const last = new Date(batch.lastAuditDate);
+                if (isNaN(last.getTime())) return true;
+                last.setHours(0, 0, 0, 0);
+                return Math.ceil((today.getTime() - last.getTime()) / (1000 * 60 * 60 * 24)) > 7;
+            },
+
+            formatMobileFefoDate: function (dStr) {
+                if (!dStr) return '--';
+                const p = String(dStr).split('-');
+                return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : String(dStr);
+            },
+
+            renderMobileFefoList: function () {
+                const body = document.getElementById('mobFefoListBody');
+                if (!body) return;
+
+                if (this.mobFefoLoading) {
+                    body.innerHTML = '<div class="mob-fefo-empty"><i class="fa-solid fa-spinner fa-spin text-2xl text-[#1f6e3d] mb-2"></i><div class="text-xs font-bold text-slate-600">Đang tải danh sách lô hàng FEFO...</div></div>';
+                    return;
+                }
+                if (this.mobFefoError) {
+                    body.innerHTML = '<div class="mob-fefo-empty"><i class="fa-solid fa-triangle-exclamation text-2xl text-rose-600 mb-2"></i><div class="text-xs font-bold text-rose-700">Không thể tải dữ liệu FEFO</div><div class="text-[11px] text-slate-500 mt-1">' + this.escapeHtml(this.mobFefoError) + '</div></div>';
+                    return;
+                }
+
+                const branchVal = (document.getElementById('mobFefoBranchFilter') || {}).value || 'ALL';
+                const catVal = (document.getElementById('mobFefoCategoryFilter') || {}).value || 'ALL';
+                const supVal = (document.getElementById('mobFefoSupplierFilter') || {}).value || 'ALL';
+                const q = String((document.getElementById('mobFefoBarcodeInput') || document.getElementById('mobFefoSearchInput') || {}).value || '').trim().toLowerCase();
+
+                let cExpired = 0, cCritical = 0, cWarning = 0, cSafe = 0, cAudit = 0, valExpired = 0;
+                const self = this;
+
+                const enriched = this.mobFefoBatches.map(function (b) {
+                    const days = self.calcMobileFefoDays(b.expDate);
+                    const auditDue = self.isMobileFefoAuditDue(b);
+                    let status = 'SAFE';
+                    let statusLabel = 'An toàn';
+                    let badgeCls = 'is-safe';
+                    let daysText = 'Còn ' + days + ' ngày';
+                    if (days < 0) {
+                        status = 'EXPIRED';
+                        statusLabel = 'Đã hết hạn';
+                        badgeCls = 'is-expired';
+                        daysText = 'Quá hạn ' + Math.abs(days) + ' ngày';
+                    } else if (days <= 30) {
+                        status = 'CRITICAL';
+                        statusLabel = 'Cận date ≤30d';
+                        badgeCls = 'is-critical';
+                    } else if (days <= 60) {
+                        status = 'WARNING';
+                        statusLabel = 'Cảnh báo 31-60d';
+                        badgeCls = 'is-warning';
+                    }
+                    return { batch: b, days: days, status: status, statusLabel: statusLabel, badgeCls: badgeCls, daysText: daysText, auditDue: auditDue };
+                });
+
+                const branchScoped = enriched.filter(function (item) {
+                    if (branchVal === 'ALL') return true;
+                    return String(item.batch.branch || '').toUpperCase() === String(branchVal).toUpperCase();
+                });
+
+                branchScoped.forEach(function (item) {
+                    if (item.status === 'EXPIRED') {
+                        cExpired++;
+                        valExpired += (Number(item.batch.quantity) || 0) * (Number(item.batch.price) || 0);
+                    } else if (item.status === 'CRITICAL') cCritical++;
+                    else if (item.status === 'WARNING') cWarning++;
+                    else cSafe++;
+                    if (item.auditDue) cAudit++;
+                });
+
+                const setTxt = function (id, txt) {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = txt;
+                };
+                setTxt('mobFefoKpiExpired', cExpired);
+                setTxt('mobFefoValExpired', Math.round(valExpired).toLocaleString('vi-VN') + ' đ');
+                setTxt('mobFefoKpiCritical', cCritical);
+                setTxt('mobFefoKpiWarning', cWarning);
+                setTxt('mobFefoKpiSafe', cSafe);
+                setTxt('mobFefoKpiAudit', cAudit);
+
+                setTxt('mobFefoTabAll', branchScoped.length);
+                setTxt('mobFefoTabExpired', cExpired);
+                setTxt('mobFefoTabCritical', cCritical);
+                setTxt('mobFefoTabWarning', cWarning);
+                setTxt('mobFefoTabSafe', cSafe);
+                setTxt('mobFefoTabAudit', cAudit);
+
+                const summaryEl = document.getElementById('mobFefoSummaryText');
+                if (summaryEl) {
+                    if (cExpired > 0) summaryEl.textContent = 'Cảnh báo: ' + cExpired + ' lô hết hạn, ' + cCritical + ' lô cận date ≤30d';
+                    else if (cCritical > 0) summaryEl.textContent = cCritical + ' lô cận date ≤30d cần ưu tiên xuất FEFO';
+                    else summaryEl.textContent = 'Tổng ' + branchScoped.length + ' lô đang theo dõi chuẩn FEFO';
+                }
+
+                const filtered = branchScoped.filter(function (item) {
+                    const b = item.batch;
+                    if (self.mobFefoStatus === 'AUDIT_DUE') {
+                        if (!item.auditDue) return false;
+                    } else if (self.mobFefoStatus !== 'ALL') {
+                        if (item.status !== self.mobFefoStatus) return false;
+                    }
+                    if (catVal !== 'ALL' && String(b.category || '') !== catVal) return false;
+                    if (supVal !== 'ALL' && String(b.supplier || '') !== supVal) return false;
+                    if (q) {
+                        const hay = [b.sku, b.barcode, b.name, b.lot, b.supplier, b.location, b.branch].join(' ').toLowerCase();
+                        if (hay.indexOf(q) === -1) return false;
+                    }
+                    return true;
+                });
+
+                filtered.sort(function (a, b) { return a.days - b.days; });
+                setTxt('mobFefoCountBadge', filtered.length + ' lô');
+
+                if (filtered.length === 0) {
+                    body.innerHTML = '<div class="mob-fefo-empty"><div class="w-12 h-12 rounded-2xl bg-[#eff5f0] text-[#1f6e3d] flex items-center justify-center text-xl mx-auto mb-2"><i class="fa-solid fa-boxes-packing"></i></div><div class="text-xs font-bold text-slate-700">Chưa có lô hàng nào phù hợp</div><div class="text-[11px] text-slate-400 mt-1">Nhấn "+ Nhập lô" hoặc "Import CSV" để thêm số lô &amp; HSD</div></div>';
+                    return;
+                }
+
+                const esc = function (v) { return self.escapeHtml(v == null ? '' : String(v)); };
+                const html = filtered.map(function (item) {
+                    const b = item.batch;
+                    const safeId = esc(b.id).replace(/'/g, "\\'");
+                    const safeSku = esc(b.sku).replace(/'/g, "\\'");
+                    const priceText = (Number(b.price) || 0).toLocaleString('vi-VN') + ' đ';
+                    return '' +
+                        '<article class="mob-fefo-batch-card ' + item.badgeCls + '">' +
+                            '<div class="flex items-start justify-between gap-2">' +
+                                '<div class="min-w-0">' +
+                                    '<button type="button" onclick="MobileApp.openMobileFefoQuickScan(\'' + safeSku + '\')" class="font-mono text-xs font-black text-[#1f6e3d] bg-[#eff5f0] px-2 py-0.5 rounded-md border border-[#d6e7da] cursor-pointer">' + esc(b.sku || '--') + '</button>' +
+                                    (b.barcode ? '<span class="ml-1.5 font-mono text-[10px] text-slate-400">' + esc(b.barcode) + '</span>' : '') +
+                                '</div>' +
+                                '<span class="mob-fefo-status-pill ' + item.badgeCls + '">' + esc(item.statusLabel) + '</span>' +
+                            '</div>' +
+                            '<div class="mt-2">' +
+                                '<div class="text-[13.5px] font-extrabold text-slate-900 leading-snug">' + esc(b.name || 'Chưa rõ tên') + '</div>' +
+                                '<div class="text-[11px] text-slate-500 mt-0.5">' + esc(b.unit || 'Cái') + ' • ' + priceText + (b.category ? ' • ' + esc(b.category) : '') + '</div>' +
+                            '</div>' +
+                            '<div class="mob-fefo-meta-grid">' +
+                                '<div><span>Số lô</span><b class="font-mono">' + esc(b.lot || '--') + '</b></div>' +
+                                '<div><span>Tồn kho</span><b class="font-mono text-[#1f6e3d]">' + esc(b.quantity) + '</b></div>' +
+                                '<div><span>Hạn dùng (HSD)</span><b class="font-mono">' + esc(self.formatMobileFefoDate(b.expDate)) + '</b></div>' +
+                                '<div><span>Thời hạn</span><b class="mob-fefo-days ' + item.badgeCls + '">' + esc(item.daysText) + '</b></div>' +
+                                '<div><span>Kho &amp; Kệ</span><b>' + esc(b.branch || '--') + (b.location ? ' • ' + esc(b.location) : '') + '</b></div>' +
+                                '<div><span>Kiểm kê</span><b>' + (item.auditDue ? '<span class="text-purple-700">Cần kiểm kê</span>' : esc(self.formatMobileFefoDate(b.lastAuditDate))) + '</b></div>' +
+                            '</div>' +
+                            (b.supplier ? '<div class="text-[11px] text-slate-500 mt-1.5 truncate"><i class="fa-solid fa-truck text-[10px] mr-1 text-slate-400"></i>NCC: <b class="text-slate-700">' + esc(b.supplier) + '</b></div>' : '') +
+                            '<div class="mob-fefo-actions">' +
+                                '<button type="button" onclick="MobileApp.openMobileFefoAudit(\'' + safeId + '\')" class="text-purple-700"><i class="fa-solid fa-clipboard-check"></i><span>Kiểm kê</span></button>' +
+                                '<button type="button" onclick="MobileApp.openMobileFefoEntry(\'' + safeId + '\')" class="text-amber-700"><i class="fa-solid fa-pen-to-square"></i><span>Sửa</span></button>' +
+                                '<button type="button" onclick="MobileApp.openMobileFefoAction(\'' + safeId + '\')" class="text-rose-700"><i class="fa-solid fa-bolt"></i><span>Xử lý</span></button>' +
+                                '<button type="button" onclick="MobileApp.deleteMobileFefoBatch(\'' + safeId + '\')" class="text-slate-500"><i class="fa-regular fa-trash-can"></i><span>Xóa</span></button>' +
+                            '</div>' +
+                        '</article>';
+                }).join('');
+
+                body.innerHTML = html;
+            },
+
+            handleMobileFefoScan: function (code) {
+                const clean = String(code || '').trim();
+                if (!clean) return;
+                if (typeof window.handleExpiryEnterScan === 'function') {
+                    window.handleExpiryEnterScan(clean);
+                } else {
+                    const search = document.getElementById('mobFefoSearchInput');
+                    if (search) {
+                        search.value = clean;
+                        this.renderMobileFefoList();
+                    }
+                }
+            },
+
+            startMobileFefoCamera: function () {
+                if (typeof window.startExpiryCameraScanner === 'function') {
+                    window.startExpiryCameraScanner();
+                } else if (typeof showToast === 'function') {
+                    showToast('Camera quét mã chưa sẵn sàng.', 'warning');
+                }
+            },
+
+            openMobileFefoEntry: function (batchId) {
+                if (typeof window.openExpiryEntryModal === 'function') {
+                    window.openExpiryEntryModal(batchId || null);
+                }
+            },
+
+            openMobileFefoQuickScan: function (sku) {
+                if (sku && typeof window.openExpiryQuickScanForSku === 'function') {
+                    window.openExpiryQuickScanForSku(sku);
+                } else if (typeof window.openExpiryQuickScanModal === 'function') {
+                    window.openExpiryQuickScanModal();
+                }
+            },
+
+            openMobileFefoAudit: function (batchId) {
+                if (typeof window.openExpiryAuditModal === 'function') {
+                    window.openExpiryAuditModal(batchId);
+                }
+            },
+
+            openMobileFefoAction: function (batchId) {
+                if (typeof window.openExpiryActionModal === 'function') {
+                    window.openExpiryActionModal(batchId);
+                }
+            },
+
+            openMobileFefoCsvImport: function () {
+                if (typeof window.openExpiryCsvImportModal === 'function') {
+                    window.openExpiryCsvImportModal();
+                }
+            },
+
+            exportMobileFefoExcel: function () {
+                if (typeof window.exportExpiryReportExcel === 'function') {
+                    window.exportExpiryReportExcel();
+                }
+            },
+
+            deleteMobileFefoBatch: function (batchId) {
+                if (typeof window.deleteExpiryBatch === 'function') {
+                    window.deleteExpiryBatch(batchId);
                 }
             },
 
@@ -424,10 +2376,6 @@
                 this.currentSalesSubTab = subKey || 'quotes';
                 this.showShell();
                 this.switchTab('salesDetail');
-
-                document.querySelectorAll('#mobSalesPills .mob-emp-pill').forEach(function (btn) {
-                    btn.classList.toggle('active', btn.getAttribute('data-sales-sub') === subKey);
-                });
 
                 this.renderMobileSalesDetail(subKey);
             },
@@ -439,6 +2387,28 @@
                         const backPill = document.getElementById('mobBackToHomePill');
                         if (backPill) backPill.style.display = 'inline-flex';
                     }
+                }
+            },
+
+            launchSalesCreateForm: function (cardId, adminOnly, openerName) {
+                if (!this.canOpenMobileSubmodule('sales', cardId, Boolean(adminOnly))) return;
+                const self = this;
+                const run = function () {
+                    const opener = window[openerName];
+                    if (typeof opener !== 'function') {
+                        if (typeof showToast === 'function') {
+                            showToast('Biểu mẫu chưa sẵn sàng. Vui lòng tải lại ứng dụng.', 'error');
+                        }
+                        return;
+                    }
+                    opener();
+                    const backPill = document.getElementById('mobBackToHomePill');
+                    if (backPill && isMobileFlowEnabled()) backPill.style.display = 'none';
+                };
+                if (typeof window.ensureModalLoaded === 'function') {
+                    window.ensureModalLoaded('modal_sales', run);
+                } else {
+                    run();
                 }
             },
 
@@ -485,10 +2455,10 @@
 
                 const meta = {
                     quotes: { title: 'Báo Giá Khách Hàng', kicker: 'Báo giá & In PDF', icon: 'fa-regular fa-file-lines', desc: 'Tạo, quản lý và xuất báo giá nhanh gửi khách hàng.', admin: false, modalId: null },
-                    customers: { title: 'Khách Hàng & Đối Tác B2B', kicker: 'CRM & Loyalty', icon: 'fa-solid fa-users', desc: 'Danh sách khách hàng VIP, doanh nghiệp B2B, hạn mức tín dụng & công nợ 131.', admin: true, createFn: "openSalesModal('salesAddCustomerModal')" },
-                    contracts: { title: 'Hợp Đồng Bán Hàng', kicker: 'Ký kết & Theo dõi', icon: 'fa-solid fa-layer-group', desc: 'Quản lý tiến độ hợp đồng thương mại, thời hạn giao hàng & thanh toán.', admin: true, createFn: "openSalesModal('salesCreateContractModal')" },
+                    customers: { title: 'Khách Hàng & Đối Tác B2B', kicker: 'CRM & Loyalty', icon: 'fa-solid fa-users', desc: 'Danh sách khách hàng VIP, doanh nghiệp B2B, hạn mức tín dụng & công nợ 131.', admin: true, createAction: 'openAddCustomerModal' },
+                    contracts: { title: 'Hợp Đồng Bán Hàng', kicker: 'Ký kết & Theo dõi', icon: 'fa-solid fa-layer-group', desc: 'Quản lý tiến độ hợp đồng thương mại, thời hạn giao hàng & thanh toán.', admin: true, createAction: 'openCreateContractModal' },
                     drafts: { title: 'Đơn Nháp (Tạm Hoãn)', kicker: 'Lưu tạm giỏ hàng', icon: 'fa-regular fa-folder-open', desc: 'Xem lại và gọi lại các đơn hàng đang tạm hoãn để thanh toán.', admin: true },
-                    orders: { title: 'Đơn Đặt Hàng (SO)', kicker: 'Xử lý đơn sỉ & lẻ', icon: 'fa-solid fa-box-open', desc: 'Tiếp nhận đơn đặt trước, phân bổ tồn kho & theo dõi giao hàng.', admin: true, createFn: "openSalesModal('salesCreateSalesOrderModal')" },
+                    orders: { title: 'Đơn Đặt Hàng (SO)', kicker: 'Xử lý đơn sỉ & lẻ', icon: 'fa-solid fa-box-open', desc: 'Tiếp nhận đơn đặt trước, phân bổ tồn kho & theo dõi giao hàng.', admin: true, createAction: 'openCreateSalesOrderModal' },
                     returns: { title: 'Trả Lại Hàng Bán', kicker: 'Đổi trả & Hoàn tiền', icon: 'fa-solid fa-right-left', desc: 'Tiếp nhận hàng trả về, kiểm định chất lượng và hoàn tiền.', admin: true, createFn: "openSalesModal('salesCreateSalesReturnModal')" },
                     discounts: { title: 'Giảm Giá Hàng Bán', kicker: 'Chiết khấu trực tiếp', icon: 'fa-solid fa-percent', desc: 'Thiết lập mức giảm giá theo phần trăm hoặc số tiền trên đơn.', admin: true },
                     charts: { title: 'Biểu Đồ Doanh Số', kicker: 'Phân tích trực quan', icon: 'fa-solid fa-chart-column', desc: 'Biểu đồ doanh thu theo ca, theo nhóm hàng & chi nhánh.', admin: true },
@@ -497,6 +2467,7 @@
                     ar_aging: { title: 'Tuổi Nợ Phải Thu (AR)', kicker: 'Công nợ 30/60/90+ ngày', icon: 'fa-solid fa-building-columns', desc: 'Phân loại công nợ quá hạn và cảnh báo rủi ro thu hồi nợ.', admin: true },
                     dom_routing: { title: 'Định Tuyến DOM', kicker: 'Distributed Order Mgmt', icon: 'fa-solid fa-paper-plane', desc: 'Tự động điều phối giao hàng từ kho gần nhất còn tồn.', admin: true },
                     rebate: { title: 'Chiết Khấu / Rebate', kicker: 'Thưởng bậc thang', icon: 'fa-solid fa-ribbon', desc: 'Tính thưởng doanh số định kỳ cho khách sỉ & đại lý.', admin: true, createFn: "openSalesModal('salesCreateRebateModal')" },
+                    consignment: { title: 'Hàng Ký Gửi', kicker: 'Theo dõi hàng ký gửi', icon: 'fa-solid fa-shop', desc: 'Quản lý chuyển kho, tồn và đối soát hàng ký gửi tại siêu thị.', admin: true },
                     rma: { title: 'Trả Hàng RMA Credit Memo', kicker: 'Quy trình 3 bước', icon: 'fa-solid fa-rotate-left', desc: 'Xác nhận hàng trả, kiểm tra kho & xuất chứng từ giảm trừ công nợ.', admin: true },
                     promotions_calc: { title: 'Khuyến Mãi & Chiết Khấu', kicker: 'Promotion Engine', icon: 'fa-solid fa-wand-magic-sparkles', desc: 'Tính giá khuyến mãi tự động, quà tặng đính kèm & combo.', admin: true },
                     other: { title: 'Công Cụ Bán Hàng Khác', kicker: 'Tiện ích hỗ trợ', icon: 'fa-solid fa-ellipsis', desc: 'Kiểm tra mã vạch nhanh, in lại chứng từ & công cụ bổ trợ.', admin: true }
@@ -505,8 +2476,8 @@
                 const info = meta[subKey] || meta.quotes;
                 if (badge) badge.textContent = info.title;
 
-                const createBtnHtml = info.createFn
-                    ? `<button type="button" class="mob-hero-btn-secondary" onclick="MobileApp.launchSalesCoreModal('${subKey}', ${info.admin}); setTimeout(function(){ if(typeof ${info.createFn.split('(')[0]}==='function') ${info.createFn}; }, 250);"><i class="fa-solid fa-plus"></i> Tạo mới</button>`
+                const createBtnHtml = info.createAction
+                    ? `<button type="button" class="mob-hero-btn-secondary" onclick="MobileApp.launchSalesCreateForm('${subKey}', ${info.admin}, '${info.createAction}')"><i class="fa-solid fa-plus"></i> Tạo mới</button>`
                     : `<button type="button" class="mob-hero-btn-secondary" onclick="MobileApp.switchTab('pos')"><i class="fa-solid fa-cart-shopping"></i> Mở Giỏ POS</button>`;
 
                 body.innerHTML = `
@@ -524,27 +2495,39 @@
                             ${createBtnHtml}
                         </div>
                     </div>
-
-                    <div class="mob-emp-card">
-                        <div class="text-xs font-bold text-slate-700">Thao tác nhanh trên Mobile</div>
-                        <div class="grid grid-cols-2 gap-2">
-                            <button type="button" class="mob-emp-action-btn is-primary" onclick="MobileApp.launchSalesCoreModal('${subKey}', ${info.admin})">
-                                <i class="fa-solid fa-up-right-from-square"></i> Mở dữ liệu Live
-                            </button>
-                            <button type="button" class="mob-emp-action-btn" onclick="MobileApp.openSalesSubmodule('history')">
-                                <i class="fa-solid fa-clock-rotate-left"></i> Lịch sử đơn POS
-                            </button>
-                        </div>
-                    </div>
                 `;
             },
 
             currentEmpSubTab: 'list',
             empSearchQuery: '',
             empRoleFilter: 'all',
+            empDataStatus: 'idle',
+            empDataMessage: '',
 
             openEmployeeSubmodule: function (subKey) {
                 const self = this;
+                const renderLoadedData = function (snapshot) {
+                    self.empDataStatus = snapshot && snapshot.status || 'error';
+                    self.empDataMessage = snapshot && snapshot.message || '';
+                    if (self.currentTab === 'empDetail') {
+                        self.renderMobileEmpDetail(self.currentEmpSubTab);
+                        if (self.currentEmpSubTab === 'shifts' && typeof window.renderShiftScheduleMatrix === 'function') {
+                            window.renderShiftScheduleMatrix();
+                        }
+                    }
+                };
+                const permissionCardByTab = {
+                    list: 'user_list',
+                    shifts: 'shifts',
+                    attendance: 'timekeeping',
+                    sales: 'staff_sales',
+                    roles: 'roles_perm',
+                    security: 'change_pass',
+                    add: 'user_list',
+                    reload: 'user_list'
+                };
+                const permissionCard = permissionCardByTab[subKey];
+                if (permissionCard && !this.canOpenMobileSubmodule('employees', permissionCard, true)) return;
 
                 const ensureLoaded = function (cb) {
                     if (typeof openEmployeeManagementModal !== 'function' && typeof window.ensureModalLoaded === 'function') {
@@ -569,15 +2552,15 @@
                     const icon = document.getElementById('mobEmpReloadIcon');
                     if (icon) icon.classList.add('fa-spin');
                     ensureLoaded(function () {
-                        if (typeof reloadEmployeesData === 'function') {
-                            reloadEmployeesData(true);
-                        }
-                        setTimeout(function () {
+                        if (typeof window.reloadEmployeesData === 'function') {
+                            window.reloadEmployeesData(true, function (snapshot) {
+                                if (icon) icon.classList.remove('fa-spin');
+                                renderLoadedData(snapshot);
+                            });
+                        } else {
                             if (icon) icon.classList.remove('fa-spin');
-                            if (self.currentTab === 'empDetail') {
-                                self.renderMobileEmpDetail(self.currentEmpSubTab);
-                            }
-                        }, 900);
+                            renderLoadedData({ status: 'error', message: 'Không thể tải mô-đun nhân sự.' });
+                        }
                     });
                     return;
                 }
@@ -585,22 +2568,24 @@
                 this.currentEmpSubTab = subKey || 'list';
                 this.showShell();
                 this.switchTab('empDetail');
-
-                document.querySelectorAll('#mobEmpPills .mob-emp-pill').forEach(function (btn) {
-                    btn.classList.toggle('active', btn.getAttribute('data-emp-sub') === self.currentEmpSubTab);
-                });
-
                 this.renderMobileEmpDetail(this.currentEmpSubTab);
 
                 ensureLoaded(function () {
-                    const list = (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees)) ? allEmployees : [];
-                    if (!list.length && typeof reloadEmployeesData === 'function') {
-                        reloadEmployeesData(false);
-                        setTimeout(function () {
-                            if (self.currentTab === 'empDetail') self.renderMobileEmpDetail(self.currentEmpSubTab);
-                        }, 1000);
+                    if (self.currentEmpSubTab === 'security') return;
+                    const snapshot = typeof window.getMobileEmployeeSnapshot === 'function'
+                        ? window.getMobileEmployeeSnapshot()
+                        : null;
+                    if (snapshot && snapshot.status === 'loaded') {
+                        renderLoadedData(snapshot);
+                        return;
+                    }
+                    self.empDataStatus = 'loading';
+                    self.empDataMessage = '';
+                    self.renderMobileEmpDetail(self.currentEmpSubTab);
+                    if (typeof window.reloadEmployeesData === 'function') {
+                        window.reloadEmployeesData(false, renderLoadedData);
                     } else {
-                        self.renderMobileEmpDetail(self.currentEmpSubTab);
+                        renderLoadedData({ status: 'error', message: 'Không thể tải mô-đun nhân sự.' });
                     }
                 });
             },
@@ -629,6 +2614,13 @@
 
             openDesktopEmpModalTab: function (tabKey) {
                 const self = this;
+                const permissionCardByTab = {
+                    shifts: 'shifts',
+                    attendance: 'timekeeping',
+                    sales: 'staff_sales'
+                };
+                const permissionCard = permissionCardByTab[tabKey] || 'user_list';
+                if (!this.canOpenMobileSubmodule('employees', permissionCard, true)) return;
                 const run = function () {
                     self.hideShell();
                     const backPill = document.getElementById('mobBackToHomePill');
@@ -645,6 +2637,7 @@
             },
 
             editEmployeeOnMobile: function (empId, targetTab) {
+                if (!this.canOpenMobileSubmodule('employees', 'user_list', true)) return;
                 const run = function () {
                     if (typeof openEditEmployeeModal === 'function') {
                         openEditEmployeeModal(empId);
@@ -698,9 +2691,21 @@
                 const body = document.getElementById('mobEmpDetailBody');
                 if (!body) return;
 
-                const allList = (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees)) ? allEmployees : [];
+                const snapshot = typeof window.getMobileEmployeeSnapshot === 'function'
+                    ? window.getMobileEmployeeSnapshot()
+                    : null;
+                const allList = snapshot && Array.isArray(snapshot.employees) ? snapshot.employees : [];
+                const loadStatus = snapshot ? snapshot.status : this.empDataStatus;
+                const loadMessage = snapshot && snapshot.message || this.empDataMessage;
+                const isLoadErrorState = subKey !== 'security' && subKey !== 'shifts'
+                    && !allList.length && loadStatus === 'error';
+                const scrollBody = document.getElementById('mobScrollBody');
+                if (scrollBody) scrollBody.classList.toggle('mob-employee-state-screen', isLoadErrorState);
+                body.classList.toggle('mob-employee-error-state', isLoadErrorState);
                 const esc = function (s) {
-                    return String(s == null ? '' : s).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    return String(s == null ? '' : s).replace(/[&<>"']/g, function (char) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+                    });
                 };
 
                 if (subKey === 'security') {
@@ -737,14 +2742,81 @@
                     return;
                 }
 
-                if (!allList.length) {
+                if (subKey === 'shifts') {
                     body.innerHTML = `
-                        <div class="mob-emp-card items-center text-center py-8">
-                            <i class="fa-solid fa-circle-notch fa-spin text-2xl text-[#1f6e3d]"></i>
-                            <div class="text-sm font-bold text-slate-700">Đang tải dữ liệu nhân sự...</div>
-                            <button type="button" class="mob-emp-action-btn px-4" onclick="MobileApp.openEmployeeSubmodule('reload')">Tải lại ngay</button>
-                        </div>
+                        <section class="mob-emp-card mob-shift-workspace" aria-label="Phân ca làm việc tuần">
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-extrabold text-slate-900">Phân Ca Làm Việc Tuần</div>
+                                    <div class="text-xs text-slate-500">Chỉnh lịch roster và lưu thay đổi lên Sheet</div>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn flex-none px-3" onclick="MobileApp.openEmployeeSubmodule('reload')" aria-label="Tải lại dữ liệu nhân sự">
+                                    <i class="fa-solid fa-rotate"></i>
+                                </button>
+                            </div>
+                            <div class="mob-shift-toolbar">
+                                <div class="mob-shift-week-control">
+                                    <button type="button" class="mob-emp-action-btn" onclick="navigateShiftWeek(-1)" aria-label="Tuần trước">
+                                        <i class="fa-solid fa-chevron-left"></i>
+                                    </button>
+                                    <strong id="mobEmpShiftWeekLabel">Đang tải tuần...</strong>
+                                    <button type="button" class="mob-emp-action-btn" onclick="navigateShiftWeek(1)" aria-label="Tuần sau">
+                                        <i class="fa-solid fa-chevron-right"></i>
+                                    </button>
+                                </div>
+                                <button type="button" class="mob-emp-action-btn" onclick="navigateShiftWeek(0)">Tuần hiện tại</button>
+                            </div>
+                            <label class="text-[11px] font-bold text-slate-500" for="mobEmpShiftStoreFilter">Cửa hàng</label>
+                            <select id="mobEmpShiftStoreFilter" class="mob-emp-input" onchange="setMobileEmployeeShiftStore(this.value)" disabled>
+                                <option value="">Đang tải cửa hàng được phân quyền...</option>
+                            </select>
+                            <div class="mob-shift-actions">
+                                <button type="button" id="mobEmpShiftAutoBtn" class="mob-emp-action-btn" onclick="autoScheduleWeeklyShifts()">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> Tự động xếp ca
+                                </button>
+                                <button type="button" id="mobEmpShiftSaveBtn" class="mob-emp-action-btn is-primary" onclick="saveShiftScheduleToStorage(this)" disabled>
+                                    <i class="fa-solid fa-floppy-disk"></i> Lưu lịch
+                                </button>
+                            </div>
+                            <div id="mobEmpShiftSummary" class="mob-shift-summary" aria-live="polite"></div>
+                            <div id="mobEmpShiftMessage" class="text-xs text-slate-500" role="status">Đang tải lịch phân ca...</div>
+                        </section>
+                        <div id="mobEmpShiftRows" class="space-y-2" aria-live="polite"></div>
                     `;
+                    return;
+                }
+
+                if (!allList.length) {
+                    if (loadStatus === 'error') {
+                        body.innerHTML = `
+                            <div class="mob-emp-state-card">
+                                <div class="mob-emp-state-icon" aria-hidden="true">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                </div>
+                                <div class="mob-emp-state-title">Chưa thể tải danh sách nhân sự</div>
+                                <p class="mob-emp-state-message" role="alert">${esc(loadMessage || 'Không tải được dữ liệu nhân sự.')}</p>
+                                <button type="button" class="mob-emp-action-btn is-primary mob-emp-state-retry" onclick="MobileApp.openEmployeeSubmodule('reload')">
+                                    <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                                    Thử tải lại
+                                </button>
+                            </div>
+                        `;
+                    } else if (loadStatus === 'loaded') {
+                        body.innerHTML = `
+                            <div class="mob-emp-card items-center text-center py-8">
+                                <i class="fa-solid fa-users text-2xl text-slate-400"></i>
+                                <div class="text-sm font-bold text-slate-700">Chưa có dữ liệu nhân sự.</div>
+                            </div>
+                        `;
+                    } else {
+                        body.innerHTML = `
+                            <div class="mob-emp-card items-center text-center py-8">
+                                <i class="fa-solid fa-circle-notch fa-spin text-2xl text-[#1f6e3d]"></i>
+                                <div class="text-sm font-bold text-slate-700">Đang tải dữ liệu nhân sự...</div>
+                                <button type="button" class="mob-emp-action-btn px-4" onclick="MobileApp.openEmployeeSubmodule('reload')">Tải lại ngay</button>
+                            </div>
+                        `;
+                    }
                     return;
                 }
 
@@ -831,38 +2903,6 @@
                         </div>
 
                         ${cardsHtml || '<div class="mob-emp-card text-center text-xs text-slate-500 py-6">Không tìm thấy nhân viên phù hợp.</div>'}
-                    `;
-                    return;
-                }
-
-                if (subKey === 'shifts') {
-                    const cards = allList.slice(0, 40).map(function (e) {
-                        const shiftName = e.shift || 'Ca Hành Chính (08:00 - 17:30)';
-                        return `
-                            <div class="mob-emp-card">
-                                <div class="flex items-center justify-between gap-2">
-                                    <div class="min-w-0">
-                                        <div class="text-sm font-extrabold text-slate-900 truncate">${esc(e.fullName || e.username)}</div>
-                                        <div class="text-xs text-slate-500">${esc(e.store || 'ALL')} • ${esc(e.department || 'Bán hàng')}</div>
-                                    </div>
-                                    <span class="mob-emp-badge"><i class="fa-regular fa-clock"></i> ${esc(shiftName)}</span>
-                                </div>
-                            </div>
-                        `;
-                    }).join('');
-                    body.innerHTML = `
-                        <div class="mob-emp-card">
-                            <div class="flex items-center justify-between gap-2">
-                                <div>
-                                    <div class="text-sm font-extrabold text-slate-900">Phân Ca Làm Việc Tuần</div>
-                                    <div class="text-xs text-slate-500">Hiển thị ca trực hiện tại của ${allList.length} nhân sự</div>
-                                </div>
-                                <button type="button" class="mob-emp-action-btn is-primary flex-none px-3" onclick="MobileApp.openDesktopEmpModalTab('shifts')">
-                                    Lập lịch ca
-                                </button>
-                            </div>
-                        </div>
-                        ${cards}
                     `;
                     return;
                 }
@@ -984,7 +3024,28 @@
                 document.querySelectorAll('.sales-erp-modal, .purchase-erp-modal, .accounting-erp-modal, .reports-erp-modal, .promotions-erp-modal, .warehouse-erp-modal').forEach(function (m) {
                     m.style.display = 'none';
                 });
-                ['settingsModal', 'hubModulePermissionsModal', 'softwareLicenseAdminModal', 'movementModal', 'columnConfigModal', 'branchEditorModal'].forEach(function (id) {
+                ['settingsModal', 'hubModulePermissionsModal', 'softwareLicenseAdminModal', 'movementModal', 'columnConfigModal', 'branchEditorModal', 'storeConfigManagementModal', 'gsheetsSyncCenterModal'].forEach(function (id) {
+                    const el = document.getElementById(id);
+                    if (el) el.style.display = 'none';
+                });
+                [
+                    'fefoOrderModal',
+                    'orderReservationModal',
+                    'newFestiveOrderModal',
+                    'festiveOrderDetailModal',
+                    'festiveOrderEditInfoModal',
+                    'festiveBatchSkuModal',
+                    'festiveAnalyticsModal',
+                    'festiveMovementJournalModal',
+                    'festiveMJFormModal',
+                    'festiveMJPasteExcelModal',
+                    'transferStockModal',
+                    'festiveContractsModal',
+                    'festiveContractEditorModal',
+                    'festiveContractDetailModal',
+                    'festiveContractAppendixModal',
+                    'festiveClauseEditModal'
+                ].forEach(function (id) {
                     const el = document.getElementById(id);
                     if (el) el.style.display = 'none';
                 });
@@ -992,6 +3053,7 @@
                     'festiveWarehouseWorkspace',
                     'movementMainWorkspace',
                     'expiryMainWorkspace',
+                    'loungeWorkspaceLayer',
                     'retailPosLayer',
                     'posMainWorkspace',
                     'dashboardHubLayer',
@@ -1006,6 +3068,8 @@
                     }
                 });
                 document.body.classList.remove('in-retail-pos');
+                const backPill = document.getElementById('mobBackToHomePill');
+                if (backPill) backPill.style.display = 'none';
                 this.showShell();
                 this.switchTab('home');
             },
@@ -1223,7 +3287,11 @@
                     if (isMobileFlowEnabled()) {
                         window.__origOpenDashboardHub(preloadedUserData);
                         window.MobileApp.syncLoginVisibility();
+                        document.body.classList.remove('mob-hub-submodule-open');
+                        const backPill = document.getElementById('mobBackToHomePill');
+                        if (backPill) backPill.style.display = 'none';
                         window.MobileApp.showShell();
+                        window.MobileApp.switchTab('home');
                         return;
                     }
                     return window.__origOpenDashboardHub(preloadedUserData);
@@ -1235,6 +3303,8 @@
                 window.doLogout = function () {
                     const res = window.__origDoLogout.apply(this, arguments);
                     if (isMobileFlowEnabled()) {
+                        window.MobileApp.setMobileSessionStatus('invalid');
+                        window.MobileApp.warehouseOptionsRequestId++;
                         const mobPass = document.getElementById('mobLoginPass');
                         if (mobPass) mobPass.value = '';
                         window.MobileApp.closeLoginDrawer();

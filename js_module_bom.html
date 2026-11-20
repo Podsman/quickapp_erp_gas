@@ -1044,7 +1044,7 @@ window.openHamperRescheduleModal = function(index) {
                 <input id="hamperRescheduleDate" type="date" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800">
                 <div class="mt-4 flex justify-end gap-2">
                     <button type="button" onclick="closeHamperRescheduleModal()" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Hủy</button>
-                    <button type="button" onclick="saveHamperDeliveryDate()" class="rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700">Lưu ngày giao</button>
+                    <button type="button" id="btnSaveHamperDeliveryDate" onclick="saveHamperDeliveryDate()" class="rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700">Lưu ngày giao</button>
                 </div>
             </div>
         </div>`);
@@ -1076,10 +1076,19 @@ window.saveHamperDeliveryDate = function() {
         return;
     }
 
+    const finishAction = window.ActionFeedback
+        ? window.ActionFeedback.begin('btnSaveHamperDeliveryDate', {
+            key: 'hamper-reschedule-save',
+            label: 'Đang lưu...'
+        })
+        : function () {};
+    if (window.ActionFeedback && !finishAction) return;
+
     order._deliveryActionLoading = 'RESCHEDULE';
     renderHamperTablePage();
     google.script.run
         .withSuccessHandler(function(result) {
+            finishAction();
             order._deliveryActionLoading = '';
             if (!result || !result.success) {
                 renderHamperTablePage();
@@ -1097,6 +1106,7 @@ window.saveHamperDeliveryDate = function() {
             if (typeof showToast === 'function') showToast(result.message || 'Đã cập nhật ngày giao.', 'success');
         })
         .withFailureHandler(function(error) {
+            finishAction();
             order._deliveryActionLoading = '';
             renderHamperTablePage();
             if (typeof showToast === 'function') showToast('Lỗi cập nhật ngày giao: ' + (error && error.message || error), 'error');

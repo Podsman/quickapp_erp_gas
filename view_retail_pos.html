@@ -4,7 +4,9 @@
     <!-- 1. TOP BLACK TRANSACTION BAR -->
     <header class="rpos-topbar">
         <div class="rpos-topbar-left">
-            <div class="rpos-hamburger-btn" onclick="openModule('hub')" title="Trở về Dashboard Hub">
+            <div class="rpos-hamburger-btn"
+                onclick="if(window.MobileApp && window.MobileApp.isMobileFlow()) window.MobileApp.returnToMobileHome(); else openModule('hub')"
+                title="Trở về Dashboard Hub">
                 <i class="fa-solid fa-house text-sm"></i>
             </div>
             <div class="rpos-title">Transaction</div>
@@ -23,7 +25,7 @@
                 <input type="text" id="rposSearchInput"
                     class="rpos-search-input bg-transparent text-slate-200 placeholder-slate-400 focus:bg-transparent focus:text-slate-100 focus:outline-none border-0 ring-0 focus:ring-0"
                     placeholder="Tìm kiếm sản phẩm, barcode, khách hàng hoặc đơn hàng..." autocomplete="off"
-                    spellcheck="false" onkeydown="if(event.key === 'Enter') handleRposSearch(this.value)"
+                    spellcheck="false" onkeydown="if(event.key === 'Enter') handleRposSearch(this.value, false, this)"
                     style="background: transparent !important; background-color: transparent !important; color: #e2e8f0 !important; border: none !important; outline: none !important; box-shadow: none !important;">
                 <span class="rpos-search-badge"><i class="fa-solid fa-barcode text-[10px] mr-1"></i>Enter</span>
             </div>
@@ -205,6 +207,41 @@
         </div>
     </header>
 
+    <!-- Mobile-only Order Tabs & Warehouse Bar (hidden on Desktop) -->
+    <div class="rpos-mob-orderbar">
+        <button type="button" class="rpos-mob-menu-btn"
+            onclick="if(window.MobileApp && window.MobileApp.isMobileFlow()) window.MobileApp.returnToMobileHome(); else openModule('hub')"
+            aria-label="Trang chủ" title="Trang chủ">
+            <i class="fa-solid fa-bars"></i>
+        </button>
+        <div class="rpos-mob-order-tabs" id="rposMobOrderTabs" role="tablist" aria-label="Đơn hàng POS">
+            <button type="button" class="rpos-mob-order-tab is-active" onclick="rposMobileSwitchOrder(0)">Đơn 1</button>
+        </div>
+        <button type="button" class="rpos-mob-order-add" onclick="rposMobileAddOrder()"
+            aria-label="Thêm đơn mới" title="Thêm đơn mới">
+            <i class="fa-solid fa-plus"></i>
+        </button>
+        <button type="button" class="rpos-mob-wh-pill" id="rposMobWhPill"
+            onclick="if(window.MobileApp) MobileApp.openWarehousePicker()">
+            <span id="rposMobWhLabel">Kho</span>
+        </button>
+    </div>
+
+    <nav class="rpos-mobile-pane-tabs" aria-label="Điều hướng POS bán lẻ">
+        <button type="button" class="rpos-mobile-pane-btn active" data-rpos-mobile-pane="cart"
+            onclick="switchRposMobilePane('cart')">
+            <i class="fa-solid fa-basket-shopping"></i><span>Giỏ hàng</span>
+        </button>
+        <button type="button" class="rpos-mobile-pane-btn" data-rpos-mobile-pane="customer"
+            onclick="switchRposMobilePane('customer')">
+            <i class="fa-solid fa-user"></i><span>Khách hàng</span>
+        </button>
+        <button type="button" class="rpos-mobile-pane-btn" data-rpos-mobile-pane="actions"
+            onclick="switchRposMobilePane('actions')">
+            <i class="fa-solid fa-bolt"></i><span>Thao tác</span>
+        </button>
+    </nav>
+
     <!-- 2. MAIN BODY: 3 COLUMNS + RIGHT RIBBON (AUTO STRETCHING) -->
     <div class="rpos-body-wrapper">
 
@@ -214,6 +251,19 @@
                  COLUMN 1: GIỎ HÀNG / DANH MỤC / GIAO HÀNG (FLEX-GROW & NO OVERFLOW)
                  ================================================================ -->
             <section class="rpos-col-lines">
+                <!-- Mobile-only Search & Scan Bar -->
+                <div class="rpos-mob-searchbar">
+                    <i class="fa-solid fa-magnifying-glass rpos-mob-search-ico"></i>
+                    <input type="search" id="rposMobSearchInput" class="rpos-mob-search-input"
+                        placeholder="Quét hoặc nhập mã để thêm món..." autocomplete="off"
+                        onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof handleRposSearch==='function'){ handleRposSearch(this.value, false, this); this.value=''; } }">
+                    <button type="button" class="rpos-mob-scan-btn"
+                        onclick="if(typeof startScanner==='function') startScanner('rposMobSearchInput', 'retail');"
+                        aria-label="Quét mã vạch" title="Quét mã vạch">
+                        <i class="fa-solid fa-camera"></i>
+                    </button>
+                </div>
+
                 <!-- 4 Top Main Tabs -->
                 <div class="rpos-main-tabs-bar">
                     <div id="rposMainTabCart" class="rpos-main-tab-btn active" onclick="switchRposMainTab('cart')">
@@ -235,6 +285,15 @@
 
                     <!-- VIEW A: GIỎ HÀNG (CART TABLE) -->
                     <div id="rposViewCart" class="rpos-view-cart">
+                        <!-- Mobile-only Cart Header -->
+                        <div class="rpos-mob-cart-header">
+                            <span>DANH SÁCH GIỎ HÀNG</span>
+                            <button type="button" class="rpos-mob-trash-btn" onclick="rposMobileClearCart()"
+                                aria-label="Xóa giỏ hàng" title="Xóa toàn bộ giỏ hàng">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+
                         <!-- Table Headers -->
                         <div class="rpos-cart-table-header">
                             <div>Thông tin Sản phẩm</div>
@@ -602,6 +661,31 @@
                         <span class="rpos-due-label">Cần thanh toán</span>
                         <span id="rposAmountDueVal" class="rpos-due-val">0 đ</span>
                     </div>
+                </div>
+
+                <!-- Mobile-only Customer & ERP Summary + Navy CTA (hidden on Desktop) -->
+                <div class="rpos-mob-checkout-bar">
+                    <div class="rpos-mob-erp-head">
+                        <span>KHU VỰC KHÁCH HÀNG &amp; THÔNG TIN ERP</span>
+                        <button type="button" class="rpos-mob-trash-btn" onclick="rposMobileClearCustomer()"
+                            aria-label="Đặt lại khách lẻ" title="Đặt lại khách lẻ">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
+                    <div class="rpos-mob-cust-line" onclick="switchRposMobilePane('customer')">
+                        <span class="text-slate-500">Khách hàng:</span>
+                        <span id="rposMobCustName" class="font-bold text-slate-900 truncate">Khách lẻ</span>
+                        <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 ml-auto"></i>
+                    </div>
+                    <div class="rpos-mob-summary-line">
+                        <span>Tạm tính (<span id="rposMobItemCount">0</span> món): <strong id="rposMobSubtotalVal">0 đ</strong></span>
+                        <span class="text-slate-300">|</span>
+                        <span>Giảm giá: <strong id="rposMobDiscountVal">0 đ</strong></span>
+                    </div>
+                    <button type="button" class="rpos-mob-cta-navy" onclick="switchRposMainTab('payments')">
+                        <span>XÁC NHẬN &amp; THANH TOÁN -</span>
+                        <span id="rposMobDueVal" class="rpos-mob-cta-amount">0 đ</span>
+                    </button>
                 </div>
             </section>
 
@@ -1085,26 +1169,26 @@
                         <button class="rpos-quick-icon-btn" onclick="rposPayGiftCard()" title="Quà tặng">
                             <i class="fa-solid fa-gift"></i>
                         </button>
-                        <button class="rpos-quick-icon-btn" onclick="rposPayCardDirect()" title="Thẻ">
+                        <button type="button" id="rposPayCardQuickButton" class="rpos-quick-icon-btn" onclick="rposPayCardDirect(this)" title="Thẻ">
                             <i class="fa-regular fa-credit-card"></i>
                         </button>
-                        <button class="rpos-quick-icon-btn" onclick="rposOpenQuickCashPresets()"
+                        <button type="button" id="rposQuickCashPresetsButton" class="rpos-quick-icon-btn" onclick="rposOpenQuickCashPresets(this)"
                             title="Tiền xu / Mệnh giá">
                             <i class="fa-solid fa-coins"></i>
                         </button>
-                        <button class="rpos-quick-icon-btn" onclick="rposPrintSalesInvoice()" title="Hóa đơn">
+                        <button type="button" id="rposPrintSalesInvoiceButton" class="rpos-quick-icon-btn" onclick="rposPrintSalesInvoice(this)" title="Hóa đơn">
                             <i class="fa-regular fa-file-lines"></i>
                         </button>
                     </div>
 
                     <!-- 2 Big Green Payment Buttons -->
                     <div class="rpos-big-pay-grid">
-                        <button class="rpos-big-pay-btn" onclick="rposProcessPayment('CASH')"
+                        <button type="button" id="rposCashCheckoutButton" class="rpos-big-pay-btn" onclick="rposProcessPayment('CASH', this)"
                             title="Thanh toán Tiền mặt (F8)">
                             <i class="fa-regular fa-money-bill-1"></i>
                             <span class="pay-title">TIỀN MẶT</span>
                         </button>
-                        <button class="rpos-big-pay-btn" onclick="rposProcessPayment('BANK_TRANSFER')"
+                        <button type="button" id="rposBankCheckoutButton" class="rpos-big-pay-btn" onclick="rposProcessPayment('BANK_TRANSFER', this)"
                             title="Thanh toán Chuyển khoản QR (F9)">
                             <i class="fa-regular fa-credit-card"></i>
                             <span class="pay-title">CHUYỂN KHOẢN</span>
@@ -1574,7 +1658,7 @@
                     class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition">
                     Hủy bỏ
                 </button>
-                <button type="button" onclick="rposConfirmBankTransferPayment()"
+                <button type="button" id="rposConfirmBankTransferPayBtn" onclick="rposConfirmBankTransferPayment()"
                     class="px-6 py-2.5 bg-sky-700 hover:bg-sky-800 text-white font-extrabold rounded-xl text-xs flex items-center gap-2 shadow-md shadow-sky-900/20 transition cursor-pointer">
                     <i class="fa-solid fa-circle-check"></i>
                     <span>XÁC NHẬN ĐÃ NHẬN TIỀN</span>

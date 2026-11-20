@@ -1916,18 +1916,17 @@
             request.idempotencyKey = currentPoSaveKey;
             purchaseMutationInProgress = true;
             const saveButton = document.querySelector('#purchaseOrderModal button[onclick="savePurchaseOrder()"]');
-            if (saveButton) {
-                saveButton.disabled = true;
-                saveButton.dataset.originalText = saveButton.innerHTML;
-                saveButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin(saveButton, { label: 'Đang lưu đơn mua hàng...', key: 'purchase-order-save' })
+                : null;
+            if (window.ActionFeedback && saveButton && !finishAction) {
+                purchaseMutationInProgress = false;
+                return;
             }
             google.script.run
                 .withSuccessHandler(res => {
                     purchaseMutationInProgress = false;
-                    if (saveButton) {
-                        saveButton.disabled = false;
-                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
-                    }
+                    if (finishAction) finishAction();
                     if (!res || !res.success) {
                         if (typeof showToast === 'function') showToast(res?.message || 'Máy chủ từ chối lưu đơn mua hàng.', 'error');
                         return;
@@ -1945,10 +1944,7 @@
                 })
                 .withFailureHandler(error => {
                     purchaseMutationInProgress = false;
-                    if (saveButton) {
-                        saveButton.disabled = false;
-                        if (saveButton.dataset.originalText) saveButton.innerHTML = saveButton.dataset.originalText;
-                    }
+                    if (finishAction) finishAction();
                     if (typeof showToast === 'function') showToast('Lỗi lưu đơn mua hàng: ' + (error?.message || error), 'error');
                 })
                 .purchaseSaveOrder(request, token);
@@ -4197,7 +4193,7 @@
 
         closePurchaseReceiptModal();
         if (typeof showToast === 'function') {
-            showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_tao_phieu_nhap_kho_thanh_cong', { receiptNumber: receiptNumber }) : `Phiếu nhập kho ${receiptNumber} đã được ghi nhận thành công.`, 'success');
+            showToast(`[PREVIEW] Phiếu nhập kho ${receiptNumber} chỉ cập nhật dữ liệu mẫu trên trình duyệt, không ghi vào hệ thống.`, 'warning');
         }
     }
 

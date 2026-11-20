@@ -2073,9 +2073,16 @@
             status: isDraft ? 'Draft' : 'Active'
         };
 
-        const submitBtn = document.getElementById('rpSubmitBtnText');
-        const originalBtnText = submitBtn ? submitBtn.innerText : '';
-        if (submitBtn) submitBtn.innerText = rpT('rp_btn_saving', 'Đang lưu CSDL...');
+        const saveButtons = ['rpSaveDraftButton', 'rpSaveSubmitButton'];
+        const activeSaveButtonId = isDraft ? 'rpSaveDraftButton' : 'rpSaveSubmitButton';
+        const finishAction = window.ActionFeedback
+            ? window.ActionFeedback.begin(saveButtons, {
+                key: 'released-product-save',
+                label: rpT('rp_btn_saving', 'Đang lưu CSDL...'),
+                busyButtons: [activeSaveButtonId]
+            })
+            : function () {};
+        if (window.ActionFeedback && !finishAction) return;
 
         const token = sessionStorage.getItem('purchaseSession') || '';
 
@@ -2083,7 +2090,7 @@
         if (typeof google !== 'undefined' && google.script && google.script.run && token) {
             google.script.run
                 .withSuccessHandler(function (res) {
-                    if (submitBtn) submitBtn.innerText = originalBtnText;
+                    finishAction();
                     if (res && res.success) {
                         applySavedProductLocally(payload);
                         closeReleasedProductEditModal();
@@ -2097,7 +2104,7 @@
                     }
                 })
                 .withFailureHandler(function (err) {
-                    if (submitBtn) submitBtn.innerText = originalBtnText;
+                    finishAction();
                     console.error('Lỗi khi gọi saveReleasedProductMaster:', err);
                     // Fallback cập nhật offline cục bộ
                     applySavedProductLocally(payload);
@@ -2110,7 +2117,7 @@
         } else {
             // Môi trường Local / Preview
             setTimeout(() => {
-                if (submitBtn) submitBtn.innerText = originalBtnText;
+                finishAction();
                 applySavedProductLocally(payload);
                 closeReleasedProductEditModal();
                 if (typeof showToast === 'function') {

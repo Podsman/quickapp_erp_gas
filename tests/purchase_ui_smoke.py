@@ -47,6 +47,10 @@ class PurchasePreviewSmokeTest(unittest.TestCase):
             cls.temp_dir.cleanup()
 
     def test_purchase_preview_is_explicitly_non_persistent(self):
+        self.driver.execute_script("""
+            window.currentUserRole = 'admin';
+            localStorage.setItem('currentRole', 'admin');
+        """)
         self.driver.execute_script("openPurchaseOrderListView('ALL')")
         WebDriverWait(self.driver, 10).until(
             lambda driver: driver.find_element("id", "purchaseVoucherListView").value_of_css_property("display") != "none"
@@ -55,6 +59,10 @@ class PurchasePreviewSmokeTest(unittest.TestCase):
             "return document.querySelectorAll('#poListTableBody tr').length"
         )
         self.assertGreater(row_count, 0)
+        WebDriverWait(self.driver, 5).until(
+            lambda driver: "làm mới danh sách đơn mua hàng"
+            in driver.find_element("id", "toast").text.lower()
+        )
 
         self.driver.execute_script("openPurchaseReceiptModal()")
         self.assertEqual(

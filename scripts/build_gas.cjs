@@ -31,6 +31,7 @@ const GZIP_LAZY_FILES = new Set([
   'modal_released_products.html',
   'modal_warehouse.html',
   'modal_promotions.html',
+  'modal_activation_admin.html',
 ]);
 
 // Lightweight crisp inline SVG flags (~250 bytes each) to replace 512x512 PNG base64 icons (~23 KB each).

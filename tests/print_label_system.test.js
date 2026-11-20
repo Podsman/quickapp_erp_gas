@@ -8,7 +8,7 @@ test('view_dashboard_hub.html has Print label card calling openPrintLabelModal',
     assert.match(hubHtml, /<span class="max-w-full whitespace-normal break-words leading-tight">Print label<\/span>/);
     assert.match(hubHtml, /text-xs font-bold text-slate-800 flex flex-wrap items-center justify-center gap-1\.5/);
     assert.match(hubHtml, /onclick="openPrintLabelModal\(\)"/);
-    assert.match(hubHtml, /id="hubPosStat"[^>]*>\s*IN\s+TEM\s*<\/span>/);
+    assert.match(hubHtml, /id="hubPosStat"[^>]*>\s*MỞ\s*<\/span>/);
 });
 
 test('modal_print.html contains printLabelModal with all 5 formats and live preview elements', () => {
@@ -321,8 +321,13 @@ test('outer black border is removed by default and can be toggled', () => {
 
     // 2. modal_print.html contains border toggle checkbox (default unchecked)
     assert.match(modalHtml, /id="labelPrintBorderToggle"/);
-    assert.match(modalHtml, /Bỏ viền đen biển tên/);
-    assert.match(modalHtml, /Không viền đen/);
+    assert.match(modalHtml, /i18n\.t\("pos\.print_modal\.border_toggle"\)/);
+    const viSource = fs.readFileSync(path.join(__dirname, '..', 'i18n_vi.html'), 'utf8');
+    const viDictionary = viSource.match(/<script type="application\/json" id="i18n-data-vi">([\s\S]*?)<\/script>/);
+    assert.ok(viDictionary, 'Vietnamese translations should be available');
+    const viTranslations = JSON.parse(viDictionary[1]);
+    assert.match(viTranslations.pos.print_modal.border_toggle, /In viền đen biển tên/);
+    assert.match(viTranslations.pos.print_modal.border_toggle, /Không viền đen/);
 
     // 3. executePrintLabelsNow defaults to border: none when toggle is unchecked
     assert.match(printHtml, /const\s+borderStyleValue\s*=\s*hasBorder\s*\?\s*'1px solid #000000'\s*:\s*'none'/);

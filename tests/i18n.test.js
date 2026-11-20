@@ -601,6 +601,101 @@ test('all dynamic module headers and card labels have translations in every supp
     );
 });
 
+test('license administration and Lounge recipe labels are localized in every language', async () => {
+    const dictionaries = Object.fromEntries(languages.map(language => [
+        language,
+        readDictionary(language)
+    ]));
+    const loungeSource = fs.readFileSync(path.join(root, 'js_module_lounge.html'), 'utf8');
+    const recipeKeys = new Set([
+        'recipe_categories',
+        'recipe_prep_time_placeholder',
+        'recipe_yield_placeholder',
+        'recipe_previous_page',
+        'recipe_next_page',
+        'recipe_quantity'
+    ]);
+    for (const match of loungeSource.matchAll(/loungeRecipeText\(\s*['"]([^'"]+)['"]/g)) {
+        recipeKeys.add(match[1]);
+    }
+    assert.ok(recipeKeys.size >= 21);
+    for (const language of languages) {
+        const dictionary = dictionaries[language];
+        assert.equal(typeof dictionary.screen_ui?.license_admin?.title, 'string', `${language} is missing the license administration title`);
+        assert.equal(typeof dictionary.screen_ui?.lounge_bom?.request_inventory, 'string', `${language} is missing the Lounge inventory action label`);
+        assert.equal(typeof dictionary.hubModules?.settings?.cards?.license_admin?.title, 'string', `${language} is missing the license module card title`);
+        for (const key of recipeKeys) {
+            assert.equal(typeof dictionary[key], 'string', `${language} is missing ${key}`);
+            assert.notEqual(dictionary[key], '', `${language} has an empty ${key}`);
+        }
+
+        const fallback = JSON.parse(fs.readFileSync(path.join(root, `${language}.json`), 'utf8'));
+        assert.deepEqual(fallback.screen_ui.license_admin, dictionary.screen_ui.license_admin, `${language}.json license translations are out of sync`);
+        assert.deepEqual(fallback.screen_ui.lounge_bom, dictionary.screen_ui.lounge_bom, `${language}.json Lounge translations are out of sync`);
+        assert.deepEqual(fallback.hubModules.settings.cards.license_admin, dictionary.hubModules.settings.cards.license_admin, `${language}.json license module card is out of sync`);
+        for (const key of recipeKeys) {
+            assert.equal(fallback[key], dictionary[key], `${language}.json is out of sync for ${key}`);
+        }
+    }
+
+    const licenseTitle = createElement();
+    licenseTitle.appendChild(createTextNode('Quản lý giấy phép và bản quyền'));
+    const licenseStatus = createElement();
+    licenseStatus.appendChild(createTextNode('Đang hoạt động'));
+    const expiryLabel = createElement();
+    expiryLabel.appendChild(createTextNode('Hết hạn ngày: 04/12/2026'));
+    const loungeSearch = createElement({ placeholder: 'Tìm món trong Lounge...' });
+    loungeSearch.placeholder = 'Tìm món trong Lounge...';
+    const { i18n } = createI18nHarness(dictionaries, [
+        licenseTitle,
+        licenseStatus,
+        expiryLabel,
+        loungeSearch
+    ]);
+    await i18n.init();
+    assert.equal(licenseTitle.childNodes[0].nodeValue, dictionaries.vi.screen_ui.license_admin.title);
+    assert.equal(loungeSearch.placeholder, dictionaries.vi.screen_ui.lounge_bom.menu_search_placeholder);
+    for (const language of ['en', 'fr']) {
+        i18n.setLanguage(language);
+        assert.equal(licenseTitle.childNodes[0].nodeValue, dictionaries[language].screen_ui.license_admin.title);
+        assert.equal(licenseStatus.childNodes[0].nodeValue, dictionaries[language].screen_ui.license_admin.active_status);
+        assert.equal(expiryLabel.childNodes[0].nodeValue, dictionaries[language].screen_ui.license_admin.expiry_date.replace('{date}', '04/12/2026'));
+        assert.equal(loungeSearch.placeholder, dictionaries[language].screen_ui.lounge_bom.menu_search_placeholder);
+        assert.equal(
+            i18n.translateMessage('Quản lý giấy phép và bản quyền'),
+            dictionaries[language].screen_ui.license_admin.title
+        );
+        assert.equal(
+            i18n.translateMessage('Đang hoạt động'),
+            dictionaries[language].screen_ui.license_admin.active_status
+        );
+        assert.equal(
+            i18n.translateMessage('Hết hạn ngày: 04/12/2026'),
+            dictionaries[language].screen_ui.license_admin.expiry_date.replace('{date}', '04/12/2026')
+        );
+        assert.equal(
+            i18n.translateMessage('3 ngày'),
+            dictionaries[language].screen_ui.license_admin.days_remaining.replace('{count}', '3')
+        );
+        assert.equal(
+            i18n.translateMessage('Tìm món trong Lounge...'),
+            dictionaries[language].screen_ui.lounge_bom.menu_search_placeholder
+        );
+        assert.equal(
+            i18n.translateMessage('Yêu Cầu Nhập Kho Nguyên Liệu'),
+            dictionaries[language].screen_ui.lounge_bom.request_inventory
+        );
+        assert.equal(
+            i18n.t('recipe_categories'),
+            dictionaries[language].recipe_categories
+        );
+        assert.equal(
+            i18n.t('hubModules.settings.cards.license_admin.title'),
+            dictionaries[language].hubModules.settings.cards.license_admin.title
+        );
+    }
+});
+
 test('changing language updates login labels, placeholders, and active flag', async () => {
     const dictionaries = Object.fromEntries(languages.map(language => [
         language,

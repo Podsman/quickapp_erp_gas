@@ -146,7 +146,13 @@ function createHarness() {
     return { context, spreadsheet };
 }
 
-test('partnersEnsureSheet_ creates Partners sheet with standard headers and seed data', () => {
+function savePartner(context, payload) {
+    const result = context.partnersSaveMasterData('mock-token', payload);
+    assert.equal(result.success, true, result.message);
+    return result.data;
+}
+
+test('partnersEnsureSheet_ creates Partners sheet with standard headers and no sample records', () => {
     const { context, spreadsheet } = createHarness();
     const sheet = context.partnersEnsureSheet_(true);
     assert.ok(sheet, 'Partners sheet should be created');
@@ -156,37 +162,29 @@ test('partnersEnsureSheet_ creates Partners sheet with standard headers and seed
     assert.equal(sheet.values[0][2], 'PartnerName');
     assert.equal(sheet.values[0][3], 'PartnerType');
 
-    // Verify seed partners exist
-    const rows = sheet.values.slice(1);
-    assert.ok(rows.length >= 7, 'Should have at least 7 seed partner records');
-    const teisseire = rows.find(r => r[1] === 'NCC001');
-    assert.ok(teisseire, 'Teisseire should be seeded');
-    assert.equal(teisseire[2], 'Công ty TNHH Thực Phẩm Tân Nam (Teisseire France)');
-    assert.equal(teisseire[3], 'NCC');
-    assert.equal(teisseire[5], '0302821199'); // TaxId
-
-    const pizza4ps = rows.find(r => r[1] === 'KH002');
-    assert.ok(pizza4ps, 'Pizza 4Ps customer should be seeded');
-    assert.equal(pizza4ps[3], 'KHACH_HANG');
+    assert.deepEqual(sheet.values.slice(1), [], 'New partner sheets should not contain sample business data');
 });
 
 test('partnersGetMasterData returns partners and filters by NCC / KHACH_HANG / ALL', () => {
     const { context } = createHarness();
+    savePartner(context, { name: 'Test supplier one', type: 'NCC' });
+    savePartner(context, { name: 'Test supplier two', type: 'NCC' });
+    savePartner(context, { name: 'Test customer one', type: 'KHACH_HANG' });
+    savePartner(context, { name: 'Test customer and supplier', type: 'CA_HAI' });
+
     const allRes = context.partnersGetMasterData('mock-token', 'ALL');
     assert.equal(allRes.success, true);
-    assert.ok(allRes.data.length >= 7);
+    assert.equal(allRes.data.length, 4);
 
     const nccRes = context.partnersGetMasterData('mock-token', 'NCC');
     assert.equal(nccRes.success, true);
-    nccRes.data.forEach(p => {
-        assert.ok(p.type === 'NCC' || p.type === 'CA_HAI');
-    });
+    assert.equal(nccRes.data.length, 3);
+    nccRes.data.forEach(p => assert.ok(p.type === 'NCC' || p.type === 'CA_HAI'));
 
     const khRes = context.partnersGetMasterData('mock-token', 'KHACH_HANG');
     assert.equal(khRes.success, true);
-    khRes.data.forEach(p => {
-        assert.ok(p.type === 'KHACH_HANG' || p.type === 'CA_HAI');
-    });
+    assert.equal(khRes.data.length, 2);
+    khRes.data.forEach(p => assert.ok(p.type === 'KHACH_HANG' || p.type === 'CA_HAI'));
 });
 
 test('partnersSaveMasterData adds a new partner and updates an existing partner', () => {
@@ -228,12 +226,13 @@ test('partnersSaveMasterData adds a new partner and updates an existing partner'
 
 test('partnersDeleteMasterData soft-deletes partner by marking INACTIVE', () => {
     const { context } = createHarness();
-    const delRes = context.partnersDeleteMasterData('mock-token', 'NCC002');
+    const partner = savePartner(context, { name: 'Temporary supplier', type: 'NCC' });
+    const delRes = context.partnersDeleteMasterData('mock-token', partner.code);
     assert.equal(delRes.success, true);
 
     const sheet = context.partnersEnsureSheet_(false);
-    const ncc002Row = sheet.values.find(r => r[1] === 'NCC002');
-    assert.equal(ncc002Row[17], 'INACTIVE'); // Status column
+    const partnerRow = sheet.values.find(r => r[1] === partner.code);
+    assert.equal(partnerRow[17], 'INACTIVE'); // Status column
 });
 
 test('warehouseNormalizeDateString_ normalizes MM/DD/YYYY, DD/MM/YYYY, and YYYY-MM-DD cleanly', () => {
@@ -250,13 +249,13 @@ test('warehouseNormalizeDateString_ normalizes MM/DD/YYYY, DD/MM/YYYY, and YYYY-
     assert.equal(context.warehouseNormalizeDateString_('invalid-date'), '');
 });
 
-test('purchaseGetVendorMasterData reads from Partners sheet when initialized', () => {
+test('purchaseGetVendorMasterData requires Query result instead of sample Partners rows', () => {
     const { context } = createHarness();
-    context.partnersEnsureSheet_(true); // Ensure partners sheet is present with seed data
+    savePartner(context, { name: 'Sample-only supplier', type: 'NCC' });
     const res = context.purchaseGetVendorMasterData();
-    assert.equal(res.success, true);
-    assert.ok(res.data.some(v => v.code === 'NCC001'));
-    assert.ok(res.data.some(v => v.name.includes('Teisseire')));
+    assert.equal(res.success, false);
+    assert.equal(res.code, 'MASTER_VENDOR_READ_FAILED');
+    assert.match(res.message, /Query result/);
 });
 
 test('modal_warehouse.html and js_module_warehouse.html contain Partner CSDL elements and handlers', () => {

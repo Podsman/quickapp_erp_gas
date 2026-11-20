@@ -85,6 +85,39 @@ function createDashboardClient() {
     };
 }
 
+function createAssignmentStore(initialAssignments) {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const start = html.indexOf('    // 6. REAL ASSIGNMENTS CONTROLLER');
+    const end = html.indexOf('    // 7. REAL CALENDAR & TIMELINE', start);
+    assert.ok(start >= 0 && end > start, 'Dashboard assignments controller should be present');
+    const source = html.slice(start, end);
+
+    const values = new Map();
+    if (initialAssignments !== undefined) {
+        values.set('quickapp_hub_assignments', JSON.stringify(initialAssignments));
+    }
+    const localStorage = {
+        getItem(key) { return values.has(key) ? values.get(key) : null; },
+        setItem(key, value) { values.set(key, value); }
+    };
+    const context = {
+        console,
+        localStorage,
+        document: { getElementById() { return null; } },
+        hubAssignEditMode: false
+    };
+    vm.createContext(context);
+    vm.runInContext(source + '\nthis.readAssignments = getStoredAssignments;', context);
+
+    return {
+        readAssignments: context.readAssignments,
+        readStoredAssignments() {
+            const raw = values.get('quickapp_hub_assignments');
+            return raw ? JSON.parse(raw) : null;
+        }
+    };
+}
+
 test('dashboard KPI client renders loading, ready, empty, unavailable, and error states', () => {
     const dashboard = createDashboardClient();
     dashboard.context.loadDashboardKpis(true);
@@ -112,6 +145,31 @@ test('dashboard KPI client renders loading, ready, empty, unavailable, and error
     dashboard.requests[3].success({ success: false, error: 'Request failed' });
     assert.equal(dashboard.element.innerText, 'Lỗi tải dữ liệu');
     assert.equal(dashboard.element.getAttribute('data-kpi-status'), 'error');
+});
+
+test('dashboard assignments start empty and remove only legacy sample rows', () => {
+    const emptyStore = createAssignmentStore();
+    assert.deepEqual(JSON.parse(JSON.stringify(emptyStore.readAssignments())), []);
+    assert.equal(emptyStore.readStoredAssignments(), null);
+
+    const userAssignment = {
+        id: 1763650000000,
+        title: 'Task do người dùng tạo',
+        tags: ['Vận hành'],
+        priority: 'Normal',
+        user: 'Nhân viên',
+        role: 'Vận hành',
+        done: false
+    };
+    const store = createAssignmentStore([
+        { id: 1, title: 'Task mẫu 1' },
+        { id: 2, title: 'Task mẫu 2' },
+        { id: 3, title: 'Task mẫu 3' },
+        userAssignment
+    ]);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(store.readAssignments())), [userAssignment]);
+    assert.deepEqual(store.readStoredAssignments(), [userAssignment]);
 });
 
 test('dashboard KPI client ignores a late response from a previously selected store', () => {

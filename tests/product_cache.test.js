@@ -53,6 +53,21 @@ test('product data cache is denied unless the WebID is activated', () => {
     assert.throws(() => context.getAllDataForCache(`WEB-${'b'.repeat(16)}`), /ACTIVATION_REQUIRED/);
 });
 
+test('internal master data reads bypass the public WebID gate', () => {
+    const context = createContext([['Product Name English', 'Product ID'], ['Test product', 'SKU-1']]);
+    context.quickappActivationHasActiveBinding_ = () => false;
+    const products = context.getAllDataForCacheInternal_();
+    assert.equal(products.length, 1);
+    assert.equal(products[0].i, 'SKU-1');
+});
+
+test('authorized server modules use internal master data reads', () => {
+    const releasedSource = fs.readFileSync(path.join(__dirname, '..', 'released_products_backend.gs'), 'utf8');
+    const coreSource = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+    assert.match(releasedSource, /getAllDataForCacheInternal_\(\)/);
+    assert.match(coreSource, /return getAllDataForCacheInternal_\(\)/);
+});
+
 test('product cache includes every non-Cancel code beyond the former limit', () => {
     const rows = [['Product Name English', 'Product ID', 'Purchasing Status']];
     for (let index = 0; index < 16502; index++) {
@@ -67,7 +82,7 @@ test('product cache includes every non-Cancel code beyond the former limit', () 
     assert.equal(products.some(product => product.i === 'SKU-11'), true);
 });
 
-test('login options return only active usernames', () => {
+test('login options return only active accounts with display names', () => {
     const rows = [['Product Name English', 'Product ID', 'Purchasing Status']];
     const context = createContext(rows);
     const users = [
@@ -79,7 +94,10 @@ test('login options return only active usernames', () => {
     const spreadsheet = context.getPurchaseSpreadsheet_();
     spreadsheet.getSheetByName = name => name === 'Users' ? userSheet : name === 'Query result' ? spreadsheet.getSheets()[0] : null;
 
-    assert.deepEqual(Array.from(context.getLoginUserOptions()), ['active.user']);
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions()))),
+        [{ username: 'active.user', fullName: 'active.user' }]
+    );
 });
 
 test('product cache exposes all eight category levels from Query result', () => {
@@ -124,4 +142,32 @@ test('product cache recognizes Vietnamese supplier headers without a saved mappi
 
     assert.equal(product.vid, 'NCC-01');
     assert.equal(product.vname, 'Nhà cung cấp Một');
+});
+
+test('master data sync UI exposes cache clearing and real server reload', () => {
+    const settingsSource = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
+    const coreSource = fs.readFileSync(path.join(__dirname, '..', 'js_core.html'), 'utf8');
+    const settingsModal = fs.readFileSync(path.join(__dirname, '..', 'modal_settings.html'), 'utf8');
+
+    assert.match(settingsModal, /Xóa Cache &amp; Đồng Bộ Master Data/);
+    assert.match(settingsSource, /clearAndReloadMasterData\(completeSync\)/);
+    assert.doesNotMatch(settingsSource, /1\.250 sản phẩm nạp thành công/);
+    assert.match(coreSource, /window\.clearAndReloadMasterData\s*=\s*clearAndReloadMasterData/);
+    assert.match(coreSource, /['"]localProductCache['"]/);
+    assert.match(coreSource, /['"]rpos_product_cache['"]/);
+    assert.match(coreSource, /clearProductCacheFromIndexedDB/);
+    assert.match(coreSource, /\.getAllDataForCache\(window\.quickappDeviceWebId \|\| ''\)/);
+});
+
+test('cache-only reset preserves WebID and activation cache', () => {
+    const coreSource = fs.readFileSync(path.join(__dirname, '..', 'js_core.html'), 'utf8');
+    const settingsSource = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
+    const settingsModal = fs.readFileSync(path.join(__dirname, '..', 'modal_settings.html'), 'utf8');
+
+    assert.match(coreSource, /function clearBrowserProductCache/);
+    assert.doesNotMatch(coreSource, /clearBrowserProductCache[\s\S]*quickapp_web_id/s);
+    assert.doesNotMatch(coreSource, /clearBrowserProductCache[\s\S]*quickapp_activation_cache/s);
+    assert.match(settingsModal, /Chỉ Xóa Cache \(Giữ WebID\)/);
+    assert.match(settingsSource, /function clearMasterDataCacheOnly/);
+    assert.match(settingsSource, /WebID, phiên đăng nhập và quyền kích hoạt sẽ được giữ nguyên/);
 });

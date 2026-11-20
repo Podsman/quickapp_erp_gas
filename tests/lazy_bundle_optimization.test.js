@@ -603,3 +603,18 @@ test('getModalPartialsBatch, warmLazyModules, vi translation skip, and IndexedDB
   assert.equal(translateCalls, 1, 'Should apply translations when active language is en');
 });
 
+test('accounting and fullscreen license UI avoid background modal preload and duplicate setup', () => {
+  const coreSource = fs.readFileSync(path.join(__dirname, '..', 'js_core.html'), 'utf8');
+  const accountingSource = fs.readFileSync(path.join(__dirname, '..', 'js_module_accounting.html'), 'utf8');
+  const activationSource = fs.readFileSync(path.join(__dirname, '..', 'js_module_activation.html'), 'utf8');
+  const aiCss = fs.readFileSync(path.join(__dirname, '..', 'css_ai_assistant.html'), 'utf8');
+
+  assert.doesNotMatch(coreSource, /\['modal_purchase',\s*'modal_reports',\s*'modal_accounting'\]/);
+  assert.match(accountingSource, /if\s*\(!window\._accountingSheetsInitPending\)/);
+  assert.match(accountingSource, /window\._accountingSheetsInitialized\s*=\s*true/);
+  assert.match(accountingSource, /accountingModalIds\.forEach/);
+  assert.match(activationSource, /if\s*\(document\.body\)\s*document\.body\.classList\.add\('in-fullscreen-erp-modal'\)/);
+  assert.match(aiCss, /body\.in-fullscreen-erp-modal\s+#agAiLauncher/);
+  assert.match(aiCss, /body\.in-fullscreen-erp-modal\s+#agAiPanel/);
+});
+

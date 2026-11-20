@@ -42,6 +42,7 @@ function createShiftUiHarness() {
         String,
         Set,
         sessionStorage: { getItem: (k) => k === 'purchaseSession' ? 'valid-session' : null },
+        window: {},
         document: { getElementById },
         google: { script: { run: runner } },
         showToast(message, kind) { toasts.push({ message, kind }); }
@@ -125,12 +126,17 @@ test('shift UI renders the Sheet catalog, marks edits, and waits for save confir
     assert.match(elements.get('shiftCurrentWeekLabel').innerHTML, /Tuần:/);
     assert.equal(elements.get('shiftStoreFilter').value, 'RGSTBP');
     assert.equal(elements.get('shiftStoreFilter').disabled, false);
+    assert.match(elements.get('mobEmpShiftRows').innerHTML, /Nguyen Thi Xuan/);
+    assert.doesNotMatch(elements.get('mobEmpShiftRows').innerHTML, /Nguyen Thi Y/);
+    assert.equal(elements.get('mobEmpShiftStoreFilter').value, 'RGSTBP');
+    assert.match(elements.get('mobEmpShiftWeekLabel').textContent, /Tuần:/);
 
-    elements.get('shiftStoreFilter').value = 'RGSHN';
-    context.renderLoadedShiftSchedule(context.getShiftWeekDates(0));
+    context.setMobileEmployeeShiftStore('RGSHN');
     assert.match(elements.get('shiftWorkspaceMatrixBody').innerHTML, /Nguyen Thi Y/);
     assert.doesNotMatch(elements.get('shiftWorkspaceMatrixBody').innerHTML, /Nguyen Thi Xuan/);
-    elements.get('shiftStoreFilter').value = 'RGSTBP';
+    assert.match(elements.get('mobEmpShiftRows').innerHTML, /Nguyen Thi Y/);
+    assert.doesNotMatch(elements.get('mobEmpShiftRows').innerHTML, /Nguyen Thi Xuan/);
+    context.setMobileEmployeeShiftStore('RGSTBP');
 
     context.setEmployeeShift('AN005747', dates[0].dateKey, '22.00-6.30');
     context.saveShiftScheduleToStorage();
@@ -160,7 +166,7 @@ test('shift UI reloads on week navigation and shows sheet errors explicitly', ()
 
 function createEmployeeSaveHarness(role) {
     const source = fs.readFileSync(path.join(__dirname, '..', 'js_module_employee.html'), 'utf8');
-    const start = source.indexOf('function saveEmployeeFormData(tabScope) {');
+    const start = source.indexOf('function saveEmployeeFormData(tabScope, sourceButton) {');
     const end = source.indexOf('function deleteEmployeePrompt(', start);
     assert.notEqual(start, -1, 'employee save implementation should exist');
     assert.notEqual(end, -1, 'employee save implementation should have a bounded section');

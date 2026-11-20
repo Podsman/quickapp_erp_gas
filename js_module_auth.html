@@ -1318,19 +1318,21 @@
     }
 
     // 6. REAL ASSIGNMENTS CONTROLLER
-    const DEFAULT_ASSIGNMENTS = [
-        { id: 1, title: 'Thiết kế concept giỏ quà Hamper Tết & đóng gói', tags: ['Motion design', 'Logo'], priority: 'High', user: 'Rachel Lee', role: 'Package design', done: false },
-        { id: 2, title: 'Kiểm kê hạn sử dụng khu vực hàng lạnh & phô mai', tags: ['Hàng lạnh', 'ATTP'], priority: 'High', user: 'Thu ngân', role: 'Kho lạnh', done: false },
-        { id: 3, title: 'Cập nhật bảng giá niêm yết chương trình VIP', tags: ['Giá bán', 'POS'], priority: 'Normal', user: 'Quản lý ca', role: 'Bán hàng', done: true }
-    ];
-
     function getStoredAssignments() {
+        let list = [];
         try {
             const raw = localStorage.getItem('quickapp_hub_assignments');
-            if (raw) return JSON.parse(raw);
+            if (!raw) return list;
+            list = JSON.parse(raw);
         } catch (e) { }
-        localStorage.setItem('quickapp_hub_assignments', JSON.stringify(DEFAULT_ASSIGNMENTS));
-        return DEFAULT_ASSIGNMENTS;
+        if (!Array.isArray(list)) return [];
+
+        // The old sample tasks used fixed IDs; user-created tasks use timestamps.
+        const assignments = list.filter(item => item && ![1, 2, 3].includes(Number(item.id)));
+        if (assignments.length !== list.length) {
+            localStorage.setItem('quickapp_hub_assignments', JSON.stringify(assignments));
+        }
+        return assignments;
     }
 
     function renderHubAssignments() {
@@ -3611,7 +3613,6 @@
         activeIds.forEach(id => {
             const meta = DASHBOARD_AVAILABLE_WIDGETS.find(w => w.id === id);
             if (!meta) return;
-
             html += `
                         <div class="hub-widget-card-wrapper" id="hubWidgetCard_${meta.id}" data-widget-id="${meta.id}" draggable="${window.isDashboardRearranging ? 'true' : 'false'}">
                             <div class="hub-widget-drag-handle" title="Kéo để đổi vị trí"><i class="fa-solid fa-grip-vertical"></i></div>
@@ -5164,6 +5165,13 @@
         const select = document.getElementById('hubPermTargetUser');
         const targetUser = currentEditingPermTargetUser || (select ? select.value : 'default_staff');
         if (!targetUser) return;
+        const finishAction = window.ActionFeedback
+            ? window.ActionFeedback.begin('btnSaveHubPermissions', {
+                key: 'hub-permissions-save',
+                label: 'Đang lưu...'
+            })
+            : function () {};
+        if (window.ActionFeedback && !finishAction) return;
         serverPermissionsByUser[targetUser] = { ...currentDraftPermissions };
         try {
             localStorage.setItem('erp_user_module_permissions', JSON.stringify(serverPermissionsByUser));
@@ -5171,6 +5179,7 @@
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            finishAction();
             showToast('Đã lưu cấu hình phân quyền cho [' + targetUser + '].', 'success');
             const modal = document.getElementById('hubModulePermissionsModal');
             if (modal) modal.style.display = 'none';
@@ -5181,6 +5190,7 @@
         }
         google.script.run
             .withSuccessHandler(function (result) {
+                finishAction();
                 if (!result || !result.success) {
                     showToast(result && result.message || 'Không lưu được phân quyền.', 'error');
                     return;
@@ -5194,6 +5204,7 @@
                 }
             })
             .withFailureHandler(function (error) {
+                finishAction();
                 showToast('Không lưu được phân quyền: ' + (error.message || error), 'error');
             })
             .saveUserModulePermissions(token, targetUser, currentDraftPermissions);
@@ -6539,9 +6550,9 @@
 
         google.script.run
             .withSuccessHandler(res => {
-                setLoginButtonState(false);
-
                 if (res.success) {
+                    const isMobileLogin = window.MobileApp && window.MobileApp.isMobileFlow();
+
                     // A. Lấy thông tin từ Server
                     currentUser = res.username;
                     currentRole = res.role;
@@ -6581,14 +6592,6 @@
                         updateHubUserStoreUI(res);
                     }
 
-                    // D. Ẩn Login, Hiện Nút Cài Đặt & Mở khóa Phân hệ
-                    document.body.classList.remove('in-login');
-                    loginLayer.style.display = 'none';
-                    if (btnSettings) btnSettings.style.display = 'flex';
-                    if (!document.body.classList.contains('in-retail-pos')) {
-                        const agAiL = document.getElementById('agAiLauncher');
-                        if (agAiL) agAiL.style.removeProperty('display');
-                    }
                     if (typeof window.syncRposUserDropdownUI === 'function') {
                         window.syncRposUserDropdownUI();
                     }
@@ -6598,17 +6601,37 @@
 
                     // F. ==> KÍCH HOẠT LOGIC PHÂN VÙNG <==
                     applyStoreRestriction(currentStore);
-
-                    showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("chao_mung", { ten: (currentStoreName || currentUser) }) : ("Xin chào " + (currentStoreName || currentUser)), "success");
-
-                    // G. ==> THAY ĐỔI LUỒNG: CHUYỂN HƯỚNG VÀO DASHBOARD HUB <==
-                    openDashboardHub(res);
-                    loadPermissionsForUser(currentUser, function (success) {
-                        if (success && currentActiveHubModule && currentActiveHubModule !== 'overview') {
-                            renderSubModulesGrid(currentActiveHubModule);
+                    const finishLogin = () => {
+                        setLoginButtonState(false);
+                        document.body.classList.remove('in-login');
+                        loginLayer.style.display = 'none';
+                        if (btnSettings) btnSettings.style.display = 'flex';
+                        if (!document.body.classList.contains('in-retail-pos')) {
+                            const agAiL = document.getElementById('agAiLauncher');
+                            if (agAiL) agAiL.style.removeProperty('display');
                         }
-                    });
+
+                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("chao_mung", { ten: (currentStoreName || currentUser) }) : ("Xin chào " + (currentStoreName || currentUser)), "success");
+
+                        // G. ==> THAY ĐỔI LUỒNG: CHUYỂN HƯỚNG VÀO DASHBOARD HUB <==
+                        openDashboardHub(res);
+                        loadPermissionsForUser(currentUser, function (success) {
+                            if (success && currentActiveHubModule && currentActiveHubModule !== 'overview') {
+                                renderSubModulesGrid(currentActiveHubModule);
+                            }
+                        });
+                    };
+
+                    if (isMobileLogin) {
+                        window.MobileApp.loadAuthorizedWarehouses(function (isReady) {
+                            if (isReady) finishLogin();
+                            else setLoginButtonState(false);
+                        });
+                    } else {
+                        finishLogin();
+                    }
                 } else {
+                    setLoginButtonState(false);
                     showToast(res.message, "error");
                 }
             })
@@ -6756,7 +6779,7 @@
                 lockButton.textContent = String(u.status || '').toLowerCase() === 'đã khóa' ? 'Đã khóa' : 'Khóa';
                 const isLocked = lockButton.textContent === 'Đã khóa';
                 lockButton.textContent = isLocked ? 'Mở khóa' : 'Khóa';
-                lockButton.addEventListener('click', () => setUserStatus(u, !isLocked));
+                lockButton.addEventListener('click', () => setUserStatus(u, !isLocked, lockButton));
                 actionCell.appendChild(lockButton);
                 const editButton = document.createElement('button');
                 editButton.type = 'button';
@@ -6850,31 +6873,57 @@
         const store = storeEl && storeEl.value ? storeEl.value.trim().toUpperCase() : undefined;
         const token = sessionStorage.getItem('purchaseSession');
         if (!u || (!isEditingUser && !p) || !token) return showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("thieu_tai_khoan_hoac_mat_khau") : "Thiếu tài khoản, mật khẩu hoặc phiên đăng nhập.", "error");
+        const finishAction = window.ActionFeedback
+            ? window.ActionFeedback.begin('btnSaveUser', {
+                key: 'user-management-save',
+                label: isEditingUser ? 'Đang cập nhật...' : 'Đang lưu...'
+            })
+            : function () {};
+        if (window.ActionFeedback && !finishAction) return;
 
         if (isEditingUser) {
             google.script.run.withSuccessHandler(res => {
+                finishAction();
                 showToast(res.message, res.success ? "success" : "error");
                 if (res.success) { loadUserManagement(); resetUserForm(); }
-            }).withFailureHandler(error => showToast('Không cập nhật được tài khoản: ' + (error.message || error), 'error'))
+            }).withFailureHandler(error => {
+                finishAction();
+                showToast('Không cập nhật được tài khoản: ' + (error.message || error), 'error');
+            })
                 .updateUser(u, p, r, token, store);
         } else {
             google.script.run.withSuccessHandler(res => {
+                finishAction();
                 showToast(res.message, res.success ? "success" : "error");
                 if (res.success) { loadUserManagement(); resetUserForm(); }
-            }).withFailureHandler(error => showToast('Không tạo được tài khoản: ' + (error.message || error), 'error'))
+            }).withFailureHandler(error => {
+                finishAction();
+                showToast('Không tạo được tài khoản: ' + (error.message || error), 'error');
+            })
                 .addNewUser(currentUser, u, p, r, token, store);
         }
     }
 
-    function setUserStatus(user, enabled) {
+    function setUserStatus(user, enabled, sourceButton) {
         const token = sessionStorage.getItem('purchaseSession');
         if (!token) return showToast('Phiên đăng nhập không hợp lệ.', 'error');
+        const finishAction = window.ActionFeedback && sourceButton
+            ? window.ActionFeedback.begin(sourceButton, {
+                key: 'user-status:' + user.username,
+                label: enabled ? 'Đang mở...' : 'Đang khóa...'
+            })
+            : function () {};
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         google.script.run
             .withSuccessHandler(result => {
+                finishAction();
                 showToast(result.message, result.success ? 'success' : 'error');
                 if (result.success) loadUserManagement();
             })
-            .withFailureHandler(error => showToast('Không cập nhật được trạng thái: ' + (error.message || error), 'error'))
+            .withFailureHandler(error => {
+                finishAction();
+                showToast('Không cập nhật được trạng thái: ' + (error.message || error), 'error');
+            })
             .updateUser(user.username, '', user.role, token, user.store, enabled);
     }
 

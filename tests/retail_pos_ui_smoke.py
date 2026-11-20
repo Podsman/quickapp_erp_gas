@@ -84,11 +84,18 @@ class RetailPosPreviewSmokeTest(unittest.TestCase):
             });
             window.syncRposUserDropdownUI();
             window.systemConfig = {
-                companyName: 'Legal Company',
+                companyName: 'Config System Company',
                 tradeName: 'Store Brand',
                 taxCode: 'TAX-123',
                 phone: '0900 123 456'
             };
+            window.storeConfig = {
+                companyName: 'Legal Company',
+                branchName: 'Store Brand',
+                mst: 'TAX-123',
+                hotline: '0900 123 456'
+            };
+            storeConfig = window.storeConfig;
             window.rposRenderK80ThermalBill({
                 store: 'RGSHN',
                 invoiceId: 'POS-TEST-1',
@@ -124,6 +131,7 @@ class RetailPosPreviewSmokeTest(unittest.TestCase):
                 hotline: '0900 123 456',
                 footerText: 'Quote footer'
             };
+            window.storeConfig = storeConfig;
             globalBranchInfo = {
                 code: 'RGSHN',
                 name: 'Branch Two',

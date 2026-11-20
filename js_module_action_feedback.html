@@ -1,0 +1,97 @@
+<!-- JAVASCRIPT MODULE: Shared action loading state and duplicate-submit guard -->
+<script>
+    window.ActionFeedback = (function () {
+        const activeActions = new Map();
+
+        function resolveButtons(target) {
+            const targets = Array.isArray(target) ? target : [target];
+            return targets.map(function (item) {
+                if (typeof item === 'string') return document.getElementById(item);
+                return item;
+            }).filter(function (button, index, buttons) {
+                return button && buttons.indexOf(button) === index;
+            });
+        }
+
+        function begin(target, options) {
+            const config = options || {};
+            const buttons = resolveButtons(config.buttons || target);
+            if (!buttons.length || buttons.some(function (button) { return button.disabled; })) return null;
+
+            const key = config.key || buttons[0].id || buttons[0];
+            if (activeActions.has(key)) return null;
+
+            const snapshots = buttons.map(function (button) {
+                return {
+                    button: button,
+                    disabled: button.disabled,
+                    html: button.innerHTML,
+                    ariaBusy: button.getAttribute('aria-busy'),
+                    showBusy: resolveButtons(config.busyButtons || buttons).indexOf(button) !== -1
+                };
+            });
+            const label = String(config.label || 'Đang xử lý...');
+
+            snapshots.forEach(function (snapshot) {
+                const button = snapshot.button;
+                button.disabled = true;
+                if (!snapshot.showBusy) return;
+                button.setAttribute('aria-busy', 'true');
+                button.replaceChildren();
+                const spinner = document.createElement('i');
+                spinner.className = 'fa-solid fa-spinner fa-spin';
+                spinner.setAttribute('aria-hidden', 'true');
+                button.appendChild(spinner);
+                button.appendChild(document.createTextNode(' ' + label));
+            });
+
+            let finished = false;
+            const finish = function () {
+                if (finished) return;
+                finished = true;
+                snapshots.forEach(function (snapshot) {
+                    const button = snapshot.button;
+                    button.disabled = snapshot.disabled;
+                    button.innerHTML = snapshot.html;
+                    if (snapshot.ariaBusy === null) button.removeAttribute('aria-busy');
+                    else button.setAttribute('aria-busy', snapshot.ariaBusy);
+                });
+                if (activeActions.get(key) === finish) activeActions.delete(key);
+            };
+            activeActions.set(key, finish);
+            return finish;
+        }
+
+        function run(target, options, action) {
+            const finish = begin(target, options);
+            if (!finish) return false;
+            try {
+                const result = action();
+                if (result && typeof result.then === 'function') {
+                    return result.then(function (value) {
+                        finish();
+                        return value;
+                    }, function (error) {
+                        finish();
+                        throw error;
+                    });
+                }
+                finish();
+                return result;
+            } catch (error) {
+                finish();
+                throw error;
+            }
+        }
+
+        function isBusy(key) {
+            return activeActions.has(key);
+        }
+
+        return {
+            begin: begin,
+            run: run,
+            isBusy: isBusy
+        };
+    })();
+</script>

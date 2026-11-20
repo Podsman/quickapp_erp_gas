@@ -21,6 +21,8 @@ test('AI Assistant files exist and contain required components', () => {
   assert.ok(css.includes('.ag-ai-diamond-btn'), 'CSS must define .ag-ai-diamond-btn for Annam logo');
   assert.match(css, /#agAiLauncher\s*\{[^}]*z-index:\s*999999\s*!important;/);
   assert.match(css, /#agAiPanel\s*\{[^}]*z-index:\s*999999\s*!important;/);
+  assert.match(css, /body\.in-fullscreen-erp-modal\s+#agAiLauncher/);
+  assert.match(css, /body\.in-fullscreen-erp-modal\s+#agAiPanel/);
 
   const modal = fs.readFileSync(modalPath, 'utf8');
   assert.ok(modal.includes('id="agAiLauncher"'), 'Modal must have launcher button');
@@ -37,6 +39,9 @@ test('AI Assistant files exist and contain required components', () => {
   assert.ok(css.includes('#agAiPanel.is-expanded'), 'CSS must define #agAiPanel.is-expanded');
   assert.ok(css.includes('body.light-mode #agAiPanel'), 'CSS must define light mode for AI panel');
   assert.ok(css.includes('body.light-mode .ag-ai-bubble'), 'CSS must define light mode for chat bubbles');
+  assert.match(css, /@media \(max-width: 540px\)\s*\{[\s\S]*?#agAiPanel\s*\{[^}]*height: min\(74dvh, 640px\)/);
+  assert.match(css, /#agAiPanel\.is-expanded\s*\{[^}]*height: calc\(100dvh/);
+  assert.match(modal, /aria-label="Thu nhỏ trợ lý"/);
 
   // Admin Settings validation
   const settingsModalPath = path.join(baseDir, 'modal_settings.html');
@@ -70,7 +75,7 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
     agAiSendBtn: { disabled: false },
     agAiMicBtn: { classList: { add: () => {}, remove: () => {} } },
     agAiSpeechToggle: { classList: { toggle: () => {} }, innerHTML: '' },
-    agAiExpandBtn: { title: '', classList: { toggle: () => {} } },
+    agAiExpandBtn: { title: '', attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, classList: { toggle: () => {} } },
     agAiExpandIcon: { className: '' },
     agAiSettingsModal: { classList: { add: () => {}, remove: () => {} } },
     agAiEngineMode: { value: 'smart_local' },
@@ -249,8 +254,10 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   assert.equal(windowMock.AnnamAi.state.isExpanded, false, 'isExpanded initially false');
   windowMock.toggleAgAiExpand();
   assert.equal(windowMock.AnnamAi.state.isExpanded, true, 'isExpanded should be true after toggle');
+  assert.equal(domElements.agAiExpandBtn.attributes['aria-label'], domElements.agAiExpandBtn.title);
   windowMock.toggleAgAiExpand();
   assert.equal(windowMock.AnnamAi.state.isExpanded, false, 'isExpanded should be false after toggle');
+  assert.equal(domElements.agAiExpandBtn.attributes['aria-label'], domElements.agAiExpandBtn.title);
 
   // Test syncSettings from Admin Configuration
   windowMock.AnnamAi.syncSettings({ agentName: 'ANNAM GOURMET PREMIUM' });

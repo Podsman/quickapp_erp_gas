@@ -28,6 +28,7 @@
         let currentMenuSearchQuery = '';
         let loungeMenuCurrentPage = 1;
         let loungeMenuRowsPerPage = 12;
+        let loungeMenuMobileExpandedCategoryId;
         let currentLoungeScreen = 'overview';
 
         let currentLoungePosGroup = 'all'; // 'all', 'drinks', 'bakery', 'brunch'
@@ -35,6 +36,19 @@
         let currentLoungePosSearchQuery = '';
         let loungePosCurrentPage = 1;
         let loungePosRowsPerPage = 12;
+        let loungeMobilePosActorUsername = '';
+        let loungeMobilePosStoreCode = '';
+        let loungeMobilePosTableCode = '';
+        let loungeMobilePosTableWasNew = false;
+        let loungeMobilePosCanEdit = false;
+        let loungeMobilePosRevision = 0;
+        let loungeMobilePosView = 'tables';
+        let loungeMobilePosStatusFilter = 'available';
+        let loungeMobilePosCatalogOpen = false;
+        let loungeMobilePosPage = 1;
+        let loungeMobilePosSearchQuery = '';
+        let loungeMobilePosRefreshTimer = null;
+        let loungeMobilePosSaveQueue = Promise.resolve();
 
         // ==========================================================================
         // LOUNGE TABLES & FLOOR PLAN DATA STORE (18 BÀN TRÊN 5 PHÂN KHU CHUYÊN BIỆT)
@@ -278,6 +292,7 @@
         };
 
         window.showLoungeScreen = function (screenName) {
+            if (currentLoungeScreen === 'pos' && screenName !== 'pos') stopLoungeMobileTablePolling();
             currentLoungeScreen = screenName;
             const screens = ['overview', 'menu', 'pos', 'movement', 'foodsafety', 'sop', 'recipe'];
 
@@ -323,6 +338,7 @@
                 updateLoungeOccupancyBadge();
                 renderLoungeOrderCart();
                 calculateLoungeCartTotals();
+                if (isLoungeMobilePosFlow()) initializeLoungeMobilePos();
             } else if (screenName === 'foodsafety') {
                 initLoungeFoodSafetyScreen();
             } else if (screenName === 'sop') {
@@ -708,6 +724,7 @@
             // 2. Phân loại POS Lounge theo từng Category riêng như trong cột AD & Phân trang POS
             renderLoungePosCategories();
             renderLoungePosProducts(currentLoungePosCategory || 'all', currentLoungePosSearchQuery);
+            if (isLoungeMobilePosFlow() && loungeMobilePosCatalogOpen) renderLoungeMobilePosMenu();
 
             // 3. Top món nhanh quầy bar
             renderLoungeQuickItems();
@@ -878,8 +895,147 @@
             renderLoungeMenuPagination(totalItems, totalPages, startIndex, endIndex);
         }
 
+        function getLoungeMobileMenuCategoryGroups(items) {
+            const groups = new Map();
+            (items || []).forEach(item => {
+                const id = String(item.category || item.categoryCode || item.cat3 || '').trim() || '50000 Khác';
+                if (!groups.has(id)) {
+                    const category = currentLoungeCategories.find(cat => String(cat.id) === id);
+                    groups.set(id, {
+                        id: id,
+                        title: String(category && category.name || id),
+                        items: []
+                    });
+                }
+                groups.get(id).items.push(item);
+            });
+
+            return Array.from(groups.values()).sort((a, b) =>
+                a.title.localeCompare(b.title, 'vi', { sensitivity: 'base', numeric: true })
+            );
+        }
+
+        function renderLoungeMobileMenuItems(items, container) {
+            const groups = getLoungeMobileMenuCategoryGroups(items);
+            if (groups.length && typeof loungeMenuMobileExpandedCategoryId === 'undefined') {
+                loungeMenuMobileExpandedCategoryId = groups[0].id;
+            } else if (groups.length && loungeMenuMobileExpandedCategoryId !== null &&
+                !groups.some(group => group.id === loungeMenuMobileExpandedCategoryId)) {
+                loungeMenuMobileExpandedCategoryId = groups[0].id;
+            }
+
+            container.innerHTML = '';
+            if (groups.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'lounge-card-box rounded-2xl border p-5 text-center lounge-subtitle-text';
+                empty.textContent = 'Không tìm thấy món ăn hoặc đồ uống nào!';
+                container.appendChild(empty);
+                return;
+            }
+
+            groups.forEach((group, index) => {
+                const expanded = group.id === loungeMenuMobileExpandedCategoryId;
+                const section = document.createElement('section');
+                section.className = 'lounge-mobile-menu-category lounge-card-box rounded-2xl border overflow-hidden';
+
+                const heading = document.createElement('button');
+                heading.type = 'button';
+                heading.className = 'lounge-mobile-menu-category-heading w-full flex items-center justify-between gap-3 p-4 text-left';
+                heading.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                heading.setAttribute('aria-controls', 'loungeMobileMenuItems' + index);
+                heading.addEventListener('click', function () {
+                    loungeMenuMobileExpandedCategoryId = expanded ? null : group.id;
+                    updateLoungeMenuDisplay();
+                });
+
+                const title = document.createElement('span');
+                title.className = 'min-w-0 flex-1 font-bold lounge-title-text';
+                title.textContent = group.title;
+                const count = document.createElement('span');
+                count.className = 'shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300';
+                count.textContent = String(group.items.length);
+                const chevron = document.createElement('i');
+                chevron.className = 'fa-solid fa-chevron-down text-xs text-slate-500 transition-transform' +
+                    (expanded ? ' rotate-180' : '');
+
+                heading.appendChild(title);
+                heading.appendChild(count);
+                heading.appendChild(chevron);
+                section.appendChild(heading);
+
+                const itemList = document.createElement('div');
+                itemList.id = 'loungeMobileMenuItems' + index;
+                itemList.className = 'lounge-mobile-menu-items border-t border-slate-200 dark:border-slate-700';
+                itemList.hidden = !expanded;
+
+                group.items.forEach(item => {
+                    const row = document.createElement('div');
+                    row.className = 'lounge-mobile-menu-item flex items-center justify-between gap-3 p-3';
+
+                    const details = document.createElement('div');
+                    details.className = 'min-w-0 flex-1';
+                    const name = document.createElement('div');
+                    name.className = 'font-semibold text-sm lounge-title-text';
+                    name.textContent = item.nameVn || item.nameEn || item.code || '';
+                    details.appendChild(name);
+                    if (item.nameEn && item.nameEn !== item.nameVn) {
+                        const englishName = document.createElement('div');
+                        englishName.className = 'mt-0.5 truncate text-xs lounge-subtitle-text';
+                        englishName.textContent = item.nameEn;
+                        details.appendChild(englishName);
+                    }
+                    if (item.code) {
+                        const code = document.createElement('div');
+                        code.className = 'mt-1 text-[10px] font-mono lounge-subtitle-text';
+                        code.textContent = item.code;
+                        details.appendChild(code);
+                    }
+
+                    const actions = document.createElement('div');
+                    actions.className = 'flex shrink-0 flex-col items-end gap-1.5';
+                    const price = document.createElement('span');
+                    price.className = 'whitespace-nowrap text-xs font-bold lounge-title-text';
+                    price.textContent = `${(item.price || 0).toLocaleString('vi-VN')} ₫`;
+                    actions.appendChild(price);
+
+                    const actionButtons = document.createElement('div');
+                    actionButtons.className = 'flex items-center gap-1';
+                    if (item.recipeId) {
+                        const recipeButton = document.createElement('button');
+                        recipeButton.type = 'button';
+                        recipeButton.className = 'lounge-btn-secondary rounded-lg px-2.5 py-1.5 text-xs';
+                        recipeButton.setAttribute('aria-label', 'Xem định lượng Recipe');
+                        recipeButton.innerHTML = '<i class="fa-solid fa-blender"></i>';
+                        recipeButton.addEventListener('click', function () {
+                            window.goToRecipeDetail(item.recipeId);
+                        });
+                        actionButtons.appendChild(recipeButton);
+                    }
+
+                    const orderButton = document.createElement('button');
+                    orderButton.type = 'button';
+                    orderButton.className = 'rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white dark:bg-white dark:text-slate-900';
+                    orderButton.innerHTML = '<i class="fa-solid fa-plus mr-1"></i>Order';
+                    orderButton.addEventListener('click', function () {
+                        window.addLoungeItemToPosDirect(item.id);
+                    });
+                    actionButtons.appendChild(orderButton);
+                    actions.appendChild(actionButtons);
+
+                    row.appendChild(details);
+                    row.appendChild(actions);
+                    itemList.appendChild(row);
+                });
+
+                section.appendChild(itemList);
+                container.appendChild(section);
+            });
+        }
+
         function renderLoungeMenuItems(items, totalFilteredCount) {
             const container = document.getElementById('loungeMenuGrid');
+            const mobileContainer = document.getElementById('loungeMenuMobileList');
+            if (mobileContainer) renderLoungeMobileMenuItems(items, mobileContainer);
             if (!container) return;
 
             if (items.length === 0) {
@@ -1344,11 +1500,561 @@
             if (countRes) countRes.innerText = reserved;
         }
 
+        function isLoungeMobilePosFlow() {
+            return Boolean(document.body && document.body.classList &&
+                document.body.classList.contains('mobile-flow-active') &&
+                document.getElementById('loungeMobilePosWorkspace'));
+        }
+
+        function showLoungeMobilePosError(message) {
+            if (typeof showToast === 'function') showToast(message, 'error');
+        }
+
+        function runLoungeMobilePosApi(method, payload, onSuccess, onFailure) {
+            const token = loungeInventoryToken();
+            if (!token || typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run[method] !== 'function') {
+                onFailure(new Error('Không thể kết nối dịch vụ POS Lounge. Vui lòng đăng nhập lại hoặc tải lại trang.'));
+                return;
+            }
+            const runner = google.script.run
+                .withSuccessHandler(onSuccess)
+                .withFailureHandler(onFailure);
+            runner[method](token, payload);
+        }
+
+        function getLoungeMobilePosTable(tableCode) {
+            return loungeTablesStore.find(table => table.code === tableCode || table.id === tableCode);
+        }
+
+        function applyLoungeMobilePosRecord(record) {
+            const table = getLoungeMobilePosTable(record.tableCode);
+            if (!table) return null;
+            table.status = record.status;
+            table.ownerUsername = record.ownerUsername || '';
+            table.order = Array.isArray(record.order) ? record.order : [];
+            table.draftPrintedAt = record.draftPrintedAt || '';
+            table.revision = Number(record.revision) || 0;
+            return table;
+        }
+
+        function getLoungeMobileTableState(table) {
+            if (table.status === 'draft_printed') return { key: 'draft_printed', className: 'is-draft', label: 'Đã in bill nháp' };
+            if (table.status === 'available') return { key: 'available', className: 'is-available', label: 'Trống' };
+            if (table.ownerUsername && table.ownerUsername.toLowerCase() === loungeMobilePosActorUsername.toLowerCase()) {
+                return { key: 'occupied', className: 'is-mine', label: 'Đang sử dụng' };
+            }
+            return { key: 'occupied', className: 'is-other', label: 'Account khác đang mở' };
+        }
+
+        function renderLoungeMobileTableList() {
+            const container = document.getElementById('loungeMobileTablesByArea');
+            if (!container) return;
+            if (!loungeMobilePosStoreCode) {
+                container.innerHTML = '<div class="lounge-mobile-area-card p-4 text-sm text-rose-700">Không xác định được chi nhánh của tài khoản.</div>';
+                return;
+            }
+
+            const counts = { available: 0, occupied: 0, draft_printed: 0 };
+            loungeTablesStore.forEach(table => { counts[getLoungeMobileTableState(table).key]++; });
+            [
+                ['available', 'loungeMobilePosStatusAvailable', 'loungeMobilePosCountAvailable'],
+                ['occupied', 'loungeMobilePosStatusOccupied', 'loungeMobilePosCountOccupied'],
+                ['draft_printed', 'loungeMobilePosStatusDraft', 'loungeMobilePosCountDraft']
+            ].forEach(function (entry) {
+                const button = document.getElementById(entry[1]);
+                const count = document.getElementById(entry[2]);
+                if (button) button.setAttribute('aria-pressed', loungeMobilePosStatusFilter === entry[0] ? 'true' : 'false');
+                if (button) button.classList.toggle('active', loungeMobilePosStatusFilter === entry[0]);
+                if (count) count.innerText = counts[entry[0]];
+            });
+
+            const statusHints = {
+                available: 'Chạm bàn trống để bắt đầu order.',
+                occupied: 'Bàn đang mở; bàn của account khác chỉ xem được.',
+                draft_printed: 'Các bàn đã in bill nháp, có thể mở lại để tiếp tục.'
+            };
+            const hint = document.getElementById('loungeMobilePosStatusHint');
+            if (hint) hint.innerText = statusHints[loungeMobilePosStatusFilter];
+
+            const visibleTables = loungeTablesStore.filter(table =>
+                getLoungeMobileTableState(table).key === loungeMobilePosStatusFilter
+            );
+            if (!visibleTables.length) {
+                container.innerHTML = '<div class="lounge-mobile-area-card p-8 text-center text-sm lounge-subtitle-text">Không có bàn ở trạng thái này.</div>';
+                return;
+            }
+
+            container.innerHTML = LOUNGE_AREAS.filter(area => area.id !== 'all').map(area => {
+                const tables = visibleTables.filter(table => table.areaId === area.id);
+                if (!tables.length) return '';
+                return `
+                    <section class="lounge-mobile-area-card p-3">
+                        <div class="mb-2 flex items-center justify-between gap-2">
+                            <h4 class="font-bold lounge-title-text">${loungeInventoryEscape(area.name)}</h4>
+                            <span class="text-[11px] lounge-subtitle-text">${tables.length} bàn</span>
+                        </div>
+                        <div class="space-y-2">
+                            ${tables.map(table => {
+                                const state = getLoungeMobileTableState(table);
+                                const owner = state.className === 'is-other' || state.className === 'is-draft'
+                                    ? `<span class="block truncate text-[11px] lounge-subtitle-text">${loungeInventoryEscape(table.ownerUsername || '')}</span>`
+                                    : '';
+                                return `
+                                    <button type="button" class="lounge-mobile-table-row ${state.className}"
+                                        onclick="selectLoungeMobileTable('${table.code}')">
+                                        <span class="min-w-0 flex-1">
+                                            <span class="block font-bold lounge-title-text">${loungeInventoryEscape(table.code)}</span>
+                                            <span class="mt-0.5 block text-[11px] lounge-subtitle-text">${loungeInventoryEscape(table.type)} · ${table.seats} chỗ</span>
+                                            ${owner}
+                                        </span>
+                                        <span class="shrink-0 text-right text-[11px] font-bold">${state.label}</span>
+                                    </button>
+                                `;
+                            }).join('')}
+                        </div>
+                    </section>
+                `;
+            }).join('');
+        }
+
+        window.filterLoungeMobileTablesByStatus = function (status) {
+            if (['available', 'occupied', 'draft_printed'].indexOf(status) < 0) return;
+            loungeMobilePosStatusFilter = status;
+            if (loungeMobilePosView === 'order') window.backToLoungeMobileTables();
+            else renderLoungeMobileTableList();
+        };
+
+        function loadLoungeMobileTableStates(showError) {
+            const container = document.getElementById('loungeMobileTablesByArea');
+            if (!loungeMobilePosStoreCode) {
+                loungeMobilePosStoreCode = String(localStorage.getItem('currentStore') || window.currentUserStore || '').trim().toUpperCase();
+            }
+            if (container && !loungeMobilePosActorUsername) {
+                container.innerHTML = '<div class="lounge-mobile-area-card p-4 text-sm lounge-subtitle-text">Đang tải trạng thái bàn...</div>';
+            }
+
+            runLoungeMobilePosApi('getLoungePosTableStates', loungeMobilePosStoreCode, function (result) {
+                if (!result || result.success !== true || !Array.isArray(result.tables)) {
+                    if (showError) showLoungeMobilePosError((result && result.message) || 'Không thể tải trạng thái bàn Lounge.');
+                    renderLoungeMobileTableList();
+                    return;
+                }
+                loungeMobilePosActorUsername = result.actorUsername || '';
+                result.tables.forEach(applyLoungeMobilePosRecord);
+                renderLoungeMobileTableList();
+                updateLoungeOccupancyBadge();
+            }, function (error) {
+                if (showError) showLoungeMobilePosError(String(error && error.message || 'Không thể tải trạng thái bàn Lounge.'));
+                if (container && !loungeMobilePosActorUsername) {
+                    container.innerHTML = '<div class="lounge-mobile-area-card p-4 text-sm text-rose-700">Không tải được trạng thái bàn. Hãy thử làm mới.</div>';
+                }
+            });
+        }
+
+        function stopLoungeMobileTablePolling() {
+            if (loungeMobilePosRefreshTimer) {
+                clearInterval(loungeMobilePosRefreshTimer);
+                loungeMobilePosRefreshTimer = null;
+            }
+        }
+
+        function startLoungeMobileTablePolling() {
+            stopLoungeMobileTablePolling();
+            loungeMobilePosRefreshTimer = setInterval(function () {
+                if (currentLoungeScreen === 'pos' && loungeMobilePosView === 'tables' &&
+                    (!document.visibilityState || document.visibilityState === 'visible')) {
+                    loadLoungeMobileTableStates(false);
+                }
+            }, 30000);
+        }
+
+        function initializeLoungeMobilePos() {
+            if (!isLoungeMobilePosFlow()) return;
+            loungeMobilePosView = 'tables';
+            loungeMobilePosCanEdit = false;
+            const tablesView = document.getElementById('loungeMobileTableView');
+            const orderView = document.getElementById('loungeMobileOrderView');
+            if (tablesView) tablesView.classList.remove('hidden');
+            if (orderView) orderView.classList.add('hidden');
+            renderLoungeMobileTableList();
+            startLoungeMobileTablePolling();
+            loadLoungeMobileTableStates(true);
+        }
+
+        function openLoungeMobilePosTable(table, record, canEdit, newlyClaimed) {
+            const orderView = document.getElementById('loungeMobileOrderView');
+            const tablesView = document.getElementById('loungeMobileTableView');
+            loungeMobilePosSaveQueue = loungeMobilePosSaveQueue.then(function () {}, function () {});
+            loungeMobilePosView = 'order';
+            stopLoungeMobileTablePolling();
+            loungeMobilePosTableCode = table.code;
+            loungeMobilePosRevision = Number(record.revision) || 0;
+            loungeMobilePosCanEdit = Boolean(canEdit);
+            loungeMobilePosTableWasNew = Boolean(newlyClaimed);
+            currentLoungeTable = table.name;
+            currentLoungeOrder = JSON.parse(JSON.stringify(record.order || []));
+            selectedTableInMap = table.name;
+
+            if (tablesView) tablesView.classList.add('hidden');
+            if (orderView) orderView.classList.remove('hidden');
+            const tableName = document.getElementById('loungeMobilePosTableName');
+            const ownerName = document.getElementById('loungeMobilePosTableOwner');
+            const statusPill = document.getElementById('loungeMobilePosStatus');
+            const readOnlyNotice = document.getElementById('loungeMobilePosReadOnlyNotice');
+            loungeMobilePosCatalogOpen = false;
+            if (tableName) tableName.innerText = table.name + ' · ' + table.areaName;
+            if (ownerName) ownerName.innerText = record.ownerUsername ? 'Account: ' + record.ownerUsername : '';
+            if (readOnlyNotice) readOnlyNotice.classList.toggle('hidden', loungeMobilePosCanEdit);
+            setLoungeMobilePosCatalog(false);
+            updateLoungeMobilePosAccess();
+            if (statusPill) {
+                const state = getLoungeMobileTableState(table);
+                statusPill.className = 'shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ' +
+                    (state.className === 'is-draft' ? 'bg-emerald-100 text-emerald-800' :
+                        state.className === 'is-mine' ? 'bg-rose-100 text-rose-800' :
+                            state.className === 'is-other' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700');
+                statusPill.innerText = state.label;
+            }
+            renderLoungeMobileOrderCart();
+            calculateLoungeCartTotals();
+            renderLoungeMobilePosMenu();
+            renderLoungeTables();
+            updateLoungeOccupancyBadge();
+        }
+
+        function updateLoungeMobilePosAccess() {
+            const functionButtons = document.querySelectorAll('#loungeMobilePosActions button');
+            functionButtons.forEach(button => { button.disabled = !loungeMobilePosCanEdit; });
+            const discount = document.getElementById('loungeMobileDiscountSelect');
+            if (discount) discount.disabled = !loungeMobilePosCanEdit;
+            const clearButton = document.getElementById('loungeMobilePosClearButton');
+            if (clearButton) clearButton.disabled = !loungeMobilePosCanEdit;
+        }
+
+        window.selectLoungeMobileTable = function (tableCode) {
+            const table = getLoungeMobilePosTable(tableCode);
+            if (!table) {
+                showLoungeMobilePosError('Không tìm thấy bàn Lounge.');
+                return;
+            }
+            if (table.status === 'available') {
+                runLoungeMobilePosApi('claimLoungePosTable', {
+                    store: loungeMobilePosStoreCode,
+                    tableCode: table.code
+                }, function (result) {
+                    if (!result || result.success !== true || !result.record) {
+                        loadLoungeMobileTableStates(false);
+                        showLoungeMobilePosError((result && result.message) || 'Bàn vừa được account khác nhận. Trạng thái đã được làm mới.');
+                        return;
+                    }
+                    const claimed = applyLoungeMobilePosRecord(result.record);
+                    if (!claimed) return;
+                    openLoungeMobilePosTable(claimed, result.record, true, true);
+                }, function (error) {
+                    loadLoungeMobileTableStates(false);
+                    showLoungeMobilePosError(String(error && error.message || 'Không thể mở bàn Lounge.'));
+                });
+                return;
+            }
+
+            const isOwner = table.ownerUsername &&
+                table.ownerUsername.toLowerCase() === loungeMobilePosActorUsername.toLowerCase();
+            openLoungeMobilePosTable(table, table, isOwner, false);
+        };
+
+        function showLoungeMobileTables() {
+            loungeMobilePosView = 'tables';
+            loungeMobilePosCanEdit = false;
+            setLoungeMobilePosCatalog(false);
+            const tablesView = document.getElementById('loungeMobileTableView');
+            const orderView = document.getElementById('loungeMobileOrderView');
+            if (tablesView) tablesView.classList.remove('hidden');
+            if (orderView) orderView.classList.add('hidden');
+            renderLoungeMobileTableList();
+            startLoungeMobileTablePolling();
+            loadLoungeMobileTableStates(false);
+        }
+
+        function releaseLoungeMobileTable(onSuccess) {
+            runLoungeMobilePosApi('releaseLoungePosTable', {
+                store: loungeMobilePosStoreCode,
+                tableCode: loungeMobilePosTableCode,
+                revision: loungeMobilePosRevision
+            }, function (result) {
+                if (!result || result.success !== true || !result.record) {
+                    showLoungeMobilePosError((result && result.message) || 'Không thể giải phóng bàn.');
+                    loadLoungeMobileTableStates(false);
+                    return;
+                }
+                const table = applyLoungeMobilePosRecord(result.record);
+                if (table) table.order = [];
+                loungeMobilePosCanEdit = false;
+                currentLoungeOrder = [];
+                if (typeof onSuccess === 'function') onSuccess();
+            }, function (error) {
+                showLoungeMobilePosError(String(error && error.message || 'Không thể giải phóng bàn.'));
+            });
+        }
+
+        window.backToLoungeMobileTables = function () {
+            if (!loungeMobilePosCanEdit || !loungeMobilePosTableCode) {
+                showLoungeMobileTables();
+                return;
+            }
+            loungeMobilePosSaveQueue.then(function () {
+                if (loungeMobilePosTableWasNew && currentLoungeOrder.length === 0) {
+                    releaseLoungeMobileTable(showLoungeMobileTables);
+                } else {
+                    showLoungeMobileTables();
+                }
+            });
+        };
+
+        window.finishLoungeMobileTable = function () {
+            if (!loungeMobilePosCanEdit) {
+                showLoungeMobilePosError('Bạn không có quyền kết thúc bàn do account khác mở.');
+                return;
+            }
+            if (!window.confirm('Kết thúc bàn và xóa order hiện tại? Chỉ thực hiện sau khi đã thanh toán hoặc hủy đơn.')) return;
+            loungeMobilePosSaveQueue.then(function () {
+                releaseLoungeMobileTable(showLoungeMobileTables);
+            });
+        };
+
+        function setLoungeMobilePosCatalog(open) {
+            loungeMobilePosCatalogOpen = Boolean(open);
+            const panel = document.getElementById('loungeMobilePosCatalogPanel');
+            const button = document.getElementById('loungeMobilePosCatalogToggle');
+            if (panel) panel.classList.toggle('hidden', !loungeMobilePosCatalogOpen);
+            if (button) {
+                button.setAttribute('aria-expanded', loungeMobilePosCatalogOpen ? 'true' : 'false');
+                button.setAttribute('aria-label', loungeMobilePosCatalogOpen ? 'Đóng danh mục món' : 'Mở danh mục món');
+            }
+            if (loungeMobilePosCatalogOpen) renderLoungeMobilePosMenu();
+        }
+
+        window.openLoungeMobilePosCatalog = function () {
+            setLoungeMobilePosCatalog(true);
+        };
+
+        window.toggleLoungeMobilePosCatalog = function () {
+            setLoungeMobilePosCatalog(!loungeMobilePosCatalogOpen);
+        };
+
+        function queueLoungeMobileOrderSave() {
+            if (!loungeMobilePosCanEdit || !loungeMobilePosTableCode) return loungeMobilePosSaveQueue;
+            const tableCode = loungeMobilePosTableCode;
+            const orderSnapshot = JSON.parse(JSON.stringify(currentLoungeOrder));
+            const save = function () {
+                return new Promise(function (resolve) {
+                    const table = getLoungeMobilePosTable(tableCode);
+                    runLoungeMobilePosApi('saveLoungePosTableOrder', {
+                        store: loungeMobilePosStoreCode,
+                        tableCode: tableCode,
+                        revision: table ? table.revision : loungeMobilePosRevision,
+                        order: orderSnapshot
+                    }, function (result) {
+                        if (!result || result.success !== true || !result.record) {
+                            showLoungeMobilePosError((result && result.message) || 'Không thể lưu order của bàn.');
+                            if (loungeMobilePosTableCode === tableCode) {
+                                loungeMobilePosCanEdit = false;
+                                updateLoungeMobilePosAccess();
+                                renderLoungeMobileOrderCart();
+                                renderLoungeMobilePosMenu();
+                            }
+                            resolve(false);
+                            return;
+                        }
+                        applyLoungeMobilePosRecord(result.record);
+                        if (loungeMobilePosTableCode === tableCode) loungeMobilePosRevision = result.record.revision;
+                        resolve(true);
+                    }, function (error) {
+                        showLoungeMobilePosError(String(error && error.message || 'Không thể lưu order của bàn.'));
+                        if (loungeMobilePosTableCode === tableCode) {
+                            loungeMobilePosCanEdit = false;
+                            updateLoungeMobilePosAccess();
+                            renderLoungeMobileOrderCart();
+                            renderLoungeMobilePosMenu();
+                        }
+                        resolve(false);
+                    });
+                });
+            };
+            loungeMobilePosSaveQueue = loungeMobilePosSaveQueue.then(save, save);
+            return loungeMobilePosSaveQueue;
+        }
+
+        function renderLoungeMobileOrderCart() {
+            const container = document.getElementById('loungeMobileOrderCartItems');
+            if (!container) return;
+            const disabled = loungeMobilePosCanEdit ? '' : 'disabled';
+            if (!currentLoungeOrder.length) {
+                container.innerHTML = `
+                    <div class="flex min-h-56 flex-col items-center justify-center gap-3 p-5 text-center">
+                        <span class="flex size-20 items-center justify-center rounded-full bg-slate-100 text-3xl text-slate-400 dark:bg-slate-800">
+                            <i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <p class="font-semibold lounge-subtitle-text">Giỏ hàng trống</p>
+                            <p class="mt-1 text-sm lounge-subtitle-text">Tìm món để thêm vào order.</p>
+                        </div>
+                        <button type="button" class="lounge-btn-secondary rounded-xl px-4 py-2 text-sm font-bold"
+                            onclick="openLoungeMobilePosCatalog()">Tìm món</button>
+                    </div>
+                `;
+                const discount = document.getElementById('loungeMobileDiscountSelect');
+                if (discount) discount.disabled = !loungeMobilePosCanEdit;
+                return;
+            }
+            container.innerHTML = currentLoungeOrder.map(function (line, index) {
+                const item = line.item || {};
+                const unitPrice = Number(item.price) || 0;
+                return `
+                    <div class="lounge-mobile-pos-menu-item">
+                        <div class="min-w-0 flex-1">
+                            <div class="truncate text-sm font-bold lounge-title-text">${loungeInventoryEscape(item.nameVn || item.nameEn || item.code || '')}</div>
+                            <div class="mt-1 text-[11px] lounge-subtitle-text">${unitPrice.toLocaleString('vi-VN')} ₫ × ${line.qty}</div>
+                            <input type="text" value="${loungeInventoryEscape(line.note || '')}" ${disabled}
+                                onchange="updateLoungeOrderNote(${index}, this.value)"
+                                placeholder="Ghi chú món" class="lounge-search-input mt-2 w-full rounded-lg px-2 py-1 text-xs">
+                        </div>
+                        <div class="flex shrink-0 flex-col items-end gap-2">
+                            <b class="text-xs lounge-title-text">${(unitPrice * line.qty).toLocaleString('vi-VN')} ₫</b>
+                            <div class="flex items-center gap-1">
+                                <button type="button" ${disabled} onclick="changeLoungeOrderQty(${index}, -1)" aria-label="Giảm số lượng"
+                                    class="lounge-btn-secondary h-8 w-8 rounded-lg">−</button>
+                                <span class="min-w-6 text-center font-bold">${line.qty}</span>
+                                <button type="button" ${disabled} onclick="changeLoungeOrderQty(${index}, 1)" aria-label="Tăng số lượng"
+                                    class="lounge-btn-secondary h-8 w-8 rounded-lg">+</button>
+                                <button type="button" ${disabled} onclick="removeLoungeOrderItem(${index})" aria-label="Xóa món"
+                                    class="h-8 w-8 rounded-lg text-rose-600">×</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            const discount = document.getElementById('loungeMobileDiscountSelect');
+            if (discount) discount.disabled = !loungeMobilePosCanEdit;
+        }
+
+        function renderLoungeMobilePosMenu() {
+            const container = document.getElementById('loungeMobilePosMenuList');
+            if (!container) return;
+            let items = currentLoungeMenuData || [];
+            const query = loungeMobilePosSearchQuery.toLowerCase().trim();
+            if (query) {
+                items = items.filter(function (item) {
+                    return [item.nameVn, item.nameEn, item.code, item.barcode, item.category, item.desc]
+                        .some(value => String(value || '').toLowerCase().includes(query));
+                });
+            }
+
+            const totalItems = items.length;
+            const totalPages = Math.max(1, Math.ceil(totalItems / loungePosRowsPerPage));
+            loungeMobilePosPage = Math.min(Math.max(1, loungeMobilePosPage), totalPages);
+            const start = (loungeMobilePosPage - 1) * loungePosRowsPerPage;
+            const pageItems = items.slice(start, start + loungePosRowsPerPage);
+            const groups = getLoungeMobileMenuCategoryGroups(pageItems);
+            container.innerHTML = '';
+
+            if (!groups.length) {
+                const empty = document.createElement('div');
+                empty.className = 'p-5 text-center text-sm lounge-subtitle-text';
+                empty.textContent = 'Không tìm thấy món phù hợp.';
+                container.appendChild(empty);
+            } else {
+                groups.forEach(function (group, groupIndex) {
+                    const section = document.createElement('details');
+                    section.className = 'lounge-mobile-area-card overflow-hidden';
+                    section.open = groupIndex === 0;
+                    const heading = document.createElement('summary');
+                    heading.className = 'cursor-pointer px-3 py-3 font-bold lounge-title-text';
+                    heading.textContent = group.title + ' (' + group.items.length + ')';
+                    section.appendChild(heading);
+
+                    group.items.forEach(function (item) {
+                        const row = document.createElement('div');
+                        row.className = 'lounge-mobile-pos-menu-item border-t border-slate-200 dark:border-slate-700';
+                        const details = document.createElement('div');
+                        details.className = 'min-w-0 flex-1';
+                        const name = document.createElement('div');
+                        name.className = 'text-sm font-bold lounge-title-text';
+                        name.textContent = item.nameVn || item.nameEn || item.code || '';
+                        details.appendChild(name);
+                        if (item.code) {
+                            const code = document.createElement('div');
+                            code.className = 'mt-1 text-[10px] font-mono lounge-subtitle-text';
+                            code.textContent = item.code;
+                            details.appendChild(code);
+                        }
+                        const price = document.createElement('div');
+                        price.className = 'mt-1 text-xs font-bold lounge-title-text';
+                        price.textContent = (Number(item.price) || 0).toLocaleString('vi-VN') + ' ₫';
+                        details.appendChild(price);
+
+                        const addButton = document.createElement('button');
+                        addButton.type = 'button';
+                        addButton.className = 'lounge-btn-primary-action h-10 w-10 shrink-0 rounded-xl';
+                        addButton.disabled = !loungeMobilePosCanEdit;
+                        addButton.setAttribute('aria-label', 'Thêm ' + String(item.nameVn || item.code || 'món'));
+                        addButton.innerHTML = '<i class="fa-solid fa-plus"></i>';
+                        addButton.addEventListener('click', function () {
+                            if (typeof window.addLoungeItemToPosDirect === 'function') {
+                                window.addLoungeItemToPosDirect(item.id);
+                            }
+                        });
+                        row.appendChild(details);
+                        row.appendChild(addButton);
+                        section.appendChild(row);
+                    });
+                    container.appendChild(section);
+                });
+            }
+
+            const pageInfo = document.getElementById('loungeMobilePosPageInfo');
+            if (pageInfo) {
+                pageInfo.textContent = totalItems
+                    ? `${start + 1}-${Math.min(start + loungePosRowsPerPage, totalItems)} / ${totalItems} món`
+                    : '0 món';
+            }
+            const controls = document.getElementById('loungeMobilePosPageControls');
+            if (controls) {
+                controls.innerHTML = totalPages > 1
+                    ? `<button type="button" class="lounge-page-btn" onclick="goToLoungeMobilePosPage(${loungeMobilePosPage - 1})" ${loungeMobilePosPage === 1 ? 'disabled' : ''} aria-label="Trang trước"><i class="fa-solid fa-angle-left"></i></button><span class="px-2">${loungeMobilePosPage}/${totalPages}</span><button type="button" class="lounge-page-btn" onclick="goToLoungeMobilePosPage(${loungeMobilePosPage + 1})" ${loungeMobilePosPage === totalPages ? 'disabled' : ''} aria-label="Trang sau"><i class="fa-solid fa-angle-right"></i></button>`
+                    : '';
+            }
+        }
+
+        window.handleLoungeMobilePosSearch = function (query) {
+            loungeMobilePosSearchQuery = String(query || '');
+            loungeMobilePosPage = 1;
+            if (loungeMobilePosSearchQuery) setLoungeMobilePosCatalog(true);
+            renderLoungeMobilePosMenu();
+        };
+
+        window.goToLoungeMobilePosPage = function (page) {
+            loungeMobilePosPage = Number(page) || 1;
+            renderLoungeMobilePosMenu();
+        };
+
         // Helper: Đồng bộ order hiện tại vào table store
         function syncCurrentTableOrder() {
             const table = loungeTablesStore.find(t => t.name === currentLoungeTable || t.id === currentLoungeTable);
             if (table) {
                 table.order = JSON.parse(JSON.stringify(currentLoungeOrder));
+                if (isLoungeMobilePosFlow()) {
+                    if (loungeMobilePosCanEdit) {
+                        table.status = 'occupied';
+                        table.ownerUsername = loungeMobilePosActorUsername;
+                        table.draftPrintedAt = '';
+                        queueLoungeMobileOrderSave();
+                    }
+                    updateLoungeOccupancyBadge();
+                    renderLoungeTables();
+                    renderLoungeMobileTableList();
+                    return;
+                }
                 if (table.order.length > 0 && table.status === 'available') {
                     table.status = 'occupied';
                     if (!table.timeSeated) {
@@ -1882,6 +2588,10 @@
         };
 
         window.addLoungeItemToPosDirect = function (itemId) {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) {
+                showLoungeMobilePosError('Bàn đang ở chế độ chỉ xem.');
+                return;
+            }
             let item = currentLoungeMenuData.find(x => x.id === itemId || x.code === itemId);
             if (!item) {
                 const masterList = getAppMasterProductCache();
@@ -1906,6 +2616,7 @@
                 }
             }
             if (!item) return;
+            if (isLoungeMobilePosFlow()) loungeMobilePosTableWasNew = false;
 
             const existing = currentLoungeOrder.find(o => o.item.id === item.id);
             if (existing) {
@@ -1932,6 +2643,7 @@
         };
 
         function renderLoungeOrderCart() {
+            if (isLoungeMobilePosFlow()) renderLoungeMobileOrderCart();
             const container = document.getElementById('loungeOrderCartItems') || document.getElementById('loungeOrderList');
             if (!container) return;
 
@@ -1973,6 +2685,7 @@
         }
 
         window.changeLoungeOrderQty = function (index, delta) {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) return;
             if (!currentLoungeOrder[index]) return;
             currentLoungeOrder[index].qty += delta;
             if (currentLoungeOrder[index].qty <= 0) {
@@ -1986,6 +2699,7 @@
         };
 
         window.removeLoungeOrderItem = function (index) {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) return;
             currentLoungeOrder.splice(index, 1);
             renderLoungeOrderCart();
             calculateLoungeCartTotals();
@@ -1995,12 +2709,15 @@
         };
 
         window.updateLoungeOrderNote = function (index, noteVal) {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) return;
             if (currentLoungeOrder[index]) {
                 currentLoungeOrder[index].note = noteVal;
+                if (isLoungeMobilePosFlow()) syncCurrentTableOrder();
             }
         };
 
         window.clearLoungeOrderCart = window.clearLoungeOrder = function () {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) return;
             currentLoungeOrder = [];
             renderLoungeOrderCart();
             calculateLoungeCartTotals();
@@ -2016,7 +2733,8 @@
                 subtotal += (o.item.price * o.qty);
             });
 
-            const discSelect = document.getElementById('loungeDiscountSelect');
+            const discSelect = document.getElementById('loungeMobileDiscountSelect') ||
+                document.getElementById('loungeDiscountSelect');
             const discRate = discSelect ? (parseFloat(discSelect.value) / 100) : 0;
             const discountAmount = subtotal * discRate;
             const afterDiscount = subtotal - discountAmount;
@@ -2031,10 +2749,22 @@
 
             const grandEl = document.getElementById('loungeGrandTotal');
             if (grandEl) grandEl.innerText = grandTotal.toLocaleString('vi-VN') + ' ₫';
+            const mobileSubtotal = document.getElementById('loungeMobileCartSubtotal');
+            if (mobileSubtotal) mobileSubtotal.innerText = subtotal.toLocaleString('vi-VN') + ' ₫';
+            const mobileVat = document.getElementById('loungeMobileVatAmount');
+            if (mobileVat) mobileVat.innerText = vatAmount.toLocaleString('vi-VN') + ' ₫';
+            const mobileGrand = document.getElementById('loungeMobileGrandTotal');
+            if (mobileGrand) mobileGrand.innerText = grandTotal.toLocaleString('vi-VN') + ' ₫';
+            const mobileGrandSummary = document.getElementById('loungeMobileGrandTotalSummary');
+            if (mobileGrandSummary) mobileGrandSummary.innerText = grandTotal.toLocaleString('vi-VN') + ' ₫';
         };
 
         // ACTION: PUSH TO RETAIL POS (CHUYỂN NHANH TOÀN BỘ VỀ RETAIL POS THAY VÌ POS BÁO GIÁ)
         window.pushLoungeOrderToMainPos = function () {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) {
+                showLoungeMobilePosError('Bàn đang ở chế độ chỉ xem.');
+                return;
+            }
             if (!currentLoungeOrder || currentLoungeOrder.length === 0) {
                 if (typeof showToast === 'function') {
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('chua_co_mon_nao_trong_don_de_day_pos', { table: currentLoungeTable }) : `Chưa có món nào trong đơn của ${currentLoungeTable} để đẩy sang POS!`, 'error');
@@ -2095,6 +2825,43 @@
                 }
             }
 
+            if (isLoungeMobilePosFlow()) {
+                if (!imported) {
+                    showLoungeMobilePosError('Không thể chuyển order sang POS Retail.');
+                    return;
+                }
+                currentLoungeOrder = [];
+                renderLoungeOrderCart();
+                calculateLoungeCartTotals();
+                syncCurrentTableOrder();
+                loungeMobilePosSaveQueue.then(function (saved) {
+                    if (saved === false) return;
+                    releaseLoungeMobileTable(function () {
+                        const loungeLayer = document.getElementById('loungeWorkspaceLayer') || document.getElementById('loungeHubModal');
+                        if (loungeLayer) loungeLayer.style.display = 'none';
+                        const dashboardLayer = document.getElementById('dashboardHubLayer');
+                        if (dashboardLayer) dashboardLayer.style.display = 'none';
+                        if (typeof openModule === 'function') {
+                            openModule('retail_pos');
+                        } else {
+                            const rposLayer = document.getElementById('retailPosLayer');
+                            if (rposLayer) {
+                                rposLayer.style.display = 'flex';
+                                if (typeof window.initRetailPosWorkspace === 'function') {
+                                    window.initRetailPosWorkspace();
+                                }
+                            }
+                        }
+                        if (typeof showToast === 'function') {
+                            showToast((typeof i18n !== 'undefined' && i18n.t)
+                                ? i18n.t('da_chuyen_thanh_cong_mon_sang_pos', { count: itemsCount, table: sourceTable })
+                                : `✅ Đã chuyển thành công ${itemsCount} món từ ${sourceTable} sang Retail POS!`, 'success');
+                        }
+                    });
+                });
+                return;
+            }
+
             // 2. Cập nhật trạng thái bàn trong Lounge
             const table = loungeTablesStore.find(t => t.name === sourceTable || t.id === sourceTable);
             if (table) {
@@ -2135,7 +2902,47 @@
             syncCurrentTableOrder();
         };
 
+        function writeLoungeMobileDraftBill(printWindow, grandTotal, order, tableName, actorUsername, storeCode) {
+            const now = new Date().toLocaleString('vi-VN');
+            const user = loungeInventoryEscape(actorUsername);
+            const store = loungeInventoryEscape(storeCode);
+            const table = loungeInventoryEscape(tableName);
+            printWindow.document.write(`
+                <!DOCTYPE html><html><head><title>Bill nháp Lounge - ${table}</title>
+                <style>
+                    body{font-family:monospace;padding:20px;font-size:13px;color:#000;line-height:1.4}
+                    .center{text-align:center}.right{text-align:right}.bold{font-weight:bold}
+                    .divider{border-top:1px dashed #000;margin:10px 0}
+                    table{width:100%;border-collapse:collapse}th,td{padding:4px 0}
+                </style></head><body>
+                <div class="center"><h2 class="bold">ANNAM GOURMET</h2><div>LOUNGE &amp; BAKERY</div>
+                <div>Chi nhánh: ${store}</div><div class="divider"></div>
+                <div class="bold">BILL NHÁP - CHƯA THANH TOÁN</div><div>Bàn: ${table}</div>
+                <div>Giờ: ${loungeInventoryEscape(now)} · Account: ${user}</div></div>
+                <div class="divider"></div><table><thead><tr>
+                <th style="text-align:left">Món</th><th>SL</th><th class="right">Đơn giá</th><th class="right">T.Tiền</th>
+                </tr></thead><tbody>
+                ${order.map(function (line) {
+                    const itemName = loungeInventoryEscape(line.item.nameVn || line.item.nameEn || line.item.code);
+                    const note = line.note ? `<br><i>*${loungeInventoryEscape(line.note)}</i>` : '';
+                    const price = Number(line.item.price) || 0;
+                    return `<tr><td>${itemName}${note}</td><td class="center">${line.qty}</td>
+                        <td class="right">${price.toLocaleString('vi-VN')}</td>
+                        <td class="right">${(price * line.qty).toLocaleString('vi-VN')}</td></tr>`;
+                }).join('')}
+                </tbody></table><div class="divider"></div>
+                <div class="right bold">Tổng: ${loungeInventoryEscape(grandTotal)}</div>
+                </body></html>
+            `);
+            printWindow.onload = function () { printWindow.print(); };
+            printWindow.document.close();
+        }
+
         window.payAndPrintLoungeBill = function () {
+            if (isLoungeMobilePosFlow() && !loungeMobilePosCanEdit) {
+                showLoungeMobilePosError('Bàn đang ở chế độ chỉ xem.');
+                return;
+            }
             if (currentLoungeOrder.length === 0) {
                 if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_chon_mon_truoc_khi_in_bill') : 'Vui lòng chọn món trước khi in bill!', 'error');
                 return;
@@ -2150,6 +2957,59 @@
 
             // Generate printable receipt window or trigger simple POS
             const printWindow = window.open('', '_blank', 'width=420,height=600');
+            if (isLoungeMobilePosFlow()) {
+                if (!printWindow) {
+                    showLoungeMobilePosError('Trình duyệt đã chặn cửa sổ in bill.');
+                    return;
+                }
+                const tableCode = loungeMobilePosTableCode;
+                const storeCode = loungeMobilePosStoreCode;
+                const tableName = currentLoungeTable;
+                const actorUsername = loungeMobilePosActorUsername;
+                const order = JSON.parse(JSON.stringify(currentLoungeOrder));
+                loungeMobilePosCanEdit = false;
+                updateLoungeMobilePosAccess();
+                renderLoungeMobileOrderCart();
+                renderLoungeMobilePosMenu();
+                loungeMobilePosSaveQueue.then(function (saved) {
+                    if (saved === false) {
+                        printWindow.close();
+                        return;
+                    }
+                    runLoungeMobilePosApi('markLoungePosTableDraftPrinted', {
+                        store: storeCode,
+                        tableCode: tableCode,
+                        revision: (getLoungeMobilePosTable(tableCode) || {}).revision || 0
+                    }, function (result) {
+                        if (!result || result.success !== true || !result.record) {
+                            printWindow.close();
+                            showLoungeMobilePosError((result && result.message) || 'Không thể cập nhật trạng thái bill nháp.');
+                            loadLoungeMobileTableStates(false);
+                            return;
+                        }
+                        const table = applyLoungeMobilePosRecord(result.record);
+                        renderLoungeMobileTableList();
+                        if (loungeMobilePosTableCode === tableCode) {
+                            loungeMobilePosRevision = result.record.revision;
+                            loungeMobilePosCanEdit = true;
+                            updateLoungeMobilePosAccess();
+                            renderLoungeMobileOrderCart();
+                            renderLoungeMobilePosMenu();
+                            const statusPill = document.getElementById('loungeMobilePosStatus');
+                            if (statusPill && table) {
+                                statusPill.className = 'shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-800';
+                                statusPill.innerText = 'Đã in bill nháp';
+                            }
+                        }
+                        writeLoungeMobileDraftBill(printWindow, grandStr, order, tableName, actorUsername, storeCode);
+                    }, function (error) {
+                        printWindow.close();
+                        showLoungeMobilePosError(String(error && error.message || 'Không thể cập nhật trạng thái bill nháp.'));
+                        loadLoungeMobileTableStates(false);
+                    });
+                });
+                return;
+            }
             if (printWindow) {
                 const now = new Date().toLocaleString('vi-VN');
                 const user = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
@@ -3737,8 +4597,16 @@
                 if (typeof showToast === 'function') showToast(foodSafetyChefText('vui_long_nhap_ten_chef', 'Vui lòng nhập tên chef.'), 'error');
                 return;
             }
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin('btnSaveFoodSafetyChef', {
+                    key: 'lounge-food-safety-chef-save',
+                    label: 'Đang lưu...'
+                })
+                : function () {};
+            if (window.ActionFeedback && !finishAction) return;
             google.script.run
                 .withSuccessHandler(res => {
+                    finishAction();
                     if (!res || !res.success) {
                         if (typeof showToast === 'function') showToast((res && res.message) || 'Không thể lưu chef.', 'error');
                         return;
@@ -3748,6 +4616,7 @@
                     if (typeof showToast === 'function') showToast(foodSafetyChefText('chef_da_luu', 'Đã lưu cấu hình chef cho kho.'), 'success');
                 })
                 .withFailureHandler(error => {
+                    finishAction();
                     const message = String(error?.message || error || 'Không thể lưu chef.');
                     if (typeof showToast === 'function') showToast(message, 'error');
                 })
@@ -3806,6 +4675,14 @@
                 return;
             }
 
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin('btnSaveLoungeFoodSafety', {
+                    key: 'lounge-food-safety-save',
+                    label: 'Đang lưu...'
+                })
+                : function () {};
+            if (window.ActionFeedback && !finishAction) return;
+
             if (typeof showToast === 'function') {
                 showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_luu_du_lieu_food_safety') : 'Đang lưu dữ liệu vào Sheet FoodSafetyLog...', 'info');
             }
@@ -3813,6 +4690,7 @@
             if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.updateDailyFoodSafetyLog === 'function') {
                 google.script.run
                     .withSuccessHandler(res => {
+                        finishAction();
                         if (res && res.success) {
                             if (typeof showToast === 'function') {
                                 showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_dong_bo_thanh_cong_food_safety', { count: items.length, date: dateVal }) : `✅ Đã đồng bộ thành công ${items.length} mặt hàng vào Sheet FoodSafetyLog (Ngày: ${dateVal})!`, 'success');
@@ -3826,6 +4704,7 @@
                         }
                     })
                     .withFailureHandler(err => {
+                        finishAction();
                         console.error("Save FoodSafetyLog error:", err);
                         if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_msg', { error: err.message || err }) : `Lỗi kết nối Server: ${err.message || err}`, 'error');
                         else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_msg', { error: err.message || err }) : `Lỗi kết nối: ${err.message || err}`);
@@ -3836,6 +4715,7 @@
                 try {
                     localStorage.setItem('cached_food_safety_' + dateVal, JSON.stringify(foodSafetyState));
                 } catch (e) { }
+                finishAction();
                 if (typeof showToast === 'function') {
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_cuc_bo_kiem_thuc', { count: items.length, date: dateVal }) : `✅ [Chế độ cục bộ] Đã lưu ${items.length} mặt hàng kiểm thực cho ngày ${dateVal}!`, 'success');
                 } else {

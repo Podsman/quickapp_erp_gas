@@ -1129,7 +1129,7 @@
             return { subtotal, discount, vat, grandTotal };
         }
 
-        function saveSalesOrderForm() {
+        function saveSalesOrderForm(sourceButton) {
             const soNo = (document.getElementById('soFormNo')?.value || '').trim();
             const customer = (document.getElementById('soFormCustomer')?.value || '').trim();
             const orderDate = document.getElementById('soFormDate')?.value || new Date().toISOString().split('T')[0];
@@ -1206,8 +1206,16 @@
 
             if (isSalesBackendMode()) {
                 const token = getSalesSessionToken();
+                const finishAction = window.ActionFeedback
+                    ? window.ActionFeedback.begin(sourceButton, {
+                        label: 'Đang lưu đơn bán hàng...',
+                        key: 'sales-order-save'
+                    })
+                    : null;
+                if (window.ActionFeedback && sourceButton && !finishAction) return;
                 google.script.run
                     .withSuccessHandler(res => {
+                        if (finishAction) finishAction();
                         if (res && res.success) {
                             if (typeof showToast === 'function') showToast(res.message, 'success');
                             closeSalesModal('salesCreateSalesOrderModal');
@@ -1217,6 +1225,7 @@
                         }
                     })
                     .withFailureHandler(err => {
+                        if (finishAction) finishAction();
                         if (typeof showToast === 'function') showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_prefix') : 'Lỗi: ') + (err?.message || err), 'error');
                     })
                     .salesSaveOrder(order, token);
@@ -1236,7 +1245,14 @@
             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_don_hang_so', { no: soNo }) : 'Đã lưu đơn hàng SO ' + soNo, 'success');
         }
 
-        function printSalesOrderA4() {
+        function printSalesOrderA4(sourceButton) {
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin(sourceButton, {
+                    label: 'Đang chuẩn bị bản in...',
+                    key: 'sales-order-print'
+                })
+                : null;
+            if (window.ActionFeedback && sourceButton && !finishAction) return;
             const soNo = document.getElementById('soFormNo')?.value || 'SO260001';
             const customer = document.getElementById('soFormCustomer')?.value || 'Khách Hàng';
             const taxId = document.getElementById('soCustomerTaxId')?.value || '';
@@ -1262,6 +1278,7 @@
 
             const printWindow = window.open('', '_blank');
             if (!printWindow) {
+                if (finishAction) finishAction();
                 if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('popup_bi_chan_in') : 'Trình duyệt đã chặn popup, vui lòng cho phép popup để in.', 'warning');
                 return;
             }
@@ -1343,8 +1360,20 @@
             </html>
         `);
             printWindow.document.close();
-            printWindow.focus();
-            setTimeout(function () { try { printWindow.print(); } catch (e) { } }, 300);
+            if (finishAction && typeof printWindow.addEventListener === 'function') {
+                printWindow.addEventListener('afterprint', finishAction, { once: true });
+            }
+            setTimeout(function () {
+                try {
+                    printWindow.focus();
+                    printWindow.print();
+                } catch (error) {
+                    console.error('Không thể mở hộp thoại in đơn bán hàng:', error);
+                    if (typeof showToast === 'function') showToast('Không thể mở hộp thoại in. Vui lòng thử lại.', 'error');
+                } finally {
+                    if (finishAction) finishAction();
+                }
+            }, 300);
         }
 
         function createDeliveryFromCurrentSo() {

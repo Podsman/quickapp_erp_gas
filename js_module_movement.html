@@ -117,6 +117,8 @@
 
     // --- MỞ WORKSPACE MOVEMENT / NHẬP KHO NGUYÊN LIỆU ---
     window.openMovementWorkspace = function(modeOrOptions) {
+        if (window.MobileApp && window.MobileApp.isMobileFlow() &&
+            !window.MobileApp.requireMobileAuthentication()) return false;
         let mode = 'export';
         let source = '';
         let targetStore = '';
@@ -144,6 +146,7 @@
 
         const workspace = document.getElementById('movementMainWorkspace');
         if (workspace) {
+            workspace.classList.remove('hidden');
             workspace.style.display = 'flex';
             workspace.style.zIndex = '100150';
         }
@@ -182,7 +185,10 @@
     // --- ĐÓNG WORKSPACE MOVEMENT ---
     window.closeMovementWorkspace = function() {
         const workspace = document.getElementById('movementMainWorkspace');
-        if (workspace) workspace.style.display = 'none';
+        if (workspace) {
+            workspace.style.display = 'none';
+            workspace.classList.add('hidden');
+        }
         if (movementSource === 'lounge' && typeof openLoungeWorkspace === 'function') {
             openLoungeWorkspace();
         } else if (typeof openDashboardHub === 'function') {
@@ -821,10 +827,6 @@
         }
 
         const btn = document.getElementById('btnConfirmMovementSaveSafety');
-        const btnText = document.getElementById('btnConfirmMovementSaveSafetyText');
-        if (btn) btn.disabled = true;
-        if (btnText) btnText.innerText = "Đang lưu vào Sheet FoodSafetyLog...";
-
         // Chuẩn bị dữ liệu gửi lên backend
         const itemsToSave = movementTableData.map(item => ({
             code: item.sku || item.barcode,
@@ -849,10 +851,16 @@
         };
 
         if (typeof google !== 'undefined' && google.script && google.script.run) {
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin(btn, {
+                    label: 'Đang lưu vào Sheet FoodSafetyLog...',
+                    key: 'movement-food-safety-save'
+                })
+                : null;
+            if (window.ActionFeedback && btn && !finishAction) return;
             google.script.run
                 .withSuccessHandler(res => {
-                    if (btn) btn.disabled = false;
-                    if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
+                    if (finishAction) finishAction();
                     closeMovementSaveSafetyLogModal();
 
                     if (res && res.success) {
@@ -871,15 +879,12 @@
                     }
                 })
                 .withFailureHandler(err => {
-                    if (btn) btn.disabled = false;
-                    if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
+                    if (finishAction) finishAction();
                     console.error("Save FoodSafetyLog error:", err);
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_ket_noi_server_detail', { error: err.message || err }) : ('Lỗi kết nối server: ' + (err.message || err)), 'error');
                 })
                 .saveItemsToFoodSafetyLog(token, itemsToSave, logOptions);
         } else {
-            if (btn) btn.disabled = false;
-            if (btnText) btnText.innerText = "Xác Nhận Lưu Vào FoodSafetyLog";
             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_co_ket_noi_apps_script_chua_luu') : 'Không có kết nối Apps Script; dữ liệu chưa được lưu.', 'error');
         }
     };
@@ -893,6 +898,8 @@
 
         if (!movementTableData || movementTableData.length === 0) {
             tbody.innerHTML = '';
+            const mobList = document.getElementById('movementMobileList');
+            if (mobList) mobList.innerHTML = '';
             if (emptyState) emptyState.style.display = 'block';
             if (countBadge) countBadge.innerText = '0 dòng';
             updateMovementSummary(0, 0, 0);
@@ -954,6 +961,44 @@
         });
 
         tbody.innerHTML = html;
+
+        const mobList = document.getElementById('movementMobileList');
+        if (mobList) {
+            mobList.innerHTML = movementTableData.map((item, index) => {
+                const lineQty = parseFloat(item.quantity) || 0;
+                const lineTotal = Math.round(lineQty * (item.price || 0));
+                const firstLetter = item.name ? String(item.name).charAt(0).toUpperCase() : 'M';
+                const stockLabel = (item.stock === null || item.stock === undefined) ? '—' : escapeHtml(item.stock);
+                return `
+                    <div class="mob-swipe-row">
+                        <div class="mob-swipe-track move-mob-row">
+                            <div class="move-mob-thumb">${firstLetter}</div>
+                            <div class="move-mob-info">
+                                <div class="move-mob-name">${escapeHtml(item.name)}</div>
+                                <div class="move-mob-meta">SKU: ${escapeHtml(item.sku)} • ${escapeHtml(item.unit)} • Tồn: ${stockLabel}</div>
+                                ${item.barcode ? `<div class="move-mob-meta">Barcode: ${escapeHtml(item.barcode)}</div>` : ''}
+                            </div>
+                            <div class="move-mob-right">
+                                <div class="move-mob-stepper">
+                                    <button type="button" onclick="changeMovementMobileQty(${index}, -1)" aria-label="Giảm"><i class="fa-solid fa-minus"></i></button>
+                                    <input type="number" step="any" min="0.001" value="${lineQty}" onchange="updateMovementLineQty(${index}, this.value)">
+                                    <button type="button" onclick="changeMovementMobileQty(${index}, 1)" aria-label="Tăng"><i class="fa-solid fa-plus"></i></button>
+                                </div>
+                                <div class="move-mob-price">${formatCurrency(lineTotal)}</div>
+                            </div>
+                        </div>
+                        <button type="button" class="mob-swipe-delete" onclick="removeMovementLine(${index})" aria-label="Xóa dòng">
+                            <i class="fa-solid fa-trash-can"></i>
+                            <span>Xóa</span>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+            if (window.MobileApp && typeof window.MobileApp.bindSwipeRows === 'function') {
+                window.MobileApp.bindSwipeRows(mobList);
+            }
+        }
+
         updateMovementSummary(totalItems, totalQty, totalVal);
     }
 
@@ -969,7 +1014,31 @@
             qtyEl.className = isImport ? "font-black text-emerald-600" : "font-black text-rose-600";
         }
         if (valEl) valEl.innerText = formatCurrency(val);
+
+        const mobItems = document.getElementById('moveMobItems');
+        const mobQty = document.getElementById('moveMobQty');
+        const mobTotal = document.getElementById('moveMobTotal');
+        if (mobItems) mobItems.innerText = `${items} SKU`;
+        if (mobQty) mobQty.innerText = isImport ? `${qty}` : `-${qty}`;
+        if (mobTotal) mobTotal.innerText = formatCurrency(val);
     }
+
+    window.toggleMovementMobileConfig = function() {
+        const ws = document.getElementById('movementMainWorkspace');
+        if (!ws) return;
+        const aside = ws.querySelector('aside');
+        const chev = document.getElementById('moveMobConfigChevron');
+        if (!aside) return;
+        const open = aside.classList.toggle('is-mob-open');
+        if (chev) chev.className = open ? 'fa-solid fa-chevron-up text-xs' : 'fa-solid fa-chevron-down text-xs';
+    };
+
+    window.changeMovementMobileQty = function(index, delta) {
+        if (!movementTableData[index]) return;
+        const cur = parseFloat(movementTableData[index].quantity) || 0;
+        const next = Math.max(1, cur + delta);
+        updateMovementLineQty(index, next);
+    };
 
     window.updateMovementLineQty = function(index, newQty) {
         if (!movementTableData[index]) return;

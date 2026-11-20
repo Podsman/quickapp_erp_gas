@@ -102,7 +102,8 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(auth, /function loadLoginUserOptions\(\)/);
     assert.doesNotMatch(auth, /populateHubPermTargetUserDropdown\(\);/);
     assert.match(settings, /window\.openSettings\s*=\s*openSettings/);
-    assert.match(settings, /clearProductCacheFromIndexedDB\(\)[\s\S]*location\.reload\(\)/);
+    assert.match(settings, /clearBrowserProductCache/);
+    assert.doesNotMatch(settings, /forceReloadData[\s\S]*location\.reload\(\)/);
 
     const startupStart = core.indexOf('window.onload = async () => {');
     const startupEnd = core.indexOf('// 3. Khôi phục giao diện người dùng', startupStart);
@@ -664,7 +665,7 @@ test('Config_System applies only to VAT invoices and sales contracts, while POS,
     // 1. Backend code.gs verification
     assert.match(codeGs, /const SYSTEM_CONFIG_SHEET = 'Config_System';/);
     assert.match(codeGs, /function getSystemConfig\(\)/);
-    assert.match(codeGs, /function saveSystemConfig\(config\)/);
+    assert.match(codeGs, /function saveSystemConfig\(config,\s*token\)/);
     assert.match(codeGs, /function getStoreConfig\(username, requestedStore\)/);
     assert.doesNotMatch(
         codeGs.slice(codeGs.indexOf('function saveSystemConfig'), codeGs.indexOf('function getStoreConfig')),
@@ -1913,6 +1914,8 @@ test('StoreConfigs stays isolated from Config_System in backend resolvers and cl
         SYSTEM_CONFIG_SHEET: 'Config_System',
         WAREHOUSE_CONFIG: 'Config_Warehouse',
         getPurchaseSpreadsheet_: () => mockSS,
+        getPurchaseActor_: () => ({ actor: { username: 'admin', role: 'admin', store: 'ALL' } }),
+        securityResolveActor_: () => ({ username: 'admin', role: 'admin', store: 'ALL' }),
         SpreadsheetApp: { getActiveSpreadsheet: () => mockSS },
         Logger: { log: () => {} },
         Date
