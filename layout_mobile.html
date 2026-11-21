@@ -85,34 +85,52 @@
             </button>
         </div>
 
-        <form class="flex flex-col gap-3" onsubmit="event.preventDefault(); MobileApp.submitMobileLogin();">
-            <div>
-                <label for="mobLoginUser" class="mob-login-field-label" data-i18n="tai_khoan">Nhân viên</label>
-                <select id="mobLoginUser" class="mob-login-input" autocomplete="username" disabled
-                    onchange="MobileApp.syncUserToCore(this.value)">
-                    <option value="" data-i18n="dang_tai_danh_sach_tai_khoan">Đang tải danh sách tài khoản...</option>
-                </select>
-            </div>
-
-            <div>
-                <label for="mobLoginPass" class="mob-login-field-label" data-i18n="mat_khau">Mật khẩu</label>
-                <div class="relative">
-                    <input type="password" id="mobLoginPass" class="mob-login-input pr-11" placeholder="Nhập mật khẩu"
-                        autocomplete="current-password" data-i18n-placeholder="nhap_mat_khau"
-                        onbeforeinput="return typeof blockDisallowedLoginPasswordInput === 'function' ? blockDisallowedLoginPasswordInput(event) : true"
-                        oninput="if(typeof filterLoginPasswordInput === 'function'){ filterLoginPasswordInput(this); } MobileApp.syncPassToCore(this.value)">
-                    <button type="button" onclick="MobileApp.toggleLoginPassword()"
-                        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white bg-transparent border-0 cursor-pointer p-1"
-                        aria-label="Hiện/ẩn mật khẩu">
-                        <i class="fa-regular fa-eye" id="mobLoginEyeIcon"></i>
-                    </button>
+        <form class="flex flex-col gap-3"
+            onsubmit="event.preventDefault(); MobileApp.isLoginOtpStep() ? MobileApp.submitMobileOtp() : MobileApp.submitMobileLogin();">
+            <div id="mobLoginCredentialsStep" class="flex flex-col gap-3">
+                <div>
+                    <label for="mobLoginUser" class="mob-login-field-label" data-i18n="tai_khoan">Nhân viên</label>
+                    <select id="mobLoginUser" class="mob-login-input" autocomplete="username" disabled
+                        onchange="MobileApp.syncUserToCore(this.value)">
+                        <option value="" data-i18n="dang_tai_danh_sach_tai_khoan">Đang tải danh sách tài khoản...</option>
+                    </select>
                 </div>
+
+                <div>
+                    <label for="mobLoginPass" class="mob-login-field-label" data-i18n="mat_khau">Mật khẩu</label>
+                    <div class="relative">
+                        <input type="password" id="mobLoginPass" class="mob-login-input pr-11" placeholder="Nhập mật khẩu"
+                            autocomplete="current-password" data-i18n-placeholder="nhap_mat_khau"
+                            onbeforeinput="return typeof blockDisallowedLoginPasswordInput === 'function' ? blockDisallowedLoginPasswordInput(event) : true"
+                            oninput="if(typeof filterLoginPasswordInput === 'function'){ filterLoginPasswordInput(this); } MobileApp.syncPassToCore(this.value)">
+                        <button type="button" onclick="MobileApp.toggleLoginPassword()"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white bg-transparent border-0 cursor-pointer p-1"
+                            aria-label="Hiện/ẩn mật khẩu">
+                            <i class="fa-regular fa-eye" id="mobLoginEyeIcon"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" id="mobBtnLogin" class="mob-login-submit-btn">
+                    <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                    <span data-i18n="truy_cap_he_thong">Truy cập hệ thống</span>
+                </button>
             </div>
 
-            <button type="submit" id="mobBtnLogin" class="mob-login-submit-btn">
-                <i class="fa-solid fa-arrow-right-to-bracket"></i>
-                <span data-i18n="truy_cap_he_thong">Truy cập hệ thống</span>
-            </button>
+            <div id="mobLoginOtpStep" class="flex flex-col gap-3" style="display: none;">
+                <p class="text-xs text-slate-300 text-center">Nhập mã 6 số từ ứng dụng Authenticator.</p>
+                <label for="mobLoginOtpCode" class="mob-login-field-label">Mã xác thực</label>
+                <input type="text" id="mobLoginOtpCode" class="mob-login-input text-center tracking-[0.4em] font-mono"
+                    inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"
+                    placeholder="000000" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 6)">
+                <button type="button" id="mobBtnVerifyLoginOtp" class="mob-login-submit-btn"
+                    onclick="MobileApp.submitMobileOtp()">
+                    <i class="fa-solid fa-shield-halved"></i>
+                    <span>Xác minh mã</span>
+                </button>
+                <button type="button" id="mobBtnCancelLoginOtp" class="text-xs text-slate-300 hover:text-white underline"
+                    onclick="cancelLoginOtp()">Quay lại đăng nhập</button>
+            </div>
         </form>
 
         <div class="mob-login-status" id="mobCacheStatusText">
@@ -1308,6 +1326,149 @@
                     </button>
                 </div>
             </div>
+        </section>
+
+        <!-- TAB 3H: NATIVE MOBILE ACCOUNTING HUB (TÀI CHÍNH & THU CHI) -->
+        <section id="mobTabAccounting" class="mob-tab-panel space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <button type="button" onclick="MobileApp.switchTab('ops')" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <i class="fa-solid fa-arrow-left"></i> <span data-i18n="mob_acct_back">Quay lại</span>
+                </button>
+                <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-extrabold" data-i18n="mob_acct_badge">Tài Chính &amp; Thu Chi</span>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="MobileApp.refreshMobileAccountingData(true)" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center" data-i18n-title="acct_btn_refresh" title="Làm mới">
+                        <i class="fa-solid fa-rotate-right text-xs"></i>
+                    </button>
+                    <button type="button" onclick="if(typeof toggleTheme==='function') toggleTheme();" class="w-8 h-8 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center" data-i18n-title="acct_btn_theme_title" title="Chuyển chế độ Sáng / Tối">
+                        <i class="fa-solid fa-circle-half-stroke text-xs"></i>
+                    </button>
+                    <button type="button" onclick="MobileApp.openMobileAccountingDesktopOverview()" class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center" data-i18n-title="acct_tab_overview" title="Tổng quan">
+                        <i class="fa-solid fa-chart-line text-xs"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Live CSDL Liquidity Hero -->
+            <div class="mob-acct-hero space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-100/80" data-i18n="acct_ov_total_liquidity">TỔNG THANH KHOẢN (111 + 112)</div>
+                        <div class="text-2xl font-black mt-0.5 tabular-nums" id="mobAcctHeroLiquidity">0 ₫</div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-md bg-white/15 border border-white/20 text-[10px] font-bold text-emerald-50" data-i18n="acct_csdl_live_badge">CSDL Thực • TT200</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/15 text-[11px]">
+                    <div>
+                        <div class="text-emerald-100/75 font-semibold" data-i18n="mob_acct_cash_short">Két TM (111)</div>
+                        <div class="font-extrabold tabular-nums mt-0.5" id="mobAcctHeroCash">0 ₫</div>
+                    </div>
+                    <div>
+                        <div class="text-emerald-100/75 font-semibold" data-i18n="mob_acct_bank_short">Ngân hàng (112)</div>
+                        <div class="font-extrabold tabular-nums mt-0.5" id="mobAcctHeroBank">0 ₫</div>
+                    </div>
+                    <div>
+                        <div class="text-emerald-100/75 font-semibold" data-i18n="mob_acct_today_net_short">Ròng hôm nay</div>
+                        <div class="font-extrabold tabular-nums mt-0.5" id="mobAcctHeroTodayNet">0 ₫</div>
+                    </div>
+                </div>
+                <div class="mob-acct-pill-grid pt-1">
+                    <button type="button" onclick="MobileApp.launchAccountingCreateForm('receipts', 'openCreateReceiptModal')" class="mob-acct-quick-btn">
+                        <i class="fa-solid fa-plus"></i> <span data-i18n="lap_phieu_thu_moi">Lập Phiếu Thu Mới</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.launchAccountingCreateForm('payments', 'openCreatePaymentModal')" class="mob-acct-quick-btn">
+                        <i class="fa-solid fa-plus"></i> <span data-i18n="lap_phieu_chi_moi">Lập Phiếu Chi Mới</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.launchAccountingCreateForm('shift_reconcile', 'openCreateShiftReconcileModal')" class="mob-acct-quick-btn">
+                        <i class="fa-solid fa-scale-balanced"></i> <span data-i18n="_lap_bien_ban_ca_moi">Lập Biên Bản Ca Mới</span>
+                    </button>
+                    <button type="button" onclick="MobileApp.launchAccountingCreateForm('bank_statement', 'openCreateBankTransModal')" class="mob-acct-quick-btn">
+                        <i class="fa-solid fa-building-columns"></i> <span data-i18n="_them_giao_dich">Thêm Giao Dịch</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 6 Accounting Submodules Tiles -->
+            <div class="mob-acct-tile-grid">
+                <button type="button" data-accounting-card="cash_book" onclick="MobileApp.openAccountingSubmodule('cash_book')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center"><i class="fa-solid fa-vault"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 tabular-nums" id="mobAcctTileCashVal">0</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_cash_book">Sổ quỹ tiền mặt</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="so_du_dau_ky">SỐ DƯ ĐẦU KỲ</div>
+                </button>
+
+                <button type="button" data-accounting-card="receipts" onclick="MobileApp.openAccountingSubmodule('receipts')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center"><i class="fa-solid fa-receipt"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 tabular-nums" id="mobAcctTileReceiptsVal">0</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_receipts">Phiếu thu</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="chuan_vas_tt200">Chuẩn VAS TT200</div>
+                </button>
+
+                <button type="button" data-accounting-card="payments" onclick="MobileApp.openAccountingSubmodule('payments')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center"><i class="fa-solid fa-money-bill-wave"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 tabular-nums" id="mobAcctTilePaymentsVal">0</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_payments">Phiếu chi</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="chuan_vas_tt200">Chuẩn VAS TT200</div>
+                </button>
+
+                <button type="button" data-accounting-card="shift_reconcile" onclick="MobileApp.openAccountingSubmodule('shift_reconcile')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-lime-100 text-lime-700 flex items-center justify-center"><i class="fa-solid fa-scale-balanced"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-50 text-lime-700 tabular-nums" id="mobAcctTileShiftsVal">0</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_shifts">Đối soát ca</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="kiem_dem_cuoi_ca">Kiểm Đếm Cuối Ca</div>
+                </button>
+
+                <button type="button" data-accounting-card="bank_statement" onclick="MobileApp.openAccountingSubmodule('bank_statement')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-cyan-100 text-cyan-700 flex items-center justify-center"><i class="fa-solid fa-building-columns"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 tabular-nums" id="mobAcctTileBankVal">0</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_bank">Sổ phụ NH</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="vietqr_auto_reconcile">VietQR Auto Reconcile</div>
+                </button>
+
+                <button type="button" data-accounting-card="daily_financials" onclick="MobileApp.openAccountingSubmodule('daily_financials')" class="mob-acct-tile">
+                    <div class="flex items-center justify-between w-full">
+                        <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-chart-pie"></i></span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 tabular-nums" id="mobAcctTileDailyVal">0 ₫</span>
+                    </div>
+                    <div class="text-xs font-extrabold text-slate-900" data-i18n="acct_tab_daily">Báo cáo ngày</div>
+                    <div class="text-[11px] text-slate-500 leading-snug" data-i18n="p_l_daily_summary">P&amp;L Daily Summary</div>
+                </button>
+            </div>
+        </section>
+
+        <!-- TAB 3I: NATIVE MOBILE ACCOUNTING SUBMODULE DETAIL -->
+        <section id="mobTabAccountingDetail" class="mob-tab-panel space-y-3">
+            <div class="mob-acct-detail-header">
+                <button type="button" onclick="MobileApp.switchTab('accounting')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1 shrink-0">
+                    <i class="fa-solid fa-arrow-left"></i>
+                </button>
+                <div class="min-w-0 flex-1">
+                    <div class="text-xs font-extrabold text-slate-900 truncate" id="mobAcctDetailBadge">Sổ quỹ tiền mặt</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="if(typeof toggleTheme==='function') toggleTheme();" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center" data-i18n-title="acct_btn_theme_title" title="Chuyển chế độ Sáng / Tối">
+                        <i class="fa-solid fa-circle-half-stroke text-xs"></i>
+                    </button>
+                    <button type="button" onclick="MobileApp.refreshMobileAccountingData(true)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center" data-i18n-title="acct_btn_refresh" title="Làm mới">
+                        <i class="fa-solid fa-rotate-right text-xs"></i>
+                    </button>
+                    <button type="button" id="mobAcctDetailActionBtn" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1">
+                        <i class="fa-solid fa-plus"></i> <span data-i18n="mob_acct_create">Tạo mới</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="mobAcctDetailNavTabs" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
+            <div id="mobAcctDetailBody" class="space-y-2.5"></div>
         </section>
 
         <!-- TAB 4: ACCOUNT & FLOW SWITCH (TÀI KHOẢN) -->

@@ -29,10 +29,10 @@ git checkout 79e8fd0f661c3ed78bbfd08649763d13d7d8f2f7 -- view_auth.html view_act
 
 Toàn bộ giao diện được nạp qua Google Apps Script `include()` / `lazyInclude()` trong [index.html](file:///c:/Users/Admin/Documents/Quickapp/index.html) theo đúng thứ tự ưu tiên cascade sau:
 
-### 2.1. Thư viện CSS/Font ngoài (CDN trong `<head>`)
+### 2.1. CSS/Font ngoài và utility bundle trong `<head>`
 | Thành phần | Nguồn | Ghi chú |
 |---|---|---|
-| Tailwind CSS (CDN JIT) | `https://cdn.tailwindcss.com` | Utility classes toàn hệ thống |
+| Tailwind CSS | Biên dịch bằng Tailwind/PostCSS trong `npm run build:gas`, nạp qua partial `css_tailwind` | Utility classes toàn hệ thống; không dùng CDN runtime |
 | Font Awesome 6.0.0 | `https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css` | Icon set chuẩn |
 | Google Fonts — `Inter` | `https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap` | Font chính toàn app |
 | Viewport Meta | `width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no` | Khóa zoom trình duyệt |

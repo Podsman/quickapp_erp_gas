@@ -131,7 +131,8 @@ var LAZY_MODAL_FILES_ = {
   modal_reports: true,
   modal_released_products: true,
   modal_warehouse: true,
-  modal_promotions: true
+  modal_promotions: true,
+  modal_activation_admin: true
 };
 
 /**
@@ -1296,6 +1297,15 @@ const USER_ACCESS_PASSWORD_ITERATIONS_ = 3000;
 const USER_ACCESS_PERMISSION_SHEET_ = 'UserModulePermissions';
 const USER_ACCESS_LOGIN_MAX_FAILURES_ = 5;
 const USER_ACCESS_LOGIN_LOCKOUT_MS_ = 5 * 60 * 1000;
+const USER_ACCESS_TOTP_STEP_SECONDS_ = 30;
+const USER_ACCESS_TOTP_WINDOW_STEPS_ = 1;
+const USER_ACCESS_TOTP_ENROLLMENT_TTL_MS_ = 10 * 60 * 1000;
+const USER_ACCESS_MFA_CHALLENGE_TTL_SECONDS_ = 5 * 60;
+const USER_ACCESS_TOTP_SECRET_PREFIX_ = 'USER_TOTP_SECRET_';
+const USER_ACCESS_TOTP_PENDING_PREFIX_ = 'USER_TOTP_PENDING_';
+const USER_ACCESS_TOTP_COUNTER_PREFIX_ = 'USER_TOTP_COUNTER_';
+const USER_ACCESS_TOTP_MANAGE_FAILURE_PREFIX_ = 'USER_TOTP_MANAGE_FAILURE_';
+const USER_ACCESS_MFA_CHALLENGE_PREFIX_ = 'USER_MFA_CHALLENGE_';
 const USER_ACCESS_PERMISSION_HEADERS_ = [
   'SchemaVersion', 'TargetUser', 'PermissionKey', 'Allowed', 'UpdatedBy', 'UpdatedAt'
 ];
@@ -1457,6 +1467,456 @@ function userAccessLoginLockoutMessage_(lockedUntil, now) {
   var remainingMinutes = Math.max(1, Math.ceil((lockedUntil - now) / 60000));
   return 'Tài khoản tạm khóa do đăng nhập không thành công nhiều lần. Vui lòng thử lại sau ' +
     remainingMinutes + ' phút.';
+}
+
+function userAccessTotpPropertyKey_(prefix, username) {
+  var normalized = String(username || '').trim().toLowerCase();
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    normalized,
+    Utilities.Charset.UTF_8
+  );
+  return prefix + userAccessHex_(digest);
+}
+
+function userAccessTotpBase32Encode_(bytes) {
+  var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  var output = '';
+  var buffer = 0;
+  var bits = 0;
+  bytes.forEach(function(value) {
+    buffer = (buffer << 8) | (value & 255);
+    bits += 8;
+    while (bits >= 5) {
+      output += alphabet[(buffer >> (bits - 5)) & 31];
+      bits -= 5;
+      buffer &= (1 << bits) - 1;
+    }
+  });
+  if (bits > 0) output += alphabet[(buffer << (5 - bits)) & 31];
+  return output;
+}
+
+function userAccessTotpBase32Decode_(secret) {
+  var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  var normalized = String(secret || '').toUpperCase().replace(/[\s=]/g, '');
+  if (!normalized || !/^[A-Z2-7]+$/.test(normalized)) return null;
+  var bytes = [];
+  var buffer = 0;
+  var bits = 0;
+  for (var i = 0; i < normalized.length; i++) {
+    buffer = (buffer << 5) | alphabet.indexOf(normalized.charAt(i));
+    bits += 5;
+    if (bits >= 8) {
+      var value = (buffer >> (bits - 8)) & 255;
+      bytes.push(value > 127 ? value - 256 : value);
+      bits -= 8;
+      buffer &= (1 << bits) - 1;
+    }
+  }
+  return bytes.length ? bytes : null;
+}
+
+function userAccessTotpGenerateSecret_() {
+  var randomHex = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var bytes = [];
+  for (var i = 0; i < 40; i += 2) bytes.push(parseInt(randomHex.substr(i, 2), 16));
+  return userAccessTotpBase32Encode_(bytes);
+}
+
+function userAccessTotpCode_(secret, counter) {
+  var keyBytes = userAccessTotpBase32Decode_(secret);
+  if (!keyBytes || !isFinite(counter) || counter < 0) return '';
+  var value = Math.floor(counter);
+  var message = [];
+  for (var i = 7; i >= 0; i--) {
+    var byte = value % 256;
+    message[i] = byte > 127 ? byte - 256 : byte;
+    value = Math.floor(value / 256);
+  }
+  var signature = Utilities.computeHmacSha1Signature(message, keyBytes);
+  if (!signature || signature.length < 20) return '';
+  var offset = signature[signature.length - 1] & 15;
+  var binary = ((signature[offset] & 127) << 24) |
+    ((signature[offset + 1] & 255) << 16) |
+    ((signature[offset + 2] & 255) << 8) |
+    (signature[offset + 3] & 255);
+  return ('000000' + (binary % 1000000)).slice(-6);
+}
+
+function userAccessConstantTimeEquals_(left, right) {
+  var a = String(left || '');
+  var b = String(right || '');
+  var diff = a.length ^ b.length;
+  var length = Math.max(a.length, b.length);
+  for (var i = 0; i < length; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+function userAccessTotpMatchingCounter_(secret, code, lastAcceptedCounter) {
+  var supplied = String(code || '');
+  if (!/^\d{6}$/.test(supplied)) return -1;
+  var currentCounter = Math.floor(Date.now() / (USER_ACCESS_TOTP_STEP_SECONDS_ * 1000));
+  var lastCounter = isFinite(Number(lastAcceptedCounter)) ? Number(lastAcceptedCounter) : -1;
+  for (var offset = -USER_ACCESS_TOTP_WINDOW_STEPS_; offset <= USER_ACCESS_TOTP_WINDOW_STEPS_; offset++) {
+    var counter = currentCounter + offset;
+    if (counter <= lastCounter) continue;
+    if (userAccessConstantTimeEquals_(userAccessTotpCode_(secret, counter), supplied)) return counter;
+  }
+  return -1;
+}
+
+function userAccessTotpEnabled_(value) {
+  var normalized = String(value || '').trim().toLowerCase();
+  return normalized === 'có' || normalized === 'true' || normalized === '1';
+}
+
+function userAccessFindUserRow_(username) {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  var rows = sheet.getDataRange().getValues();
+  var target = String(username || '').trim().toLowerCase();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim().toLowerCase() === target) {
+      return { sheet: sheet, row: rows[i], rowNumber: i + 1 };
+    }
+  }
+  return null;
+}
+
+function userAccessBeginTotpEnrollment(token) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var user = userAccessFindUserRow_(actor.username);
+    if (!user) throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    if (userAccessTotpEnabled_(user.row[28])) {
+      throw new Error('TWO_FACTOR_ALREADY_ENABLED: Tài khoản đã bật xác thực 2 bước.');
+    }
+    var properties = PropertiesService.getScriptProperties();
+    var activeKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, actor.username);
+    if (properties.getProperty(activeKey)) {
+      throw new Error('TWO_FACTOR_STATE_MISMATCH: Cấu hình 2FA cần quản trị viên đặt lại.');
+    }
+    var secret = userAccessTotpGenerateSecret_();
+    var pending = {
+      secret: secret,
+      expiresAt: Date.now() + USER_ACCESS_TOTP_ENROLLMENT_TTL_MS_,
+      attempts: 0
+    };
+    properties.setProperty(
+      userAccessTotpPropertyKey_(USER_ACCESS_TOTP_PENDING_PREFIX_, actor.username),
+      JSON.stringify(pending)
+    );
+    var issuer = 'QuickApp ERP';
+    var account = encodeURIComponent(issuer + ':' + actor.username);
+    var uri = 'otpauth://totp/' + account + '?secret=' + secret +
+      '&issuer=' + encodeURIComponent(issuer) + '&algorithm=SHA1&digits=6&period=' +
+      USER_ACCESS_TOTP_STEP_SECONDS_;
+    return {
+      success: true,
+      message: 'Quét hoặc nhập khóa vào ứng dụng Authenticator, sau đó xác minh mã.',
+      secret: secret,
+      provisioningUri: uri,
+      expiresAt: pending.expiresAt
+    };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  }
+}
+
+function userAccessConfirmTotpEnrollment(token, code) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token);
+    lock.waitLock(10000);
+    var properties = PropertiesService.getScriptProperties();
+    var pendingKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_PENDING_PREFIX_, actor.username);
+    var pendingValue = properties.getProperty(pendingKey) || '';
+    var pending = pendingValue ? JSON.parse(pendingValue) : null;
+    if (!pending || !pending.secret || Number(pending.expiresAt) <= Date.now()) {
+      properties.deleteProperty(pendingKey);
+      throw new Error('TWO_FACTOR_ENROLLMENT_EXPIRED: Bắt đầu lại quy trình đăng ký 2FA.');
+    }
+    var user = userAccessFindUserRow_(actor.username);
+    if (!user) throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    if (userAccessTotpEnabled_(user.row[28])) {
+      throw new Error('TWO_FACTOR_ALREADY_ENABLED: Tài khoản đã bật xác thực 2 bước.');
+    }
+    var counter = userAccessTotpMatchingCounter_(pending.secret, code, -1);
+    if (counter < 0) {
+      pending.attempts = Number(pending.attempts || 0) + 1;
+      if (pending.attempts >= USER_ACCESS_LOGIN_MAX_FAILURES_) {
+        properties.deleteProperty(pendingKey);
+        throw new Error('TWO_FACTOR_ENROLLMENT_LOCKED: Quá nhiều mã không hợp lệ. Hãy bắt đầu đăng ký lại.');
+      }
+      properties.setProperty(pendingKey, JSON.stringify(pending));
+      throw new Error('INVALID_TOTP: Mã xác thực không hợp lệ hoặc đã hết hạn.');
+    }
+    var secretKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, actor.username);
+    var counterKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, actor.username);
+    properties.setProperty(secretKey, pending.secret);
+    properties.setProperty(counterKey, String(counter));
+    try {
+      user.sheet.getRange(user.rowNumber, 29).setValue('Có');
+      properties.deleteProperty(pendingKey);
+    } catch (writeError) {
+      properties.deleteProperty(secretKey);
+      properties.deleteProperty(counterKey);
+      throw writeError;
+    }
+    return { success: true, message: 'Đã bật xác thực 2 bước bằng Authenticator.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function userAccessDisableTotp(token, code) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token);
+    lock.waitLock(10000);
+    var properties = PropertiesService.getScriptProperties();
+    var secretKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, actor.username);
+    var counterKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, actor.username);
+    var secret = properties.getProperty(secretKey) || '';
+    if (!secret) throw new Error('TWO_FACTOR_NOT_ENABLED: Tài khoản chưa đăng ký Authenticator.');
+    var failureKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_MANAGE_FAILURE_PREFIX_, actor.username);
+    var now = Date.now();
+    var failureMatch = String(properties.getProperty(failureKey) || '').match(/^(\d+)\|(\d+)$/);
+    var failures = failureMatch ? Number(failureMatch[1]) : 0;
+    var lockedUntil = failureMatch ? Number(failureMatch[2]) : 0;
+    if (lockedUntil > now) {
+      throw new Error('TWO_FACTOR_LOCKED: Thao tác 2FA tạm khóa. Vui lòng thử lại sau ' +
+        Math.max(1, Math.ceil((lockedUntil - now) / 60000)) + ' phút.');
+    }
+    if (lockedUntil && lockedUntil <= now) failures = 0;
+    var counter = userAccessTotpMatchingCounter_(secret, code, properties.getProperty(counterKey));
+    if (counter < 0) {
+      failures++;
+      lockedUntil = failures >= USER_ACCESS_LOGIN_MAX_FAILURES_
+        ? now + USER_ACCESS_LOGIN_LOCKOUT_MS_
+        : 0;
+      properties.setProperty(failureKey, failures + '|' + lockedUntil);
+      if (lockedUntil) {
+        throw new Error('TWO_FACTOR_LOCKED: Thao tác 2FA tạm khóa. Vui lòng thử lại sau 5 phút.');
+      }
+      throw new Error('INVALID_TOTP: Mã xác thực không hợp lệ hoặc đã hết hạn.');
+    }
+    var user = userAccessFindUserRow_(actor.username);
+    if (!user) throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    properties.deleteProperty(secretKey);
+    properties.deleteProperty(counterKey);
+    properties.deleteProperty(userAccessTotpPropertyKey_(USER_ACCESS_TOTP_PENDING_PREFIX_, actor.username));
+    try {
+      user.sheet.getRange(user.rowNumber, 29).setValue('Không');
+    } catch (writeError) {
+      properties.setProperty(secretKey, secret);
+      properties.setProperty(counterKey, String(properties.getProperty(counterKey) || counter));
+      throw writeError;
+    }
+    properties.deleteProperty(failureKey);
+    return { success: true, message: 'Đã tắt xác thực 2 bước.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function userAccessAdminResetTotp(token, targetUsername) {
+  var lock = LockService.getScriptLock();
+  try {
+    userAccessRequireAdmin_(token);
+    var username = String(targetUsername || '').trim();
+    if (!username) throw new Error('INVALID_USER: Cần chọn tài khoản cần đặt lại 2FA.');
+    lock.waitLock(10000);
+    var user = userAccessFindUserRow_(username);
+    if (!user) throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    var properties = PropertiesService.getScriptProperties();
+    properties.deleteProperty(userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, username));
+    properties.deleteProperty(userAccessTotpPropertyKey_(USER_ACCESS_TOTP_PENDING_PREFIX_, username));
+    properties.deleteProperty(userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, username));
+    properties.deleteProperty(userAccessTotpPropertyKey_(USER_ACCESS_TOTP_MANAGE_FAILURE_PREFIX_, username));
+    user.sheet.getRange(user.rowNumber, 29).setValue('Không');
+    return { success: true, message: 'Đã đặt lại 2FA cho tài khoản ' + username + '.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
+}
+
+function userAccessMfaChallengeKey_(challengeId) {
+  return USER_ACCESS_MFA_CHALLENGE_PREFIX_ + purchaseHash_(challengeId);
+}
+
+function userAccessCreateMfaChallenge_(username, deviceId) {
+  var challengeId = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var challenge = {
+    username: String(username),
+    deviceId: String(deviceId),
+    expiresAt: Date.now() + USER_ACCESS_MFA_CHALLENGE_TTL_SECONDS_ * 1000,
+    attempts: 0
+  };
+  CacheService.getScriptCache().put(
+    userAccessMfaChallengeKey_(challengeId),
+    JSON.stringify(challenge),
+    USER_ACCESS_MFA_CHALLENGE_TTL_SECONDS_
+  );
+  return challengeId;
+}
+
+function userAccessCompleteLogin_(rows, rowIndex, deviceId, properties, failureKey) {
+  var row = rows[rowIndex];
+  var username = String(row[0]);
+  var role = String(row[2] || '').trim().toLowerCase();
+  var store = row[4]
+    ? String(row[4]).trim().toUpperCase()
+    : (['admin', 'superadmin'].includes(role) ? 'ALL' : '');
+  if (!role || !store) {
+    return { success: false, message: 'Tài khoản chưa được cấu hình vai trò hoặc chi nhánh.' };
+  }
+  var session;
+  try {
+    session = createPurchaseSession_(username, deviceId);
+  } catch (error) {
+    Logger.log('Unable to create purchase session: ' + String(error && error.message || error));
+    return { success: false, message: 'Không tạo được phiên làm việc an toàn. Vui lòng thử lại.' };
+  }
+  if (!session) return { success: false, message: 'Không tạo được phiên làm việc an toàn. Vui lòng thử lại.' };
+  properties.deleteProperty(failureKey);
+  var fullNameColumn = userAccessFullNameColumn_(rows[0]);
+  var addressColumn = userAccessAddressColumn_(rows[0]);
+  return {
+    success: true,
+    username: username,
+    fullName: fullNameColumn >= 0 ? String(row[fullNameColumn] || '').trim() : '',
+    address: addressColumn >= 0 ? String(row[addressColumn] || '').trim() : '',
+    role: role,
+    store: store,
+    storeName: resolveStoreName(store, username),
+    purchaseSession: session
+  };
+}
+
+function verifyUserLoginTotp(challengeId, code) {
+  var lock = LockService.getScriptLock();
+  try {
+    var id = String(challengeId || '');
+    if (!/^[a-f0-9]{64}$/i.test(id)) {
+      throw new Error('MFA_CHALLENGE_INVALID: Phiên xác thực 2 bước không hợp lệ.');
+    }
+    lock.waitLock(10000);
+    var cache = CacheService.getScriptCache();
+    var challengeKey = userAccessMfaChallengeKey_(id);
+    var rawChallenge = cache.get(challengeKey) || '';
+    var challenge = rawChallenge ? JSON.parse(rawChallenge) : null;
+    if (!challenge || Number(challenge.expiresAt) <= Date.now()) {
+      cache.remove(challengeKey);
+      throw new Error('MFA_CHALLENGE_EXPIRED: Phiên xác thực đã hết hạn; vui lòng đăng nhập lại.');
+    }
+    var username = String(challenge.username || '');
+    var properties = PropertiesService.getScriptProperties();
+    var failureKey = userAccessLoginLockoutKey_(username);
+    var now = Date.now();
+    var failureValue = properties.getProperty(failureKey) || '';
+    var failureMatch = failureValue.match(/^(\d+)\|(\d+)$/);
+    var failedAttempts = failureMatch ? Number(failureMatch[1]) : 0;
+    var lockedUntil = failureMatch ? Number(failureMatch[2]) : 0;
+    if (lockedUntil > now) {
+      cache.remove(challengeKey);
+      throw new Error('LOGIN_LOCKED: ' + userAccessLoginLockoutMessage_(lockedUntil, now));
+    }
+    if (lockedUntil && lockedUntil <= now) failedAttempts = 0;
+
+    var user = userAccessFindUserRow_(username);
+    if (!user || !userAccessTotpEnabled_(user.row[28])) {
+      cache.remove(challengeKey);
+      throw new Error('MFA_CHALLENGE_INVALID: Không thể hoàn tất xác thực 2 bước.');
+    }
+    var status = String(user.row[14] || '').trim().toLowerCase();
+    var workStatus = String(user.row[13] || '').trim().toLowerCase();
+    var inactive = ['tạm khóa', 'tạm khoá', 'đã khóa', 'đã khoá', 'inactive', 'disabled',
+      'suspended', 'locked', 'khóa', 'khoá', 'tam khoa', 'da khoa', 'nghỉ việc', 'nghi viec', 'thôi việc'];
+    if (inactive.some(function(value) { return status.indexOf(value) !== -1 || workStatus.indexOf(value) !== -1; })) {
+      cache.remove(challengeKey);
+      throw new Error('ACCOUNT_DISABLED: Tài khoản đã bị khóa hoặc ngừng hoạt động.');
+    }
+    var secretKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, username);
+    var counterKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, username);
+    var secret = properties.getProperty(secretKey) || '';
+    if (!secret) {
+      cache.remove(challengeKey);
+      throw new Error('TWO_FACTOR_STATE_MISMATCH: Cấu hình 2FA cần quản trị viên đặt lại.');
+    }
+    var counter = userAccessTotpMatchingCounter_(secret, code, properties.getProperty(counterKey));
+    if (counter < 0) {
+      failedAttempts++;
+      lockedUntil = failedAttempts >= USER_ACCESS_LOGIN_MAX_FAILURES_
+        ? now + USER_ACCESS_LOGIN_LOCKOUT_MS_
+        : 0;
+      properties.setProperty(failureKey, failedAttempts + '|' + lockedUntil);
+      challenge.attempts = Number(challenge.attempts || 0) + 1;
+      if (challenge.attempts >= USER_ACCESS_LOGIN_MAX_FAILURES_ || lockedUntil) {
+        cache.remove(challengeKey);
+      } else {
+        cache.put(challengeKey, JSON.stringify(challenge),
+          Math.max(1, Math.ceil((Number(challenge.expiresAt) - now) / 1000)));
+      }
+      if (lockedUntil) {
+        throw new Error('LOGIN_LOCKED: ' + userAccessLoginLockoutMessage_(lockedUntil, now));
+      }
+      throw new Error('INVALID_TOTP: Mã xác thực không hợp lệ hoặc đã hết hạn.');
+    }
+    if (!quickappActivationHasActiveBinding_(challenge.deviceId)) {
+      cache.remove(challengeKey);
+      throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt hoặc key đã hết hạn.');
+    }
+    properties.setProperty(counterKey, String(counter));
+    var rows = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME).getDataRange().getValues();
+    var rowIndex = -1;
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '').trim().toLowerCase() === username.toLowerCase()) {
+        rowIndex = i;
+        break;
+      }
+    }
+    if (rowIndex < 0) {
+      cache.remove(challengeKey);
+      throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    }
+    var result = userAccessCompleteLogin_(rows, rowIndex, challenge.deviceId, properties, failureKey);
+    if (result.success) cache.remove(challengeKey);
+    return result;
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
+  }
 }
 
 function userAccessRequireAdmin_(token, options) {
@@ -1909,28 +2369,25 @@ function loginUser(username, password, deviceId) {
         sheet.getRange(i + 1, 2).setNumberFormat('@');
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(suppliedPassword));
       }
-      const storeName = resolveStoreName(storeCode, data[i][0]);
-      const fullNameCol = userAccessFullNameColumn_(data[0]);
-      const addressCol = userAccessAddressColumn_(data[0]);
-      var purchaseSession = "";
-      try {
-        purchaseSession = createPurchaseSession_(String(data[i][0]), activationDeviceId);
-      } catch (sessionError) {
-        Logger.log("Unable to create purchase session: " + String(sessionError && sessionError.message || sessionError));
-        return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
+      if (userAccessTotpEnabled_(data[i][28])) {
+        var activeSecret = loginProperties.getProperty(
+          userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, data[i][0])
+        );
+        if (!activeSecret) {
+          return {
+            success: false,
+            code: 'TWO_FACTOR_STATE_MISMATCH',
+            message: 'Tài khoản đang bật 2FA nhưng chưa có khóa Authenticator. Vui lòng liên hệ quản trị viên.'
+          };
+        }
+        return {
+          success: false,
+          requiresTwoFactor: true,
+          challengeId: userAccessCreateMfaChallenge_(data[i][0], activationDeviceId),
+          message: 'Nhập mã 6 số từ ứng dụng Authenticator để hoàn tất đăng nhập.'
+        };
       }
-      if (!purchaseSession) return { success: false, message: "Không tạo được phiên làm việc an toàn. Vui lòng thử lại." };
-      loginProperties.deleteProperty(failureKey);
-      return {
-        success: true,
-        username: String(data[i][0]),
-        fullName: fullNameCol >= 0 ? String(data[i][fullNameCol] || '').trim() : '',
-        address: addressCol >= 0 ? String(data[i][addressCol] || '').trim() : '',
-        role: userRole,
-        store: storeCode,
-        storeName: storeName,
-        purchaseSession: purchaseSession
-      };
+      return userAccessCompleteLogin_(data, i, activationDeviceId, loginProperties, failureKey);
     }
   } finally {
     loginLock.releaseLock();
@@ -2879,6 +3336,380 @@ function saveEmployeeShiftSchedule(token, changes) {
   }
 }
 
+var EMPLOYEE_ATTENDANCE_SHEET_ = 'EmployeeAttendance';
+var EMPLOYEE_ATTENDANCE_CONFIG_SHEET_ = 'EmployeeAttendanceConfig';
+var EMPLOYEE_ATTENDANCE_LOCK_SHEET_ = 'EmployeeAttendanceLocks';
+var EMPLOYEE_ATTENDANCE_HEADERS_ = [
+  'EmployeeId', 'WorkDate', 'CheckIn', 'CheckOut', 'BreakMinutes',
+  'SourceProfile', 'MappingVersion', 'ImportedAt', 'ImportedBy'
+];
+var EMPLOYEE_ATTENDANCE_CONFIG_HEADERS_ = ['ConfigKey', 'Value', 'UpdatedAt', 'UpdatedBy'];
+var EMPLOYEE_ATTENDANCE_LOCK_HEADERS_ = ['Month', 'ClosedAt', 'ClosedBy'];
+
+function employeeAttendanceEnsureSheet_(name, headers) {
+  var ss = getPurchaseSpreadsheet_();
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return sheet;
+  }
+  var row = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+  if (!headers.every(function(header, index) { return String(row[index] || '').trim() === header; })) {
+    throw new Error('SCHEMA_MISMATCH: Cấu trúc trang tính ' + name + ' không tương thích.');
+  }
+  return sheet;
+}
+
+function employeeAttendanceMonth_(value) {
+  var month = String(value || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new Error('VALIDATION_ERROR: Tháng chấm công phải có định dạng YYYY-MM.');
+  }
+  return month;
+}
+
+function employeeAttendanceDate_(value) {
+  var date = String(value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  var parsed = new Date(date + 'T12:00:00Z');
+  return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function employeeAttendanceTimestamp_(value, workDate) {
+  if (!value) return true;
+  var match = String(value).match(/^(\d{4}-\d{2}-\d{2}) ([01]\d|2[0-3]):[0-5]\d$/);
+  if (!match || !employeeAttendanceDate_(match[1])) return false;
+  var next = new Date(workDate + 'T12:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return match[1] === workDate || match[1] === next.toISOString().slice(0, 10);
+}
+
+function employeeAttendanceReadConfig_(sheet) {
+  if (sheet.getLastRow() < 2) return null;
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, EMPLOYEE_ATTENDANCE_CONFIG_HEADERS_.length).getValues();
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0] || '') === 'profiles') {
+      try { return JSON.parse(String(values[i][1] || '')); }
+      catch (error) { throw new Error('CONFIG_INVALID: Cấu hình adapter chấm công bị lỗi định dạng.'); }
+    }
+  }
+  return null;
+}
+
+function initializeEmployeeAttendanceSheets(token) {
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var configSheet = employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_CONFIG_SHEET_, EMPLOYEE_ATTENDANCE_CONFIG_HEADERS_);
+      employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_SHEET_, EMPLOYEE_ATTENDANCE_HEADERS_);
+      employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_LOCK_SHEET_, EMPLOYEE_ATTENDANCE_LOCK_HEADERS_);
+      if (!employeeAttendanceReadConfig_(configSheet)) {
+        configSheet.appendRow(['profiles', JSON.stringify({
+          version: 1,
+          profiles: [{
+            id: 'canonical-csv',
+            name: 'CSV chuẩn QuickApp',
+            adapter: 'canonical_csv',
+            enabled: true,
+            delimiter: ',',
+            headerRow: 1,
+            dateFormat: 'yyyy-MM-dd',
+            timeFormat: 'datetime',
+            mapping: { employeeId: 0, workDate: 1, checkIn: 2, checkOut: 3, breakMinutes: 4 }
+          }]
+        }), new Date(), actor.username]);
+      }
+    } finally {
+      lock.releaseLock();
+    }
+    return { success: true, message: 'Đã khởi tạo các bảng chấm công trống.' };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  }
+}
+
+function getEmployeeAttendanceConfig(token) {
+  try {
+    userAccessRequireAdmin_(token);
+    var sheet = getPurchaseSpreadsheet_().getSheetByName(EMPLOYEE_ATTENDANCE_CONFIG_SHEET_);
+    if (!sheet) return { success: true, initialized: false, config: null };
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_CONFIG_SHEET_, EMPLOYEE_ATTENDANCE_CONFIG_HEADERS_);
+    return { success: true, initialized: true, config: employeeAttendanceReadConfig_(sheet) };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  }
+}
+
+function saveEmployeeAttendanceConfig(token, input) {
+  var lock = null;
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    if (!input || !Array.isArray(input.profiles) || input.profiles.length < 1 || input.profiles.length > 10) {
+      throw new Error('VALIDATION_ERROR: Cần cấu hình từ 1 đến 10 hồ sơ adapter.');
+    }
+    var seen = Object.create(null);
+    var profiles = input.profiles.map(function(profile) {
+      if (!profile || !/^[a-z0-9_-]{1,40}$/.test(String(profile.id || '')) ||
+          !String(profile.name || '').trim() || String(profile.name).length > 80 ||
+          !['canonical_csv', 'mapped_csv'].includes(profile.adapter)) {
+        throw new Error('VALIDATION_ERROR: Hồ sơ adapter không hợp lệ.');
+      }
+      var id = String(profile.id);
+      if (seen[id]) throw new Error('VALIDATION_ERROR: Mã hồ sơ adapter bị trùng.');
+      seen[id] = true;
+      var delimiter = String(profile.delimiter || ',');
+      if (![',', ';', '\\t'].includes(delimiter)) throw new Error('VALIDATION_ERROR: Dấu phân cách CSV không được hỗ trợ.');
+      var headerRow = Number(profile.headerRow);
+      if (!Number.isInteger(headerRow) || headerRow < 1 || headerRow > 20) {
+        throw new Error('VALIDATION_ERROR: Dòng tiêu đề phải từ 1 đến 20.');
+      }
+      var mapping = profile.mapping || {};
+      ['employeeId', 'workDate', 'checkIn', 'checkOut', 'breakMinutes'].forEach(function(key) {
+        if (mapping[key] === undefined || mapping[key] === null ||
+            !Number.isInteger(Number(mapping[key])) || Number(mapping[key]) < 0 || Number(mapping[key]) > 100) {
+          throw new Error('VALIDATION_ERROR: Ánh xạ cột ' + key + ' không hợp lệ.');
+        }
+      });
+      var mappedColumns = ['employeeId', 'workDate', 'checkIn', 'checkOut', 'breakMinutes']
+        .map(function(key) { return Number(mapping[key]); });
+      if (new Set(mappedColumns).size !== mappedColumns.length) {
+        throw new Error('VALIDATION_ERROR: Mỗi trường phải ánh xạ sang một cột CSV riêng.');
+      }
+      var timezone = String(profile.timezone || 'Asia/Ho_Chi_Minh').trim();
+      if (!['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'UTC'].includes(timezone)) {
+        throw new Error('VALIDATION_ERROR: Múi giờ hồ sơ không được hỗ trợ.');
+      }
+      var deviceLabel = String(profile.deviceLabel || '').trim();
+      if (deviceLabel.length > 80) throw new Error('VALIDATION_ERROR: Nhãn máy/chi nhánh tối đa 80 ký tự.');
+      var dateFormat = String(profile.dateFormat || 'yyyy-MM-dd');
+      var timeFormat = String(profile.timeFormat || 'datetime');
+      if (!['yyyy-MM-dd', 'dd/MM/yyyy'].includes(dateFormat) ||
+          !['datetime', 'time'].includes(timeFormat)) {
+        throw new Error('VALIDATION_ERROR: Định dạng ngày hoặc giờ không được hỗ trợ.');
+      }
+      if (profile.adapter === 'canonical_csv' &&
+          (delimiter !== ',' || headerRow !== 1 || dateFormat !== 'yyyy-MM-dd' ||
+           timeFormat !== 'datetime' || mappedColumns.some(function(column, index) { return column !== index; }))) {
+        throw new Error('VALIDATION_ERROR: Adapter CSV chuẩn yêu cầu tiêu đề dòng 1, dấu phẩy và thứ tự cột chuẩn.');
+      }
+      return {
+        id: id,
+        name: String(profile.name).trim(),
+        adapter: profile.adapter,
+        sourceType: 'csv',
+        deviceLabel: deviceLabel,
+        timezone: timezone,
+        dateFormat: dateFormat,
+        timeFormat: timeFormat,
+        enabled: profile.enabled === true,
+        delimiter: delimiter,
+        headerRow: headerRow,
+        mapping: {
+          employeeId: Number(mapping.employeeId),
+          workDate: Number(mapping.workDate),
+          checkIn: Number(mapping.checkIn),
+          checkOut: Number(mapping.checkOut),
+          breakMinutes: Number(mapping.breakMinutes)
+        }
+      };
+    });
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    var sheet = employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_CONFIG_SHEET_, EMPLOYEE_ATTENDANCE_CONFIG_HEADERS_);
+    var current = employeeAttendanceReadConfig_(sheet);
+    if (!current) throw new Error('NOT_INITIALIZED: Hãy khởi tạo bảng chấm công trước.');
+    var next = { version: Number(current.version || 0) + 1, profiles: profiles };
+    var row = -1;
+    if (sheet.getLastRow() >= 2) {
+      var keys = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = 0; i < keys.length; i++) if (String(keys[i][0]) === 'profiles') row = i + 2;
+    }
+    if (row > 0) sheet.getRange(row, 2, 1, 3).setValues([[
+      JSON.stringify(next), new Date(), actor.username
+    ]]);
+    else sheet.appendRow(['profiles', JSON.stringify(next), new Date(), actor.username]);
+    return { success: true, config: next, message: 'Đã lưu cấu hình adapter chấm công.' };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function getEmployeeAttendanceMonth(token, requestedMonth) {
+  try {
+    userAccessRequireAdmin_(token);
+    var month = employeeAttendanceMonth_(requestedMonth);
+    var ss = getPurchaseSpreadsheet_();
+    var sheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_SHEET_);
+    var lockSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_LOCK_SHEET_);
+    if (!sheet || !lockSheet) throw new Error('NOT_INITIALIZED: Hãy khởi tạo bảng chấm công trước.');
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_SHEET_, EMPLOYEE_ATTENDANCE_HEADERS_);
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_LOCK_SHEET_, EMPLOYEE_ATTENDANCE_LOCK_HEADERS_);
+    var records = [];
+    if (sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, EMPLOYEE_ATTENDANCE_HEADERS_.length).getValues().forEach(function(row) {
+        if (String(row[1] || '').slice(0, 7) === month) {
+          records.push({
+            employeeId: String(row[0] || ''),
+            workDate: String(row[1] || ''),
+            checkIn: String(row[2] || ''),
+            checkOut: String(row[3] || ''),
+            breakMinutes: Number(row[4]) || 0,
+            sourceProfile: String(row[5] || ''),
+            mappingVersion: Number(row[6]) || 0
+          });
+        }
+      });
+    }
+    var closed = false;
+    if (lockSheet.getLastRow() > 1) {
+      closed = lockSheet.getRange(2, 1, lockSheet.getLastRow() - 1, 1).getValues()
+        .some(function(row) { return String(row[0]) === month; });
+    }
+    return { success: true, month: month, records: records, closed: closed };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  }
+}
+
+function importEmployeeAttendance(token, requestedMonth, profileId, mappingVersion, records) {
+  var lock = null;
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var month = employeeAttendanceMonth_(requestedMonth);
+    if (!Array.isArray(records) || records.length < 1 || records.length > 5000) {
+      throw new Error('VALIDATION_ERROR: Tệp phải chứa từ 1 đến 5000 dòng chấm công.');
+    }
+    lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    var ss = getPurchaseSpreadsheet_();
+    var configSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_CONFIG_SHEET_);
+    var attendanceSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_SHEET_);
+    var lockSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_LOCK_SHEET_);
+    if (!configSheet || !attendanceSheet || !lockSheet) throw new Error('NOT_INITIALIZED: Hãy khởi tạo bảng chấm công trước.');
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_SHEET_, EMPLOYEE_ATTENDANCE_HEADERS_);
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_LOCK_SHEET_, EMPLOYEE_ATTENDANCE_LOCK_HEADERS_);
+    var config = employeeAttendanceReadConfig_(configSheet);
+    var profile = config && config.profiles && config.profiles.find(function(item) { return item.id === profileId; });
+    if (!profile || !profile.enabled || Number(mappingVersion) !== Number(config.version)) {
+      throw new Error('CONFIG_CHANGED: Hồ sơ không hợp lệ hoặc đã thay đổi; tải lại cấu hình và xem trước tệp.');
+    }
+    var locks = lockSheet.getLastRow() > 1
+      ? lockSheet.getRange(2, 1, lockSheet.getLastRow() - 1, 1).getValues()
+      : [];
+    if (locks.some(function(row) { return String(row[0]) === month; })) {
+      throw new Error('MONTH_LOCKED: Tháng chấm công đã khóa.');
+    }
+    var userSheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+    if (!userSheet) throw new Error('USER_DATA_UNAVAILABLE: Không tìm thấy danh sách nhân viên.');
+    var knownIds = Object.create(null);
+    if (userSheet.getLastRow() > 1) {
+      userSheet.getRange(2, 1, userSheet.getLastRow() - 1, Math.max(7, userSheet.getLastColumn()))
+        .getValues().forEach(function(row) { if (row[6]) knownIds[String(row[6]).trim().toUpperCase()] = true; });
+    }
+    var errors = [];
+    var seen = Object.create(null);
+    var existing = Object.create(null);
+    if (attendanceSheet.getLastRow() > 1) {
+      attendanceSheet.getRange(2, 1, attendanceSheet.getLastRow() - 1, EMPLOYEE_ATTENDANCE_HEADERS_.length)
+        .getValues().forEach(function(row) {
+          existing[String(row[0]).toUpperCase() + '|' + String(row[1])] = {
+            employeeId: String(row[0]), workDate: String(row[1]), checkIn: String(row[2] || ''),
+            checkOut: String(row[3] || ''), breakMinutes: Number(row[4]) || 0
+          };
+        });
+    }
+    var additions = [];
+    var skipped = 0;
+    var conflicts = [];
+    records.forEach(function(record, index) {
+      var sourceRow = Number(record && record.sourceRow) || index + 1;
+      var employeeId = String(record && record.employeeId || '').trim().toUpperCase();
+      var workDate = String(record && record.workDate || '');
+      var checkIn = String(record && record.checkIn || '');
+      var checkOut = String(record && record.checkOut || '');
+      var breakMinutes = record && record.breakMinutes === '' ? 0 : Number(record && record.breakMinutes);
+      var key = employeeId + '|' + workDate;
+      if (!employeeId || !knownIds[employeeId]) errors.push({ row: sourceRow, message: 'Không tìm thấy mã nhân viên.' });
+      if (!employeeAttendanceDate_(workDate) || workDate.slice(0, 7) !== month) errors.push({ row: sourceRow, message: 'Ngày làm việc không hợp lệ hoặc ngoài tháng đang nhập.' });
+      if (!employeeAttendanceTimestamp_(checkIn, workDate) || !employeeAttendanceTimestamp_(checkOut, workDate)) errors.push({ row: sourceRow, message: 'Giờ vào/ra phải theo yyyy-MM-dd HH:mm trong ngày làm việc hoặc ngày kế tiếp.' });
+      if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 720) errors.push({ row: sourceRow, message: 'Thời gian nghỉ phải là số phút từ 0 đến 720.' });
+      var current = { employeeId: employeeId, workDate: workDate, checkIn: checkIn, checkOut: checkOut, breakMinutes: breakMinutes };
+      if (seen[key]) {
+        var prior = seen[key];
+        if (prior.checkIn === checkIn && prior.checkOut === checkOut && prior.breakMinutes === breakMinutes) skipped++;
+        else errors.push({ row: sourceRow, message: 'Tệp có nhiều dòng xung đột cho cùng nhân viên/ngày.' });
+        return;
+      }
+      seen[key] = current;
+      if (existing[key]) {
+        var old = existing[key];
+        if (old.checkIn === checkIn && old.checkOut === checkOut && old.breakMinutes === breakMinutes) skipped++;
+        else conflicts.push({ row: sourceRow, employeeId: employeeId, workDate: workDate });
+        return;
+      }
+      additions.push([
+        employeeId, workDate, checkIn, checkOut, breakMinutes,
+        profile.id, Number(config.version), new Date(), actor.username
+      ]);
+    });
+    if (errors.length) return { success: false, code: 'IMPORT_VALIDATION_FAILED', message: 'Tệp chưa được nhập vì có dòng không hợp lệ.', errors: errors };
+    if (additions.length) {
+      attendanceSheet.getRange(attendanceSheet.getLastRow() + 1, 1, additions.length, EMPLOYEE_ATTENDANCE_HEADERS_.length)
+        .setValues(additions);
+      SpreadsheetApp.flush();
+    }
+    return {
+      success: true,
+      imported: additions.length,
+      skipped: skipped,
+      conflicts: conflicts,
+      message: 'Đã nhập ' + additions.length + ' dòng; bỏ qua ' + skipped + ' dòng trùng chính xác, xung đột ' + conflicts.length + ' dòng.'
+    };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function lockEmployeeAttendanceMonth(token, requestedMonth) {
+  var lock = null;
+  try {
+    var actor = userAccessRequireAdmin_(token);
+    var month = employeeAttendanceMonth_(requestedMonth);
+    lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    var ss = getPurchaseSpreadsheet_();
+    var attendanceSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_SHEET_);
+    var lockSheet = ss.getSheetByName(EMPLOYEE_ATTENDANCE_LOCK_SHEET_);
+    if (!attendanceSheet || !lockSheet) throw new Error('NOT_INITIALIZED: Hãy khởi tạo bảng chấm công trước.');
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_SHEET_, EMPLOYEE_ATTENDANCE_HEADERS_);
+    employeeAttendanceEnsureSheet_(EMPLOYEE_ATTENDANCE_LOCK_SHEET_, EMPLOYEE_ATTENDANCE_LOCK_HEADERS_);
+    var hasRecords = attendanceSheet.getLastRow() > 1 && attendanceSheet
+      .getRange(2, 2, attendanceSheet.getLastRow() - 1, 1).getValues()
+      .some(function(row) { return String(row[0] || '').slice(0, 7) === month; });
+    if (!hasRecords) throw new Error('NO_ATTENDANCE_DATA: Không thể khóa tháng chưa có dữ liệu chấm công.');
+    var lockedMonths = lockSheet.getLastRow() > 1
+      ? lockSheet.getRange(2, 1, lockSheet.getLastRow() - 1, 1).getValues()
+      : [];
+    if (lockedMonths.some(function(row) { return String(row[0]) === month; })) {
+      return { success: true, month: month, message: 'Tháng này đã được khóa trước đó.' };
+    }
+    lockSheet.appendRow([month, new Date(), actor.username]);
+    SpreadsheetApp.flush();
+    return { success: true, month: month, message: 'Đã khóa sổ chấm công tháng ' + month + '.' };
+  } catch (error) {
+    return { success: false, code: String(error.message || error).split(':')[0], message: String(error.message || error) };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
 function saveEmployeeFullData(empData, operatorUser, token) {
   try {
     if (!empData) return { success: false, message: "Dữ liệu nhân viên không hợp lệ!" };
@@ -2969,6 +3800,8 @@ function saveEmployeeFullData(empData, operatorUser, token) {
       throw new Error('INVALID_PASSWORD: Mật khẩu phải có ít nhất 6 ký tự.');
     }
 
+    // TwoFactor is controlled only by verified TOTP enrollment/disable or admin reset APIs.
+    empData.twoFactor = targetRowIndex > 0 ? (data[targetRowIndex - 1][28] || 'Không') : 'Không';
     const newRow = employeeObjectToRow_(empData);
     if (targetRowIndex > 0 && !suppliedPassword) newRow[1] = data[targetRowIndex - 1][1];
     else newRow[1] = userAccessNewPasswordHash_(suppliedPassword);
@@ -3480,7 +4313,8 @@ function getSystemConfig() {
         vatPassword: "",
         vatPasswordConfigured: !!systemConfigGetSecret_('vatPassword'),
         posPin: "",
-        posPinConfigured: !!systemConfigGetSecret_('posPin')
+        posPinConfigured: !!systemConfigGetSecret_('posPin'),
+        overtimeMultiplier: "1.5"
       };
     }
 
@@ -3515,6 +4349,7 @@ function getSystemConfig() {
     config.hotline = config.phone || config.hotline || "";
     config.branchName = config.tradeName || config.branchName || "";
     config.footerText = config.printFooter || config.footerText || "";
+    if (config.overtimeMultiplier === undefined || config.overtimeMultiplier === '') config.overtimeMultiplier = '1.5';
 
     // Type boolean conversions for boolean keys
     ['autoFxSync', 'accCreditStrict', 'signInvoice', 'signDelivery', 'signReceipt', 'signFinancial', 'vatAutoIssue', 'vatAutoEmail', 'printShowQR'].forEach(function(k) {
@@ -3554,7 +4389,8 @@ function getSystemConfig() {
       accStandard: "",
       printSlogan: "",
       printFooter: "",
-      footerText: ""
+      footerText: "",
+      overtimeMultiplier: "1.5"
     };
   }
 }
@@ -3649,13 +4485,17 @@ function saveSystemConfig(config, token) {
       themeColor: { cat: "GIAO_DIEN_IN_AN", desc: "Màu sắc giao diện chủ đạo" },
       printShowQR: { cat: "GIAO_DIEN_IN_AN", desc: "Hiển thị QR VietQR trên hóa đơn" },
 
-      posPin: { cat: "BAO_MAT_POS", desc: "Mã PIN bảo mật quản lý POS" }
+      posPin: { cat: "BAO_MAT_POS", desc: "Mã PIN bảo mật quản lý POS" },
+      overtimeMultiplier: { cat: "NHAN_SU_CHAM_CONG", desc: "Hệ số nhân giờ làm thêm" }
     };
 
     Object.keys(config).forEach(function(k) {
       if (k === 'ALL_CONFIG_JSON' || typeof config[k] === 'function') return;
       if (/Configured$/.test(k)) return; // cờ hiển thị phía client, không lưu
       let valStr = String(config[k] !== undefined && config[k] !== null ? config[k] : "");
+      if (k === 'overtimeMultiplier' && !['1', '1.5', '2', '3'].includes(valStr)) {
+        throw new Error('VALIDATION_ERROR: Hệ số OT phải là 1, 1.5, 2 hoặc 3.');
+      }
       if (systemConfigIsSecretKey_(k)) {
         const secret = valStr.trim();
         // Để trống hoặc gửi lại dấu che => giữ nguyên bí mật hiện có
@@ -3679,6 +4519,73 @@ function saveSystemConfig(config, token) {
   } catch (e) {
     Logger.log("saveSystemConfig error: " + e.toString());
     return { success: false, error: e.toString() };
+  }
+}
+
+function savePosManagerPin(token, pin) {
+  try {
+    userAccessRequireAdmin_(token);
+    var secret = String(pin || '').trim();
+    if (!/^\d{4,6}$/.test(secret)) {
+      throw new Error('VALIDATION_ERROR:PIN quản lý POS phải gồm 4 đến 6 chữ số.');
+    }
+    var result = saveSystemConfig({ posPin: secret }, token);
+    if (!result || !result.success) {
+      throw new Error(result && (result.message || result.error) || 'Không lưu được PIN quản lý POS.');
+    }
+    return { success: true, message: 'Đã lưu PIN phê duyệt quản lý POS.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  }
+}
+
+function verifyPosManagerPin(token, pin) {
+  var lock = LockService.getScriptLock();
+  try {
+    var actor = purchaseRequireActor_(token);
+    lock.waitLock(10000);
+    var properties = PropertiesService.getScriptProperties();
+    var failureKey = userAccessTotpPropertyKey_('POS_PIN_LOCKOUT_', actor.username);
+    var now = Date.now();
+    var state = String(properties.getProperty(failureKey) || '');
+    var match = state.match(/^(\d+)\|(\d+)$/);
+    var failures = match ? Number(match[1]) : 0;
+    var lockedUntil = match ? Number(match[2]) : 0;
+    if (lockedUntil > now) {
+      throw new Error('PIN_LOCKED: PIN xác thực tạm khóa. Vui lòng thử lại sau ' +
+        Math.max(1, Math.ceil((lockedUntil - now) / 60000)) + ' phút.');
+    }
+    if (lockedUntil && lockedUntil <= now) failures = 0;
+
+    var secret = systemConfigGetSecret_('posPin');
+    if (!secret) throw new Error('PIN_NOT_CONFIGURED: Quản trị viên chưa cấu hình PIN phê duyệt POS.');
+    var supplied = String(pin || '');
+    var validFormat = /^\d{4,6}$/.test(supplied);
+    if (!validFormat || !userAccessConstantTimeEquals_(secret, supplied)) {
+      failures++;
+      lockedUntil = failures >= USER_ACCESS_LOGIN_MAX_FAILURES_
+        ? now + USER_ACCESS_LOGIN_LOCKOUT_MS_
+        : 0;
+      properties.setProperty(failureKey, failures + '|' + lockedUntil);
+      if (lockedUntil) {
+        throw new Error('PIN_LOCKED: PIN xác thực tạm khóa. Vui lòng thử lại sau 5 phút.');
+      }
+      throw new Error('INVALID_PIN: PIN phê duyệt không chính xác.');
+    }
+    properties.deleteProperty(failureKey);
+    return { success: true, message: 'PIN phê duyệt hợp lệ.' };
+  } catch (error) {
+    return {
+      success: false,
+      code: String(error.message || error).split(':')[0],
+      message: String(error.message || error)
+    };
+  } finally {
+    try { lock.releaseLock(); } catch (ignored) {}
   }
 }
 

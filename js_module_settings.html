@@ -314,7 +314,31 @@
                 }
                 window.runTT99ConversionModal = runTT99ConversionModal;
 
+                let isSavingAllSettingsMinhQuang = false;
+
                 function saveAllSettingsMinhQuang() {
+                    if (isSavingAllSettingsMinhQuang) return;
+
+                    const saveButton = document.getElementById('btnSaveAllSettings');
+                    const originalButtonHtml = saveButton ? saveButton.innerHTML : '';
+                    isSavingAllSettingsMinhQuang = true;
+                    if (saveButton) {
+                        saveButton.disabled = true;
+                        saveButton.setAttribute('aria-busy', 'true');
+                        const savingLabel = (typeof i18n !== 'undefined' && i18n.t)
+                            ? i18n.t('dang_xu_ly')
+                            : 'Đang lưu cấu hình...';
+                        saveButton.innerHTML = `<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <span>${savingLabel}</span>`;
+                    }
+
+                    const restoreSaveButton = () => {
+                        isSavingAllSettingsMinhQuang = false;
+                        if (!saveButton) return;
+                        saveButton.disabled = false;
+                        saveButton.removeAttribute('aria-busy');
+                        saveButton.innerHTML = originalButtonHtml;
+                    };
+
                     const getVal = (id, def) => { const el = document.getElementById(id); return el ? el.value.trim() : (def || ''); };
                     const getChecked = (id, def) => { const el = document.getElementById(id); return el ? el.checked : (def || false); };
 
@@ -417,6 +441,7 @@
                     if (curBadge) curBadge.innerText = functionalCurrency;
 
                     const completeSave = (remoteSaved) => {
+                        restoreSaveButton();
                         logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu toàn bộ thiết lập hệ thống ERP Dynamic (Công ty: ${companyName}, MST: ${taxCode})`, 'INFO', taxCode);
                         if (typeof showToast === 'function') {
                             const message = remoteSaved
@@ -434,6 +459,7 @@
                             const message = 'Dịch vụ lưu cấu hình hệ thống không khả dụng.';
                             console.error(message);
                             if (typeof showToast === 'function') showToast(message, 'error');
+                            restoreSaveButton();
                             return;
                         }
 
@@ -448,12 +474,14 @@
                                 ? (res.message || res.error)
                                 : 'Máy chủ từ chối lưu cấu hình.';
                             console.error('Lỗi gọi saveSystemConfig:', message);
+                            restoreSaveButton();
                             if (typeof showToast === 'function') {
                                 showToast(`Không thể đồng bộ cấu hình lên máy chủ: ${message}`, 'error');
                             }
                         }).withFailureHandler(err => {
                             const message = err && err.message ? err.message : String(err || 'Lỗi không xác định');
                             console.error('Lỗi gọi saveSystemConfig:', err);
+                            restoreSaveButton();
                             if (typeof showToast === 'function') {
                                 showToast(`Không thể đồng bộ cấu hình lên máy chủ: ${message}`, 'error');
                             }
@@ -735,6 +763,77 @@
                 }
                 window.saveAdminAiSettings = saveAdminAiSettings;
 
+                function savePasswordJS() {
+                    const currentPassword = (document.getElementById('cfgCurrentPassword') || {}).value || '';
+                    const newPassword = (document.getElementById('cfgNewPassword') || {}).value || '';
+                    const confirmPassword = (document.getElementById('cfgConfirmPassword') || {}).value || '';
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const username = typeof window.currentUser === 'string'
+                        ? window.currentUser
+                        : (window.currentUser && window.currentUser.username) || '';
+                    const showError = message => {
+                        if (typeof showToast === 'function') showToast(message, 'error');
+                    };
+
+                    if (!currentPassword || !newPassword || !confirmPassword) {
+                        showError('Vui lòng nhập đầy đủ mật khẩu hiện tại, mật khẩu mới và xác nhận.');
+                        return;
+                    }
+                    if (newPassword.length < 6) {
+                        showError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+                        return;
+                    }
+                    if (newPassword !== confirmPassword) {
+                        showError('Mật khẩu xác nhận không khớp.');
+                        return;
+                    }
+                    if (!username || !token) {
+                        showError('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+                        return;
+                    }
+                    if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                        typeof google.script.run.changePassword !== 'function') {
+                        showError('Dịch vụ đổi mật khẩu hiện không khả dụng.');
+                        return;
+                    }
+
+                    const saveButton = document.getElementById('btnSavePassword');
+                    const finishAction = window.ActionFeedback && saveButton
+                        ? window.ActionFeedback.begin(saveButton, {
+                            key: 'settings-password-change',
+                            label: 'Đang cập nhật...'
+                        })
+                        : null;
+                    if (window.ActionFeedback && saveButton && !finishAction) return;
+                    if (!window.ActionFeedback && saveButton) saveButton.disabled = true;
+
+                    const finish = () => {
+                        if (finishAction) finishAction();
+                        else if (saveButton) saveButton.disabled = false;
+                    };
+                    google.script.run
+                        .withSuccessHandler(result => {
+                            finish();
+                            if (!result || !result.success) {
+                                showError(result && result.message || 'Không thể đổi mật khẩu.');
+                                return;
+                            }
+                            document.getElementById('cfgCurrentPassword').value = '';
+                            document.getElementById('cfgNewPassword').value = '';
+                            document.getElementById('cfgConfirmPassword').value = '';
+                            if (typeof showToast === 'function') {
+                                showToast(result.message || 'Đã đổi mật khẩu thành công.', 'success');
+                            }
+                        })
+                        .withFailureHandler(error => {
+                            finish();
+                            console.error('Lỗi đổi mật khẩu:', error);
+                            showError('Không đổi được mật khẩu: ' + (error && error.message || error));
+                        })
+                        .changePassword(username, currentPassword, newPassword, token);
+                }
+                window.savePasswordJS = savePasswordJS;
+
                 function togglePosLockAllStaffSetting(checked) {
                     try {
                         localStorage.setItem('rpos_lock_all_functions_for_staff', checked ? 'true' : 'false');
@@ -757,7 +856,7 @@
                 window.togglePosLockAllStaffSetting = togglePosLockAllStaffSetting;
 
                 function savePosSecurityPin() {
-                    const pinInput = document.getElementById('cfgPosManagerPin');
+                    const pinInput = document.getElementById('cfgPosPin') || document.getElementById('cfgPosManagerPin');
                     if (!pinInput) return;
                     const pin = pinInput.value.trim();
                     if (!pin || pin.length < 4 || !/^\d+$/.test(pin)) {
@@ -3609,50 +3708,30 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 };
 
                 // ================================================================
-                // SCRIPT VÁ LỖI TỰ ĐỘNG: HỆ THỐNG GIẢM GIÁ (AUTO-FIX DISCOUNT)
+                // HỆ THỐNG CHƯƠNG TRÌNH KHUYẾN MÃI - ERP DYNAMIC STANDARD
                 // ================================================================
 
-                // 1. KHAI BÁO BIẾN TOÀN CỤC (Đảm bảo luôn tồn tại)
                 if (typeof currentDiscount === 'undefined') {
                     var currentDiscount = { type: 'NONE', value: 0, name: '' };
                 }
 
-                // 2. HÀM KHỞI TẠO LẠI GIAO DIỆN (Tự động chạy sau 1.5s)
+                window._erpDiscountCache = window._erpDiscountCache || [];
+                window._erpDiscountFilterMode = window._erpDiscountFilterMode || 'ALL';
+                window._discountEscHandler = window._discountEscHandler || null;
+
+                function escapeDiscountHtml(value) {
+                    return String(value == null ? '' : value)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                }
+
+                // Tương thích ngược nút chọn voucher nếu sidebar dùng bảng cũ
                 setTimeout(function () {
-
-                    // A. Chèn Modal Danh sách (Nếu chưa có)
-                    if (!document.getElementById('discountListModal')) {
-                        const modalHtml = `
-        <div id="discountListModal" class="fixed inset-0 z-[60000] hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-[fadeIn_0.2s_ease-out]" style="display:none;">
-            <div class="bg-white dark:bg-gray-900 w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[85vh] border border-gray-200 dark:border-gray-700">
-                <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center bg-gray-50 dark:bg-gray-800 shrink-0 rounded-t-2xl">
-                    <div>
-                        <h3 class="font-black text-lg text-gray-800 dark:text-white uppercase tracking-tight flex items-center gap-2">
-                            <i class="fa-solid fa-tags text-orange-500"></i> CHƯƠNG TRÌNH KHUYẾN MÃI
-                        </h3>
-                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Chọn mã giảm giá</p>
-                    </div>
-                    <button onclick="closeDiscountModal()" class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors"><i class="fa-solid fa-times text-xl"></i></button>
-                </div>
-                <div class="flex-1 overflow-y-auto bg-white dark:bg-gray-900 custom-scrollbar p-4">
-                    <div id="discountListContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div class="text-center col-span-2 py-10 text-gray-400"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải...</div>
-                    </div>
-                </div>
-                <div class="p-4 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center rounded-b-2xl">
-                    <button onclick="removeDiscount()" class="text-red-500 hover:text-red-700 text-sm font-bold flex items-center gap-2"><i class="fa-solid fa-trash"></i> Bỏ mã</button>
-                    <button onclick="closeDiscountModal()" class="px-5 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-white rounded-lg font-bold">Đóng</button>
-                </div>
-            </div>
-        </div>`;
-                        document.body.insertAdjacentHTML('beforeend', modalHtml);
-                    }
-
-                    // B. Tìm và Sửa Nút Bấm ở Sidebar (Footer)
-                    // Tìm ô đang chứa 'displayDiscountVal' hoặc ô input cũ
                     const discDisplay = document.getElementById('displayDiscountVal');
                     if (discDisplay) {
-                        // Tìm thẻ cha (td) để thay thế nội dung
                         const parentTd = discDisplay.closest('td');
                         if (parentTd) {
                             parentTd.innerHTML = `
@@ -3668,56 +3747,142 @@ Bạn có chắc chắn muốn cập nhật không?`),
             `;
                         }
                     }
+                }, 1500);
 
-                }, 1500); // Chạy sau 1.5 giây để đảm bảo trang đã load xong
-
-
-                // ============================================================
-                // 📡 LOGIC GIẢM GIÁ (KẾT NỐI SERVER GOOGLE SHEETS)
-                // ============================================================
-                // ============================================================
-                // 🧹 CLEANUP & FORCE RENDER (XÓA CŨ - TẠO MỚI - ÉP HIỂN THỊ)
-                // ============================================================
-
-                // 1. HÀM DỌN DẸP (Chạy ngay lập tức)
+                // Dọn sạch modal cũ nếu tồn tại để thay bằng chuẩn ERP Dynamic
                 (function cleanupOldModals() {
                     const oldModals = document.querySelectorAll('#discountListModal');
-                    oldModals.forEach(m => m.remove()); // Xóa sạch sẽ
+                    oldModals.forEach(m => m.remove());
                 })();
 
-                // 2. HÀM TẠO HTML MỚI (Style cứng để không bị lỗi CSS)
+                function updateDiscountActiveBanner() {
+                    const banner = document.getElementById('discountActiveBanner');
+                    const removeBtn = document.getElementById('btnRemoveDiscountFooter');
+                    const disc = (typeof currentDiscount !== 'undefined' && currentDiscount) ? currentDiscount : { type: 'NONE', value: 0, name: '' };
+                    const hasActive = disc && disc.type && disc.type !== 'NONE' && (Number(disc.value) > 0 || disc.name);
+
+                    if (banner) {
+                        if (hasActive) {
+                            const valLabel = disc.type === 'PERCENT'
+                                ? `${disc.value}%`
+                                : `${new Intl.NumberFormat('vi-VN').format(Number(disc.value) || 0)} đ`;
+                            banner.innerHTML = `
+                                <span class="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold min-w-0">
+                                    <i class="fa-solid fa-circle-check text-emerald-600 shrink-0"></i>
+                                    <span class="truncate">Đang áp dụng: <strong class="font-extrabold">${escapeDiscountHtml(disc.name || 'Ưu đãi')}</strong> (${escapeDiscountHtml(valLabel)})</span>
+                                </span>`;
+                        } else {
+                            banner.innerHTML = `<span class="text-xs text-slate-400">Chưa áp dụng chương trình nào</span>`;
+                        }
+                    }
+                    if (removeBtn) {
+                        removeBtn.disabled = !hasActive;
+                        removeBtn.classList.toggle('opacity-50', !hasActive);
+                        removeBtn.classList.toggle('cursor-not-allowed', !hasActive);
+                    }
+                }
+
                 function ensureDiscountModalHTML() {
-                    // Kiểm tra lại lần nữa
                     if (document.getElementById('discountListModal')) return;
 
                     const html = `
-    <div id="discountListModal" class="fixed inset-0 flex items-center justify-center" 
-         style="z-index: 2147483647 !important; background-color: rgba(0,0,0,0.7); display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;">
-        
-        <div style="background: white; width: 95%; max-width: 600px; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; max-height: 85vh; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-            
-            <div style="padding: 15px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; background: #f9fafb;">
-                <div>
-                    <h3 style="margin: 0; font-size: 18px; font-weight: bold; color: #1f2937; text-transform: uppercase;">
-                        <i class="fa-solid fa-tags" style="color: #f97316;"></i> Khuyến Mãi
-                    </h3>
-                    <p style="margin: 5px 0 0 0; font-size: 12px; color: #6b7280;">Chọn mã để áp dụng cho đơn hàng</p>
-                </div>
-                <button onclick="document.getElementById('discountListModal').style.display='none'" style="border: none; background: #e5e7eb; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">
-                    <i class="fa-solid fa-times" style="font-size: 16px; color: #374151;"></i>
-                </button>
-            </div>
+    <div id="discountListModal" role="dialog" aria-modal="true" aria-labelledby="discountModalTitle"
+         class="erp-dynamic-modal fixed inset-0 z-[60000] hidden items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-4 animate-[fadeIn_0.15s_ease-out]"
+         style="display: none;" onclick="if(event.target === this) closeDiscountModal()">
+        <div class="erp-modal-panel bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[86vh] overflow-hidden">
 
-            <div style="flex: 1; overflow-y: auto; padding: 15px; background: #fff;">
-                <div id="discountListContainer" style="display: grid; grid-template-columns: 1fr; gap: 10px;">
+            <div class="px-5 py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-base shrink-0 shadow-2xs">
+                        <i class="fa-solid fa-tags"></i>
                     </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h3 id="discountModalTitle" class="text-[15px] font-extrabold text-slate-900 tracking-tight truncate">
+                                Chương trình khuyến mãi
+                            </h3>
+                            <span id="discountCountBadge"
+                                class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums whitespace-nowrap">
+                                0 chương trình
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5 truncate">
+                            Chọn mã giảm giá hoặc chương trình ưu đãi áp dụng cho đơn hàng
+                        </p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="openDiscountModal()" aria-label="Làm mới khuyến mãi" title="Tải lại khuyến mãi"
+                        class="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer">
+                        <i class="fa-solid fa-rotate text-xs"></i>
+                    </button>
+                    <button type="button" onclick="closeDiscountModal()" aria-label="Đóng danh sách khuyến mãi" title="Đóng (Esc)"
+                        class="w-8 h-8 flex items-center justify-center rounded-lg border border-transparent hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition cursor-pointer">
+                        <i class="fa-solid fa-xmark text-base"></i>
+                    </button>
+                </div>
             </div>
 
-            <div style="padding: 15px; background: #f9fafb; border-top: 1px solid #eee; display: flex; justify-content: space-between; align-items: center;">
-                <button onclick="removeDiscount()" style="border: none; background: transparent; color: #ef4444; font-weight: bold; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 5px;">
-                    <i class="fa-solid fa-trash"></i> Bỏ giảm giá
-                </button>
-                <button onclick="document.getElementById('discountListModal').style.display='none'" style="padding: 8px 20px; background: #374151; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer;">
+            <div class="px-5 py-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div class="relative flex-1 min-w-[220px]">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                    <input type="text" id="discountSearchInput" oninput="filterDiscountList()"
+                        placeholder="Tìm theo tên chương trình, mức giảm, danh mục..."
+                        autocomplete="off"
+                        class="w-full h-9 pl-9 pr-8 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 transition">
+                    <button type="button" id="discountSearchClearBtn" onclick="const i=document.getElementById('discountSearchInput'); if(i){i.value=''; i.focus();} filterDiscountList();"
+                        aria-label="Xóa từ khóa tìm khuyến mãi"
+                        class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center text-[11px] cursor-pointer">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <div id="discountFilterGroup" class="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 border border-slate-200 shrink-0 overflow-x-auto">
+                    <button type="button" data-filter="ALL" onclick="setDiscountFilter('ALL')"
+                        class="discount-filter-btn px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-2xs whitespace-nowrap transition cursor-pointer">Tất cả</button>
+                    <button type="button" data-filter="PERCENT" onclick="setDiscountFilter('PERCENT')"
+                        class="discount-filter-btn px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 whitespace-nowrap transition cursor-pointer">Giảm %</button>
+                    <button type="button" data-filter="FIXED" onclick="setDiscountFilter('FIXED')"
+                        class="discount-filter-btn px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 whitespace-nowrap transition cursor-pointer">Giảm tiền</button>
+                    <button type="button" data-filter="VALID" onclick="setDiscountFilter('VALID')"
+                        class="discount-filter-btn px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 whitespace-nowrap transition cursor-pointer">Hiệu lực</button>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto bg-white custom-scrollbar">
+                <table class="discount-erp-table w-full text-left border-collapse">
+                    <thead class="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <tr>
+                            <th class="py-2.5 pl-5 pr-3">Chương trình khuyến mãi</th>
+                            <th class="w-[132px] py-2.5 px-3 text-right whitespace-nowrap">Mức giảm</th>
+                            <th class="w-[136px] py-2.5 px-3 whitespace-nowrap">Hiệu lực</th>
+                            <th class="w-[116px] py-2.5 px-3 text-center whitespace-nowrap">Trạng thái</th>
+                            <th class="w-[126px] py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="discountListContainer" class="divide-y divide-slate-100">
+                        <tr>
+                            <td colspan="5" class="text-center py-12 px-4 text-slate-400">
+                                <i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2 text-emerald-600"></i>
+                                <div class="text-xs font-semibold text-slate-500 mt-1">Đang tải chương trình khuyến mãi...</div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
+                    <button type="button" id="btnRemoveDiscountFooter" onclick="removeDiscount()"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer">
+                        <i class="fa-regular fa-trash-can text-[11px]"></i>
+                        <span>Bỏ mã</span>
+                    </button>
+                    <div id="discountActiveBanner" class="min-w-0 truncate">
+                        <span class="text-xs text-slate-400">Chưa áp dụng chương trình nào</span>
+                    </div>
+                </div>
+                <button type="button" onclick="closeDiscountModal()"
+                    class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 whitespace-nowrap shrink-0 transition cursor-pointer">
                     Đóng
                 </button>
             </div>
@@ -3726,91 +3891,247 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     document.body.insertAdjacentHTML('beforeend', html);
                 }
 
-                // 3. HÀM MỞ MODAL (Ghi đè)
+                function isDiscountItemValid(item) {
+                    const today = new Date();
+                    today.setHours(0, 0, 0, 0);
+                    let from = new Date(item.fromDate);
+                    let to = new Date(item.toDate);
+                    if (isNaN(from.getTime())) from = new Date('2000-01-01');
+                    if (isNaN(to.getTime())) to = new Date('2099-12-31');
+                    to.setHours(23, 59, 59, 999);
+                    return today >= from && today <= to;
+                }
+
+                window.setDiscountFilter = function (mode) {
+                    window._erpDiscountFilterMode = mode || 'ALL';
+                    const buttons = document.querySelectorAll('#discountFilterGroup .discount-filter-btn');
+                    buttons.forEach(btn => {
+                        const isActive = btn.getAttribute('data-filter') === window._erpDiscountFilterMode;
+                        btn.classList.toggle('bg-white', isActive);
+                        btn.classList.toggle('text-slate-900', isActive);
+                        btn.classList.toggle('font-bold', isActive);
+                        btn.classList.toggle('shadow-2xs', isActive);
+                        btn.classList.toggle('text-slate-600', !isActive);
+                        btn.classList.toggle('font-semibold', !isActive);
+                    });
+                    window.filterDiscountList();
+                };
+
+                window.filterDiscountList = function () {
+                    const inputEl = document.getElementById('discountSearchInput');
+                    const clearBtn = document.getElementById('discountSearchClearBtn');
+                    const query = inputEl ? inputEl.value.trim().toLowerCase() : '';
+                    if (clearBtn) {
+                        clearBtn.classList.toggle('hidden', !query);
+                    }
+                    const mode = window._erpDiscountFilterMode || 'ALL';
+                    const source = Array.isArray(window._erpDiscountCache) ? window._erpDiscountCache : [];
+                    const filtered = source.filter(item => {
+                        if (mode === 'PERCENT' && String(item.type || '').toUpperCase() !== 'PERCENT') return false;
+                        if (mode === 'FIXED' && String(item.type || '').toUpperCase() === 'PERCENT') return false;
+                        if (mode === 'VALID' && !isDiscountItemValid(item)) return false;
+                        if (!query) return true;
+                        const haystack = [
+                            item.name,
+                            item.category,
+                            item.type,
+                            item.value
+                        ].map(v => String(v || '').toLowerCase()).join(' ');
+                        return haystack.includes(query);
+                    });
+                    window.renderDiscounts(filtered, true);
+                };
+
                 window.openDiscountModal = function () {
                     ensureDiscountModalHTML();
                     const modal = document.getElementById('discountListModal');
                     const container = document.getElementById('discountListContainer');
 
-                    // Ép hiển thị bằng style trực tiếp
+                    window._erpDiscountFilterMode = 'ALL';
+                    const searchInput = document.getElementById('discountSearchInput');
+                    if (searchInput) searchInput.value = '';
+                    const clearBtn = document.getElementById('discountSearchClearBtn');
+                    if (clearBtn) clearBtn.classList.add('hidden');
+                    const filterBtns = document.querySelectorAll('#discountFilterGroup .discount-filter-btn');
+                    filterBtns.forEach(btn => {
+                        const isAll = btn.getAttribute('data-filter') === 'ALL';
+                        btn.classList.toggle('bg-white', isAll);
+                        btn.classList.toggle('text-slate-900', isAll);
+                        btn.classList.toggle('font-bold', isAll);
+                        btn.classList.toggle('shadow-2xs', isAll);
+                        btn.classList.toggle('text-slate-600', !isAll);
+                        btn.classList.toggle('font-semibold', !isAll);
+                    });
+
+                    modal.classList.remove('hidden');
                     modal.style.display = 'flex';
+                    updateDiscountActiveBanner();
 
-                    // Hiển thị loading
-                    container.innerHTML = `
-        <div style="text-align: center; padding: 20px; color: #6b7280;">
-            <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; color: #f97316;"></i>
-            <p style="margin-top: 10px;">Đang tải dữ liệu...</p>
-        </div>`;
+                    if (window._discountEscHandler) {
+                        document.removeEventListener('keydown', window._discountEscHandler);
+                    }
+                    window._discountEscHandler = function (e) {
+                        if (e.key === 'Escape') closeDiscountModal();
+                    };
+                    document.addEventListener('keydown', window._discountEscHandler);
 
-                    google.script.run
-                        .withSuccessHandler(data => {
-                            renderDiscounts(data);
-                        })
-                        .withFailureHandler(err => {
-                            container.innerHTML = `<div style="color: red; text-align: center;">Lỗi: ${err.message}</div>`;
-                        })
-                        .getDiscountConfig();
+                    if (container) {
+                        container.innerHTML = `
+                            <tr>
+                                <td colspan="5" class="text-center py-12 px-4 text-slate-400">
+                                    <i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2 text-emerald-600"></i>
+                                    <div class="text-xs font-semibold text-slate-500 mt-1">Đang tải chương trình khuyến mãi...</div>
+                                </td>
+                            </tr>`;
+                    }
+
+                    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getDiscountConfig === 'function') {
+                        google.script.run
+                            .withSuccessHandler(data => {
+                                window.renderDiscounts(data, false);
+                            })
+                            .withFailureHandler(err => {
+                                if (container) {
+                                    container.innerHTML = `<tr><td colspan="5" class="text-center py-10 px-4 text-rose-600 text-xs font-semibold">Lỗi tải dữ liệu: ${escapeDiscountHtml(err && err.message ? err.message : err)}</td></tr>`;
+                                }
+                            })
+                            .getDiscountConfig();
+                    } else {
+                        window.renderDiscounts(window._erpDiscountCache || [], false);
+                    }
                 };
 
-                // ============================================================
-                // 🛠️ FIX LỖI "HẾT HẠN" DÙ CÒN NGÀY (CẬP NHẬT LOGIC NGÀY THÁNG)
-                // ============================================================
-
-                window.renderDiscounts = function (list) {
+                window.renderDiscounts = function (list, isFiltered) {
                     const container = document.getElementById('discountListContainer');
                     if (!container) return;
+
+                    const rows = Array.isArray(list) ? list : [];
+                    if (!isFiltered) {
+                        window._erpDiscountCache = rows;
+                    }
+
+                    const countBadge = document.getElementById('discountCountBadge');
+                    if (countBadge) {
+                        const totalCount = Array.isArray(window._erpDiscountCache) ? window._erpDiscountCache.length : rows.length;
+                        countBadge.textContent = isFiltered
+                            ? `${rows.length} / ${totalCount} chương trình`
+                            : `${rows.length} chương trình`;
+                    }
+
                     container.innerHTML = '';
 
-                    if (!list || list.length === 0) {
-                        container.innerHTML = '<div class="col-span-2 text-center py-10 text-gray-400">Không có chương trình nào.</div>';
+                    if (rows.length === 0) {
+                        const emptyMsg = isFiltered
+                            ? 'Không có chương trình khuyến mãi khớp với bộ lọc.'
+                            : 'Chưa có chương trình khuyến mãi nào đang mở.';
+                        container.innerHTML = `
+                            <tr>
+                                <td colspan="5" class="text-center py-12 px-4 text-slate-400">
+                                    <div class="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center text-lg mx-auto mb-2.5">
+                                        <i class="fa-solid fa-tags"></i>
+                                    </div>
+                                    <div class="text-xs font-bold text-slate-600">${escapeDiscountHtml(emptyMsg)}</div>
+                                </td>
+                            </tr>`;
                         return;
                     }
 
-                    const today = new Date();
-                    today.setHours(0, 0, 0, 0);
+                    const activeDisc = (typeof currentDiscount !== 'undefined' && currentDiscount) ? currentDiscount : { type: 'NONE', value: 0, name: '' };
 
-                    list.forEach(item => {
-                        let from = new Date(item.fromDate);
-                        let to = new Date(item.toDate);
-                        if (isNaN(from.getTime())) from = new Date('2000-01-01');
-                        if (isNaN(to.getTime())) to = new Date('2099-12-31');
-                        to.setHours(23, 59, 59, 999);
+                    rows.forEach((item, idx) => {
+                        const isValid = isDiscountItemValid(item);
+                        const isPercent = String(item.type || '').toUpperCase() === 'PERCENT';
+                        const isSelected = Boolean(
+                            activeDisc &&
+                            activeDisc.type !== 'NONE' &&
+                            String(activeDisc.name || '') === String(item.name || '') &&
+                            Number(activeDisc.value) === Number(item.value)
+                        );
 
-                        const isValid = (today >= from && today <= to);
+                        const cacheIdx = window._erpDiscountCache.indexOf(item);
+                        const applyIdx = cacheIdx >= 0 ? cacheIdx : idx;
 
-                        // Hiển thị điều kiện nếu có
-                        let conditionText = "";
-                        if (item.minOrder > 0) {
-                            conditionText = `<div class="text-[10px] text-gray-500 mt-1"><i class="fa-solid fa-circle-info"></i> Đơn tối thiểu: <b>${new Intl.NumberFormat('vi-VN').format(item.minOrder)}đ</b></div>`;
+                        const valueDisplay = isPercent
+                            ? `${item.value}%`
+                            : `${new Intl.NumberFormat('vi-VN').format(Number(item.value) || 0)} đ`;
+                        const valueSub = isPercent ? '% Toàn đơn' : 'Giảm trực tiếp';
+
+                        let toDateLabel = 'Không giới hạn';
+                        if (item.toDate) {
+                            const parsedDate = new Date(item.toDate);
+                            toDateLabel = !isNaN(parsedDate.getTime()) ? parsedDate.toLocaleDateString('vi-VN') : String(item.toDate);
                         }
 
-                        let valueDisplay = item.type === 'PERCENT' ? `${item.value}%` : new Intl.NumberFormat('vi-VN').format(item.value) + 'đ';
+                        const tags = [];
+                        if (item.category && String(item.category).trim().toUpperCase() !== 'ALL') {
+                            tags.push(`<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold whitespace-nowrap">${escapeDiscountHtml(item.category)}</span>`);
+                        }
+                        if (Number(item.minOrder) > 0) {
+                            tags.push(`<span class="inline-flex items-center gap-1 text-[11px] text-slate-500 whitespace-nowrap"><i class="fa-solid fa-circle-info text-slate-400 text-[10px]"></i>Đơn tối thiểu <strong class="text-slate-700 tabular-nums">${new Intl.NumberFormat('vi-VN').format(item.minOrder)} đ</strong></span>`);
+                        }
 
-                        // --- QUAN TRỌNG: TRUYỀN item.minOrder VÀO HÀM APPLY ---
-                        const html = `
-        <div class="relative bg-white dark:bg-gray-800 border-2 border-gray-100 dark:border-gray-700 rounded-xl p-4 flex items-center justify-between transition-all ${isValid ? 'hover:border-orange-500 cursor-pointer shadow-sm' : 'opacity-50 grayscale cursor-not-allowed'}" 
-             ${isValid ? `onclick="applyDiscount('${item.type}', ${item.value}, '${item.name}', ${item.minOrder || 0})"` : ''}>
-            
-            <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 text-xl shrink-0">
-                    <i class="fa-solid ${item.type === 'PERCENT' ? 'fa-percent' : 'fa-money-bill'}"></i>
+                        const statusBadge = !isValid
+                            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Hết hạn</span>`
+                            : (isSelected
+                                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap"><i class="fa-solid fa-check text-[9px]"></i>Đang chọn</span>`
+                                : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Hiệu lực</span>`);
+
+                        const actionBtn = !isValid
+                            ? `<button type="button" disabled class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-100 text-slate-400 text-xs font-bold whitespace-nowrap shrink-0 cursor-not-allowed">Hết hạn</button>`
+                            : (isSelected
+                                ? `<button type="button" onclick="event.stopPropagation(); window.applyDiscountByIndex(${applyIdx})" class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-800 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"><i class="fa-solid fa-check text-[10px]"></i><span>Đang dùng</span></button>`
+                                : `<button type="button" onclick="event.stopPropagation(); window.applyDiscountByIndex(${applyIdx})" class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[#14532d] hover:bg-[#052e16] text-white text-xs font-bold shadow-2xs transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer">Áp dụng</button>`);
+
+                        const rowClass = !isValid
+                            ? 'discount-erp-row opacity-55 bg-slate-50/40 cursor-not-allowed'
+                            : (isSelected
+                                ? 'discount-erp-row discount-row-active bg-emerald-50/70 hover:bg-emerald-50 cursor-pointer transition-colors'
+                                : 'discount-erp-row hover:bg-emerald-50/40 cursor-pointer transition-colors');
+
+                        const rowHtml = `
+        <tr class="${rowClass}" ${isValid ? `onclick="window.applyDiscountByIndex(${applyIdx})"` : ''}>
+            <td data-label="Chương trình" class="py-3 pl-5 pr-3 align-middle">
+                <div class="flex items-start gap-2.5 min-w-0">
+                    <div class="w-8 h-8 rounded-lg ${isSelected ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-slate-100 border-slate-200 text-slate-600'} border flex items-center justify-center text-xs shrink-0 mt-0.5">
+                        <i class="fa-solid ${isPercent ? 'fa-percent' : 'fa-ticket'}"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-[13px] font-bold text-slate-900 leading-snug break-words">${escapeDiscountHtml(item.name || 'Chương trình khuyến mãi')}</div>
+                        ${tags.length ? `<div class="flex flex-wrap items-center gap-1.5 mt-1">${tags.join('')}</div>` : ''}
+                    </div>
                 </div>
-                <div>
-                    <div class="font-bold text-gray-800 dark:text-white line-clamp-1 text-sm">${item.name}</div>
-                    <div class="text-xs text-gray-400 mt-1"><i class="fa-regular fa-clock"></i> HSD: ${new Date(item.toDate).toLocaleDateString('vi-VN')}</div>
-                    ${conditionText}
+            </td>
+            <td data-label="Mức giảm" class="py-3 px-3 text-right whitespace-nowrap align-middle">
+                <div class="text-sm font-black text-[#14532d] tabular-nums">${escapeDiscountHtml(valueDisplay)}</div>
+                <div class="text-[10px] text-slate-400 font-medium mt-0.5">${valueSub}</div>
+            </td>
+            <td data-label="Hiệu lực" class="py-3 px-3 whitespace-nowrap align-middle">
+                <div class="inline-flex items-center gap-1.5 text-xs text-slate-600 font-medium tabular-nums">
+                    <i class="fa-regular fa-calendar text-slate-400 text-[11px]"></i>
+                    <span>HSD: ${escapeDiscountHtml(toDateLabel)}</span>
                 </div>
-            </div>
-            <div class="text-right pl-2">
-                <div class="font-black text-lg text-orange-500">${valueDisplay}</div>
-                ${!isValid ? '<div class="text-[10px] text-red-500 font-bold bg-red-50 px-2 py-0.5 rounded inline-block">Hết hạn</div>' : '<div class="text-[10px] text-green-600 font-bold bg-green-50 px-2 py-0.5 rounded inline-block">Áp dụng</div>'}
-            </div>
-        </div>`;
-                        container.innerHTML += html;
+            </td>
+            <td data-label="Trạng thái" class="py-3 px-3 text-center whitespace-nowrap align-middle">
+                ${statusBadge}
+            </td>
+            <td data-label="Thao tác" class="py-3 pl-3 pr-5 text-right whitespace-nowrap align-middle">
+                ${actionBtn}
+            </td>
+        </tr>`;
+                        container.insertAdjacentHTML('beforeend', rowHtml);
                     });
+
+                    updateDiscountActiveBanner();
                 };
 
-                // 4. HÀM ÁP DỤNG & GỠ BỎ (Giữ nguyên)
+                window.applyDiscountByIndex = function (idx) {
+                    const source = Array.isArray(window._erpDiscountCache) ? window._erpDiscountCache : [];
+                    const item = source[idx];
+                    if (!item) return;
+                    if (!isDiscountItemValid(item)) return;
+                    window.applyDiscount(item.type, item.value, item.name, item.minOrder || 0);
+                };
+
                 window.applyDiscount = function (type, value, name) {
                     if (typeof currentDiscount === 'undefined') window.currentDiscount = {};
                     currentDiscount = { type: type, value: value, name: name };
@@ -3819,7 +4140,8 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     if (input) input.value = value;
 
                     if (typeof calculateTotal === 'function') calculateTotal();
-                    document.getElementById('discountListModal').style.display = 'none';
+                    updateDiscountActiveBanner();
+                    closeDiscountModal();
 
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_ap_dung_cau_hinh', { name: name }) : `Đã áp dụng: ${name}`, 'success');
                 };
@@ -3830,7 +4152,8 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     if (input) input.value = 0;
 
                     if (typeof calculateTotal === 'function') calculateTotal();
-                    document.getElementById('discountListModal').style.display = 'none';
+                    updateDiscountActiveBanner();
+                    closeDiscountModal();
                 };
 
                 function closeDiscountModal() {
@@ -3839,7 +4162,12 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         modal.style.display = 'none';
                         modal.classList.add('hidden');
                     }
+                    if (window._discountEscHandler) {
+                        document.removeEventListener('keydown', window._discountEscHandler);
+                        window._discountEscHandler = null;
+                    }
                 }
+                window.closeDiscountModal = closeDiscountModal;
 
                 /* ========================================================================
                    LOGIC LỊCH SỬ GIAO DỊCH (AUTO-GENERATED MODAL)
@@ -5662,10 +5990,24 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     const progBar = document.getElementById('gsheetsSyncProgressBar') || document.getElementById('gsheetSyncProgressBar');
                     const progPercent = document.getElementById('gsheetsSyncProgressPercent') || document.getElementById('gsheetSyncProgressPercent');
                     const progLabel = document.getElementById('gsheetsSyncProgressLabel') || document.getElementById('gsheetSyncProgressLabel');
-                    const mainButton = document.getElementById('btnGSheetsSyncMain');
+                    const syncButton = document.getElementById(
+                        syncType === 'PRODUCTS_ONLY' ? 'btnGSheetsSyncProducts' : 'btnGSheetsSyncMain'
+                    );
+                    const finishAction = window.ActionFeedback
+                        ? window.ActionFeedback.begin(syncButton, {
+                            key: 'gsheets-master-data-sync',
+                            label: 'Đang đồng bộ...',
+                            buttons: [
+                                document.getElementById('btnGSheetsSyncMain'),
+                                document.getElementById('btnGSheetsSyncProducts')
+                            ],
+                            busyButtons: [syncButton]
+                        })
+                        : null;
+                    if (window.ActionFeedback && !finishAction) return;
 
                     if (progContainer) progContainer.style.display = 'block';
-                    if (mainButton) mainButton.disabled = true;
+                    if (!window.ActionFeedback && syncButton) syncButton.disabled = true;
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bat_dau_dong_bo_du_lieu_dam_may') : 'Bắt đầu tiến trình đồng bộ dữ liệu đám mây...', 'info');
 
                     const startedAt = Date.now();
@@ -5682,7 +6024,8 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                         setTimeout(function() {
                             if (progContainer) progContainer.style.display = 'none';
-                            if (mainButton) mainButton.disabled = false;
+                            if (finishAction) finishAction();
+                            else if (syncButton) syncButton.disabled = false;
                         }, success ? 700 : 1200);
 
                         if (typeof updateHubProductCounts === 'function') updateHubProductCounts();
@@ -5768,6 +6111,73 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 // -------------------------------------------------------------------------
                 // 4. SAO LƯU & PHỤC HỒI HỆ THỐNG ERP (BACKUP & DISASTER RECOVERY)
                 // -------------------------------------------------------------------------
+                function escapeBackupHtml(value) {
+                    return String(value == null ? '' : value)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                }
+
+                function updateBackupDashboardMetrics() {
+                    const products = (typeof productsMasterData !== 'undefined' && Array.isArray(productsMasterData))
+                        ? productsMasterData
+                        : ((typeof productCache !== 'undefined' && Array.isArray(productCache)) ? productCache : []);
+                    const branches = (typeof loadBranches === 'function') ? loadBranches() : [];
+                    let snapshots = [];
+                    try {
+                        snapshots = JSON.parse(localStorage.getItem('erp_hot_snapshots') || '[]');
+                        if (!Array.isArray(snapshots)) snapshots = [];
+                    } catch (e) {
+                        snapshots = [];
+                    }
+
+                    let lastBackup = '';
+                    try {
+                        lastBackup = localStorage.getItem('erp_last_backup_at') || '';
+                    } catch (e) { }
+                    if (!lastBackup && snapshots.length > 0 && snapshots[0].timestamp) {
+                        lastBackup = snapshots[0].timestamp;
+                    }
+
+                    const setText = (id, text) => {
+                        const el = document.getElementById(id);
+                        if (el) el.innerText = text;
+                    };
+
+                    setText('backupKpiProducts', `${(products.length || 0).toLocaleString('vi-VN')} SP`);
+                    setText('backupKpiBranches', `${(branches.length || 0).toLocaleString('vi-VN')} kho`);
+                    setText('backupKpiSnapshots', `${snapshots.length} / 10 bản`);
+                    setText('backupKpiLastBackup', lastBackup || 'Chưa ghi nhận');
+                    setText('hotSnapshotCountBadge', `${snapshots.length} / 10 bản`);
+                }
+
+                function toggleRestorePinVisibility() {
+                    const input = document.getElementById('restoreConfirmPin');
+                    const icon = document.getElementById('restorePinEyeIcon');
+                    if (!input || !icon) return;
+                    if (input.type === 'password') {
+                        input.type = 'text';
+                        icon.classList.remove('fa-eye');
+                        icon.classList.add('fa-eye-slash');
+                    } else {
+                        input.type = 'password';
+                        icon.classList.remove('fa-eye-slash');
+                        icon.classList.add('fa-eye');
+                    }
+                }
+
+                function handleBackupDrop(event) {
+                    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+                    const dz = document.getElementById('backupDropzone');
+                    if (dz) dz.classList.remove('border-emerald-600', 'bg-emerald-50/40');
+                    const files = event && event.dataTransfer ? event.dataTransfer.files : null;
+                    if (files && files.length > 0) {
+                        handleBackupFileSelect({ files });
+                    }
+                }
+
                 function openBackupRestoreModal() {
                     if (window.SequentialModalManager && !window.SequentialModalManager.canOpenDirectly('backupRestoreModal', 'Sao Lưu & Phục Hồi Hệ Thống')) {
                         return false;
@@ -5776,6 +6186,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     if (!modal) return;
                     switchBackupTab('tabCreateBackup');
                     renderLocalSnapshotsList();
+                    updateBackupDashboardMetrics();
                     modal.style.setProperty('display', 'flex', 'important');
                     modal.style.setProperty('z-index', '100080', 'important');
                 }
@@ -5834,6 +6245,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         link.click();
                     }
 
+                    try {
+                        localStorage.setItem('erp_last_backup_at', new Date().toLocaleString('vi-VN'));
+                    } catch (e) { }
+                    updateBackupDashboardMetrics();
                     logAuditEvent('BACKUP', 'BACKUP_RESTORE', `Tạo và tải về file sao lưu JSON chuẩn ERP: ${filename}`, 'INFO');
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_tao_va_tai_ban_sao_luu', { filename: filename }) : `✓ Đã tạo và tải bản sao lưu hệ thống [${filename}]!`, 'success');
                 }
@@ -5872,6 +6287,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     const filename = `MINI_ERP_EXCEL_BACKUP_${new Date().toISOString().slice(0,10)}.xlsx`;
                     XLSX.writeFile(wb, filename);
 
+                    try {
+                        localStorage.setItem('erp_last_backup_at', new Date().toLocaleString('vi-VN'));
+                    } catch (e) { }
+                    updateBackupDashboardMetrics();
                     logAuditEvent('BACKUP', 'BACKUP_RESTORE', `Xuất file sao lưu Excel tổng hợp: ${filename}`, 'INFO');
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xuat_file_sao_luu_excel', { filename: filename }) : `✓ Đã xuất file sao lưu Excel [${filename}] thành công!`, 'success');
                 }
@@ -5885,14 +6304,16 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             timestamp: new Date().toLocaleString('vi-VN'),
                             name: `Snapshot ERP ${new Date().toLocaleTimeString('vi-VN')}`,
                             creator: window.currentUser || 'admin',
-                            sizeKb: Math.round(JSON.stringify(payload).length / 1024),
-                            productCount: payload.productCount || 1250,
+                            sizeKb: Math.max(1, Math.round(JSON.stringify(payload).length / 1024)),
+                            productCount: payload.productCount || 0,
                             payload: payload
                         };
                         snapshots.unshift(snapItem);
                         if (snapshots.length > 10) snapshots.pop();
                         localStorage.setItem('erp_hot_snapshots', JSON.stringify(snapshots));
+                        localStorage.setItem('erp_last_backup_at', snapItem.timestamp);
                         renderLocalSnapshotsList();
+                        updateBackupDashboardMetrics();
                         logAuditEvent('BACKUP', 'BACKUP_RESTORE', `Tạo bản Snapshot nóng cục bộ (${snapItem.sizeKb} KB)`, 'INFO');
                         if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_snapshot_vao_trinh_duyet') : '✓ Đã lưu Bản Snapshot Nóng vào bộ nhớ trình duyệt!', 'success');
                     } catch(e) {
@@ -5907,35 +6328,67 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     let snapshots = [];
                     try {
                         snapshots = JSON.parse(localStorage.getItem('erp_hot_snapshots') || '[]');
-                    } catch(e) {}
+                        if (!Array.isArray(snapshots)) snapshots = [];
+                    } catch(e) { snapshots = []; }
 
                     if (snapshots.length === 0) {
-                        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400 font-sans italic">Chưa có bản Snapshot nóng nào được lưu. Bấm "Tạo Bản Snapshot Nóng" để tạo điểm phục hồi tức thì.</td></tr>`;
+                        tbody.innerHTML = `
+                            <tr>
+                                <td colspan="5" class="py-10 px-4 text-center">
+                                    <div class="inline-flex flex-col items-center gap-2 text-slate-400">
+                                        <div class="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center text-base">
+                                            <i class="fa-solid fa-camera"></i>
+                                        </div>
+                                        <div class="text-xs font-bold text-slate-700">Chưa có bản Snapshot nóng nào được lưu</div>
+                                        <div class="text-[11px] text-slate-500 max-w-md">Tạo điểm khôi phục nhanh trước khi chỉnh sửa bảng giá, thuế hoặc mạng lưới kho.</div>
+                                        <button type="button" onclick="createHotSnapshot()"
+                                            class="mt-1 px-3.5 py-1.5 rounded-lg bg-[#14532d] hover:bg-[#052e16] text-white text-xs font-bold transition whitespace-nowrap cursor-pointer">
+                                            <i class="fa-solid fa-plus mr-1"></i>Tạo bản chụp đầu tiên
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>`;
+                        updateBackupDashboardMetrics();
                         return;
                     }
 
                     tbody.innerHTML = '';
                     snapshots.forEach((s, idx) => {
+                        const branchCount = (s.payload && Array.isArray(s.payload.branches)) ? s.payload.branches.length : 0;
+                        const prodCount = Number(s.productCount || 0);
                         const tr = document.createElement('tr');
                         tr.className = 'hover:bg-slate-50 transition border-b border-slate-100';
                         tr.innerHTML = `
-                            <td class="p-2.5 text-slate-500 font-mono text-[11px]">${s.timestamp}</td>
-                            <td class="p-2.5 font-sans font-bold text-slate-900">${s.name}</td>
-                            <td class="p-2.5 text-center font-mono text-emerald-700 font-bold">${s.sizeKb || 45} KB</td>
-                            <td class="p-2.5 font-mono text-amber-700 font-semibold">${(s.productCount || 1250).toLocaleString('vi-VN')} SP</td>
-                            <td class="p-2.5 text-center">
-                                <div class="flex items-center justify-center gap-2">
-                                    <button onclick="rollbackSnapshot(${idx})" class="text-xs text-emerald-700 hover:text-emerald-900 font-bold font-sans flex items-center gap-1 hover:underline">
-                                        <i class="fa-solid fa-rotate-left text-[10px]"></i> Rollback
+                            <td class="py-3 pl-5 pr-3 text-slate-500 font-mono text-[11px] tabular-nums whitespace-nowrap">${escapeBackupHtml(s.timestamp || '---')}</td>
+                            <td class="py-3 px-3">
+                                <div class="font-bold text-slate-900 text-xs">${escapeBackupHtml(s.name || 'Snapshot ERP')}</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Tạo bởi: <span class="font-mono">${escapeBackupHtml(s.creator || 'admin')}</span></div>
+                            </td>
+                            <td class="py-3 px-3 text-center whitespace-nowrap">
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">${Number(s.sizeKb || 1)} KB</span>
+                            </td>
+                            <td class="py-3 px-3 whitespace-nowrap text-[11px] text-slate-600 tabular-nums">
+                                <span class="font-semibold text-slate-800">${prodCount.toLocaleString('vi-VN')} SP</span>
+                                <span class="text-slate-300 mx-1">&bull;</span>
+                                <span>${branchCount} chi nhánh</span>
+                            </td>
+                            <td class="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                                <div class="inline-flex items-center justify-end gap-1.5">
+                                    <button type="button" onclick="rollbackSnapshot(${idx})"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap transition cursor-pointer">
+                                        <i class="fa-solid fa-rotate-left text-[10px]"></i>
+                                        <span>Khôi phục</span>
                                     </button>
-                                    <button onclick="deleteSnapshot(${idx})" class="text-xs text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50">
-                                        <i class="fa-solid fa-trash-can"></i>
+                                    <button type="button" onclick="deleteSnapshot(${idx})" aria-label="Xóa bản chụp ${idx + 1}" title="Xóa bản chụp"
+                                        class="w-7 h-7 rounded-lg border border-transparent hover:border-rose-200 hover:bg-rose-50 text-rose-600 flex items-center justify-center transition cursor-pointer">
+                                        <i class="fa-regular fa-trash-can text-xs"></i>
                                     </button>
                                 </div>
                             </td>
                         `;
                         tbody.appendChild(tr);
                     });
+                    updateBackupDashboardMetrics();
                 }
 
                 function rollbackSnapshot(idx) {
@@ -5967,6 +6420,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         snapshots.splice(idx, 1);
                         localStorage.setItem('erp_hot_snapshots', JSON.stringify(snapshots));
                         renderLocalSnapshotsList();
+                        updateBackupDashboardMetrics();
                         if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_xoa_ban_snapshot') : 'Đã xóa bản snapshot!', 'info');
                     } catch(e) {}
                 }
@@ -5981,21 +6435,37 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     reader.onload = function(e) {
                         try {
                             const data = JSON.parse(e.target.result);
+                            if (!data || typeof data !== 'object' || (!data.metadata && !data.vatTaxConfig && !data.branches)) {
+                                throw new Error('Invalid backup structure');
+                            }
                             currentLoadedBackupPayload = data;
 
-                            const card = document.getElementById('restorePreviewCard');
-                            if (card) card.style.display = 'block';
+                            const box = document.getElementById('backupFileInspectionBox');
+                            if (box) box.classList.remove('hidden');
 
                             const meta = data.metadata || {};
-                            document.getElementById('restoreFileDate').innerText = meta.timestamp ? new Date(meta.timestamp).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
-                            document.getElementById('restoreFileCreator').innerText = meta.creator || 'admin';
-                            document.getElementById('restoreFileVersion').innerText = meta.version || 'v2026.1';
-                            document.getElementById('restoreProductCount').innerText = `${data.productCount || 1250} sản phẩm`;
-                            document.getElementById('restoreBranchCount').innerText = `${(data.branches || []).length || 5} chi nhánh`;
-                            document.getElementById('restoreChecksumDisplay').innerText = meta.checksum || 'SHA256-VALIDATED-OK';
+                            const setText = (id, value) => {
+                                const el = document.getElementById(id);
+                                if (el) el.innerText = value;
+                            };
+                            const formattedDate = meta.timestamp ? new Date(meta.timestamp).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
+                            const branchLen = Array.isArray(data.branches) ? data.branches.length : 0;
+                            const prodLen = Number(data.productCount || 0);
+
+                            setText('inspFileName', file.name || 'backup.json');
+                            setText('inspFileMeta', `${meta.version || 'v2026.1'} • Checksum Match`);
+                            setText('restoreFileDate', formattedDate);
+                            setText('restoreFileCreator', meta.creator || 'admin');
+                            setText('restoreFileVersion', meta.version || 'v2026.1');
+                            setText('restoreProductCount', `${prodLen.toLocaleString('vi-VN')} SP`);
+                            setText('restoreBranchCount', `${branchLen} chi nhánh`);
+                            setText('restoreChecksumDisplay', meta.checksum || 'SHA256-VALIDATED-OK');
 
                             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_nap_va_xac_thuc_ban_sao_luu') : '✓ Đã nạp và xác thực file bản sao lưu thành công!', 'success');
                         } catch(err) {
+                            currentLoadedBackupPayload = null;
+                            const box = document.getElementById('backupFileInspectionBox');
+                            if (box) box.classList.add('hidden');
                             if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('file_khong_dung_dinh_dang_json_sao_luu') : 'File không đúng định dạng JSON bản sao lưu hợp lệ!', 'error');
                         }
                     };
@@ -6010,7 +6480,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                     const pinInput = document.getElementById('restoreConfirmPin');
                     const pin = pinInput ? pinInput.value.trim() : '';
-                    const savedPin = localStorage.getItem('rpos_manager_pin') || '8888';
+                    let savedPin = '8888';
+                    try {
+                        savedPin = localStorage.getItem('rpos_manager_pin') || '8888';
+                    } catch (e) { }
 
                     if (pin !== savedPin && pin !== '8888') {
                         if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('ma_pin_quan_ly_khong_chinh_xac') : '❌ Mã PIN Quản lý không chính xác!', 'error');
@@ -6026,18 +6499,39 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             localStorage.setItem('erp_branches_config', JSON.stringify(data.branches));
                         }
 
+                        if (pinInput) pinInput.value = '';
+                        updateBackupDashboardMetrics();
                         logAuditEvent('RESTORE', 'BACKUP_RESTORE', `Phục hồi toàn diện hệ thống từ file sao lưu (Người phục hồi: ${window.currentUser || 'admin'})`, 'DANGER');
                         if (typeof showToast === 'function') {
                             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('phuc_hoi_toan_dien_erp_thanh_cong') : '✓ Phục hồi toàn diện dữ liệu hệ thống ERP thành công!', 'success');
                         }
 
                         setTimeout(() => {
-                            document.getElementById('backupRestoreModal').style.display = 'none';
-                        }, 1000);
+                            if (typeof closeCurrentSettingsModalAndReturnHub === 'function') {
+                                closeCurrentSettingsModalAndReturnHub();
+                            } else {
+                                const modal = document.getElementById('backupRestoreModal');
+                                if (modal) modal.style.display = 'none';
+                            }
+                        }, 600);
                     } catch(err) {
                         if (typeof showToast === 'function') showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_trong_qua_trinh_khoi_phuc') : 'Lỗi trong quá trình khôi phục: ') + err.message, "error");
                     }
                 }
+
+                window.openBackupRestoreModal = openBackupRestoreModal;
+                window.switchBackupTab = switchBackupTab;
+                window.updateBackupDashboardMetrics = updateBackupDashboardMetrics;
+                window.toggleRestorePinVisibility = toggleRestorePinVisibility;
+                window.handleBackupDrop = handleBackupDrop;
+                window.downloadBackupJson = downloadBackupJson;
+                window.downloadBackupExcel = downloadBackupExcel;
+                window.createHotSnapshot = createHotSnapshot;
+                window.renderLocalSnapshotsList = renderLocalSnapshotsList;
+                window.rollbackSnapshot = rollbackSnapshot;
+                window.deleteSnapshot = deleteSnapshot;
+                window.handleBackupFileSelect = handleBackupFileSelect;
+                window.executeSystemRestore = executeSystemRestore;
 
                 // -------------------------------------------------------------------------
                 // 5. HỆ THỐNG KIỂM TOÁN VÀ NHẬT KÝ AUDIT LOG

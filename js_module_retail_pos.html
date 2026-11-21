@@ -20,6 +20,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     let rposSelectedLineIndex = -1;
     let rposCurrentPinAction = null;
     let rposEnteredPin = '';
+    let rposPinVerificationInFlight = false;
     let rposEditingQuantityLine = null;
     let rposClockInterval = null;
     let rposCurrentMainTab = 'cart'; // 'cart', 'catalog', 'delivery', 'payments'
@@ -2024,8 +2025,6 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     // ==========================================================================
     // ROLE-BASED ACCESS CONTROL (RBAC) & MANAGER PIN APPROVAL
     // ==========================================================================
-    const MANAGER_PIN = '8888';
-
     window.rposCheckManagerAuth = function(actionType) {
         const isAdmin = isRposAdminUser();
 
@@ -2381,7 +2380,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     }
 
     window.rposInputPin = function(digit) {
-        if (rposEnteredPin.length < 8) {
+        if (/^\d$/.test(String(digit)) && rposEnteredPin.length < 6) {
             rposEnteredPin += digit;
             updatePinDisplay();
         }
@@ -2400,15 +2399,50 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     }
 
     window.rposSubmitPin = function() {
-        const configuredPin = localStorage.getItem('rpos_manager_pin') || window.POS_SECURITY_PIN || MANAGER_PIN || '8888';
-        if (rposEnteredPin === configuredPin) {
-            closeRposModal('rposManagerPinModal');
-            if (typeof showToast === 'function') showToast('Xác thực Quản trị viên thành công!', 'success');
-            executeManagerAction(rposCurrentPinAction);
-        } else {
-            if (typeof showToast === 'function') showToast('Mã PIN không chính xác! Vui lòng thử lại.', 'error');
-            rposClearPin();
+        if (rposPinVerificationInFlight) return;
+        if (!/^\d{4,6}$/.test(rposEnteredPin)) {
+            if (typeof showToast === 'function') showToast('PIN quản lý phải gồm 4 đến 6 chữ số.', 'error');
+            return;
         }
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (typeof showToast === 'function') showToast('Phiên đăng nhập không hợp lệ; không thể xác minh PIN.', 'error');
+            return;
+        }
+        const button = document.getElementById('rposPinSubmit');
+        const originalHtml = button ? button.innerHTML : '';
+        const modal = document.getElementById('rposManagerPinModal');
+        const pinButtons = modal ? Array.from(modal.querySelectorAll('.rpos-num-btn')).map(function(item) {
+            return { button: item, disabled: item.disabled };
+        }) : [];
+        rposPinVerificationInFlight = true;
+        pinButtons.forEach(function(item) { item.button.disabled = true; });
+        if (button) button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+        const finishRequest = function() {
+            rposPinVerificationInFlight = false;
+            pinButtons.forEach(function(item) { item.button.disabled = item.disabled; });
+            if (button) button.innerHTML = originalHtml;
+        };
+        google.script.run
+            .withSuccessHandler(function(res) {
+                finishRequest();
+                if (!res || !res.success) {
+                    if (typeof showToast === 'function') showToast(res && res.message || 'Không xác minh được PIN.', 'error');
+                    rposClearPin();
+                    return;
+                }
+                const action = rposCurrentPinAction;
+                rposClearPin();
+                closeRposModal('rposManagerPinModal');
+                if (typeof showToast === 'function') showToast('Xác thực Quản trị viên thành công!', 'success');
+                executeManagerAction(action);
+            })
+            .withFailureHandler(function(error) {
+                finishRequest();
+                if (typeof showToast === 'function') showToast('Không xác minh được PIN: ' + (error && error.message || error), 'error');
+                rposClearPin();
+            })
+            .verifyPosManagerPin(token, rposEnteredPin);
     };
 
     // ==========================================================================

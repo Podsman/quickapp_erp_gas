@@ -564,6 +564,8 @@
                     empDetail: 'mobTabEmpDetail',
                     sales: 'mobTabSales',
                     salesDetail: 'mobTabSalesDetail',
+                    accounting: 'mobTabAccounting',
+                    accountingDetail: 'mobTabAccountingDetail',
                     settings: 'mobTabSettings',
                     erp: 'mobTabErpModule',
                     account: 'mobTabAccount'
@@ -574,7 +576,12 @@
                     if (panel) panel.classList.toggle('is-active', k === tabName);
                 });
 
-                const activeNavTab = (tabName === 'warehouse' || tabName === 'expiry' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'salesDetail' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
+                const activeNavTab = (tabName === 'warehouse' || tabName === 'expiry' || tabName === 'employees' || tabName === 'empDetail' || tabName === 'sales' || tabName === 'salesDetail' || tabName === 'accounting' || tabName === 'accountingDetail' || tabName === 'settings' || tabName === 'erp') ? 'ops' : tabName;
+                if (tabName === 'accounting' && typeof this.renderMobileAccountingOverview === 'function') {
+                    this.renderMobileAccountingOverview();
+                } else if (tabName === 'accountingDetail' && typeof this.renderMobileAccountingDetail === 'function') {
+                    this.renderMobileAccountingDetail(this.currentAccountingSubTab || 'cash_book');
+                }
                 document.querySelectorAll('#mobileShellLayer .mob-nav-btn').forEach(function (btn) {
                     btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === activeNavTab);
                 });
@@ -1743,6 +1750,14 @@
                     return;
                 }
 
+                if (moduleId === 'accounting') {
+                    if (!this.canOpenMobileSubmodule('accounting', 'cash_book', true)) return;
+                    this.showShell();
+                    this.switchTab('accounting');
+                    this.refreshMobileAccountingData(false);
+                    return;
+                }
+
                 if (moduleId === 'lounge') {
                     this.launchDesktopModule('lounge');
                     return;
@@ -1926,6 +1941,12 @@
                 if (moduleId === 'sales' && cardId !== 'pos' && cardId !== 'retailpos') {
                     if (!this.canOpenMobileSubmodule(moduleId, cardId, adminOnly)) return;
                     this.openSalesSubmodule(cardId);
+                    return;
+                }
+
+                if (moduleId === 'accounting') {
+                    if (!this.canOpenMobileSubmodule(moduleId, cardId, adminOnly !== undefined ? adminOnly : true)) return;
+                    this.openAccountingSubmodule(cardId);
                     return;
                 }
 
@@ -3013,6 +3034,182 @@
                 }
             },
 
+            // =========================================================================
+            // NATIVE MOBILE ACCOUNTING & CASHFLOW CONTROLLER (#mobTabAccounting)
+            // =========================================================================
+            currentAccountingSubTab: 'cash_book',
+            mobileAccountingSearch: '',
+            mobileAccountingFilter: 'ALL',
+
+            mobAcctT: function (k, p) {
+                return (typeof i18n !== 'undefined' && typeof i18n.t === 'function') ? i18n.t(k, p) : k;
+            },
+
+            mobAcctEsc: function (s) {
+                return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            },
+
+            mobAcctFmt: function (num) {
+                return (Number(num) || 0).toLocaleString('vi-VN') + ' \u20ab';
+            },
+
+            refreshMobileAccountingData: function (force) {
+                const self = this;
+                const run = function () {
+                    if (typeof window.accountingRefreshAll === 'function') window.accountingRefreshAll(!!force);
+                    self.renderMobileAccountingOverview();
+                    if (self.currentTab === 'accountingDetail') self.renderMobileAccountingDetail(self.currentAccountingSubTab || 'cash_book');
+                };
+                if (typeof window.ensureModalLoaded === 'function') window.ensureModalLoaded('modal_accounting', run);
+                else run();
+            },
+
+            refreshMobileAccountingIfOpen: function () {
+                if (this.currentTab === 'accounting') this.renderMobileAccountingOverview();
+                else if (this.currentTab === 'accountingDetail') this.renderMobileAccountingDetail(this.currentAccountingSubTab || 'cash_book');
+            },
+
+            openMobileAccountingDesktopOverview: function () {
+                if (!this.canOpenMobileSubmodule('accounting', 'cash_book', true)) return;
+                const run = function () {
+                    if (typeof window.openAccountingOverviewModal === 'function') {
+                        window.openAccountingOverviewModal();
+                        const bp = document.getElementById('mobBackToHomePill');
+                        if (bp && isMobileFlowEnabled()) bp.style.display = 'inline-flex';
+                    }
+                };
+                if (typeof window.ensureModalLoaded === 'function') window.ensureModalLoaded('modal_accounting', run);
+                else run();
+            },
+
+            launchAccountingCreateForm: function (cardId, openerName) {
+                if (!this.canOpenMobileSubmodule('accounting', cardId, true)) return;
+                const run = function () {
+                    const fn = window[openerName];
+                    if (typeof fn === 'function') {
+                        fn();
+                        const bp = document.getElementById('mobBackToHomePill');
+                        if (bp && isMobileFlowEnabled()) bp.style.display = 'none';
+                    }
+                };
+                if (typeof window.ensureModalLoaded === 'function') window.ensureModalLoaded('modal_accounting', run);
+                else run();
+            },
+
+            openAccountingSubmodule: function (subKey) {
+                this.currentAccountingSubTab = subKey || 'cash_book';
+                this.mobileAccountingSearch = '';
+                this.mobileAccountingFilter = 'ALL';
+                this.showShell();
+                this.switchTab('accountingDetail');
+                this.renderMobileAccountingDetail(this.currentAccountingSubTab);
+                const self = this;
+                if (typeof window.ensureModalLoaded === 'function') {
+                    window.ensureModalLoaded('modal_accounting', function () {
+                        const s = window.getAccountingStateSnapshot ? window.getAccountingStateSnapshot() : null;
+                        if (typeof window.accountingRefreshAll === 'function' && s && s.cashBookData.length === 0 && s.receiptsData.length === 0) {
+                            window.accountingRefreshAll(false);
+                        }
+                        self.renderMobileAccountingDetail(self.currentAccountingSubTab);
+                    });
+                }
+            },
+
+            renderMobileAccountingOverview: function () {
+                const snap = typeof window.getAccountingStateSnapshot === 'function'
+                    ? window.getAccountingStateSnapshot()
+                    : { cashBookData: [], cashBookSummary: {}, receiptsData: [], paymentsData: [], shiftReconcileData: [], bankStatementData: [], dailyPnlSummary: {}, overviewSummary: { kpis: {} } };
+                const k = (snap.overviewSummary && snap.overviewSummary.kpis) || {};
+                const cashBal = k.cashBalance !== undefined ? +k.cashBalance : (+(snap.cashBookSummary && snap.cashBookSummary.closingBalance) || 0);
+                const bankBal = k.bankBalance !== undefined ? +k.bankBalance : (snap.bankStatementData || []).reduce((s, x) => s + (+x.credit || 0) - (+x.debit || 0), 0);
+                const liq = k.totalLiquidity !== undefined ? +k.totalLiquidity : (cashBal + bankBal);
+                const net = k.todayNet !== undefined ? +k.todayNet : (+(snap.dailyPnlSummary && snap.dailyPnlSummary.netCashflow) || 0);
+                const set = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
+                set('mobAcctHeroLiquidity', this.mobAcctFmt(liq));
+                set('mobAcctHeroCash', this.mobAcctFmt(cashBal));
+                set('mobAcctHeroBank', this.mobAcctFmt(bankBal));
+                set('mobAcctHeroTodayNet', (net > 0 ? '+' : '') + this.mobAcctFmt(net));
+                const u = this.mobAcctT('acct_records_unit');
+                set('mobAcctTileCashVal', `${(snap.cashBookData || []).length} ${u}`);
+                set('mobAcctTileReceiptsVal', `${(snap.receiptsData || []).length} ${u}`);
+                set('mobAcctTilePaymentsVal', `${(snap.paymentsData || []).length} ${u}`);
+                set('mobAcctTileShiftsVal', `${(snap.shiftReconcileData || []).length} ${u}`);
+                set('mobAcctTileBankVal', `${(snap.bankStatementData || []).length} ${u}`);
+                set('mobAcctTileDailyVal', this.mobAcctFmt(net));
+            },
+
+            renderMobileAccountingDetail: function (subKey) {
+                const body = document.getElementById('mobAcctDetailBody'), badge = document.getElementById('mobAcctDetailBadge'), nav = document.getElementById('mobAcctDetailNavTabs'), cta = document.getElementById('mobAcctDetailActionBtn');
+                if (!body) return;
+                const self = this, T = (k, p) => this.mobAcctT(k, p), esc = this.mobAcctEsc, fmt = this.mobAcctFmt;
+                const snap = typeof window.getAccountingStateSnapshot === 'function'
+                    ? window.getAccountingStateSnapshot()
+                    : { cashBookData: [], cashBookSummary: {}, receiptsData: [], paymentsData: [], shiftReconcileData: [], bankStatementData: [], dailyPnlData: [], dailyPnlSummary: {} };
+
+                const tabs = [
+                    { id: 'cash_book', lbl: T('acct_tab_cash_book'), op: 'openCreateReceiptFromCashBook', cta: T('mob_acct_create'), exp: 'exportCashBookExcel' },
+                    { id: 'receipts', lbl: T('acct_tab_receipts'), op: 'openCreateReceiptModal', cta: T('phieu_thu'), exp: 'exportReceiptsExcel' },
+                    { id: 'payments', lbl: T('acct_tab_payments'), op: 'openCreatePaymentModal', cta: T('phieu_chi'), exp: 'exportPaymentsExcel' },
+                    { id: 'shift_reconcile', lbl: T('acct_tab_shifts'), op: 'openCreateShiftReconcileModal', cta: T('mob_acct_shift_btn'), exp: 'exportShiftReconcileExcel' },
+                    { id: 'bank_statement', lbl: T('acct_tab_bank'), op: 'openCreateBankTransModal', cta: T('mob_acct_bank_add'), exp: 'exportBankStatementExcel' },
+                    { id: 'daily_financials', lbl: T('acct_tab_daily'), op: '', cta: T('xuat_excel'), exp: 'exportDailyFinancialsExcel' }
+                ];
+                const active = tabs.find(t => t.id === subKey) || tabs[0];
+                if (badge) badge.textContent = active.lbl;
+                if (nav) nav.innerHTML = tabs.map(t => `<button type="button" onclick="MobileApp.openAccountingSubmodule('${t.id}')" class="px-3 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 border ${t.id === active.id ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${esc(t.lbl)}</button>`).join('');
+                if (cta) {
+                    cta.onclick = () => active.op ? self.launchAccountingCreateForm(active.id, active.op) : (typeof window[active.exp] === 'function' && window[active.exp]());
+                    cta.innerHTML = `<i class="fa-solid ${active.op ? 'fa-plus' : 'fa-file-excel'}"></i> <span>${esc(active.cta)}</span>`;
+                }
+
+                const q = String(this.mobileAccountingSearch || '').toLowerCase().trim(), flt = String(this.mobileAccountingFilter || 'ALL');
+                const mkCard = (cCls, code, meta, amtTxt, amtCls, text, foot) => `<div class="mob-acct-card"><div class="flex items-start justify-between gap-2"><div><div class="text-xs font-mono font-extrabold ${cCls}">${esc(code)}</div><div class="text-[11px] text-slate-500">${esc(meta)}</div></div><span class="text-xs font-black tabular-nums ${amtCls}">${esc(amtTxt)}</span></div>${text ? `<div class="text-xs text-slate-800">${esc(text)}</div>` : ''}<div class="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100 text-[11px]">${foot}</div></div>`;
+                const btnPrint = (c) => `<button type="button" onclick="if(typeof printVoucherPreview==='function') printVoucherPreview('${esc(c)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">${esc(T('acct_btn_print_a4'))}</button>`;
+                const btnDel = (fn, c) => `<button type="button" onclick="if(typeof ${fn}==='function') ${fn}('${esc(c)}', this)" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 font-bold">${esc(T('xoa'))}</button>`;
+
+                let kpis = [], cards = '', fOpts = `<option value="ALL">${esc(T('mob_acct_filter_all'))}</option>`;
+                if (subKey === 'cash_book') {
+                    const cb = snap.cashBookSummary || {};
+                    kpis = [[T('so_du_dau_ky'), fmt(cb.openingBalance), 'text-slate-800'], [T('tong_thu_trong_ky'), fmt(cb.totalReceipts), 'text-emerald-600'], [T('tong_chi_trong_ky'), fmt(cb.totalPayments), 'text-rose-600'], [T('ton_quy_hien_tai_tk_111'), fmt(cb.closingBalance), 'text-emerald-700']];
+                    fOpts += `<option value="IN" ${flt === 'IN' ? 'selected' : ''}>PT (+)</option><option value="OUT" ${flt === 'OUT' ? 'selected' : ''}>PC (-)</option>`;
+                    cards = (snap.cashBookData || []).filter(i => (!q || `${i.code} ${i.desc}`.toLowerCase().includes(q)) && (flt === 'ALL' || (flt === 'IN' && i.receipt > 0) || (flt === 'OUT' && i.payment > 0)))
+                        .map(i => mkCard('text-emerald-700', i.code, `${i.date} \u2022 TK ${i.account}`, i.receipt > 0 ? '+' + fmt(i.receipt) : '-' + fmt(i.payment), i.receipt > 0 ? 'text-emerald-600' : 'text-rose-600', i.desc, `<span class="mr-auto text-slate-500">${esc(T('ton_quy_vnd'))}: <b class="tabular-nums text-blue-700">${esc(fmt(i.balance))}</b></span>${btnPrint(i.code)}`)).join('');
+                } else if (subKey === 'receipts') {
+                    const list = snap.receiptsData || [];
+                    kpis = [[T('tong_thu_hom_nay'), fmt(list.reduce((s, r) => s + (+r.amount || 0), 0)), 'text-blue-600'], [T('thu_cong_no_b2b_tk_131'), fmt(list.filter(r => String(r.account).includes('131')).reduce((s, r) => s + (+r.amount || 0), 0)), 'text-slate-800'], [T('mob_acct_count_label'), String(list.length), 'text-emerald-700'], [T('mob_acct_latest_label'), list[0] ? fmt(list[0].amount) : '0 \u20ab', 'text-slate-800']];
+                    fOpts += `<option value="131" ${flt === '131' ? 'selected' : ''}>131</option><option value="511" ${flt === '511' ? 'selected' : ''}>511</option><option value="141" ${flt === '141' ? 'selected' : ''}>141</option>`;
+                    cards = list.filter(r => (!q || `${r.code} ${r.payer} ${r.reason}`.toLowerCase().includes(q)) && (flt === 'ALL' || String(r.account).includes(flt)))
+                        .map(i => mkCard('text-blue-700', i.code, `${i.payer} \u2022 ${i.date}`, '+' + fmt(i.amount), 'text-emerald-700', i.reason, btnPrint(i.code) + btnDel('deleteReceiptAction', i.code))).join('');
+                } else if (subKey === 'payments') {
+                    const list = snap.paymentsData || [];
+                    kpis = [[T('tong_chi_hom_nay'), fmt(list.reduce((s, p) => s + (+p.amount || 0), 0)), 'text-rose-600'], [T('thanh_toan_ncc_tk_331'), fmt(list.filter(p => String(p.account).includes('331')).reduce((s, p) => s + (+p.amount || 0), 0)), 'text-slate-800'], [T('mob_acct_count_label'), String(list.length), 'text-rose-700'], [T('mob_acct_latest_label'), list[0] ? fmt(list[0].amount) : '0 \u20ab', 'text-slate-800']];
+                    fOpts += `<option value="331" ${flt === '331' ? 'selected' : ''}>331</option><option value="642" ${flt === '642' ? 'selected' : ''}>642</option><option value="141" ${flt === '141' ? 'selected' : ''}>141</option>`;
+                    cards = list.filter(p => (!q || `${p.code} ${p.payee} ${p.reason}`.toLowerCase().includes(q)) && (flt === 'ALL' || String(p.account).includes(flt)))
+                        .map(i => mkCard('text-rose-700', i.code, `${i.payee} \u2022 ${i.date}`, '-' + fmt(i.amount), 'text-rose-600', i.reason, btnPrint(i.code) + btnDel('deletePaymentAction', i.code))).join('');
+                } else if (subKey === 'shift_reconcile') {
+                    const list = snap.shiftReconcileData || [], tVar = list.reduce((s, x) => s + (+x.variance || 0), 0);
+                    kpis = [[T('tong_doanh_so_ca'), fmt(list.reduce((s, x) => s + (+x.posRev || 0), 0)), 'text-slate-800'], [T('chenh_lech'), fmt(tVar), tVar === 0 ? 'text-emerald-600' : 'text-rose-600'], [T('mob_acct_count_label'), String(list.length), 'text-lime-700'], [T('tien_mat_thuc_dem'), fmt(list.reduce((s, x) => s + (+x.cash || 0), 0)), 'text-emerald-700']];
+                    fOpts += `<option value="Sáng" ${flt === 'Sáng' ? 'selected' : ''}>Ca Sáng</option><option value="Chiều" ${flt === 'Chiều' ? 'selected' : ''}>Ca Chiều</option>`;
+                    cards = list.filter(s => (!q || `${s.code} ${s.staff}`.toLowerCase().includes(q)) && (flt === 'ALL' || String(s.shift).includes(flt)))
+                        .map(i => mkCard('text-lime-700', i.code, `${i.shift} \u2022 ${i.staff}`, fmt(i.posRev), 'text-slate-800', `Cash: ${fmt(i.cash)} | Diff: ${fmt(i.variance)}`, `<span class="mr-auto px-2 py-0.5 rounded-full font-bold ${esc(i.statusClass || 'bg-emerald-50 text-emerald-700')}">${esc(i.status)}</span>` + btnPrint(i.code) + btnDel('deleteShiftReconcileAction', i.code))).join('');
+                } else if (subKey === 'bank_statement') {
+                    const list = snap.bankStatementData || [], cr = list.reduce((s, x) => s + (+x.credit || 0), 0), db = list.reduce((s, x) => s + (+x.debit || 0), 0);
+                    kpis = [[T('so_du_tai_khoan_tk_112'), fmt(cr - db), 'text-cyan-700'], [T('tong_tien_vao_credit'), fmt(cr), 'text-emerald-600'], [T('tong_tien_ra_debit'), fmt(db), 'text-rose-600'], [T('mob_acct_count_label'), String(list.length), 'text-slate-800']];
+                    cards = list.filter(b => !q || `${b.ref} ${b.content}`.toLowerCase().includes(q))
+                        .map(i => mkCard('text-cyan-700', i.ref, `${i.bank} \u2022 ${i.time}`, i.credit > 0 ? '+' + fmt(i.credit) : '-' + fmt(i.debit), i.credit > 0 ? 'text-emerald-600' : 'text-rose-600', i.content, `<span class="mr-auto px-2 py-0.5 rounded-full font-bold ${esc(i.statusClass || 'bg-amber-50 text-amber-700')}">${esc(i.status)}</span>` + btnDel('deleteBankStatementAction', i.ref))).join('');
+                } else {
+                    const ds = snap.dailyPnlSummary || {}, rows = snap.dailyPnlData || ds.rows || [];
+                    kpis = [[T('tong_doanh_thu_thuan'), fmt(ds.revenueTotal), 'text-blue-600'], [T('gia_von_hang_ban_cogs'), ds.cogsVerified === false ? 'N/A' : fmt(ds.cogsTotal), 'text-slate-700'], [T('tong_chi_phi_van_hanh_opex'), fmt(ds.opexTotal), 'text-rose-600'], [T('acct_kpi_net_cashflow'), fmt(ds.netCashflow), 'text-amber-700']];
+                    cards = rows.map(r => `<div class="mob-acct-card ${r.isTotal ? 'border-amber-300 bg-amber-50/40' : ''}"><div class="flex items-start justify-between gap-2"><div><div class="text-[11px] font-mono font-bold text-slate-500">${esc(r.code)} \u2022 ${esc(r.acc || '-')}</div><div class="text-xs font-extrabold text-slate-900 mt-0.5">${esc(r.category || r.title)}</div></div><div class="text-right"><div class="text-xs font-black tabular-nums ${r.isTotal ? 'text-amber-700' : 'text-slate-800'}">${r.verified === false && r.dayValue === 0 ? 'N/A' : esc(fmt(r.dayValue))}</div><div class="text-[10px] text-slate-500 tabular-nums">MTD: ${r.verified === false && r.mtdValue === 0 ? 'N/A' : esc(fmt(r.mtdValue))}</div></div></div></div>`).join('');
+                }
+
+                const kpiHtml = `<div class="mob-acct-kpi-grid">${kpis.map(([lbl, val, cls]) => `<div class="mob-acct-kpi-item"><div class="text-[10px] font-bold text-slate-400 uppercase">${esc(lbl)}</div><div class="text-sm font-black mt-0.5 tabular-nums ${cls}">${esc(val)}</div></div>`).join('')}</div>`;
+                const toolHtml = subKey === 'daily_financials'
+                    ? `<div class="flex"><button type="button" onclick="if(typeof exportDailyFinancialsExcel==='function') exportDailyFinancialsExcel()" class="flex-1 py-2 px-3 rounded-xl bg-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"><i class="fa-solid fa-file-excel"></i> <span>${esc(T('xuat_bao_cao_excel'))}</span></button></div>`
+                    : `<div class="flex items-center gap-2"><input type="text" value="${esc(this.mobileAccountingSearch)}" oninput="MobileApp.mobileAccountingSearch=this.value; MobileApp.renderMobileAccountingDetail('${esc(subKey)}')" placeholder="${esc(T('mob_acct_search_placeholder'))}" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">${subKey === 'bank_statement' ? `<button type="button" onclick="if(typeof syncBankWebhook==='function') syncBankWebhook()" class="px-3 py-2 rounded-xl bg-cyan-600 text-white text-xs font-bold"><i class="fa-solid fa-arrows-rotate"></i></button>` : `<select onchange="MobileApp.mobileAccountingFilter=this.value; MobileApp.renderMobileAccountingDetail('${esc(subKey)}')" class="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white">${fOpts}</select>`}<button type="button" onclick="if(typeof window['${active.exp}']==='function') window['${active.exp}']()" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-emerald-700 text-xs font-bold"><i class="fa-solid fa-file-excel"></i></button></div>`;
+                body.innerHTML = kpiHtml + toolHtml + (cards || `<div class="mob-acct-empty"><i class="fa-regular fa-folder-open text-2xl text-slate-300 mb-2 block"></i>${esc(T('mob_acct_empty_csdl'))}</div>`);
+            },
+
             returnToMobileHome: function () {
                 document.body.classList.remove('mob-hub-submodule-open');
                 if (typeof closeEmployeeEditModal === 'function') {
@@ -3029,6 +3226,11 @@
                     if (el) el.style.display = 'none';
                 });
                 [
+                    'accountingOverviewModal',
+                    'accountingCreateReceiptSubmodal',
+                    'accountingCreatePaymentSubmodal',
+                    'accountingCreateShiftSubmodal',
+                    'accountingCreateBankTransSubmodal',
                     'fefoOrderModal',
                     'orderReservationModal',
                     'newFestiveOrderModal',
@@ -3219,6 +3421,53 @@
                 }
             },
 
+            isLoginOtpStep: function () {
+                const step = document.getElementById('mobLoginOtpStep');
+                return !!step && step.style.display !== 'none';
+            },
+
+            showLoginOtpStep: function () {
+                const credentials = document.getElementById('mobLoginCredentialsStep');
+                const otpStep = document.getElementById('mobLoginOtpStep');
+                const password = document.getElementById('mobLoginPass');
+                const code = document.getElementById('mobLoginOtpCode');
+                if (credentials) credentials.style.display = 'none';
+                if (password) password.value = '';
+                if (otpStep) otpStep.style.display = 'flex';
+                if (code) {
+                    code.value = '';
+                    code.focus();
+                }
+            },
+
+            showLoginCredentialsStep: function () {
+                const credentials = document.getElementById('mobLoginCredentialsStep');
+                const otpStep = document.getElementById('mobLoginOtpStep');
+                const code = document.getElementById('mobLoginOtpCode');
+                if (credentials) credentials.style.display = 'flex';
+                if (otpStep) otpStep.style.display = 'none';
+                if (code) code.value = '';
+            },
+
+            submitMobileOtp: function () {
+                const mobileCode = document.getElementById('mobLoginOtpCode');
+                const coreCode = document.getElementById('loginOtpCode');
+                if (mobileCode && coreCode) coreCode.value = mobileCode.value;
+                if (typeof doLoginOtp === 'function') doLoginOtp();
+            },
+
+            setOtpButtonBusy: function (isBusy) {
+                const button = document.getElementById('mobBtnVerifyLoginOtp');
+                if (!button) return;
+                const icon = button.querySelector('i');
+                const label = button.querySelector('span');
+                button.disabled = !!isBusy;
+                if (icon) icon.className = isBusy
+                    ? 'fa-solid fa-spinner fa-spin'
+                    : 'fa-solid fa-shield-halved';
+                if (label) label.textContent = isBusy ? 'Đang xác minh...' : 'Xác minh mã';
+            },
+
             logoutMobile: function () {
                 const mobPass = document.getElementById('mobLoginPass');
                 if (mobPass) mobPass.value = '';
@@ -3357,5 +3606,10 @@
 
         window.addEventListener('resize', handleViewportChange);
         window.addEventListener('orientationchange', handleViewportChange);
+        document.addEventListener('i18n:changed', function () {
+            if (window.MobileApp && typeof window.MobileApp.refreshMobileAccountingIfOpen === 'function') {
+                window.MobileApp.refreshMobileAccountingIfOpen();
+            }
+        });
     })();
 </script>

@@ -15,7 +15,8 @@ const integrationFiles = [
     'js_module_pos.html',
     'js_module_purchase.html',
     'js_module_retail_pos.html',
-    'js_module_sales.html'
+    'js_module_sales.html',
+    'js_module_activation.html'
 ].map(file => fs.readFileSync(path.join(root, file), 'utf8'));
 
 function createHarness() {

@@ -3942,147 +3942,197 @@
                     }
                 }
                 // ============================================================
-                // 🛠️ FIX LOGIC SUSPEND BILL (TỰ TẠO MODAL & GHI ĐÈ LOGIC)
+                // 🛠️ LOGIC SUSPEND BILL - ERP DYNAMIC STANDARD
                 // ============================================================
+                window._suspendEscHandler = window._suspendEscHandler || null;
 
-                // 1. HÀM TẠO HTML MODAL (Chạy động, không cần sửa file HTML)
-                function ensureSuspendModal() {
-                    if (document.getElementById('suspendNameModal')) return;
-
-                    const html = `
-    <div id="suspendNameModal" class="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-sm" 
-         style="z-index: 999999 !important; display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;">
-        
-        <div style="background: white; width: 90%; max-width: 400px; border-radius: 12px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 15px;">
-            
-            <div style="text-align: center;">
-                <div style="width: 50px; height: 50px; background: #fff7ed; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 10px auto;">
-                    <i class="fa-solid fa-pause" style="color: #ea580c; font-size: 24px;"></i>
-                </div>
-                <h3 style="margin: 0; font-size: 18px; font-weight: bold; color: #1f2937;">Tạm Hoãn Đơn Hàng</h3>
-                <p style="margin: 5px 0 0 0; font-size: 13px; color: #6b7280;">Nhập tên gợi nhớ để dễ tìm lại sau này</p>
-            </div>
-
-            <div>
-                <label style="display: block; font-size: 11px; font-weight: 700; color: #4b5563; margin-bottom: 5px; text-transform: uppercase;">Ghi chú / Tên khách</label>
-                <input type="text" id="suspendNoteInput" placeholder="VD: Khách bàn 5... (Để trống tự sinh giờ)" 
-                       style="width: 100%; padding: 12px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; outline: none; font-weight: bold; color: #1f2937;">
-            </div>
-
-            <div style="display: flex; gap: 10px;">
-                <button onclick="document.getElementById('suspendNameModal').style.display='none'" 
-                        style="flex: 1; padding: 12px; background: #f3f4f6; color: #4b5563; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">
-                    Hủy
-                </button>
-                <button onclick="confirmSuspendProcess()" 
-                        style="flex: 1; padding: 12px; background: #ea580c; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 6px -1px rgba(234, 88, 12, 0.3);">
-                    <i class="fa-solid fa-save"></i> Lưu Tạm
-                </button>
-            </div>
-        </div>
-    </div>`;
-
-                    document.body.insertAdjacentHTML('beforeend', html);
+                function escapeSuspendHtml(value) {
+                    return String(value == null ? '' : value)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
                 }
 
-                // ============================================================
-                // 🛠️ FIX FINAL: MODAL NHẬP TÊN (TẠO MỚI MỖI KHI BẤM)
-                // ============================================================
+                window.closeSuspendModal = function () {
+                    const modal = document.getElementById('suspendNameModal');
+                    if (modal) modal.remove();
+                    if (window._suspendEscHandler) {
+                        document.removeEventListener('keydown', window._suspendEscHandler);
+                        window._suspendEscHandler = null;
+                    }
+                };
 
-                // Ghi đè hàm cũ
+                window.confirmSuspendProcess = function () {
+                    const modal = document.getElementById('suspendNameModal');
+                    if (modal) processSuspend(modal);
+                };
+
+                function ensureSuspendModal() {
+                    // Dọn dẹp modal tĩnh/cũ nếu còn sót trong DOM; modal động sẽ được dựng bởi actionSuspendBill()
+                    const stale = document.getElementById('suspendNameModal');
+                    if (stale) stale.remove();
+                }
+
                 window.actionSuspendBill = function () {
-                    // 1. Kiểm tra dữ liệu
                     if (!tableData || tableData.length === 0) {
                         if (typeof showToast === 'function') showToast("Giỏ hàng trống!", "warning");
                         else alert("Giỏ hàng trống!");
                         return;
                     }
 
-                    // 2. Dọn dẹp modal cũ (nếu bị kẹt)
-                    const oldModal = document.getElementById('suspendNameModal');
-                    if (oldModal) oldModal.remove();
+                    window.closeSuspendModal();
 
-                    // 3. TẠO HTML MỚI (Dùng Inline CSS để ép hiển thị)
+                    const currentCust = document.getElementById('customerNameInput')
+                        ? document.getElementById('customerNameInput').value
+                        : '';
+                    const curStore = (window.currentUserStore || localStorage.getItem('currentStore') || 'POS').trim() || 'POS';
+                    const grandTotalEl = document.getElementById('grandTotal');
+                    const grandTotalText = grandTotalEl && grandTotalEl.innerText ? grandTotalEl.innerText.trim() : '0 đ';
+                    const itemCount = tableData.length;
+                    const rawQty = tableData.reduce((sum, item) => sum + (parseFloat(item && item.quantity) || 0), 0);
+                    const qtyStr = Number.isInteger(rawQty) ? String(rawQty) : String(Math.round(rawQty * 100) / 100);
+
+                    const now = new Date();
+                    const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
+                    const dateStr = now.getDate().toString().padStart(2, '0') + '/' + (now.getMonth() + 1).toString().padStart(2, '0');
+                    const autoNamePreview = `Đơn ${timeStr} (${dateStr})`;
+
                     const modalDiv = document.createElement('div');
                     modalDiv.id = 'suspendNameModal';
-                    modalDiv.style.cssText = `
-        position: fixed;
-        top: 0; left: 0; width: 100%; height: 100%;
-        background-color: rgba(0,0,0,0.8);
-        z-index: 2147483647; /* Cao nhất có thể */
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(2px);
-    `;
-
-                    // Lấy tên khách hiện tại nếu có
-                    const currentCust = document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : "";
+                    modalDiv.setAttribute('role', 'dialog');
+                    modalDiv.setAttribute('aria-modal', 'true');
+                    modalDiv.setAttribute('aria-labelledby', 'suspendModalTitle');
+                    modalDiv.className = 'erp-dynamic-modal fixed inset-0 z-[2147483647] flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-4 animate-[fadeIn_0.15s_ease-out]';
+                    modalDiv.style.display = 'flex';
 
                     modalDiv.innerHTML = `
-        <div style="background: white; width: 90%; max-width: 400px; border-radius: 12px; padding: 25px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 15px; animation: slideUp 0.2s ease-out;">
-            
-            <div style="text-align: center;">
-                <div style="width: 50px; height: 50px; background: #fff7ed; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 10px auto;">
-                    <i class="fa-solid fa-pause" style="color: #ea580c; font-size: 24px;"></i>
+        <div class="erp-modal-panel bg-white w-full max-w-[460px] rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center text-base shrink-0 shadow-2xs">
+                        <i class="fa-solid fa-pause"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h3 id="suspendModalTitle" class="text-[15px] font-extrabold text-slate-900 tracking-tight truncate">
+                                Tạm hoãn đơn hàng
+                            </h3>
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                Đơn tạm POS
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5 truncate">
+                            Lưu tạm giỏ hàng hiện tại vào danh sách chờ xử lý
+                        </p>
+                    </div>
                 </div>
-                <h3 style="margin: 0; font-size: 18px; font-weight: bold; color: #1f2937;">Tạm Hoãn Đơn Hàng</h3>
-                <p style="margin: 5px 0 0 0; font-size: 13px; color: #6b7280;">Nhập tên gợi nhớ để tìm lại sau này</p>
+                <button type="button" id="btnCloseSuspend" aria-label="Đóng hộp thoại tạm hoãn" title="Đóng (Esc)"
+                    class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition shrink-0 cursor-pointer">
+                    <i class="fa-solid fa-xmark text-base"></i>
+                </button>
             </div>
 
-            <div>
-                <label style="display: block; font-size: 11px; font-weight: 700; color: #4b5563; margin-bottom: 5px; text-transform: uppercase;">Ghi chú / Tên khách</label>
-                <input type="text" id="suspendNoteInput" value="${currentCust}" placeholder="VD: Khách bàn 5... (Để trống tự sinh giờ)" 
-                       style="width: 100%; padding: 12px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 15px; outline: none; font-weight: bold; color: #1f2937; background: #f9fafb;">
+            <div class="p-5 space-y-4 bg-white">
+                <div class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90">
+                    <div class="min-w-0">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Số mặt hàng</div>
+                        <div class="text-xs font-bold text-slate-800 mt-0.5 tabular-nums truncate">${itemCount} dòng · ${escapeSuspendHtml(qtyStr)} SL</div>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Chi nhánh</div>
+                        <div class="text-xs font-mono font-bold text-slate-800 mt-0.5 truncate">${escapeSuspendHtml(curStore)}</div>
+                    </div>
+                    <div class="min-w-0 text-right">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Tổng tạm tính</div>
+                        <div class="text-xs font-extrabold text-[#14532d] mt-0.5 tabular-nums truncate">${escapeSuspendHtml(grandTotalText)}</div>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1.5 gap-2">
+                        <label for="suspendNoteInput" class="block text-xs font-bold text-slate-700">
+                            Ghi chú / Tên khách hàng
+                        </label>
+                        <span class="text-[11px] text-slate-400 whitespace-nowrap">Không bắt buộc</span>
+                    </div>
+                    <div class="relative">
+                        <i class="fa-regular fa-note-sticky absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
+                        <input type="text" id="suspendNoteInput" autocomplete="off"
+                            placeholder="VD: Khách bàn 5, Công ty ABC..."
+                            class="w-full h-10 pl-9 pr-3.5 bg-white border border-slate-300 rounded-lg text-[13px] font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 transition">
+                    </div>
+                    <p class="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
+                        <i class="fa-regular fa-clock text-slate-400"></i>
+                        <span>Để trống hệ thống sẽ tự đặt tên: <strong class="font-semibold text-slate-700">${escapeSuspendHtml(autoNamePreview)}</strong></span>
+                    </p>
+                </div>
             </div>
 
-            <div style="display: flex; gap: 10px; margin-top: 10px;">
-                <button id="btnCancelSuspend" 
-                        style="flex: 1; padding: 12px; background: #f3f4f6; color: #4b5563; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;">
-                    Hủy
-                </button>
-                <button id="btnConfirmSuspend" 
-                        style="flex: 1; padding: 12px; background: #ea580c; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 6px -1px rgba(234, 88, 12, 0.3); transition: 0.2s;">
-                    <i class="fa-solid fa-save"></i> Lưu Tạm
-                </button>
+            <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <span class="hidden sm:inline text-[11px] text-slate-400">Enter để lưu • Esc để hủy</span>
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" id="btnCancelSuspend"
+                        class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition whitespace-nowrap shrink-0 cursor-pointer">
+                        Hủy bỏ
+                    </button>
+                    <button type="button" id="btnConfirmSuspend"
+                        class="px-4 py-2 rounded-lg bg-[#14532d] hover:bg-[#052e16] text-white text-xs font-bold shadow-xs transition active:scale-95 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
+                        <i class="fa-regular fa-floppy-disk"></i>
+                        <span>Lưu đơn tạm</span>
+                    </button>
+                </div>
             </div>
         </div>
     `;
 
                     document.body.appendChild(modalDiv);
 
-                    // 4. Gắn sự kiện (Event Listeners)
+                    const noteInput = document.getElementById('suspendNoteInput');
+                    if (noteInput) {
+                        noteInput.value = currentCust;
+                        noteInput.onkeydown = function (e) {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                processSuspend(modalDiv);
+                            }
+                        };
+                        setTimeout(() => {
+                            noteInput.focus();
+                            if (noteInput.value) noteInput.select();
+                        }, 60);
+                    }
 
-                    // Nút Hủy
-                    document.getElementById('btnCancelSuspend').onclick = function () {
-                        modalDiv.remove();
+                    modalDiv.onclick = function (e) {
+                        if (e.target === modalDiv) window.closeSuspendModal();
                     };
+                    const closeBtn = document.getElementById('btnCloseSuspend');
+                    if (closeBtn) closeBtn.onclick = window.closeSuspendModal;
+                    const cancelBtn = document.getElementById('btnCancelSuspend');
+                    if (cancelBtn) cancelBtn.onclick = window.closeSuspendModal;
+                    const confirmBtn = document.getElementById('btnConfirmSuspend');
+                    if (confirmBtn) confirmBtn.onclick = function () { processSuspend(modalDiv); };
 
-                    // Nút Lưu
-                    document.getElementById('btnConfirmSuspend').onclick = function () {
-                        processSuspend(modalDiv);
+                    window._suspendEscHandler = function (e) {
+                        if (e.key === 'Escape') {
+                            window.closeSuspendModal();
+                        }
                     };
-
-                    // Enter để lưu
-                    document.getElementById('suspendNoteInput').onkeydown = function (e) {
-                        if (e.key === 'Enter') processSuspend(modalDiv);
-                    };
-
-                    // Focus vào ô nhập
-                    setTimeout(() => document.getElementById('suspendNoteInput').focus(), 100);
+                    document.addEventListener('keydown', window._suspendEscHandler);
                 };
 
-                // Hàm xử lý lưu
                 function processSuspend(modalElement) {
                     const btn = document.getElementById('btnConfirmSuspend');
-                    const oldText = btn.innerHTML;
-                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Lưu...';
-                    btn.disabled = true;
+                    const oldText = btn ? btn.innerHTML : '';
+                    if (btn) {
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Đang lưu...</span>';
+                        btn.disabled = true;
+                    }
 
-                    // A. Lấy tên
-                    let noteName = document.getElementById('suspendNoteInput').value.trim();
+                    const noteInput = document.getElementById('suspendNoteInput');
+                    let noteName = noteInput ? noteInput.value.trim() : '';
 
-                    // B. Tự sinh tên nếu trống
                     if (!noteName) {
                         const now = new Date();
                         const timeStr = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
@@ -4090,9 +4140,10 @@
                         noteName = `Đơn ${timeStr} (${dateStr})`;
                     }
 
-                    // C. Data payload
-                    const discountVal = parseFloat(document.getElementById('discountInput').value) || 0;
-                    const totalRaw = document.getElementById('grandTotal').innerText;
+                    const discountInput = document.getElementById('discountInput');
+                    const discountVal = discountInput ? (parseFloat(discountInput.value) || 0) : 0;
+                    const grandTotalEl = document.getElementById('grandTotal');
+                    const totalRaw = grandTotalEl ? grandTotalEl.innerText : '0';
 
                     const phone = document.getElementById('customerPhoneInput') ? document.getElementById('customerPhoneInput').value : "";
                     const email = document.getElementById('customerEmailInput') ? document.getElementById('customerEmailInput').value : "";
@@ -4113,36 +4164,37 @@
                         createdBy: curUser
                     };
 
-                    // D. Gửi Server
                     if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveSuspendedBill === 'function') {
                         google.script.run
                             .withSuccessHandler(res => {
-                                modalElement.remove(); // Đóng modal
+                                window.closeSuspendModal();
                                 if (res.success) {
                                     if (typeof showToast === 'function') showToast("✅ Đã lưu: " + noteName, "success");
                                     else alert("Đã lưu đơn hàng!");
 
                                     if (typeof clearTable === 'function') clearTable();
 
-                                    // Reset form khách
                                     if (document.getElementById('customerNameInput')) document.getElementById('customerNameInput').value = "";
                                 } else {
                                     alert("Lỗi Server: " + res.message);
                                 }
                             })
                             .withFailureHandler(err => {
-                                modalElement.remove();
+                                window.closeSuspendModal();
                                 alert("Lỗi kết nối: " + err.message);
                             })
                             .saveSuspendedBill(payload);
                     } else {
-                        btn.disabled = false;
-                        btn.innerHTML = oldText;
-                        showToast('Không có backend lưu đơn tạm; dữ liệu chưa được lưu.', 'error');
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.innerHTML = oldText;
+                        }
+                        if (typeof showToast === 'function') {
+                            showToast('Không có backend lưu đơn tạm; dữ liệu chưa được lưu.', 'error');
+                        }
                     }
                 }
 
-                // Chạy hàm tạo modal ngay lập tức để sẵn sàng
                 ensureSuspendModal();
 
 

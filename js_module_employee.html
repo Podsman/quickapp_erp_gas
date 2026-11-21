@@ -85,7 +85,7 @@
     function saveEmployeesState() {
     }
 
-    function loadEmployeesState(forceServer, onComplete) {
+    function loadEmployeesState(forceServer, onComplete, sourceButton) {
         const complete = function () {
             if (typeof onComplete === 'function') onComplete(getMobileEmployeeSnapshot());
         };
@@ -102,11 +102,19 @@
             complete();
             return;
         }
+        const finishAction = window.ActionFeedback && sourceButton
+            ? window.ActionFeedback.begin(sourceButton, {
+                label: 'Đang tải nhân sự...',
+                key: 'employee-load'
+            })
+            : null;
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         employeeDataStatus = 'loading';
         employeeDataMessage = '';
         if (reloadIcon) reloadIcon.classList.add('fa-spin');
         google.script.run
             .withSuccessHandler(function (res) {
+                if (finishAction) finishAction();
                 if (reloadIcon) reloadIcon.classList.remove('fa-spin');
                 if (!res || !res.success || !Array.isArray(res.employees)) {
                     allEmployees = [];
@@ -131,6 +139,7 @@
                 complete();
             })
             .withFailureHandler(function (error) {
+                if (finishAction) finishAction();
                 if (reloadIcon) reloadIcon.classList.remove('fa-spin');
                 allEmployees = [];
                 employeeDataStatus = 'error';
@@ -387,7 +396,7 @@
                             <i class="fa-solid fa-pen text-[10px]"></i>
                         </button>
                         ${!isMasterAdmin ? `
-                        <button type="button" onclick="deleteEmployeePrompt('${emp.empId}', '${emp.fullName}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95 shadow-sm" title="Xóa nhân viên">
+                        <button type="button" onclick="deleteEmployeePrompt('${emp.empId}', '${emp.fullName}', this)" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95 shadow-sm" title="Xóa nhân viên">
                             <i class="fa-solid fa-trash text-[10px]"></i>
                         </button>
                         ` : `<div class="w-7 h-7"></div>`}
@@ -994,10 +1003,16 @@
             showToast('Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.', 'error');
             return;
         }
-        const finishAction = window.ActionFeedback
+        const formSaveButtons = sourceButton && typeof document.querySelectorAll === 'function'
+            ? Array.from(document.querySelectorAll('.employee-form-save-button'))
+            : [];
+        if (sourceButton && !formSaveButtons.includes(sourceButton)) formSaveButtons.push(sourceButton);
+        const finishAction = window.ActionFeedback && sourceButton
             ? window.ActionFeedback.begin(sourceButton, {
                 label: 'Đang lưu thông tin nhân sự...',
-                key: 'employee-save-' + (tabScope || 'all')
+                key: 'employee-save',
+                buttons: formSaveButtons,
+                busyButtons: [sourceButton]
             })
             : null;
         if (window.ActionFeedback && sourceButton && !finishAction) return;
@@ -1050,7 +1065,7 @@
             .saveEmployeeFullData(empData, operatorUser, authToken);
     }
 
-    function deleteEmployeePrompt(empId, fullName) {
+    function deleteEmployeePrompt(empId, fullName, sourceButton) {
         if (!isStrictAdmin()) {
             if (typeof showToast === 'function') {
                 showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền xóa nhân sự!", "error");
@@ -1070,12 +1085,21 @@
             showToast('Cần phiên Apps Script hợp lệ; tài khoản chưa bị khóa.', 'error');
             return;
         }
+        const finishAction = window.ActionFeedback && sourceButton
+            ? window.ActionFeedback.begin(sourceButton, {
+                label: 'Đang khóa...',
+                key: 'employee-delete-' + empId
+            })
+            : null;
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         google.script.run
             .withSuccessHandler(function (res) {
+                if (finishAction) finishAction();
                 showToast(res && res.message || 'Không khóa được tài khoản.', res && res.success ? 'success' : 'error');
                 if (res && res.success) loadEmployeesState(true);
             })
             .withFailureHandler(function (err) {
+                if (finishAction) finishAction();
                 showToast('Không khóa được tài khoản: ' + (err.message || err), 'error');
             })
             .deleteEmployeeData(empId, operatorUser, token);
@@ -1143,6 +1167,7 @@
 
         google.script.run
             .withSuccessHandler(function (res) {
+                if (finishAction) finishAction();
                 if (res && res.success) {
                     if (typeof showToast === 'function') {
                         showToast(res.message || `Đã cập nhật trạng thái ${cleanId} thành "${targetStatus}"`, 'success');
@@ -1284,7 +1309,7 @@
         fetchPayrollData();
     }
 
-    function fetchPayrollData() {
+    function fetchPayrollData(sourceButton) {
         const [year, month] = currentPayrollMonth.split('-');
         const monthLabel = `${month}/${year}`;
         const monthEl = document.getElementById('payrollMonthDisplay');
@@ -1295,8 +1320,22 @@
             showToast('Cần phiên Apps Script hợp lệ; không thể tải dữ liệu bảng lương.', 'error');
             return;
         }
+        const payrollSyncButtons = sourceButton && typeof document.querySelectorAll === 'function'
+            ? Array.from(document.querySelectorAll('.employee-payroll-sync-button'))
+            : [];
+        if (sourceButton && !payrollSyncButtons.includes(sourceButton)) payrollSyncButtons.push(sourceButton);
+        const finishAction = window.ActionFeedback && sourceButton
+            ? window.ActionFeedback.begin(sourceButton, {
+                label: 'Đang đồng bộ...',
+                key: 'employee-payroll-sync',
+                buttons: payrollSyncButtons,
+                busyButtons: [sourceButton]
+            })
+            : null;
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         google.script.run
             .withSuccessHandler(function (res) {
+                if (finishAction) finishAction();
                 if (res && res.success && Array.isArray(res.items)) {
                     currentPayrollData = res;
                     renderPayrollUI(res);
@@ -1306,6 +1345,7 @@
                 showToast(res && res.message || 'Không tải được dữ liệu bảng lương.', 'error');
             })
             .withFailureHandler(function (err) {
+                if (finishAction) finishAction();
                 currentPayrollData = null;
                 showToast('Không tải được bảng lương: ' + (err.message || err), 'error');
             })
@@ -1777,12 +1817,19 @@
     }
 
     // 13. CHUẨN HÓA DỮ LIỆU TỪ SHEET CẤU HÌNH TRỰC TIẾP (DIRECT SYNC TO SHEET)
-    function syncStandardConfigToSheetDirect() {
+    function syncStandardConfigToSheetDirect(sourceButton) {
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
             showToast('Cần phiên Apps Script hợp lệ; cấu hình chưa được cập nhật.', 'error');
             return;
         }
+        const finishAction = window.ActionFeedback && sourceButton
+            ? window.ActionFeedback.begin(sourceButton, {
+                label: 'Đang đồng bộ...',
+                key: 'employee-config-sync'
+            })
+            : null;
+        if (window.ActionFeedback && sourceButton && !finishAction) return;
         if (typeof showToast === 'function') {
             showToast("Đang đồng bộ chuẩn hóa CSDL từ StoreConfigs & Config_Warehouse lên Sheet...", "info");
         }
@@ -1790,6 +1837,7 @@
         if (typeof google !== 'undefined' && google.script && google.script.run) {
             google.script.run
                 .withSuccessHandler(function (res) {
+                    if (finishAction) finishAction();
                     if (res && res.success) {
                         if (typeof showToast === 'function') showToast(res.message, "success");
                         loadEmployeesState(true);
@@ -1798,6 +1846,7 @@
                     }
                 })
                 .withFailureHandler(function (err) {
+                    if (finishAction) finishAction();
                     console.error("syncStandardConfigToSheet error:", err);
                     if (typeof showToast === 'function') {
                         showToast("Lỗi đồng bộ Sheet: " + err, "error");
@@ -1810,11 +1859,11 @@
     }
 
     // 14. ĐỒNG BỘ DOANH SỐ TỪ SHEET INVOICES
-    function syncPayrollFromERP() {
+    function syncPayrollFromERP(sourceButton) {
         if (typeof showToast === 'function') {
             showToast("Đang đồng bộ doanh thu bán hàng & hóa đơn POS từ hệ thống...", "info");
         }
-        fetchPayrollData();
+        fetchPayrollData(sourceButton);
     }
 
     // 15. XUẤT BẢNG LƯƠNG RA EXCEL
@@ -1937,7 +1986,15 @@
     let employeeShiftRequestId = 0;
     let employeeShiftLoading = false;
     let employeeShiftSaving = false;
-    let currentAttendanceMonth = '';
+    const attendanceNow = new Date();
+    let currentAttendanceMonth = attendanceNow.getFullYear() + '-' + String(attendanceNow.getMonth() + 1).padStart(2, '0');
+    let currentAttendanceRecords = [];
+    let currentAttendanceShiftMap = Object.create(null);
+    let currentAttendanceConfig = null;
+    let currentAttendanceLocked = false;
+    let attendanceRequestInFlight = false;
+    let attendanceConfigRequestInFlight = false;
+    let attendanceActionInFlight = false;
 
     // 18.1 CHUYỂN ĐỔI TAB TRONG WORKSPACE TOÀN MÀN HÌNH
     function switchEmployeeWorkspaceTab(tabId) {
@@ -1977,6 +2034,7 @@
         } else if (tabId === 'shifts') {
             renderShiftScheduleMatrix();
         } else if (tabId === 'attendance') {
+            loadAttendanceConfig();
             renderAttendanceWorkspace();
         } else if (tabId === 'sales') {
             renderStaffSalesWorkspace();
@@ -2433,110 +2491,548 @@
     // 18.4 TAB 3: BẢNG CHẤM CÔNG & ĐỐI SOÁT NGÀY CÔNG
     function changeAttendanceMonth(delta) {
         const label = document.getElementById('attendanceMonthLabel');
-        const date = new Date();
-        date.setMonth(date.getMonth() + delta);
-        currentAttendanceMonth = `Tháng ${date.getMonth() + 1}/${date.getFullYear()}`;
-        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>${currentAttendanceMonth}`;
+        const parts = currentAttendanceMonth.split('-').map(Number);
+        const date = new Date(Date.UTC(parts[0], parts[1] - 1 + delta, 1));
+        currentAttendanceMonth = date.toISOString().slice(0, 7);
+        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>Tháng ${date.getUTCMonth() + 1}/${date.getUTCFullYear()}`;
         renderAttendanceWorkspace();
     }
 
     function renderAttendanceWorkspace() {
         const tbody = document.getElementById('attendanceWorkspaceTableBody');
         if (!tbody) return;
-        tbody.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-slate-500">Chưa có API chấm công theo kỳ; không hiển thị số công hoặc ca ước lượng.</td></tr>';
-        return;
-
-        const searchVal = (document.getElementById('attendanceFilterSearch')?.value || '').trim().toLowerCase();
-        const deptVal = (document.getElementById('attendanceFilterDept')?.value || '').trim().toLowerCase();
-
-        const standardDays = 26.0;
-        let totalHours = 0;
-        let totalOT = 0;
-        let totalLates = 0;
-
-        const filtered = allEmployees.filter(emp => {
-            if (emp.workStatus === 'Nghỉ việc') return false;
-            if (searchVal) {
-                const match = (emp.fullName || '').toLowerCase().includes(searchVal) ||
-                    (emp.empId || '').toLowerCase().includes(searchVal);
-                if (!match) return false;
-            }
-            if (deptVal && (emp.department || '').toLowerCase() !== deptVal) return false;
-            return true;
-        });
-
-        const html = filtered.map((emp, idx) => {
-            const actualDays = Number(emp.workingDays) || 27.0;
-            const actualHours = Math.round(actualDays * 8);
-            const otHours = (Number(emp.otSalary) > 0) ? 8.0 : 0.0;
-            const lateMin = (idx % 4 === 1) ? 15 : 0;
-            const completionRate = Math.round((actualDays / standardDays) * 100);
-
-            totalHours += actualHours;
-            totalOT += otHours;
-            if (lateMin > 0) totalLates++;
-
-            return `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-bold">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-slate-900">${emp.empId}</td>
-                    <td class="p-3 font-bold text-slate-800">
-                        <div class="flex items-center gap-2">
-                            <span class="w-6 h-6 rounded-full bg-slate-800 text-white flex items-center justify-center text-[10px]">${(emp.fullName || 'N').charAt(0)}</span>
-                            <span>${emp.fullName || emp.username}</span>
-                        </div>
-                    </td>
-                    <td class="p-3 text-slate-600">${emp.department || 'Quầy Bán Lẻ POS'}</td>
-                    <td class="p-3 text-center font-bold text-slate-700">${standardDays.toFixed(1)}</td>
-                    <td class="p-3 text-center font-extrabold text-emerald-700">${actualDays.toFixed(1)}</td>
-                    <td class="p-3 text-center font-bold text-blue-600">1.0</td>
-                    <td class="p-3 text-center font-bold text-amber-600">${otHours > 0 ? otHours.toFixed(1) + 'h' : '-'}</td>
-                    <td class="p-3 text-center font-bold text-slate-600">${lateMin > 0 ? lateMin + 'p' : '-'}</td>
-                    <td class="p-3 text-center">
-                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${completionRate >= 100 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-                            ${completionRate}%
-                        </span>
-                    </td>
-                    <td class="p-3 text-center">
-                        <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold flex items-center justify-center gap-1">
-                            <i class="fa-solid fa-circle-check text-[9px]"></i>Đã duyệt
-                        </span>
-                    </td>
-                </tr>
-            `;
-        }).join('');
-
-        tbody.innerHTML = html || `<tr><td colspan="11" class="text-center py-8 text-slate-400">Không có dữ liệu điểm danh phù hợp</td></tr>`;
-
-        // Cập nhật KPIs
-        const elHours = document.getElementById('attKpiActualHours');
-        const elOT = document.getElementById('attKpiOTHours');
-        const elLate = document.getElementById('attKpiLateCount');
-        if (elHours) elHours.innerText = `${totalHours.toLocaleString('vi-VN')}.0 giờ`;
-        if (elOT) elOT.innerText = `${totalOT.toFixed(1)} giờ`;
-        if (elLate) elLate.innerText = `${totalLates} lượt`;
+        const requestedMonth = currentAttendanceMonth;
+        const [year, month] = requestedMonth.split('-').map(Number);
+        const label = document.getElementById('attendanceMonthLabel');
+        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>Tháng ${month}/${year}`;
+        if (attendanceRequestInFlight) return;
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-rose-600">Cần phiên đăng nhập hợp lệ để tải chấm công.</td></tr>';
+            return;
+        }
+        attendanceRequestInFlight = true;
+        tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu...</td></tr>';
+        google.script.run
+            .withSuccessHandler(function(res) {
+                if (requestedMonth !== currentAttendanceMonth) {
+                    attendanceRequestInFlight = false;
+                    renderAttendanceWorkspace();
+                    return;
+                }
+                if (!res || !res.success) {
+                    attendanceRequestInFlight = false;
+                    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(res && res.message || 'Không tải được dữ liệu.')}</td></tr>`;
+                    showToast(res && res.message || 'Không tải được chấm công.', 'error');
+                    return;
+                }
+                currentAttendanceRecords = res.records || [];
+                currentAttendanceLocked = res.closed === true;
+                const lockButton = document.getElementById('attendanceLockBtn');
+                const importButton = document.getElementById('attendanceImportBtn');
+                if (lockButton) lockButton.disabled = currentAttendanceLocked;
+                if (importButton) importButton.disabled = currentAttendanceLocked;
+                loadAttendanceShiftSchedules(currentAttendanceRecords, function() {
+                    attendanceRequestInFlight = false;
+                    if (requestedMonth !== currentAttendanceMonth) {
+                        renderAttendanceWorkspace();
+                        return;
+                    }
+                    renderAttendanceRecords();
+                });
+            })
+            .withFailureHandler(function(error) {
+                attendanceRequestInFlight = false;
+                if (requestedMonth !== currentAttendanceMonth) {
+                    renderAttendanceWorkspace();
+                    return;
+                }
+                tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(error && error.message || error || 'Lỗi kết nối.')}</td></tr>`;
+                showToast('Không tải được chấm công: ' + (error && error.message || error), 'error');
+            })
+            .getEmployeeAttendanceMonth(token, requestedMonth);
     }
 
     function applyAttendanceFilters() {
-        renderAttendanceWorkspace();
+        renderAttendanceRecords();
     }
 
-    function syncAttendanceLogs() {
-        if (typeof showToast === 'function') {
-            showToast("🔄 Đang kết nối máy chấm công FaceID & vân tay các chi nhánh...", "info");
-            setTimeout(() => {
-                showToast("✅ Đã đồng bộ thành công 148 lượt quẹt thẻ / FaceID hợp lệ!", "success");
-                renderAttendanceWorkspace();
-            }, 800);
-        }
-    }
-
-    function lockAttendanceMonth() {
-        if (confirm(`Bạn có chắc chắn muốn chốt và khóa bảng công ${currentAttendanceMonth}? Dữ liệu sẽ được chuyển sang bộ phận kế toán tính lương!`)) {
-            if (typeof showToast === 'function') {
-                showToast(`🔒 Đã chốt sổ bảng công ${currentAttendanceMonth} thành công!`, "success");
+    function loadAttendanceShiftSchedules(records, done) {
+        currentAttendanceShiftMap = Object.create(null);
+        const weeks = Array.from(new Set(records.map(record => {
+            const date = new Date(String(record.workDate) + 'T12:00:00Z');
+            date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+            return date.toISOString().slice(0, 10);
+        })));
+        if (!weeks.length) return done();
+        const token = sessionStorage.getItem('purchaseSession');
+        let pending = weeks.length;
+        let failed = false;
+        const complete = function() {
+            pending--;
+            if (pending === 0) {
+                if (failed) showToast('Một số lịch ca không tải được; OT được đánh dấu chưa đối soát.', 'warning');
+                done();
             }
+        };
+        weeks.forEach(function(weekStart) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    if (!res || !res.success || !res.data) {
+                        failed = true;
+                        complete();
+                        return;
+                    }
+                    const catalog = res.data.catalog || [];
+                    (res.data.employees || []).forEach(function(employee) {
+                        Object.keys(employee.shifts || {}).forEach(function(date) {
+                            const shift = employee.shifts[date];
+                            const item = catalog.find(entry => entry.value === shift);
+                            currentAttendanceShiftMap[String(employee.employeeId).toUpperCase() + '|' + date] = {
+                                shift: shift,
+                                plannedHours: item ? Number(item.hours) : null,
+                                valid: !!item
+                            };
+                        });
+                    });
+                    complete();
+                })
+                .withFailureHandler(function() {
+                    failed = true;
+                    complete();
+                })
+                .getEmployeeShiftSchedule(token, weekStart);
+        });
+    }
+
+    function renderAttendanceRecords() {
+        const tbody = document.getElementById('attendanceWorkspaceTableBody');
+        if (!tbody) return;
+        const query = (document.getElementById('attendanceFilterSearch')?.value || '').trim().toLowerCase();
+        const department = (document.getElementById('attendanceFilterDept')?.value || '').trim().toLowerCase();
+        let totalHours = 0;
+        let totalOvertime = 0;
+        let overtimeKnown = true;
+        const filtered = currentAttendanceRecords.filter(record => {
+            const employee = allEmployees.find(item => String(item.empId || '').toUpperCase() === String(record.employeeId || '').toUpperCase());
+            if (query && !(String(record.employeeId).toLowerCase().includes(query) ||
+                String(employee && employee.fullName || '').toLowerCase().includes(query))) return false;
+            if (department && String(employee && employee.department || '').toLowerCase() !== department) return false;
+            return true;
+        });
+        const esc = escapeEmployeeHtml;
+        tbody.innerHTML = filtered.map((record, index) => {
+            const employee = allEmployees.find(item => String(item.empId || '').toUpperCase() === String(record.employeeId || '').toUpperCase());
+            const complete = record.checkIn && record.checkOut;
+            let actualHours = null;
+            if (complete) {
+                const start = new Date(String(record.checkIn).replace(' ', 'T'));
+                const end = new Date(String(record.checkOut).replace(' ', 'T'));
+                const minutes = Math.max(0, Math.round((end - start) / 60000) - (Number(record.breakMinutes) || 0));
+                actualHours = minutes / 60;
+                totalHours += actualHours;
+            }
+            const plan = currentAttendanceShiftMap[String(record.employeeId || '').toUpperCase() + '|' + record.workDate];
+            let overtime = '—';
+            let status = !complete ? 'Thiếu lượt chấm'
+                : (!employee ? 'Không khớp nhân viên' : 'Chưa đối soát ca');
+            if (complete && employee && plan && plan.valid) {
+                if (plan.plannedHours > 0) {
+                    overtime = String(employee.overtimeCalc || '').trim() === 'Có'
+                        ? Math.max(0, actualHours - plan.plannedHours).toFixed(2)
+                        : '0.00';
+                    totalOvertime += Number(overtime);
+                    status = 'Đã đối soát ca ' + plan.shift;
+                } else {
+                    overtime = '0.00';
+                    status = 'Ca không tính OT';
+                }
+            } else if (complete && employee) {
+                overtimeKnown = false;
+            }
+            return `<tr class="border-b border-slate-100">
+                <td class="p-3 text-center">${index + 1}</td>
+                <td class="p-3 font-mono font-bold">${esc(record.employeeId)}</td>
+                <td class="p-3">${esc(employee && employee.fullName || 'Không tìm thấy')}</td>
+                <td class="p-3">${esc(record.workDate)}</td>
+                <td class="p-3 font-mono">${esc(record.checkIn || '—')}</td>
+                <td class="p-3 font-mono">${esc(record.checkOut || '—')}</td>
+                <td class="p-3 text-center">${Number(record.breakMinutes) || 0}</td>
+                <td class="p-3 text-center">${actualHours === null ? '—' : actualHours.toFixed(2)}</td>
+                <td class="p-3 text-center">${overtime}</td>
+                <td class="p-3 text-center">${esc(record.sourceProfile)}</td>
+                <td class="p-3 text-center text-amber-700">${status}</td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="11" class="text-center py-8 text-slate-400">Không có bản ghi chấm công trong tháng.</td></tr>';
+        const hours = document.getElementById('attKpiActualHours');
+        const overtime = document.getElementById('attKpiOTHours');
+        const late = document.getElementById('attKpiLateCount');
+        if (hours) hours.textContent = totalHours.toFixed(2) + ' giờ';
+        if (overtime) overtime.textContent = overtimeKnown ? totalOvertime.toFixed(2) + ' giờ' : '—';
+        if (late) late.textContent = '—';
+    }
+
+    function escapeEmployeeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
+    }
+
+    function lockAttendanceMonth(button) {
+        if (currentAttendanceLocked) return showToast('Tháng này đã được khóa.', 'info');
+        if (!confirm(`Bạn có chắc chắn muốn khóa sổ chấm công tháng ${currentAttendanceMonth}?`)) return;
+        runAttendanceRequest(button, 'Đang khóa...', function(finish) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    finish();
+                    if (!res || !res.success) return showToast(res && res.message || 'Không khóa được tháng công.', 'error');
+                    currentAttendanceLocked = true;
+                    showToast(res.message, 'success');
+                    renderAttendanceWorkspace();
+                })
+                .withFailureHandler(function(error) {
+                    finish();
+                    showToast('Không khóa được tháng công: ' + (error && error.message || error), 'error');
+                })
+                .lockEmployeeAttendanceMonth(sessionStorage.getItem('purchaseSession'), currentAttendanceMonth);
+        });
+    }
+
+    function runAttendanceRequest(button, busyLabel, request) {
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên đăng nhập hợp lệ để thực hiện thao tác chấm công.', 'error');
+            return;
         }
+        if (attendanceActionInFlight || (button && button.disabled)) return;
+        attendanceActionInFlight = true;
+        const originalHtml = button ? button.innerHTML : '';
+        const affectedButtons = Array.from(document.querySelectorAll('#empPane-attendance button')).map(function(item) {
+            return { button: item, disabled: item.disabled };
+        });
+        affectedButtons.forEach(function(item) { item.button.disabled = true; });
+        if (button) {
+            button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>' + busyLabel;
+        }
+        let finished = false;
+        request(function() {
+            if (finished) return;
+            finished = true;
+            attendanceActionInFlight = false;
+            affectedButtons.forEach(function(item) {
+                item.button.disabled = item.disabled;
+                if (currentAttendanceLocked &&
+                    (item.button.id === 'attendanceImportBtn' || item.button.id === 'attendanceLockBtn')) {
+                    item.button.disabled = true;
+                }
+            });
+            if (button) button.innerHTML = originalHtml;
+        });
+    }
+
+    function toggleAttendanceConfig() {
+        const panel = document.getElementById('attendanceConfigPanel');
+        if (!panel) return;
+        panel.classList.toggle('hidden');
+        if (!panel.classList.contains('hidden')) loadAttendanceConfig();
+    }
+
+    function loadAttendanceConfig() {
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên đăng nhập hợp lệ để tải cấu hình chấm công.', 'error');
+            return;
+        }
+        if (attendanceConfigRequestInFlight) return;
+        attendanceConfigRequestInFlight = true;
+        google.script.run
+            .withSuccessHandler(function(res) {
+                attendanceConfigRequestInFlight = false;
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không tải được cấu hình chấm công.', 'error');
+                    return;
+                }
+                google.script.run
+                    .withSuccessHandler(function(systemConfig) {
+                        const multiplier = document.getElementById('attendanceOvertimeMultiplier');
+                        if (multiplier && systemConfig && systemConfig.overtimeMultiplier) {
+                            multiplier.value = String(systemConfig.overtimeMultiplier);
+                        }
+                    })
+                    .withFailureHandler(function(error) {
+                        showToast('Không tải được hệ số OT: ' + (error && error.message || error), 'error');
+                    })
+                    .getSystemConfig();
+                currentAttendanceConfig = res.config;
+                if (!res.initialized) {
+                    showToast('Hãy khởi tạo các bảng chấm công trước khi lưu cấu hình.', 'info');
+                    return;
+                }
+                const profiles = currentAttendanceConfig && currentAttendanceConfig.profiles || [];
+                const profile = profiles.find(item => item.adapter === document.getElementById('attendanceAdapter').value) || profiles[0];
+                if (profile) {
+                    document.getElementById('attendanceProfileName').value = profile.name || '';
+                    document.getElementById('attendanceAdapter').value = profile.adapter;
+                    document.getElementById('attendanceDeviceLabel').value = profile.deviceLabel || '';
+                    document.getElementById('attendanceTimezone').value = profile.timezone || 'Asia/Ho_Chi_Minh';
+                    document.getElementById('attendanceDelimiter').value = profile.delimiter || ',';
+                    document.getElementById('attendanceHeaderRow').value = profile.headerRow || 1;
+                    document.getElementById('attendanceDateFormat').value = profile.dateFormat || 'yyyy-MM-dd';
+                    document.getElementById('attendanceTimeFormat').value = profile.timeFormat || 'datetime';
+                    document.getElementById('attendanceMapEmployee').value = Number(profile.mapping.employeeId) + 1;
+                    document.getElementById('attendanceMapDate').value = Number(profile.mapping.workDate) + 1;
+                    document.getElementById('attendanceMapIn').value = Number(profile.mapping.checkIn) + 1;
+                    document.getElementById('attendanceMapOut').value = Number(profile.mapping.checkOut) + 1;
+                    document.getElementById('attendanceMapBreak').value = Number(profile.mapping.breakMinutes) + 1;
+                }
+            })
+            .withFailureHandler(function(error) {
+                attendanceConfigRequestInFlight = false;
+                showToast('Không tải được cấu hình chấm công: ' + (error && error.message || error), 'error');
+            })
+            .getEmployeeAttendanceConfig(token);
+    }
+
+    function initializeAttendanceSheets(button) {
+        runAttendanceRequest(button, 'Đang khởi tạo...', function(finish) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    finish();
+                    if (!res || !res.success) return showToast(res && res.message || 'Không khởi tạo được bảng chấm công.', 'error');
+                    showToast(res.message, 'success');
+                    loadAttendanceConfig();
+                    renderAttendanceWorkspace();
+                })
+                .withFailureHandler(function(error) {
+                    finish();
+                    showToast('Không khởi tạo được bảng chấm công: ' + (error && error.message || error), 'error');
+                })
+                .initializeEmployeeAttendanceSheets(sessionStorage.getItem('purchaseSession'));
+        });
+    }
+
+    function saveAttendanceConfig(button) {
+        if (!currentAttendanceConfig) {
+            showToast('Hãy khởi tạo và tải cấu hình chấm công trước.', 'error');
+            return;
+        }
+        const adapter = document.getElementById('attendanceAdapter').value;
+        const profileId = adapter === 'canonical_csv' ? 'canonical-csv' : 'mapped-csv';
+        const profile = {
+            id: profileId,
+            name: document.getElementById('attendanceProfileName').value.trim(),
+            adapter: adapter,
+            enabled: true,
+            sourceType: 'csv',
+            deviceLabel: document.getElementById('attendanceDeviceLabel').value.trim(),
+            timezone: document.getElementById('attendanceTimezone').value,
+            delimiter: document.getElementById('attendanceDelimiter').value,
+            headerRow: Number(document.getElementById('attendanceHeaderRow').value),
+            dateFormat: document.getElementById('attendanceDateFormat').value,
+            timeFormat: document.getElementById('attendanceTimeFormat').value,
+            mapping: {
+                employeeId: Number(document.getElementById('attendanceMapEmployee').value) - 1,
+                workDate: Number(document.getElementById('attendanceMapDate').value) - 1,
+                checkIn: Number(document.getElementById('attendanceMapIn').value) - 1,
+                checkOut: Number(document.getElementById('attendanceMapOut').value) - 1,
+                breakMinutes: Number(document.getElementById('attendanceMapBreak').value) - 1
+            }
+        };
+        const profiles = (currentAttendanceConfig.profiles || []).filter(item => item.id !== profileId);
+        profiles.push(profile);
+        runAttendanceRequest(button, 'Đang lưu...', function(finish) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    finish();
+                    if (!res || !res.success) return showToast(res && res.message || 'Không lưu được cấu hình.', 'error');
+                    currentAttendanceConfig = res.config;
+                    showToast(res.message, 'success');
+                })
+                .withFailureHandler(function(error) {
+                    finish();
+                    showToast('Không lưu được cấu hình: ' + (error && error.message || error), 'error');
+                })
+                .saveEmployeeAttendanceConfig(sessionStorage.getItem('purchaseSession'), { profiles: profiles });
+        });
+    }
+
+    function saveOvertimeMultiplier(button) {
+        const multiplier = document.getElementById('attendanceOvertimeMultiplier').value;
+        if (!['1', '1.5', '2', '3'].includes(multiplier)) {
+            showToast('Hệ số OT không hợp lệ.', 'error');
+            return;
+        }
+        runAttendanceRequest(button, 'Đang lưu...', function(finish) {
+            google.script.run
+                .withSuccessHandler(function(res) {
+                    finish();
+                    if (!res || !res.success) {
+                        showToast(res && (res.message || res.error) || 'Không lưu được hệ số OT.', 'error');
+                        return;
+                    }
+                    showToast('Đã lưu hệ số OT ' + multiplier + 'x.', 'success');
+                })
+                .withFailureHandler(function(error) {
+                    finish();
+                    showToast('Không lưu được hệ số OT: ' + (error && error.message || error), 'error');
+                })
+                .saveSystemConfig({ overtimeMultiplier: multiplier }, sessionStorage.getItem('purchaseSession'));
+        });
+    }
+
+    function downloadAttendanceTemplate() {
+        const csv = '\uFEFFemployeeId,workDate,checkIn,checkOut,breakMinutes\r\n';
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'employee-attendance-template.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function parseAttendanceCsv(text, delimiter) {
+        const rows = [];
+        let row = [];
+        let field = '';
+        let quoted = false;
+        for (let i = 0; i < text.length; i++) {
+            const char = text[i];
+            if (quoted) {
+                if (char === '"' && text[i + 1] === '"') { field += '"'; i++; }
+                else if (char === '"') quoted = false;
+                else field += char;
+            } else if (char === '"' && field === '') quoted = true;
+            else if (char === '"') throw new Error('Dấu ngoặc kép CSV không hợp lệ.');
+            else if (char === delimiter) { row.push(field); field = ''; }
+            else if (char === '\n' || char === '\r') {
+                if (char === '\r' && text[i + 1] === '\n') i++;
+                row.push(field);
+                if (row.some(value => value.trim())) rows.push(row);
+                row = [];
+                field = '';
+            } else field += char;
+        }
+        if (field || row.length) {
+            row.push(field);
+            if (row.some(value => value.trim())) rows.push(row);
+        }
+        if (quoted) throw new Error('CSV có trường trích dẫn chưa đóng.');
+        return rows;
+    }
+
+    function normalizeAttendanceDate(value, format) {
+        const raw = String(value || '').trim();
+        if (format === 'dd/MM/yyyy') {
+            const match = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            return match ? `${match[3]}-${match[2]}-${match[1]}` : raw;
+        }
+        return raw;
+    }
+
+    function normalizeAttendanceTimestamp(value, workDate, profile) {
+        const raw = String(value || '').trim();
+        if (!raw) return '';
+        if (profile.timeFormat === 'time' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw)) return workDate + ' ' + raw;
+        if (profile.dateFormat === 'dd/MM/yyyy') {
+            const match = raw.match(/^(\d{2})\/(\d{2})\/(\d{4}) ((?:[01]\d|2[0-3]):[0-5]\d)$/);
+            if (match) return `${match[3]}-${match[2]}-${match[1]} ${match[4]}`;
+        }
+        return raw;
+    }
+
+    function importAttendanceCsv(button) {
+        const fileInput = document.getElementById('attendanceCsvFile');
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        const adapter = document.getElementById('attendanceAdapter').value;
+        const profileId = adapter === 'canonical_csv' ? 'canonical-csv' : 'mapped-csv';
+        const config = currentAttendanceConfig;
+        const profile = config && config.profiles && config.profiles.find(item => item.id === profileId);
+        if (!file || !profile || !profile.enabled) {
+            showToast('Chọn tệp CSV và cấu hình một adapter đang bật trước khi nhập.', 'error');
+            return;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+            showToast('Tệp CSV vượt quá giới hạn 2 MB.', 'error');
+            return;
+        }
+        if (currentAttendanceLocked) {
+            showToast('Tháng chấm công đã khóa; không thể nhập thêm.', 'error');
+            return;
+        }
+        runAttendanceRequest(button, 'Đang đọc/nhập...', function(finish) {
+            const reader = new FileReader();
+            reader.onerror = function() {
+                finish();
+                showToast('Không đọc được tệp CSV.', 'error');
+            };
+            reader.onload = function() {
+                let rows;
+                try {
+                    rows = parseAttendanceCsv(String(reader.result || '').replace(/^\uFEFF/, ''), profile.delimiter);
+                    const headerIndex = Number(profile.headerRow) - 1;
+                    if (rows.length <= headerIndex + 1) throw new Error('Tệp không có dòng dữ liệu.');
+                    if (profile.adapter === 'canonical_csv' &&
+                        rows[headerIndex].map(value => value.trim()).join(',') !== 'employeeId,workDate,checkIn,checkOut,breakMinutes') {
+                        throw new Error('CSV chuẩn phải có tiêu đề employeeId,workDate,checkIn,checkOut,breakMinutes.');
+                    }
+                    const map = profile.mapping;
+                    const records = rows.slice(headerIndex + 1).map((cells, index) => {
+                        const workDate = normalizeAttendanceDate(cells[map.workDate] || '', profile.dateFormat);
+                        const checkIn = normalizeAttendanceTimestamp(cells[map.checkIn] || '', workDate, profile);
+                        let checkOut = normalizeAttendanceTimestamp(cells[map.checkOut] || '', workDate, profile);
+                        if (profile.timeFormat === 'time' && checkIn && checkOut &&
+                            checkOut.slice(-5) < checkIn.slice(-5)) {
+                            const nextDay = new Date(workDate + 'T12:00:00Z');
+                            nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+                            checkOut = nextDay.toISOString().slice(0, 10) + ' ' + checkOut.slice(-5);
+                        }
+                        return {
+                            employeeId: cells[map.employeeId] || '',
+                            workDate: workDate,
+                            checkIn: checkIn,
+                            checkOut: checkOut,
+                            breakMinutes: cells[map.breakMinutes] || '',
+                            sourceRow: headerIndex + index + 2
+                        };
+                    });
+                    const preview = records.slice(0, 3).map(item =>
+                        `${item.sourceRow}: ${item.employeeId} | ${item.workDate} | ${item.checkIn} - ${item.checkOut}`
+                    ).join('\n');
+                    if (!confirm(`Xem trước ${records.length} dòng cho tháng ${currentAttendanceMonth}:\n${preview}\n\nTiếp tục để máy chủ xác thực và nhập?`)) {
+                        finish();
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(function(res) {
+                            finish();
+                            if (!res || !res.success) {
+                                const detail = res && res.errors ? '\n' + res.errors.slice(0, 10).map(item => `Dòng ${item.row}: ${item.message}`).join('\n') : '';
+                                showToast((res && res.message || 'Không nhập được CSV.') + detail, 'error');
+                                return;
+                            }
+                            showToast(res.message, res.conflicts && res.conflicts.length ? 'warning' : 'success');
+                            fileInput.value = '';
+                            renderAttendanceWorkspace();
+                        })
+                        .withFailureHandler(function(error) {
+                            finish();
+                            showToast('Không nhập được CSV: ' + (error && error.message || error), 'error');
+                        })
+                        .importEmployeeAttendance(
+                            sessionStorage.getItem('purchaseSession'),
+                            currentAttendanceMonth,
+                            profile.id,
+                            config.version,
+                            records
+                        );
+                } catch (error) {
+                    finish();
+                    showToast('CSV không hợp lệ: ' + (error.message || error), 'error');
+                }
+            };
+            reader.readAsText(file, 'UTF-8');
+        });
     }
 
     // 18.5 TAB 4: DOANH SỐ THEO NHÂN VIÊN & THỐNG KÊ KPI HOA HỒNG
@@ -2635,11 +3131,11 @@
     function renderRolesWorkspace() {
         const tbody = document.getElementById('rolesWorkspaceTableBody');
         if (!tbody) return;
-        tbody.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-slate-500">Quản lý vai trò và phạm vi kho trong hồ sơ nhân viên; phân quyền module trong mục Người dùng & Phân quyền. Bảng RBAC cục bộ đã được tắt.</td></tr>';
-        return;
-
         const searchVal = (document.getElementById('rolesFilterSearch')?.value || '').trim().toLowerCase();
         const roleVal = (document.getElementById('rolesFilterRole')?.value || '').trim().toLowerCase();
+        const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
 
         const filtered = allEmployees.filter(emp => {
             if (emp.workStatus === 'Nghỉ việc') return false;
@@ -2653,64 +3149,56 @@
         });
 
         const html = filtered.map((emp, idx) => {
-            const isAdmin = emp.role === 'admin';
-            const isManager = emp.role === 'manager';
-
+            const roleName = emp.role === 'admin' ? 'Quản trị viên'
+                : emp.role === 'manager' ? 'Quản lý' : 'Nhân viên';
             return `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100" id="rbacRow-${emp.empId}">
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-3 text-center text-slate-400 font-bold">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-slate-900">${emp.empId}</td>
+                    <td class="p-3 font-mono font-bold text-slate-900">${escape(emp.empId)}</td>
                     <td class="p-3 font-bold text-slate-800">
                         <div class="flex items-center gap-2">
-                            <span class="w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px]">${(emp.fullName || 'N').charAt(0)}</span>
-                            <span>${emp.fullName || emp.username}</span>
+                            <span class="w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px]">${escape((emp.fullName || 'N').charAt(0))}</span>
+                            <span>${escape(emp.fullName || emp.username)}</span>
                         </div>
                     </td>
-                    <td class="p-3 text-slate-600 font-medium">${emp.department || 'Quầy Bán Lẻ POS'}</td>
-                    <td class="p-3">
-                        <select id="rbacRole-${emp.empId}" class="w-full px-2 py-1 text-xs font-bold rounded-lg border border-slate-200 bg-white outline-none focus:border-slate-800">
-                            <option value="admin" ${emp.role === 'admin' ? 'selected' : ''}>Quản trị viên (Admin)</option>
-                            <option value="manager" ${emp.role === 'manager' ? 'selected' : ''}>Quản lý (Manager)</option>
-                            <option value="staff" ${emp.role === 'staff' ? 'selected' : ''}>Nhân viên (Staff)</option>
-                        </select>
-                    </td>
-                    <td class="p-3">
-                        <select id="rbacStore-${emp.empId}" class="w-full px-2 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white outline-none focus:border-slate-800">
-                            <option value="ALL" ${emp.allowedStores === 'ALL' ? 'selected' : ''}>Toàn quyền tất cả kho</option>
-                            <option value="RGSTBP" ${emp.store === 'RGSTBP' && emp.allowedStores !== 'ALL' ? 'selected' : ''}>Chỉ định: Store Hanoi Centre</option>
-                            <option value="RGSHN" ${emp.store === 'RGSHN' ? 'selected' : ''}>Chỉ định: Store Syrena</option>
-                            <option value="RGSVLB" ${emp.store === 'RGSVLB' ? 'selected' : ''}>Chỉ định: Store Long Biên</option>
-                        </select>
-                    </td>
-                    <td class="p-3">
-                        <select id="rbacLimit-${emp.empId}" class="w-full px-2 py-1 text-xs font-bold rounded-lg border border-slate-200 bg-white outline-none focus:border-slate-800 text-slate-700">
-                            <option value="500000000" ${emp.approvalLimit >= 500000000 ? 'selected' : ''}>Không giới hạn (500M+)</option>
-                            <option value="50000000" ${emp.approvalLimit === 50000000 ? 'selected' : ''}>Hạn mức 50.000.000 đ</option>
-                            <option value="5000000" ${emp.approvalLimit === 5000000 ? 'selected' : ''}>Hạn mức 5.000.000 đ</option>
-                        </select>
-                    </td>
-                    <td class="p-3 text-center">
-                        <input type="checkbox" id="rbacPermPOS-${emp.empId}" checked class="w-4 h-4 accent-slate-900 rounded cursor-pointer" title="Quyền bán lẻ POS">
-                    </td>
-                    <td class="p-3 text-center">
-                        <input type="checkbox" id="rbacPermWH-${emp.empId}" ${(isAdmin || isManager) ? 'checked' : ''} class="w-4 h-4 accent-slate-900 rounded cursor-pointer" title="Quyền quản lý kho & HSD">
-                    </td>
-                    <td class="p-3 text-center">
-                        <input type="checkbox" id="rbacPermPO-${emp.empId}" ${(isAdmin || isManager) ? 'checked' : ''} class="w-4 h-4 accent-slate-900 rounded cursor-pointer" title="Quyền mua hàng PO">
-                    </td>
-                    <td class="p-3 text-center">
-                        <input type="checkbox" id="rbacPermAcct-${emp.empId}" ${isAdmin ? 'checked' : ''} class="w-4 h-4 accent-slate-900 rounded cursor-pointer" title="Quyền kế toán & sổ cái">
-                    </td>
-                    <td class="p-3 text-center">
-                        <button type="button" onclick="saveSingleEmployeeRole('${emp.empId}')" class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg text-xs transition active:scale-95 shadow-sm" title="Lưu phân quyền cho nhân viên này">
-                            <i class="fa-solid fa-floppy-disk"></i>
-                        </button>
+                    <td class="p-3 text-slate-600 font-medium">${escape(emp.department || '—')}</td>
+                    <td class="p-3">${roleName}</td>
+                    <td class="p-3">${escape(emp.allowedStores || emp.store || '—')}</td>
+                    <td class="p-3">${(Number(emp.approvalLimit) || 0).toLocaleString('vi-VN')} đ</td>
+                    <td class="p-3 text-center">${escape(emp.twoFactor || 'Không')}</td>
+                    <td class="p-3 text-center">${escape(emp.overtimeCalc || 'Không')}</td>
+                    <td class="p-3 text-center whitespace-nowrap">
+                        <button type="button" data-edit-employee="${escape(emp.empId)}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold">Vai trò/kho</button>
+                        <button type="button" data-module-user="${escape(emp.username)}" class="px-2 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold">Module</button>
+                        ${String(emp.twoFactor || '').trim().toLowerCase() === 'có'
+                            ? `<button type="button" data-reset-totp="${escape(emp.username)}" class="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg text-xs font-bold">Reset 2FA</button>`
+                            : ''}
                     </td>
                 </tr>
             `;
         }).join('');
 
-        tbody.innerHTML = html || `<tr><td colspan="12" class="text-center py-8 text-slate-400">Không có nhân viên phù hợp</td></tr>`;
+        tbody.innerHTML = html || `<tr><td colspan="10" class="text-center py-8 text-slate-400">Không có nhân viên phù hợp</td></tr>`;
+        tbody.querySelectorAll('[data-edit-employee]').forEach(button => {
+            button.addEventListener('click', function() {
+                openEditEmployeeModal(this.dataset.editEmployee);
+                switchEmpTab('permissions');
+            });
+        });
+        tbody.querySelectorAll('[data-module-user]').forEach(button => {
+            button.addEventListener('click', function() {
+                if (typeof window.openUserPermissionsModal === 'function') {
+                    window.openUserPermissionsModal(this.dataset.moduleUser);
+                } else {
+                    showToast('Màn hình phân quyền module hiện không khả dụng.', 'error');
+                }
+            });
+        });
+        tbody.querySelectorAll('[data-reset-totp]').forEach(button => {
+            button.addEventListener('click', function() {
+                adminResetEmployeeTotp(this.dataset.resetTotp, this);
+            });
+        });
     }
 
     function applyRolesWorkspaceFilters() {
@@ -2718,44 +3206,13 @@
     }
 
     function saveSingleEmployeeRole(empId) {
-        showToast('Bảng RBAC này không lưu dữ liệu. Hãy dùng hồ sơ nhân viên hoặc mục Người dùng & Phân quyền.', 'error');
-        return;
-
-        const emp = allEmployees.find(e => e.empId === empId);
-        if (!emp) return;
-
-        const roleSelect = document.getElementById(`rbacRole-${empId}`);
-        const storeSelect = document.getElementById(`rbacStore-${empId}`);
-        const limitSelect = document.getElementById(`rbacLimit-${empId}`);
-
-        if (roleSelect) emp.role = roleSelect.value;
-        if (storeSelect) emp.allowedStores = storeSelect.value;
-        if (limitSelect) emp.approvalLimit = Number(limitSelect.value) || 5000000;
-
-        saveEmployeesState();
-        if (typeof showToast === 'function') {
-            showToast(`✅ Đã cập nhật quyền hạn cho nhân viên [${emp.fullName || emp.username}]!`, "success");
-        }
+        openEditEmployeeModal(empId);
+        switchEmpTab('permissions');
     }
 
     function saveAllRolesMatrix() {
-        showToast('Bảng RBAC cục bộ đã tắt; không có thay đổi nào được lưu.', 'error');
-        return;
-
-        allEmployees.forEach(emp => {
-            const roleSelect = document.getElementById(`rbacRole-${emp.empId}`);
-            const storeSelect = document.getElementById(`rbacStore-${emp.empId}`);
-            const limitSelect = document.getElementById(`rbacLimit-${emp.empId}`);
-
-            if (roleSelect) emp.role = roleSelect.value;
-            if (storeSelect) emp.allowedStores = storeSelect.value;
-            if (limitSelect) emp.approvalLimit = Number(limitSelect.value) || 5000000;
-        });
-
-        saveEmployeesState();
-        if (typeof showToast === 'function') {
-            showToast("🛡️ Đã lưu toàn bộ cấu hình phân quyền RBAC thành công!", "success");
-        }
+        if (typeof window.openUserPermissionsModal === 'function') window.openUserPermissionsModal();
+        else showToast('Màn hình phân quyền module hiện không khả dụng.', 'error');
     }
 
         // 18.7 TAB 6: THIẾT LẬP BẢO MẬT & ĐỔI MẬT KHẨU TÀI KHOẢN (FORM CHUẨN)
@@ -2784,6 +3241,10 @@
 
     function initSecurityWorkspaceTab() {
         const curUser = window.currentUser || '';
+        const pinTabButton = document.getElementById('secSideTabBtn-pospin');
+        if (pinTabButton) pinTabButton.style.display = isStrictAdmin() ? '' : 'none';
+        const posPinPane = document.getElementById('secTabPane-pospin');
+        if (posPinPane && !isStrictAdmin()) posPinPane.classList.add('hidden');
         const emp = allEmployees.find(e => e.username && e.username.toLowerCase() === String(curUser).toLowerCase()) || allEmployees[0];
         
         // Fill top identity
@@ -2804,10 +3265,16 @@
                 roleInput.value = emp.role === 'admin' ? 'Quản trị viên (Admin)' : (emp.role === 'manager' ? 'Quản lý (Manager)' : 'Nhân viên (Staff)');
             }
             
-            const twoFactorCheck = document.getElementById('secTwoFactorToggle');
-            const otCheck = document.getElementById('secOvertimeToggle');
-            if (twoFactorCheck) twoFactorCheck.checked = emp.twoFactor === 'Có';
-            if (otCheck) otCheck.checked = emp.overtimeCalc === 'Có';
+            const totpStatus = document.getElementById('secTotpStatus');
+            if (totpStatus) {
+                const enabled = String(emp.twoFactor || '').trim().toLowerCase() === 'có';
+                totpStatus.textContent = enabled
+                    ? '2FA Authenticator đang bật cho tài khoản này.'
+                    : '2FA Authenticator chưa được thiết lập.';
+                totpStatus.className = enabled
+                    ? 'text-xs font-bold text-emerald-700'
+                    : 'text-xs font-bold text-slate-700';
+            }
         } else {
             if (badge) badge.innerText = 'ADMIN';
             if (idInput) idInput.value = 'NV000001';
@@ -2815,6 +3282,8 @@
             if (nameInput) nameInput.value = curUser || 'Quản trị viên Hệ thống';
             if (deptInput) deptInput.value = 'Ban Giám Đốc';
             if (roleInput) roleInput.value = 'Quản trị viên (Admin)';
+            const totpStatus = document.getElementById('secTotpStatus');
+            if (totpStatus) totpStatus.textContent = 'Không tìm thấy hồ sơ tài khoản để tải trạng thái 2FA.';
         }
 
         // Reset password fields & strength meter
@@ -2883,7 +3352,7 @@
         input.type = input.type === 'password' ? 'text' : 'password';
     }
 
-    function handleSecurityPassSubmit(e) {
+    function handleSecurityPassSubmit(e, sourceButton) {
         if (e && e.preventDefault) e.preventDefault();
         const curPass = document.getElementById('secCurrentPass')?.value || '';
         const newPass = document.getElementById('secNewPass')?.value || '';
@@ -2910,8 +3379,29 @@
             showToast('Cần phiên Apps Script hợp lệ; mật khẩu chưa được đổi.', 'error');
             return false;
         }
+        if (typeof google.script.run.changePassword !== 'function') {
+            showToast('Dịch vụ đổi mật khẩu hiện không khả dụng.', 'error');
+            return false;
+        }
+        const passwordButton = sourceButton || (e && e.submitter) || document.getElementById('secUpdatePasswordBtn');
+        const securitySaveButtons = [
+            document.getElementById('secSaveSettingsHeaderBtn'),
+            document.getElementById('secSaveSettingsFooterBtn'),
+            document.getElementById('secUpdatePasswordBtn'),
+            passwordButton
+        ].filter((button, index, buttons) => button && buttons.indexOf(button) === index);
+        const finishAction = window.ActionFeedback && securitySaveButtons.length
+            ? window.ActionFeedback.begin(passwordButton || securitySaveButtons, {
+                label: 'Đang đổi mật khẩu...',
+                key: 'employee-security-password',
+                buttons: securitySaveButtons,
+                busyButtons: passwordButton ? [passwordButton] : securitySaveButtons
+            })
+            : null;
+        if (window.ActionFeedback && securitySaveButtons.length && !finishAction) return false;
         google.script.run
             .withSuccessHandler(function(res) {
+                if (finishAction) finishAction();
                 if (!res || !res.success) {
                     showToast(res && res.message || 'Không đổi được mật khẩu.', 'error');
                     return;
@@ -2923,6 +3413,7 @@
                 showToast(res.message || 'Đã cập nhật mật khẩu mới thành công!', 'success');
             })
             .withFailureHandler(function(err) {
+                if (finishAction) finishAction();
                 showToast('Không đổi được mật khẩu: ' + (err.message || err), 'error');
             })
             .changePassword(curUser, curPass, newPass, token);
@@ -2931,25 +3422,194 @@
 
     function savePosPinSettings() {
         const pin = document.getElementById('secPosPinInput')?.value || '';
-        if (pin.length < 4) {
-            showToast('⚠️ Mã PIN POS phải có ít nhất 4 chữ số!', 'error');
+        if (!/^\d{4,6}$/.test(pin)) {
+            showToast('PIN quản lý POS phải gồm 4 đến 6 chữ số.', 'error');
             return;
         }
-        showToast('✅ Đã lưu mã PIN thu ngân POS thành công! (Mã: ' + pin + ')', 'success');
+        const token = sessionStorage.getItem('purchaseSession');
+        const button = document.getElementById('secSavePosPinBtn');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên Apps Script hợp lệ; PIN chưa được lưu.', 'error');
+            return;
+        }
+        if (button && button.disabled) return;
+        const originalHtml = button ? button.innerHTML : '';
+        if (button) {
+            button.disabled = true;
+            button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Đang lưu PIN...</span>';
+        }
+        const finishRequest = function() {
+            if (!button) return;
+            button.disabled = false;
+            button.innerHTML = originalHtml;
+        };
+        google.script.run
+            .withSuccessHandler(function(res) {
+                finishRequest();
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không lưu được PIN quản lý POS.', 'error');
+                    return;
+                }
+                document.getElementById('secPosPinInput').value = '';
+                showToast(res.message || 'Đã lưu PIN quản lý POS.', 'success');
+            })
+            .withFailureHandler(function(error) {
+                finishRequest();
+                showToast('Không lưu được PIN quản lý POS: ' + (error && error.message || error), 'error');
+            })
+            .savePosManagerPin(token, pin);
     }
 
     function saveSecurityPreferences() {
-        const twoFactor = document.getElementById('secTwoFactorToggle')?.checked ? 'Có' : 'Không';
-        const ot = document.getElementById('secOvertimeToggle')?.checked ? 'Có' : 'Không';
-        
-        // Cập nhật vào danh sách đối tượng nhân viên cục bộ
-        const curUser = window.currentUser || '';
-        const emp = allEmployees.find(e => e.username && e.username.toLowerCase() === String(curUser).toLowerCase());
-        if (emp) {
-            emp.twoFactor = twoFactor;
-            emp.overtimeCalc = ot;
+        showToast('Hãy thiết lập hoặc tắt 2FA bằng mã Authenticator; quyền OT do quản trị nhân sự cấu hình.', 'info');
+    }
+
+    function setSecurityActionBusy(button, label) {
+        if (!button || button.disabled) return null;
+        const originalHtml = button.innerHTML;
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>' + label;
+        return function() {
+            button.disabled = false;
+            button.innerHTML = originalHtml;
+        };
+    }
+
+    function adminResetEmployeeTotp(username, button) {
+        if (!isStrictAdmin() || !confirm('Đặt lại 2FA cho tài khoản ' + username + '? Người dùng sẽ phải đăng ký Authenticator lại.')) return;
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên quản trị hợp lệ để đặt lại 2FA.', 'error');
+            return;
         }
-        showToast('✅ Đã lưu tùy chọn Xác thực 2 bước (2FA) & Chính sách OT thành công!', 'success');
+        const finish = setSecurityActionBusy(button, 'Đang đặt lại...');
+        if (!finish) return;
+        google.script.run
+            .withSuccessHandler(function(res) {
+                finish();
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không thể đặt lại 2FA.', 'error');
+                    return;
+                }
+                const employee = allEmployees.find(item => String(item.username || '').toLowerCase() === String(username).toLowerCase());
+                if (employee) employee.twoFactor = 'Không';
+                renderRolesWorkspace();
+                showToast(res.message || 'Đã đặt lại 2FA.', 'success');
+            })
+            .withFailureHandler(function(error) {
+                finish();
+                showToast('Không thể đặt lại 2FA: ' + (error && error.message || error), 'error');
+            })
+            .userAccessAdminResetTotp(token, username);
+    }
+
+    function beginTotpEnrollment(button) {
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên đăng nhập hợp lệ để thiết lập 2FA.', 'error');
+            return;
+        }
+        const finish = setSecurityActionBusy(button, 'Đang tạo khóa...');
+        if (button && !finish) return;
+        google.script.run
+            .withSuccessHandler(function(res) {
+                if (finish) finish();
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không thể bắt đầu thiết lập 2FA.', 'error');
+                    return;
+                }
+                document.getElementById('secTotpSecret').textContent = res.secret;
+                document.getElementById('secTotpProvisioningUri').textContent = res.provisioningUri;
+                document.getElementById('secTotpSetupCode').value = '';
+                document.getElementById('secTotpDisablePanel').classList.add('hidden');
+                document.getElementById('secTotpSetupPanel').classList.remove('hidden');
+                showToast(res.message, 'success');
+            })
+            .withFailureHandler(function(error) {
+                if (finish) finish();
+                showToast('Không thể bắt đầu thiết lập 2FA: ' + (error && error.message || error), 'error');
+            })
+            .userAccessBeginTotpEnrollment(token);
+    }
+
+    function confirmTotpEnrollment(button) {
+        const token = sessionStorage.getItem('purchaseSession');
+        const code = document.getElementById('secTotpSetupCode').value.trim();
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên đăng nhập hợp lệ để xác minh 2FA.', 'error');
+            return;
+        }
+        if (!/^\d{6}$/.test(code)) {
+            showToast('Vui lòng nhập mã Authenticator gồm 6 chữ số.', 'error');
+            return;
+        }
+        const finish = setSecurityActionBusy(button, 'Đang xác minh...');
+        if (button && !finish) return;
+        google.script.run
+            .withSuccessHandler(function(res) {
+                if (finish) finish();
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không thể bật 2FA.', 'error');
+                    return;
+                }
+                const emp = allEmployees.find(item => item.username &&
+                    item.username.toLowerCase() === String(window.currentUser || '').toLowerCase());
+                if (emp) emp.twoFactor = 'Có';
+                document.getElementById('secTotpStatus').textContent = '2FA Authenticator đang bật cho tài khoản này.';
+                document.getElementById('secTotpStatus').className = 'text-xs font-bold text-emerald-700';
+                document.getElementById('secTotpSetupPanel').classList.add('hidden');
+                document.getElementById('secTotpSecret').textContent = '';
+                document.getElementById('secTotpProvisioningUri').textContent = '';
+                document.getElementById('secTotpSetupCode').value = '';
+                showToast(res.message || 'Đã bật 2FA.', 'success');
+            })
+            .withFailureHandler(function(error) {
+                if (finish) finish();
+                showToast('Không thể bật 2FA: ' + (error && error.message || error), 'error');
+            })
+            .userAccessConfirmTotpEnrollment(token, code);
+    }
+
+    function showTotpDisableForm() {
+        document.getElementById('secTotpSetupPanel').classList.add('hidden');
+        document.getElementById('secTotpDisablePanel').classList.remove('hidden');
+        document.getElementById('secTotpDisableCode').focus();
+    }
+
+    function disableTotp(button) {
+        const token = sessionStorage.getItem('purchaseSession');
+        const code = document.getElementById('secTotpDisableCode').value.trim();
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            showToast('Cần phiên đăng nhập hợp lệ để tắt 2FA.', 'error');
+            return;
+        }
+        if (!/^\d{6}$/.test(code)) {
+            showToast('Vui lòng nhập mã Authenticator gồm 6 chữ số.', 'error');
+            return;
+        }
+        const finish = setSecurityActionBusy(button, 'Đang xác minh...');
+        if (button && !finish) return;
+        google.script.run
+            .withSuccessHandler(function(res) {
+                if (finish) finish();
+                if (!res || !res.success) {
+                    showToast(res && res.message || 'Không thể tắt 2FA.', 'error');
+                    return;
+                }
+                const emp = allEmployees.find(item => item.username &&
+                    item.username.toLowerCase() === String(window.currentUser || '').toLowerCase());
+                if (emp) emp.twoFactor = 'Không';
+                document.getElementById('secTotpDisableCode').value = '';
+                document.getElementById('secTotpDisablePanel').classList.add('hidden');
+                document.getElementById('secTotpStatus').textContent = '2FA Authenticator chưa được thiết lập.';
+                document.getElementById('secTotpStatus').className = 'text-xs font-bold text-slate-700';
+                showToast(res.message || 'Đã tắt 2FA.', 'success');
+            })
+            .withFailureHandler(function(error) {
+                if (finish) finish();
+                showToast('Không thể tắt 2FA: ' + (error && error.message || error), 'error');
+            })
+            .userAccessDisableTotp(token, code);
     }
 
     function logoutOtherSessions() {
@@ -2959,14 +3619,13 @@
         showToast('✅ Đã đăng xuất thành công khỏi tất cả các thiết bị khác!', 'success');
     }
 
-    function saveAllSecuritySettings() {
+    function saveAllSecuritySettings(sourceButton) {
         const newPass = document.getElementById('secNewPass')?.value || '';
         if (newPass) {
-            handleSecurityPassSubmit();
+            handleSecurityPassSubmit(null, sourceButton);
             return;
         }
-        saveSecurityPreferences();
-        savePosPinSettings();
+        savePosPinSettings(sourceButton);
     }
 
     // 19. EXPOSE CÁC HÀM TOÀN CỤC CHO GIAO DIỆN
@@ -3023,8 +3682,14 @@
     window.changeAttendanceMonth = changeAttendanceMonth;
     window.renderAttendanceWorkspace = renderAttendanceWorkspace;
     window.applyAttendanceFilters = applyAttendanceFilters;
-    window.syncAttendanceLogs = syncAttendanceLogs;
     window.lockAttendanceMonth = lockAttendanceMonth;
+    window.toggleAttendanceConfig = toggleAttendanceConfig;
+    window.loadAttendanceConfig = loadAttendanceConfig;
+    window.initializeAttendanceSheets = initializeAttendanceSheets;
+    window.saveAttendanceConfig = saveAttendanceConfig;
+    window.saveOvertimeMultiplier = saveOvertimeMultiplier;
+    window.downloadAttendanceTemplate = downloadAttendanceTemplate;
+    window.importAttendanceCsv = importAttendanceCsv;
     window.renderStaffSalesWorkspace = renderStaffSalesWorkspace;
     window.applyStaffSalesFilters = applyStaffSalesFilters;
     window.renderRolesWorkspace = renderRolesWorkspace;
@@ -3039,6 +3704,10 @@
     window.handleSecurityPassSubmit = handleSecurityPassSubmit;
     window.savePosPinSettings = savePosPinSettings;
     window.saveSecurityPreferences = saveSecurityPreferences;
+    window.beginTotpEnrollment = beginTotpEnrollment;
+    window.confirmTotpEnrollment = confirmTotpEnrollment;
+    window.showTotpDisableForm = showTotpDisableForm;
+    window.disableTotp = disableTotp;
     window.logoutOtherSessions = logoutOtherSessions;
 
     // Aliases cho module auth và dashboard
@@ -3054,7 +3723,7 @@
     window.isStrictAdmin = isStrictAdmin;
     window.toggleEmployeeAccordion = toggleEmployeeAccordion;
     window.exportEmployeesToExcel = exportEmployeesToExcel;
-    window.reloadEmployeesData = function (forceServer, onComplete) { loadEmployeesState(forceServer !== false, onComplete); };
+    window.reloadEmployeesData = function (forceServer, onComplete, sourceButton) { loadEmployeesState(forceServer !== false, onComplete, sourceButton); };
     window.applyEmployeeFilters = applyEmployeeFilters;
     window.updateKpiSummary = updateKpiAndTable;
     window.updateKpiAndTable = updateKpiAndTable;

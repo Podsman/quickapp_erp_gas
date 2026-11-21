@@ -36,10 +36,10 @@ function createHarness(options = {}) {
         activationDeviceId: { textContent: '' },
         activationCopyDeviceId: { addEventListener(name, handler) { this.clickHandler = handler; } },
         activationKey: { value: '', focus() { this.focused = true; }, getClientRects() { return [{}]; } },
-        activationSubmit: { disabled: false },
+        activationSubmit: { disabled: false, innerHTML: '<i>Activate</i>' },
         quickappActivationSettingsForm: { addEventListener(name, handler) { this.submitHandler = handler; } },
         quickappActivationKey: { value: '' },
-        quickappActivationSubmit: { disabled: false },
+        quickappActivationSubmit: { disabled: false, innerHTML: '<i>Activate</i>' },
         quickappActivationSettingsMessage: { dataset: {}, textContent: '' },
         quickappActivationStatus: { dataset: {}, textContent: '' },
         quickappActivationExpiry: { textContent: '' },
@@ -55,7 +55,19 @@ function createHarness(options = {}) {
     const window = {
         addEventListener(name, handler) { listeners[name] = handler; },
         location: { reload() { options.reloaded = true; } },
-        startQuickappAfterActivation() { options.startedAfterActivation = true; }
+        startQuickappAfterActivation() { options.startedAfterActivation = true; },
+        ActionFeedback: {
+            begin(button, config) {
+                if (button.disabled) return null;
+                const originalHtml = button.innerHTML;
+                button.disabled = true;
+                button.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${config.label}`;
+                return () => {
+                    button.disabled = false;
+                    button.innerHTML = originalHtml;
+                };
+            }
+        }
     };
     const runner = {};
     runner.withSuccessHandler = handler => {
@@ -73,6 +85,14 @@ function createHarness(options = {}) {
     };
     runner.activateQuickapp = (...args) => {
         options.activationArguments = args;
+        options.activationCallCount = (options.activationCallCount || 0) + 1;
+        if (options.deferActivation) {
+            options.activationHandlers = {
+                success: runner.successHandler,
+                failure: runner.failureHandler
+            };
+            return;
+        }
         if (options.activationError) runner.failureHandler(options.activationError);
         else runner.successHandler(options.activationResult || {
             success: true,
@@ -99,7 +119,7 @@ function createHarness(options = {}) {
         setTimeout,
         clearTimeout
     });
-    return { window, elements, listeners, options, storage };
+    return { window, elements, listeners, options, storage, runner };
 }
 
 test('browser-only activation generates a persistent WebID without requiring Mini ERP Desktop', async () => {
@@ -257,6 +277,29 @@ test('key-only activation sends the WebID and saves an offline cache', async () 
     assert.equal(options.startedAfterActivation, true);
     assert.equal(elements.activationLayer.style.display, 'none');
     assert.equal(window.quickappDeviceWebId, WEB_ID);
+});
+
+test('key activation shows a spinner and ignores repeated submissions while pending', async () => {
+    const { elements, listeners, options } = createHarness({ deferActivation: true });
+    listeners.DOMContentLoaded();
+    elements.activationKey.value = 'XPRO-SETTINGS-KEY';
+
+    const pending = elements.activationForm.submitHandler({ preventDefault() {} });
+    assert.equal(elements.activationSubmit.disabled, true);
+    assert.match(elements.activationSubmit.innerHTML, /fa-spinner fa-spin/);
+
+    await elements.activationForm.submitHandler({ preventDefault() {} });
+    assert.equal(options.activationCallCount, 1);
+
+    options.activationHandlers.success({
+        success: true,
+        expiry: '2099-12-31T16:59:59.000Z',
+        serverCheckedAt: '2026-11-12T00:00:00.000Z'
+    });
+    await pending;
+
+    assert.equal(elements.activationSubmit.disabled, false);
+    assert.equal(elements.activationSubmit.innerHTML, '<i>Activate</i>');
 });
 
 test('settings activation displays current WebID status and accepts only a key', async () => {

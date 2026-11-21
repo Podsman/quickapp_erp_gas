@@ -150,6 +150,11 @@ function createHarness() {
                 const valBuf = Array.isArray(value) ? Buffer.from(value) : Buffer.from(String(value), 'utf8');
                 return Array.from(crypto.createHmac('sha256', keyBuf).update(valBuf).digest()).map(b => (b > 127 ? b - 256 : b));
             },
+            computeHmacSha1Signature(value, key) {
+                const keyBuf = Array.isArray(key) ? Buffer.from(key) : Buffer.from(String(key), 'utf8');
+                const valBuf = Array.isArray(value) ? Buffer.from(value) : Buffer.from(String(value), 'utf8');
+                return Array.from(crypto.createHmac('sha1', keyBuf).update(valBuf).digest()).map(b => (b > 127 ? b - 256 : b));
+            },
             base64EncodeWebSafe(bytes) {
                 return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
             },
@@ -242,6 +247,7 @@ function createHarness() {
         context,
         spreadsheet,
         activationSpreadsheet,
+        cache,
         properties,
         legacyActivationSpreadsheet,
         deviceId,
@@ -532,6 +538,138 @@ test('successful login resets consecutive failures and prohibited password chara
     assert.match(context.loginUser('worker', 'wrongPassword').message, /sau 5 phút/);
 });
 
+test('TOTP codes match RFC 6238 and enrollment stores the secret only after code verification', () => {
+    const { context, spreadsheet, properties } = createHarness();
+    assert.equal(context.userAccessTotpCode_('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 1), '287082');
+
+    const token = context.createPurchaseSession_('worker');
+    const pending = context.userAccessBeginTotpEnrollment(token);
+    assert.equal(pending.success, true);
+    assert.match(pending.provisioningUri, /^otpauth:\/\/totp\//);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], '');
+    assert.equal(
+        properties.has(context.userAccessTotpPropertyKey_('USER_TOTP_SECRET_', 'worker')),
+        false
+    );
+
+    const currentCounter = Math.floor(Date.now() / 30000);
+    const invalid = context.userAccessConfirmTotpEnrollment(token, '00000x');
+    assert.equal(invalid.success, false);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], '');
+
+    const confirmed = context.userAccessConfirmTotpEnrollment(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter)
+    );
+    assert.equal(confirmed.success, true);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], 'Có');
+    assert.equal(
+        properties.get(context.userAccessTotpPropertyKey_('USER_TOTP_SECRET_', 'worker')),
+        pending.secret
+    );
+});
+
+test('TOTP login withholds purchase session until a one-use challenge is verified', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const pending = context.userAccessBeginTotpEnrollment(token);
+    const currentCounter = Math.floor(Date.now() / 30000);
+    assert.equal(context.userAccessConfirmTotpEnrollment(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter)
+    ).success, true);
+
+    const login = context.loginUser('worker', 'legacyPassword');
+    assert.equal(login.success, false);
+    assert.equal(login.requiresTwoFactor, true);
+    assert.equal(typeof login.challengeId, 'string');
+    assert.equal(login.purchaseSession, undefined);
+
+    const completed = context.verifyUserLoginTotp(
+        login.challengeId,
+        context.userAccessTotpCode_(pending.secret, currentCounter + 1)
+    );
+    assert.equal(completed.success, true, JSON.stringify(completed));
+    assert.equal(context.getPurchaseActor_(completed.purchaseSession).actor.username, 'worker');
+    assert.equal(context.verifyUserLoginTotp(login.challengeId, '123456').success, false);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], 'Có');
+});
+
+test('TOTP login challenge expires and failed codes apply the existing account lockout', () => {
+    const { context, cache, properties } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const pending = context.userAccessBeginTotpEnrollment(token);
+    const currentCounter = Math.floor(Date.now() / 30000);
+    assert.equal(context.userAccessConfirmTotpEnrollment(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter)
+    ).success, true);
+
+    const expiredLogin = context.loginUser('worker', 'legacyPassword');
+    const expiredKey = context.userAccessMfaChallengeKey_(expiredLogin.challengeId);
+    const expiredState = JSON.parse(cache.get(expiredKey));
+    expiredState.expiresAt = Date.now() - 1;
+    cache.set(expiredKey, JSON.stringify(expiredState));
+    assert.equal(context.verifyUserLoginTotp(expiredLogin.challengeId, '000000').code, 'MFA_CHALLENGE_EXPIRED');
+
+    const failureKey = context.userAccessLoginLockoutKey_('worker');
+    const login = context.loginUser('worker', 'legacyPassword');
+    for (let attempt = 0; attempt < 4; attempt++) {
+        assert.equal(context.verifyUserLoginTotp(login.challengeId, 'not-a-code').success, false);
+    }
+    const locked = context.verifyUserLoginTotp(login.challengeId, 'not-a-code');
+    assert.equal(locked.code, 'LOGIN_LOCKED');
+    assert.match(properties.get(failureKey), /^5\|\d+$/);
+    assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
+});
+
+test('TOTP disable requires a fresh code and admin reset is restricted to administrators', () => {
+    const { context, spreadsheet, properties } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const pending = context.userAccessBeginTotpEnrollment(token);
+    const currentCounter = Math.floor(Date.now() / 30000);
+    assert.equal(context.userAccessConfirmTotpEnrollment(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter)
+    ).success, true);
+    assert.equal(context.userAccessDisableTotp(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter)
+    ).success, false);
+    assert.equal(context.userAccessDisableTotp(
+        token,
+        context.userAccessTotpCode_(pending.secret, currentCounter + 1)
+    ).success, true);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], 'Không');
+
+    const reEnrollment = context.userAccessBeginTotpEnrollment(token);
+    assert.equal(reEnrollment.success, true);
+    const denied = context.userAccessAdminResetTotp(token, 'worker');
+    assert.equal(denied.success, false);
+    assert.equal(context.userAccessAdminResetTotp(context.createPurchaseSession_('administrator'), 'worker').success, true);
+    assert.equal(
+        properties.has(context.userAccessTotpPropertyKey_('USER_TOTP_SECRET_', 'worker')),
+        false
+    );
+});
+
+test('POS manager PIN is saved server-side, verified without disclosure, and throttled', () => {
+    const { context, properties } = createHarness();
+    const adminToken = context.createPurchaseSession_('administrator');
+    const staffToken = context.createPurchaseSession_('worker');
+    assert.equal(context.savePosManagerPin(staffToken, '2468').success, false);
+    assert.equal(context.savePosManagerPin(adminToken, '24a8').success, false);
+    assert.equal(context.savePosManagerPin(adminToken, '2468').success, true);
+    assert.equal(properties.get('SYSCFG_SECRET_posPin'), '2468');
+    assert.equal(context.verifyPosManagerPin(staffToken, '2468').success, true);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+        assert.equal(context.verifyPosManagerPin(staffToken, '9999').code, 'INVALID_PIN');
+    }
+    assert.equal(context.verifyPosManagerPin(staffToken, '9999').code, 'PIN_LOCKED');
+    assert.equal(context.verifyPosManagerPin(staffToken, '2468').code, 'PIN_LOCKED');
+});
+
 test('password changes require the active account password and persist a hash', () => {
     const { context, spreadsheet } = createHarness();
     const token = context.createPurchaseSession_('administrator');
@@ -748,10 +886,12 @@ test('employee access is restricted to assigned branches and generated IDs use S
         store: 'RGSTBP',
         allowedStores: 'RGSTBP',
         workStatus: 'Đang làm việc',
-        accountStatus: 'Đang sử dụng'
+        accountStatus: 'Đang sử dụng',
+        twoFactor: 'Có'
     }, 'branchManager', token);
     assert.equal(updated.success, true);
     assert.equal(spreadsheet.getSheetByName('Users').rows.at(-1)[7], 'Updated Staff');
+    assert.equal(spreadsheet.getSheetByName('Users').rows.at(-1)[28], 'Không');
 });
 
 test('managers can soft-delete only staff whose primary store is in their scope', () => {
@@ -1291,4 +1431,80 @@ test('employee shift schedule rejects unauthorized callers and incompatible date
     );
     assert.equal(brokenDateFormula.success, false);
     assert.match(brokenDateFormula.message, /#REF!/);
+});
+
+test('attendance CSV imports validate employee/date data, skip exact duplicates, and reject writes after close', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = context.createPurchaseSession_('administrator');
+    const workerToken = context.createPurchaseSession_('worker');
+    spreadsheet.getSheetByName('Users').rows[2][6] = 'NV000001';
+
+    assert.equal(context.initializeEmployeeAttendanceSheets(workerToken).success, false);
+    assert.equal(context.initializeEmployeeAttendanceSheets(adminToken).success, true);
+    assert.equal(context.saveSystemConfig({ overtimeMultiplier: '2' }, adminToken).success, true);
+    assert.equal(context.getSystemConfig().overtimeMultiplier, '2');
+    assert.equal(context.saveSystemConfig({ overtimeMultiplier: '2.5' }, adminToken).success, false);
+    const configResult = context.getEmployeeAttendanceConfig(adminToken);
+    assert.equal(configResult.success, true);
+    assert.equal(configResult.config.version, 1);
+    const invalidConfig = context.saveEmployeeAttendanceConfig(adminToken, {
+        profiles: [{ id: 'bad', name: 'Bad', adapter: 'arbitrary', enabled: true }]
+    });
+    assert.equal(invalidConfig.success, false);
+
+    const rows = [{
+        employeeId: 'NV000001',
+        workDate: '2026-10-12',
+        checkIn: '2026-10-12 09:00',
+        checkOut: '2026-10-12 18:00',
+        breakMinutes: 60
+    }];
+    const invalidImport = context.importEmployeeAttendance(
+        adminToken, '2026-10', 'canonical-csv', 1,
+        [{ ...rows[0], workDate: '2026-10-32' }]
+    );
+    assert.equal(invalidImport.success, false);
+    assert.equal(spreadsheet.getSheetByName('EmployeeAttendance').getLastRow(), 1);
+
+    const imported = context.importEmployeeAttendance(adminToken, '2026-10', 'canonical-csv', 1, rows);
+    assert.equal(imported.success, true, imported.message);
+    assert.equal(imported.imported, 1);
+    const duplicate = context.importEmployeeAttendance(adminToken, '2026-10', 'canonical-csv', 1, rows);
+    assert.equal(duplicate.success, true);
+    assert.equal(duplicate.imported, 0);
+    assert.equal(duplicate.skipped, 1);
+
+    const conflict = context.importEmployeeAttendance(adminToken, '2026-10', 'canonical-csv', 1, [{
+        ...rows[0], checkOut: '2026-10-12 19:00'
+    }]);
+    assert.equal(conflict.success, true);
+    assert.equal(conflict.conflicts.length, 1);
+    assert.equal(spreadsheet.getSheetByName('EmployeeAttendance').rows[1][3], '2026-10-12 18:00');
+
+    const locked = context.lockEmployeeAttendanceMonth(adminToken, '2026-10');
+    assert.equal(locked.success, true, locked.message);
+    assert.equal(context.getEmployeeAttendanceMonth(adminToken, '2026-10').closed, true);
+    const afterClose = context.importEmployeeAttendance(adminToken, '2026-10', 'canonical-csv', 1, rows);
+    assert.equal(afterClose.success, false);
+    assert.match(afterClose.message, /MONTH_LOCKED/);
+    const mapped = context.saveEmployeeAttendanceConfig(adminToken, {
+        profiles: [{
+            id: 'mapped-csv',
+            name: 'Máy chi nhánh',
+            adapter: 'mapped_csv',
+            enabled: true,
+            delimiter: ';',
+            headerRow: 2,
+            dateFormat: 'dd/MM/yyyy',
+            timeFormat: 'time',
+            timezone: 'UTC',
+            deviceLabel: 'Máy 01',
+            mapping: { employeeId: 0, workDate: 1, checkIn: 2, checkOut: 3, breakMinutes: 4 }
+        }]
+    });
+    assert.equal(mapped.success, true, mapped.message);
+    assert.equal(mapped.config.version, 2);
+    const staleProfileVersion = context.importEmployeeAttendance(adminToken, '2026-10', 'canonical-csv', 1, rows);
+    assert.equal(staleProfileVersion.success, false);
+    assert.match(staleProfileVersion.message, /CONFIG_CHANGED/);
 });

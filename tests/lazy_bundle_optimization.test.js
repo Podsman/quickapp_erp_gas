@@ -42,19 +42,71 @@ test('build_gas pipeline builds dist-gas under target budget and reduces doGet p
   const decodedEn = zlib.gunzipSync(Buffer.from(enGzObj.gz1, 'base64')).toString('utf8');
   assert.match(decodedEn, /^<script type="application\/json" id="i18n-data-en">/);
 
+  const viGz = fs.readFileSync(path.join(distDir, 'i18n_vi.html'), 'utf8');
+  const viGzMatch = viGz.match(/^<script type="application\/json">(\{"gz1":"[A-Za-z0-9+/=]+"})<\/script>$/);
+  assert.ok(viGzMatch, 'Expected the synchronous Vietnamese dictionary to be gzip-packed for deployment');
+  const decodedVi = zlib.gunzipSync(Buffer.from(JSON.parse(viGzMatch[1]).gz1, 'base64')).toString('utf8');
+  assert.match(decodedVi, /^<script type="application\/json" id="i18n-data-vi">/);
+
   // Verify simulated doGet() HTML size with lazyInclude -> '' is much smaller than root raw
   const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+  const tailwindPartial = fs.readFileSync(path.join(distDir, 'css_tailwind.html'), 'utf8');
+  const tailwindPayloadMatch = tailwindPartial.match(
+    /<script type="application\/json" id="tailwind-css-data">(\{"gz1":"[A-Za-z0-9+/=]+"\})<\/script>/
+  );
+  assert.ok(tailwindPayloadMatch, 'Expected compiled Tailwind CSS to be embedded as a gzipped payload');
+  const compiledTailwindCss = zlib.gunzipSync(
+    Buffer.from(JSON.parse(tailwindPayloadMatch[1]).gz1, 'base64')
+  ).toString('utf8');
+  assert.match(compiledTailwindCss, /\.flex\{display:flex\}/);
+  assert.doesNotMatch(distIndex, /cdn\.tailwindcss\.com/);
+
+  const tailwindLoader = tailwindPartial.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(tailwindLoader, 'Expected a client-side Tailwind CSS loader');
+  let injectedStyle;
+  const cssInjected = new Promise((resolve) => {
+    const document = {
+      getElementById() {
+        return { textContent: tailwindPayloadMatch[1] };
+      },
+      createElement() {
+        return {};
+      },
+      head: {
+        appendChild(style) {
+          injectedStyle = style;
+          resolve();
+        }
+      }
+    };
+    vm.runInNewContext(tailwindLoader[1], {
+      document,
+      atob,
+      Blob,
+      Response,
+      DecompressionStream,
+      Uint8Array,
+      console
+    });
+  });
+  await Promise.race([
+    cssInjected,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Tailwind CSS decompression timed out')), 2000))
+  ]);
+  assert.match(injectedStyle.textContent, /\.flex\{display:flex\}/);
+
   const doGetHtml = distIndex
     .replace(/<\?!=\s*include\(['"]([^'"]+)['"]\);\s*\?>/g, (_, name) => fs.readFileSync(path.join(distDir, `${name}.html`), 'utf8'))
     .replace(/<\?!=\s*lazyInclude\(['"][^'"]+['"]\);\s*\?>/g, '');
   assert.ok(
-    Buffer.byteLength(doGetHtml, 'utf8') < 4.5 * 1024 * 1024,
-    `Expected simulated initial doGet HTML < 4.5 MB, got ${(Buffer.byteLength(doGetHtml, 'utf8') / 1024 / 1024).toFixed(2)} MB`
+    Buffer.byteLength(doGetHtml, 'utf8') < 4.6 * 1024 * 1024,
+    `Expected simulated initial doGet HTML < 4.6 MB, got ${(Buffer.byteLength(doGetHtml, 'utf8') / 1024 / 1024).toFixed(2)} MB`
   );
   assert.doesNotMatch(doGetHtml, /id="i18n-data-en"/);
   assert.doesNotMatch(doGetHtml, /id="i18n-data-fr"/);
   assert.doesNotMatch(doGetHtml, /id="loungeWorkspaceLayer"/);
-  assert.match(doGetHtml, /id="i18n-data-vi"/);
+  assert.doesNotMatch(doGetHtml, /id="i18n-data-vi"/);
+  assert.match(doGetHtml, /"gz1":"[A-Za-z0-9+/=]+"/);
   assert.match(doGetHtml, /id="lazy-modal-host"/);
 });
 
@@ -70,6 +122,8 @@ test('code.gs lazy server endpoints validate whitelists, survive HTML comment st
   };
   const fileMap = {
     modal_sales: wrapGzScript('<div id="salesCustomersModal">Sales</div>'),
+    modal_activation_admin: wrapGzScript('<div id="softwareLicenseAdminModal">License admin</div>'),
+    i18n_vi: wrapGzScript('<script type="application/json" id="i18n-data-vi">{"hello":"Xin chào"}</script>'),
     i18n_en: wrapGzScript('<script type="application/json" id="i18n-data-en">{"hello":"Hello"}</script>'),
     user_manual: wrapGzScript('<html>Manual</html>'),
     modal_reports: '<!--GZ1:' + zlib.gzipSync(Buffer.from('<div id="reportsTimeRevenueModal">Reports</div>', 'utf8')).toString('base64') + '-->',
@@ -99,9 +153,12 @@ test('code.gs lazy server endpoints validate whitelists, survive HTML comment st
   });
 
   vm.runInContext(codeGs.slice(start, end), context);
+  assert.equal(context.include('i18n_vi'), fileMap.i18n_vi);
   assert.equal(context.lazyInclude('modal_sales'), '');
   assert.equal(context.getModalPartial('modal_sales'), '<div id="salesCustomersModal">Sales</div>');
+  assert.equal(context.getModalPartial('modal_activation_admin'), '<div id="softwareLicenseAdminModal">License admin</div>');
   assert.equal(context.getModalPartial('modal_reports'), '<div id="reportsTimeRevenueModal">Reports</div>');
+  assert.equal(context.getI18nDictionary('vi'), '{"hello":"Xin chào"}');
   assert.equal(context.getI18nDictionary('en'), '{"hello":"Hello"}');
   assert.equal(context.getUserManualHtml(), '<html>Manual</html>');
   assert.throws(() => context.getModalPartial('modal_warehouse'), /Empty modal partial payload/);

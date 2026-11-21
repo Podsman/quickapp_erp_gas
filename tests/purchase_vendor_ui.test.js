@@ -10,7 +10,10 @@ function createElement() {
         innerHTML: '',
         textContent: '',
         disabled: false,
-        style: { display: 'none' },
+        style: {
+            display: 'none',
+            setProperty(name, value) { this[name] = value; }
+        },
         dataset: {},
         classList: {
             add() {},

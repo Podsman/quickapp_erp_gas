@@ -10,13 +10,16 @@ const crypto = require('node:crypto');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
 const acorn = require('acorn');
+const postcss = require('postcss');
 const { minify } = require('terser');
+const tailwindcss = require('tailwindcss');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-gas');
 
-// Partials decoded server-side via decodeLazyHtml_() in code.gs (never directly included in index.html).
+// Gzip-packed partials decoded server-side before inclusion or endpoint responses.
 const GZIP_LAZY_FILES = new Set([
+  'i18n_vi.html',
   'i18n_en.html',
   'i18n_fr.html',
   'user_manual.html',
@@ -231,6 +234,34 @@ async function processHtmlFile(src, filename) {
   return minifyHtmlFragment(out);
 }
 
+async function buildTailwindPartial() {
+  const inputPath = path.join(ROOT_DIR, 'tailwind.css');
+  const input = fs.readFileSync(inputPath, 'utf8');
+  const config = require(path.join(ROOT_DIR, 'tailwind.config.cjs'));
+  const result = await postcss([tailwindcss(config)]).process(input, { from: inputPath });
+  const gzipCss = zlib.gzipSync(Buffer.from(minifyCss(result.css), 'utf8'), { level: 9 }).toString('base64');
+  return `<script type="application/json" id="tailwind-css-data">${JSON.stringify({ gz1: gzipCss })}</script>
+<script>
+(async function () {
+  const payload = document.getElementById('tailwind-css-data');
+  if (!payload || typeof DecompressionStream !== 'function') {
+    throw new Error('Compiled Tailwind CSS requires browser gzip decompression support.');
+  }
+  const compressed = Uint8Array.from(atob(JSON.parse(payload.textContent).gz1), function (char) {
+    return char.charCodeAt(0);
+  });
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const css = await new Response(stream).text();
+  const style = document.createElement('style');
+  style.id = 'tailwind-compiled-css';
+  style.textContent = css;
+  document.head.appendChild(style);
+})().catch(function (error) {
+  console.error('Unable to load compiled Tailwind CSS:', error);
+});
+</script>`;
+}
+
 function getDeployableRootFiles() {
   return fs
     .readdirSync(ROOT_DIR)
@@ -248,10 +279,11 @@ function getDeployableRootFiles() {
 
 async function build() {
   const start = Date.now();
+  const tailwindPartial = await buildTailwindPartial();
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
-  const files = getDeployableRootFiles();
+  const files = getDeployableRootFiles().concat('css_tailwind.html').sort();
   const sigHash = crypto.createHash('sha256');
   for (const lf of files) {
     if (GZIP_LAZY_FILES.has(lf)) {
@@ -266,7 +298,9 @@ async function build() {
   const stats = [];
 
   for (const f of files) {
-    let src = fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
+    let src = f === 'css_tailwind.html'
+      ? tailwindPartial
+      : fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
     if (f === 'index.html') {
       src = src.replace(
         '<meta charset="UTF-8">',

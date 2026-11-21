@@ -464,7 +464,14 @@
                         else setSettingsMessage('Vui lòng nhập key bản quyền.', 'error');
                         return;
                     }
-                    button.disabled = true;
+                    const finishAction = window.ActionFeedback
+                        ? window.ActionFeedback.begin(button, {
+                            key: 'license-key-activation',
+                            label: 'Đang xác thực...'
+                        })
+                        : null;
+                    if (window.ActionFeedback && !finishAction) return;
+                    if (!window.ActionFeedback) button.disabled = true;
                     if (formConfig.reloadOnSuccess) setStatus('Đang xác thực key với Podsman Enterprise...', 'info');
                     else if (formConfig.isAdminScreen) setAdminMessage('Đang xác thực key với Podsman Enterprise...', 'info');
                     else setSettingsMessage('Đang xác thực key với Podsman Enterprise...', 'info');
@@ -499,7 +506,8 @@
                         else if (formConfig.isAdminScreen) setAdminMessage(message, 'error');
                         else setSettingsMessage(message, 'error');
                     } finally {
-                        button.disabled = false;
+                        if (finishAction) finishAction();
+                        else button.disabled = false;
                     }
                 });
             });
@@ -660,12 +668,26 @@
                 setAdminMessage('Mã WebID không hợp lệ. Định dạng đúng: WEB-xxxxxxxxxxxxxxxx (16-64 ký tự hex).', 'error');
                 return false;
             }
-            safeStorageSet(WEB_ID_STORAGE_KEY, normalized);
-            setWebId(normalized);
-            await clearCache();
-            setAdminMessage('Đã khôi phục WebID ' + normalized + '. Đang kiểm tra lại bản quyền từ máy chủ...', 'info');
-            await refreshLicenseAdminScreen();
-            return true;
+            const button = document.getElementById('btnApplyRestoredWebId');
+            const finishAction = window.ActionFeedback
+                ? window.ActionFeedback.begin(button, {
+                    key: 'license-admin-restore-webid',
+                    label: 'Đang khôi phục...'
+                })
+                : null;
+            if (window.ActionFeedback && !finishAction) return false;
+            if (!window.ActionFeedback && button) button.disabled = true;
+            try {
+                safeStorageSet(WEB_ID_STORAGE_KEY, normalized);
+                setWebId(normalized);
+                await clearCache();
+                setAdminMessage('Đã khôi phục WebID ' + normalized + '. Đang kiểm tra lại bản quyền từ máy chủ...', 'info');
+                await refreshLicenseAdminScreen();
+                return true;
+            } finally {
+                if (finishAction) finishAction();
+                else if (button) button.disabled = false;
+            }
         }
         window.applyRestoredWebId = applyRestoredWebId;
 

@@ -1,168 +1,128 @@
-<!-- ==========================================================================
-     CLIENT JAVASCRIPT: ACCOUNTING & FINANCIAL MANAGEMENT MODULE
-     Chuẩn Kế Toán Việt Nam (VAS) Thông tư 200/2014/TT-BTC & TT 133/2016/TT-BTC
-     Theo chuẩn ERP Minh Quang Enterprise & Annam Gourmet Vietnam
-     Tích hợp CSDL Google Sheets (accounting_backend.gs) & Đồng bộ luồng dữ liệu tức thời
-     ========================================================================== -->
+<!-- CLIENT JAVASCRIPT: ACCOUNTING & FINANCIAL MANAGEMENT MODULE (ERP DYNAMIC) -->
 <script>
     (function () {
-        function beginAccountingAction(buttonId, key, label) {
-            if (!window.ActionFeedback) return function () {};
-            return window.ActionFeedback.begin(buttonId, { key: key, label: label });
-        }
+        const el = (id) => document.getElementById(id);
+        const setTxt = (id, v) => { const n = el(id); if (n) n.innerText = v; };
+        const T = (k, p) => (typeof i18n !== 'undefined' && i18n.t) ? i18n.t(k, p) : k;
+        const beginAction = (btn, key, lbl) => window.ActionFeedback ? window.ActionFeedback.begin(btn, { key, label: lbl }) : () => { };
 
-        // ==========================================
-        // 1. DATA STATE & HELPER UTILITIES
-        // ==========================================
-        let cashBookData = [];
-        let receiptsData = [];
-        let paymentsData = [];
-        let shiftReconcileData = [];
-        let bankStatementData = [];
-        let dailyPnlData = [];
+        let cashBookData = [], receiptsData = [], paymentsData = [], shiftReconcileData = [], bankStatementData = [], dailyPnlData = [];
+        let cashBookSummary = { openingBalance: 0, totalReceipts: 0, totalPayments: 0, closingBalance: 0 };
+        let dailyPnlSummary = { revenueTotal: 0, cogsTotal: 0, cogsVerified: true, opexTotal: 0, netCashflow: 0, rows: [] };
+        let overviewSummary = { kpis: {}, counts: {}, recentEntries: [] };
+        let accountingContext = { loaded: false, branches: [], bankAccounts: [], partners: [], company: {}, actor: { username: '', branch: 'ALL', isGlobal: true } };
 
-        // Cash denominations definition (VNĐ)
         const DENOMINATIONS = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000];
         let shiftDenomCounts = {};
 
-        function isAccountingBackendMode() {
-            return typeof google !== 'undefined' && google.script && google.script.run;
-        }
+        const isBackend = () => typeof google !== 'undefined' && google.script && google.script.run;
+        const getToken = () => { try { return sessionStorage.getItem('purchaseSession') || ''; } catch (e) { return ''; } };
+        const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const fmt = (n) => (Number(n) || 0).toLocaleString('vi-VN') + ' \u20ab';
+        const yr = () => String(new Date().getFullYear());
+        const todayIso = () => new Date().toISOString().split('T')[0];
+        const actorName = () => (window.CURRENT_USER && (window.CURRENT_USER.fullname || window.CURRENT_USER.name || window.CURRENT_USER.username)) || accountingContext.actor.username || (() => { try { return sessionStorage.getItem('username') || ''; } catch (e) { return ''; } })();
+        const defBranch = () => (window.CURRENT_USER && window.CURRENT_USER.store && window.CURRENT_USER.store !== 'ALL') ? window.CURRENT_USER.store : (accountingContext.actor.branch && accountingContext.actor.branch !== 'ALL' ? accountingContext.actor.branch : ((accountingContext.branches[0] && accountingContext.branches[0].code) || ''));
+        const curCashBal = () => cashBookData.length === 0 ? (Number(cashBookSummary.closingBalance) || 0) : (typeof cashBookSummary.closingBalance === 'number' ? cashBookSummary.closingBalance : (Number(cashBookData[cashBookData.length - 1].balance) || 0));
+        const notifyMob = () => { if (window.MobileApp && typeof window.MobileApp.refreshMobileAccountingIfOpen === 'function') { try { window.MobileApp.refreshMobileAccountingIfOpen(); } catch (e) { } } };
+        const isVis = (n) => !!(n && n.style.display && n.style.display !== 'none' && !n.classList.contains('hidden'));
 
-        function getAccountingSessionToken() {
-            try {
-                return sessionStorage.getItem('purchaseSession') || '';
-            } catch (e) {
-                return '';
-            }
-        }
-
-        function formatVND(num) {
-            return (Number(num) || 0).toLocaleString('vi-VN') + ' ₫';
-        }
-
-        // --- VIETNAMESE NUMBER TO WORDS CONVERTER ---
         function docSoTienBangChu(so) {
             so = Math.round(Number(so) || 0);
-            if (so === 0) return "Không đồng chẵn.";
-            if (so < 0) return "Âm " + docSoTienBangChu(Math.abs(so)).toLowerCase();
-
-            const donvi = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"];
-            const so09 = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
-            let chuoi = "", i = 0;
-
+            if (so === 0) return 'Kh\u00f4ng \u0111\u1ed3ng ch\u1eb5n.';
+            if (so < 0) return '\u00c2m ' + docSoTienBangChu(Math.abs(so)).toLowerCase();
+            const donvi = ['', 'ngh\u00ecn', 'tri\u1ec7u', 't\u1ef7', 'ngh\u00ecn t\u1ef7', 'tri\u1ec7u t\u1ef7'];
+            const so09 = ['kh\u00f4ng', 'm\u1ed9t', 'hai', 'ba', 'b\u1ed1n', 'n\u0103m', 's\u00e1u', 'b\u1ea3y', 't\u00e1m', 'ch\u00edn'];
+            let chuoi = '', i = 0;
             while (so > 0) {
-                let hang = so % 1000;
+                const hang = so % 1000;
                 if (hang > 0) {
-                    let s = "";
-                    let d = Math.floor(hang / 100), c = Math.floor((hang % 100) / 10), m = hang % 10;
-
-                    if (d > 0 || (i > 0 && (c > 0 || m > 0)) || (so > 999 && d === 0)) {
-                        s += so09[d] + " trăm ";
-                    }
-
-                    if (c > 0) {
-                        s += (c === 1 ? "mười" : so09[c] + " mươi");
-                        if (m > 0) s += " " + (m === 1 ? "mốt" : (m === 5 ? "lăm" : so09[m]));
-                    } else if (m > 0) {
-                        if ((d > 0 || (so > 999)) && i >= 0) s += " linh ";
-                        s += so09[m];
-                    }
-
-                    s = s.replace("mười năm", "mười lăm").replace("mươi một", "mươi mốt").replace("linh năm", "linh lăm");
-                    chuoi = s + " " + donvi[i] + " " + chuoi;
+                    let s = '';
+                    const d = Math.floor(hang / 100), c = Math.floor((hang % 100) / 10), m = hang % 10;
+                    if (d > 0 || (i > 0 && (c > 0 || m > 0)) || (so > 999 && d === 0)) s += so09[d] + ' tr\u0103m ';
+                    if (c > 0) { s += (c === 1 ? 'm\u01b0\u1eddi' : so09[c] + ' m\u01b0\u01a1i'); if (m > 0) s += ' ' + (m === 1 ? 'm\u1ed1t' : (m === 5 ? 'l\u0103m' : so09[m])); }
+                    else if (m > 0) { if ((d > 0 || so > 999) && i >= 0) s += ' linh '; s += so09[m]; }
+                    s = s.replace('m\u01b0\u1eddi n\u0103m', 'm\u01b0\u1eddi l\u0103m').replace('m\u01b0\u01a1i m\u1ed9t', 'm\u01b0\u01a1i m\u1ed1t').replace('linh n\u0103m', 'linh l\u0103m');
+                    chuoi = s + ' ' + donvi[i] + ' ' + chuoi;
                 }
-                so = Math.floor(so / 1000);
-                i++;
+                so = Math.floor(so / 1000); i++;
             }
-
             chuoi = chuoi.trim();
-            if (chuoi.indexOf("không trăm") === 0) chuoi = chuoi.substring(10).trim();
-            if (chuoi.indexOf("linh") === 0) chuoi = chuoi.substring(4).trim();
-
-            return chuoi.charAt(0).toUpperCase() + chuoi.slice(1) + " đồng chẵn.";
+            if (chuoi.indexOf('kh\u00f4ng tr\u0103m') === 0) chuoi = chuoi.substring(10).trim();
+            if (chuoi.indexOf('linh') === 0) chuoi = chuoi.substring(4).trim();
+            return chuoi.charAt(0).toUpperCase() + chuoi.slice(1) + ' \u0111\u1ed3ng ch\u1eb5n.';
         }
         window.accountingDocSo = docSoTienBangChu;
 
-        // ==========================================
-        // 2. INITIAL MOCK DATA (PREVIEW & STANDALONE)
-        // ==========================================
         function initSampleAccountingData() {
-            cashBookData = [];
-            receiptsData = [];
-            paymentsData = [];
-            shiftReconcileData = [];
-            bankStatementData = [];
-            dailyPnlData = [];
+            cashBookData = []; receiptsData = []; paymentsData = []; shiftReconcileData = []; bankStatementData = []; dailyPnlData = [];
+            cashBookSummary = { openingBalance: 0, totalReceipts: 0, totalPayments: 0, closingBalance: 0 };
+            dailyPnlSummary = { revenueTotal: 0, cogsTotal: 0, cogsVerified: true, opexTotal: 0, netCashflow: 0, rows: [] };
+            overviewSummary = { kpis: {}, counts: {}, recentEntries: [] };
         }
-
         initSampleAccountingData();
 
-        // ==========================================
-        // 3. MODAL CONTROLLERS & LIFECYCLE
-        // ==========================================
+        // === SELF-CONTAINED MODAL LIFECYCLE BLOCK FOR VM SLICE TESTS ===
         function openAccountingModal(modalId) {
             const modal = document.getElementById(modalId);
-            if (!modal) {
-                console.warn(`[Accounting] Modal ${modalId} not found!`);
-                return;
-            }
+            if (!modal) return;
             const accountingModalIds = [
-                'accountingCashBookModal',
-                'accountingReceiptsModal',
-                'accountingPaymentsModal',
-                'accountingShiftReconcileModal',
-                'accountingBankStatementModal',
-                'accountingDailyFinancialsModal'
+                'accountingOverviewModal', 'accountingCashBookModal', 'accountingReceiptsModal',
+                'accountingPaymentsModal', 'accountingShiftReconcileModal', 'accountingBankStatementModal', 'accountingDailyFinancialsModal'
             ];
-            accountingModalIds.forEach(function(id) {
+            accountingModalIds.forEach(function (id) {
                 if (id !== modalId) {
                     const sibling = document.getElementById(id);
-                    if (sibling) sibling.style.display = 'none';
+                    if (sibling) {
+                        sibling.style.display = 'none';
+                        sibling.classList.add('hidden');
+                    }
                 }
             });
             if (document.body) document.body.classList.add('in-fullscreen-erp-modal');
+            modal.classList.remove('hidden');
             modal.style.display = 'flex';
+            if (typeof syncAccountingEscapeListener === 'function') syncAccountingEscapeListener();
 
-            // Đảm bảo cấu trúc các bảng Google Sheets kế toán đã được khởi tạo
-            if (isAccountingBackendMode() && !window._accountingSheetsInitialized) {
-                const token = getAccountingSessionToken();
+            if (typeof google !== 'undefined' && google.script && google.script.run && !window._accountingSheetsInitialized) {
+                const token = (typeof getAccountingSessionToken === 'function') ? getAccountingSessionToken() : getToken();
                 if (!window._accountingSheetsInitPending) {
                     window._accountingSheetsInitPending = true;
                     google.script.run
-                        .withSuccessHandler(() => {
-                            window._accountingSheetsInitialized = true;
-                            window._accountingSheetsInitPending = false;
-                        })
-                        .withFailureHandler(() => {
-                            window._accountingSheetsInitPending = false;
-                        })
+                        .withSuccessHandler(() => { window._accountingSheetsInitialized = true; window._accountingSheetsInitPending = false; })
+                        .withFailureHandler(() => { window._accountingSheetsInitPending = false; })
                         .setupAccountingBackend(token);
                 }
             }
 
-            if (modalId === 'accountingCashBookModal') loadCashBookData();
-            else if (modalId === 'accountingReceiptsModal') loadReceiptsData();
-            else if (modalId === 'accountingPaymentsModal') loadPaymentsData();
-            else if (modalId === 'accountingShiftReconcileModal') loadShiftReconcileData();
-            else if (modalId === 'accountingBankStatementModal') loadBankStatementData();
-            else if (modalId === 'accountingDailyFinancialsModal') loadDailyPnlData();
+            if (typeof loadAccountingContext === 'function') loadAccountingContext(false);
+            if (modalId === 'accountingOverviewModal' && typeof loadAccountingOverviewData === 'function') loadAccountingOverviewData();
+            else if (modalId === 'accountingCashBookModal' && typeof loadCashBookData === 'function') loadCashBookData();
+            else if (modalId === 'accountingReceiptsModal' && typeof loadReceiptsData === 'function') loadReceiptsData();
+            else if (modalId === 'accountingPaymentsModal' && typeof loadPaymentsData === 'function') loadPaymentsData();
+            else if (modalId === 'accountingShiftReconcileModal' && typeof loadShiftReconcileData === 'function') loadShiftReconcileData();
+            else if (modalId === 'accountingBankStatementModal' && typeof loadBankStatementData === 'function') loadBankStatementData();
+            else if (modalId === 'accountingDailyFinancialsModal' && typeof loadDailyPnlData === 'function') loadDailyPnlData();
+
+            if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                try { i18n.applyTranslations(modal); } catch (e) { }
+            }
         }
 
         function closeAccountingModal(modalId) {
             const modal = document.getElementById(modalId);
             if (modal) {
                 modal.style.display = 'none';
+                modal.classList.add('hidden');
+            }
+            if (window.SequentialModalManager && typeof window.SequentialModalManager.notifyClosed === 'function') {
+                window.SequentialModalManager.notifyClosed(modalId);
             }
             if (document.body) {
                 const anyAccountingModalOpen = [
-                    'accountingCashBookModal',
-                    'accountingReceiptsModal',
-                    'accountingPaymentsModal',
-                    'accountingShiftReconcileModal',
-                    'accountingBankStatementModal',
-                    'accountingDailyFinancialsModal'
-                ].some(function(id) {
+                    'accountingOverviewModal', 'accountingCashBookModal', 'accountingReceiptsModal',
+                    'accountingPaymentsModal', 'accountingShiftReconcileModal', 'accountingBankStatementModal', 'accountingDailyFinancialsModal'
+                ].some(function (id) {
                     const element = document.getElementById(id);
                     return element && element.style.display !== 'none' && element.style.display !== '';
                 });
@@ -173,7 +133,13 @@
         function openAccountingSubmodal(modalId) {
             const modal = document.getElementById(modalId);
             if (modal) {
+                modal.classList.remove('hidden');
                 modal.style.display = 'flex';
+                if (typeof loadAccountingContext === 'function') loadAccountingContext(false);
+                if (typeof syncAccountingEscapeListener === 'function') syncAccountingEscapeListener();
+                if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                    try { i18n.applyTranslations(modal); } catch (e) { }
+                }
             }
         }
 
@@ -181,1759 +147,705 @@
             const modal = document.getElementById(modalId);
             if (modal) {
                 modal.style.display = 'none';
+                modal.classList.add('hidden');
             }
         }
 
+        window.openAccountingOverviewModal = () => openAccountingModal('accountingOverviewModal');
         window.openAccountingCashBookModal = () => openAccountingModal('accountingCashBookModal');
         window.openAccountingReceiptsModal = () => openAccountingModal('accountingReceiptsModal');
         window.openAccountingPaymentsModal = () => openAccountingModal('accountingPaymentsModal');
         window.openAccountingShiftReconcileModal = () => openAccountingModal('accountingShiftReconcileModal');
         window.openAccountingBankStatementModal = () => openAccountingModal('accountingBankStatementModal');
         window.openAccountingDailyFinancialsModal = () => openAccountingModal('accountingDailyFinancialsModal');
+        window.openAccountingModal = openAccountingModal;
         window.closeAccountingModal = closeAccountingModal;
+        // === END SELF-CONTAINED SLICE ===
+
         window.openAccountingSubmodal = openAccountingSubmodal;
         window.closeAccountingSubmodal = closeAccountingSubmodal;
+        window.switchToPaymentForm = () => { closeAccountingSubmodal('accountingCreateReceiptSubmodal'); openCreatePaymentModal(); };
+        window.switchToReceiptForm = () => { closeAccountingSubmodal('accountingCreatePaymentSubmodal'); openCreateReceiptModal(); };
 
-        // Switcher between Receipt and Payment submodals
-        window.switchToPaymentForm = function () {
-            closeAccountingSubmodal('accountingCreateReceiptSubmodal');
-            openCreatePaymentModal();
-        };
+        function syncAccountingEscapeListener() {
+            if (window._acctEscBound) return;
+            window._acctEscBound = true;
+            document.addEventListener('keydown', (ev) => {
+                if (ev.key !== 'Escape') return;
+                const subIds = ['accountingCreateBankTransSubmodal', 'accountingCreateShiftSubmodal', 'accountingCreatePaymentSubmodal', 'accountingCreateReceiptSubmodal'];
+                for (const id of subIds) { if (isVis(el(id))) { closeAccountingSubmodal(id); return; } }
+                const mainIds = ['accountingDailyFinancialsModal', 'accountingBankStatementModal', 'accountingShiftReconcileModal', 'accountingPaymentsModal', 'accountingReceiptsModal', 'accountingCashBookModal', 'accountingOverviewModal'];
+                for (const id of mainIds) { if (isVis(el(id))) { closeAccountingModal(id); return; } }
+            });
+        }
 
-        window.switchToReceiptForm = function () {
-            closeAccountingSubmodal('accountingCreatePaymentSubmodal');
-            openCreateReceiptModal();
-        };
+        function populateAccountingContextDom() {
+            const branches = accountingContext.branches || [], banks = accountingContext.bankAccounts || [], partners = accountingContext.partners || [];
+            document.querySelectorAll('select[data-acct-branch-select]').forEach((sel) => {
+                const prev = sel.value, isForm = sel.getAttribute('data-acct-branch-select') === 'form';
+                const opts = [`<option value="${isForm && sel.id !== 'shiftFormBranch' ? '' : 'ALL'}">${esc(isForm && sel.id !== 'shiftFormBranch' ? T('acct_select_branch_default') : T(sel.id === 'pnlStoreFilter' ? 'toan_chuoi_he_thong_hn_hcm' : 'acct_all_branches'))}</option>`];
+                branches.forEach(b => {
+                    const code = b.code || b.name, lbl = b.name && b.name !== code ? `${b.name} (${code})` : code;
+                    opts.push(`<option value="${esc(code)}">${esc(lbl)}</option>`);
+                });
+                sel.innerHTML = opts.join('');
+                if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+            });
 
-        // ==========================================
-        // 4. DATA LOADERS & TABLE RENDERING
-        // ==========================================
+            const seenB = new Set(), bankOpts = [`<option value="ALL">${esc(T('tat_ca_tai_khoan_nh'))}</option>`], dlItems = [];
+            const addBankOpt = (val, lbl) => {
+                if (!lbl || seenB.has(lbl.toLowerCase())) return;
+                seenB.add(lbl.toLowerCase());
+                bankOpts.push(`<option value="${esc(val)}">${esc(lbl)}</option>`);
+                dlItems.push(`<option value="${esc(lbl)}"></option>`);
+            };
+            banks.forEach(b => addBankOpt(b.bankName || b.label, b.label || b.bankName));
+            bankStatementData.forEach(r => addBankOpt(r.bank, String(r.bank || '').trim()));
+            const bf = el('bankAccountFilter');
+            if (bf) { const prev = bf.value; bf.innerHTML = bankOpts.join(''); if (prev && Array.from(bf.options).some(o => o.value === prev)) bf.value = prev; }
+            if (el('acctBankAccountDatalist')) el('acctBankAccountDatalist').innerHTML = dlItems.join('');
 
-        // --- A. SỔ QUỸ TIỀN MẶT (CASH BOOK) ---
-        function loadCashBookData() {
-            const tbody = document.getElementById('cashBookTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu sổ quỹ tiền mặt từ CSDL...</td></tr>`;
+            const cust = [], vend = [];
+            partners.forEach(p => {
+                const opt = `<option value="${esc(p.name)}">${esc(p.address ? `${p.name} - ${p.address}` : p.name)}</option>`;
+                if (p.type === 'SUPPLIER' || p.type === 'VENDOR' || p.type === 'NCC') vend.push(opt);
+                else if (p.type === 'CUSTOMER' || p.type === 'B2B') cust.push(opt);
+                else { cust.push(opt); vend.push(opt); }
+            });
+            if (el('acctCustomerDatalist')) el('acctCustomerDatalist').innerHTML = cust.join('');
+            if (el('acctVendorDatalist')) el('acctVendorDatalist').innerHTML = vend.join('');
+        }
 
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
+        function loadAccountingContext(force) {
+            if (!isBackend()) { populateAccountingContextDom(); return; }
+            if (accountingContext.loaded && !force) { populateAccountingContextDom(); return; }
+            google.script.run.withSuccessHandler(res => {
+                if (res && res.success && res.data) {
+                    accountingContext = Object.assign({ loaded: true }, accountingContext, res.data, { loaded: true });
+                    populateAccountingContextDom();
+                    notifyMob();
+                }
+            }).accountingGetContext(getToken());
+        }
+
+        function renderOverviewModalFromSummary(summary) {
+            const kpis = (summary && summary.kpis) || {}, counts = (summary && summary.counts) || {}, recent = (summary && summary.recentEntries) || [];
+            setTxt('acctOvCashBalance', fmt(kpis.cashBalance));
+            setTxt('acctOvBankBalance', fmt(kpis.bankBalance));
+            setTxt('acctOvTotalLiquidity', fmt(kpis.totalLiquidity));
+            const net = Number(kpis.todayNet) || 0, netEl = el('acctOvTodayNet');
+            if (netEl) {
+                netEl.innerText = (net > 0 ? '+' : '') + fmt(net);
+                netEl.className = 'text-xl font-black mt-1 tabular-nums ' + (net >= 0 ? 'text-emerald-700' : 'text-rose-600');
+            }
+            setTxt('acctOvTodayBreakdown', `+${fmt(kpis.todayReceipts)} / -${fmt(kpis.todayPayments)}`);
+            const unit = T('acct_records_unit');
+            setTxt('acctOvCardCashCount', `${counts.cashBook || 0} ${unit}`);
+            setTxt('acctOvCardReceiptsCount', `${counts.receipts || 0} ${unit}`);
+            setTxt('acctOvCardPaymentsCount', `${counts.payments || 0} ${unit}`);
+            setTxt('acctOvCardShiftsCount', `${counts.shifts || 0} ${unit}`);
+            setTxt('acctOvCardBankCount', `${counts.bankStatements || 0} ${unit}`);
+            setTxt('acctOvCardDailyNet', fmt(net));
+            const tbody = el('acctOverviewRecentTableBody');
+            if (tbody) {
+                tbody.innerHTML = recent.length === 0
+                    ? `<tr><td colspan="6" class="text-center py-8 text-slate-400 text-xs">${esc(T('acct_empty_csdl_overview'))}</td></tr>`
+                    : recent.map(e => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-2.5 text-slate-600 font-semibold whitespace-nowrap">${esc(e.date)}</td><td class="px-4 py-2.5 font-mono font-bold ${e.source === 'bank' ? 'text-cyan-700' : 'text-emerald-800'} whitespace-nowrap">${esc(e.code)}</td><td class="px-4 py-2.5 text-slate-800 font-medium">${esc(e.desc)}</td><td class="px-4 py-2.5 font-mono text-xs text-slate-500">${esc(e.account)}</td><td class="px-4 py-2.5 text-right font-mono font-bold text-emerald-700 tabular-nums">${e.inAmount ? '+' + fmt(e.inAmount) : '-'}</td><td class="px-4 py-2.5 text-right font-mono font-bold text-rose-600 tabular-nums">${e.outAmount ? '-' + fmt(e.outAmount) : '-'}</td></tr>`).join('');
+            }
+            setTxt('acctOverviewFooterInfo', T('acct_overview_footer_count', { total: (counts.cashBook || 0) + (counts.bankStatements || 0) }));
+        }
+
+        function computeLocalOverviewSummary() {
+            const cashBal = curCashBal(), bankBal = bankStatementData.reduce((s, x) => s + (Number(x.credit) || 0) - (Number(x.debit) || 0), 0), td = todayIso();
+            const tRec = receiptsData.filter(r => r.date === td).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+            const tPay = paymentsData.filter(p => p.date === td).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+            return {
+                kpis: { cashBalance: cashBal, bankBalance: bankBal, totalLiquidity: cashBal + bankBal, todayReceipts: tRec, todayPayments: tPay, todayNet: tRec - tPay },
+                counts: { cashBook: cashBookData.length, receipts: receiptsData.length, payments: paymentsData.length, shifts: shiftReconcileData.length, bankStatements: bankStatementData.length },
+                recentEntries: cashBookData.slice(-8).reverse().map(c => ({ source: Number(c.receipt) > 0 ? 'receipt' : 'payment', date: c.date, code: c.code, desc: c.desc, account: c.account, inAmount: Number(c.receipt) || 0, outAmount: Number(c.payment) || 0 }))
+            };
+        }
+
+        function loadAccountingOverviewData(showNotice) {
+            const tbody = el('acctOverviewRecentTableBody');
+            if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>${esc(T('acct_loading_csdl'))}</td></tr>`;
+            if (isBackend()) {
                 google.script.run
                     .withSuccessHandler(res => {
-                        if (!res || !res.success) {
-                            if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-rose-500">${res?.message || 'Không thể tải sổ quỹ.'}</td></tr>`;
-                            return;
-                        }
-                        if (res.data && res.data.items && res.data.items.length > 0) {
-                            cashBookData = res.data.items;
-                        }
-                        updateCashBookKpis(res.data);
-                        renderCashBookTable(cashBookData);
+                        overviewSummary = (res && res.success && res.data) ? res.data : computeLocalOverviewSummary();
+                        renderOverviewModalFromSummary(overviewSummary);
+                        if (showNotice && res && res.success && typeof showToast === 'function') showToast(T('acct_refreshed_toast'), 'success');
+                        notifyMob();
                     })
-                    .withFailureHandler(err => {
-                        console.warn('[Accounting] Backend call failed, using local cache:', err);
-                        renderCashBookTable(cashBookData);
-                    })
-                    .accountingGetCashBook(token);
+                    .withFailureHandler(() => { overviewSummary = computeLocalOverviewSummary(); renderOverviewModalFromSummary(overviewSummary); })
+                    .accountingGetOverviewSummary({ date: todayIso() }, getToken());
                 return;
             }
+            overviewSummary = computeLocalOverviewSummary();
+            renderOverviewModalFromSummary(overviewSummary);
+            notifyMob();
+        }
+        window.loadAccountingOverviewData = loadAccountingOverviewData;
 
-            setTimeout(() => {
-                recalculateCashBookFromItems();
-                renderCashBookTable(cashBookData);
-            }, 100);
+        function loadAccountingCollection(cfg) {
+            const tbody = el(cfg.tbodyId);
+            if (tbody) tbody.innerHTML = `<tr><td colspan="${cfg.cols}" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>${esc(T(cfg.loadKey))}</td></tr>`;
+            if (isBackend()) {
+                google.script.run[cfg.rpc] ? google.script.run
+                    .withSuccessHandler(res => {
+                        if (!res || !res.success) {
+                            if (tbody) tbody.innerHTML = `<tr><td colspan="${cfg.cols}" class="text-center py-8 text-rose-500">${esc((res && res.message) || T(cfg.errKey))}</td></tr>`;
+                            return;
+                        }
+                        cfg.onOk(res.data);
+                        notifyMob();
+                    })
+                    .withFailureHandler(() => { cfg.onOffline(); })[cfg.rpc](getToken()) : cfg.onOffline();
+                return;
+            }
+            setTimeout(() => { cfg.onOffline(); notifyMob(); }, 50);
+        }
+
+        function loadCashBookData() {
+            loadAccountingCollection({
+                tbodyId: 'cashBookTableBody', cols: 10, loadKey: 'acct_loading_cash_book', errKey: 'acct_err_load_cash_book', rpc: 'accountingGetCashBook',
+                onOk: (d) => {
+                    const obj = d || {};
+                    cashBookData = Array.isArray(obj.items) ? obj.items : [];
+                    cashBookSummary = { openingBalance: Number(obj.openingBalance) || 0, totalReceipts: Number(obj.totalReceipts) || 0, totalPayments: Number(obj.totalPayments) || 0, closingBalance: Number(obj.closingBalance) || 0 };
+                    updateCashBookKpis(cashBookSummary); renderCashBookTable(cashBookData);
+                },
+                onOffline: () => { recalculateCashBookFromItems(); renderCashBookTable(cashBookData); }
+            });
         }
 
         function recalculateCashBookFromItems() {
-            let totalReceipts = 0;
-            let totalPayments = 0;
-            let runningBal = 0; // Số dư đầu kỳ chuẩn (0 cho go-live)
-
+            let rec = 0, pay = 0, bal = 0;
             cashBookData.forEach(item => {
-                totalReceipts += Number(item.receipt) || 0;
-                totalPayments += Number(item.payment) || 0;
-                item.balance = runningBal + (Number(item.receipt) || 0) - (Number(item.payment) || 0);
-                runningBal = item.balance;
+                rec += Number(item.receipt) || 0; pay += Number(item.payment) || 0;
+                item.balance = bal + (Number(item.receipt) || 0) - (Number(item.payment) || 0);
+                bal = item.balance;
             });
-
-            updateCashBookKpis({
-                openingBalance: 0,
-                totalReceipts: totalReceipts,
-                totalPayments: totalPayments,
-                closingBalance: runningBal
-            });
+            cashBookSummary = { openingBalance: 0, totalReceipts: rec, totalPayments: pay, closingBalance: bal };
+            updateCashBookKpis(cashBookSummary);
         }
 
-        function updateCashBookKpis(data) {
-            if (!data) return;
-            if (document.getElementById('cashBookOpeningBalance')) document.getElementById('cashBookOpeningBalance').innerText = formatVND(data.openingBalance);
-            if (document.getElementById('cashBookTotalReceipts')) document.getElementById('cashBookTotalReceipts').innerText = formatVND(data.totalReceipts);
-            if (document.getElementById('cashBookTotalPayments')) document.getElementById('cashBookTotalPayments').innerText = formatVND(data.totalPayments);
-            if (document.getElementById('cashBookClosingBalance')) document.getElementById('cashBookClosingBalance').innerText = formatVND(data.closingBalance);
-            if (document.getElementById('paymentCurrentCashDisplay')) document.getElementById('paymentCurrentCashDisplay').innerText = formatVND(data.closingBalance);
+        function updateCashBookKpis(d) {
+            if (!d) return;
+            setTxt('cashBookOpeningBalance', fmt(d.openingBalance));
+            setTxt('cashBookTotalReceipts', fmt(d.totalReceipts));
+            setTxt('cashBookTotalPayments', fmt(d.totalPayments));
+            setTxt('cashBookClosingBalance', fmt(d.closingBalance));
+            setTxt('paymentCurrentCashDisplay', fmt(d.closingBalance));
         }
 
         function renderCashBookTable(items) {
-            const tbody = document.getElementById('cashBookTableBody');
-            if (!tbody) return;
+            const tbody = el('cashBookTableBody'); if (!tbody) return;
             const data = items || cashBookData;
+            setTxt('cashBookFooterStats', T('acct_footer_rows_count', { count: data.length }));
             if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-slate-400">Chưa có bản ghi sổ quỹ nào. Nhấn "+ Lập Phiếu Thu/Chi" để ghi sổ.</td></tr>`;
-                updateCashBookKpis({
-                    openingBalance: 0,
-                    totalReceipts: 0,
-                    totalPayments: 0,
-                    closingBalance: 0
-                });
+                tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-slate-400">${esc(T('acct_empty_cash_book'))}</td></tr>`;
+                if (!items || cashBookData.length === 0) updateCashBookKpis({ openingBalance: 0, totalReceipts: 0, totalPayments: 0, closingBalance: 0 });
                 return;
             }
-
-            tbody.innerHTML = data.map((item, idx) => `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
-                    <td class="p-3 font-semibold text-slate-700">${item.date}</td>
-                    <td class="p-3 font-mono font-bold text-emerald-800">${item.code}</td>
-                    <td class="p-3 font-semibold text-slate-800">${item.desc}</td>
-                    <td class="p-3 text-center font-mono font-bold text-slate-600 bg-slate-50">${item.account}</td>
-                    <td class="p-3 text-right font-black text-emerald-700 font-mono">${item.receipt ? formatVND(item.receipt) : '-'}</td>
-                    <td class="p-3 text-right font-black text-rose-600 font-mono">${item.payment ? formatVND(item.payment) : '-'}</td>
-                    <td class="p-3 text-right font-black text-blue-800 font-mono">${formatVND(item.balance)}</td>
-                    <td class="p-3 text-center text-xs text-slate-600">${item.staff}</td>
-                    <td class="p-3 text-center">
-                        <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] transition cursor-pointer">
-                            In A4
-                        </button>
-                    </td>
-                </tr>
-            `).join('');
+            tbody.innerHTML = data.map((it, idx) => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-3 text-center text-slate-400 font-mono">${idx + 1}</td><td class="px-4 py-3 font-semibold text-slate-700 whitespace-nowrap">${esc(it.date)}</td><td class="px-4 py-3 font-mono font-bold text-emerald-800 whitespace-nowrap">${esc(it.code)}</td><td class="px-4 py-3 font-semibold text-slate-800">${esc(it.desc)}</td><td class="px-4 py-3 text-center font-mono font-bold text-slate-600 bg-slate-50">${esc(it.account)}</td><td class="px-4 py-3 text-right font-black text-emerald-700 font-mono tabular-nums">${it.receipt ? fmt(it.receipt) : '-'}</td><td class="px-4 py-3 text-right font-black text-rose-600 font-mono tabular-nums">${it.payment ? fmt(it.payment) : '-'}</td><td class="px-4 py-3 text-right font-black text-blue-800 font-mono tabular-nums">${fmt(it.balance)}</td><td class="px-4 py-3 text-center text-xs text-slate-600">${esc(it.staff)}</td><td class="px-4 py-3 text-center"><button type="button" onclick="printVoucherPreview('${esc(it.code)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition">${esc(T('acct_btn_print_a4'))}</button></td></tr>`).join('');
         }
 
-        // --- B. PHIẾU THU TIỀN MẶT (MẪU 01-TT) ---
         function loadReceiptsData() {
-            const tbody = document.getElementById('receiptsTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải danh sách phiếu thu...</td></tr>`;
-
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        if (!res || !res.success) {
-                            renderReceiptsTable(receiptsData);
-                            return;
-                        }
-                        if (Array.isArray(res.data) && res.data.length > 0) {
-                            receiptsData = res.data;
-                        }
-                        updateReceiptsKpis();
-                        renderReceiptsTable(receiptsData);
-                    })
-                    .withFailureHandler(err => {
-                        console.warn('[Accounting] Failed loading receipts from backend, using local:', err);
-                        updateReceiptsKpis();
-                        renderReceiptsTable(receiptsData);
-                    })
-                    .accountingGetReceipts(token);
-                return;
-            }
-
-            setTimeout(() => {
-                updateReceiptsKpis();
-                renderReceiptsTable(receiptsData);
-            }, 100);
+            loadAccountingCollection({
+                tbodyId: 'receiptsTableBody', cols: 8, loadKey: 'acct_loading_receipts', errKey: 'acct_err_load_receipts', rpc: 'accountingGetReceipts',
+                onOk: (d) => { receiptsData = Array.isArray(d) ? d : []; updateReceiptsKpis(); renderReceiptsTable(receiptsData); },
+                onOffline: () => { updateReceiptsKpis(); renderReceiptsTable(receiptsData); }
+            });
         }
 
         function updateReceiptsKpis() {
-            let todayTotal = 0;
-            let b2bTotal = 0;
-            let retailTotal = 0;
-            let advanceTotal = 0;
-
+            let t = 0, b2b = 0, ret = 0, adv = 0;
             receiptsData.forEach(r => {
-                const amt = Number(r.amount) || 0;
-                todayTotal += amt;
-                const acc = String(r.account || '');
-                if (acc.includes('131')) b2bTotal += amt;
-                else if (acc.includes('511')) retailTotal += amt;
-                else if (acc.includes('141')) advanceTotal += amt;
+                const a = Number(r.amount) || 0, acc = String((r.account || '') + ' ' + (r.creditAccount || ''));
+                t += a; if (acc.includes('131')) b2b += a; else if (acc.includes('511')) ret += a; else if (acc.includes('141')) adv += a;
             });
-
-            if (document.getElementById('receiptsTodayTotal')) document.getElementById('receiptsTodayTotal').innerText = formatVND(todayTotal);
-            if (document.getElementById('receiptsB2bTotal')) document.getElementById('receiptsB2bTotal').innerText = formatVND(b2bTotal);
-            if (document.getElementById('receiptsRetailTotal')) document.getElementById('receiptsRetailTotal').innerText = formatVND(retailTotal);
-            if (document.getElementById('receiptsAdvanceTotal')) document.getElementById('receiptsAdvanceTotal').innerText = formatVND(advanceTotal);
+            setTxt('receiptsTodayTotal', fmt(t)); setTxt('receiptsB2bTotal', fmt(b2b)); setTxt('receiptsRetailTotal', fmt(ret)); setTxt('receiptsAdvanceTotal', fmt(adv));
         }
 
         function renderReceiptsTable(items) {
-            const tbody = document.getElementById('receiptsTableBody');
-            if (!tbody) return;
+            const tbody = el('receiptsTableBody'); if (!tbody) return;
             const data = items || receiptsData;
-            if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có phiếu thu nào. Nhấn "Lập Phiếu Thu Mới" để tạo.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map((item, idx) => `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-blue-700">${item.code}</td>
-                    <td class="p-3 text-slate-600 font-semibold">${item.date}</td>
-                    <td class="p-3 font-bold text-slate-800">${item.payer}</td>
-                    <td class="p-3 text-slate-600">${item.reason}</td>
-                    <td class="p-3 text-right font-black text-emerald-700 font-mono">${formatVND(item.amount)}</td>
-                    <td class="p-3 text-center font-mono text-[11px] font-bold text-slate-600 bg-slate-50">${item.account}</td>
-                    <td class="p-3 text-center">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${item.statusClass || 'bg-emerald-50 text-emerald-700'}">${item.status}</span>
-                    </td>
-                    <td class="p-3 text-center">
-                        <div class="flex items-center justify-center gap-1">
-                            <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[10px] transition cursor-pointer">
-                                In Phiếu
-                            </button>
-                            <button onclick="deleteReceiptAction('${item.code}', this)" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
-                                <i class="fa-regular fa-trash-can text-xs"></i>
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `).join('');
+            setTxt('receiptsFooterStats', T('acct_footer_rows_count', { count: data.length }));
+            if (data.length === 0) { tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">${esc(T('acct_empty_receipts'))}</td></tr>`; return; }
+            tbody.innerHTML = data.map(it => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-3 font-mono font-bold text-blue-700 whitespace-nowrap">${esc(it.code)}</td><td class="px-4 py-3 text-slate-600 font-semibold whitespace-nowrap">${esc(it.date)}</td><td class="px-4 py-3 font-bold text-slate-800">${esc(it.payer)}</td><td class="px-4 py-3 text-slate-600">${esc(it.reason)}</td><td class="px-4 py-3 text-right font-black text-emerald-700 font-mono tabular-nums">${fmt(it.amount)}</td><td class="px-4 py-3 font-mono text-[11px] font-bold text-slate-600 bg-slate-50">${esc(it.account)}</td><td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${esc(it.statusClass || 'bg-emerald-50 text-emerald-700')}">${esc(it.status)}</span></td><td class="px-4 py-3 text-center"><div class="flex items-center justify-center gap-1.5"><button type="button" onclick="printVoucherPreview('${esc(it.code)}')" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] transition">${esc(T('acct_btn_print_voucher'))}</button><button type="button" onclick="deleteReceiptAction('${esc(it.code)}', this)" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"><i class="fa-regular fa-trash-can text-xs"></i></button></div></td></tr>`).join('');
         }
 
-        // --- C. PHIẾU CHI TIỀN MẶT (MẪU 02-TT) ---
         function loadPaymentsData() {
-            const tbody = document.getElementById('paymentsTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải danh sách phiếu chi...</td></tr>`;
-
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        if (!res || !res.success) {
-                            renderPaymentsTable(paymentsData);
-                            return;
-                        }
-                        if (Array.isArray(res.data) && res.data.length > 0) {
-                            paymentsData = res.data;
-                        }
-                        updatePaymentsKpis();
-                        renderPaymentsTable(paymentsData);
-                    })
-                    .withFailureHandler(err => {
-                        console.warn('[Accounting] Failed loading payments from backend, using local:', err);
-                        updatePaymentsKpis();
-                        renderPaymentsTable(paymentsData);
-                    })
-                    .accountingGetPayments(token);
-                return;
-            }
-
-            setTimeout(() => {
-                updatePaymentsKpis();
-                renderPaymentsTable(paymentsData);
-            }, 100);
+            loadAccountingCollection({
+                tbodyId: 'paymentsTableBody', cols: 9, loadKey: 'acct_loading_payments', errKey: 'acct_err_load_payments', rpc: 'accountingGetPayments',
+                onOk: (d) => { paymentsData = Array.isArray(d) ? d : []; updatePaymentsKpis(); renderPaymentsTable(paymentsData); },
+                onOffline: () => { updatePaymentsKpis(); renderPaymentsTable(paymentsData); }
+            });
         }
 
         function updatePaymentsKpis() {
-            let todayTotal = 0;
-            let vendorTotal = 0;
-            let opexTotal = 0;
-            let advanceTotal = 0;
-
+            let t = 0, v = 0, o = 0, a = 0;
             paymentsData.forEach(p => {
-                const amt = Number(p.amount) || 0;
-                todayTotal += amt;
-                const acc = String(p.account || '');
-                if (acc.includes('331')) vendorTotal += amt;
-                else if (acc.includes('642') || acc.includes('641')) opexTotal += amt;
-                else if (acc.includes('141')) advanceTotal += amt;
+                const amt = Number(p.amount) || 0, acc = String((p.account || '') + ' ' + (p.debitAccount || ''));
+                t += amt; if (acc.includes('331')) v += amt; else if (acc.includes('642') || acc.includes('641')) o += amt; else if (acc.includes('141')) a += amt;
             });
-
-            if (document.getElementById('paymentsTodayTotal')) document.getElementById('paymentsTodayTotal').innerText = formatVND(todayTotal);
-            if (document.getElementById('paymentsVendorTotal')) document.getElementById('paymentsVendorTotal').innerText = formatVND(vendorTotal);
-            if (document.getElementById('paymentsOpexTotal')) document.getElementById('paymentsOpexTotal').innerText = formatVND(opexTotal);
-            if (document.getElementById('paymentsAdvanceTotal')) document.getElementById('paymentsAdvanceTotal').innerText = formatVND(advanceTotal);
+            setTxt('paymentsTodayTotal', fmt(t)); setTxt('paymentsVendorTotal', fmt(v)); setTxt('paymentsOpexTotal', fmt(o)); setTxt('paymentsAdvanceTotal', fmt(a));
         }
 
         function renderPaymentsTable(items) {
-            const tbody = document.getElementById('paymentsTableBody');
-            if (!tbody) return;
+            const tbody = el('paymentsTableBody'); if (!tbody) return;
             const data = items || paymentsData;
-            if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có phiếu chi nào. Nhấn "Lập Phiếu Chi Mới" để tạo.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map((item, idx) => `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-rose-700">${item.code}</td>
-                    <td class="p-3 text-slate-600 font-semibold">${item.date}</td>
-                    <td class="p-3 font-bold text-slate-800">${item.payee}</td>
-                    <td class="p-3 text-slate-600">${item.reason}</td>
-                    <td class="p-3 text-right font-black text-rose-600 font-mono">${formatVND(item.amount)}</td>
-                    <td class="p-3 text-center font-mono text-[11px] font-bold text-slate-600 bg-slate-50">${item.account}</td>
-                    <td class="p-3 text-center text-xs font-semibold text-slate-600">${item.approver}</td>
-                    <td class="p-3 text-center">
-                        <div class="flex items-center justify-center gap-1">
-                            <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[10px] transition cursor-pointer">
-                                In Phiếu
-                            </button>
-                            <button onclick="deletePaymentAction('${item.code}', this)" class="w-6 h-6 rounded border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition cursor-pointer" title="Xóa">
-                                <i class="fa-regular fa-trash-can text-xs"></i>
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `).join('');
+            setTxt('paymentsFooterStats', T('acct_footer_rows_count', { count: data.length }));
+            if (data.length === 0) { tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">${esc(T('acct_empty_payments'))}</td></tr>`; return; }
+            tbody.innerHTML = data.map(it => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-3 font-mono font-bold text-rose-700 whitespace-nowrap">${esc(it.code)}</td><td class="px-4 py-3 text-slate-600 font-semibold whitespace-nowrap">${esc(it.date)}</td><td class="px-4 py-3 font-bold text-slate-800">${esc(it.payee)}</td><td class="px-4 py-3 text-slate-600">${esc(it.reason)}</td><td class="px-4 py-3 text-right font-black text-rose-600 font-mono tabular-nums">${fmt(it.amount)}</td><td class="px-4 py-3 font-mono text-[11px] font-bold text-slate-600 bg-slate-50">${esc(it.account)}</td><td class="px-4 py-3 text-xs font-semibold text-slate-600">${esc(it.approver)}</td><td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700">${esc(it.status || '')}</span></td><td class="px-4 py-3 text-center"><div class="flex items-center justify-center gap-1.5"><button type="button" onclick="printVoucherPreview('${esc(it.code)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] transition">${esc(T('acct_btn_print_voucher'))}</button><button type="button" onclick="deletePaymentAction('${esc(it.code)}', this)" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"><i class="fa-regular fa-trash-can text-xs"></i></button></div></td></tr>`).join('');
         }
 
-        // --- D. ĐỐI SOÁT CA BÁN HÀNG (SHIFT RECONCILIATION) ---
         function loadShiftReconcileData() {
-            const tbody = document.getElementById('shiftTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải đối soát ca từ CSDL...</td></tr>`;
-
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        if (!res || !res.success) {
-                            renderShiftTable(shiftReconcileData);
-                            return;
-                        }
-                        if (Array.isArray(res.data) && res.data.length > 0) {
-                            shiftReconcileData = res.data;
-                        }
-                        updateShiftKpis();
-                        renderShiftTable(shiftReconcileData);
-                    })
-                    .withFailureHandler(err => {
-                        console.warn('[Accounting] Failed loading shifts from backend, using local:', err);
-                        updateShiftKpis();
-                        renderShiftTable(shiftReconcileData);
-                    })
-                    .accountingGetShiftReconciliations(token);
-                return;
-            }
-
-            setTimeout(() => {
-                updateShiftKpis();
-                renderShiftTable(shiftReconcileData);
-            }, 100);
+            loadAccountingCollection({
+                tbodyId: 'shiftTableBody', cols: 9, loadKey: 'acct_loading_shifts', errKey: 'acct_err_load_shifts', rpc: 'accountingGetShiftReconciliations',
+                onOk: (d) => { shiftReconcileData = Array.isArray(d) ? d : []; updateShiftKpis(); renderShiftTable(shiftReconcileData); },
+                onOffline: () => { updateShiftKpis(); renderShiftTable(shiftReconcileData); }
+            });
         }
 
         function updateShiftKpis() {
-            if (shiftReconcileData.length > 0) {
-                const latest = shiftReconcileData[0];
-                if (document.getElementById('shiftTotalRevenue')) document.getElementById('shiftTotalRevenue').innerText = formatVND(latest.posRev);
-                if (document.getElementById('shiftCashActual')) document.getElementById('shiftCashActual').innerText = formatVND(latest.cash);
-                if (document.getElementById('shiftTransferActual')) document.getElementById('shiftTransferActual').innerText = formatVND(latest.qr);
-                if (document.getElementById('shiftVarianceStatus')) {
-                    document.getElementById('shiftVarianceStatus').innerText = latest.variance === 0 ? '0 ₫ (Khớp 100%)' : formatVND(latest.variance) + ' (Lệch ca)';
-                }
-            }
+            const sum = (fn) => shiftReconcileData.reduce((s, x) => s + fn(x), 0);
+            const tVar = sum(x => Number(x.variance) || 0);
+            setTxt('shiftTotalRevenue', fmt(sum(x => Number(x.posRev) || 0)));
+            setTxt('shiftCashActual', fmt(sum(x => Number(x.cash) || 0)));
+            setTxt('shiftTransferActual', fmt(sum(x => (Number(x.qr) || 0) + (Number(x.card) || 0))));
+            setTxt('shiftVarianceStatus', shiftReconcileData.length === 0 ? '0 \u20ab' : (tVar === 0 ? T('acct_shift_matched_zero') : fmt(tVar)));
         }
 
         function renderShiftTable(items) {
-            const tbody = document.getElementById('shiftTableBody');
-            if (!tbody) return;
+            const tbody = el('shiftTableBody'); if (!tbody) return;
             const data = items || shiftReconcileData;
-            if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-slate-400">Chưa có biên bản bàn giao ca nào. Nhấn "+ Lập Biên Bản Ca Mới" để tạo.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map((item, idx) => `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-lime-800">${item.code}</td>
-                    <td class="p-3 font-semibold text-slate-700">${item.shift}</td>
-                    <td class="p-3 font-bold text-slate-800">${item.staff}</td>
-                    <td class="p-3 text-right font-bold text-slate-700 font-mono">${formatVND(item.posRev)}</td>
-                    <td class="p-3 text-right font-black text-emerald-700 font-mono">${formatVND(item.cash)}</td>
-                    <td class="p-3 text-right font-black text-blue-700 font-mono">${formatVND(item.qr)}</td>
-                    <td class="p-3 text-center font-bold font-mono ${item.variance === 0 ? 'text-emerald-600' : 'text-rose-600'}">${formatVND(item.variance)}</td>
-                    <td class="p-3 text-center">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${item.statusClass || 'bg-emerald-50 text-emerald-700'}">${item.status}</span>
-                    </td>
-                    <td class="p-3 text-center">
-                        <button onclick="printVoucherPreview('${item.code}')" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] transition cursor-pointer">
-                            Xem BB
-                        </button>
-                    </td>
-                </tr>
-            `).join('');
+            setTxt('shiftFooterStats', T('acct_footer_rows_count', { count: data.length }));
+            if (data.length === 0) { tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">${esc(T('acct_empty_shifts'))}</td></tr>`; return; }
+            tbody.innerHTML = data.map(it => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-3 font-mono font-bold text-lime-800 whitespace-nowrap">${esc(it.code)}</td><td class="px-4 py-3 font-semibold text-slate-700">${esc(it.shift)}</td><td class="px-4 py-3 font-bold text-slate-800">${esc(it.staff)}</td><td class="px-4 py-3 text-right font-bold text-slate-700 font-mono tabular-nums">${fmt(it.posRev)}</td><td class="px-4 py-3 text-right font-black text-emerald-700 font-mono tabular-nums">${fmt(it.cash)}</td><td class="px-4 py-3 text-right font-black text-blue-700 font-mono tabular-nums">${fmt((Number(it.qr) || 0) + (Number(it.card) || 0))}</td><td class="px-4 py-3 text-right font-bold font-mono tabular-nums ${Number(it.variance) === 0 ? 'text-emerald-600' : 'text-rose-600'}">${fmt(it.variance)}</td><td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${esc(it.statusClass || 'bg-emerald-50 text-emerald-700')}">${esc(it.status)}</span></td><td class="px-4 py-3 text-center"><div class="flex items-center justify-center gap-1.5"><button type="button" onclick="printVoucherPreview('${esc(it.code)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition">${esc(T('acct_btn_view_minutes'))}</button><button type="button" onclick="deleteShiftReconcileAction('${esc(it.code)}', this)" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"><i class="fa-regular fa-trash-can text-xs"></i></button></div></td></tr>`).join('');
         }
 
-        // --- E. SỔ PHỤ & ĐỐI SOÁT NGÂN HÀNG (BANK STATEMENTS) ---
+        const isBankMatched = (it) => Boolean(it && (String(it.invoice || '').trim() || /kh\u1edbp|\u0111\u1ed1i so\u00e1t|reconcil/i.test(String(it.status || ''))));
         function updateBankKpis() {
-            const totalCredit = bankStatementData.reduce((s, x) => s + (Number(x.credit) || 0), 0);
-            const totalDebit = bankStatementData.reduce((s, x) => s + (Number(x.debit) || 0), 0);
-            const closingBalance = totalCredit - totalDebit;
-            const matchedCount = bankStatementData.filter(x => x.status && x.status.includes('Đã khớp')).length;
-            const totalCount = bankStatementData.length;
-            const matchRate = totalCount > 0 ? Math.round((matchedCount / totalCount) * 100) : 100;
-
-            if (document.getElementById('bankClosingBalance')) document.getElementById('bankClosingBalance').innerText = formatVND(closingBalance);
-            if (document.getElementById('bankTotalCredit')) document.getElementById('bankTotalCredit').innerText = formatVND(totalCredit);
-            if (document.getElementById('bankTotalDebit')) document.getElementById('bankTotalDebit').innerText = formatVND(totalDebit);
-            if (document.getElementById('bankReconcileRate')) {
-                document.getElementById('bankReconcileRate').innerText = totalCount > 0 ? `${matchRate}% (${matchedCount}/${totalCount} GD)` : '100% (0/0 GD)';
-            }
+            const cr = bankStatementData.reduce((s, x) => s + (Number(x.credit) || 0), 0), db = bankStatementData.reduce((s, x) => s + (Number(x.debit) || 0), 0);
+            const matched = bankStatementData.filter(isBankMatched).length, total = bankStatementData.length;
+            setTxt('bankClosingBalance', fmt(cr - db)); setTxt('bankTotalCredit', fmt(cr)); setTxt('bankTotalDebit', fmt(db));
+            setTxt('bankReconcileRate', total > 0 ? `${Math.round((matched / total) * 100)}% (${matched}/${total})` : '0% (0/0)');
         }
 
         function loadBankStatementData() {
-            const tbody = document.getElementById('bankStatementTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải giao dịch ngân hàng...</td></tr>`;
-
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        if (!res || !res.success) {
-                            updateBankKpis();
-                            renderBankTable(bankStatementData);
-                            return;
-                        }
-                        if (Array.isArray(res.data) && res.data.length > 0) {
-                            bankStatementData = res.data;
-                        }
-                        updateBankKpis();
-                        renderBankTable(bankStatementData);
-                    })
-                    .withFailureHandler(err => {
-                        console.warn('[Accounting] Failed loading bank statements from backend, using local:', err);
-                        updateBankKpis();
-                        renderBankTable(bankStatementData);
-                    })
-                    .accountingGetBankStatements(token);
-                return;
-            }
-
-            setTimeout(() => {
-                updateBankKpis();
-                renderBankTable(bankStatementData);
-            }, 100);
+            loadAccountingCollection({
+                tbodyId: 'bankStatementTableBody', cols: 9, loadKey: 'acct_loading_bank', errKey: 'acct_err_load_bank', rpc: 'accountingGetBankStatements',
+                onOk: (d) => { bankStatementData = Array.isArray(d) ? d : []; populateAccountingContextDom(); updateBankKpis(); renderBankTable(bankStatementData); },
+                onOffline: () => { populateAccountingContextDom(); updateBankKpis(); renderBankTable(bankStatementData); }
+            });
         }
 
         function renderBankTable(items) {
-            const tbody = document.getElementById('bankStatementTableBody');
-            if (!tbody) return;
+            const tbody = el('bankStatementTableBody'); if (!tbody) return;
             const data = items || bankStatementData;
-            if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">Chưa có giao dịch sao kê ngân hàng nào.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map((item, idx) => `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
-                    <td class="p-3 font-mono font-bold text-cyan-800">${item.ref}</td>
-                    <td class="p-3 text-slate-600 font-mono text-xs">${item.time}</td>
-                    <td class="p-3 font-bold text-slate-700">${item.bank}</td>
-                    <td class="p-3 text-right font-black text-emerald-700 font-mono">${item.credit ? '+' + formatVND(item.credit) : '-'}</td>
-                    <td class="p-3 text-right font-black text-rose-600 font-mono">${item.debit ? '-' + formatVND(item.debit) : '-'}</td>
-                    <td class="p-3 font-semibold text-slate-800">${item.content}</td>
-                    <td class="p-3 text-center font-mono font-bold text-blue-700">${item.invoice || '-'}</td>
-                    <td class="p-3 text-center">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${item.statusClass || 'bg-emerald-50 text-emerald-700'}">${item.status}</span>
-                    </td>
-                </tr>
-            `).join('');
+            setTxt('bankFooterStats', T('acct_footer_rows_count', { count: data.length }));
+            if (data.length === 0) { tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-slate-400">${esc(T('acct_empty_bank'))}</td></tr>`; return; }
+            tbody.innerHTML = data.map(it => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="px-4 py-3 font-mono font-bold text-cyan-800 whitespace-nowrap">${esc(it.ref)}</td><td class="px-4 py-3 text-slate-600 font-mono text-xs whitespace-nowrap">${esc(it.time)}</td><td class="px-4 py-3 font-bold text-slate-700">${esc(it.bank)}</td><td class="px-4 py-3 text-right font-black text-emerald-700 font-mono tabular-nums">${it.credit ? '+' + fmt(it.credit) : '-'}</td><td class="px-4 py-3 text-right font-black text-rose-600 font-mono tabular-nums">${it.debit ? '-' + fmt(it.debit) : '-'}</td><td class="px-4 py-3 font-semibold text-slate-800">${esc(it.content)}</td><td class="px-4 py-3 font-mono font-bold text-blue-700">${esc(it.invoice || '-')}</td><td class="px-4 py-3"><span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${esc(it.statusClass || 'bg-amber-50 text-amber-700')}">${esc(it.status)}</span></td><td class="px-4 py-3 text-center"><button type="button" onclick="deleteBankStatementAction('${esc(it.ref)}', this)" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center transition"><i class="fa-regular fa-trash-can text-xs"></i></button></td></tr>`).join('');
         }
 
-        // --- F. BÁO CÁO TÀI CHÍNH / PNL NGÀY ---
         function renderDailyPnlUnavailable(message, isError) {
-            const tbody = document.getElementById('dailyFinancialsTableBody');
-            if (!tbody) return;
-            const row = document.createElement('tr');
-            const cell = document.createElement('td');
-            cell.colSpan = 6;
-            cell.className = `text-center py-8 ${isError ? 'text-rose-600' : 'text-amber-700'}`;
-            cell.textContent = message;
-            row.appendChild(cell);
-            tbody.replaceChildren(row);
+            const tbody = el('dailyFinancialsTableBody'); if (!tbody) return;
+            const tr = document.createElement('tr'), td = document.createElement('td');
+            td.colSpan = 6; td.className = `text-center py-8 ${isError ? 'text-rose-600' : 'text-amber-700'}`; td.textContent = message;
+            tr.appendChild(td); tbody.replaceChildren(tr);
+        }
+
+        function updateDailyCashflowKpis(s) {
+            s = s || {};
+            setTxt('pnlRevenueTotal', fmt(s.revenueTotal));
+            setTxt('pnlCogsTotal', s.cogsVerified ? fmt(s.cogsTotal) : 'N/A (CSDL)');
+            setTxt('pnlOpexTotal', fmt(s.opexTotal));
+            setTxt('pnlNetProfit', fmt(s.netCashflow));
+            const banner = el('pnlCogsVerificationBanner');
+            if (banner) banner.classList.toggle('hidden', s.cogsVerified !== false);
         }
 
         function loadDailyPnlData() {
-            const tbody = document.getElementById('dailyFinancialsTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tổng hợp báo cáo tài chính ngày từ dữ liệu bán hàng &amp; chi phí...</td></tr>`;
-
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
+            const tbody = el('dailyFinancialsTableBody');
+            if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>${esc(T('acct_loading_daily'))}</td></tr>`;
+            const dEl = el('pnlDateInput'); if (dEl && !dEl.value) dEl.value = todayIso();
+            if (isBackend()) {
                 google.script.run
                     .withSuccessHandler(res => {
-                        if (!res || !res.success || !Array.isArray(res.data) || res.data.length === 0) {
-                            dailyPnlData = [];
-                            renderDailyPnlUnavailable(res?.message || 'Chưa thể xác minh số liệu P&L.', false);
+                        if (!res || !res.success || !res.data) {
+                            dailyPnlData = []; dailyPnlSummary = { revenueTotal: 0, cogsTotal: 0, cogsVerified: true, opexTotal: 0, netCashflow: 0, rows: [] };
+                            updateDailyCashflowKpis(dailyPnlSummary); renderDailyPnlUnavailable((res && res.message) || T('acct_err_load_daily'), true);
                             return;
                         }
-                        dailyPnlData = res.data;
-                        renderDailyPnlTable(dailyPnlData);
+                        dailyPnlSummary = res.data; dailyPnlData = Array.isArray(res.data.rows) ? res.data.rows : [];
+                        updateDailyCashflowKpis(dailyPnlSummary); renderDailyPnlTable(dailyPnlData); notifyMob();
                     })
-                    .withFailureHandler(err => {
-                        dailyPnlData = [];
-                        renderDailyPnlUnavailable('Lỗi tải P&L: ' + (err?.message || err), true);
-                    })
-                    .accountingGetDailyPnl(token);
+                    .withFailureHandler(err => { dailyPnlData = []; updateDailyCashflowKpis(dailyPnlSummary); renderDailyPnlUnavailable(String((err && err.message) || err || T('acct_err_load_daily')), true); })
+                    .accountingGetDailyCashflowSummary({ date: (dEl && dEl.value) || todayIso(), branch: (el('pnlStoreFilter') && el('pnlStoreFilter').value) || 'ALL' }, getToken());
                 return;
             }
-
-            setTimeout(() => {
-                renderDailyPnlTable(dailyPnlData);
-            }, 100);
+            setTimeout(() => { updateDailyCashflowKpis(dailyPnlSummary); renderDailyPnlTable(dailyPnlData); notifyMob(); }, 50);
         }
 
         function renderDailyPnlTable(items) {
-            const tbody = document.getElementById('dailyFinancialsTableBody');
-            if (!tbody) return;
+            const tbody = el('dailyFinancialsTableBody'); if (!tbody) return;
             const data = items || dailyPnlData;
-            if (data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400">Chưa có số liệu phát sinh trong kỳ để lập báo cáo P&L.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map((item) => {
-                const isHighlight = item.code === '10' || item.code === '20' || item.code === '30';
-                return `
-                    <tr class="${isHighlight ? 'bg-emerald-50/60 font-bold' : 'hover:bg-slate-50'} transition border-b border-slate-100">
-                        <td class="p-3 text-center font-mono font-bold text-slate-600">${item.code}</td>
-                        <td class="p-3 ${isHighlight ? 'font-black text-slate-900 text-[13px]' : 'font-semibold text-slate-800'}">${item.title}</td>
-                        <td class="p-3 text-center text-xs text-slate-500">${item.desc}</td>
-                        <td class="p-3 text-right font-black font-mono ${isHighlight ? 'text-emerald-800' : 'text-slate-800'}">${formatVND(item.today)}</td>
-                        <td class="p-3 text-right font-black font-mono ${isHighlight ? 'text-emerald-800' : 'text-slate-700'}">${formatVND(item.month)}</td>
-                        <td class="p-3 text-center font-bold text-blue-700">${item.ratio}</td>
-                    </tr>
-                `;
+            setTxt('pnlFooterStats', T('acct_footer_rows_count', { count: data.length }));
+            if (data.length === 0) { tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400">${esc(T('acct_empty_daily'))}</td></tr>`; return; }
+            tbody.innerHTML = data.map(it => {
+                const hi = !!it.isTotal, dv = it.dayValue !== undefined ? it.dayValue : it.today, mv = it.mtdValue !== undefined ? it.mtdValue : it.month;
+                return `<tr class="${hi ? 'bg-amber-50/70 font-bold' : 'hover:bg-slate-50'} transition border-b border-slate-100"><td class="px-4 py-3 text-center font-mono font-bold text-slate-600">${esc(it.code)}</td><td class="px-4 py-3 ${hi ? 'font-black text-slate-900' : 'font-semibold text-slate-800'}">${esc(it.category || it.title)}</td><td class="px-4 py-3 text-xs font-mono text-slate-500">${esc(it.acc || it.desc || '-')}</td><td class="px-4 py-3 text-right font-black font-mono tabular-nums ${hi ? 'text-amber-700' : 'text-slate-800'}">${it.verified === false && dv === 0 ? 'N/A' : esc(fmt(dv))}</td><td class="px-4 py-3 text-right font-black font-mono tabular-nums ${hi ? 'text-amber-700' : 'text-slate-700'}">${it.verified === false && mv === 0 ? 'N/A' : esc(fmt(mv))}</td><td class="px-4 py-3 text-right font-bold text-blue-700 tabular-nums">${esc(it.pct || it.ratio || '-')}</td></tr>`;
             }).join('');
         }
 
-        // ==========================================
-        // 5. INTERACTIVE SUB-MODAL FORM HANDLERS
-        // ==========================================
-
-        // --- SUB-MODAL 1: LẬP PHIẾU THU TIỀN MẶT ---
-        window.openCreateReceiptFromCashBook = function () {
-            openCreateReceiptModal();
-        };
-
-        window.openCreateReceiptModal = function () {
-            const code = 'PT-2026-' + ('0000' + (receiptsData.length + 1)).slice(-4);
-            const today = new Date().toISOString().split('T')[0];
-
-            if (document.getElementById('receiptFormCode')) document.getElementById('receiptFormCode').value = code;
-            if (document.getElementById('receiptFormDate')) document.getElementById('receiptFormDate').value = today;
-            if (document.getElementById('receiptFormCategory')) document.getElementById('receiptFormCategory').value = 'RETAIL';
-            if (document.getElementById('receiptFormPayer')) document.getElementById('receiptFormPayer').value = '';
-            if (document.getElementById('receiptFormAddress')) document.getElementById('receiptFormAddress').value = '';
-            if (document.getElementById('receiptFormRefInvoice')) document.getElementById('receiptFormRefInvoice').value = '';
-            if (document.getElementById('receiptFormReason')) document.getElementById('receiptFormReason').value = 'Thu tiền bán lẻ POS nộp ca về két chính';
-            if (document.getElementById('receiptFormCredit')) document.getElementById('receiptFormCredit').value = '5111';
-            if (document.getElementById('receiptFormAmount')) document.getElementById('receiptFormAmount').value = '';
-            if (document.getElementById('receiptFormInWords')) document.getElementById('receiptFormInWords').innerText = 'Không đồng chẵn.';
-            if (document.getElementById('receiptFormAttachment')) document.getElementById('receiptFormAttachment').value = '01 Biên bản đối soát ca trực';
-
+        // === RECEIPT FORM ===
+        function openCreateReceiptModal() {
+            const set = (id, v) => { const n = el(id); if (n) n.value = v; };
+            set('receiptFormCode', `PT-${yr()}-` + ('0000' + (receiptsData.length + 1)).slice(-4));
+            set('receiptFormDate', todayIso()); set('receiptFormCategory', '5111'); set('receiptFormPayer', '');
+            set('receiptFormAddress', ''); set('receiptFormRefInvoice', ''); set('receiptFormReason', '');
+            set('receiptFormDebit', '1111'); set('receiptFormCredit', '5111'); set('receiptFormAmount', '');
+            set('receiptFormAttachment', ''); set('receiptFormCreator', actorName());
+            setTxt('receiptFormInWords', T('khong_dong_chan'));
             openAccountingSubmodal('accountingCreateReceiptSubmodal');
-        };
-
-        // Partner Presets for Receipt
-        window.applyReceiptPreset = function (preset) {
-            const payerEl = document.getElementById('receiptFormPayer');
-            const addrEl = document.getElementById('receiptFormAddress');
-            const reasonEl = document.getElementById('receiptFormReason');
-            const catEl = document.getElementById('receiptFormCategory');
-            const creditEl = document.getElementById('receiptFormCredit');
-            const refEl = document.getElementById('receiptFormRefInvoice');
-
-            if (preset === 'POS_SHIFT' || preset === 'POS_MORNING' || preset === 'POS_EVENING') {
-                if (payerEl && !payerEl.value) payerEl.value = 'Thu ngân nộp tiền ca POS';
-                if (addrEl && !addrEl.value) addrEl.value = 'Quầy thu ngân cửa hàng';
-                if (reasonEl) reasonEl.value = 'Thu tiền bán lẻ POS nộp ca về két tiền mặt';
-                if (catEl) catEl.value = 'RETAIL';
-                if (creditEl) creditEl.value = '5111';
-                if (refEl) refEl.value = '';
-            } else if (preset === 'B2B_CUSTOMER' || preset === 'METROPOLE' || preset === 'PARK_HYATT') {
-                if (reasonEl) reasonEl.value = 'Thu hồi công nợ tiền hàng khách hàng B2B';
-                if (catEl) catEl.value = 'B2B';
-                if (creditEl) creditEl.value = '131';
-            } else if (preset === 'ADVANCE_RETURN') {
-                if (reasonEl) reasonEl.value = 'Thu hoàn ứng tạm ứng nội bộ nhân viên';
-                if (catEl) catEl.value = 'ADVANCE';
-                if (creditEl) creditEl.value = '141';
-            } else if (preset === 'BANK_WITHDRAW') {
-                if (payerEl && !payerEl.value) payerEl.value = 'Ngân hàng giao dịch';
-                if (reasonEl) reasonEl.value = 'Rút tiền gửi ngân hàng nộp về quỹ tiền mặt';
-                if (catEl) catEl.value = 'BANK_WITHDRAW';
-                if (creditEl) creditEl.value = '1121';
-            }
-        };
-
-        window.addReceiptQuickAmount = function (amt) {
-            const input = document.getElementById('receiptFormAmount');
-            if (!input) return;
-            const current = parseFloat(input.value) || 0;
-            const newVal = current + amt;
-            input.value = newVal;
-            onReceiptAmountChange(newVal);
-        };
-
-        window.clearReceiptAmount = function () {
-            const input = document.getElementById('receiptFormAmount');
-            if (input) {
-                input.value = '';
-                onReceiptAmountChange(0);
-            }
-        };
-
-        window.onReceiptCategoryChange = function () {
-            const cat = document.getElementById('receiptFormCategory')?.value || 'RETAIL';
-            const creditEl = document.getElementById('receiptFormCredit');
-            const reasonEl = document.getElementById('receiptFormReason');
-
-            if (cat === 'RETAIL') {
-                if (creditEl) creditEl.value = '5111';
-                if (reasonEl) reasonEl.value = 'Thu tiền bán lẻ POS nộp ca về két chính';
-            } else if (cat === 'B2B') {
-                if (creditEl) creditEl.value = '131';
-                if (reasonEl) reasonEl.value = 'Thu hồi công nợ tiền hàng khách hàng B2B';
-            } else if (cat === 'ADVANCE') {
-                if (creditEl) creditEl.value = '141';
-                if (reasonEl) reasonEl.value = 'Thu hoàn ứng tiền tạm ứng công tác/mua ngoài';
-            } else if (cat === 'BANK_WITHDRAW') {
-                if (creditEl) creditEl.value = '1121';
-                if (reasonEl) reasonEl.value = 'Rút tiền gửi ngân hàng nộp về quỹ tiền mặt';
-            } else {
-                if (creditEl) creditEl.value = '711';
-                if (reasonEl) reasonEl.value = 'Thu nhập khác / Tiền thưởng / Thanh lý tài sản';
-            }
-        };
-
-        window.onReceiptAmountChange = function (val) {
-            const amt = parseFloat(val) || 0;
-            const inWordsEl = document.getElementById('receiptFormInWords');
-            if (inWordsEl) inWordsEl.innerText = docSoTienBangChu(amt);
-        };
+        }
+        window.openCreateReceiptModal = openCreateReceiptModal;
+        window.openCreateReceiptFromCashBook = () => openCreateReceiptModal();
+        const REC_CAT = { POS_SHIFT: ['5111', 'acct_preset_rec_pos'], POS_MORNING: ['5111', 'acct_preset_rec_pos'], POS_EVENING: ['5111', 'acct_preset_rec_pos'], RETAIL: ['5111', 'acct_preset_rec_pos'], '5111': ['5111', 'acct_preset_rec_pos'], B2B_CUSTOMER: ['131', 'acct_preset_rec_b2b'], METROPOLE: ['131', 'acct_preset_rec_b2b'], PARK_HYATT: ['131', 'acct_preset_rec_b2b'], B2B: ['131', 'acct_preset_rec_b2b'], '131': ['131', 'acct_preset_rec_b2b'], ADVANCE_RETURN: ['141', 'acct_preset_rec_adv'], ADVANCE: ['141', 'acct_preset_rec_adv'], '141': ['141', 'acct_preset_rec_adv'], BANK_WITHDRAW: ['1121', 'acct_preset_rec_bank'], '1121': ['1121', 'acct_preset_rec_bank'] };
+        window.applyReceiptPreset = (p) => { const cfg = REC_CAT[p]; if (!cfg) return; if (el('receiptFormCategory')) el('receiptFormCategory').value = cfg[0]; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg[0]; if (el('receiptFormReason')) el('receiptFormReason').value = T(cfg[1]); };
+        window.onReceiptCategoryChange = () => { const cfg = REC_CAT[(el('receiptFormCategory') && el('receiptFormCategory').value) || '5111']; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg ? cfg[0] : '711'; if (cfg && el('receiptFormReason') && !el('receiptFormReason').value) el('receiptFormReason').value = T(cfg[1]); };
+        window.addReceiptQuickAmount = (a) => { const i = el('receiptFormAmount'); if (!i) return; const v = (parseFloat(i.value) || 0) + a; i.value = v; onReceiptAmountChange(v); };
+        window.clearReceiptAmount = () => { const i = el('receiptFormAmount'); if (i) { i.value = ''; onReceiptAmountChange(0); } };
+        function onReceiptAmountChange(v) { setTxt('receiptFormInWords', docSoTienBangChu(parseFloat(v) || 0)); }
+        window.onReceiptAmountChange = onReceiptAmountChange;
 
         window.submitCreateReceiptForm = function () {
-            const code = document.getElementById('receiptFormCode')?.value || ('PT-2026-' + Date.now().toString().slice(-4));
-            const date = document.getElementById('receiptFormDate')?.value || new Date().toISOString().split('T')[0];
-            const payer = (document.getElementById('receiptFormPayer')?.value || '').trim();
-            const address = (document.getElementById('receiptFormAddress')?.value || '').trim();
-            const refInvoice = (document.getElementById('receiptFormRefInvoice')?.value || '').trim();
-            const reason = (document.getElementById('receiptFormReason')?.value || '').trim();
-            const creditAcc = document.getElementById('receiptFormCredit')?.value || '131';
-            const amount = parseFloat(document.getElementById('receiptFormAmount')?.value) || 0;
-            const attachment = (document.getElementById('receiptFormAttachment')?.value || '').trim();
-            const printAfter = document.getElementById('receiptPrintAfterSave')?.checked;
-
-            if (!payer) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_ten_nguoi_nop') : 'Vui lòng nhập họ tên người hoặc đơn vị nộp tiền!');
-                document.getElementById('receiptFormPayer')?.focus();
-                return;
-            }
-            if (amount <= 0) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_so_tien_hop_le') : 'Vui lòng nhập số tiền thu hợp lệ (lớn hơn 0 ₫)!');
-                document.getElementById('receiptFormAmount')?.focus();
-                return;
-            }
-
-            const receiptPayload = {
-                code: code,
-                date: date,
-                payer: payer,
-                address: address,
-                invoice: refInvoice,
-                reason: reason || 'Thu tiền mặt',
-                amount: amount,
-                account: `Nợ 1111 / Có ${creditAcc}`,
-                creditAccount: creditAcc,
-                attachment: attachment,
-                status: 'Đã ghi sổ',
-                statusClass: 'bg-emerald-50 text-emerald-700'
+            const val = (id) => (el(id) && el(id).value || '').trim();
+            const code = val('receiptFormCode') || `PT-${yr()}-${Date.now().toString().slice(-4)}`;
+            const date = val('receiptFormDate') || todayIso(), branch = val('receiptFormBranch') || defBranch();
+            const payer = val('receiptFormPayer'), amount = parseFloat(val('receiptFormAmount')) || 0;
+            const debitAcc = val('receiptFormDebit') || '1111', creditAcc = val('receiptFormCredit') || '131';
+            const reason = val('receiptFormReason') || T('acct_default_rec_reason'), creator = val('receiptFormCreator') || actorName();
+            const printAfter = el('receiptPrintAfterSave')?.checked;
+            if (!payer) { alert(T('vui_long_nhap_ten_nguoi_nop')); el('receiptFormPayer')?.focus(); return; }
+            if (amount <= 0) { alert(T('vui_long_nhap_so_tien_hop_le')); el('receiptFormAmount')?.focus(); return; }
+            const payload = { code, date, branch, payer, address: val('receiptFormAddress'), invoice: val('receiptFormRefInvoice'), reason, account: `N\u1ee3 ${debitAcc} / C\u00f3 ${creditAcc}`, creditAccount: creditAcc, amount, attachment: val('receiptFormAttachment'), creator, status: 'Đã ghi sổ', statusClass: 'bg-emerald-50 text-emerald-700' };
+            const finish = beginAction('btnSubmitReceipt', 'accounting-receipt-save', '...'); if (!finish) return;
+            const ok = () => {
+                closeAccountingSubmodal('accountingCreateReceiptSubmodal');
+                if (isBackend()) { loadReceiptsData(); loadCashBookData(); loadAccountingOverviewData(); }
+                else {
+                    receiptsData.unshift(payload);
+                    cashBookData.push({ id: Date.now(), date, code, desc: payer + ': ' + reason, account: creditAcc, receipt: amount, payment: 0, balance: curCashBal() + amount, staff: creator, branch });
+                    recalculateCashBookFromItems(); updateReceiptsKpis(); renderReceiptsTable(receiptsData); renderCashBookTable(cashBookData); notifyMob();
+                }
+                if (printAfter) printVoucherPreview(code, payload);
             };
-
-            const finishAction = beginAccountingAction('btnSubmitReceipt', 'accounting-receipt-save', 'Đang ghi sổ...');
-            if (!finishAction) return;
-            const backendMode = isAccountingBackendMode();
-
-            // Lưu backend nếu có kết nối Google Apps Script
-            if (backendMode) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        finishAction();
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message || `Đã lập thành công Phiếu Thu ${code} (${formatVND(amount)})!`, 'success');
-                        } else if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể lưu phiếu thu lên hệ thống.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        finishAction();
-                        console.warn('[Accounting] Failed saving receipt:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ phiếu thu lên hệ thống.', 'error');
-                    })
-                    .accountingSaveReceipt(receiptPayload, token);
-            } else {
-                finishAction();
-            }
-
-            // Đồng bộ dữ liệu giao diện tức thời
-            receiptsData.unshift(receiptPayload);
-
-            // Đồng thời ghi nhận vào Sổ Quỹ Tiền Mặt (TK 1111)
-            const currentBal = cashBookData.length > 0 ? cashBookData[0].balance : 0;
-            cashBookData.unshift({
-                id: Date.now(),
-                date: date,
-                code: code,
-                desc: payer + ': ' + (reason || 'Thu tiền mặt'),
-                account: creditAcc,
-                receipt: amount,
-                payment: 0,
-                balance: currentBal + amount,
-                staff: 'admin (Thủ quỹ)',
-                branch: 'Hà Nội'
-            });
-
-            recalculateCashBookFromItems();
-            updateReceiptsKpis();
-            renderReceiptsTable(receiptsData);
-            renderCashBookTable(cashBookData);
-
-            closeAccountingSubmodal('accountingCreateReceiptSubmodal');
-            if (!backendMode && typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_thu', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Thu ${code} (${formatVND(amount)})!`, 'success');
-            }
-
-            if (printAfter) {
-                printVoucherPreview(code, receiptPayload);
-            }
+            if (isBackend()) {
+                google.script.run.withSuccessHandler(r => { finish(); if (r && r.success) { if (typeof showToast === 'function') showToast(r.message || T('da_lap_thanh_cong_phieu_thu', { code, amount: fmt(amount) }), 'success'); ok(); } else if (typeof showToast === 'function') showToast((r && r.message) || T('acct_err_save_receipt'), 'error'); })
+                    .withFailureHandler(() => { finish(); if (typeof showToast === 'function') showToast(T('acct_err_sync_receipt'), 'error'); }).accountingSaveReceipt(payload, getToken());
+            } else { finish(); ok(); if (typeof showToast === 'function') showToast(T('da_lap_thanh_cong_phieu_thu', { code, amount: fmt(amount) }), 'success'); }
         };
 
-        // --- SUB-MODAL 2: LẬP PHIẾU CHI TIỀN MẶT ---
-        window.openCreatePaymentModal = function () {
-            const code = 'PC-2026-' + ('0000' + (paymentsData.length + 1)).slice(-4);
-            const today = new Date().toISOString().split('T')[0];
-            const currentBal = cashBookData.length > 0 ? cashBookData[0].balance : 0;
-
-            if (document.getElementById('paymentFormCode')) document.getElementById('paymentFormCode').value = code;
-            if (document.getElementById('paymentFormDate')) document.getElementById('paymentFormDate').value = today;
-            if (document.getElementById('paymentFormCategory')) document.getElementById('paymentFormCategory').value = 'VENDOR';
-            if (document.getElementById('paymentFormPayee')) document.getElementById('paymentFormPayee').value = '';
-            if (document.getElementById('paymentFormAddress')) document.getElementById('paymentFormAddress').value = '';
-            if (document.getElementById('paymentFormRefPo')) document.getElementById('paymentFormRefPo').value = '';
-            if (document.getElementById('paymentFormReason')) document.getElementById('paymentFormReason').value = 'Thanh toán tiền hàng cho Nhà cung cấp';
-            if (document.getElementById('paymentFormDebit')) document.getElementById('paymentFormDebit').value = '331';
-            if (document.getElementById('paymentFormAmount')) document.getElementById('paymentFormAmount').value = '';
-            if (document.getElementById('paymentFormInWords')) document.getElementById('paymentFormInWords').innerText = 'Không đồng chẵn.';
-            if (document.getElementById('paymentFormApprover')) document.getElementById('paymentFormApprover').value = 'Ban Giám Đốc';
-            if (document.getElementById('paymentFormAttachment')) document.getElementById('paymentFormAttachment').value = '01 Hóa đơn điện tử GTGT hợp lệ';
-            if (document.getElementById('paymentCurrentCashDisplay')) document.getElementById('paymentCurrentCashDisplay').innerText = formatVND(currentBal);
-            if (document.getElementById('paymentUsagePercent')) document.getElementById('paymentUsagePercent').innerText = '0.0%';
-
-            const warnEl = document.getElementById('paymentNegativeWarning');
-            if (warnEl) warnEl.classList.add('hidden');
-
-            openAccountingSubmodal('accountingCreatePaymentSubmodal');
-        };
-
-        // Vendor Presets for Payment
-        window.applyPaymentPreset = function (preset) {
-            const payeeEl = document.getElementById('paymentFormPayee');
-            const addrEl = document.getElementById('paymentFormAddress');
-            const reasonEl = document.getElementById('paymentFormReason');
-            const catEl = document.getElementById('paymentFormCategory');
-            const debitEl = document.getElementById('paymentFormDebit');
-            const refEl = document.getElementById('paymentFormRefPo');
-
-            if (preset === 'VENDOR_PAY' || preset === 'MINH_QUANG' || preset === 'ANCHOR_DAIRY') {
-                if (reasonEl) reasonEl.value = 'Thanh toán tiền hàng cho nhà cung cấp theo đơn nhập';
-                if (catEl) catEl.value = 'VENDOR';
-                if (debitEl) debitEl.value = '331';
-            } else if (preset === 'OPEX_UTILITIES' || preset === 'EVN_ELECTRIC') {
-                if (reasonEl) reasonEl.value = 'Chi tiền điện, nước, internet vận hành cửa hàng';
-                if (catEl) catEl.value = 'OPEX';
-                if (debitEl) debitEl.value = '642';
-            } else if (preset === 'STAFF_ADVANCE' || preset === 'PACKAGING_VN') {
-                if (reasonEl) reasonEl.value = 'Tạm ứng nhân sự đi mua hàng hóa / công tác';
-                if (catEl) catEl.value = 'ADVANCE';
-                if (debitEl) debitEl.value = '141';
-            } else if (preset === 'DEPOSIT_BANK') {
-                if (payeeEl && !payeeEl.value) payeeEl.value = 'Ngân hàng giao dịch';
-                if (reasonEl) reasonEl.value = 'Nộp tiền mặt từ két quỹ vào tài khoản ngân hàng';
-                if (catEl) catEl.value = 'BANK_DEPOSIT';
-                if (debitEl) debitEl.value = '1121';
-            }
-        };
-
-        window.addPaymentQuickAmount = function (amt) {
-            const input = document.getElementById('paymentFormAmount');
-            if (!input) return;
-            const current = parseFloat(input.value) || 0;
-            const newVal = current + amt;
-            input.value = newVal;
-            onPaymentAmountChange(newVal);
-        };
-
-        window.clearPaymentAmount = function () {
-            const input = document.getElementById('paymentFormAmount');
-            if (input) {
-                input.value = '';
-                onPaymentAmountChange(0);
-            }
-        };
-
-        window.onPaymentCategoryChange = function () {
-            const cat = document.getElementById('paymentFormCategory')?.value || 'VENDOR';
-            const debitEl = document.getElementById('paymentFormDebit');
-            const reasonEl = document.getElementById('paymentFormReason');
-
-            if (cat === 'VENDOR') {
-                if (debitEl) debitEl.value = '331';
-                if (reasonEl) reasonEl.value = 'Thanh toán tiền hàng cho Nhà cung cấp';
-            } else if (cat === 'OPEX') {
-                if (debitEl) debitEl.value = '642';
-                if (reasonEl) reasonEl.value = 'Thanh toán chi phí vận hành cửa hàng & điện nước';
-            } else if (cat === 'SELLING') {
-                if (debitEl) debitEl.value = '641';
-                if (reasonEl) reasonEl.value = 'Chi phí bán hàng, bao bì, đóng gói giỏ quà Tết';
-            } else if (cat === 'ADVANCE') {
-                if (debitEl) debitEl.value = '141';
-                if (reasonEl) reasonEl.value = 'Tạm ứng nhân viên đi công tác / mua hàng khẩn cấp';
-            } else if (cat === 'BANK_DEPOSIT') {
-                if (debitEl) debitEl.value = '1121';
-                if (reasonEl) reasonEl.value = 'Nộp tiền mặt từ két vào tài khoản ngân hàng';
-            } else {
-                if (debitEl) debitEl.value = '811';
-                if (reasonEl) reasonEl.value = 'Chi phí khác phát sinh';
-            }
-        };
-
-        window.onPaymentAmountChange = function (val) {
-            const amt = parseFloat(val) || 0;
-            const inWordsEl = document.getElementById('paymentFormInWords');
-            if (inWordsEl) inWordsEl.innerText = docSoTienBangChu(amt);
-
-            // Kiểm soát quỹ âm & hiển thị tỷ lệ
-            const currentBal = cashBookData.length > 0 ? cashBookData[0].balance : 0;
-            const warnEl = document.getElementById('paymentNegativeWarning');
-            const bannerEl = document.getElementById('paymentCashBalanceBanner');
-            const pctEl = document.getElementById('paymentUsagePercent');
-
-            if (pctEl) {
-                const pct = currentBal > 0 ? (Math.round((amt / currentBal) * 1000) / 10) : 0;
-                pctEl.innerText = pct + '%';
-            }
-
-            if (amt > currentBal) {
-                if (warnEl) warnEl.classList.remove('hidden');
-                if (bannerEl) bannerEl.className = 'mx-6 mt-4 p-3 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0';
-            } else {
-                if (warnEl) warnEl.classList.add('hidden');
-                if (bannerEl) bannerEl.className = 'mx-6 mt-4 p-3 rounded-2xl bg-slate-100 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0';
-            }
-        };
+        // === PAYMENT FORM ===
+        function openCreatePaymentModal() {
+            const set = (id, v) => { const n = el(id); if (n) n.value = v; };
+            set('paymentFormCode', `PC-${yr()}-` + ('0000' + (paymentsData.length + 1)).slice(-4));
+            set('paymentFormDate', todayIso()); set('paymentFormCategory', '331'); set('paymentFormPayee', '');
+            set('paymentFormAddress', ''); set('paymentFormRefPo', ''); set('paymentFormReason', '');
+            set('paymentFormDebit', '331'); set('paymentFormCredit', '1111'); set('paymentFormAmount', '');
+            set('paymentFormApprover', actorName()); set('paymentFormAttachment', '');
+            setTxt('paymentFormInWords', T('khong_dong_chan')); setTxt('paymentCurrentCashDisplay', fmt(curCashBal()));
+            onPaymentAmountChange(0); openAccountingSubmodal('accountingCreatePaymentSubmodal');
+        }
+        window.openCreatePaymentModal = openCreatePaymentModal;
+        const PAY_CAT = { VENDOR_PAY: ['331', 'acct_preset_pay_vendor'], VENDOR: ['331', 'acct_preset_pay_vendor'], '331': ['331', 'acct_preset_pay_vendor'], OPEX_UTILITIES: ['6422', 'acct_preset_pay_opex'], OPEX: ['6422', 'acct_preset_pay_opex'], '642': ['6422', 'acct_preset_pay_opex'], '6422': ['6422', 'acct_preset_pay_opex'], STAFF_ADVANCE: ['141', 'acct_preset_pay_adv'], ADVANCE: ['141', 'acct_preset_pay_adv'], '141': ['141', 'acct_preset_pay_adv'], DEPOSIT_BANK: ['1121', 'acct_preset_pay_bank'], BANK_DEPOSIT: ['1121', 'acct_preset_pay_bank'], '1121': ['1121', 'acct_preset_pay_bank'] };
+        window.applyPaymentPreset = (p) => { const cfg = PAY_CAT[p]; if (!cfg) return; if (el('paymentFormCategory')) el('paymentFormCategory').value = cfg[0] === '6422' ? '6422' : cfg[0]; if (el('paymentFormDebit')) el('paymentFormDebit').value = cfg[0]; if (el('paymentFormReason')) el('paymentFormReason').value = T(cfg[1]); };
+        window.onPaymentCategoryChange = () => { const c = (el('paymentFormCategory') && el('paymentFormCategory').value) || '331'; if (el('paymentFormDebit')) el('paymentFormDebit').value = c === '641' ? '641' : (PAY_CAT[c] ? PAY_CAT[c][0] : '811'); };
+        window.addPaymentQuickAmount = (a) => { const i = el('paymentFormAmount'); if (!i) return; const v = (parseFloat(i.value) || 0) + a; i.value = v; onPaymentAmountChange(v); };
+        window.clearPaymentAmount = () => { const i = el('paymentFormAmount'); if (i) { i.value = ''; onPaymentAmountChange(0); } };
+        function onPaymentAmountChange(v) {
+            const amt = parseFloat(v) || 0, bal = curCashBal();
+            setTxt('paymentFormInWords', docSoTienBangChu(amt));
+            const pct = bal > 0 ? Math.min(100, Math.round((amt / bal) * 1000) / 10) : (amt > 0 ? 100 : 0);
+            setTxt('paymentUsagePercent', pct + '%');
+            if (el('paymentUsageGauge')) el('paymentUsageGauge').style.width = pct + '%';
+            el('paymentNegativeWarning')?.classList.toggle('hidden', amt <= bal);
+            if (el('paymentCashBalanceBanner')) el('paymentCashBalanceBanner').className = (amt > bal ? 'bg-rose-50 border border-rose-300' : 'bg-slate-50 border border-slate-200') + ' rounded-xl p-2.5 flex items-center justify-between flex-wrap gap-2';
+        }
+        window.onPaymentAmountChange = onPaymentAmountChange;
 
         window.submitCreatePaymentForm = function () {
-            const code = document.getElementById('paymentFormCode')?.value || ('PC-2026-' + Date.now().toString().slice(-4));
-            const date = document.getElementById('paymentFormDate')?.value || new Date().toISOString().split('T')[0];
-            const payee = (document.getElementById('paymentFormPayee')?.value || '').trim();
-            const address = (document.getElementById('paymentFormAddress')?.value || '').trim();
-            const refPo = (document.getElementById('paymentFormRefPo')?.value || '').trim();
-            const reason = (document.getElementById('paymentFormReason')?.value || '').trim();
-            const debitAcc = document.getElementById('paymentFormDebit')?.value || '331';
-            const amount = parseFloat(document.getElementById('paymentFormAmount')?.value) || 0;
-            const approver = (document.getElementById('paymentFormApprover')?.value || 'Ban Giám Đốc').trim();
-            const attachment = (document.getElementById('paymentFormAttachment')?.value || '').trim();
-            const printAfter = document.getElementById('paymentPrintAfterSave')?.checked;
-
-            if (!payee) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_ten_nguoi_nhan') : 'Vui lòng nhập họ tên người hoặc đơn vị nhận tiền!');
-                document.getElementById('paymentFormPayee')?.focus();
-                return;
-            }
-            if (amount <= 0) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_so_tien_hop_le') : 'Vui lòng nhập số tiền chi hợp lệ (lớn hơn 0 ₫)!');
-                document.getElementById('paymentFormAmount')?.focus();
-                return;
-            }
-
-            const currentBal = cashBookData.length > 0 ? cashBookData[0].balance : 0;
-            if (amount > currentBal) {
-                const warnQuyAm = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('canh_bao_quy_am', { amount: formatVND(amount), balance: formatVND(currentBal) }) : `⚠️ CẢNH BÁO QUỸ ÂM:
-Số tiền chi (${formatVND(amount)}) vượt quá số dư quỹ tiền mặt hiện tại (${formatVND(currentBal)}).
-Bạn có chắc chắn muốn xuất quỹ phê duyệt chi không?`;
-            const proceed = confirm(warnQuyAm);
-                if (!proceed) return;
-            }
-
-            const paymentPayload = {
-                code: code,
-                date: date,
-                payee: payee,
-                address: address,
-                po: refPo,
-                reason: reason || 'Chi tiền mặt',
-                amount: amount,
-                account: `Nợ ${debitAcc} / Có 1111`,
-                debitAccount: debitAcc,
-                approver: approver,
-                attachment: attachment,
-                status: 'Đã xuất quỹ',
-                statusClass: 'bg-rose-50 text-rose-700'
+            const val = (id) => (el(id) && el(id).value || '').trim();
+            const code = val('paymentFormCode') || `PC-${yr()}-${Date.now().toString().slice(-4)}`;
+            const date = val('paymentFormDate') || todayIso(), branch = val('paymentFormBranch') || defBranch();
+            const payee = val('paymentFormPayee'), amount = parseFloat(val('paymentFormAmount')) || 0;
+            const debitAcc = val('paymentFormDebit') || '331', creditAcc = val('paymentFormCredit') || '1111';
+            const reason = val('paymentFormReason') || T('acct_default_pay_reason'), approver = val('paymentFormApprover') || actorName();
+            const printAfter = el('paymentPrintAfterSave')?.checked;
+            if (!payee) { alert(T('vui_long_nhap_ten_nguoi_nhan')); el('paymentFormPayee')?.focus(); return; }
+            if (amount <= 0) { alert(T('vui_long_nhap_so_tien_hop_le')); el('paymentFormAmount')?.focus(); return; }
+            const bal = curCashBal();
+            if (amount > bal && !confirm(T('canh_bao_quy_am', { amount: fmt(amount), balance: fmt(bal) }))) return;
+            const payload = { code, date, branch, payee, address: val('paymentFormAddress'), po: val('paymentFormRefPo'), reason, amount, account: `N\u1ee3 ${debitAcc} / C\u00f3 ${creditAcc}`, debitAccount: debitAcc, creditAccount: creditAcc, approver, attachment: val('paymentFormAttachment'), status: 'Đã xuất quỹ', statusClass: 'bg-rose-50 text-rose-700' };
+            const finish = beginAction('btnSubmitPayment', 'accounting-payment-save', '...'); if (!finish) return;
+            const ok = () => {
+                closeAccountingSubmodal('accountingCreatePaymentSubmodal');
+                if (isBackend()) { loadPaymentsData(); loadCashBookData(); loadAccountingOverviewData(); }
+                else {
+                    paymentsData.unshift(payload);
+                    cashBookData.push({ id: Date.now(), date, code, desc: payee + ': ' + reason, account: debitAcc, receipt: 0, payment: amount, balance: curCashBal() - amount, staff: approver, branch });
+                    recalculateCashBookFromItems(); updatePaymentsKpis(); renderPaymentsTable(paymentsData); renderCashBookTable(cashBookData); notifyMob();
+                }
+                if (printAfter) printVoucherPreview(code, payload);
             };
-
-            const finishAction = beginAccountingAction('btnSubmitPayment', 'accounting-payment-save', 'Đang ghi sổ...');
-            if (!finishAction) return;
-            const backendMode = isAccountingBackendMode();
-
-            // Lưu backend
-            if (backendMode) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        finishAction();
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message || `Đã lập thành công Phiếu Chi ${code} (${formatVND(amount)})!`, 'success');
-                        } else if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể lưu phiếu chi lên hệ thống.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        finishAction();
-                        console.warn('[Accounting] Failed saving payment:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ phiếu chi lên hệ thống.', 'error');
-                    })
-                    .accountingSavePayment(paymentPayload, token);
-            } else {
-                finishAction();
-            }
-
-            // Đồng bộ dữ liệu giao diện tức thời
-            paymentsData.unshift(paymentPayload);
-
-            // Đồng thời ghi nhận vào Sổ Quỹ Tiền Mặt (TK 1111)
-            cashBookData.unshift({
-                id: Date.now(),
-                date: date,
-                code: code,
-                desc: payee + ': ' + (reason || 'Chi tiền mặt'),
-                account: debitAcc,
-                receipt: 0,
-                payment: amount,
-                balance: currentBal - amount,
-                staff: approver,
-                branch: 'Hà Nội'
-            });
-
-            recalculateCashBookFromItems();
-            updatePaymentsKpis();
-            renderPaymentsTable(paymentsData);
-            renderCashBookTable(cashBookData);
-
-            closeAccountingSubmodal('accountingCreatePaymentSubmodal');
-            if (!backendMode && typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_lap_thanh_cong_phieu_chi', { code, amount: formatVND(amount) }) : `Đã lập thành công Phiếu Chi ${code} (${formatVND(amount)})!`, 'success');
-            }
-
-            if (printAfter) {
-                printVoucherPreview(code, paymentPayload);
-            }
+            if (isBackend()) {
+                google.script.run.withSuccessHandler(r => { finish(); if (r && r.success) { if (typeof showToast === 'function') showToast(r.message || T('da_lap_thanh_cong_phieu_chi', { code, amount: fmt(amount) }), 'success'); ok(); } else if (typeof showToast === 'function') showToast((r && r.message) || T('acct_err_save_payment'), 'error'); })
+                    .withFailureHandler(() => { finish(); if (typeof showToast === 'function') showToast(T('acct_err_sync_payment'), 'error'); }).accountingSavePayment(payload, getToken());
+            } else { finish(); ok(); if (typeof showToast === 'function') showToast(T('da_lap_thanh_cong_phieu_chi', { code, amount: fmt(amount) }), 'success'); }
         };
 
-        // --- SUB-MODAL 3: ĐỐI SOÁT CA BÁN HÀNG & BẢNG KÊ MỆNH GIÁ ---
+        // === SHIFT RECONCILIATION ===
         window.openCreateShiftReconcileModal = function () {
-            const shiftCode = 'CA-' + new Date().toISOString().split('T')[0].replace(/-/g, '') + '-01';
-            const today = new Date().toISOString().split('T')[0];
-            const currentStaff = (window.CURRENT_USER && (window.CURRENT_USER.fullname || window.CURRENT_USER.name)) || sessionStorage.getItem('username') || '';
-
-            if (document.getElementById('shiftFormCode')) document.getElementById('shiftFormCode').value = shiftCode;
-            if (document.getElementById('shiftFormName')) document.getElementById('shiftFormName').value = 'Ca Sáng (07:00 - 15:00)';
-            if (document.getElementById('shiftFormStaff')) document.getElementById('shiftFormStaff').value = currentStaff;
-            if (document.getElementById('shiftFormReceiver')) document.getElementById('shiftFormReceiver').value = '';
-
-            if (document.getElementById('shiftOpeningFloat')) document.getElementById('shiftOpeningFloat').value = 0;
-            if (document.getElementById('shiftPosCash')) document.getElementById('shiftPosCash').value = 0;
-            if (document.getElementById('shiftPosQr')) document.getElementById('shiftPosQr').value = 0;
-            if (document.getElementById('shiftPosCard')) document.getElementById('shiftPosCard').value = 0;
-            if (document.getElementById('shiftExpense')) document.getElementById('shiftExpense').value = 0;
-
-            // Khởi tạo bảng kiểm kê mệnh giá
-            initShiftDenominationTable();
-            calculateShiftTotals();
-
-            openAccountingSubmodal('accountingCreateShiftSubmodal');
+            const set = (id, v) => { const n = el(id); if (n) n.value = v; };
+            set('shiftFormCode', 'CA-' + todayIso().replace(/-/g, '') + '-' + ('00' + (shiftReconcileData.length + 1)).slice(-2));
+            set('shiftFormName', 'Ca Sáng (07:00 - 15:00)'); set('shiftFormStaff', actorName()); set('shiftFormReceiver', '');
+            ['shiftOpeningFloat', 'shiftPosCash', 'shiftPosQr', 'shiftPosCard', 'shiftExpense'].forEach(id => set(id, 0));
+            initShiftDenominationTable(); calculateShiftTotals(); openAccountingSubmodal('accountingCreateShiftSubmodal');
         };
 
-        // Live sync from POS localStorage / orders
         window.syncLivePosShiftData = function () {
-            try {
-                const history = JSON.parse(localStorage.getItem('pos_invoice_history')) || [];
-                const todayStr = new Date().toISOString().split('T')[0];
-                let todayCash = 0;
-                let todayQr = 0;
-                let todayCard = 0;
-                let invoiceCount = 0;
-
-                history.forEach(inv => {
-                    const invDate = String(inv.date || inv.timestamp || '');
-                    if (invDate.includes(todayStr)) {
-                        invoiceCount++;
-                        const amt = Number(inv.total || inv.grandTotal || inv.amount) || 0;
-                        const method = String(inv.paymentMethod || inv.method || '').toUpperCase();
-                        if (method.includes('QR') || method.includes('VIETQR') || method.includes('TRANSFER')) {
-                            todayQr += amt;
-                        } else if (method.includes('CARD') || method.includes('THE')) {
-                            todayCard += amt;
-                        } else {
-                            todayCash += amt;
-                        }
-                    }
-                });
-
-                if (todayCash > 0 || todayQr > 0) {
-                    if (document.getElementById('shiftPosCash')) document.getElementById('shiftPosCash').value = todayCash;
-                    if (document.getElementById('shiftPosQr')) document.getElementById('shiftPosQr').value = todayQr;
-                    if (document.getElementById('shiftPosCard')) document.getElementById('shiftPosCard').value = todayCard;
-                    calculateShiftTotals();
-                    if (typeof showToast === 'function') {
-                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_dong_bo_hoa_don_pos', { invoiceCount }) : `Đã đồng bộ ${invoiceCount} hóa đơn hôm nay từ máy POS!`, 'success');
-                    }
-                } else {
-                    if (typeof showToast === 'function') {
-                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_quet_may_pos_so_lieu_chuan') : 'Đã quét máy POS: Sử dụng số liệu tiêu chuẩn ca sáng!', 'info');
-                    }
-                }
-            } catch (e) {
-                console.warn('[Accounting] Could not parse POS invoice history:', e);
-            }
-        };
-
-        function initShiftDenominationTable() {
-            // Khởi tạo bảng kiểm kê mệnh giá trống (0 tờ) sẵn sàng cho kiểm đếm thực tế
-            shiftDenomCounts = {
-                500000: 0,
-                200000: 0,
-                100000: 0,
-                50000: 0,
-                20000: 0,
-                10000: 0,
-                5000: 0,
-                2000: 0,
-                1000: 0
+            const dStr = todayIso(), br = (el('shiftFormBranch') && el('shiftFormBranch').value) || 'ALL';
+            const applyPos = (c, q, cd, ex, cnt, msg) => {
+                if (el('shiftPosCash')) el('shiftPosCash').value = c; if (el('shiftPosQr')) el('shiftPosQr').value = q;
+                if (el('shiftPosCard')) el('shiftPosCard').value = cd; if (el('shiftExpense') && ex !== undefined) el('shiftExpense').value = ex;
+                calculateShiftTotals();
+                if (typeof showToast === 'function') showToast(msg || T(cnt > 0 ? 'da_dong_bo_hoa_don_pos' : 'acct_pos_no_orders', { invoiceCount: cnt }), cnt > 0 ? 'success' : 'info');
             };
+            if (isBackend()) {
+                google.script.run.withSuccessHandler(r => { if (r && r.success && r.data) applyPos(Number(r.data.cashRevenue) || 0, Number(r.data.qrRevenue) || 0, Number(r.data.cardRevenue) || 0, Number(r.data.paymentExpenses) || 0, r.data.orderCount || 0, r.message); else if (typeof showToast === 'function') showToast((r && r.message) || T('acct_pos_no_orders'), 'info'); })
+                    .withFailureHandler(() => syncLocalPos(dStr)).accountingGetLivePosShiftSummary({ date: dStr, branch: br }, getToken());
+                return;
+            }
+            syncLocalPos(dStr);
+            function syncLocalPos(ds) {
+                try {
+                    const list = JSON.parse(localStorage.getItem('pos_invoice_history') || '[]') || [];
+                    let c = 0, q = 0, cd = 0, cnt = 0;
+                    list.forEach(inv => { if (!ds || String(inv.date || inv.timestamp || '').includes(ds)) { cnt++; const a = Number(inv.total || inv.grandTotal || inv.amount) || 0, m = String(inv.paymentMethod || inv.method || '').toUpperCase(); if (/QR|TRANSFER/.test(m)) q += a; else if (/CARD|THE/.test(m)) cd += a; else c += a; } });
+                    applyPos(c, q, cd, undefined, cnt);
+                } catch (e) { }
+            }
+        };
 
-            renderDenominationsTable();
-        }
-
+        function initShiftDenominationTable() { shiftDenomCounts = {}; DENOMINATIONS.forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); }
         function renderDenominationsTable() {
-            const tbody = document.getElementById('shiftDenominationTableBody');
-            if (!tbody) return;
-
-            tbody.innerHTML = DENOMINATIONS.map(d => {
-                const count = shiftDenomCounts[d] || 0;
-                const total = d * count;
-                return `
-                    <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                        <td class="p-2 font-mono font-bold text-slate-800 text-center">${formatVND(d)}</td>
-                        <td class="p-2 text-center">
-                            <div class="flex items-center justify-center gap-1">
-                                <button type="button" onclick="onDenomStepper(${d}, -1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center transition cursor-pointer">-</button>
-                                <input type="number" min="0" value="${count}" oninput="onDenomQtyChange(${d}, this.value)"
-                                    class="w-14 px-1 py-1 text-center font-mono font-bold border border-slate-200 rounded-lg outline-none focus:border-emerald-600 bg-white">
-                                <button type="button" onclick="onDenomStepper(${d}, 1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center transition cursor-pointer">+</button>
-                                <button type="button" onclick="onDenomStepper(${d}, 5)" class="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10px] cursor-pointer">+5</button>
-                                <button type="button" onclick="onDenomStepper(${d}, 10)" class="px-1.5 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-[10px] cursor-pointer">+10</button>
-                            </div>
-                        </td>
-                        <td class="p-2 text-right font-mono font-black text-emerald-700" id="denomSubtotal_${d}">${formatVND(total)}</td>
-                    </tr>
-                `;
-            }).join('');
+            const tb = el('shiftDenominationTableBody'); if (!tb) return;
+            tb.innerHTML = DENOMINATIONS.map(d => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="p-2 font-mono font-bold text-slate-800 text-center">${fmt(d)}</td><td class="p-2 text-center"><div class="flex items-center justify-center gap-1"><button type="button" onclick="onDenomStepper(${d}, -1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">-</button><input type="number" min="0" value="${shiftDenomCounts[d] || 0}" oninput="onDenomQtyChange(${d}, this.value)" class="w-14 px-1 py-1 text-center font-mono font-bold border border-slate-200 rounded-lg outline-none focus:border-emerald-600 bg-white"><button type="button" onclick="onDenomStepper(${d}, 1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">+</button><button type="button" onclick="onDenomStepper(${d}, 5)" class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">+5</button><button type="button" onclick="onDenomStepper(${d}, 10)" class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">+10</button></div></td><td class="p-2 text-right font-mono font-black text-emerald-700 tabular-nums" id="denomSubtotal_${d}">${fmt(d * (shiftDenomCounts[d] || 0))}</td></tr>`).join('');
         }
+        window.onDenomStepper = (d, delta) => { shiftDenomCounts[d] = Math.max(0, (shiftDenomCounts[d] || 0) + delta); renderDenominationsTable(); calculateShiftTotals(); };
+        window.onDenomQtyChange = (d, qty) => { shiftDenomCounts[d] = Math.max(0, parseInt(qty, 10) || 0); setTxt(`denomSubtotal_${d}`, fmt(d * shiftDenomCounts[d])); calculateShiftTotals(); };
+        window.resetShiftDenominations = () => { DENOMINATIONS.forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); calculateShiftTotals(); };
 
-        window.onDenomStepper = function (denom, delta) {
-            const current = shiftDenomCounts[denom] || 0;
-            const updated = Math.max(0, current + delta);
-            shiftDenomCounts[denom] = updated;
-            renderDenominationsTable();
-            calculateShiftTotals();
-        };
-
-        window.onDenomQtyChange = function (denom, qty) {
-            shiftDenomCounts[denom] = Math.max(0, parseInt(qty) || 0);
-            const subtotalEl = document.getElementById(`denomSubtotal_${denom}`);
-            if (subtotalEl) subtotalEl.innerText = formatVND(denom * (shiftDenomCounts[denom] || 0));
-            calculateShiftTotals();
-        };
-
-        window.resetShiftDenominations = function () {
-            DENOMINATIONS.forEach(d => shiftDenomCounts[d] = 0);
-            renderDenominationsTable();
-            calculateShiftTotals();
-        };
-
-        window.calculateShiftTotals = function () {
-            // 1. Tính tiền mặt thực đếm
-            let actualCash = 0;
-            DENOMINATIONS.forEach(d => {
-                actualCash += d * (shiftDenomCounts[d] || 0);
-            });
-
-            // 2. Lấy số liệu POS
-            const openingFloat = parseFloat(document.getElementById('shiftOpeningFloat')?.value) || 0;
-            const posCash = parseFloat(document.getElementById('shiftPosCash')?.value) || 0;
-            const posQr = parseFloat(document.getElementById('shiftPosQr')?.value) || 0;
-            const posCard = parseFloat(document.getElementById('shiftPosCard')?.value) || 0;
-            const shiftExpense = parseFloat(document.getElementById('shiftExpense')?.value) || 0;
-
-            const totalPosRev = posCash + posQr + posCard;
-            const expectedCash = openingFloat + posCash - shiftExpense;
-            const variance = actualCash - expectedCash;
-
-            // 3. Render lên giao diện
-            if (document.getElementById('shiftActualCashDisplay')) document.getElementById('shiftActualCashDisplay').innerText = formatVND(actualCash);
-            if (document.getElementById('shiftTotalPosRevDisplay')) document.getElementById('shiftTotalPosRevDisplay').innerText = formatVND(totalPosRev);
-            if (document.getElementById('shiftExpectedCashDisplay')) document.getElementById('shiftExpectedCashDisplay').innerText = formatVND(expectedCash);
-
-            const varEl = document.getElementById('shiftVarianceDisplay');
-            const hintEl = document.getElementById('shiftAccountingHint');
-
-            if (varEl) {
-                if (variance === 0) {
-                    varEl.className = 'font-black font-mono text-sm text-emerald-700';
-                    varEl.innerText = '0 ₫ (Khớp 100%)';
-                } else if (variance > 0) {
-                    varEl.className = 'font-black font-mono text-sm text-amber-600';
-                    varEl.innerText = `+${formatVND(variance)} (Thừa quỹ ca)`;
-                } else {
-                    varEl.className = 'font-black font-mono text-sm text-rose-600';
-                    varEl.innerText = `${formatVND(variance)} (Thiếu quỹ ca)`;
-                }
+        function calculateShiftTotals() {
+            const actual = DENOMINATIONS.reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
+            const num = (id) => parseFloat(el(id)?.value) || 0;
+            const totalRev = num('shiftPosCash') + num('shiftPosQr') + num('shiftPosCard');
+            const expected = num('shiftOpeningFloat') + num('shiftPosCash') - num('shiftExpense');
+            const variance = actual - expected;
+            setTxt('shiftActualCashDisplay', fmt(actual)); setTxt('shiftTotalPosRevDisplay', fmt(totalRev)); setTxt('shiftExpectedCashDisplay', fmt(expected));
+            const vEl = el('shiftVarianceDisplay'), hEl = el('shiftAccountingHint');
+            if (vEl) {
+                vEl.className = 'px-2.5 py-0.5 rounded-full font-extrabold text-xs tabular-nums ' + (variance === 0 ? 'bg-emerald-100 text-emerald-700' : (variance > 0 ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700'));
+                vEl.innerText = variance === 0 ? T('acct_shift_matched_zero') : ((variance > 0 ? '+' : '') + fmt(variance));
             }
-
-            if (hintEl) {
-                if (variance === 0) {
-                    hintEl.className = 'p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900';
-                    hintEl.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i> <strong>Định khoản chuẩn:</strong> Tiền mặt bàn giao khớp 100% doanh thu.`;
-                } else if (variance > 0) {
-                    hintEl.className = 'p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900';
-                    hintEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i> <strong>Thừa tiền ca (+${formatVND(variance)}):</strong> Định khoản Nợ TK 1111 / Có TK 3388 (Phải trả, phải nộp khác - chờ xử lý).`;
-                } else {
-                    hintEl.className = 'p-3 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-900';
-                    hintEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-600 mr-1"></i> <strong>Thiếu tiền ca (${formatVND(variance)}):</strong> Định khoản Nợ TK 1388 (Phải thu khác - Thu ngân bồi hoàn) / Có TK 1111.`;
-                }
+            if (hEl) {
+                hEl.className = 'p-3 border rounded-xl text-xs font-medium ' + (variance === 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : (variance > 0 ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-rose-50 border-rose-200 text-rose-900'));
+                hEl.innerHTML = variance === 0 ? `<i class="fa-solid fa-circle-check text-emerald-600 mr-1"></i><strong>${esc(T('dinh_khoan_chuan'))}</strong> ${esc(T('acct_shift_hint_match'))}` : (variance > 0 ? `<i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i><strong>+${esc(fmt(variance))}:</strong> ${esc(T('acct_shift_hint_surplus'))}` : `<i class="fa-solid fa-triangle-exclamation text-rose-600 mr-1"></i><strong>${esc(fmt(variance))}:</strong> ${esc(T('acct_shift_hint_shortage'))}`);
             }
-        };
+        }
+        window.calculateShiftTotals = calculateShiftTotals;
 
         window.submitCreateShiftForm = function () {
-            const shiftCode = document.getElementById('shiftFormCode')?.value || ('CA-' + Date.now().toString().slice(-6));
-            const shiftName = document.getElementById('shiftFormName')?.value || 'Ca Sáng';
-            const staff = document.getElementById('shiftFormStaff')?.value || 'Thu ngân ca';
-            const today = new Date().toISOString().split('T')[0];
-
-            let actualCash = 0;
-            DENOMINATIONS.forEach(d => {
-                actualCash += d * (shiftDenomCounts[d] || 0);
-            });
-
-            const openingFloat = parseFloat(document.getElementById('shiftOpeningFloat')?.value) || 0;
-            const posCash = parseFloat(document.getElementById('shiftPosCash')?.value) || 0;
-            const posQr = parseFloat(document.getElementById('shiftPosQr')?.value) || 0;
-            const posCard = parseFloat(document.getElementById('shiftPosCard')?.value) || 0;
-            const shiftExpense = parseFloat(document.getElementById('shiftExpense')?.value) || 0;
-            const totalPosRev = posCash + posQr + posCard;
-            const expectedCash = openingFloat + posCash - shiftExpense;
-            const variance = actualCash - expectedCash;
-
-            const shiftPayload = {
-                code: shiftCode,
-                shift: shiftName,
-                date: today,
-                staff: staff,
-                posRev: totalPosRev,
-                cash: actualCash,
-                qr: posQr,
-                card: posCard,
-                variance: variance,
-                status: variance === 0 ? 'Đã khóa ca (Khớp 100%)' : (variance > 0 ? `Thừa +${formatVND(variance)}` : `Thiếu ${formatVND(variance)}`),
-                statusClass: variance === 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-            };
-
-            const autoReceipt = document.getElementById('shiftAutoReceiptCheckbox')?.checked;
-            const saveAutoReceipt = autoReceipt && actualCash > 0;
-            const backendMode = isAccountingBackendMode();
-            const finishAction = beginAccountingAction('btnSubmitShiftReconciliation', 'accounting-shift-reconcile', 'Đang khóa ca...');
-            if (!finishAction) return;
-            let pendingWrites = backendMode ? (saveAutoReceipt ? 2 : 1) : 0;
-            const completeWrite = () => {
-                pendingWrites--;
-                if (pendingWrites === 0) finishAction();
-            };
-
-            // Lưu backend
-            if (backendMode) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        completeWrite();
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message || `Đã khóa thành công ${shiftCode} và đối soát doanh số ca!`, 'success');
-                        } else if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể lưu biên bản đối soát ca lên hệ thống.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        completeWrite();
-                        console.warn('[Accounting] Failed saving shift reconciliation:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ biên bản đối soát ca lên hệ thống.', 'error');
-                    })
-                    .accountingSaveShiftReconciliation(shiftPayload, token);
-            }
-
-            shiftReconcileData.unshift(shiftPayload);
-
-            // Kiểm tra tùy chọn tự động lập Phiếu Thu nộp Két Chính
-            if (saveAutoReceipt) {
-                const ptCode = 'PT-2026-' + ('0000' + (receiptsData.length + 1)).slice(-4);
-                const receiptPayload = {
-                    code: ptCode,
-                    date: today,
-                    payer: staff + ' (Thu ngân nộp tiền ca)',
-                    reason: `Thu tiền bán lẻ POS ${shiftName} nộp vào két chính (Biên bản ${shiftCode})`,
-                    amount: actualCash,
-                    account: 'Nợ 1111 / Có 5111',
-                    status: 'Đã ghi sổ',
-                    statusClass: 'bg-emerald-50 text-emerald-700'
-                };
-                receiptsData.unshift(receiptPayload);
-
-                // Lưu phiếu thu nộp két vào Google Sheets (Receipts & CashBook)
-                if (isAccountingBackendMode()) {
-                    const token = getAccountingSessionToken();
-                    google.script.run
-                        .withSuccessHandler(completeWrite)
-                        .withFailureHandler(err => {
-                            completeWrite();
-                            console.warn('[Accounting] Failed saving auto receipt to Google Sheets:', err);
-                            if (typeof showToast === 'function') showToast('Đã khóa ca nhưng không thể đồng bộ phiếu thu tự động.', 'error');
-                        })
-                        .accountingSaveReceipt(receiptPayload, token);
+            const val = (id) => (el(id) && el(id).value || '').trim();
+            const td = todayIso(), shiftCode = val('shiftFormCode') || ('CA-' + Date.now().toString().slice(-6));
+            const shiftName = val('shiftFormName') || 'Ca Sáng', branch = val('shiftFormBranch') || defBranch();
+            const staff = val('shiftFormStaff') || actorName(), receiver = val('shiftFormReceiver');
+            if (!staff) { alert(T('acct_err_missing_cashier')); el('shiftFormStaff')?.focus(); return; }
+            const actual = DENOMINATIONS.reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
+            const num = (id) => parseFloat(el(id)?.value) || 0;
+            const posCash = num('shiftPosCash'), posQr = num('shiftPosQr'), posCard = num('shiftPosCard');
+            const totalRev = posCash + posQr + posCard, variance = actual - (num('shiftOpeningFloat') + posCash - num('shiftExpense'));
+            const payload = { code: shiftCode, shift: shiftName, date: td, branch, staff, receiver, posRev: totalRev, cash: actual, qr: posQr, card: posCard, variance, status: variance === 0 ? 'Đã khóa ca (Khớp 100%)' : `${variance > 0 ? '+' : ''}${fmt(variance)}`, statusClass: variance === 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700' };
+            const saveRec = el('shiftAutoReceiptCheckbox')?.checked && actual > 0;
+            const finish = beginAction('btnSubmitShiftReconciliation', 'accounting-shift-reconcile', '...'); if (!finish) return;
+            const ptCode = `PT-${yr()}-` + ('0000' + (receiptsData.length + 1)).slice(-4);
+            const autoRec = { code: ptCode, date: td, branch, payer: staff, reason: `${shiftName} (${shiftCode})`, amount: actual, account: 'N\u1ee3 1111 / C\u00f3 5111', creditAccount: '5111', status: 'Đã ghi sổ', statusClass: 'bg-emerald-50 text-emerald-700' };
+            const ok = () => {
+                closeAccountingSubmodal('accountingCreateShiftSubmodal');
+                if (isBackend()) { loadShiftReconcileData(); if (saveRec) { loadReceiptsData(); loadCashBookData(); } loadAccountingOverviewData(); }
+                else {
+                    shiftReconcileData.unshift(payload);
+                    if (saveRec) {
+                        receiptsData.unshift(autoRec);
+                        cashBookData.push({ id: Date.now(), date: td, code: ptCode, desc: autoRec.reason, account: '5111', receipt: actual, payment: 0, balance: curCashBal() + actual, staff, branch });
+                        recalculateCashBookFromItems(); updateReceiptsKpis(); renderReceiptsTable(receiptsData); renderCashBookTable(cashBookData);
+                    }
+                    updateShiftKpis(); renderShiftTable(shiftReconcileData); notifyMob();
                 }
-
-                // Đồng bộ Sổ Quỹ
-                const currentBal = cashBookData.length > 0 ? cashBookData[0].balance : 0;
-                cashBookData.unshift({
-                    id: Date.now(),
-                    date: today,
-                    code: ptCode,
-                    desc: receiptPayload.reason,
-                    account: '5111',
-                    receipt: actualCash,
-                    payment: 0,
-                    balance: currentBal + actualCash,
-                    staff: staff,
-                    branch: 'Hà Nội'
-                });
-
-                recalculateCashBookFromItems();
-                updateReceiptsKpis();
-                renderReceiptsTable(receiptsData);
-                renderCashBookTable(cashBookData);
-            }
-
-            updateShiftKpis();
-            renderShiftTable(shiftReconcileData);
-
-            closeAccountingSubmodal('accountingCreateShiftSubmodal');
-            if (!backendMode && typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_khoa_thanh_cong_ca', { shiftCode }) : `Đã khóa thành công ${shiftCode} và đối soát doanh số ca!`, 'success');
-            }
-            if (!backendMode) finishAction();
+            };
+            if (isBackend()) {
+                let pending = saveRec ? 2 : 1, errFlag = false;
+                const step = () => { if (--pending <= 0) { finish(); if (!errFlag) ok(); } };
+                google.script.run.withSuccessHandler(r => { if (r && r.success) { if (typeof showToast === 'function') showToast(r.message || T('da_khoa_thanh_cong_ca', { shiftCode }), 'success'); } else { errFlag = true; if (typeof showToast === 'function') showToast((r && r.message) || T('acct_err_save_shift'), 'error'); } step(); })
+                    .withFailureHandler(() => { errFlag = true; if (typeof showToast === 'function') showToast(T('acct_err_sync_shift'), 'error'); step(); }).accountingSaveShiftReconciliation(payload, getToken());
+                if (saveRec) google.script.run.withSuccessHandler(step).withFailureHandler(step).accountingSaveReceipt(autoRec, getToken());
+            } else { finish(); ok(); if (typeof showToast === 'function') showToast(T('da_khoa_thanh_cong_ca', { shiftCode }), 'success'); }
         };
 
-        // --- SUB-MODAL 4: THÊM GIAO DỊCH NGÂN HÀNG & ĐỐI SOÁT VIETQR ---
+        // === BANK STATEMENT FORM ===
         window.openCreateBankTransModal = function () {
-            const ref = 'FT' + Date.now().toString().slice(-10);
-            if (document.getElementById('bankFormRef')) document.getElementById('bankFormRef').value = ref;
-            if (document.getElementById('bankFormAmount')) document.getElementById('bankFormAmount').value = '';
-            if (document.getElementById('bankFormContent')) document.getElementById('bankFormContent').value = '';
-            if (document.getElementById('bankFormInvoice')) document.getElementById('bankFormInvoice').value = '';
-
-            const badge = document.getElementById('bankMatchBadge');
-            if (badge) badge.classList.add('hidden');
-
+            const set = (id, v) => { const n = el(id); if (n) n.value = v; };
+            const firstB = accountingContext.bankAccounts && accountingContext.bankAccounts[0];
+            set('bankFormRef', 'FT' + Date.now().toString().slice(-10));
+            set('bankFormAccount', firstB ? (firstB.label || firstB.bankName) : '');
+            set('bankFormAmount', ''); set('bankFormContent', ''); set('bankFormInvoice', ''); set('bankFormStatus', 'Chưa đối soát');
+            el('bankMatchBadge')?.classList.add('hidden');
             openAccountingSubmodal('accountingCreateBankTransSubmodal');
         };
-
-        // Smart Syntax Auto-Matcher
         window.onBankContentInput = function (text) {
-            const invoiceInput = document.getElementById('bankFormInvoice');
-            const statusSelect = document.getElementById('bankFormStatus');
-            const badge = document.getElementById('bankMatchBadge');
-            if (!invoiceInput) return;
-
-            // Search for pattern: DH-..., POS-..., CA-..., PO-...
-            const match = text.match(/(DH-\d+|POS-[\w-]+|CA-[\w-]+|PO-\d+|BL-[\w-]+)/i);
-            if (match && match[1]) {
-                invoiceInput.value = match[1].toUpperCase();
-                if (statusSelect) statusSelect.value = 'Đã khớp (100%)';
-                if (badge) badge.classList.remove('hidden');
-            } else {
-                if (badge) badge.classList.add('hidden');
-            }
+            const inv = el('bankFormInvoice'), st = el('bankFormStatus'), badge = el('bankMatchBadge'); if (!inv) return;
+            const m = String(text || '').match(/(DH-[\w-]+|SO-[\w-]+|POS-[\w-]+|CA-[\w-]+|PO-[\w-]+|BL-[\w-]+)/i);
+            if (m && m[1]) { inv.value = m[1].toUpperCase(); if (st) st.value = 'Khớp 100% CSDL'; badge?.classList.remove('hidden'); }
+            else badge?.classList.add('hidden');
         };
-
-        window.simulateVietQrWebhook = function () {
-            if (document.getElementById('bankFormType')) document.getElementById('bankFormType').value = 'CREDIT';
-            if (document.getElementById('bankFormAccount')) document.getElementById('bankFormAccount').value = 'MB Bank - 0388.999.888';
-            if (document.getElementById('bankFormRef')) document.getElementById('bankFormRef').value = 'FT' + Date.now().toString().slice(-10);
-            if (document.getElementById('bankFormAmount')) document.getElementById('bankFormAmount').value = '42000000';
-            if (document.getElementById('bankFormContent')) {
-                document.getElementById('bankFormContent').value = 'POS-84920 Khach hang Le Hoang Long chuyen khoan VietQR Napas247';
-                onBankContentInput(document.getElementById('bankFormContent').value);
-            }
-            if (typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_ghi_nhan_giao_dich_ngan_hang', { ref: 'VietQR Webhook' }) : 'Đã giả lập webhook nhận tiền thành công từ cổng VietQR!', 'success');
-            }
-        };
-
         window.submitCreateBankTransForm = function () {
-            const type = document.getElementById('bankFormType')?.value || 'CREDIT';
-            const bank = document.getElementById('bankFormAccount')?.value || 'MB Bank - 0388.999.888';
-            const ref = (document.getElementById('bankFormRef')?.value || '').trim() || ('FT' + Date.now());
-            const amount = parseFloat(document.getElementById('bankFormAmount')?.value) || 0;
-            const content = (document.getElementById('bankFormContent')?.value || '').trim();
-            const invoice = (document.getElementById('bankFormInvoice')?.value || '').trim();
-            const status = document.getElementById('bankFormStatus')?.value || 'Đã khớp (100%)';
-            const now = new Date();
-            const timeStr = now.toISOString().split('T')[0] + ' ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
-
-            if (amount <= 0) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_so_tien_hop_le') : 'Vui lòng nhập số tiền giao dịch hợp lệ!');
-                document.getElementById('bankFormAmount')?.focus();
-                return;
-            }
-            if (!content) {
-                alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_noi_dung_chuyen_khoan') : 'Vui lòng nhập nội dung chuyển khoản!');
-                document.getElementById('bankFormContent')?.focus();
-                return;
-            }
-
-            const item = {
-                id: Date.now(),
-                ref: ref,
-                time: timeStr,
-                bank: bank,
-                credit: type === 'CREDIT' ? amount : 0,
-                debit: type === 'DEBIT' ? amount : 0,
-                content: content,
-                invoice: invoice,
-                status: status,
-                statusClass: status.includes('100%') ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+            const val = (id) => (el(id) && el(id).value || '').trim();
+            const type = val('bankFormType') || 'CREDIT', bank = val('bankFormAccount'), ref = val('bankFormRef') || ('FT' + Date.now());
+            const amount = parseFloat(val('bankFormAmount')) || 0, content = val('bankFormContent'), invoice = val('bankFormInvoice');
+            const status = val('bankFormStatus') || (invoice ? 'Khớp 100% CSDL' : 'Chưa đối soát'), now = new Date();
+            const time = now.toISOString().split('T')[0] + ' ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
+            if (!bank) { alert(T('acct_err_missing_bank')); el('bankFormAccount')?.focus(); return; }
+            if (amount <= 0) { alert(T('vui_long_nhap_so_tien_hop_le')); el('bankFormAmount')?.focus(); return; }
+            if (!content) { alert(T('vui_long_nhap_noi_dung_chuyen_khoan')); el('bankFormContent')?.focus(); return; }
+            const matched = Boolean(invoice) || status.toLowerCase().includes('kh\u1edbp');
+            const item = { id: Date.now(), ref, time, bank, credit: type === 'CREDIT' ? amount : 0, debit: type === 'DEBIT' ? amount : 0, content, invoice, status, statusClass: matched ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700' };
+            const finish = beginAction('btnSubmitBankTransaction', 'accounting-bank-transaction-save', '...'); if (!finish) return;
+            const ok = () => {
+                closeAccountingSubmodal('accountingCreateBankTransSubmodal');
+                if (isBackend()) { loadBankStatementData(); loadAccountingOverviewData(); }
+                else { bankStatementData.unshift(item); populateAccountingContextDom(); updateBankKpis(); renderBankTable(bankStatementData); notifyMob(); }
             };
-
-            const finishAction = beginAccountingAction('btnSubmitBankTransaction', 'accounting-bank-transaction-save', 'Đang ghi nhận...');
-            if (!finishAction) return;
-            const backendMode = isAccountingBackendMode();
-
-            // Lưu giao dịch vào Google Sheets (BankStatements)
-            if (backendMode) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        finishAction();
-                        if (res && res.success && typeof showToast === 'function') {
-                            showToast(res.message || `Đã ghi nhận giao dịch ngân hàng ${ref}!`, 'success');
-                        }
-                        if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể lưu giao dịch ngân hàng lên hệ thống.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        finishAction();
-                        console.warn('[Accounting] Failed saving bank statement to Google Sheets:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ giao dịch ngân hàng lên hệ thống.', 'error');
-                    })
-                    .accountingSaveBankStatement(item, token);
-            } else {
-                finishAction();
-            }
-
-            bankStatementData.unshift(item);
-            updateBankKpis();
-            renderBankTable(bankStatementData);
-
-            closeAccountingSubmodal('accountingCreateBankTransSubmodal');
-            if (!backendMode && typeof showToast === 'function') {
-                showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_ghi_nhan_giao_dich_ngan_hang', { ref }) : `Đã ghi nhận giao dịch ngân hàng ${ref}!`, 'success');
-            }
+            if (isBackend()) {
+                google.script.run.withSuccessHandler(r => { finish(); if (r && r.success) { if (typeof showToast === 'function') showToast(r.message || T('da_ghi_nhan_giao_dich_ngan_hang', { ref }), 'success'); ok(); } else if (typeof showToast === 'function') showToast((r && r.message) || T('acct_err_save_bank'), 'error'); })
+                    .withFailureHandler(() => { finish(); if (typeof showToast === 'function') showToast(T('acct_err_sync_bank'), 'error'); }).accountingSaveBankStatement(item, getToken());
+            } else { finish(); ok(); if (typeof showToast === 'function') showToast(T('da_ghi_nhan_giao_dich_ngan_hang', { ref }), 'success'); }
         };
 
-        // ==========================================
-        // 6. FILTER & SEARCH HANDLERS
-        // ==========================================
-        window.filterCashBookTable = function () {
-            const query = (document.getElementById('cashBookSearchInput')?.value || '').toLowerCase().trim();
-            const type = document.getElementById('cashBookTypeFilter')?.value || 'ALL';
-
-            const filtered = cashBookData.filter(item => {
-                const matchQuery = !query || item.code.toLowerCase().includes(query) || item.desc.toLowerCase().includes(query) || item.staff.toLowerCase().includes(query);
-                const matchType = type === 'ALL' || (type === 'RECEIPT' && item.receipt > 0) || (type === 'PAYMENT' && item.payment > 0);
-                return matchQuery && matchType;
-            });
-            renderCashBookTable(filtered);
+        // === FILTERS & SHARED DELETES ===
+        window.filterCashBookTable = () => {
+            const q = (el('cashBookSearchInput')?.value || '').toLowerCase().trim(), t = el('cashBookTypeFilter')?.value || 'ALL', br = (el('cashBookBranchFilter')?.value || 'ALL').toLowerCase();
+            renderCashBookTable(cashBookData.filter(i => (!q || `${i.code} ${i.desc} ${i.staff}`.toLowerCase().includes(q)) && (t === 'ALL' || ((t === 'IN' || t === 'RECEIPT') && i.receipt > 0) || ((t === 'OUT' || t === 'PAYMENT') && i.payment > 0)) && (br === 'all' || String(i.branch || '').toLowerCase() === br)));
         };
-
-        window.filterReceiptsTable = function () {
-            const query = (document.getElementById('receiptsSearchInput')?.value || '').toLowerCase().trim();
-            const reason = document.getElementById('receiptsReasonFilter')?.value || 'ALL';
-
-            const filtered = receiptsData.filter(item => {
-                const matchQuery = !query || item.code.toLowerCase().includes(query) || item.payer.toLowerCase().includes(query) || item.reason.toLowerCase().includes(query);
-                const matchReason = reason === 'ALL' || (reason === 'B2B' && item.account.includes('131')) || (reason === 'RETAIL' && item.account.includes('511')) || (reason === 'ADVANCE' && item.account.includes('141'));
-                return matchQuery && matchReason;
-            });
-            renderReceiptsTable(filtered);
+        window.filterReceiptsTable = () => {
+            const q = (el('receiptsSearchInput')?.value || '').toLowerCase().trim(), r = el('receiptsReasonFilter')?.value || 'ALL';
+            renderReceiptsTable(receiptsData.filter(i => (!q || `${i.code} ${i.payer} ${i.reason}`.toLowerCase().includes(q)) && (r === 'ALL' || ((r === '131' || r === 'B2B') && String(i.account + i.creditAccount).includes('131')) || ((r === '511' || r === 'RETAIL') && String(i.account + i.creditAccount).includes('511')) || ((r === '141' || r === 'ADVANCE') && String(i.account + i.creditAccount).includes('141')))));
         };
-
-        window.filterPaymentsTable = function () {
-            const query = (document.getElementById('paymentsSearchInput')?.value || '').toLowerCase().trim();
-            const type = document.getElementById('paymentsTypeFilter')?.value || 'ALL';
-
-            const filtered = paymentsData.filter(item => {
-                const matchQuery = !query || item.code.toLowerCase().includes(query) || item.payee.toLowerCase().includes(query) || item.reason.toLowerCase().includes(query);
-                const matchType = type === 'ALL' || (type === 'VENDOR' && item.account.includes('331')) || (type === 'OPEX' && item.account.includes('642')) || (type === 'ADVANCE' && item.account.includes('141'));
-                return matchQuery && matchType;
-            });
-            renderPaymentsTable(filtered);
+        window.filterPaymentsTable = () => {
+            const q = (el('paymentsSearchInput')?.value || '').toLowerCase().trim(), t = el('paymentsTypeFilter')?.value || 'ALL';
+            renderPaymentsTable(paymentsData.filter(i => (!q || `${i.code} ${i.payee} ${i.reason}`.toLowerCase().includes(q)) && (t === 'ALL' || ((t === '331' || t === 'VENDOR') && String(i.account + i.debitAccount).includes('331')) || ((t === '642' || t === 'OPEX') && /642|641/.test(String(i.account + i.debitAccount))) || ((t === '141' || t === 'ADVANCE') && String(i.account + i.debitAccount).includes('141')))));
         };
-
-        window.filterShiftTable = function () {
-            const query = (document.getElementById('shiftSearchInput')?.value || '').toLowerCase().trim();
-            const shift = document.getElementById('shiftNameFilter')?.value || 'ALL';
-
-            const filtered = shiftReconcileData.filter(item => {
-                const matchQuery = !query || item.code.toLowerCase().includes(query) || item.staff.toLowerCase().includes(query);
-                const matchShift = shift === 'ALL' || (shift === 'SANG' && item.shift.includes('Sáng')) || (shift === 'CHIEU' && item.shift.includes('Chiều'));
-                return matchQuery && matchShift;
-            });
-            renderShiftTable(filtered);
+        window.filterShiftTable = () => {
+            const q = (el('shiftSearchInput')?.value || '').toLowerCase().trim(), s = el('shiftNameFilter')?.value || 'ALL';
+            renderShiftTable(shiftReconcileData.filter(i => (!q || `${i.code} ${i.staff}`.toLowerCase().includes(q)) && (s === 'ALL' || String(i.shift || '').toLowerCase().includes(s.toLowerCase()) || (s === 'SANG' && String(i.shift).includes('Sáng')) || (s === 'CHIEU' && String(i.shift).includes('Chiều')))));
         };
-
-        window.filterBankTable = function () {
-            const query = (document.getElementById('bankSearchInput')?.value || '').toLowerCase().trim();
-            const bank = document.getElementById('bankAccountFilter')?.value || 'ALL';
-
-            const filtered = bankStatementData.filter(item => {
-                const matchQuery = !query || item.ref.toLowerCase().includes(query) || item.content.toLowerCase().includes(query) || (item.invoice && item.invoice.toLowerCase().includes(query));
-                const matchBank = bank === 'ALL' || (bank === 'MB' && item.bank.includes('MB')) || (bank === 'VCB' && item.bank.includes('Vietcombank'));
-                return matchQuery && matchBank;
-            });
-            renderBankTable(filtered);
+        window.filterBankTable = () => {
+            const q = (el('bankSearchInput')?.value || '').toLowerCase().trim(), b = (el('bankAccountFilter')?.value || 'ALL').toLowerCase();
+            renderBankTable(bankStatementData.filter(i => (!q || `${i.ref} ${i.content} ${i.invoice || ''}`.toLowerCase().includes(q)) && (b === 'all' || String(i.bank || '').toLowerCase().includes(b))));
         };
+        window.filterPnlReport = () => loadDailyPnlData();
 
-        window.filterPnlReport = function () {
-            loadDailyPnlData();
-        };
+        function runAccountingDelete(opts) {
+            if (!confirm(T(opts.confirmKey, { code: opts.code, ref: opts.code }))) return;
+            const finish = window.ActionFeedback && opts.btn ? window.ActionFeedback.begin(opts.btn, { key: opts.fbKey + ':' + opts.code, label: '...' }) : () => { };
+            if (window.ActionFeedback && opts.btn && !finish) return;
+            if (isBackend()) {
+                google.script.run.withSuccessHandler(r => { finish(); if (r && r.success) { if (typeof showToast === 'function') showToast(r.message, 'success'); opts.onServer(); } else if (typeof showToast === 'function') showToast((r && r.message) || T(opts.errKey), 'error'); })
+                    .withFailureHandler(() => { finish(); if (typeof showToast === 'function') showToast(T(opts.errKey), 'error'); })[opts.rpc](opts.code, getToken());
+            } else { finish(); opts.onLocal(); notifyMob(); }
+        }
+        window.deleteReceiptAction = (code, btn) => runAccountingDelete({ confirmKey: 'xac_nhan_xoa_phieu_thu', code, fbKey: 'accounting-delete-receipt', rpc: 'accountingDeleteReceipt', errKey: 'acct_err_delete_receipt', btn, onServer: () => { loadReceiptsData(); loadCashBookData(); loadAccountingOverviewData(); }, onLocal: () => { receiptsData = receiptsData.filter(x => x.code !== code); cashBookData = cashBookData.filter(c => c.code !== code); recalculateCashBookFromItems(); updateReceiptsKpis(); renderReceiptsTable(receiptsData); renderCashBookTable(cashBookData); } });
+        window.deletePaymentAction = (code, btn) => runAccountingDelete({ confirmKey: 'xac_nhan_xoa_phieu_chi', code, fbKey: 'accounting-delete-payment', rpc: 'accountingDeletePayment', errKey: 'acct_err_delete_payment', btn, onServer: () => { loadPaymentsData(); loadCashBookData(); loadAccountingOverviewData(); }, onLocal: () => { paymentsData = paymentsData.filter(x => x.code !== code); cashBookData = cashBookData.filter(c => c.code !== code); recalculateCashBookFromItems(); updatePaymentsKpis(); renderPaymentsTable(paymentsData); renderCashBookTable(cashBookData); } });
+        window.deleteShiftReconcileAction = (code, btn) => runAccountingDelete({ confirmKey: 'acct_confirm_delete_shift', code, fbKey: 'accounting-delete-shift', rpc: 'accountingDeleteShiftReconciliation', errKey: 'acct_err_delete_shift', btn, onServer: () => { loadShiftReconcileData(); loadAccountingOverviewData(); }, onLocal: () => { shiftReconcileData = shiftReconcileData.filter(x => x.code !== code); updateShiftKpis(); renderShiftTable(shiftReconcileData); } });
+        window.deleteBankStatementAction = (code, btn) => runAccountingDelete({ confirmKey: 'acct_confirm_delete_bank', code, fbKey: 'accounting-delete-bank', rpc: 'accountingDeleteBankStatement', errKey: 'acct_err_delete_bank', btn, onServer: () => { loadBankStatementData(); loadAccountingOverviewData(); }, onLocal: () => { bankStatementData = bankStatementData.filter(x => x.ref !== code); updateBankKpis(); renderBankTable(bankStatementData); } });
 
-        window.deleteReceiptAction = function (code, sourceButton) {
-            const delReceiptMsg = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_phieu_thu', { code }) : `Xác nhận xóa phiếu thu ${code}?`;
-            if (!confirm(delReceiptMsg)) return;
-            const finishAction = window.ActionFeedback && sourceButton
-                ? window.ActionFeedback.begin(sourceButton, { key: 'accounting-delete-receipt:' + code, label: 'Đang xóa...' })
-                : function () {};
-            if (window.ActionFeedback && sourceButton && !finishAction) return;
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        finishAction();
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
-                            loadReceiptsData();
-                        } else if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể xóa phiếu thu.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        finishAction();
-                        console.warn('[Accounting] Failed deleting receipt:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ thao tác xóa phiếu thu.', 'error');
-                    })
-                    .accountingDeleteReceipt(code, token);
-            } else {
-                finishAction();
-            }
-            receiptsData = receiptsData.filter(r => r.code !== code);
-            cashBookData = cashBookData.filter(c => c.code !== code);
-            recalculateCashBookFromItems();
-            updateReceiptsKpis();
-            renderReceiptsTable(receiptsData);
-            renderCashBookTable(cashBookData);
-        };
-
-        window.deletePaymentAction = function (code, sourceButton) {
-            const delPaymentMsg = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_xoa_phieu_chi', { code }) : `Xác nhận xóa phiếu chi ${code}?`;
-            if (!confirm(delPaymentMsg)) return;
-            const finishAction = window.ActionFeedback && sourceButton
-                ? window.ActionFeedback.begin(sourceButton, { key: 'accounting-delete-payment:' + code, label: 'Đang xóa...' })
-                : function () {};
-            if (window.ActionFeedback && sourceButton && !finishAction) return;
-            if (isAccountingBackendMode()) {
-                const token = getAccountingSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        finishAction();
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
-                            loadPaymentsData();
-                        } else if (res && res.success === false && typeof showToast === 'function') {
-                            showToast(res.message || 'Không thể xóa phiếu chi.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        finishAction();
-                        console.warn('[Accounting] Failed deleting payment:', err);
-                        if (typeof showToast === 'function') showToast('Không thể đồng bộ thao tác xóa phiếu chi.', 'error');
-                    })
-                    .accountingDeletePayment(code, token);
-            } else {
-                finishAction();
-            }
-            paymentsData = paymentsData.filter(p => p.code !== code);
-            cashBookData = cashBookData.filter(c => c.code !== code);
-            recalculateCashBookFromItems();
-            updatePaymentsKpis();
-            renderPaymentsTable(paymentsData);
-            renderCashBookTable(cashBookData);
-        };
-
-        // ==========================================
-        // 7. PRINTING ENGINE (VAS TT 200/2014 & TT 133/2016)
-        // ==========================================
-        window.printVoucherPreview = function (code, itemData) {
+        // === PRINT PREVIEW (DYNAMIC COMPANY META) ===
+        function printVoucherPreview(code, itemData) {
             const win = window.open('', '_blank', 'width=880,height=750');
-            if (!win) {
-                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_mo_chan_popup_in') : 'Vui lòng mở chặn popup để in chứng từ!', 'error');
+            if (!win) { if (typeof showToast === 'function') showToast(T('vui_long_mo_chan_popup_in'), 'error'); return; }
+            const cs = String(code || '').toUpperCase(), isR = cs.startsWith('PT'), isP = cs.startsWith('PC'), isS = cs.startsWith('CA');
+            let target = itemData || (isR ? receiptsData.find(r => r.code === code) : (isP ? paymentsData.find(p => p.code === code) : (isS ? shiftReconcileData.find(s => s.code === code) : null))) || cashBookData.find(c => c.code === code);
+            const co = accountingContext.company || {}, uName = co.companyName || (window.CURRENT_BRANCH && window.CURRENT_BRANCH.name) || T('acct_print_default_unit'), uAddr = co.address || (window.CURRENT_BRANCH && window.CURRENT_BRANCH.address) || '-', uMst = co.taxCode || '-', uTel = co.phone || '-';
+            const amount = target ? (target.amount || target.receipt || target.payment || target.cash || 0) : 0, inWords = docSoTienBangChu(amount);
+            const dp = ((target && target.date) || todayIso()).split('-'), [y, m, d] = [dp[0] || yr(), dp[1] || '01', dp[2] || '01'];
+            const title = isR ? 'PHI\u1ebeU THU' : (isP ? 'PHI\u1ebeU CHI' : (isS ? 'BI\u00caN B\u1ea2N KI\u1ec2M \u0110\u1ebeM CA' : 'CH\u1ee8NG T\u1eea K\u1ebe TO\u00c1N'));
+            const formCode = isR ? 'M\u1eabu 01-TT' : (isP ? 'M\u1eabu 02-TT' : (isS ? 'M\u1eabu BB-CA' : 'M\u1eabu 01-TT'));
+            const person = (target && (target.payer || target.payee || target.staff)) || '', reason = (target && (target.reason || target.desc)) || '';
+            const debitAcc = isR ? '1111' : ((target && target.debitAccount) || '331'), creditAcc = isP ? '1111' : ((target && target.creditAccount) || '131');
+            const bodyHtml = isS
+                ? `<div style="border:1px solid #000;padding:12px"><b>CA:</b> ${esc(target?.shift || '')} | <b>${esc(d)}/${esc(m)}/${esc(y)}</b> | <b>POS:</b> ${esc(fmt(target?.posRev))} | <b>TM:</b> ${esc(fmt(target?.cash))} | <b>QR:</b> ${esc(fmt(target?.qr))} | <b>Diff:</b> ${esc(fmt(target?.variance))}</div>`
+                : `<div style="line-height:2;font-size:12pt"><div><b>N\u1ee3 ${esc(debitAcc)} / C\u00f3 ${esc(creditAcc)}</b></div><div>- \u0110\u1ed1i t\u01b0\u1ee3ng: <b>${esc(person)}</b></div><div>- \u0110\u1ecba ch\u1ec9: <b>${esc((target && target.address) || uAddr)}</b></div><div>- L\u00fd do: <b>${esc(reason)}</b></div><div>- S\u1ed1 ti\u1ec1n: <b>${esc(fmt(amount))}</b> (<i>${esc(inWords)}</i>)</div></div>`;
+            win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)} - ${esc(code)}</title><style>@page{size:A4;margin:15mm 20mm}body{font-family:'Times New Roman',serif;padding:10px;color:#000}@media print{button{display:none!important}}</style></head><body><div style="display:flex;justify-content:space-between"><div><div style="font-weight:bold;text-transform:uppercase">${esc(uName)}</div><div>${esc(uAddr)} | MST: ${esc(uMst)} | Tel: ${esc(uTel)}</div></div><div style="text-align:center"><b>${esc(formCode)}</b><div>TT200/2014/TT-BTC</div><div>No: <b>${esc(code)}</b></div></div></div><h2 style="text-align:center;margin:20px 0 4px">${esc(title)}</h2><div style="text-align:center;font-style:italic;margin-bottom:16px">${esc(d)}/${esc(m)}/${esc(y)}</div>${bodyHtml}<div style="display:flex;justify-content:space-between;margin-top:45px;text-align:center;font-size:11pt"><div><b>GI\u00c1M \u0110\u1ed0C</b></div><div><b>K\u1ebe TO\u00c1N TR\u01af\u1edeNG</b></div><div><b>L\u1eacP PHI\u1ebeU</b><br><br>${esc((target && target.creator) || actorName())}</div><div><b>\u0110\u1ed0I T\u01af\u1ee2NG</b><br><br>${esc(person)}</div><div><b>TH\u1ee6 QU\u1ef8</b></div></div><div style="margin-top:25px;text-align:center"><button onclick="window.print()" style="padding:8px 20px;background:#059669;color:#fff;border:0;border-radius:6px;cursor:pointer">Print (Ctrl+P)</button></div></body></html>`);
+            win.document.close(); win.onload = () => win.focus();
+        }
+        window.printVoucherPreview = printVoucherPreview;
+        window.printShiftReportPreview = () => printVoucherPreview(el('shiftFormCode')?.value || '');
+
+        // === EXPORT & RECONCILE ===
+        function exportAccountingRowsToExcel(fileBase, sheet, cols, rows) {
+            if (!Array.isArray(rows) || rows.length === 0) { if (typeof showToast === 'function') showToast(T('acct_export_empty'), 'warning'); return; }
+            const name = `${fileBase}_${todayIso()}`;
+            if (typeof XLSX !== 'undefined' && XLSX.utils && XLSX.writeFile) {
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.map(r => Object.fromEntries(cols.map(c => [c.label, c.get(r)])))), sheet.slice(0, 31));
+                XLSX.writeFile(wb, `${name}.xlsx`);
+                if (typeof showToast === 'function') showToast(T('acct_export_success', { filename: `${name}.xlsx` }), 'success');
                 return;
             }
-
-            const codeStr = String(code || '').toUpperCase();
-            const isReceipt = codeStr.startsWith('PT');
-            const isPayment = codeStr.startsWith('PC');
-            const isShift = codeStr.startsWith('CA');
-
-            // Tìm đối tượng thực tế
-            let target = itemData;
-            if (!target) {
-                if (isReceipt) target = receiptsData.find(r => r.code === code);
-                else if (isPayment) target = paymentsData.find(p => p.code === code);
-                else if (isShift) target = shiftReconcileData.find(s => s.code === code);
-                if (!target) target = cashBookData.find(c => c.code === code);
-            }
-
-            const amount = target ? (target.amount || target.receipt || target.payment || target.cash || 0) : 0;
-            const inWords = docSoTienBangChu(amount);
-            const dateStr = target?.date || new Date().toISOString().split('T')[0];
-            const dateParts = dateStr.split('-');
-            const year = dateParts[0] || '2026';
-            const month = dateParts[1] || '10';
-            const day = dateParts[2] || '28';
-
-            let title = 'CHỨNG TỪ KẾ TOÁN';
-            let formCode = 'Mẫu số 01 - TT';
-            let circular = 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC';
-            let personLabel = 'Họ và tên người nộp tiền';
-            let personName = target?.payer || target?.payee || target?.staff || 'Đại diện đối tác';
-            let address = target?.address || (window.CURRENT_BRANCH ? window.CURRENT_BRANCH.address : 'Trụ sở chính hệ thống');
-            let reason = target?.reason || target?.desc || 'Thanh toán tiền hàng & dịch vụ';
-            let debitAcc = '1111';
-            let creditAcc = '131';
-
-            if (isReceipt) {
-                title = 'PHIẾU THU';
-                formCode = 'Mẫu số 01 - TT';
-                personLabel = 'Họ và tên người nộp tiền';
-                debitAcc = '1111';
-                creditAcc = target?.account?.split('Có ')[1] || '131';
-            } else if (isPayment) {
-                title = 'PHIẾU CHI';
-                formCode = 'Mẫu số 02 - TT';
-                personLabel = 'Họ và tên người nhận tiền';
-                debitAcc = target?.account?.split('Nợ ')[1]?.split(' /')[0] || '331';
-                creditAcc = '1111';
-            } else if (isShift) {
-                title = 'BIÊN BẢN KIỂM ĐẾM & BÀN GIAO TIỀN THU NGÂN';
-                formCode = 'Mẫu BB - CA';
-            }
-
-            let bodyHtml = '';
-
-            if (isShift) {
-                // In biên bản đối soát ca
-                bodyHtml = `
-                    <div style="margin-top: 15px; border: 1px solid #000; padding: 15px; border-radius: 4px;">
-                        <div style="font-weight: bold; margin-bottom: 8px;">1. THÔNG TIN CA BÀN GIAO:</div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11pt;">
-                            <div>- Ca trực: <strong>${target?.shift || 'Ca Sáng'}</strong></div>
-                            <div>- Ngày trực: <strong>${day}/${month}/${year}</strong></div>
-                            <div>- Thu ngân bàn giao: <strong>${target?.staff || '(Chưa xác định)'}</strong></div>
-                            <div>- Người nhận bàn giao: <strong>${target?.receiver || (window.CURRENT_USER ? (window.CURRENT_USER.fullname || window.CURRENT_USER.name) : 'Thủ quỹ két / Quản lý')}</strong></div>
-                        </div>
-
-                        <div style="font-weight: bold; margin: 15px 0 8px 0;">2. DOANH SỐ GHI NHẬN HỆ THỐNG POS:</div>
-                        <table style="width: 100%; border-collapse: collapse; font-size: 11pt;" border="1">
-                            <tr style="background: #f1f5f9; text-align: center; font-weight: bold;">
-                                <td style="padding: 6px;">Tổng Doanh Số POS</td>
-                                <td style="padding: 6px;">Tiền Mặt Thực Kiểm Đếm</td>
-                                <td style="padding: 6px;">Chuyển Khoản & VietQR</td>
-                                <td style="padding: 6px;">Chênh Lệch</td>
-                            </tr>
-                            <tr style="text-align: right; font-weight: bold;">
-                                <td style="padding: 8px; text-align: center;">${formatVND(target?.posRev || 0)}</td>
-                                <td style="padding: 8px; color: #047857;">${formatVND(target?.cash || 0)}</td>
-                                <td style="padding: 8px; color: #1d4ed8;">${formatVND(target?.qr || 0)}</td>
-                                <td style="padding: 8px; text-align: center; color: ${target?.variance === 0 ? '#047857' : '#dc2626'};">${target?.variance === 0 ? 'Khớp 100% (0 ₫)' : formatVND(target?.variance)}</td>
-                            </tr>
-                        </table>
-
-                        <div style="margin-top: 15px; font-size: 11pt;">
-                            <div>- Tổng tiền mặt bàn giao (bằng chữ): <strong>${inWords}</strong></div>
-                            <div>- Kết luận xử lý: <strong>${target?.status || 'Bàn giao đầy đủ, tiền mặt nộp về két chính chi nhánh.'}</strong></div>
-                        </div>
-                    </div>
-                `;
-            } else {
-                // In phiếu thu / phiếu chi chuẩn Bộ Tài Chính
-                bodyHtml = `
-                    <div style="display: flex; justify-content: flex-end; margin-bottom: 10px; font-size: 11pt;">
-                        <div style="border: 1px solid #000; padding: 4px 12px; font-weight: bold; background: #fafafa;">
-                            Nợ TK: ${debitAcc} &nbsp;&nbsp;|&nbsp;&nbsp; Có TK: ${creditAcc}
-                        </div>
-                    </div>
-
-                    <div style="line-height: 2.1; font-size: 12pt;">
-                        <div>- ${personLabel}: <strong>${personName}</strong></div>
-                        <div>- Địa chỉ / Đơn vị: <strong>${address}</strong></div>
-                        <div>- Lý do ${isReceipt ? 'nộp' : 'chi'}: <strong>${reason}</strong></div>
-                        <div>- Số tiền: <strong style="font-size: 13pt;">${formatVND(amount)}</strong></div>
-                        <div>- Viết bằng chữ: <strong style="font-style: italic;">${inWords}</strong></div>
-                        <div>- Kèm theo: <strong>${target?.attachment || '01 Chứng từ gốc hợp lệ'}</strong></div>
-                    </div>
-                `;
-            }
-
-            win.document.write(`<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>${title} - ${code}</title>
-    <style>
-        @page { size: A4; margin: 15mm 20mm; }
-        body { font-family: 'Times New Roman', serif; padding: 10px; line-height: 1.4; color: #000; font-size: 12pt; }
-        .flex { display: flex; justify-content: space-between; align-items: flex-start; }
-        .text-center { text-align: center; }
-        .text-right { text-align: right; }
-        .font-bold { font-weight: bold; }
-        .uppercase { text-transform: uppercase; }
-        .header-company { font-size: 11pt; line-height: 1.3; }
-        .header-form { font-size: 10.5pt; text-align: center; line-height: 1.3; }
-        .title { font-size: 17pt; font-weight: bold; text-align: center; margin: 25px 0 3px 0; letter-spacing: 0.5px; }
-        .sub-date { font-size: 11pt; text-align: center; font-style: italic; margin-bottom: 15px; }
-        .signatures { display: flex; justify-content: space-between; margin-top: 40px; text-align: center; font-size: 11pt; page-break-inside: avoid; }
-        .sig-col { width: 19%; }
-        .sig-space { height: 75px; }
-        @media print {
-            button { display: none !important; }
+            const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+            const csv = [cols.map(c => escCsv(c.label)).join(','), ...rows.map(r => cols.map(c => escCsv(c.get(r))).join(','))].join('\r\n');
+            const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' })), a = document.createElement('a');
+            a.href = url; a.download = `${name}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+            if (typeof showToast === 'function') showToast(T('acct_export_success', { filename: `${name}.csv` }), 'success');
         }
-    </style>
-</head>
-<body>
-    <div class="flex">
-        <div class="header-company">
-            <div class="font-bold uppercase">CÔNG TY CỔ PHẦN PHÂN PHỐI SÀNH ĐIỆU</div>
-            <div class="font-bold">HỆ THỐNG SIÊU THỊ MINH QUANG / ANNAM GOURMET</div>
-            <div style="font-size: 10pt;">Địa chỉ: 16-18 Hai Bà Trưng, P. Bến Nghé, Quận 1, TP. HCM</div>
-            <div style="font-size: 10pt;">Mã số thuế: 0303889988 • Hotline: 1900 6364 88</div>
-        </div>
-        <div class="header-form">
-            <div class="font-bold">${formCode}</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ban hành theo ${circular})</div>
-            <div style="margin-top: 4px; font-weight: bold;">Số: <span style="font-family: monospace; color: #000;">${code}</span></div>
-        </div>
-    </div>
-
-    <div class="title uppercase">${title}</div>
-    <div class="sub-date">Ngày ${day} tháng ${month} năm ${year}</div>
-
-    ${bodyHtml}
-
-    <div class="signatures">
-        <div class="sig-col">
-            <div class="font-bold">GIÁM ĐỐC</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ký, họ tên, đóng dấu)</div>
-            <div class="sig-space"></div>
-            <div class="font-bold">Ban Giám Đốc</div>
-        </div>
-        <div class="sig-col">
-            <div class="font-bold">KẾ TOÁN TRƯỞNG</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ký, họ tên)</div>
-            <div class="sig-space"></div>
-            <div class="font-bold">Kế toán trưởng</div>
-        </div>
-        <div class="sig-col">
-            <div class="font-bold">${isShift ? 'QUẢN LÝ CA' : 'NGƯỜI LẬP PHIẾU'}</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ký, họ tên)</div>
-            <div class="sig-space"></div>
-            <div class="font-bold">${(window.CURRENT_USER && (window.CURRENT_USER.fullname || window.CURRENT_USER.name)) || (isShift ? "Quản lý ca" : "Người lập phiếu")}</div>
-        </div>
-        <div class="sig-col">
-            <div class="font-bold">${isShift ? 'THU NGÂN GIAO' : (isReceipt ? 'NGƯỜI NỘP TIỀN' : 'NGƯỜI NHẬN TIỀN')}</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ký, họ tên)</div>
-            <div class="sig-space"></div>
-            <div class="font-bold">${personName.split('(')[0].trim()}</div>
-        </div>
-        <div class="sig-col">
-            <div class="font-bold">THỦ QUỸ</div>
-            <div style="font-size: 9pt; font-style: italic;">(Ký, họ tên)</div>
-            <div class="sig-space"></div>
-            <div class="font-bold">Thủ quỹ két</div>
-        </div>
-    </div>
-
-    ${isReceipt || isPayment ? `
-    <div style="margin-top: 35px; border-top: 1px dashed #777; padding-top: 10px; font-size: 10.5pt; font-style: italic;">
-        * Đã nhận/xuất đủ số tiền (viết bằng chữ): <strong>${inWords}</strong>.<br>
-        + Tỷ giá quy đổi (nếu ngoại tệ): 1.000 VNĐ &nbsp;&nbsp;|&nbsp;&nbsp; Số tiền quy đổi: ${formatVND(amount)}
-    </div>` : ''}
-
-    <div style="margin-top: 30px; text-align: center;">
-        <button onclick="window.print()" style="padding: 10px 24px; background: #059669; color: #fff; font-weight: bold; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;">
-            In Chứng Từ Ngay (Ctrl + P)
-        </button>
-    </div>
-</body>
-</html>`);
-            win.document.close();
-            win.onload = () => { win.focus(); };
-        };
-
-        window.printShiftReportPreview = function () {
-            const shiftCode = document.getElementById('shiftFormCode')?.value || 'CA-20261028-01';
-            printVoucherPreview(shiftCode);
-        };
-
-        // --- EXPORT PLACEHOLDERS ---
-        window.exportCashBookExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_so_quy_excel') : 'Đang xuất sổ quỹ tiền mặt (Mẫu S01-DN) ra file Excel...'); };
-        window.exportReceiptsExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_danh_sach_phieu_thu_excel') : 'Đang xuất danh sách phiếu thu (Mẫu 01-TT) ra Excel...'); };
-        window.exportPaymentsExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_danh_sach_phieu_chi_excel') : 'Đang xuất danh sách phiếu chi (Mẫu 02-TT) ra Excel...'); };
-        window.exportShiftReconcileExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_doi_soat_ca_excel') : 'Đang xuất biên bản đối soát ca bán hàng ra Excel...'); };
-        window.exportBankStatementExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_sao_ke_ngan_hang_excel') : 'Đang xuất sao kê ngân hàng & VietQR ra Excel...'); };
-        window.exportDailyFinancialsExcel = () => { if (typeof downloadExcel === 'function') downloadExcel(); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_xuat_bao_cao_pnl_excel') : 'Đang xuất Báo cáo tài chính P&L ngày ra Excel...'); };
+        window.exportCashBookExcel = () => exportAccountingRowsToExcel('SoQuy_S01DN', 'CashBook', [{ label: 'Date', get: r => r.date }, { label: 'Code', get: r => r.code }, { label: 'Desc', get: r => r.desc }, { label: 'Account', get: r => r.account }, { label: 'In', get: r => +r.receipt || 0 }, { label: 'Out', get: r => +r.payment || 0 }, { label: 'Balance', get: r => +r.balance || 0 }, { label: 'Staff', get: r => r.staff }, { label: 'Branch', get: r => r.branch }], cashBookData);
+        window.exportReceiptsExcel = () => exportAccountingRowsToExcel('PhieuThu_01TT', 'Receipts', [{ label: 'Code', get: r => r.code }, { label: 'Date', get: r => r.date }, { label: 'Payer', get: r => r.payer }, { label: 'Reason', get: r => r.reason }, { label: 'Amount', get: r => +r.amount || 0 }, { label: 'Account', get: r => r.account }, { label: 'Status', get: r => r.status }], receiptsData);
+        window.exportPaymentsExcel = () => exportAccountingRowsToExcel('PhieuChi_02TT', 'Payments', [{ label: 'Code', get: r => r.code }, { label: 'Date', get: r => r.date }, { label: 'Payee', get: r => r.payee }, { label: 'Reason', get: r => r.reason }, { label: 'Amount', get: r => +r.amount || 0 }, { label: 'Account', get: r => r.account }, { label: 'Approver', get: r => r.approver }, { label: 'Status', get: r => r.status }], paymentsData);
+        window.exportShiftReconcileExcel = () => exportAccountingRowsToExcel('DoiSoatCa', 'Shifts', [{ label: 'Code', get: r => r.code }, { label: 'Shift', get: r => r.shift }, { label: 'Date', get: r => r.date }, { label: 'Staff', get: r => r.staff }, { label: 'POS', get: r => +r.posRev || 0 }, { label: 'Cash', get: r => +r.cash || 0 }, { label: 'QR/Card', get: r => (+r.qr || 0) + (+r.card || 0) }, { label: 'Variance', get: r => +r.variance || 0 }, { label: 'Status', get: r => r.status }], shiftReconcileData);
+        window.exportBankStatementExcel = () => exportAccountingRowsToExcel('SoPhuNH_TK112', 'Bank', [{ label: 'Ref', get: r => r.ref }, { label: 'Time', get: r => r.time }, { label: 'Bank', get: r => r.bank }, { label: 'Credit', get: r => +r.credit || 0 }, { label: 'Debit', get: r => +r.debit || 0 }, { label: 'Content', get: r => r.content }, { label: 'Invoice', get: r => r.invoice }, { label: 'Status', get: r => r.status }], bankStatementData);
+        window.exportDailyFinancialsExcel = () => exportAccountingRowsToExcel('BaoCaoNgay', 'Daily', [{ label: 'Code', get: r => r.code }, { label: 'Item', get: r => r.category || r.title }, { label: 'Account', get: r => r.acc || r.desc }, { label: 'Today', get: r => +r.dayValue || 0 }, { label: 'MTD', get: r => +r.mtdValue || 0 }, { label: 'Pct', get: r => r.pct }], dailyPnlData);
         window.exportDailyFinancialsPdf = () => window.print();
 
         window.syncBankWebhook = function () {
-            if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('ket_noi_vietqr_thanh_cong') : 'Đã kết nối API VietQR Napas247 & Đồng bộ sao kê ngân hàng mới nhất thành công!', 'success');
-            loadBankStatementData();
+            if (!isBackend()) { loadBankStatementData(); if (typeof showToast === 'function') showToast(T('ket_noi_vietqr_thanh_cong'), 'info'); return; }
+            google.script.run.withSuccessHandler(r => { if (r && r.success) { if (typeof showToast === 'function') showToast(r.message || T('ket_noi_vietqr_thanh_cong'), 'success'); loadBankStatementData(); loadAccountingOverviewData(); } else if (typeof showToast === 'function') showToast((r && r.message) || T('acct_err_reconcile_bank'), 'error'); }).withFailureHandler(() => loadBankStatementData()).accountingReconcileBankStatements(getToken());
         };
 
+        window.accountingRefreshActiveModule = function () {
+            loadAccountingContext(true);
+            const map = [['accountingOverviewModal', loadAccountingOverviewData], ['accountingCashBookModal', loadCashBookData], ['accountingReceiptsModal', loadReceiptsData], ['accountingPaymentsModal', loadPaymentsData], ['accountingShiftReconcileModal', loadShiftReconcileData], ['accountingBankStatementModal', loadBankStatementData], ['accountingDailyFinancialsModal', loadDailyPnlData]];
+            for (const [id, fn] of map) { if (isVis(el(id))) { fn(true); return; } }
+            loadAccountingOverviewData(true);
+        };
+        window.accountingRefreshAll = (force) => { loadAccountingContext(!!force); loadAccountingOverviewData(!!force); loadCashBookData(); loadReceiptsData(); loadPaymentsData(); loadShiftReconcileData(); loadBankStatementData(); loadDailyPnlData(); };
+        window.getAccountingStateSnapshot = () => ({ cashBookData: cashBookData.slice(), cashBookSummary: { ...cashBookSummary }, receiptsData: receiptsData.slice(), paymentsData: paymentsData.slice(), shiftReconcileData: shiftReconcileData.slice(), bankStatementData: bankStatementData.slice(), dailyPnlData: dailyPnlData.slice(), dailyPnlSummary: { ...dailyPnlSummary }, overviewSummary: { ...overviewSummary }, context: { ...accountingContext } });
+
+        document.addEventListener('i18n:changed', () => {
+            populateAccountingContextDom();
+            [['accountingOverviewModal', () => renderOverviewModalFromSummary(overviewSummary)], ['accountingCashBookModal', () => renderCashBookTable(cashBookData)], ['accountingReceiptsModal', () => renderReceiptsTable(receiptsData)], ['accountingPaymentsModal', () => renderPaymentsTable(paymentsData)], ['accountingShiftReconcileModal', () => renderShiftTable(shiftReconcileData)], ['accountingBankStatementModal', () => renderBankTable(bankStatementData)], ['accountingDailyFinancialsModal', () => renderDailyPnlTable(dailyPnlData)]].forEach(([id, fn]) => { if (isVis(el(id))) { try { fn(); } catch (e) { } } });
+            notifyMob();
+        });
     })();
 </script>

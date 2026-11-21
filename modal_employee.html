@@ -231,7 +231,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
 
             <!-- Workspace Actions: Sync, Excel, Add, Fullscreen, Close -->
             <div class="flex items-center gap-2 flex-shrink-0">
-                <button type="button" onclick="syncStandardConfigToSheetDirect()" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95" title="Đồng bộ CSDL Google Sheets">
+                <button type="button" onclick="syncStandardConfigToSheetDirect(this)" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95" title="Đồng bộ CSDL Google Sheets">
                     <i class="fa-solid fa-database text-amber-600 text-xs"></i>
                     <span class="hidden md:inline">Chuẩn hóa CSDL</span>
                 </button>
@@ -239,7 +239,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <i class="fa-solid fa-file-excel text-emerald-600 text-xs"></i>
                     <span class="hidden md:inline">Xuất Excel</span>
                 </button>
-                <button type="button" onclick="reloadEmployeesData(true)" class="w-8 h-8 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 flex items-center justify-center text-xs shadow-sm transition active:scale-95" title="Tải lại dữ liệu">
+                <button type="button" id="empReloadBtn" onclick="reloadEmployeesData(true, null, this)" class="w-8 h-8 rounded-xl bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 flex items-center justify-center text-xs shadow-sm transition active:scale-95" title="Tải lại dữ liệu">
                     <i id="empReloadIcon" class="fa-solid fa-rotate"></i>
                 </button>
                 <button type="button" onclick="openAddNewEmployeeModal()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition active:scale-95">
@@ -551,12 +551,91 @@ body:not(.light-mode) .emp-accordion-row:hover {
 
                     <!-- Attendance Action Buttons -->
                     <div class="flex items-center gap-2">
-                        <button type="button" onclick="syncAttendanceLogs()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition active:scale-95">
-                            <i class="fa-solid fa-fingerprint text-emerald-600 mr-1"></i>Đồng bộ FaceID / Vân tay
+                        <button type="button" onclick="toggleAttendanceConfig()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition active:scale-95">
+                            <i class="fa-solid fa-sliders text-emerald-600 mr-1"></i>Cấu hình máy chấm công
                         </button>
-                        <button type="button" onclick="lockAttendanceMonth()" class="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95">
+                        <input type="file" id="attendanceCsvFile" accept=".csv,text/csv" class="max-w-40 text-[10px]" aria-label="Chọn tệp CSV chấm công">
+                        <button type="button" id="attendanceImportBtn" onclick="importAttendanceCsv(this)" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs transition active:scale-95">
+                            <i class="fa-solid fa-file-import mr-1"></i>Nhập CSV
+                        </button>
+                        <button type="button" id="attendanceInitBtn" onclick="initializeAttendanceSheets(this)" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition active:scale-95">
+                            Khởi tạo
+                        </button>
+                        <button type="button" id="attendanceLockBtn" onclick="lockAttendanceMonth(this)" class="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95">
                             <i class="fa-solid fa-lock text-xs mr-1 text-amber-400"></i>Chốt sổ công tháng
                         </button>
+                    </div>
+                </div>
+
+                <div id="attendanceConfigPanel" class="hidden bg-white rounded-2xl p-4 border border-slate-200 shadow-sm mb-3 space-y-3">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <section class="p-3 bg-slate-50 rounded-xl space-y-2">
+                            <h4 class="text-xs font-extrabold text-slate-800">Module 1 — Hồ sơ máy/adapter</h4>
+                            <label class="block text-[10px] font-bold">Tên hồ sơ
+                                <input id="attendanceProfileName" value="CSV chuẩn QuickApp" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                            </label>
+                            <label class="block text-[10px] font-bold">Adapter
+                                <select id="attendanceAdapter" onchange="loadAttendanceConfig()" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                                    <option value="canonical_csv">CSV chuẩn QuickApp</option>
+                                    <option value="mapped_csv">CSV ánh xạ cột</option>
+                                </select>
+                            </label>
+                            <label class="block text-[10px] font-bold">Nhãn máy/chi nhánh
+                                <input id="attendanceDeviceLabel" placeholder="Ví dụ: Máy chấm công chi nhánh" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                            </label>
+                            <label class="block text-[10px] font-bold">Múi giờ dữ liệu
+                                <select id="attendanceTimezone" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                                    <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (UTC+7)</option>
+                                    <option value="Asia/Bangkok">Asia/Bangkok (UTC+7)</option>
+                                    <option value="UTC">UTC</option>
+                                </select>
+                            </label>
+                            <label class="block text-[10px] font-bold">Hệ số nhân OT
+                                <select id="attendanceOvertimeMultiplier" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                                    <option value="1">1.0x</option><option value="1.5" selected>1.5x</option>
+                                    <option value="2">2.0x</option><option value="3">3.0x</option>
+                                </select>
+                            </label>
+                        </section>
+                        <section class="p-3 bg-slate-50 rounded-xl space-y-2">
+                            <h4 class="text-xs font-extrabold text-slate-800">Module 2 — Ánh xạ CSV</h4>
+                            <label class="block text-[10px] font-bold">Dấu phân cách
+                                <select id="attendanceDelimiter" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                                    <option value=",">Dấu phẩy (,)</option><option value=";">Chấm phẩy (;)</option>
+                                    <option value="\t">Tab</option>
+                                </select>
+                            </label>
+                            <label class="block text-[10px] font-bold">Số dòng tiêu đề
+                                <input id="attendanceHeaderRow" type="number" min="1" max="20" value="1" class="mt-1 w-full p-2 text-xs border rounded-lg">
+                            </label>
+                            <div class="grid grid-cols-2 gap-2 text-[10px]">
+                                <label>Định dạng ngày
+                                    <select id="attendanceDateFormat" class="mt-1 w-full p-2 border rounded-lg">
+                                        <option value="yyyy-MM-dd">yyyy-MM-dd</option>
+                                        <option value="dd/MM/yyyy">dd/MM/yyyy</option>
+                                    </select>
+                                </label>
+                                <label>Định dạng giờ
+                                    <select id="attendanceTimeFormat" class="mt-1 w-full p-2 border rounded-lg">
+                                        <option value="datetime">Ngày giờ đầy đủ</option>
+                                        <option value="time">Giờ HH:mm</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px]">
+                                <label>Mã NV<input id="attendanceMapEmployee" type="number" min="1" value="1" class="mt-1 w-full p-2 border rounded-lg"></label>
+                                <label>Ngày<input id="attendanceMapDate" type="number" min="1" value="2" class="mt-1 w-full p-2 border rounded-lg"></label>
+                                <label>Vào<input id="attendanceMapIn" type="number" min="1" value="3" class="mt-1 w-full p-2 border rounded-lg"></label>
+                                <label>Ra<input id="attendanceMapOut" type="number" min="1" value="4" class="mt-1 w-full p-2 border rounded-lg"></label>
+                                <label>Nghỉ<input id="attendanceMapBreak" type="number" min="1" value="5" class="mt-1 w-full p-2 border rounded-lg"></label>
+                            </div>
+                        </section>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="saveAttendanceConfig(this)" class="px-3 py-2 bg-emerald-700 text-white rounded-lg text-xs font-bold">Lưu cấu hình</button>
+                        <button type="button" onclick="saveOvertimeMultiplier(this)" class="px-3 py-2 bg-blue-700 text-white rounded-lg text-xs font-bold">Lưu hệ số OT</button>
+                        <button type="button" onclick="downloadAttendanceTemplate()" class="px-3 py-2 bg-slate-100 text-slate-800 rounded-lg text-xs font-bold">Tải CSV chuẩn</button>
+                        <span class="text-[10px] text-slate-500 self-center">Chỉ hỗ trợ adapter CSV có sẵn; giao thức máy mới cần triển khai adapter riêng.</span>
                     </div>
                 </div>
 
@@ -565,8 +644,8 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex items-center justify-between">
                         <div>
                             <div class="text-[10px] font-bold text-slate-400 uppercase">NGÀY CÔNG CHUẨN</div>
-                            <div class="text-lg font-black text-slate-900 mt-0.5">26.0 ngày</div>
-                            <div class="text-[10px] text-slate-400">Định mức tháng</div>
+                            <div class="text-lg font-black text-slate-900 mt-0.5">—</div>
+                            <div class="text-[10px] text-slate-400">Từ lịch đã cấu hình</div>
                         </div>
                         <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-base">
                             <i class="fa-regular fa-calendar-check"></i>
@@ -575,8 +654,8 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex items-center justify-between">
                         <div>
                             <div class="text-[10px] font-bold text-slate-400 uppercase">GIỜ CÔNG THỰC TẾ</div>
-                            <div class="text-lg font-black text-emerald-700 mt-0.5" id="attKpiActualHours">3,680.0 giờ</div>
-                            <div class="text-[10px] text-emerald-600 font-semibold">103.8% kế hoạch</div>
+                            <div class="text-lg font-black text-emerald-700 mt-0.5" id="attKpiActualHours">—</div>
+                            <div class="text-[10px] text-emerald-600 font-semibold">Từ bản ghi đã nhập</div>
                         </div>
                         <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-base">
                             <i class="fa-solid fa-clock-rotate-left"></i>
@@ -585,8 +664,8 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex items-center justify-between">
                         <div>
                             <div class="text-[10px] font-bold text-slate-400 uppercase">LÀM THÊM GIỜ (OT)</div>
-                            <div class="text-lg font-black text-blue-700 mt-0.5" id="attKpiOTHours">142.0 giờ</div>
-                            <div class="text-[10px] text-slate-400">Đã duyệt hợp lệ</div>
+                            <div class="text-lg font-black text-blue-700 mt-0.5" id="attKpiOTHours">—</div>
+                            <div class="text-[10px] text-slate-400">Chưa tính nếu thiếu lịch</div>
                         </div>
                         <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-base">
                             <i class="fa-solid fa-bolt"></i>
@@ -595,8 +674,8 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex items-center justify-between">
                         <div>
                             <div class="text-[10px] font-bold text-slate-400 uppercase">ĐI MUỘN / VỀ SỚM</div>
-                            <div class="text-lg font-black text-amber-700 mt-0.5" id="attKpiLateCount">8 lượt</div>
-                            <div class="text-[10px] text-amber-600 font-semibold">Tổng 42 phút</div>
+                            <div class="text-lg font-black text-amber-700 mt-0.5" id="attKpiLateCount">—</div>
+                            <div class="text-[10px] text-amber-600 font-semibold">Chưa đối soát lịch ca</div>
                         </div>
                         <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-base">
                             <i class="fa-solid fa-person-running"></i>
@@ -613,14 +692,14 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                     <th class="py-3 px-3 w-10 text-center">#</th>
                                     <th class="py-3 px-3 font-bold w-24">MÃ NV</th>
                                     <th class="py-3 px-3 font-bold">HỌ VÀ TÊN</th>
-                                    <th class="py-3 px-3 font-bold">PHÒNG BAN</th>
-                                    <th class="py-3 px-2 text-center font-bold">CÔNG CHUẨN</th>
-                                    <th class="py-3 px-2 text-center font-bold">CÔNG THỰC TẾ</th>
-                                    <th class="py-3 px-2 text-center font-bold">NGHỈ PHÉP (P)</th>
-                                    <th class="py-3 px-2 text-center font-bold">GIỜ OT</th>
-                                    <th class="py-3 px-2 text-center font-bold">ĐI TRỄ (P)</th>
-                                    <th class="py-3 px-2 text-center font-bold">% HOÀN THÀNH</th>
-                                    <th class="py-3 px-3 text-center font-bold w-24">ĐỐI SOÁT</th>
+                                    <th class="py-3 px-3 font-bold">NGÀY LÀM</th>
+                                    <th class="py-3 px-3 font-bold">VÀO</th>
+                                    <th class="py-3 px-3 font-bold">RA</th>
+                                    <th class="py-3 px-2 text-center font-bold">NGHỈ (PHÚT)</th>
+                                    <th class="py-3 px-2 text-center font-bold">GIỜ THỰC</th>
+                                    <th class="py-3 px-2 text-center font-bold">OT</th>
+                                    <th class="py-3 px-3 font-bold">HỒ SƠ</th>
+                                    <th class="py-3 px-3 text-center font-bold">TRẠNG THÁI</th>
                                 </tr>
                             </thead>
                             <tbody id="attendanceWorkspaceTableBody" class="divide-y divide-slate-100 text-slate-700">
@@ -695,7 +774,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                         </select>
                     </div>
                     <div class="flex items-center gap-2">
-                        <button type="button" onclick="syncPayrollFromERP()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition active:scale-95">
+                        <button type="button" class="employee-payroll-sync-button px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition active:scale-95" onclick="syncPayrollFromERP(this)">
                             <i class="fa-solid fa-rotate text-emerald-600 mr-1"></i>Đồng bộ doanh số POS
                         </button>
                     </div>
@@ -791,8 +870,8 @@ body:not(.light-mode) .emp-accordion-row:hover {
                         </select>
                     </div>
                     <div class="flex items-center gap-2">
-                        <button type="button" onclick="saveAllRolesMatrix()" class="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95">
-                            <i class="fa-solid fa-shield-halved text-emerald-400 mr-1.5"></i>Lưu cấu hình phân quyền
+                        <button type="button" onclick="openUserPermissionsModal()" class="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95">
+                            <i class="fa-solid fa-shield-halved text-emerald-400 mr-1.5"></i>Cấu hình quyền module
                         </button>
                     </div>
                 </div>
@@ -810,11 +889,9 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                     <th class="py-3 px-3 font-bold w-36">VAI TRÒ HỆ THỐNG</th>
                                     <th class="py-3 px-3 font-bold w-48">PHẠM VI KHO TRUY CẬP</th>
                                     <th class="py-3 px-3 font-bold w-36">HẠN MỨC DUYỆT CHI</th>
-                                    <th class="py-3 px-3 text-center font-bold">PHÂN HỆ BÁN HÀNG &amp; POS</th>
-                                    <th class="py-3 px-3 text-center font-bold">KHO VẬN &amp; HSD</th>
-                                    <th class="py-3 px-3 text-center font-bold">MUA HÀNG PO</th>
-                                    <th class="py-3 px-3 text-center font-bold">KẾ TOÁN SỔ CÁI</th>
-                                    <th class="py-3 px-3 text-center font-bold w-20">LƯU</th>
+                                    <th class="py-3 px-3 text-center font-bold">2FA</th>
+                                    <th class="py-3 px-3 text-center font-bold">OT</th>
+                                    <th class="py-3 px-3 text-center font-bold w-32">THAO TÁC</th>
                                 </tr>
                             </thead>
                             <tbody id="rolesWorkspaceTableBody" class="divide-y divide-slate-100 text-slate-700">
@@ -847,7 +924,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                         </div>
 
                         <div class="flex items-center gap-2.5">
-                            <button type="button" onclick="saveAllSecuritySettings()" class="px-4 py-2 bg-white hover:bg-emerald-50 text-[#047857] font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition active:scale-95">
+                            <button type="button" id="secSaveSettingsHeaderBtn" onclick="saveAllSecuritySettings(this)" class="px-4 py-2 bg-white hover:bg-emerald-50 text-[#047857] font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition active:scale-95">
                                 <i class="fa-solid fa-check text-xs"></i>
                                 <span>Lưu thiết lập</span>
                             </button>
@@ -996,7 +1073,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                                 <i class="fa-solid fa-circle-check text-emerald-600"></i>
                                                 <span>Cập nhật mật khẩu định kỳ để bảo vệ tài khoản và dữ liệu bán hàng</span>
                                             </div>
-                                            <button type="submit" class="px-5 py-2.5 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                                            <button type="submit" id="secUpdatePasswordBtn" class="px-5 py-2.5 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                                                 <i class="fa-solid fa-shield-check text-emerald-300"></i>
                                                 <span>Cập Nhật Mật Khẩu Mới</span>
                                             </button>
@@ -1017,21 +1094,12 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                                         <div class="space-y-3">
                                             <div>
-                                                <label class="block text-[11px] font-bold text-slate-700 mb-1">MÃ PIN POS HIỆN TẠI (4 - 6 CHỮ SỐ)</label>
-                                                <input type="text" id="secPosPinInput" maxlength="6" pattern="[0-9]*" placeholder="1234" value="1234"
+                                                <label class="block text-[11px] font-bold text-slate-700 mb-1">MÃ PIN QUẢN LÝ POS MỚI (4 - 6 CHỮ SỐ)</label>
+                                                <input type="password" id="secPosPinInput" maxlength="6" pattern="[0-9]{4,6}" inputmode="numeric" autocomplete="new-password" placeholder="Nhập mã PIN mới"
+                                                    oninput="this.value = this.value.replace(/\D/g, '').slice(0, 6)"
                                                     class="w-full p-3 text-base font-mono font-bold text-slate-900 bg-white border border-slate-200 rounded-xl outline-none focus:border-[#047857] transition text-center tracking-widest shadow-inner">
                                             </div>
-
-                                            <div class="p-3.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 space-y-2.5">
-                                                <div class="flex items-center justify-between">
-                                                    <span class="font-bold">Cho phép đăng nhập POS bằng mã PIN:</span>
-                                                    <input type="checkbox" id="secEnablePinCheck" checked class="w-4 h-4 accent-[#047857] rounded cursor-pointer">
-                                                </div>
-                                                <div class="flex items-center justify-between">
-                                                    <span class="font-bold">Khóa tự động màn hình sau 5 phút không hoạt động:</span>
-                                                    <input type="checkbox" id="secAutoLockCheck" checked class="w-4 h-4 accent-[#047857] rounded cursor-pointer">
-                                                </div>
-                                            </div>
+                                            <p class="text-[11px] text-slate-500">PIN được lưu phía máy chủ và chỉ dùng để phê duyệt các thao tác quản lý trên POS.</p>
                                         </div>
 
                                         <!-- Quick PIN Numpad Helper -->
@@ -1062,7 +1130,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                             <i class="fa-solid fa-circle-check text-emerald-600"></i>
                                             <span>Mã PIN áp dụng trực tiếp cho các trạm thu ngân POS tại cửa hàng</span>
                                         </div>
-                                        <button type="button" onclick="savePosPinSettings()" class="px-5 py-2.5 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                                        <button type="button" id="secSavePosPinBtn" onclick="savePosPinSettings(this)" class="px-5 py-2.5 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                                             <span>Lưu Mã PIN Thu Ngân</span>
                                         </button>
@@ -1077,34 +1145,28 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                         <i class="fa-solid fa-shield-virus text-emerald-700"></i>
                                         <span>THIẾT LẬP XÁC THỰC 2 BƯỚC (2FA &amp; OTP)</span>
                                     </div>
-                                    <p class="text-xs text-slate-500">Bảo vệ tài khoản đăng nhập khi truy cập từ thiết bị mới, trình duyệt mới hoặc địa chỉ IP ngoài danh sách an toàn.</p>
+                                    <p class="text-xs text-slate-500">Dùng ứng dụng Authenticator hỗ trợ TOTP. Sau khi xác minh, mã 6 số sẽ được yêu cầu ở mỗi lần đăng nhập.</p>
 
-                                    <div class="space-y-3">
-                                        <div class="flex items-center justify-between p-3.5 rounded-xl bg-white border border-slate-200">
-                                            <div>
-                                                <div class="font-bold text-xs text-slate-800">Xác thực 2 bước (OTP qua Email hoặc SĐT)</div>
-                                                <div class="text-[11px] text-slate-500 mt-0.5">Yêu cầu mã xác thực 6 số gửi qua Email / SĐT khi phát hiện vị trí lạ</div>
+                                    <div class="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <span id="secTotpStatus" class="text-xs font-bold text-slate-700" role="status">Đang tải trạng thái 2FA...</span>
+                                            <div class="flex gap-2">
+                                                <button type="button" onclick="beginTotpEnrollment(this)" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold">Thiết lập Authenticator</button>
+                                                <button type="button" onclick="showTotpDisableForm()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">Tắt 2FA</button>
                                             </div>
-                                            <input type="checkbox" id="secTwoFactorToggle" class="w-4 h-4 accent-[#047857] rounded cursor-pointer">
                                         </div>
-
-                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                            <div class="p-3 rounded-xl bg-white border border-slate-200">
-                                                <label class="block text-[11px] font-bold text-slate-700 mb-1">Phương thức nhận mã ưu tiên</label>
-                                                <select id="sec2faMethod" class="w-full p-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-[#047857]">
-                                                    <option value="email">Email công ty (khuyên dùng)</option>
-                                                    <option value="sms">Tin nhắn SMS số điện thoại</option>
-                                                    <option value="app">Google Authenticator / Authy</option>
-                                                </select>
-                                            </div>
-                                            <div class="p-3 rounded-xl bg-white border border-slate-200">
-                                                <label class="block text-[11px] font-bold text-slate-700 mb-1">Thời gian hiệu lực mã OTP</label>
-                                                <select id="sec2faExpiry" class="w-full p-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-[#047857]">
-                                                    <option value="3">3 phút</option>
-                                                    <option value="5" selected>5 phút</option>
-                                                    <option value="10">10 phút</option>
-                                                </select>
-                                            </div>
+                                        <div id="secTotpSetupPanel" class="hidden space-y-2 border-t border-slate-100 pt-3">
+                                            <p class="text-xs text-slate-600">Thêm khóa này vào ứng dụng Authenticator:</p>
+                                            <code id="secTotpSecret" class="block break-all text-xs font-mono p-2 bg-slate-50 rounded-lg select-all"></code>
+                                            <p id="secTotpProvisioningUri" class="break-all text-[10px] text-slate-400"></p>
+                                            <label for="secTotpSetupCode" class="block text-[11px] font-bold text-slate-700">Mã xác minh 6 số</label>
+                                            <input id="secTotpSetupCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" class="w-full p-2 text-center font-mono tracking-widest border border-slate-200 rounded-lg">
+                                            <button type="button" onclick="confirmTotpEnrollment(this)" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold">Xác minh và bật 2FA</button>
+                                        </div>
+                                        <div id="secTotpDisablePanel" class="hidden space-y-2 border-t border-slate-100 pt-3">
+                                            <label for="secTotpDisableCode" class="block text-[11px] font-bold text-slate-700">Nhập mã Authenticator hiện tại để tắt 2FA</label>
+                                            <input id="secTotpDisableCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" class="w-full p-2 text-center font-mono tracking-widest border border-slate-200 rounded-lg">
+                                            <button type="button" onclick="disableTotp(this)" class="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold">Xác minh và tắt 2FA</button>
                                         </div>
                                     </div>
 
@@ -1113,10 +1175,6 @@ body:not(.light-mode) .emp-accordion-row:hover {
                                             <i class="fa-solid fa-circle-check text-emerald-600"></i>
                                             <span>Bảo mật kép ngăn ngừa nguy cơ rò rỉ hoặc chiếm đoạt tài khoản</span>
                                         </div>
-                                        <button type="button" onclick="saveSecurityPreferences()" class="px-5 py-2.5 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
-                                            <i class="fa-solid fa-floppy-disk text-xs"></i>
-                                            <span>Lưu Tùy Chọn 2FA</span>
-                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -1239,7 +1297,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <button type="button" onclick="initSecurityWorkspaceTab()" class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs border border-slate-200 transition">
                                 Hủy bỏ
                             </button>
-                            <button type="button" onclick="saveAllSecuritySettings()" class="px-5 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center gap-1.5">
+                            <button type="button" id="secSaveSettingsFooterBtn" onclick="saveAllSecuritySettings(this)" class="px-5 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center gap-1.5">
                                 <i class="fa-solid fa-check text-xs"></i>
                                 <span>Lưu thiết lập bảo mật</span>
                             </button>
@@ -1275,7 +1333,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
             </div>
 
             <div class="flex items-center gap-2.5">
-                <button type="button" onclick="saveEmployeeFormData(undefined, this)" class="px-4 py-2 bg-white hover:bg-emerald-50 text-[#047857] font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition active:scale-95">
+                <button type="button" onclick="saveEmployeeFormData(undefined, this)" class="employee-form-save-button px-4 py-2 bg-white hover:bg-emerald-50 text-[#047857] font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition active:scale-95">
                     <i class="fa-solid fa-check text-xs"></i>
                     <span>Lưu nhân viên</span>
                 </button>
@@ -1492,9 +1550,9 @@ body:not(.light-mode) .emp-accordion-row:hover {
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <div>
                                 <label class="block text-[11px] font-bold text-slate-700 mb-1">XÁC THỰC 2 BƯỚC (2FA)</label>
-                                <select id="formEmpTwoFactor" class="w-full p-2 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:border-[#047857]">
+                                <select id="formEmpTwoFactor" disabled title="Chỉ thay đổi sau khi người dùng xác minh TOTP hoặc quản trị viên đặt lại." class="w-full p-2 text-xs bg-slate-100 border border-slate-200 rounded-xl outline-none">
                                     <option value="Không">Không kích hoạt</option>
-                                    <option value="Có">Bắt buộc (OTP / Google Authenticator)</option>
+                                    <option value="Có">Đang bật (Authenticator)</option>
                                 </select>
                             </div>
                             <div>
@@ -1517,7 +1575,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <i class="fa-solid fa-circle-check text-emerald-600"></i>
                             <span>Lưu thông tin hồ sơ cá nhân, liên hệ và chức vụ</span>
                         </div>
-                        <button type="button" onclick="saveEmployeeFormData('profile', this)" class="px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                        <button type="button" onclick="saveEmployeeFormData('profile', this)" class="employee-form-save-button px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                             <span>Lưu Thông tin chung & Hồ sơ</span>
                         </button>
@@ -1590,7 +1648,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <i class="fa-solid fa-shield-halved text-emerald-600"></i>
                             <span>Lưu vai trò hệ thống và phạm vi kho chi nhánh</span>
                         </div>
-                        <button type="button" onclick="saveEmployeeFormData('permissions', this)" class="px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                        <button type="button" onclick="saveEmployeeFormData('permissions', this)" class="employee-form-save-button px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                             <span>Lưu Phân quyền & Kho hàng</span>
                         </button>
@@ -1658,7 +1716,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <i class="fa-solid fa-wallet text-emerald-600"></i>
                             <span>Lưu thông tin mức lương, phụ cấp, giảm trừ và tài khoản nhận lương</span>
                         </div>
-                        <button type="button" onclick="saveEmployeeFormData('payroll', this)" class="px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                        <button type="button" onclick="saveEmployeeFormData('payroll', this)" class="employee-form-save-button px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                             <span>Lưu Tài chính & Chi lương</span>
                         </button>
@@ -1721,7 +1779,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <i class="fa-solid fa-clock-rotate-left text-emerald-600"></i>
                             <span>Lưu ghi chú kiểm toán và thiết lập an toàn tài khoản</span>
                         </div>
-                        <button type="button" onclick="saveEmployeeFormData('logs', this)" class="px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                        <button type="button" onclick="saveEmployeeFormData('logs', this)" class="employee-form-save-button px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                             <span>Lưu Nhật ký & Bảo mật</span>
                         </button>
@@ -1789,7 +1847,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                             <i class="fa-regular fa-calendar-check text-emerald-600"></i>
                             <span>Lưu cấu hình ca làm việc và định mức chấm công nhân viên</span>
                         </div>
-                        <button type="button" onclick="saveEmployeeFormData('attendance', this)" class="px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
+                        <button type="button" onclick="saveEmployeeFormData('attendance', this)" class="employee-form-save-button px-4 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition active:scale-95 flex items-center gap-1.5">
                             <i class="fa-solid fa-floppy-disk text-xs"></i>
                             <span>Lưu Lịch sử & Cấu hình Chấm công</span>
                         </button>
@@ -1810,7 +1868,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                 <button type="button" onclick="closeEmployeeEditModal()" class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs border border-slate-200 transition">
                     Hủy bỏ
                 </button>
-                <button type="button" onclick="saveEmployeeFormData(undefined, this)" class="px-5 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center gap-1.5">
+                <button type="button" onclick="saveEmployeeFormData(undefined, this)" class="employee-form-save-button px-5 py-2 bg-[#047857] hover:bg-[#064e3b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center gap-1.5">
                     <i class="fa-solid fa-check text-xs"></i>
                     <span>Lưu nhân sự</span>
                 </button>
@@ -1859,7 +1917,7 @@ body:not(.light-mode) .emp-accordion-row:hover {
                     <button type="button" onclick="changePayrollMonth(1)" class="w-6 h-6 rounded hover:bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
                 </div>
 
-                <button type="button" onclick="syncPayrollFromERP()" class="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold rounded-xl text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95" title="Đồng bộ doanh số bán hàng và công thực tế">
+                <button type="button" class="employee-payroll-sync-button px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold rounded-xl text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95" onclick="syncPayrollFromERP(this)" title="Đồng bộ doanh số bán hàng và công thực tế">
                     <i class="fa-solid fa-arrows-rotate text-emerald-600 text-xs"></i>
                     <span>Đồng bộ ERP</span>
                 </button>

@@ -72,16 +72,201 @@ function getAccountingSpreadsheet_() {
 }
 
 function getAccountingActor_(token) {
-  if (typeof getPurchaseActor_ === 'function' && token) {
-    var check = getPurchaseActor_(token);
-    if (!check.error) return check;
-  }
-  return {
-    username: 'admin',
-    role: 'admin',
-    branch: 'ALL',
-    allowedStores: ['ALL']
+  var buildNormalized = function(a) {
+    var branch = a.branch || a.store || 'ALL';
+    var role = a.role || 'staff';
+    var isGlobal = Boolean(a.isGlobal)
+      || String(role).toLowerCase() === 'admin'
+      || accountingNormalizeBranch_(branch) === 'ALL'
+      || (Array.isArray(a.allowedStores) && a.allowedStores.indexOf('ALL') !== -1);
+    return {
+      username: a.username || '',
+      role: role,
+      store: a.store || branch,
+      branch: branch,
+      allowedStores: Array.isArray(a.allowedStores) ? a.allowedStores : (isGlobal ? ['ALL'] : [branch]),
+      isGlobal: isGlobal
+    };
   };
+  if (typeof purchaseRequireActor_ === 'function') {
+    var actor = purchaseRequireActor_(token);
+    if (actor && !actor.error) {
+      return buildNormalized(actor);
+    }
+  }
+  if (typeof getPurchaseActor_ === 'function') {
+    var check = getPurchaseActor_(token);
+    if (check && !check.error) {
+      var resolved = check.actor || check;
+      if (resolved && resolved.username) {
+        return buildNormalized(resolved);
+      }
+    }
+  }
+  throw { success: false, code: 'UNAUTHORIZED', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' };
+}
+
+function accountingNormalizeBranch_(branch) {
+  var raw = String(branch == null ? '' : branch).trim();
+  if (!raw || raw.toUpperCase() === 'ALL' || raw.toUpperCase() === 'SYSTEM') return 'ALL';
+  return raw;
+}
+
+function accountingSafeNumber_(val) {
+  if (typeof val === 'number') return isFinite(val) ? val : 0;
+  var cleaned = String(val == null ? '' : val).replace(/[^\d.-]/g, '');
+  var parsed = parseFloat(cleaned);
+  return isFinite(parsed) ? parsed : 0;
+}
+
+function accountingFormatIsoDate_(val) {
+  if (!val) return '';
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    var y = val.getFullYear();
+    var m = ('0' + (val.getMonth() + 1)).slice(-2);
+    var d = ('0' + val.getDate()).slice(-2);
+    return y + '-' + m + '-' + d;
+  }
+  var s = String(val).trim();
+  var isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  var dmY = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (dmY) {
+    return dmY[3] + '-' + ('0' + dmY[2]).slice(-2) + '-' + ('0' + dmY[1]).slice(-2);
+  }
+  return s;
+}
+
+function accountingBuildHeaderMap_(headers) {
+  var map = {};
+  (headers || []).forEach(function(h, idx) {
+    var k = String(h || '').trim().toLowerCase();
+    if (k && map[k] === undefined) map[k] = idx;
+  });
+  return map;
+}
+
+function accountingPickCell_(row, headerMap, candidates, fallbackIdx) {
+  for (var i = 0; i < candidates.length; i++) {
+    var idx = headerMap[String(candidates[i]).toLowerCase()];
+    if (idx !== undefined && idx < row.length) return row[idx];
+  }
+  if (fallbackIdx !== undefined && fallbackIdx >= 0 && fallbackIdx < row.length) {
+    return row[fallbackIdx];
+  }
+  return '';
+}
+
+function accountingResolveDefaultBranch_(actor) {
+  if (actor && actor.branch && accountingNormalizeBranch_(actor.branch) !== 'ALL') {
+    return actor.branch;
+  }
+  if (typeof getStoreListFromConfig_ === 'function') {
+    var stores = getStoreListFromConfig_();
+    if (Array.isArray(stores) && stores.length > 0) {
+      return stores[0].code || stores[0].name || 'MAIN';
+    }
+  }
+  return 'MAIN';
+}
+
+function accountingAuthorizedBranchSet_(actor) {
+  if (
+    !actor
+    || actor.isGlobal
+    || String(actor.role || '').toLowerCase() === 'admin'
+    || accountingNormalizeBranch_(actor.branch) === 'ALL'
+    || (Array.isArray(actor.allowedStores) && actor.allowedStores.indexOf('ALL') !== -1)
+  ) {
+    return null;
+  }
+  var set = {};
+  if (actor.branch) set[String(actor.branch).trim().toLowerCase()] = true;
+  if (actor.store) set[String(actor.store).trim().toLowerCase()] = true;
+  (actor.allowedStores || []).forEach(function(s) {
+    var norm = String(s || '').trim().toLowerCase();
+    if (norm) set[norm] = true;
+  });
+  return set;
+}
+
+function accountingCanAccessBranch_(actor, branch) {
+  var norm = accountingNormalizeBranch_(branch);
+  var set = accountingAuthorizedBranchSet_(actor);
+  if (!set) return true;
+  if (norm === 'ALL') return false;
+  if (typeof warehouseActorCanAccessWarehouse_ === 'function') {
+    if (warehouseActorCanAccessWarehouse_(actor, norm)) return true;
+  }
+  return !!set[norm.toLowerCase()];
+}
+
+function accountingEnsureAuthorizedBranchFilter_(actor, requestedBranch) {
+  var req = accountingNormalizeBranch_(requestedBranch);
+  var set = accountingAuthorizedBranchSet_(actor);
+  if (!set) return req;
+  if (req === 'ALL') return actor.branch || actor.store || 'ALL';
+  if (!accountingCanAccessBranch_(actor, req)) {
+    throw { success: false, code: 'FORBIDDEN', message: 'Bạn không có quyền truy cập dữ liệu chi nhánh ' + req + '.' };
+  }
+  return req;
+}
+
+function accountingRecalculateCashBookBalances_(ss) {
+  var sheet = ss.getSheetByName(ACCOUNTING_SHEETS_.cashBook.name);
+  if (!sheet || sheet.getLastRow() <= 1) return 0;
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastCol < 9) return 0;
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var hMap = accountingBuildHeaderMap_(headers);
+  var colVoucher = hMap['vouchercode'] !== undefined ? hMap['vouchercode'] : 3;
+  var colAccount = hMap['accountref'] !== undefined ? hMap['accountref'] : 5;
+  var colReceipt = hMap['receiptamount'] !== undefined ? hMap['receiptamount'] : 6;
+  var colPayment = hMap['paymentamount'] !== undefined ? hMap['paymentamount'] : 7;
+  var colBalance = hMap['balance'] !== undefined ? hMap['balance'] : 8;
+
+  var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  var running = 0;
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var voucher = String(row[colVoucher] || '').trim().toUpperCase();
+    var acc = String(row[colAccount] || '').trim().toUpperCase();
+    var receipt = accountingSafeNumber_(row[colReceipt]);
+    var payment = accountingSafeNumber_(row[colPayment]);
+    if (voucher === 'OPENING' || acc === 'OPENING') {
+      running = receipt - payment || accountingSafeNumber_(row[colBalance]);
+    } else {
+      running = running + receipt - payment;
+    }
+    values[i][colBalance] = running;
+  }
+  sheet.getRange(2, 1, lastRow - 1, lastCol).setValues(values);
+  return running;
+}
+
+function accountingDeleteCashBookByVoucher_(ss, voucherCode) {
+  var code = String(voucherCode || '').trim().toLowerCase();
+  if (!code) return false;
+  var sheet = ss.getSheetByName(ACCOUNTING_SHEETS_.cashBook.name);
+  if (!sheet || sheet.getLastRow() <= 1) return false;
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var hMap = accountingBuildHeaderMap_(headers);
+  var colVoucher = hMap['vouchercode'] !== undefined ? hMap['vouchercode'] : 3;
+
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, lastCol).getValues();
+  var deleted = false;
+  for (var i = values.length - 1; i >= 0; i--) {
+    if (String(values[i][colVoucher] || '').trim().toLowerCase() === code) {
+      sheet.deleteRow(i + 2);
+      deleted = true;
+    }
+  }
+  if (deleted) {
+    accountingRecalculateCashBookBalances_(ss);
+  }
+  return deleted;
 }
 
 function accountingEnsureSheets_(createMissing) {
@@ -126,6 +311,8 @@ function setupAccountingBackend(token) {
  */
 function accountingGetCashBook(token) {
   try {
+    var actor = getAccountingActor_(token);
+    var authSet = accountingAuthorizedBranchSet_(actor);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.cashBook || sheets.cashBook.getLastRow() < 2) {
       return accountingResult_(true, 'OK', 'Chưa có bản ghi sổ quỹ.', {
@@ -147,25 +334,29 @@ function accountingGetCashBook(token) {
 
     for (var i = 1; i < data.length; i++) {
       var r = data[i];
+      var branchVal = String(r[headers.indexOf('Branch')] || '').trim();
+      if (authSet && branchVal && accountingNormalizeBranch_(branchVal) !== 'ALL' && !accountingCanAccessBranch_(actor, branchVal)) {
+        continue;
+      }
       var rec = Number(r[headers.indexOf('ReceiptAmount')]) || 0;
       var pay = Number(r[headers.indexOf('PaymentAmount')]) || 0;
       var bal = Number(r[headers.indexOf('Balance')]) || 0;
 
       totalReceipts += rec;
       totalPayments += pay;
-      currentBalance = bal;
+      currentBalance = authSet ? (currentBalance + rec - pay) : bal;
 
       items.push({
         id: i,
-        date: String(r[headers.indexOf('Date')] || ''),
+        date: accountingFormatIsoDate_(r[headers.indexOf('Date')]),
         code: String(r[headers.indexOf('VoucherCode')] || ''),
         desc: String(r[headers.indexOf('Description')] || ''),
         account: String(r[headers.indexOf('AccountRef')] || ''),
         receipt: rec,
         payment: pay,
-        balance: bal,
+        balance: authSet ? currentBalance : bal,
         staff: String(r[headers.indexOf('Staff')] || ''),
-        branch: String(r[headers.indexOf('Branch')] || '')
+        branch: branchVal
       });
     }
 
@@ -179,6 +370,7 @@ function accountingGetCashBook(token) {
       closingBalance: currentBalance
     });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải sổ quỹ: ' + e.message, { items: [], openingBalance: 0, totalReceipts: 0, totalPayments: 0, closingBalance: 0 });
   }
 }
@@ -188,15 +380,19 @@ function accountingSaveCashEntry(payload, token) {
     if (!payload || !payload.desc || (!payload.receipt && !payload.payment)) {
       return accountingResult_(false, 'VALIDATION_ERROR', 'Diễn giải và số tiền thu hoặc chi là bắt buộc.');
     }
+    var actor = getAccountingActor_(token);
+    var branch = accountingNormalizeBranch_(payload.branch) !== 'ALL' ? String(payload.branch).trim() : accountingResolveDefaultBranch_(actor);
+    if (accountingNormalizedCheckRequired_(actor, branch)) {
+      return accountingResult_(false, 'FORBIDDEN', 'Bạn không có quyền ghi sổ quỹ cho chi nhánh ' + branch + '.');
+    }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.cashBook;
-    var actor = getAccountingActor_(token);
     var now = new Date().toISOString();
+    var yearStr = String(new Date().getFullYear());
 
     var rec = Number(payload.receipt) || 0;
     var pay = Number(payload.payment) || 0;
 
-    // Lấy số dư dòng trước đó
     var prevBalance = 0;
     if (sheet.getLastRow() > 1) {
       var lastRowBal = sheet.getRange(sheet.getLastRow(), 9).getValue();
@@ -208,7 +404,7 @@ function accountingSaveCashEntry(payload, token) {
     if (!voucherCode) {
       var prefix = rec > 0 ? 'PT' : 'PC';
       var nextIdx = sheet.getLastRow();
-      voucherCode = prefix + '-2026-' + ('0000' + nextIdx).slice(-4);
+      voucherCode = prefix + '-' + yearStr + '-' + ('0000' + nextIdx).slice(-4);
     }
 
     var row = [
@@ -222,15 +418,22 @@ function accountingSaveCashEntry(payload, token) {
       pay,
       newBalance,
       payload.staff || actor.username,
-      payload.branch || actor.branch || 'Hà Nội',
+      branch,
       now
     ];
 
     sheet.appendRow(row);
-    return accountingResult_(true, 'OK', 'Đã ghi sổ quỹ thành công số chứng từ ' + voucherCode, { voucherCode: voucherCode, balance: newBalance });
+    return accountingResult_(true, 'OK', 'Đã ghi sổ quỹ thành công số chứng từ ' + voucherCode, { voucherCode: voucherCode, balance: newBalance, branch: branch });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi ghi sổ quỹ: ' + e.message);
   }
+}
+
+function accountingNormalizedCheckRequired_(actor, branch) {
+  var authSet = accountingAuthorizedBranchSet_(actor);
+  if (!authSet) return false;
+  return !accountingCanAccessBranch_(actor, branch);
 }
 
 /**
@@ -238,6 +441,7 @@ function accountingSaveCashEntry(payload, token) {
  */
 function accountingGetReceipts(token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.receipts || sheets.receipts.getLastRow() < 2) {
       return accountingResult_(true, 'OK', 'Chưa có phiếu thu nào.', []);
@@ -252,17 +456,19 @@ function accountingGetReceipts(token) {
       receipts.push({
         id: i,
         code: String(r[headers.indexOf('ReceiptCode')] || ''),
-        date: String(r[headers.indexOf('Date')] || ''),
+        date: accountingFormatIsoDate_(r[headers.indexOf('Date')]),
         payer: String(r[headers.indexOf('Payer')] || ''),
         reason: String(r[headers.indexOf('Reason')] || ''),
         amount: Number(r[headers.indexOf('Amount')]) || 0,
         account: String(r[headers.indexOf('DebitAccount')] || 'Nợ 111 / Có 131'),
+        creditAccount: String(r[headers.indexOf('CreditAccount')] || ''),
         status: String(r[headers.indexOf('Status')] || 'Đã ghi sổ'),
         statusClass: String(r[headers.indexOf('StatusClass')] || 'bg-emerald-50 text-emerald-700')
       });
     }
     return accountingResult_(true, 'OK', 'Tải danh sách phiếu thu thành công.', receipts);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải phiếu thu: ' + e.message, []);
   }
 }
@@ -271,18 +477,23 @@ function accountingSaveReceipt(payload, token) {
   try {
     var payer = payload ? (payload.payer || payload.customer) : '';
     var amount = payload ? (Number(payload.amount) || 0) : 0;
-    if (!payload || !payer || !amount) {
-      return accountingResult_(false, 'VALIDATION_ERROR', 'Người nộp và số tiền là bắt buộc.');
+    if (!payload || !payer || amount <= 0) {
+      return accountingResult_(false, 'VALIDATION_ERROR', 'Người nộp và số tiền hợp lệ là bắt buộc.');
+    }
+    var actor = getAccountingActor_(token);
+    var branch = accountingNormalizeBranch_(payload.branch) !== 'ALL' ? String(payload.branch).trim() : accountingResolveDefaultBranch_(actor);
+    if (accountingNormalizedCheckRequired_(actor, branch)) {
+      return accountingResult_(false, 'FORBIDDEN', 'Bạn không có quyền lập phiếu thu cho chi nhánh ' + branch + '.');
     }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.receipts;
-    var actor = getAccountingActor_(token);
     var now = new Date().toISOString();
+    var yearStr = String(new Date().getFullYear());
 
     var code = payload.code || payload.voucherNo;
     if (!code) {
       var nextIdx = sheet.getLastRow() >= 2 ? (sheet.getLastRow()) : 1;
-      code = 'PT-2026-' + ('0000' + nextIdx).slice(-4);
+      code = 'PT-' + yearStr + '-' + ('0000' + nextIdx).slice(-4);
     }
 
     var row = [
@@ -296,45 +507,53 @@ function accountingSaveReceipt(payload, token) {
       payload.creditAccount || '131',
       payload.status || 'Đã ghi sổ',
       'bg-emerald-50 text-emerald-700',
-      actor.username,
+      payload.creator || actor.username,
       now
     ];
 
     sheet.appendRow(row);
 
-    // Đồng thời đồng bộ vào CashBook
+    var ss = getAccountingSpreadsheet_();
     accountingSaveCashEntry({
       date: payload.date || now.split('T')[0],
       code: code,
       desc: (payer ? payer + ': ' : '') + (payload.reason || 'Thu tiền mặt'),
-      account: payload.account || '131',
+      account: payload.creditAccount || payload.account || '131',
       receipt: amount,
       payment: 0,
-      staff: actor.username
+      staff: payload.creator || actor.username,
+      branch: branch
     }, token);
+    accountingRecalculateCashBookBalances_(ss);
 
-    return accountingResult_(true, 'OK', 'Đã lưu phiếu thu ' + code, { code: code, amount: amount });
+    return accountingResult_(true, 'OK', 'Đã lưu phiếu thu ' + code, { code: code, amount: amount, branch: branch });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi lưu phiếu thu: ' + e.message);
   }
 }
 
 function accountingDeleteReceipt(code, token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.receipts || sheets.receipts.getLastRow() < 2) {
       return accountingResult_(false, 'NOT_FOUND', 'Không có phiếu thu để xóa.');
     }
+    var ss = getAccountingSpreadsheet_();
     var sheet = sheets.receipts;
     var data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][1] || '').trim().toLowerCase() === String(code).trim().toLowerCase()) {
+        var voucherCode = String(data[i][1] || '').trim();
         sheet.deleteRow(i + 1);
-        return accountingResult_(true, 'OK', 'Đã xóa phiếu thu ' + code);
+        accountingDeleteCashBookByVoucher_(ss, voucherCode);
+        return accountingResult_(true, 'OK', 'Đã xóa phiếu thu ' + code + ' và cập nhật lại sổ quỹ tiền mặt.');
       }
     }
     return accountingResult_(false, 'NOT_FOUND', 'Không tìm thấy phiếu thu ' + code);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi xóa phiếu thu: ' + e.message);
   }
 }
@@ -344,6 +563,7 @@ function accountingDeleteReceipt(code, token) {
  */
 function accountingGetPayments(token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.payments || sheets.payments.getLastRow() < 2) {
       return accountingResult_(true, 'OK', 'Chưa có phiếu chi nào.', []);
@@ -358,17 +578,19 @@ function accountingGetPayments(token) {
       payments.push({
         id: i,
         code: String(r[headers.indexOf('PaymentCode')] || ''),
-        date: String(r[headers.indexOf('Date')] || ''),
+        date: accountingFormatIsoDate_(r[headers.indexOf('Date')]),
         payee: String(r[headers.indexOf('Payee')] || ''),
         reason: String(r[headers.indexOf('Reason')] || ''),
         amount: Number(r[headers.indexOf('Amount')]) || 0,
         account: String(r[headers.indexOf('DebitAccount')] || 'Nợ 331 / Có 111'),
-        approver: String(r[headers.indexOf('Approver')] || 'Kế toán trưởng'),
+        creditAccount: String(r[headers.indexOf('CreditAccount')] || '111'),
+        approver: String(r[headers.indexOf('Approver')] || ''),
         status: String(r[headers.indexOf('Status')] || 'Đã xuất quỹ')
       });
     }
     return accountingResult_(true, 'OK', 'Tải danh sách phiếu chi thành công.', payments);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải phiếu chi: ' + e.message, []);
   }
 }
@@ -377,18 +599,23 @@ function accountingSavePayment(payload, token) {
   try {
     var payee = payload ? (payload.payee || payload.receiver) : '';
     var amount = payload ? (Number(payload.amount) || 0) : 0;
-    if (!payload || !payee || !amount) {
-      return accountingResult_(false, 'VALIDATION_ERROR', 'Người nhận và số tiền chi là bắt buộc.');
+    if (!payload || !payee || amount <= 0) {
+      return accountingResult_(false, 'VALIDATION_ERROR', 'Người nhận và số tiền chi hợp lệ là bắt buộc.');
+    }
+    var actor = getAccountingActor_(token);
+    var branch = accountingNormalizeBranch_(payload.branch) !== 'ALL' ? String(payload.branch).trim() : accountingResolveDefaultBranch_(actor);
+    if (accountingNormalizedCheckRequired_(actor, branch)) {
+      return accountingResult_(false, 'FORBIDDEN', 'Bạn không có quyền lập phiếu chi cho chi nhánh ' + branch + '.');
     }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.payments;
-    var actor = getAccountingActor_(token);
     var now = new Date().toISOString();
+    var yearStr = String(new Date().getFullYear());
 
     var code = payload.code || payload.voucherNo;
     if (!code) {
       var nextIdx = sheet.getLastRow() >= 2 ? (sheet.getLastRow()) : 1;
-      code = 'PC-2026-' + ('0000' + nextIdx).slice(-4);
+      code = 'PC-' + yearStr + '-' + ('0000' + nextIdx).slice(-4);
     }
 
     var row = [
@@ -400,7 +627,7 @@ function accountingSavePayment(payload, token) {
       amount,
       payload.account || 'Nợ 331 / Có 111',
       payload.creditAccount || '111',
-      payload.approver || 'Ban Giám Đốc',
+      payload.approver || actor.username,
       payload.status || 'Đã xuất quỹ',
       actor.username,
       now
@@ -408,7 +635,7 @@ function accountingSavePayment(payload, token) {
 
     sheet.appendRow(row);
 
-    // Đồng thời đồng bộ vào CashBook
+    var ss = getAccountingSpreadsheet_();
     accountingSaveCashEntry({
       date: payload.date || now.split('T')[0],
       code: code,
@@ -416,31 +643,39 @@ function accountingSavePayment(payload, token) {
       account: payload.account || '331',
       receipt: 0,
       payment: amount,
-      staff: actor.username
+      staff: actor.username,
+      branch: branch
     }, token);
+    accountingRecalculateCashBookBalances_(ss);
 
-    return accountingResult_(true, 'OK', 'Đã lưu phiếu chi ' + code, { code: code, amount: amount });
+    return accountingResult_(true, 'OK', 'Đã lưu phiếu chi ' + code, { code: code, amount: amount, branch: branch });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi lưu phiếu chi: ' + e.message);
   }
 }
 
 function accountingDeletePayment(code, token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.payments || sheets.payments.getLastRow() < 2) {
       return accountingResult_(false, 'NOT_FOUND', 'Không có phiếu chi để xóa.');
     }
+    var ss = getAccountingSpreadsheet_();
     var sheet = sheets.payments;
     var data = sheet.getDataRange().getValues();
     for (var i = 1; i < data.length; i++) {
       if (String(data[i][1] || '').trim().toLowerCase() === String(code).trim().toLowerCase()) {
+        var voucherCode = String(data[i][1] || '').trim();
         sheet.deleteRow(i + 1);
-        return accountingResult_(true, 'OK', 'Đã xóa phiếu chi ' + code);
+        accountingDeleteCashBookByVoucher_(ss, voucherCode);
+        return accountingResult_(true, 'OK', 'Đã xóa phiếu chi ' + code + ' và cập nhật lại sổ quỹ tiền mặt.');
       }
     }
     return accountingResult_(false, 'NOT_FOUND', 'Không tìm thấy phiếu chi ' + code);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi xóa phiếu chi: ' + e.message);
   }
 }
@@ -450,6 +685,7 @@ function accountingDeletePayment(code, token) {
  */
 function accountingGetShiftReconciliations(token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.shifts || sheets.shifts.getLastRow() < 2) {
       return accountingResult_(true, 'OK', 'Chưa có đối soát ca.', []);
@@ -465,7 +701,7 @@ function accountingGetShiftReconciliations(token) {
         id: i,
         code: String(r[headers.indexOf('ShiftCode')] || ''),
         shift: String(r[headers.indexOf('ShiftName')] || ''),
-        date: String(r[headers.indexOf('Date')] || ''),
+        date: accountingFormatIsoDate_(r[headers.indexOf('Date')]),
         staff: String(r[headers.indexOf('Staff')] || ''),
         posRev: Number(r[headers.indexOf('PosRevenue')]) || 0,
         cash: Number(r[headers.indexOf('CashAmount')]) || 0,
@@ -478,6 +714,7 @@ function accountingGetShiftReconciliations(token) {
     }
     return accountingResult_(true, 'OK', 'Tải danh sách đối soát ca thành công.', shifts);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải đối soát ca: ' + e.message, []);
   }
 }
@@ -487,12 +724,12 @@ function accountingSaveShiftReconciliation(payload, token) {
     if (!payload || !payload.shift) {
       return accountingResult_(false, 'VALIDATION_ERROR', 'Tên ca làm việc là bắt buộc.');
     }
+    var actor = getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.shifts;
-    var actor = getAccountingActor_(token);
     var now = new Date().toISOString();
 
-    var code = payload.code || ('CA-' + now.split('T')[0].replace(/-/g, '') + '-01');
+    var code = payload.code || ('CA-' + now.split('T')[0].replace(/-/g, '') + '-' + ('00' + Math.max(1, sheet.getLastRow())).slice(-2));
     var posRev = Number(payload.posRev) || 0;
     var cash = Number(payload.cash) || 0;
     var qr = Number(payload.qr) || 0;
@@ -518,6 +755,7 @@ function accountingSaveShiftReconciliation(payload, token) {
     sheet.appendRow(row);
     return accountingResult_(true, 'OK', 'Đã lưu và khóa ca ' + code, { code: code, variance: variance });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi lưu đối soát ca: ' + e.message);
   }
 }
@@ -527,6 +765,7 @@ function accountingSaveShiftReconciliation(payload, token) {
  */
 function accountingGetBankStatements(token) {
   try {
+    getAccountingActor_(token);
     var sheets = accountingEnsureSheets_(false);
     if (!sheets || !sheets.bankStatements || sheets.bankStatements.getLastRow() < 2) {
       return accountingResult_(true, 'OK', 'Chưa có giao dịch ngân hàng.', []);
@@ -542,17 +781,18 @@ function accountingGetBankStatements(token) {
         id: i,
         ref: String(r[headers.indexOf('TransRef')] || ''),
         time: String(r[headers.indexOf('TransTime')] || ''),
-        bank: String(r[headers.indexOf('BankName')] || 'MB Bank'),
+        bank: String(r[headers.indexOf('BankName')] || ''),
         credit: Number(r[headers.indexOf('CreditAmount')]) || 0,
         debit: Number(r[headers.indexOf('DebitAmount')]) || 0,
         content: String(r[headers.indexOf('Content')] || ''),
         invoice: String(r[headers.indexOf('MatchedInvoice')] || ''),
-        status: String(r[headers.indexOf('Status')] || 'Khớp 100%'),
-        statusClass: String(r[headers.indexOf('StatusClass')] || 'bg-emerald-50 text-emerald-700')
+        status: String(r[headers.indexOf('Status')] || 'Chưa đối soát'),
+        statusClass: String(r[headers.indexOf('StatusClass')] || 'bg-amber-50 text-amber-700')
       });
     }
     return accountingResult_(true, 'OK', 'Tải sổ phụ ngân hàng thành công.', list);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải sổ phụ ngân hàng: ' + e.message, []);
   }
 }
@@ -562,27 +802,38 @@ function accountingSaveBankStatement(payload, token) {
     if (!payload || !payload.ref) {
       return accountingResult_(false, 'VALIDATION_ERROR', 'Mã giao dịch ngân hàng là bắt buộc.');
     }
+    var actor = getAccountingActor_(token);
+    var branch = accountingNormalizeBranch_(payload.branch) !== 'ALL' ? String(payload.branch).trim() : accountingResolveDefaultBranch_(actor);
+    if (accountingNormalizedCheckRequired_(actor, branch)) {
+      return accountingResult_(false, 'FORBIDDEN', 'Bạn không có quyền ghi giao dịch ngân hàng cho chi nhánh ' + branch + '.');
+    }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.bankStatements;
     var now = new Date().toISOString();
+    var invoice = String(payload.invoice || '').trim();
+    var status = String(payload.status || '').trim() || (invoice ? 'Khớp CSDL' : 'Chưa đối soát');
+    var statusClass = invoice || status.indexOf('Khớp') !== -1 || status.indexOf('Đối soát') !== -1
+      ? 'bg-emerald-50 text-emerald-700'
+      : 'bg-amber-50 text-amber-700';
 
     var row = [
       ACCOUNTING_SCHEMA_VERSION_,
-      payload.ref,
+      String(payload.ref).trim(),
       payload.time || now,
-      payload.bank || 'MB Bank',
+      String(payload.bank || '').trim(),
       Number(payload.credit) || 0,
       Number(payload.debit) || 0,
       payload.content || '',
-      payload.invoice || '',
-      payload.status || 'Khớp 100%',
-      'bg-emerald-50 text-emerald-700',
+      invoice,
+      status,
+      statusClass,
       now
     ];
 
     sheet.appendRow(row);
     return accountingResult_(true, 'OK', 'Đã lưu giao dịch ngân hàng ' + payload.ref);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi lưu giao dịch ngân hàng: ' + e.message);
   }
 }
@@ -607,83 +858,204 @@ function accountingGetDailyPnl(token) {
   }
 }
 
+function accountingReadCompanyMeta_(spreadsheet) {
+  var meta = {
+    companyName: '',
+    taxCode: '',
+    address: '',
+    phone: '',
+    email: ''
+  };
+  try {
+    var sysSheet = spreadsheet.getSheetByName('Config_System');
+    if (sysSheet && sysSheet.getLastRow() > 1) {
+      var sData = sysSheet.getDataRange().getValues();
+      var sHeaders = sData[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+      var keyIdx = sHeaders.indexOf('configkey');
+      if (keyIdx === -1) keyIdx = sHeaders.indexOf('key');
+      if (keyIdx === -1) keyIdx = 1;
+      var valIdx = sHeaders.indexOf('configvalue');
+      if (valIdx === -1) valIdx = sHeaders.indexOf('value');
+      if (valIdx === -1) valIdx = 2;
+      for (var i = 1; i < sData.length; i++) {
+        var k = String(sData[i][keyIdx] || '').trim().toLowerCase();
+        var v = String(sData[i][valIdx] || '').trim();
+        if (!k || !v) continue;
+        if (k === 'company_name' || k === 'companyname' || k === 'store_name') meta.companyName = meta.companyName || v;
+        if (k === 'tax_code' || k === 'taxcode' || k === 'mst') meta.taxCode = meta.taxCode || v;
+        if (k === 'company_address' || k === 'address' || k === 'store_address') meta.address = meta.address || v;
+        if (k === 'company_phone' || k === 'phone' || k === 'store_phone') meta.phone = meta.phone || v;
+        if (k === 'company_email' || k === 'email') meta.email = meta.email || v;
+      }
+    }
+    var scSheet = spreadsheet.getSheetByName('StoreConfigs');
+    if (scSheet && scSheet.getLastRow() > 1) {
+      var scData = scSheet.getDataRange().getValues();
+      var scMap = accountingBuildHeaderMap_(scData[0]);
+      for (var r = 1; r < scData.length; r++) {
+        var row = scData[r];
+        var active = String(accountingPickCell_(row, scMap, ['Active'], 9)).toUpperCase();
+        if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+        if (!meta.companyName) meta.companyName = String(accountingPickCell_(row, scMap, ['StoreName'], 1) || '').trim();
+        if (!meta.taxCode) meta.taxCode = String(accountingPickCell_(row, scMap, ['TaxCode'], 4) || '').trim();
+        if (!meta.address) meta.address = String(accountingPickCell_(row, scMap, ['Address'], 2) || '').trim();
+        if (!meta.phone) meta.phone = String(accountingPickCell_(row, scMap, ['Phone'], 3) || '').trim();
+        if (meta.companyName) break;
+      }
+    }
+  } catch (e) {}
+  return meta;
+}
+
+function accountingComputeSheetBankSummary_(spreadsheet) {
+  var totalCredit = 0;
+  var totalDebit = 0;
+  var matchedCount = 0;
+  var totalCount = 0;
+  try {
+    var sheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.bankStatements.name);
+    if (sheet && sheet.getLastRow() > 1) {
+      var data = sheet.getDataRange().getValues();
+      var hMap = accountingBuildHeaderMap_(data[0]);
+      for (var i = 1; i < data.length; i++) {
+        var r = data[i];
+        totalCredit += accountingSafeNumber_(accountingPickCell_(r, hMap, ['CreditAmount'], 4));
+        totalDebit += accountingSafeNumber_(accountingPickCell_(r, hMap, ['DebitAmount'], 5));
+        totalCount++;
+        var st = String(accountingPickCell_(r, hMap, ['Status'], 8) || '').toLowerCase();
+        var inv = String(accountingPickCell_(r, hMap, ['MatchedInvoice'], 7) || '').trim();
+        if (inv || st.indexOf('khớp') !== -1 || st.indexOf('đối soát') !== -1 || st.indexOf('reconcil') !== -1) {
+          matchedCount++;
+        }
+      }
+    }
+  } catch (e) {}
+  return {
+    totalCredit: totalCredit,
+    totalDebit: totalDebit,
+    bankBalance: totalCredit - totalDebit,
+    matchedCount: matchedCount,
+    totalCount: totalCount
+  };
+}
+
+function accountingAggregateAccountFlows_(spreadsheet) {
+  var totals = {
+    acc131In: 0, acc511In: 0, acc141In: 0, acc711In: 0, acc515In: 0,
+    acc331Out: 0, acc641Out: 0, acc642Out: 0, acc141Out: 0, acc811Out: 0, acc635Out: 0,
+    payableFromPO: 0
+  };
+  try {
+    var recSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.receipts.name);
+    if (recSheet && recSheet.getLastRow() > 1) {
+      var rData = recSheet.getDataRange().getValues();
+      var rMap = accountingBuildHeaderMap_(rData[0]);
+      for (var i = 1; i < rData.length; i++) {
+        var amt = accountingSafeNumber_(accountingPickCell_(rData[i], rMap, ['Amount'], 5));
+        var accStr = String(accountingPickCell_(rData[i], rMap, ['CreditAccount'], 7) || accountingPickCell_(rData[i], rMap, ['DebitAccount'], 6) || '');
+        if (accStr.indexOf('131') !== -1) totals.acc131In += amt;
+        else if (accStr.indexOf('511') !== -1) totals.acc511In += amt;
+        else if (accStr.indexOf('141') !== -1) totals.acc141In += amt;
+        else if (accStr.indexOf('515') !== -1) totals.acc515In += amt;
+        else if (accStr.indexOf('711') !== -1) totals.acc711In += amt;
+      }
+    }
+    var paySheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.payments.name);
+    if (paySheet && paySheet.getLastRow() > 1) {
+      var pData = paySheet.getDataRange().getValues();
+      var pMap = accountingBuildHeaderMap_(pData[0]);
+      for (var j = 1; j < pData.length; j++) {
+        var pAmt = accountingSafeNumber_(accountingPickCell_(pData[j], pMap, ['Amount'], 5));
+        var pAcc = String(accountingPickCell_(pData[j], pMap, ['DebitAccount'], 6) || '');
+        if (pAcc.indexOf('331') !== -1) totals.acc331Out += pAmt;
+        else if (pAcc.indexOf('641') !== -1) totals.acc641Out += pAmt;
+        else if (pAcc.indexOf('642') !== -1) totals.acc642Out += pAmt;
+        else if (pAcc.indexOf('141') !== -1) totals.acc141Out += pAmt;
+        else if (pAcc.indexOf('635') !== -1) totals.acc635Out += pAmt;
+        else if (pAcc.indexOf('811') !== -1) totals.acc811Out += pAmt;
+      }
+    }
+    var poSheet = spreadsheet.getSheetByName('PurchaseOrders');
+    if (poSheet && poSheet.getLastRow() > 1) {
+      var poData = poSheet.getDataRange().getValues();
+      var poMap = accountingBuildHeaderMap_(poData[0]);
+      for (var k = 1; k < poData.length; k++) {
+        var row = poData[k];
+        var st = String(accountingPickCell_(row, poMap, ['PaymentStatus', 'Status'], 8) || '').toUpperCase();
+        if (st && st.indexOf('CANCEL') === -1 && st.indexOf('HỦY') === -1 && st.indexOf('PAID') === -1 && st.indexOf('ĐÃ THANH TOÁN') === -1) {
+          totals.payableFromPO += accountingSafeNumber_(accountingPickCell_(row, poMap, ['TotalAmount', 'GrandTotal', 'Total'], 7));
+        }
+      }
+    }
+  } catch (e) {}
+  return totals;
+}
+
 /**
  * 7. BẢNG CÂN ĐỐI KẾ TOÁN (BALANCE SHEET - MẪU SỐ B01-DN)
  * Chuẩn mực Kế toán Việt Nam (VAS) Thông tư 200/2014/TT-BTC & Thông tư 133/2016/TT-BTC
  */
 function accountingGetBalanceSheet(year, period, branch, token) {
   try {
+    var actor = getAccountingActor_(token);
     var spreadsheet = getAccountingSpreadsheet_();
     year = Number(year) || new Date().getFullYear();
     period = String(period || 'YEAR').toUpperCase();
-    branch = String(branch || 'ALL').toUpperCase();
+    branch = accountingEnsureAuthorizedBranchFilter_(actor, branch || 'ALL').toUpperCase();
 
-    // 1. Tiền mặt & Tiền gửi ngân hàng (TK 111 & TK 112)
+    var companyMeta = accountingReadCompanyMeta_(spreadsheet);
     var cashBookRes = accountingGetCashBook(token);
     var cashBalance = (cashBookRes && cashBookRes.data && cashBookRes.data.closingBalance) ? cashBookRes.data.closingBalance : 0;
-    var bankBalance = 0;
+    var bankSummary = accountingComputeSheetBankSummary_(spreadsheet);
+    var bankBalance = bankSummary.bankBalance;
+    var flowTotals = accountingAggregateAccountFlows_(spreadsheet);
 
-    // 2. Phải thu khách hàng (TK 131)
     var receivableDebt = 0;
     var soSheet = spreadsheet.getSheetByName('SalesOrders');
     if (soSheet && soSheet.getLastRow() > 1) {
       var soData = soSheet.getDataRange().getValues();
-      var soHeaders = soData[0].map(function(h) { return String(h || '').trim(); });
-      var totalIdx = soHeaders.indexOf('GrandTotal');
-      var stIdx = soHeaders.indexOf('PaymentStatus');
-      var recTotal = 0;
+      var soMap = accountingBuildHeaderMap_(soData[0]);
       for (var s = 1; s < soData.length; s++) {
-        var st = String(soData[s][stIdx] || '').toUpperCase();
-        if (!st.includes('PAID') && !st.includes('HOÀN TẤT')) {
-          recTotal += Number(soData[s][totalIdx]) || 0;
+        var st = String(accountingPickCell_(soData[s], soMap, ['PaymentStatus'], -1) || '').toUpperCase();
+        var orderStatus = String(accountingPickCell_(soData[s], soMap, ['Status'], -1) || '').toUpperCase();
+        if (orderStatus.indexOf('CANCEL') === -1 && orderStatus.indexOf('HỦY') === -1 && st.indexOf('PAID') === -1 && st.indexOf('HOÀN TẤT') === -1 && st.indexOf('ĐÃ THU') === -1) {
+          receivableDebt += accountingSafeNumber_(accountingPickCell_(soData[s], soMap, ['GrandTotal', 'TotalAmount', 'Total'], -1));
         }
       }
-      if (recTotal > 0) receivableDebt = recTotal;
     }
 
-    // 3. Hàng tồn kho (TK 156)
     var inventoryValue = 0;
     var prodSheet = spreadsheet.getSheetByName('Query result');
     if (prodSheet && prodSheet.getLastRow() > 1) {
       var pData = prodSheet.getDataRange().getValues();
-      var pHeaders = pData[0].map(function(h) { return String(h || '').trim(); });
-      var costIdx = pHeaders.indexOf('wHN') !== -1 ? pHeaders.indexOf('wHN') : pHeaders.indexOf('Giá vốn');
-      var stockIdx = pHeaders.indexOf('stock') !== -1 ? pHeaders.indexOf('stock') : pHeaders.indexOf('Tồn kho');
-      var calcVal = 0;
+      var pMap = accountingBuildHeaderMap_(pData[0]);
       for (var p = 1; p < pData.length; p++) {
-        var c = Number(pData[p][costIdx]) || 80000;
-        var q = Number(pData[p][stockIdx]) || 20;
-        calcVal += c * q;
+        var c = accountingSafeNumber_(accountingPickCell_(pData[p], pMap, ['wHN', 'Giá vốn', 'Cost', 'ImportPrice'], -1));
+        var q = accountingSafeNumber_(accountingPickCell_(pData[p], pMap, ['stock', 'Tồn kho', 'Stock'], -1));
+        if (c > 0 && q > 0) inventoryValue += c * q;
       }
-      if (calcVal > 0) inventoryValue = calcVal;
     }
 
-    // 4. Tài sản ngắn hạn khác (TK 133 - Thuế GTGT được khấu trừ)
     var vatDeductible = 0;
-    var advances = 0; // TK 141
-
+    var advances = Math.max(0, flowTotals.acc141Out - flowTotals.acc141In);
     var totalCurrentAssets = cashBalance + bankBalance + receivableDebt + advances + inventoryValue + vatDeductible;
 
-    // 5. Tài sản dài hạn (TSCĐ TK 211, Khấu hao TK 214)
     var fixedAssetsCost = 0;
     var accumulatedDeprec = 0;
     var depositLongTerm = 0;
     var totalNonCurrentAssets = fixedAssetsCost + accumulatedDeprec + depositLongTerm;
-
     var totalAssets = totalCurrentAssets + totalNonCurrentAssets;
 
-    // 6. Nợ phải trả (TK 331, 333, 334, 335, 341)
-    var payableToSuppliers = 0;
+    var payableToSuppliers = flowTotals.payableFromPO;
     var taxPayables = 0;
     var salaryPayables = 0;
     var accruedExpenses = 0;
     var totalCurrentLiabilities = payableToSuppliers + taxPayables + salaryPayables + accruedExpenses;
-    var longTermLoans = 0;      // TK 341
+    var longTermLoans = 0;
     var totalLiabilities = totalCurrentLiabilities + longTermLoans;
 
-    // 7. Vốn chủ sở hữu (TK 411, TK 421)
-    var ownerCapital = 0;      // Vốn góp điều lệ (TK 411)
-    var retainedEarnings = totalAssets - totalLiabilities - ownerCapital; // Cân đối tài chính
+    var ownerCapital = 0;
+    var retainedEarnings = totalAssets - totalLiabilities - ownerCapital;
     var totalEquity = ownerCapital + retainedEarnings;
     var totalLiabilitiesAndEquity = totalLiabilities + totalEquity;
 
@@ -691,56 +1063,57 @@ function accountingGetBalanceSheet(year, period, branch, token) {
       meta: {
         formCode: 'Mẫu số B01-DN',
         circular: 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC',
-        unit: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
-        taxCode: '0102345678',
+        unit: companyMeta.companyName || '',
+        taxCode: companyMeta.taxCode || '',
         year: year,
         period: period,
         branch: branch,
         isBalanced: (totalAssets === totalLiabilitiesAndEquity)
       },
       assets: [
-        { code: '100', name: 'A. TÀI SẢN NGẮN HẠN (Mã 100 = 110 + 120 + 130 + 140 + 150)', note: '', startYear: Math.round(totalCurrentAssets * 0.92), endYear: totalCurrentAssets, isHeader: true },
-        { code: '110', name: 'I. Tiền và tương đương tiền (TK 111, 112)', note: 'V.01', startYear: Math.round((cashBalance + bankBalance) * 0.88), endYear: cashBalance + bankBalance, isHeader: false },
-        { code: '111', name: '   1. Tiền mặt tại quỹ (TK 111 - Sổ quỹ Mẫu S01-DN)', note: '', startYear: Math.round(cashBalance * 0.85), endYear: cashBalance, isSub: true },
-        { code: '112', name: '   2. Tiền gửi ngân hàng (TK 112 - Sao kê ngân hàng)', note: '', startYear: Math.round(bankBalance * 0.9), endYear: bankBalance, isSub: true },
-        { code: '130', name: 'II. Các khoản phải thu ngắn hạn', note: 'V.03', startYear: Math.round((receivableDebt + advances) * 0.95), endYear: receivableDebt + advances, isHeader: false },
-        { code: '131', name: '   1. Phải thu ngắn hạn của khách hàng (TK 131)', note: '', startYear: Math.round(receivableDebt * 0.95), endYear: receivableDebt, isSub: true },
-        { code: '135', name: '   2. Tạm ứng cho nhân viên (TK 141)', note: '', startYear: 12000000, endYear: advances, isSub: true },
-        { code: '140', name: 'III. Hàng tồn kho (TK 156)', note: 'V.04', startYear: Math.round(inventoryValue * 0.9), endYear: inventoryValue, isHeader: false },
-        { code: '141', name: '   1. Hàng hóa trong kho siêu thị (TK 1561)', note: '', startYear: Math.round(inventoryValue * 0.9), endYear: inventoryValue, isSub: true },
-        { code: '150', name: 'IV. Tài sản ngắn hạn khác', note: 'V.05', startYear: 35000000, endYear: vatDeductible, isHeader: false },
-        { code: '152', name: '   1. Thuế GTGT được khấu trừ (TK 133)', note: '', startYear: 35000000, endYear: vatDeductible, isSub: true },
-        { code: '200', name: 'B. TÀI SẢN DÀI HẠN (Mã 200 = 220 + 260)', note: '', startYear: Math.round(totalNonCurrentAssets * 1.05), endYear: totalNonCurrentAssets, isHeader: true },
-        { code: '220', name: 'I. Tài sản cố định (TK 211, 214)', note: 'V.08', startYear: 490000000, endYear: fixedAssetsCost + accumulatedDeprec, isHeader: false },
-        { code: '221', name: '   1. Nguyên giá tài sản cố định (TK 211)', note: '', startYear: 650000000, endYear: fixedAssetsCost, isSub: true },
-        { code: '222', name: '   2. Giá trị hao mòn lũy kế (TK 214) (*)', note: '', startYear: -160000000, endYear: accumulatedDeprec, isSub: true },
-        { code: '260', name: 'II. Tài sản dài hạn khác (Cọc mặt bằng)', note: 'V.12', startYear: 120000000, endYear: depositLongTerm, isHeader: false },
-        { code: '270', name: 'TỔNG CỘNG TÀI SẢN (Mã 270 = Mã 100 + Mã 200)', note: '', startYear: Math.round(totalAssets * 0.94), endYear: totalAssets, isTotal: true }
+        { code: '100', name: 'A. TÀI SẢN NGẮN HẠN (Mã 100 = 110 + 120 + 130 + 140 + 150)', note: '', startYear: 0, endYear: totalCurrentAssets, isHeader: true },
+        { code: '110', name: 'I. Tiền và tương đương tiền (TK 111, 112)', note: 'V.01', startYear: 0, endYear: cashBalance + bankBalance, isHeader: false },
+        { code: '111', name: '   1. Tiền mặt tại quỹ (TK 111 - Sổ quỹ Mẫu S01-DN)', note: '', startYear: 0, endYear: cashBalance, isSub: true },
+        { code: '112', name: '   2. Tiền gửi ngân hàng (TK 112 - Sao kê ngân hàng)', note: '', startYear: 0, endYear: bankBalance, isSub: true },
+        { code: '130', name: 'II. Các khoản phải thu ngắn hạn', note: 'V.03', startYear: 0, endYear: receivableDebt + advances, isHeader: false },
+        { code: '131', name: '   1. Phải thu ngắn hạn của khách hàng (TK 131)', note: '', startYear: 0, endYear: receivableDebt, isSub: true },
+        { code: '135', name: '   2. Tạm ứng cho nhân viên (TK 141)', note: '', startYear: 0, endYear: advances, isSub: true },
+        { code: '140', name: 'III. Hàng tồn kho (TK 156)', note: 'V.04', startYear: 0, endYear: inventoryValue, isHeader: false },
+        { code: '141', name: '   1. Hàng hóa trong kho siêu thị (TK 1561)', note: '', startYear: 0, endYear: inventoryValue, isSub: true },
+        { code: '150', name: 'IV. Tài sản ngắn hạn khác', note: 'V.05', startYear: 0, endYear: vatDeductible, isHeader: false },
+        { code: '152', name: '   1. Thuế GTGT được khấu trừ (TK 133)', note: '', startYear: 0, endYear: vatDeductible, isSub: true },
+        { code: '200', name: 'B. TÀI SẢN DÀI HẠN (Mã 200 = 220 + 260)', note: '', startYear: 0, endYear: totalNonCurrentAssets, isHeader: true },
+        { code: '220', name: 'I. Tài sản cố định (TK 211, 214)', note: 'V.08', startYear: 0, endYear: fixedAssetsCost + accumulatedDeprec, isHeader: false },
+        { code: '221', name: '   1. Nguyên giá tài sản cố định (TK 211)', note: '', startYear: 0, endYear: fixedAssetsCost, isSub: true },
+        { code: '222', name: '   2. Giá trị hao mòn lũy kế (TK 214) (*)', note: '', startYear: 0, endYear: accumulatedDeprec, isSub: true },
+        { code: '260', name: 'II. Tài sản dài hạn khác (Cọc mặt bằng)', note: 'V.12', startYear: 0, endYear: depositLongTerm, isHeader: false },
+        { code: '270', name: 'TỔNG CỘNG TÀI SẢN (Mã 270 = Mã 100 + Mã 200)', note: '', startYear: 0, endYear: totalAssets, isTotal: true }
       ],
       liabilitiesAndEquity: [
-        { code: '300', name: 'A. NỢ PHẢI TRẢ (Mã 300 = 310 + 330)', note: '', startYear: Math.round(totalLiabilities * 0.96), endYear: totalLiabilities, isHeader: true },
-        { code: '310', name: 'I. Nợ ngắn hạn', note: 'V.15', startYear: Math.round(totalCurrentLiabilities * 0.95), endYear: totalCurrentLiabilities, isHeader: false },
-        { code: '311', name: '   1. Phải trả người bán ngắn hạn (TK 331)', note: '', startYear: Math.round(payableToSuppliers * 0.95), endYear: payableToSuppliers, isSub: true },
-        { code: '313', name: '   2. Thuế và các khoản phải nộp Nhà nước (TK 333)', note: '', startYear: 32000000, endYear: taxPayables, isSub: true },
-        { code: '314', name: '   3. Phải trả người lao động (TK 334)', note: '', startYear: 60000000, endYear: salaryPayables, isSub: true },
-        { code: '315', name: '   4. Chi phí phải trả ngắn hạn (TK 335)', note: '', startYear: 20000000, endYear: accruedExpenses, isSub: true },
-        { code: '330', name: 'II. Nợ dài hạn (Vay và nợ thuê tài chính TK 341)', note: 'V.16', startYear: 220000000, endYear: longTermLoans, isHeader: false },
-        { code: '400', name: 'B. VỐN CHỦ SỞ HỮU (Mã 400 = 410)', note: '', startYear: Math.round(totalEquity * 0.92), endYear: totalEquity, isHeader: true },
-        { code: '410', name: 'I. Vốn chủ sở hữu', note: 'V.22', startYear: Math.round(totalEquity * 0.92), endYear: totalEquity, isHeader: false },
-        { code: '411', name: '   1. Vốn góp của chủ sở hữu (TK 411)', note: '', startYear: 1200000000, endYear: ownerCapital, isSub: true },
-        { code: '421', name: '   2. Lợi nhuận sau thuế chưa phân phối (TK 421)', note: '', startYear: Math.round(retainedEarnings * 0.7), endYear: retainedEarnings, isSub: true },
-        { code: '440', name: 'TỔNG CỘNG NGUỒN VỐN (Mã 440 = Mã 300 + Mã 400)', note: '', startYear: Math.round(totalLiabilitiesAndEquity * 0.94), endYear: totalLiabilitiesAndEquity, isTotal: true }
+        { code: '300', name: 'A. NỢ PHẢI TRẢ (Mã 300 = 310 + 330)', note: '', startYear: 0, endYear: totalLiabilities, isHeader: true },
+        { code: '310', name: 'I. Nợ ngắn hạn', note: 'V.15', startYear: 0, endYear: totalCurrentLiabilities, isHeader: false },
+        { code: '311', name: '   1. Phải trả người bán ngắn hạn (TK 331)', note: '', startYear: 0, endYear: payableToSuppliers, isSub: true },
+        { code: '313', name: '   2. Thuế và các khoản phải nộp Nhà nước (TK 333)', note: '', startYear: 0, endYear: taxPayables, isSub: true },
+        { code: '314', name: '   3. Phải trả người lao động (TK 334)', note: '', startYear: 0, endYear: salaryPayables, isSub: true },
+        { code: '315', name: '   4. Chi phí phải trả ngắn hạn (TK 335)', note: '', startYear: 0, endYear: accruedExpenses, isSub: true },
+        { code: '330', name: 'II. Nợ dài hạn (Vay và nợ thuê tài chính TK 341)', note: 'V.16', startYear: 0, endYear: longTermLoans, isHeader: false },
+        { code: '400', name: 'B. VỐN CHỦ SỞ HỮU (Mã 400 = 410)', note: '', startYear: 0, endYear: totalEquity, isHeader: true },
+        { code: '410', name: 'I. Vốn chủ sở hữu', note: 'V.22', startYear: 0, endYear: totalEquity, isHeader: false },
+        { code: '411', name: '   1. Vốn góp của chủ sở hữu (TK 411)', note: '', startYear: 0, endYear: ownerCapital, isSub: true },
+        { code: '421', name: '   2. Lợi nhuận sau thuế chưa phân phối (TK 421)', note: '', startYear: 0, endYear: retainedEarnings, isSub: true },
+        { code: '440', name: 'TỔNG CỘNG NGUỒN VỐN (Mã 440 = Mã 300 + Mã 400)', note: '', startYear: 0, endYear: totalLiabilitiesAndEquity, isTotal: true }
       ],
       kpis: {
         totalAssets: totalAssets,
         totalLiabilities: totalLiabilities,
         totalEquity: totalEquity,
-        currentRatio: Math.round((totalCurrentAssets / (totalCurrentLiabilities || 1)) * 10) / 10
+        currentRatio: totalCurrentLiabilities > 0 ? Math.round((totalCurrentAssets / totalCurrentLiabilities) * 10) / 10 : 0
       }
     };
 
     return accountingResult_(true, 'OK', 'Tải Bảng cân đối kế toán thành công.', balanceSheetData);
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Bảng cân đối kế toán: ' + e.message, null);
   }
 }
@@ -751,93 +1124,108 @@ function accountingGetBalanceSheet(year, period, branch, token) {
  */
 function accountingGetFinancialPnl(year, period, branch, token) {
   try {
+    var actor = getAccountingActor_(token);
     var spreadsheet = getAccountingSpreadsheet_();
     year = Number(year) || new Date().getFullYear();
     period = String(period || 'YEAR').toUpperCase();
-    branch = String(branch || 'ALL').toUpperCase();
+    branch = accountingEnsureAuthorizedBranchFilter_(actor, branch || 'ALL').toUpperCase();
+    var companyMeta = accountingReadCompanyMeta_(spreadsheet);
+    var flowTotals = accountingAggregateAccountFlows_(spreadsheet);
 
     var grossRev = 0;
     var cogs = 0;
+    var cogsVerified = true;
 
-    // Quét InvoiceLog
     var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
     if (invSheet && invSheet.getLastRow() > 1) {
       var invData = invSheet.getDataRange().getValues();
-      var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
-      var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') : invHeaders.indexOf('GrandTotal');
+      var invMap = accountingBuildHeaderMap_(invData[0]);
       for (var i = 1; i < invData.length; i++) {
-        var t = Number(invData[i][totalIdx]) || 0;
-        grossRev += t;
-        cogs += Math.round(t * 0.65);
+        grossRev += accountingSafeNumber_(accountingPickCell_(invData[i], invMap, ['GrandTotal', 'Total', 'TotalAmount', 'Grand Total'], -1));
       }
     }
 
-    // Quét SalesOrders
     var soSheet = spreadsheet.getSheetByName('SalesOrders');
     if (soSheet && soSheet.getLastRow() > 1) {
       var soData = soSheet.getDataRange().getValues();
-      var soHeaders = soData[0].map(function(h) { return String(h || '').trim(); });
-      var soTotalIdx = soHeaders.indexOf('GrandTotal');
+      var soMap = accountingBuildHeaderMap_(soData[0]);
       for (var j = 1; j < soData.length; j++) {
-        var sTot = Number(soData[j][soTotalIdx]) || 0;
-        grossRev += sTot;
-        cogs += Math.round(sTot * 0.65);
+        var soStatus = String(accountingPickCell_(soData[j], soMap, ['Status'], -1) || '').toUpperCase();
+        if (soStatus.indexOf('CANCEL') === -1 && soStatus.indexOf('HỦY') === -1) {
+          grossRev += accountingSafeNumber_(accountingPickCell_(soData[j], soMap, ['GrandTotal', 'TotalAmount', 'Total'], -1));
+        }
       }
     }
 
-    if (grossRev === 0) {
-      grossRev = 2850000000;
-      cogs = 1852500000;
+    var rposSheet = spreadsheet.getSheetByName('RetailPOSSales');
+    if (rposSheet && rposSheet.getLastRow() > 1) {
+      var rpData = rposSheet.getDataRange().getValues();
+      var rpMap = accountingBuildHeaderMap_(rpData[0]);
+      for (var k = 1; k < rpData.length; k++) {
+        var rpStatus = String(accountingPickCell_(rpData[k], rpMap, ['Status'], -1) || '').toUpperCase();
+        if (rpStatus.indexOf('VOID') === -1 && rpStatus.indexOf('CANCEL') === -1) {
+          grossRev += accountingSafeNumber_(accountingPickCell_(rpData[k], rpMap, ['GrandTotal'], 4));
+        }
+      }
     }
 
-    var deductions = Math.round(grossRev * 0.015); // Chiết khấu, giảm giá TK 521
-    var netRevenue = grossRev - deductions;       // Mã 10 = 01 - 02
-    var grossProfit = netRevenue - cogs;          // Mã 20 = 10 - 11
+    if (grossRev > 0) {
+      cogsVerified = false;
+    }
 
-    var finRevenue = Math.round(netRevenue * 0.008);   // Lãi gửi NH TK 515
-    var finExpense = Math.round(netRevenue * 0.012);   // Chi phí quẹt POS, lãi vay TK 635
-    var interestExpense = Math.round(finExpense * 0.7); // Trong đó lãi vay
-    var sellingExpense = Math.round(netRevenue * 0.075); // Chi phí bán hàng TK 641
-    var adminExpense = Math.round(netRevenue * 0.055);   // Chi phí QLDN TK 642
+    var deductions = 0;
+    var netRevenue = grossRev - deductions;
+    var grossProfit = netRevenue - cogs;
 
-    var operatingProfit = grossProfit + finRevenue - finExpense - sellingExpense - adminExpense; // Mã 30
+    var finRevenue = flowTotals.acc515In;
+    var finExpense = flowTotals.acc635Out;
+    var interestExpense = 0;
+    var sellingExpense = flowTotals.acc641Out;
+    var adminExpense = flowTotals.acc642Out;
+    var operatingProfit = grossProfit + finRevenue - finExpense - sellingExpense - adminExpense;
 
-    var otherIncome = 15000000;  // TK 711
-    var otherExpense = 5000000;  // TK 811
-    var otherProfit = otherIncome - otherExpense; // Mã 40
+    var otherIncome = flowTotals.acc711In;
+    var otherExpense = flowTotals.acc811Out;
+    var otherProfit = otherIncome - otherExpense;
 
-    var profitBeforeTax = operatingProfit + otherProfit; // Mã 50
-    var corporateTax = Math.round(profitBeforeTax > 0 ? (profitBeforeTax * 0.20) : 0); // Thuế TNDN 20% (Mã 51)
-    var netProfitAfterTax = profitBeforeTax - corporateTax; // Mã 60
+    var profitBeforeTax = operatingProfit + otherProfit;
+    var corporateTax = profitBeforeTax > 0 ? Math.round(profitBeforeTax * 0.20) : 0;
+    var netProfitAfterTax = profitBeforeTax - corporateTax;
+    var pctFmt = function(val) {
+      if (!netRevenue || netRevenue <= 0) return '0.0%';
+      return (Math.round((val / netRevenue) * 1000) / 10) + '%';
+    };
 
     var pnlRows = [
-      { code: '01', title: '1. Doanh thu bán hàng và cung cấp dịch vụ', acc: 'TK 511', currentPeriod: grossRev, prevPeriod: Math.round(grossRev * 0.88), pct: '100.0%' },
-      { code: '02', title: '2. Các khoản giảm trừ doanh thu', acc: 'TK 521', currentPeriod: deductions, prevPeriod: Math.round(deductions * 0.85), pct: '1.5%' },
-      { code: '10', title: '3. Doanh thu thuần về bán hàng và CCDV (Mã 10 = 01 - 02)', acc: 'TK 511', currentPeriod: netRevenue, prevPeriod: Math.round(netRevenue * 0.88), pct: '98.5%', isBold: true },
-      { code: '11', title: '4. Giá vốn hàng bán (COGS)', acc: 'TK 632', currentPeriod: cogs, prevPeriod: Math.round(cogs * 0.88), pct: (Math.round(cogs / netRevenue * 1000) / 10) + '%' },
-      { code: '20', title: '5. LỢI NHUẬN GỘP VỀ BÁN HÀNG VÀ CCDV (Mã 20 = 10 - 11)', acc: '', currentPeriod: grossProfit, prevPeriod: Math.round(grossProfit * 0.88), pct: (Math.round(grossProfit / netRevenue * 1000) / 10) + '%', isBold: true, highlight: 'emerald' },
-      { code: '21', title: '6. Doanh thu hoạt động tài chính', acc: 'TK 515', currentPeriod: finRevenue, prevPeriod: Math.round(finRevenue * 0.9), pct: '0.8%' },
-      { code: '22', title: '7. Chi phí tài chính', acc: 'TK 635', currentPeriod: finExpense, prevPeriod: Math.round(finExpense * 0.9), pct: '1.2%' },
-      { code: '23', title: '   - Trong đó: Chi phí lãi vay', acc: 'TK 635', currentPeriod: interestExpense, prevPeriod: Math.round(interestExpense * 0.9), pct: '0.8%', isSub: true },
-      { code: '25', title: '8. Chi phí bán hàng & Marketing chuỗi', acc: 'TK 641', currentPeriod: sellingExpense, prevPeriod: Math.round(sellingExpense * 0.88), pct: '7.5%' },
-      { code: '26', title: '9. Chi phí quản lý doanh nghiệp & Cửa hàng', acc: 'TK 642', currentPeriod: adminExpense, prevPeriod: Math.round(adminExpense * 0.88), pct: '5.5%' },
-      { code: '30', title: '10. LỢI NHUẬN THUẦN TỪ HOẠT ĐỘNG KINH DOANH (Mã 30 = 20 + 21 - 22 - 25 - 26)', acc: '', currentPeriod: operatingProfit, prevPeriod: Math.round(operatingProfit * 0.86), pct: (Math.round(operatingProfit / netRevenue * 1000) / 10) + '%', isBold: true },
-      { code: '31', title: '11. Thu nhập khác (Thưởng doanh số, chiết khấu quý)', acc: 'TK 711', currentPeriod: otherIncome, prevPeriod: 12000000, pct: '0.5%' },
-      { code: '32', title: '12. Chi phí khác', acc: 'TK 811', currentPeriod: otherExpense, prevPeriod: 4000000, pct: '0.2%' },
-      { code: '40', title: '13. Lợi nhuận khác (Mã 40 = Mã 31 - Mã 32)', acc: '', currentPeriod: otherProfit, prevPeriod: 8000000, pct: '0.3%' },
-      { code: '50', title: '14. TỔNG LỢI NHUẬN KẾ TOÁN TRƯỚC THUẾ (Mã 50 = Mã 30 + Mã 40)', acc: '', currentPeriod: profitBeforeTax, prevPeriod: Math.round(profitBeforeTax * 0.86), pct: (Math.round(profitBeforeTax / netRevenue * 1000) / 10) + '%', isBold: true, highlight: 'blue' },
-      { code: '51', title: '15. Chi phí thuế TNDN hiện hành (Thuế suất 20%)', acc: 'TK 8211', currentPeriod: corporateTax, prevPeriod: Math.round(corporateTax * 0.86), pct: '4.2%' },
-      { code: '60', title: '16. LỢI NHUẬN SAU THUẾ THU NHẬP DOANH NGHIỆP (Mã 60 = Mã 50 - Mã 51)', acc: 'TK 421', currentPeriod: netProfitAfterTax, prevPeriod: Math.round(netProfitAfterTax * 0.86), pct: (Math.round(netProfitAfterTax / netRevenue * 1000) / 10) + '%', isBold: true, highlight: 'emerald' }
+      { code: '01', title: '1. Doanh thu bán hàng và cung cấp dịch vụ', acc: 'TK 511', currentPeriod: grossRev, prevPeriod: 0, pct: netRevenue > 0 ? '100.0%' : '0.0%' },
+      { code: '02', title: '2. Các khoản giảm trừ doanh thu', acc: 'TK 521', currentPeriod: deductions, prevPeriod: 0, pct: pctFmt(deductions) },
+      { code: '10', title: '3. Doanh thu thuần về bán hàng và CCDV (Mã 10 = 01 - 02)', acc: 'TK 511', currentPeriod: netRevenue, prevPeriod: 0, pct: pctFmt(netRevenue), isBold: true },
+      { code: '11', title: '4. Giá vốn hàng bán (COGS)', acc: 'TK 632', currentPeriod: cogs, prevPeriod: 0, pct: pctFmt(cogs) },
+      { code: '20', title: '5. LỢI NHUẬN GỘP VỀ BÁN HÀNG VÀ CCDV (Mã 20 = 10 - 11)', acc: '', currentPeriod: grossProfit, prevPeriod: 0, pct: pctFmt(grossProfit), isBold: true, highlight: 'emerald' },
+      { code: '21', title: '6. Doanh thu hoạt động tài chính', acc: 'TK 515', currentPeriod: finRevenue, prevPeriod: 0, pct: pctFmt(finRevenue) },
+      { code: '22', title: '7. Chi phí tài chính', acc: 'TK 635', currentPeriod: finExpense, prevPeriod: 0, pct: pctFmt(finExpense) },
+      { code: '23', title: '   - Trong đó: Chi phí lãi vay', acc: 'TK 635', currentPeriod: interestExpense, prevPeriod: 0, pct: pctFmt(interestExpense), isSub: true },
+      { code: '25', title: '8. Chi phí bán hàng & Marketing chuỗi', acc: 'TK 641', currentPeriod: sellingExpense, prevPeriod: 0, pct: pctFmt(sellingExpense) },
+      { code: '26', title: '9. Chi phí quản lý doanh nghiệp & Cửa hàng', acc: 'TK 642', currentPeriod: adminExpense, prevPeriod: 0, pct: pctFmt(adminExpense) },
+      { code: '30', title: '10. LỢI NHUẬN THUẦN TỪ HOẠT ĐỘNG KINH DOANH (Mã 30 = 20 + 21 - 22 - 25 - 26)', acc: '', currentPeriod: operatingProfit, prevPeriod: 0, pct: pctFmt(operatingProfit), isBold: true },
+      { code: '31', title: '11. Thu nhập khác (Thưởng doanh số, chiết khấu quý)', acc: 'TK 711', currentPeriod: otherIncome, prevPeriod: 0, pct: pctFmt(otherIncome) },
+      { code: '32', title: '12. Chi phí khác', acc: 'TK 811', currentPeriod: otherExpense, prevPeriod: 0, pct: pctFmt(otherExpense) },
+      { code: '40', title: '13. Lợi nhuận khác (Mã 40 = Mã 31 - Mã 32)', acc: '', currentPeriod: otherProfit, prevPeriod: 0, pct: pctFmt(otherProfit) },
+      { code: '50', title: '14. TỔNG LỢI NHUẬN KẾ TOÁN TRƯỚC THUẾ (Mã 50 = Mã 30 + Mã 40)', acc: '', currentPeriod: profitBeforeTax, prevPeriod: 0, pct: pctFmt(profitBeforeTax), isBold: true, highlight: 'blue' },
+      { code: '51', title: '15. Chi phí thuế TNDN hiện hành (Thuế suất 20%)', acc: 'TK 8211', currentPeriod: corporateTax, prevPeriod: 0, pct: pctFmt(corporateTax) },
+      { code: '60', title: '16. LỢI NHUẬN SAU THUẾ THU NHẬP DOANH NGHIỆP (Mã 60 = Mã 50 - Mã 51)', acc: 'TK 421', currentPeriod: netProfitAfterTax, prevPeriod: 0, pct: pctFmt(netProfitAfterTax), isBold: true, highlight: 'emerald' }
     ];
 
     return accountingResult_(true, 'OK', 'Tải Báo cáo KQKD thành công.', {
       meta: {
         formCode: 'Mẫu số B02-DN',
         circular: 'Ban hành theo Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC',
-        unit: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
+        unit: companyMeta.companyName || '',
+        taxCode: companyMeta.taxCode || '',
         year: year,
         period: period,
-        branch: branch
+        branch: branch,
+        cogsVerified: cogsVerified
       },
       rows: pnlRows,
       kpis: {
@@ -845,10 +1233,11 @@ function accountingGetFinancialPnl(year, period, branch, token) {
         grossProfit: grossProfit,
         profitBeforeTax: profitBeforeTax,
         netProfitAfterTax: netProfitAfterTax,
-        netMarginPct: (Math.round(netProfitAfterTax / netRevenue * 1000) / 10) + '%'
+        netMarginPct: pctFmt(netProfitAfterTax)
       }
     });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Báo cáo KQKD: ' + e.message, null);
   }
 }
@@ -859,33 +1248,37 @@ function accountingGetFinancialPnl(year, period, branch, token) {
  */
 function accountingGetCashFlowStatement(year, period, token) {
   try {
+    getAccountingActor_(token);
+    var spreadsheet = getAccountingSpreadsheet_();
     year = Number(year) || new Date().getFullYear();
     period = String(period || 'YEAR').toUpperCase();
+    var companyMeta = accountingReadCompanyMeta_(spreadsheet);
 
-    // Tiền đầu kỳ và cuối kỳ
     var cashBookRes = accountingGetCashBook(token);
     var endCash = (cashBookRes && cashBookRes.data && cashBookRes.data.closingBalance) ? cashBookRes.data.closingBalance : 0;
-    var endBank = 0;
+    var bankSummary = accountingComputeSheetBankSummary_(spreadsheet);
+    var endBank = bankSummary.bankBalance;
     var totalEndCash = endCash + endBank;
+    var flowTotals = accountingAggregateAccountFlows_(spreadsheet);
 
-    var inSales = 0;      // 01. Tiền thu từ bán hàng
-    var outSuppliers = 0; // 02. Tiền chi trả cho NCC
-    var outEmployees = 0; // 03. Tiền chi trả cho NLĐ
-    var outInterest = 0;  // 04. Tiền chi trả lãi vay
-    var outTax = 0;       // 05. Tiền chi nộp thuế NSNN
-    var outOtherOp = 0;   // 07. Tiền chi khác cho HĐKD
-    var netOperatingCash = inSales + outSuppliers + outEmployees + outInterest + outTax + outOtherOp; // Mã 20
+    var inSales = flowTotals.acc131In + flowTotals.acc511In;
+    var outSuppliers = -flowTotals.acc331Out;
+    var outEmployees = 0;
+    var outInterest = 0;
+    var outTax = 0;
+    var outOtherOp = -(flowTotals.acc641Out + flowTotals.acc642Out + flowTotals.acc811Out + flowTotals.acc635Out);
+    var netOperatingCash = inSales + outSuppliers + outEmployees + outInterest + outTax + outOtherOp;
 
-    var outCapex = 0;     // 21. Mua sắm TSCĐ (tủ lạnh, quầy kệ)
-    var inCapex = 0;      // 22. Thanh lý TSCĐ cũ
-    var netInvestingCash = outCapex + inCapex; // Mã 30
+    var outCapex = 0;
+    var inCapex = 0;
+    var netInvestingCash = outCapex + inCapex;
 
-    var inEquity = 0;     // 31. Tiền thu từ góp vốn
-    var outLoanPrincipal = 0; // 34. Trả nợ gốc vay
-    var netFinancingCash = inEquity + outLoanPrincipal; // Mã 40
+    var inEquity = 0;
+    var outLoanPrincipal = 0;
+    var netFinancingCash = inEquity + outLoanPrincipal;
 
-    var netCashChange = netOperatingCash + netInvestingCash + netFinancingCash; // Mã 50
-    var startCash = totalEndCash - netCashChange; // Mã 60
+    var netCashChange = netOperatingCash + netInvestingCash + netFinancingCash;
+    var startCash = totalEndCash - netCashChange;
 
     var rows = [
       { code: '01', name: 'I. Lưu chuyển tiền từ hoạt động kinh doanh', note: '', currentPeriod: netOperatingCash, isHeader: true },
@@ -916,7 +1309,7 @@ function accountingGetCashFlowStatement(year, period, token) {
       meta: {
         formCode: 'Mẫu số B03-DN',
         circular: 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC (Phương pháp trực tiếp)',
-        unit: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
+        unit: companyMeta.companyName || '',
         year: year,
         period: period
       },
@@ -928,6 +1321,7 @@ function accountingGetCashFlowStatement(year, period, token) {
       }
     });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Lưu chuyển tiền tệ: ' + e.message, null);
   }
 }
@@ -938,29 +1332,39 @@ function accountingGetCashFlowStatement(year, period, token) {
  */
 function accountingGetTrialBalance(year, period, token) {
   try {
+    getAccountingActor_(token);
+    var spreadsheet = getAccountingSpreadsheet_();
     year = Number(year) || new Date().getFullYear();
+    period = String(period || 'YEAR').toUpperCase();
+    var companyMeta = accountingReadCompanyMeta_(spreadsheet);
+    var cashBookRes = accountingGetCashBook(token);
+    var cbData = (cashBookRes && cashBookRes.data) ? cashBookRes.data : {};
+    var bankSummary = accountingComputeSheetBankSummary_(spreadsheet);
+    var flowTotals = accountingAggregateAccountFlows_(spreadsheet);
+    var cashClose = Number(cbData.closingBalance) || 0;
+    var bankClose = Number(bankSummary.bankBalance) || 0;
 
     var accounts = [
-      { acc: '111', name: 'Tiền mặt tại quỹ', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '112', name: 'Tiền gửi ngân hàng', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '131', name: 'Phải thu của khách hàng', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
+      { acc: '111', name: 'Tiền mặt tại quỹ', openDebit: 0, openCredit: 0, deltaDebit: Number(cbData.totalReceipts) || 0, deltaCredit: Number(cbData.totalPayments) || 0, closeDebit: cashClose > 0 ? cashClose : 0, closeCredit: cashClose < 0 ? Math.abs(cashClose) : 0 },
+      { acc: '112', name: 'Tiền gửi ngân hàng', openDebit: 0, openCredit: 0, deltaDebit: bankSummary.totalCredit, deltaCredit: bankSummary.totalDebit, closeDebit: bankClose > 0 ? bankClose : 0, closeCredit: bankClose < 0 ? Math.abs(bankClose) : 0 },
+      { acc: '131', name: 'Phải thu của khách hàng', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: flowTotals.acc131In, closeDebit: 0, closeCredit: flowTotals.acc131In },
       { acc: '133', name: 'Thuế GTGT được khấu trừ', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '141', name: 'Tạm ứng cho nhân viên', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
+      { acc: '141', name: 'Tạm ứng cho nhân viên', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc141Out, deltaCredit: flowTotals.acc141In, closeDebit: Math.max(0, flowTotals.acc141Out - flowTotals.acc141In), closeCredit: 0 },
       { acc: '156', name: 'Hàng hóa tồn kho', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '211', name: 'Tài sản cố định hữu hình', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '214', name: 'Hao mòn tài sản cố định', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '331', name: 'Phải trả cho người bán', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
+      { acc: '331', name: 'Phải trả cho người bán', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc331Out, deltaCredit: 0, closeDebit: flowTotals.acc331Out, closeCredit: 0 },
       { acc: '3331', name: 'Thuế GTGT phải nộp', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '3334', name: 'Thuế thu nhập doanh nghiệp', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '334', name: 'Phải trả người lao động', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '341', name: 'Vay và nợ thuê tài chính', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '411', name: 'Vốn đầu tư của chủ sở hữu', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '421', name: 'Lợi nhuận sau thuế chưa phân phối', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '511', name: 'Doanh thu bán hàng và CCDV', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
+      { acc: '511', name: 'Doanh thu bán hàng và CCDV', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: flowTotals.acc511In, closeDebit: 0, closeCredit: flowTotals.acc511In },
       { acc: '521', name: 'Các khoản giảm trừ doanh thu', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '632', name: 'Giá vốn hàng bán', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '641', name: 'Chi phí bán hàng', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '642', name: 'Chi phí quản lý doanh nghiệp', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
+      { acc: '641', name: 'Chi phí bán hàng', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc641Out, deltaCredit: 0, closeDebit: flowTotals.acc641Out, closeCredit: 0 },
+      { acc: '642', name: 'Chi phí quản lý doanh nghiệp', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc642Out, deltaCredit: 0, closeDebit: flowTotals.acc642Out, closeCredit: 0 },
       { acc: '821', name: 'Chi phí thuế TNDN', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
       { acc: '911', name: 'Xác định kết quả kinh doanh', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 }
     ];
@@ -984,7 +1388,7 @@ function accountingGetTrialBalance(year, period, token) {
       meta: {
         formCode: 'Mẫu số F01-DN',
         circular: 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC',
-        unit: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
+        unit: companyMeta.companyName || '',
         year: year,
         period: period,
         isBalanced: isBalanced
@@ -1001,6 +1405,619 @@ function accountingGetTrialBalance(year, period, token) {
       }
     });
   } catch (e) {
+    if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Bảng cân đối phát sinh: ' + e.message, null);
+  }
+}
+
+/**
+ * 11. NGỮ CẢNH CSDL KẾ TOÁN (BRANCHES, BANK ACCOUNTS, PARTNERS, COMPANY)
+ */
+function accountingGetContext(token) {
+  try {
+    var actor = getAccountingActor_(token);
+    var ss = getAccountingSpreadsheet_();
+    var company = accountingReadCompanyMeta_(ss);
+
+    var branchMap = {};
+    var bankMap = {};
+
+    if (typeof getStoreListFromConfig_ === 'function') {
+      var cfgStores = getStoreListFromConfig_() || [];
+      cfgStores.forEach(function(s) {
+        var code = String(s.code || s.name || '').trim();
+        var name = String(s.name || s.fullName || s.code || '').trim();
+        if (!code || !accountingCanAccessBranch_(actor, code)) return;
+        branchMap[code.toLowerCase()] = {
+          code: code,
+          name: name || code,
+          address: '',
+          phone: '',
+          bankName: '',
+          bankAccount: '',
+          accountHolder: ''
+        };
+      });
+    }
+
+    var scSheet = ss.getSheetByName('StoreConfigs');
+    if (scSheet && scSheet.getLastRow() > 1) {
+      var scData = scSheet.getDataRange().getValues();
+      var scMap = accountingBuildHeaderMap_(scData[0]);
+      for (var i = 1; i < scData.length; i++) {
+        var row = scData[i];
+        var active = String(accountingPickCell_(row, scMap, ['Active'], 9)).toUpperCase();
+        if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+        var sCode = String(accountingPickCell_(row, scMap, ['StoreCode'], 0) || '').trim();
+        var sName = String(accountingPickCell_(row, scMap, ['StoreName'], 1) || sCode).trim();
+        var addr = String(accountingPickCell_(row, scMap, ['Address'], 2) || '').trim();
+        var phone = String(accountingPickCell_(row, scMap, ['Phone'], 3) || '').trim();
+        var bankBin = String(accountingPickCell_(row, scMap, ['BankBin'], 5) || '').trim();
+        var bankName = String(accountingPickCell_(row, scMap, ['BankName'], 6) || '').trim();
+        var bankAcc = String(accountingPickCell_(row, scMap, ['BankAccount'], 7) || '').trim();
+        var holder = String(accountingPickCell_(row, scMap, ['AccountHolder'], 8) || '').trim();
+
+        if (sCode && accountingCanAccessBranch_(actor, sCode)) {
+          var key = sCode.toLowerCase();
+          branchMap[key] = {
+            code: sCode,
+            name: sName || sCode,
+            address: addr,
+            phone: phone,
+            bankName: bankName,
+            bankAccount: bankAcc,
+            accountHolder: holder
+          };
+          if (bankName && bankAcc) {
+            var bKey = (bankName + '|' + bankAcc).toLowerCase();
+            bankMap[bKey] = {
+              bankName: bankName,
+              bankAccount: bankAcc,
+              accountHolder: holder,
+              bankBin: bankBin,
+              branchCode: sCode,
+              label: bankName + ' - ' + bankAcc + (holder ? ' (' + holder + ')' : '')
+            };
+          }
+        }
+      }
+    }
+
+    var bsSheet = ss.getSheetByName(ACCOUNTING_SHEETS_.bankStatements.name);
+    if (bsSheet && bsSheet.getLastRow() > 1) {
+      var bsData = bsSheet.getDataRange().getValues();
+      var bsMap = accountingBuildHeaderMap_(bsData[0]);
+      for (var b = 1; b < bsData.length; b++) {
+        var bName = String(accountingPickCell_(bsData[b], bsMap, ['BankName'], 3) || '').trim();
+        if (bName) {
+          var keyB = bName.toLowerCase() + '|';
+          var exists = Object.keys(bankMap).some(function(k) { return bankMap[k].bankName.toLowerCase() === bName.toLowerCase(); });
+          if (!exists && !bankMap[keyB]) {
+            bankMap[keyB] = {
+              bankName: bName,
+              bankAccount: '',
+              accountHolder: '',
+              bankBin: '',
+              branchCode: '',
+              label: bName
+            };
+          }
+        }
+      }
+    }
+
+    var partners = [];
+    var pSheet = ss.getSheetByName('Partners');
+    if (pSheet && pSheet.getLastRow() > 1) {
+      var pData = pSheet.getDataRange().getValues();
+      var pMap = accountingBuildHeaderMap_(pData[0]);
+      for (var p = 1; p < pData.length; p++) {
+        var pRow = pData[p];
+        var pName = String(accountingPickCell_(pRow, pMap, ['PartnerName', 'Name'], 1) || '').trim();
+        if (!pName) continue;
+        partners.push({
+          code: String(accountingPickCell_(pRow, pMap, ['PartnerCode', 'Code'], 0) || '').trim(),
+          name: pName,
+          type: String(accountingPickCell_(pRow, pMap, ['PartnerType', 'Type'], 2) || '').toUpperCase(),
+          taxId: String(accountingPickCell_(pRow, pMap, ['TaxId', 'TaxCode'], 3) || '').trim(),
+          address: String(accountingPickCell_(pRow, pMap, ['Address'], 4) || '').trim(),
+          phone: String(accountingPickCell_(pRow, pMap, ['Phone'], 5) || '').trim()
+        });
+      }
+    }
+
+    var branches = Object.keys(branchMap).map(function(k) { return branchMap[k]; });
+    var bankAccounts = Object.keys(bankMap).map(function(k) { return bankMap[k]; });
+
+    return accountingResult_(true, 'OK', 'Tải ngữ cảnh tài chính từ CSDL thành công.', {
+      branches: branches,
+      bankAccounts: bankAccounts,
+      partners: partners,
+      company: company,
+      actor: {
+        username: actor.username,
+        role: actor.role,
+        branch: actor.branch,
+        isGlobal: !!actor.isGlobal
+      }
+    });
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi tải ngữ cảnh tài chính: ' + e.message, null);
+  }
+}
+
+/**
+ * 12. XÓA ĐỐI SOÁT CA & XÓA GIAO DỊCH SỔ PHỤ NGÂN HÀNG
+ */
+function accountingDeleteShiftReconciliation(code, token) {
+  try {
+    getAccountingActor_(token);
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.shifts || sheets.shifts.getLastRow() < 2) {
+      return accountingResult_(false, 'NOT_FOUND', 'Không có bản ghi đối soát ca để xóa.');
+    }
+    var sheet = sheets.shifts;
+    var data = sheet.getDataRange().getValues();
+    var hMap = accountingBuildHeaderMap_(data[0]);
+    var colCode = hMap['shiftcode'] !== undefined ? hMap['shiftcode'] : 1;
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][colCode] || '').trim().toLowerCase() === String(code || '').trim().toLowerCase()) {
+        sheet.deleteRow(i + 1);
+        return accountingResult_(true, 'OK', 'Đã xóa biên bản đối soát ca ' + code);
+      }
+    }
+    return accountingResult_(false, 'NOT_FOUND', 'Không tìm thấy biên bản đối soát ca ' + code);
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi xóa đối soát ca: ' + e.message);
+  }
+}
+
+function accountingDeleteBankStatement(ref, token) {
+  try {
+    getAccountingActor_(token);
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.bankStatements || sheets.bankStatements.getLastRow() < 2) {
+      return accountingResult_(false, 'NOT_FOUND', 'Không có giao dịch ngân hàng để xóa.');
+    }
+    var sheet = sheets.bankStatements;
+    var data = sheet.getDataRange().getValues();
+    var hMap = accountingBuildHeaderMap_(data[0]);
+    var colRef = hMap['transref'] !== undefined ? hMap['transref'] : 1;
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][colRef] || '').trim().toLowerCase() === String(ref || '').trim().toLowerCase()) {
+        sheet.deleteRow(i + 1);
+        return accountingResult_(true, 'OK', 'Đã xóa giao dịch ngân hàng ' + ref);
+      }
+    }
+    return accountingResult_(false, 'NOT_FOUND', 'Không tìm thấy giao dịch ngân hàng ' + ref);
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi xóa giao dịch ngân hàng: ' + e.message);
+  }
+}
+
+/**
+ * 13. ĐỒNG BỘ DOANH THU CA POS THỰC TẾ TỪ CSDL (RETAILPOS / INVOICELOG)
+ */
+function accountingGetLivePosShiftSummary(payload, token) {
+  try {
+    var actor = getAccountingActor_(token);
+    var ss = getAccountingSpreadsheet_();
+    var targetDate = accountingFormatIsoDate_((payload && payload.date) || new Date().toISOString().split('T')[0]);
+    var targetBranch = accountingEnsureAuthorizedBranchFilter_(actor, (payload && payload.branch) || 'ALL');
+
+    var cashRevenue = 0;
+    var qrRevenue = 0;
+    var cardRevenue = 0;
+    var otherRevenue = 0;
+    var posRevenue = 0;
+    var orderCount = 0;
+    var paymentExpenses = 0;
+
+    var rpSheet = ss.getSheetByName('RetailPOSSales');
+    if (rpSheet && rpSheet.getLastRow() > 1) {
+      var rpData = rpSheet.getDataRange().getValues();
+      var rpMap = accountingBuildHeaderMap_(rpData[0]);
+      for (var i = 1; i < rpData.length; i++) {
+        var r = rpData[i];
+        var st = String(accountingPickCell_(r, rpMap, ['Status'], -1) || '').toUpperCase();
+        if (st.indexOf('VOID') !== -1 || st.indexOf('CANCEL') !== -1 || st.indexOf('HỦY') !== -1) continue;
+        var bDate = accountingFormatIsoDate_(accountingPickCell_(r, rpMap, ['BusinessDate', 'Timestamp', 'Date'], 1));
+        if (targetDate && bDate !== targetDate) continue;
+        var rowBranch = String(accountingPickCell_(r, rpMap, ['Branch', 'Store'], 3) || '').trim();
+        if (targetBranch !== 'ALL' && rowBranch && rowBranch.toLowerCase() !== targetBranch.toLowerCase()) continue;
+        if (!accountingCanAccessBranch_(actor, rowBranch || 'ALL')) continue;
+
+        var total = accountingSafeNumber_(accountingPickCell_(r, rpMap, ['GrandTotal', 'Total'], 4));
+        var method = String(accountingPickCell_(r, rpMap, ['PaymentMethod', 'Method'], 6) || '').toUpperCase();
+        posRevenue += total;
+        orderCount++;
+        if (method.indexOf('QR') !== -1 || method.indexOf('BANK') !== -1 || method.indexOf('TRANSFER') !== -1 || method.indexOf('CHUYỂN') !== -1) {
+          qrRevenue += total;
+        } else if (method.indexOf('CARD') !== -1 || method.indexOf('POS') !== -1 || method.indexOf('THẺ') !== -1) {
+          cardRevenue += total;
+        } else if (method.indexOf('CASH') !== -1 || method.indexOf('TIỀN MẶT') !== -1 || !method) {
+          cashRevenue += total;
+        } else {
+          otherRevenue += total;
+        }
+      }
+    }
+
+    if (orderCount === 0) {
+      var invSheet = ss.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
+      if (invSheet && invSheet.getLastRow() > 1) {
+        var invData = invSheet.getDataRange().getValues();
+        var invMap = accountingBuildHeaderMap_(invData[0]);
+        for (var j = 1; j < invData.length; j++) {
+          var ir = invData[j];
+          var iDate = accountingFormatIsoDate_(accountingPickCell_(ir, invMap, ['Date', 'Timestamp'], 1));
+          if (targetDate && iDate !== targetDate) continue;
+          var iBranch = String(accountingPickCell_(ir, invMap, ['Store', 'Branch'], -1) || '').trim();
+          if (targetBranch !== 'ALL' && iBranch && iBranch.toLowerCase() !== targetBranch.toLowerCase()) continue;
+          if (iBranch && !accountingCanAccessBranch_(actor, iBranch)) continue;
+
+          var iTotal = accountingSafeNumber_(accountingPickCell_(ir, invMap, ['Grand Total', 'GrandTotal', 'TotalAmount', 'Total'], -1));
+          var iMethod = String(accountingPickCell_(ir, invMap, ['PaymentMethod', 'Method'], -1) || '').toUpperCase();
+          posRevenue += iTotal;
+          orderCount++;
+          if (iMethod.indexOf('QR') !== -1 || iMethod.indexOf('BANK') !== -1 || iMethod.indexOf('CHUYỂN') !== -1) qrRevenue += iTotal;
+          else if (iMethod.indexOf('CARD') !== -1 || iMethod.indexOf('THẺ') !== -1) cardRevenue += iTotal;
+          else cashRevenue += iTotal;
+        }
+      }
+    }
+
+    var paySheet = ss.getSheetByName(ACCOUNTING_SHEETS_.payments.name);
+    if (paySheet && paySheet.getLastRow() > 1) {
+      var pData = paySheet.getDataRange().getValues();
+      var pMap = accountingBuildHeaderMap_(pData[0]);
+      for (var p = 1; p < pData.length; p++) {
+        var pDate = accountingFormatIsoDate_(accountingPickCell_(pData[p], pMap, ['Date'], 2));
+        if (targetDate && pDate === targetDate) {
+          paymentExpenses += accountingSafeNumber_(accountingPickCell_(pData[p], pMap, ['Amount'], 5));
+        }
+      }
+    }
+
+    return accountingResult_(true, 'OK', orderCount > 0 ? ('Đã đồng bộ ' + orderCount + ' đơn POS thực tế từ CSDL.') : 'Chưa có đơn hàng POS nào phát sinh trong ngày ' + targetDate + '.', {
+      date: targetDate,
+      branch: targetBranch,
+      orderCount: orderCount,
+      posRevenue: posRevenue,
+      cashRevenue: cashRevenue,
+      qrRevenue: qrRevenue,
+      cardRevenue: cardRevenue,
+      otherRevenue: otherRevenue,
+      paymentExpenses: paymentExpenses
+    });
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi đồng bộ dữ liệu ca POS: ' + e.message, null);
+  }
+}
+
+/**
+ * 14. TỰ ĐỘNG ĐỐI SOÁT SAO KÊ NGÂN HÀNG VỚI ĐƠN HÀNG CSDL
+ */
+function accountingReconcileBankStatements(token) {
+  try {
+    getAccountingActor_(token);
+    var ss = getAccountingSpreadsheet_();
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.bankStatements || sheets.bankStatements.getLastRow() < 2) {
+      return accountingResult_(true, 'OK', 'Chưa có giao dịch ngân hàng nào để đối soát.', { matchedCount: 0, totalChecked: 0, matches: [] });
+    }
+
+    var orders = [];
+    var pushOrdersFromSheet = function(sheetName, codeCols, totalCols, dateCols) {
+      var sh = ss.getSheetByName(sheetName);
+      if (!sh || sh.getLastRow() <= 1) return;
+      var data = sh.getDataRange().getValues();
+      var hMap = accountingBuildHeaderMap_(data[0]);
+      for (var i = 1; i < data.length; i++) {
+        var code = String(accountingPickCell_(data[i], hMap, codeCols, 0) || '').trim();
+        var amt = accountingSafeNumber_(accountingPickCell_(data[i], hMap, totalCols, -1));
+        var d = accountingFormatIsoDate_(accountingPickCell_(data[i], hMap, dateCols, 1));
+        if (code && amt > 0) orders.push({ code: code, amount: amt, date: d });
+      }
+    };
+    pushOrdersFromSheet('RetailPOSSales', ['SaleId'], ['GrandTotal', 'Total'], ['BusinessDate', 'Timestamp']);
+    pushOrdersFromSheet('SalesOrders', ['OrderCode', 'Id'], ['GrandTotal', 'TotalAmount', 'Total'], ['OrderDate', 'Date', 'CreatedAt']);
+    pushOrdersFromSheet(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog', ['Invoice ID', 'BillNo', 'Code'], ['Grand Total', 'GrandTotal', 'TotalAmount', 'Total'], ['Date', 'Timestamp']);
+
+    var bsSheet = sheets.bankStatements;
+    var bsLastCol = bsSheet.getLastColumn();
+    var bsData = bsSheet.getDataRange().getValues();
+    var bsMap = accountingBuildHeaderMap_(bsData[0]);
+    var colRef = bsMap['transref'] !== undefined ? bsMap['transref'] : 1;
+    var colTime = bsMap['transtime'] !== undefined ? bsMap['transtime'] : 2;
+    var colCredit = bsMap['creditamount'] !== undefined ? bsMap['creditamount'] : 4;
+    var colContent = bsMap['content'] !== undefined ? bsMap['content'] : 6;
+    var colInv = bsMap['matchedinvoice'] !== undefined ? bsMap['matchedinvoice'] : 7;
+    var colStatus = bsMap['status'] !== undefined ? bsMap['status'] : 8;
+    var colStatusCls = bsMap['statusclass'] !== undefined ? bsMap['statusclass'] : 9;
+
+    var matchedCount = 0;
+    var totalChecked = 0;
+    var matches = [];
+
+    for (var r = 1; r < bsData.length; r++) {
+      totalChecked++;
+      var existingInv = String(bsData[r][colInv] || '').trim();
+      var content = String(bsData[r][colContent] || '').trim();
+      var credit = accountingSafeNumber_(bsData[r][colCredit]);
+      var transDate = accountingFormatIsoDate_(bsData[r][colTime]);
+      if (existingInv || credit <= 0) continue;
+
+      var matchedOrder = null;
+      var contentUpper = content.toUpperCase();
+      for (var o = 0; o < orders.length; o++) {
+        if (contentUpper.indexOf(orders[o].code.toUpperCase()) !== -1) {
+          matchedOrder = orders[o];
+          break;
+        }
+      }
+      if (!matchedOrder) {
+        var amountMatches = orders.filter(function(ord) {
+          return ord.amount === credit && (!transDate || !ord.date || ord.date === transDate);
+        });
+        if (amountMatches.length === 1) {
+          matchedOrder = amountMatches[0];
+        }
+      }
+
+      if (matchedOrder) {
+        bsData[r][colInv] = matchedOrder.code;
+        bsData[r][colStatus] = 'Khớp 100% CSDL';
+        bsData[r][colStatusCls] = 'bg-emerald-50 text-emerald-700';
+        matchedCount++;
+        matches.push({ ref: String(bsData[r][colRef] || ''), invoice: matchedOrder.code, amount: credit });
+      }
+    }
+
+    if (matchedCount > 0) {
+      bsSheet.getRange(2, 1, bsData.length - 1, bsLastCol).setValues(bsData.slice(1));
+    }
+
+    return accountingResult_(true, 'OK', matchedCount > 0 ? ('Đã đối soát khớp ' + matchedCount + ' giao dịch với đơn hàng CSDL.') : 'Không tìm thấy cặp giao dịch mới khớp tự động với CSDL.', {
+      matchedCount: matchedCount,
+      totalChecked: totalChecked,
+      matches: matches
+    });
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi đối soát ngân hàng tự động: ' + e.message, null);
+  }
+}
+
+/**
+ * 15. BÁO CÁO DÒNG TIỀN & TÀI CHÍNH NGÀY CHUẨN CSDL (KHÔNG ƯỚC LƯỢNG ẢO)
+ */
+function accountingGetDailyCashflowSummary(options, token) {
+  try {
+    var actor = getAccountingActor_(token);
+    var ss = getAccountingSpreadsheet_();
+    var opts = options && typeof options === 'object' ? options : {};
+    var targetDate = accountingFormatIsoDate_(opts.date || new Date().toISOString().split('T')[0]);
+    var mtdPrefix = targetDate ? targetDate.slice(0, 7) : '';
+    var targetBranch = accountingEnsureAuthorizedBranchFilter_(actor, opts.branch || 'ALL');
+
+    var dateCashReceipts = 0, dateCashPayments = 0, mtdCashReceipts = 0, mtdCashPayments = 0;
+    var cbSheet = ss.getSheetByName(ACCOUNTING_SHEETS_.cashBook.name);
+    if (cbSheet && cbSheet.getLastRow() > 1) {
+      var cbData = cbSheet.getDataRange().getValues();
+      var cbMap = accountingBuildHeaderMap_(cbData[0]);
+      for (var i = 1; i < cbData.length; i++) {
+        var rowBranch = String(accountingPickCell_(cbData[i], cbMap, ['Branch'], 10) || '').trim();
+        if (targetBranch !== 'ALL' && rowBranch && rowBranch.toLowerCase() !== targetBranch.toLowerCase()) continue;
+        var d = accountingFormatIsoDate_(accountingPickCell_(cbData[i], cbMap, ['Date'], 2));
+        var rec = accountingSafeNumber_(accountingPickCell_(cbData[i], cbMap, ['ReceiptAmount'], 6));
+        var pay = accountingSafeNumber_(accountingPickCell_(cbData[i], cbMap, ['PaymentAmount'], 7));
+        if (d === targetDate) {
+          dateCashReceipts += rec;
+          dateCashPayments += pay;
+        }
+        if (mtdPrefix && d.indexOf(mtdPrefix) === 0) {
+          mtdCashReceipts += rec;
+          mtdCashPayments += pay;
+        }
+      }
+    }
+
+    var dateBankCredit = 0, dateBankDebit = 0, mtdBankCredit = 0, mtdBankDebit = 0;
+    var bsSheet = ss.getSheetByName(ACCOUNTING_SHEETS_.bankStatements.name);
+    if (bsSheet && bsSheet.getLastRow() > 1) {
+      var bsData = bsSheet.getDataRange().getValues();
+      var bsMap = accountingBuildHeaderMap_(bsData[0]);
+      for (var j = 1; j < bsData.length; j++) {
+        var bd = accountingFormatIsoDate_(accountingPickCell_(bsData[j], bsMap, ['TransTime'], 2));
+        var cr = accountingSafeNumber_(accountingPickCell_(bsData[j], bsMap, ['CreditAmount'], 4));
+        var db = accountingSafeNumber_(accountingPickCell_(bsData[j], bsMap, ['DebitAmount'], 5));
+        if (bd === targetDate) {
+          dateBankCredit += cr;
+          dateBankDebit += db;
+        }
+        if (mtdPrefix && bd.indexOf(mtdPrefix) === 0) {
+          mtdBankCredit += cr;
+          mtdBankDebit += db;
+        }
+      }
+    }
+
+    var posSummaryRes = accountingGetLivePosShiftSummary({ date: targetDate, branch: targetBranch }, token);
+    var posSummary = (posSummaryRes && posSummaryRes.success && posSummaryRes.data) ? posSummaryRes.data : { posRevenue: 0, orderCount: 0 };
+
+    var b2bDateRev = 0, b2bMtdRev = 0;
+    var soSheet = ss.getSheetByName('SalesOrders');
+    if (soSheet && soSheet.getLastRow() > 1) {
+      var soData = soSheet.getDataRange().getValues();
+      var soMap = accountingBuildHeaderMap_(soData[0]);
+      for (var s = 1; s < soData.length; s++) {
+        var st = String(accountingPickCell_(soData[s], soMap, ['Status'], -1) || '').toUpperCase();
+        if (st.indexOf('CANCEL') !== -1 || st.indexOf('HỦY') !== -1) continue;
+        var sd = accountingFormatIsoDate_(accountingPickCell_(soData[s], soMap, ['OrderDate', 'Date', 'CreatedAt'], 1));
+        var sg = accountingSafeNumber_(accountingPickCell_(soData[s], soMap, ['GrandTotal', 'TotalAmount', 'Total'], -1));
+        if (sd === targetDate) b2bDateRev += sg;
+        if (mtdPrefix && sd.indexOf(mtdPrefix) === 0) b2bMtdRev += sg;
+      }
+    }
+
+    var dateOpex = 0, mtdOpex = 0, dateVendorPay = 0, mtdVendorPay = 0;
+    var paySheet = ss.getSheetByName(ACCOUNTING_SHEETS_.payments.name);
+    if (paySheet && paySheet.getLastRow() > 1) {
+      var pData = paySheet.getDataRange().getValues();
+      var pMap = accountingBuildHeaderMap_(pData[0]);
+      for (var p = 1; p < pData.length; p++) {
+        var pd = accountingFormatIsoDate_(accountingPickCell_(pData[p], pMap, ['Date'], 2));
+        var pAmt = accountingSafeNumber_(accountingPickCell_(pData[p], pMap, ['Amount'], 5));
+        var pAcc = String(accountingPickCell_(pData[p], pMap, ['DebitAccount'], 6) || '');
+        var isOpex = pAcc.indexOf('641') !== -1 || pAcc.indexOf('642') !== -1 || pAcc.indexOf('811') !== -1 || pAcc.indexOf('635') !== -1;
+        if (pd === targetDate) {
+          if (isOpex) dateOpex += pAmt;
+          else dateVendorPay += pAmt;
+        }
+        if (mtdPrefix && pd.indexOf(mtdPrefix) === 0) {
+          if (isOpex) mtdOpex += pAmt;
+          else mtdVendorPay += pAmt;
+        }
+      }
+    }
+
+    var dateTotalRev = posSummary.posRevenue + b2bDateRev;
+    var mtdTotalRev = posSummary.posRevenue + b2bMtdRev;
+    var dateNetCashflow = (dateCashReceipts + dateBankCredit) - (dateCashPayments + dateBankDebit);
+    var mtdNetCashflow = (mtdCashReceipts + mtdBankCredit) - (mtdCashPayments + mtdBankDebit);
+    var cogsVerified = dateTotalRev === 0;
+    var cogsDate = 0;
+
+    var rows = [
+      { code: '1.1', category: 'Doanh thu bán lẻ tại quầy POS (RetailPOSSales / InvoiceLog)', acc: 'TK 5111', dayValue: posSummary.posRevenue, mtdValue: posSummary.posRevenue, verified: true, pct: dateTotalRev > 0 ? Math.round((posSummary.posRevenue / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '1.2', category: 'Doanh thu bán buôn / Hợp đồng B2B (SalesOrders)', acc: 'TK 5111', dayValue: b2bDateRev, mtdValue: b2bMtdRev, verified: true, pct: dateTotalRev > 0 ? Math.round((b2bDateRev / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '2.1', category: 'Thu tiền mặt thực tế vào quỹ (CashBook Receipts)', acc: 'TK 111', dayValue: dateCashReceipts, mtdValue: mtdCashReceipts, verified: true, pct: '-' },
+      { code: '2.2', category: 'Báo có tiền gửi ngân hàng (BankStatements Credit)', acc: 'TK 112', dayValue: dateBankCredit, mtdValue: mtdBankCredit, verified: true, pct: '-' },
+      { code: '3.1', category: 'Giá vốn hàng bán thực tế (COGS)', acc: 'TK 632', dayValue: cogsDate, mtdValue: 0, verified: cogsVerified, pct: dateTotalRev > 0 && cogsVerified ? Math.round((cogsDate / dateTotalRev) * 1000) / 10 + '%' : 'N/A' },
+      { code: '3.2', category: 'Chi trả nhà cung cấp & Tạm ứng (TK 331 / 141)', acc: 'TK 331/141', dayValue: dateVendorPay, mtdValue: mtdVendorPay, verified: true, pct: '-' },
+      { code: '3.3', category: 'Chi phí vận hành, bán hàng & quản lý đã chi (TK 641/642/811)', acc: 'TK 641/642', dayValue: dateOpex, mtdValue: mtdOpex, verified: true, pct: dateTotalRev > 0 ? Math.round((dateOpex / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '3.4', category: 'Báo nợ chuyển khoản ra (BankStatements Debit)', acc: 'TK 112', dayValue: dateBankDebit, mtdValue: mtdBankDebit, verified: true, pct: '-' },
+      { code: '4.0', category: 'DÒNG TIỀN THUẦN TRONG KỲ (THU - CHI QUỸ & NGÂN HÀNG)', acc: 'TK 111/112', dayValue: dateNetCashflow, mtdValue: mtdNetCashflow, verified: true, isTotal: true, pct: '-' }
+    ];
+
+    return accountingResult_(true, 'OK', 'Đã tổng hợp báo cáo tài chính ngày chuẩn CSDL.', {
+      date: targetDate,
+      branch: targetBranch,
+      revenueTotal: dateTotalRev,
+      cogsTotal: cogsDate,
+      cogsVerified: cogsVerified,
+      opexTotal: dateOpex + dateVendorPay + dateBankDebit,
+      netCashflow: dateNetCashflow,
+      cashReceipts: dateCashReceipts,
+      cashPayments: dateCashPayments,
+      bankCredit: dateBankCredit,
+      bankDebit: dateBankDebit,
+      posOrderCount: posSummary.orderCount,
+      rows: rows
+    });
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi tải báo cáo dòng tiền ngày: ' + e.message, null);
+  }
+}
+
+/**
+ * 16. COCKPIT TỔNG QUAN NGHIỆP VỤ TÀI CHÍNH & THU CHI
+ */
+function accountingGetOverviewSummary(options, token) {
+  try {
+    var actor = getAccountingActor_(token);
+    var ss = getAccountingSpreadsheet_();
+    var opts = options && typeof options === 'object' ? options : {};
+    var targetDate = accountingFormatIsoDate_(opts.date || new Date().toISOString().split('T')[0]);
+    var cashBookRes = accountingGetCashBook(token);
+    var recRes = accountingGetReceipts(token);
+    var payRes = accountingGetPayments(token);
+    var shiftRes = accountingGetShiftReconciliations(token);
+    var bankRes = accountingGetBankStatements(token);
+    var contextRes = accountingGetContext(token);
+
+    var cashItems = (cashBookRes && cashBookRes.data && cashBookRes.data.items) ? cashBookRes.data.items : [];
+    var recItems = (recRes && recRes.data) ? recRes.data : [];
+    var payItems = (payRes && payRes.data) ? payRes.data : [];
+    var shiftItems = (shiftRes && shiftRes.data) ? shiftRes.data : [];
+    var bankItems = (bankRes && bankRes.data) ? bankRes.data : [];
+
+    var cashBalance = (cashBookRes && cashBookRes.data) ? (Number(cashBookRes.data.closingBalance) || 0) : 0;
+    var bankCredit = bankItems.reduce(function(s, x) { return s + (Number(x.credit) || 0); }, 0);
+    var bankDebit = bankItems.reduce(function(s, x) { return s + (Number(x.debit) || 0); }, 0);
+    var bankBalance = bankCredit - bankDebit;
+    var unverifiedBankCount = bankItems.filter(function(x) {
+      var st = String(x.status || '').toLowerCase();
+      return !x.invoice && st.indexOf('khớp') === -1 && st.indexOf('đối soát') === -1;
+    }).length;
+
+    var todayReceipts = recItems.filter(function(r) { return r.date === targetDate; }).reduce(function(s, x) { return s + (Number(x.amount) || 0); }, 0);
+    var todayPayments = payItems.filter(function(p) { return p.date === targetDate; }).reduce(function(s, x) { return s + (Number(x.amount) || 0); }, 0);
+    var shiftVarianceTotal = shiftItems.reduce(function(s, x) { return s + (Number(x.variance) || 0); }, 0);
+
+    var recentEntries = [];
+    cashItems.slice(-10).forEach(function(item) {
+      recentEntries.push({
+        source: Number(item.receipt) > 0 ? 'receipt' : 'payment',
+        date: item.date,
+        code: item.code,
+        desc: item.desc,
+        account: item.account,
+        inAmount: Number(item.receipt) || 0,
+        outAmount: Number(item.payment) || 0,
+        branch: item.branch,
+        staff: item.staff
+      });
+    });
+    bankItems.slice(-5).forEach(function(b) {
+      recentEntries.push({
+        source: 'bank',
+        date: accountingFormatIsoDate_(b.time),
+        code: b.ref,
+        desc: b.content || b.bank,
+        account: 'TK 112',
+        inAmount: Number(b.credit) || 0,
+        outAmount: Number(b.debit) || 0,
+        branch: b.bank,
+        staff: b.status
+      });
+    });
+    recentEntries.sort(function(a, b) {
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+
+    return accountingResult_(true, 'OK', 'Tải tổng quan Tài chính & Thu chi thành công.', {
+      date: targetDate,
+      kpis: {
+        cashBalance: cashBalance,
+        bankBalance: bankBalance,
+        totalLiquidity: cashBalance + bankBalance,
+        todayReceipts: todayReceipts,
+        todayPayments: todayPayments,
+        todayNet: todayReceipts - todayPayments,
+        unverifiedBankCount: unverifiedBankCount,
+        shiftCount: shiftItems.length,
+        shiftVarianceTotal: shiftVarianceTotal
+      },
+      counts: {
+        cashBook: cashItems.length,
+        receipts: recItems.length,
+        payments: payItems.length,
+        shifts: shiftItems.length,
+        bankStatements: bankItems.length
+      },
+      recentEntries: recentEntries.slice(0, 12),
+      company: (contextRes && contextRes.data) ? contextRes.data.company : accountingReadCompanyMeta_(ss),
+      actor: { username: actor.username, role: actor.role, branch: actor.branch }
+    });
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return accountingResult_(false, 'ERROR', 'Lỗi tải tổng quan tài chính: ' + e.message, null);
   }
 }
