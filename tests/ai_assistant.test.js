@@ -320,3 +320,383 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   const foundWhSheet = whRagDocs.some(d => d.sheet_source.includes('Config_Warehouse'));
   assert.ok(foundWhSheet, 'Must return sheet_source Config_Warehouse');
 });
+
+test('AI Agent Workflow Automation Engine parses and executes multi-module playbooks', async () => {
+  const css = fs.readFileSync(path.join(baseDir, 'css_ai_assistant.html'), 'utf8');
+  const modal = fs.readFileSync(path.join(baseDir, 'modal_ai_assistant.html'), 'utf8');
+  const jsContent = fs.readFileSync(path.join(baseDir, 'js_module_ai_assistant.html'), 'utf8');
+
+  assert.ok(css.includes('.ag-ai-wf-stepper-card'), 'CSS must define .ag-ai-wf-stepper-card');
+  assert.ok(css.includes('.ag-ai-dom-highlight'), 'CSS must define .ag-ai-dom-highlight');
+  assert.ok(css.includes('#agAiWorkflowHud'), 'CSS must define #agAiWorkflowHud');
+  assert.ok(modal.includes('id="agAiWorkflowHud"'), 'Modal must include #agAiWorkflowHud');
+
+  const match = jsContent.match(/<script[\s\S]*?>([\s\S]*?)<\/script>/i);
+  assert.ok(match, 'Must find script tag in js_module_ai_assistant.html');
+  const scriptContent = match[1];
+
+  function makeMockInput(initial = '') {
+    return {
+      value: initial,
+      checked: false,
+      style: {},
+      classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+      focus: () => {},
+      scrollIntoView: () => {},
+      dispatchEvent: () => {}
+    };
+  }
+
+  const domElements = {
+    agAiLauncher: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
+    agAiPanel: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
+    agAiMessages: { innerHTML: '', appendChild: () => {}, scrollTop: 0, scrollHeight: 100 },
+    agAiHeaderEngineBadge: { innerText: '' },
+    agAiFooterServerTag: { innerText: '' },
+    agAiInput: { value: '', focus: () => {}, style: {} },
+    agAiSendBtn: { disabled: false },
+    agAiMicBtn: { classList: { add: () => {}, remove: () => {} } },
+    agAiSpeechToggle: { classList: { toggle: () => {} }, innerHTML: '' },
+    agAiExpandBtn: { title: '', attributes: {}, setAttribute(n, v) { this.attributes[n] = v; }, classList: { toggle: () => {} } },
+    agAiExpandIcon: { className: '' },
+    agAiWorkflowHud: { classList: { toggle: () => {}, add: () => {}, remove: () => {} } },
+    agAiHudTitleText: { innerText: '' },
+    agAiHudProgressFill: { style: {} },
+    agAiHudStepText: { innerText: '' },
+    agAiHudDot: { style: {} },
+    agAiHudSpeedLabel: { innerText: '' },
+    retailPosLayer: { style: { display: 'none' }, hidden: false },
+    loginLayer: { style: { display: 'none' }, hidden: true },
+    moveWorkDate: makeMockInput(),
+    moveWorkWarehouse: makeMockInput(),
+    moveWorkDim7: makeMockInput(),
+    moveWorkReceiver: makeMockInput(),
+    moveWorkNotes: makeMockInput(),
+    entrySku: makeMockInput(),
+    entryName: makeMockInput(),
+    entryUnit: makeMockInput(),
+    entryPrice: makeMockInput(),
+    entryBranch: makeMockInput(),
+    entryLot: makeMockInput(),
+    entryLocation: makeMockInput(),
+    entryMfgDate: makeMockInput(),
+    entryExpDate: makeMockInput(),
+    entryQuantity: makeMockInput(),
+    entryNotes: makeMockInput(),
+    btnSaveExpirySingle: makeMockInput(),
+    expiryFilterBranch: makeMockInput('ALL'),
+    customerNameInput: makeMockInput(),
+    discountInput: makeMockInput('0'),
+    sopShiftDate: makeMockInput(),
+    sopShiftName: makeMockInput('Ca Sáng'),
+    sopShiftChecker: makeMockInput(),
+    poNote: makeMockInput(),
+    voucherDate: makeMockInput(),
+    voucherWarehouseSelect: makeMockInput(),
+    voucherPartnerName: makeMockInput(),
+    voucherDeliverer: makeMockInput(),
+    voucherReason: makeMockInput(),
+    soFormCustomer: makeMockInput(),
+    soFormBranch: makeMockInput(),
+    soFormDeliveryDate: makeMockInput(),
+    soFormNote: makeMockInput(),
+    receiptFormPayer: makeMockInput(),
+    receiptFormReason: makeMockInput(),
+    receiptFormAmount: makeMockInput(),
+    flashSaleSku: makeMockInput(),
+    flashSaleName: makeMockInput(),
+    flashSaleOrigPrice: makeMockInput(),
+    flashSalePrice: makeMockInput()
+  };
+
+  const mockLocalStorage = {
+    _data: { currentUser: 'Phú Nguyễn', currentRole: 'admin', currentStore: 'RGSTBP' },
+    getItem(k) { return this._data[k] || null; },
+    setItem(k, v) { this._data[k] = String(v); },
+    removeItem(k) { delete this._data[k]; }
+  };
+
+  const sampleProducts = [
+    {
+      i: 'F160001',
+      b: '8930001',
+      rawId: 'F160001',
+      v: 'Bánh Mì Baguette Artisane Nửa Ổ (Pcs)',
+      e: 'Artisanal Half Baguette Bread',
+      u: 'Pcs',
+      t: 'VATIT8',
+      pHN: 25000,
+      pHCM: 27000
+    },
+    {
+      i: '398389',
+      b: '8936037',
+      rawId: '398389',
+      v: 'Gạo ST 25 hữu cơ MM Bio, 5kg',
+      e: 'MM Bio Organic ST25 Rice 5kg',
+      u: 'PAC',
+      t: 'VATIT0',
+      pHN: 265000,
+      pHCM: 265000
+    }
+  ];
+
+  const trace = {
+    movementAdded: [],
+    movementCsvExported: false,
+    expirySelectedSku: null,
+    expiryStatusFilter: null,
+    cartAdded: [],
+    totalCalculated: false,
+    sopToggled: [],
+    sopInputs: {},
+    sopSaved: false,
+    mrpMode: null,
+    poPushed: false,
+    poTotalRecalculated: false,
+    voucherOpened: null,
+    voucherRows: [],
+    voucherTotalsRecalc: false,
+    soCreated: false,
+    soLines: [],
+    soTotalsRecalc: false,
+    receiptOpened: false,
+    receiptPreset: null,
+    receiptAmountVal: 0,
+    vatOpened: false,
+    vatXmlExported: false,
+    flashSaleOpened: false,
+    flashSaleCalc: false,
+    printLabelArgs: null,
+    shiftsScheduled: false,
+    shiftsSaved: false,
+    hotSnapshotCreated: false
+  };
+
+  const bodyClasses = new Set();
+  const bodyElement = {
+    classList: {
+      contains: (c) => bodyClasses.has(c),
+      add: (c) => bodyClasses.add(c),
+      remove: (c) => bodyClasses.delete(c),
+      toggle: (c, f) => (typeof f === 'boolean' ? (f ? bodyClasses.add(c) : bodyClasses.delete(c), f) : true)
+    }
+  };
+
+  const windowMock = {
+    addEventListener: () => {},
+    localStorage: mockLocalStorage,
+    document: {
+      readyState: 'complete',
+      body: bodyElement,
+      getElementById: (id) => domElements[id] || null,
+      createElement: () => ({ className: '', innerHTML: '', innerText: '', appendChild: () => {}, style: {} })
+    },
+    localProductCache: sampleProducts,
+    productCache: sampleProducts,
+    allProducts: sampleProducts,
+    storeConfig: { BranchName: 'Store Hanoi Centre' },
+    console: console,
+    movementTableData: [],
+    expiryBatches: [
+      { id: 'B1', sku: 'F160001', name: 'Bánh Mì Baguette', branch: 'RGSTBP', expDate: '2020-01-01', quantity: 6, lot: 'LOT-OLD' }
+    ],
+    minMaxAggregatedList: [],
+    openMovementWorkspace: (opts) => { trace.lastMovementOpts = opts; },
+    updateMovementWhPreview: () => { trace.whPreviewUpdated = true; },
+    updateMovementReasonPreview: () => { trace.reasonPreviewUpdated = true; },
+    processMovementAddCode: (sku, qty) => { trace.movementAdded.push({ sku, qty }); },
+    exportMovementCsv: () => { trace.movementCsvExported = true; },
+    openExpiryWorkspace: () => { trace.openedExpiryWs = true; },
+    openExpiryEntryModal: () => { trace.openedExpiryEntry = true; },
+    selectProductForExpiry: (sku) => { trace.expirySelectedSku = sku; },
+    updateEntryLivePreview: () => { trace.entryPreviewUpdated = true; },
+    filterExpiryByStatus: (st) => { trace.expiryStatusFilter = st; },
+    openModule: (m) => { trace.lastModule = m; },
+    addToCartProcess: (prod, qty) => { trace.cartAdded.push({ sku: prod.i, qty }); },
+    calculateTotal: () => { trace.totalCalculated = true; },
+    openLoungeWorkspace: (scr) => { trace.loungeScreen = scr; },
+    initLoungeSOPScreen: () => { trace.sopInited = true; },
+    onSopShiftMetaChange: () => {},
+    updateSopInput: (k, v) => { trace.sopInputs[k] = v; },
+    toggleSopCheckItem: (k) => { trace.sopToggled.push(k); },
+    saveLoungeSOPChecklistRecord: () => { trace.sopSaved = true; },
+    openMinMaxOrderModal: () => { trace.openedMinMax = true; },
+    loadSampleMinMaxSalesData: () => { windowMock.minMaxAggregatedList = [{ code: 'F160001', suggestedOrder: 12 }]; },
+    syncMinMaxCutOffInventory: () => { trace.syncedCutOff = true; },
+    runMasterPlanningMRP: (mode) => { trace.mrpMode = mode; },
+    recalculateMinMaxTable: () => { trace.recalcMinMax = true; },
+    pushMinMaxToPurchaseOrder: () => { trace.poPushed = true; },
+    recalculatePoTotals: () => { trace.poTotalRecalculated = true; },
+    openWarehouseVoucherModal: (mode, store) => { trace.voucherOpened = { mode, store }; },
+    switchVoucherTab: () => {},
+    addVoucherItemRow: (row) => { trace.voucherRows.push(row); },
+    recalculateVoucherTotals: () => { trace.voucherTotalsRecalc = true; },
+    openSalesOrdersModal: () => {},
+    openCreateSalesOrderModal: () => { trace.soCreated = true; },
+    onSoCustomerChange: () => {},
+    switchSoTab: () => {},
+    addSalesOrderLine: (line) => { trace.soLines.push(line); },
+    recalcSalesOrderTotals: () => { trace.soTotalsRecalc = true; },
+    openAccountingReceiptsModal: () => {},
+    openCreateReceiptModal: () => { trace.receiptOpened = true; },
+    applyReceiptPreset: (p) => { trace.receiptPreset = p; },
+    onReceiptAmountChange: (v) => { trace.receiptAmountVal = v; },
+    openTaxVatDeclarationModal: () => { trace.vatOpened = true; },
+    loadVatDeclarationData: () => {},
+    exportVatXmlFile: () => { trace.vatXmlExported = true; },
+    openPromotionsFlashSaleModal: () => {},
+    openFlashSaleEditorModal: () => { trace.flashSaleOpened = true; },
+    autoCalcFlashDiscount: () => { trace.flashSaleCalc = true; },
+    openPrintLabelModal: (prod, size) => { trace.printLabelArgs = { sku: prod.i, size }; },
+    openEmployeeShiftModal: () => {},
+    autoScheduleWeeklyShifts: () => { trace.shiftsScheduled = true; },
+    renderShiftScheduleMatrix: () => {},
+    saveShiftScheduleToStorage: () => { trace.shiftsSaved = true; },
+    openBackupRestoreModal: () => {},
+    createHotSnapshot: () => { trace.hotSnapshotCreated = true; }
+  };
+
+  const sandbox = {
+    window: windowMock,
+    document: windowMock.document,
+    i18n: { currentLang: 'vi', t: (k) => k },
+    localStorage: mockLocalStorage,
+    console: console,
+    localProductCache: sampleProducts,
+    setTimeout: (fn) => fn(),
+    clearTimeout: () => {}
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(scriptContent, sandbox);
+
+  const ai = windowMock.AnnamAi;
+  assert.equal(typeof ai.parseWorkflow, 'function');
+  assert.equal(typeof ai.runWorkflow, 'function');
+  assert.equal(typeof ai.stopWorkflow, 'function');
+  assert.equal(typeof ai.getPlaybooks, 'function');
+  assert.equal(ai.getPlaybooks().length, 14, 'Must expose all 14 automation playbooks across ERP modules');
+
+  // 1. Parser: Question-only prompts must NOT auto-execute
+  const qaParse = ai.parseWorkflow('Hướng dẫn quy trình luân chuyển kho Movement và mã lý do');
+  assert.equal(qaParse.isAutomationCommand, false, 'Guideline question must not trigger auto execution');
+  assert.equal(qaParse.suggestedWorkflowId, 'wf_movement_auto');
+
+  const fefoQa = ai.parseWorkflow('Quy trình kiểm soát hàng cận date FEFO và mức chiết khấu');
+  assert.equal(fefoQa.isAutomationCommand, false, 'FEFO info query must not trigger auto execution');
+
+  // 2. Parser + Runner: Movement Export CO02 with Store Phú Mỹ Hưng + Baguette qty 5 + CSV
+  const moveCmd = 'Tự động lập phiếu xuất hủy CO02 5 bánh mì baguette tại kho Phú Mỹ Hưng và xuất CSV';
+  const movePlan = ai.parseWorkflow(moveCmd);
+  assert.equal(movePlan.isAutomationCommand, true);
+  assert.equal(movePlan.workflowId, 'wf_movement_auto');
+  assert.equal(movePlan.params.storeCode, 'RGSPMH');
+  assert.equal(movePlan.params.reasonCode, 'CO02');
+  assert.equal(movePlan.params.exportCsv, true);
+  assert.equal(movePlan.params.items.length, 1);
+  assert.equal(movePlan.params.items[0].sku, 'F160001');
+  assert.equal(movePlan.params.items[0].qty, 5);
+
+  const moveRes = await ai.ask(moveCmd);
+  assert.equal(moveRes.status, 'completed');
+  assert.equal(domElements.moveWorkWarehouse.value, 'RGSPMH');
+  assert.equal(domElements.moveWorkDim7.value, 'CO02');
+  assert.deepEqual(trace.movementAdded[0], { sku: 'F160001', qty: 5 });
+  assert.equal(trace.movementCsvExported, true);
+
+  // 3. Expiry Register Lot
+  const regRes = await ai.runWorkflow(ai.parseWorkflow('Tự động khai báo lô HSD mới 8 gạo st 25 tại kho Thảo Điền lô LOT-99 hsd 2026-12-31'));
+  assert.equal(regRes.status, 'completed');
+  assert.equal(trace.expirySelectedSku, '398389');
+  assert.equal(domElements.entryBranch.value, 'RGSTD');
+  assert.equal(domElements.entryLot.value, 'LOT-99');
+  assert.equal(domElements.entryExpDate.value, '2026-12-31');
+  assert.equal(domElements.entryQuantity.value, 8);
+
+  // 4. Expiry Sweep to Movement CO02
+  trace.movementAdded = [];
+  const sweepRes = await ai.runWorkflow(ai.parseWorkflow('Tự động quét lô hết hạn FEFO tại kho Hà Nội đẩy sang Movement CO02'));
+  assert.equal(sweepRes.status, 'completed');
+  assert.equal(trace.expiryStatusFilter, 'EXPIRED');
+  assert.equal(domElements.moveWorkDim7.value, 'CO02');
+  assert.deepEqual(trace.movementAdded[0], { sku: 'F160001', qty: 6 });
+
+  // 5. Multi-item Quotation + Discount
+  const quoteRes = await ai.runWorkflow(ai.parseWorkflow('Tự động lập báo giá cho khách VIP gồm 4 bánh mì baguette và 2 gạo st 25 chiết khấu 10%'));
+  assert.equal(quoteRes.status, 'completed');
+  assert.equal(trace.lastModule, 'pos');
+  assert.equal(domElements.customerNameInput.value, 'VIP');
+  assert.equal(domElements.discountInput.value, 10);
+  assert.equal(trace.cartAdded.length, 2);
+  assert.equal(trace.totalCalculated, true);
+
+  // 6. Lounge SOP Automation
+  const loungeRes = await ai.runWorkflow(ai.parseWorkflow('Tự động hoàn thành Checklist SOP Lounge ca sáng và lưu biên bản'));
+  assert.equal(loungeRes.status, 'completed');
+  assert.equal(trace.loungeScreen, 'sop');
+  assert.equal(trace.sopInited, true);
+  assert.ok(trace.sopToggled.length >= 5);
+  assert.equal(trace.sopSaved, true);
+
+  // 7. Purchase Min/Max MRP -> PO
+  const poRes = await ai.runWorkflow(ai.parseWorkflow('Tự động chạy tính toán đặt hàng Min/Max MRP và tạo đơn PO'));
+  assert.equal(poRes.status, 'completed');
+  assert.equal(trace.openedMinMax, true);
+  assert.equal(trace.mrpMode, 'REGENERATION');
+  assert.equal(trace.poPushed, true);
+  assert.equal(trace.poTotalRecalculated, true);
+
+  // 8. Warehouse VAS Voucher Auto
+  const voucherRes = await ai.runWorkflow(ai.parseWorkflow('Tự động lập phiếu nhập kho chứng từ ERP 10 bánh mì baguette tại kho Hà Nội'));
+  assert.equal(voucherRes.status, 'completed');
+  assert.deepEqual(trace.voucherOpened, { mode: 'IMPORT', store: 'RGSTBP' });
+  assert.equal(trace.voucherRows[0].code, 'F160001');
+  assert.equal(trace.voucherRows[0].qty, 10);
+  assert.equal(trace.voucherTotalsRecalc, true);
+
+  // 9. Sales B2B SO Auto
+  const soRes = await ai.runWorkflow(ai.parseWorkflow('Tự động tạo đơn đặt hàng bán B2B cho khách VIP gồm 5 bánh mì baguette và 3 gạo ST25'));
+  assert.equal(soRes.status, 'completed');
+  assert.equal(trace.soCreated, true);
+  assert.equal(domElements.soFormCustomer.value, 'VIP');
+  assert.equal(trace.soLines.length, 2);
+  assert.equal(trace.soLines[0].quantity, 5);
+  assert.equal(trace.soTotalsRecalc, true);
+
+  // 10. Accounting Receipt Auto
+  const rcpRes = await ai.runWorkflow(ai.parseWorkflow('Tự động lập phiếu thu tiền mặt 5000000 từ khách hàng VIP'));
+  assert.equal(rcpRes.status, 'completed');
+  assert.equal(trace.receiptOpened, true);
+  assert.equal(trace.receiptPreset, 'B2B_CUSTOMER');
+  assert.equal(domElements.receiptFormAmount.value, 5000000);
+  assert.equal(trace.receiptAmountVal, 5000000);
+
+  // 11. Reports & Tax XML Auto
+  const taxRes = await ai.runWorkflow(ai.parseWorkflow('Tự động lập tờ khai thuế GTGT và xuất file XML'));
+  assert.equal(taxRes.status, 'completed');
+  assert.equal(trace.vatOpened, true);
+  assert.equal(trace.vatXmlExported, true);
+
+  // 12. Promotions Flash Sale Auto
+  const promoRes = await ai.runWorkflow(ai.parseWorkflow('Tự động tạo chiến dịch khuyến mãi Flash Sale cho bánh mì baguette'));
+  assert.equal(promoRes.status, 'completed');
+  assert.equal(trace.flashSaleOpened, true);
+  assert.equal(domElements.flashSaleSku.value, 'F160001');
+  assert.equal(trace.flashSaleCalc, true);
+
+  // 13. Released Products & Print Label Auto
+  const lblRes = await ai.runWorkflow(ai.parseWorkflow('Tự động mở in tem giá kệ cho sản phẩm bánh mì baguette'));
+  assert.equal(lblRes.status, 'completed');
+  assert.deepEqual(trace.printLabelArgs, { sku: 'F160001', size: '38x40' });
+
+  // 14. HR Shift Schedule Auto & System Snapshot Auto
+  const hrRes = await ai.runWorkflow(ai.parseWorkflow('Tự động phân ca làm việc tuần này cho nhân viên và lưu lịch trực'));
+  assert.equal(hrRes.status, 'completed');
+  assert.equal(trace.shiftsScheduled, true);
+  assert.equal(trace.shiftsSaved, true);
+
+  const bkRes = await ai.runWorkflow(ai.parseWorkflow('Tự động tạo snapshot sao lưu hệ thống'));
+  assert.equal(bkRes.status, 'completed');
+  assert.equal(trace.hotSnapshotCreated, true);
+});
