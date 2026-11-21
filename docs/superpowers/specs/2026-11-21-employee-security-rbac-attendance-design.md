@@ -8,7 +8,7 @@ The approved implementation direction is end-to-end and split into three milesto
 
 1. Secure POS manager PIN, TOTP two-factor authentication, and persisted OT settings.
 2. Connect employee access management to the existing employee and module-permission APIs.
-3. Store and report real attendance imported from a normalized CSV template, including monthly close.
+3. Store and report real attendance imported through configurable, prebuilt CSV adapters, including monthly close.
 
 The repository is the source of truth for this design. No production spreadsheet, biometric-device provider, email/SMS OTP provider, or deployment target has been supplied. Development and automated tests must use isolated mocks; this work must not push to Apps Script or modify live Sheets.
 
@@ -18,7 +18,7 @@ The repository is the source of truth for this design. No production spreadsheet
 2. **Implement self-contained server-backed flows (selected).** Use the existing secret storage, employee, RBAC, and shift APIs; add TOTP login challenges and an attendance import/read/close API using a normalized CSV contract. This fulfills the requested workflows without assuming an unknown vendor or external OTP provider.
 3. **Integrate vendor-specific services.** Connect a biometric vendor API and Email/SMS OTP. This requires provider documentation, account configuration, and authorized credentials that are not present.
 
-The selected approach uses TOTP from a compatible Authenticator app and a documented CSV template. It does not call external QR, SMS, email, or device services.
+The selected approach uses TOTP from a compatible Authenticator app and configurable CSV adapters. It does not call external QR, SMS, email, or device services. Because no machine model or protocol was supplied, the attendance integration must not claim universal device/API support.
 
 ## Design
 
@@ -61,17 +61,28 @@ The selected approach uses TOTP from a compatible Authenticator app and a docume
 - Enforce authorization on the server; visibility of a button or module does not grant permission. Preserve existing role, branch-scope, and admin/superadmin restrictions.
 - Use per-employee save actions to keep the mutation and result explicit. Show a spinner on the row being saved, disable its controls during the request, and keep unsaved edits after failure.
 
-### 5. Attendance import, monthly view, and close
+### 5. Attendance device configuration modules
+
+The employee workspace will have two admin-only configuration modules, separate from the monthly attendance data view:
+
+- **Module 1 — Device/adapter profile.** Select an implemented adapter, set a profile name, source type, device/branch label, timezone, and enabled state. The first supported adapters are the normalized CSV template and configurable CSV mapping adapter. Profiles select prebuilt behavior; they do not execute arbitrary URLs or code.
+- **Module 2 — Field mapping and import rules.** For a CSV adapter, configure the delimiter, header row, column mapping, date/time formats, and source event values. Support paired shift rows and, where a source provides one punch per row, a generic IN/OUT event mapping that can be validated against the assigned Roster shift. Include a preview/validation step before importing.
+- Store non-secret mappings and profile metadata in a versioned, validated `EmployeeAttendanceConfig` sheet. Any future API adapter credentials must be stored only in Script Properties, never in the config sheet or browser storage.
+- Switching between existing adapters and changing supported CSV mappings must be configuration-only and must not require rebuilding/deploying the app. A new vendor protocol, authentication scheme, or unsupported file format requires a separately reviewed adapter implementation and rollout; configuration alone cannot make arbitrary protocols compatible.
+- Invalid profiles fail closed. The selected profile and mapping version are stored with each import batch so historical attendance can be traced to the configuration used at import time.
+
+### 6. Attendance import, monthly view, and close
 
 - Replace the simulated device-sync toast and unreachable demo-rendering code with real APIs. Do not claim to connect to FaceID/fingerprint devices directly.
-- Provide a downloadable/template CSV contract with UTF-8 headers:
+- Provide a downloadable canonical CSV template with UTF-8 headers:
 
   `employeeId,workDate,checkIn,checkOut,breakMinutes`
 
   `workDate` is `yyyy-MM-dd`; `checkIn` and `checkOut` are local `yyyy-MM-dd HH:mm` timestamps, allowing overnight shifts; `breakMinutes` is a non-negative integer (blank means zero). One row represents one employee's shift for one work date; duplicate employee/date rows are invalid. Empty punches are retained and displayed as incomplete instead of being inferred.
-- Import one selected month per file. Validate the complete file before writing: header, timestamp formats, employee IDs, duplicate rows, break values, selected-month date range, and month-lock state. Invalid rows are reported with row numbers; no invalid or ambiguous row is silently accepted.
-- Store canonical records in a dedicated `EmployeeAttendance` sheet. Add an explicit admin-only initializer for the sheet and a separate monthly-lock ledger; do not silently seed example attendance or overwrite incompatible populated sheets.
-- Make imports idempotent using the employee/work-date key. Exact repeated rows are skipped; a conflicting record for the same employee and work date is reported and left unchanged. Return import counts and row-level diagnostics.
+- The canonical template is always supported. Configured CSV adapters may map supported vendor exports into the same canonical record shape. Import one selected month per file. Validate the complete file and preview mapped rows before writing: profile/mapping version, header, timestamp formats, employee IDs, duplicate rows, break values, selected-month date range, and month-lock state. Invalid rows are reported with source row numbers; no invalid or ambiguous row is silently accepted.
+- For event-per-row files, map explicit IN/OUT values and pair punches only when they can be assigned unambiguously to the employee's scheduled shift. Ambiguous or unpaired events remain unresolved/incomplete; never infer missing events or silently pair across employees or shifts.
+- Store canonical records in a dedicated `EmployeeAttendance` sheet. Add explicit admin-only initializers for attendance data and configuration sheets plus a separate monthly-lock ledger; do not silently seed example attendance or overwrite incompatible populated sheets.
+- Make imports idempotent using the employee/work-date key. Exact repeated rows are skipped; a conflicting record for the same employee and work date is reported and left unchanged. Record the source adapter/profile and mapping version with each import batch. Return import counts and row-level diagnostics.
 - Load monthly records from Sheets, then filter/search and calculate KPI totals from persisted records. Show incomplete punches and unresolved shift matches. Empty/error results must not display fabricated totals.
 - Monthly close is an admin-only server operation protected by a script lock. It records who closed the month and when, and rejects later imports or edits for that month. Do not close a month if validation or required data reads fail.
 - Import and close actions use real `ActionFeedback` state, prevent duplicate requests, and restore controls in both success and failure handlers.
@@ -86,11 +97,11 @@ The selected approach uses TOTP from a compatible Authenticator app and a docume
 
 ## Verification
 
-- Add isolated server tests for PIN redaction/verification/throttling, TOTP enrollment and login challenges, failed/replayed/expired OTPs, employee OT persistence, RBAC authorization/scope, CSV validation/idempotency, monthly close, and prevention of writes to locked months.
-- Add UI tests for enrollment and OTP login steps, PIN approval, per-employee RBAC save, CSV import/diagnostics, monthly loading and close, repeated-click prevention, and restoration after both server and transport failures.
+- Add isolated server tests for PIN redaction/verification/throttling, TOTP enrollment and login challenges, failed/replayed/expired OTPs, employee OT persistence, RBAC authorization/scope, adapter-profile and mapping validation, paired-row/event CSV parsing, import idempotency, monthly close, and prevention of writes to locked months.
+- Add UI tests for enrollment and OTP login steps, PIN approval, per-employee RBAC save, device-profile configuration/preview, CSV import diagnostics, monthly loading and close, repeated-click prevention, and restoration after both server and transport failures.
 - Verify that unauthorized callers cannot write security settings, permissions, attendance, or monthly locks.
 - Run focused tests, existing employee/RBAC/auth/retail-POS suites, JavaScript/build validation, and the GAS bundle build. Tests must not use a production spreadsheet or send real OTP/device requests.
-- Manual rollout validation is separate: configure the Authenticator enrollment, configure the admin PIN, import a test CSV into a disposable spreadsheet, and verify month close there. Do not deploy or migrate production data as part of implementation.
+- Manual rollout validation is separate: configure the Authenticator enrollment and admin PIN, select a prebuilt CSV adapter, preview/import a test file into a disposable spreadsheet, and verify month close there. Do not deploy or migrate production data as part of implementation.
 
 ## Acceptance criteria
 
@@ -100,12 +111,13 @@ The selected approach uses TOTP from a compatible Authenticator app and a docume
 4. Employee role/store/approval changes persist through the employee API, while module permissions persist through the existing permissions API with server-side authorization.
 5. Attendance records and monthly totals come only from validated Sheet records; CSV import is idempotent and reports conflicts/incomplete rows.
 6. A closed month rejects subsequent writes, and no UI message claims that a save, sync, verification, or close succeeded before the server confirms it.
-7. Every affected asynchronous action shows a real spinner, blocks duplicate submission, and restores controls after success or failure.
-8. Automated verification uses isolated fixtures and does not alter live Sheets, configure providers, or deploy code.
+7. Supported device profiles and CSV mappings can be selected/updated through configuration without rebuilding; unsupported protocols fail explicitly and require an adapter rollout.
+8. Every affected asynchronous action shows a real spinner, blocks duplicate submission, and restores controls after success or failure.
+9. Automated verification uses isolated fixtures and does not alter live Sheets, configure providers, or deploy code.
 
 ## Explicit exclusions
 
-- Direct integration with any biometric-device vendor or protocol.
+- Direct API/protocol integration with an unnamed biometric-device vendor. Prebuilt CSV export adapters and configurable field mappings are in scope.
 - Email or SMS OTP delivery.
 - Production spreadsheet migration, deployment, or automatic seeding of attendance data.
 - Changing unrelated employee, payroll, or module permission policies beyond the behavior required above.
