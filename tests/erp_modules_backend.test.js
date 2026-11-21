@@ -1214,6 +1214,22 @@ test('System configuration: ERP and admin backends share and migrate the Config_
     const savedByAdmin = context.systemSaveConfig(adminToken, 'vatRate', '5%', 'Operations', 'Default VAT rate');
     assert.equal(savedByAdmin.success, true);
     assert.equal(context.getSystemConfig().vatRate, '5%');
+
+    // Date and numeric cells (as returned by Google Sheets) must be serialized to strings so google.script.run never returns null
+    const sysSheet = spreadsheet.getSheetByName('Config_System');
+    sysSheet.appendRow(['THONG_TIN_DOANH_NGHIEP', 'estDate', new Date(2011, 8, 26), 'Ngày thành lập', new Date(), '']);
+    sysSheet.appendRow(['DAI_DIEN_NGAN_HANG', 'repId', 1095012345, 'Số CCCD', new Date(), '']);
+    sysSheet.appendRow(['DAI_DIEN_NGAN_HANG', 'bankAccount', 909123456, 'Số tài khoản', new Date(), '']);
+
+    const sysCfg = context.getSystemConfig();
+    assert.equal(sysCfg.estDate, '2011-09-26');
+    assert.equal(typeof sysCfg.estDate, 'string');
+    assert.equal(sysCfg.repId, '1095012345');
+    assert.equal(sysCfg.bankAccount, '909123456');
+
+    const adminConfigs = context.systemGetConfigs(adminToken);
+    assert.equal(adminConfigs.configs.estDate, '2011-09-26');
+    assert.equal(adminConfigs.configs.repId, '1095012345');
 });
 
 test('Retail POS backend additions: transaction query and daily sales reporting', () => {

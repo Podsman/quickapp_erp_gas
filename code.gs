@@ -3484,12 +3484,25 @@ function getSystemConfig() {
       };
     }
 
+    const formatConfigCellValue = function(raw) {
+      if (raw instanceof Date && !isNaN(raw.getTime())) {
+        if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+          const tz = (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'Asia/Ho_Chi_Minh';
+          const formatted = String(Utilities.formatDate(raw, tz, 'yyyy-MM-dd') || '');
+          if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted;
+        }
+        return raw.getFullYear() + '-' + String(raw.getMonth() + 1).padStart(2, '0') + '-' + String(raw.getDate()).padStart(2, '0');
+      }
+      if (typeof raw === 'number') return String(raw);
+      return raw;
+    };
+
     const data = sheet.getDataRange().getValues();
     const config = {};
     const rowByKey = {};
     for (let i = 1; i < data.length; i++) {
       const key = String(data[i][1] || '').trim();
-      const val = data[i][2];
+      const val = formatConfigCellValue(data[i][2]);
       if (key) {
         config[key] = val;
         rowByKey[key] = i + 1;

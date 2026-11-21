@@ -288,3 +288,49 @@ test('settings activation displays current WebID status and accepts only a key',
     await elements.activationCopyDeviceId.clickHandler();
     assert.equal(options.copiedValue, WEB_ID);
 });
+
+test('clicking WebID Browser Auth prevents _top navigation and scrolls/focuses #activationWebIdSection', () => {
+    const webIdLinkListeners = [];
+    const sectionEvents = [];
+    let prevented = false;
+    const sectionMock = {
+        scrollIntoView(opts) { sectionEvents.push(['scrollIntoView', opts]); },
+        focus() { sectionEvents.push(['focus']); }
+    };
+    const anchorMock = {
+        addEventListener(name, handler) {
+            if (name === 'click') webIdLinkListeners.push(handler);
+        }
+    };
+    const windowMock = {
+        addEventListener() {},
+        location: { reload() {} }
+    };
+    vm.runInNewContext(script, {
+        window: windowMock,
+        localStorage: { getItem: () => WEB_ID, setItem() {}, removeItem() {} },
+        document: {
+            getElementById: id => id === 'activationWebIdSection' ? sectionMock : null,
+            querySelectorAll: selector => selector === 'a[href="#activationWebIdSection"]' ? [anchorMock] : []
+        },
+        navigator: { clipboard: { async writeText() {} } },
+        google: { script: { run: { withSuccessHandler() { return this; }, withFailureHandler() { return this; } } } },
+        console,
+        Date,
+        Number,
+        setTimeout,
+        clearTimeout
+    });
+
+    assert.equal(typeof windowMock.focusQuickappWebIdSection, 'function');
+    windowMock.bindQuickappActivationSettingsControls();
+    assert.equal(webIdLinkListeners.length, 1);
+
+    const returnVal = webIdLinkListeners[0]({ preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(returnVal, false);
+    assert.deepEqual(JSON.parse(JSON.stringify(sectionEvents)), [
+        ['scrollIntoView', { behavior: 'smooth', block: 'nearest' }],
+        ['focus']
+    ]);
+});

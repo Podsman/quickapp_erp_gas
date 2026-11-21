@@ -74,7 +74,20 @@ function systemGetConfigs(token) {
   for (let i = 1; i < data.length; i++) {
     const k = String(data[i][1] || '').trim();
     if (!k) continue;
-    const v = data[i][2];
+    let v = data[i][2];
+    if (v instanceof Date && !isNaN(v.getTime())) {
+      if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+        const tz = (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'Asia/Ho_Chi_Minh';
+        const formatted = String(Utilities.formatDate(v, tz, 'yyyy-MM-dd') || '');
+        v = /^\d{4}-\d{2}-\d{2}$/.test(formatted)
+          ? formatted
+          : (v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0'));
+      } else {
+        v = v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0');
+      }
+    } else if (typeof v === 'number') {
+      v = String(v);
+    }
     configsMap[k] = v;
     list.push({
       configKey: k,
