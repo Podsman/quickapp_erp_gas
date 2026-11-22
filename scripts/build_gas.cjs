@@ -109,7 +109,64 @@ function minifyHtmlFragment(html) {
  * keeping interpolation expressions and non-HTML text intact.
  */
 function compactHtmlTemplateLiterals(jsCode) {
-  return jsCode.replace(/>[ \t]*\r?\n[ \t]*</g, '><').replace(/\r?\n[ \t]+(<\/?[a-zA-Z])/g, '$1');
+  let ast;
+  try {
+    ast = acorn.parse(jsCode, { ecmaVersion: 'latest', sourceType: 'script' });
+  } catch (_) {
+    return jsCode.replace(/>[ \t]*\r?\n[ \t]*</g, '><').replace(/\r?\n[ \t]+(<\/?[a-zA-Z])/g, '$1');
+  }
+  const edits = [];
+
+  function walkNode(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walkNode(item);
+      return;
+    }
+    if (node.type === 'TaggedTemplateExpression') {
+      walkNode(node.tag);
+      if (node.quasi && Array.isArray(node.quasi.expressions)) {
+        walkNode(node.quasi.expressions);
+      }
+      return;
+    }
+    if (node.type === 'TemplateLiteral') {
+      const fullRaw = node.quasis.map(q => q.value.raw).join('');
+      const hasHtml = /<[a-zA-Z][^>]*>/.test(fullRaw) &&
+        !/<(pre|textarea|style|script)\b|whitespace-pre|HSoThueDTu|\?xml/i.test(fullRaw);
+      if (hasHtml) {
+        for (const q of node.quasis) {
+          const orig = jsCode.slice(q.start, q.end);
+          if (/\\\r?\n/.test(orig)) continue;
+          const compacted = orig
+            .replace(/>[ \t]*\r?\n[ \t]*</g, '><')
+            .replace(/\r?\n[ \t]+/g, ' ')
+            .replace(/[ \t]{2,}/g, ' ');
+          if (compacted !== orig) {
+            edits.push({ start: q.start, end: q.end, text: compacted });
+          }
+        }
+      }
+      walkNode(node.expressions);
+      return;
+    }
+    for (const key of Object.keys(node)) {
+      if (key === 'loc' || key === 'range') continue;
+      walkNode(node[key]);
+    }
+  }
+
+  walkNode(ast);
+  if (edits.length === 0) return jsCode;
+  edits.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    out += jsCode.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+  }
+  return out + jsCode.slice(cursor);
 }
 
 /**
@@ -168,7 +225,17 @@ function sanitizeGasClientStrings(jsCode) {
 }
 
 async function minifyJs(code, { isGas }) {
-  const res = await minify(code, {
+  let sourceCode = code;
+  if (!isGas) {
+    try {
+      const compactedSource = compactHtmlTemplateLiterals(sourceCode);
+      new vm.Script(compactedSource);
+      sourceCode = compactedSource;
+    } catch (_) {
+      // Fallback to original source if pre-Terser compaction fails syntax verification
+    }
+  }
+  const res = await minify(sourceCode, {
     ecma: 2020,
     compress: {
       dead_code: true,
@@ -191,14 +258,6 @@ async function minifyJs(code, { isGas }) {
   });
   let finalCode = res.code;
   if (!isGas) {
-    const compacted = compactHtmlTemplateLiterals(finalCode);
-    // Only apply template-literal compaction if it parses cleanly
-    try {
-      new vm.Script(compacted);
-      finalCode = compacted;
-    } catch (_) {
-      // Fallback to uncompacted Terser output if any backtick/regex edge case occurs
-    }
     finalCode = sanitizeGasClientStrings(finalCode);
   }
   new vm.Script(finalCode);

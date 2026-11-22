@@ -32,6 +32,7 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
                 getAttribute(name) { return attributes[name] || null; },
                 style: { display: '', setProperty(prop, val) { this[prop] = val; } },
                 focus() {},
+                remove() { elements.delete(id); },
                 querySelector() { return null; },
                 querySelectorAll() { return []; },
                 appendChild() {},

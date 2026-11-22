@@ -23,9 +23,28 @@ test('VAT XML export avoids Apps Script template delimiters and preserves the XM
 
     let exportedXml = '';
     let downloadedFile = '';
+    let clickCount = 0;
     const link = {
-        click() {},
+        click() { clickCount++; },
         set download(value) { downloadedFile = value; }
+    };
+    const readyDeclaration = {
+        meta: {
+            completeness: 'READY',
+            taxCode: '0101234567',
+            taxPayerName: 'Cong ty Test & Co'
+        },
+        summary: {
+            taxCreditBroughtForward: 0,
+            totalPurchase: 1000,
+            totalTaxInput: 80,
+            deductibleTaxInput: 80,
+            rev8: 800,
+            tax8: 64,
+            totalRevenue: 800,
+            totalTaxOutput: 64,
+            taxPayable: 0
+        }
     };
     const context = vm.createContext({
         document: {
@@ -34,14 +53,29 @@ test('VAT XML export avoids Apps Script template delimiters and preserves the XM
             },
             createElement() { return link; }
         },
+        reportYearFilterValue: id => documentStub(id),
         Blob: class {
             constructor(parts) { exportedXml = parts[0]; }
         },
         URL: { createObjectURL() { return 'blob:test'; } },
-        currentVatDeclarationData: { summary: { rev8: 800, tax8: 64 } }
+        showToast() {},
+        currentVatDeclarationData: {
+            meta: { completeness: 'INCOMPLETE', taxCode: '0101234567', taxPayerName: 'Cong ty Test & Co' },
+            summary: readyDeclaration.summary
+        }
     });
+    function documentStub(id) {
+        return id === 'vatYearFilter' ? '2026' : 'Q3';
+    }
 
     vm.runInContext(`${exportFunction}\nexportVatXmlFile();`, context);
+    assert.equal(clickCount, 0, 'INCOMPLETE VAT declaration must not trigger XML export');
+
+    context.currentVatDeclarationData = readyDeclaration;
+    vm.runInContext('exportVatXmlFile();', context);
+    assert.equal(clickCount, 1);
     assert.ok(exportedXml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n'));
+    assert.ok(exportedXml.includes('<MST>0101234567</MST>'));
+    assert.ok(exportedXml.includes('<TenNNT>Cong ty Test &amp; Co</TenNNT>'));
     assert.equal(downloadedFile, 'ToKhai_01GTGT_Q3_2026.xml');
 });
