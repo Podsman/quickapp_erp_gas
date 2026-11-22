@@ -6191,17 +6191,131 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     modal.style.setProperty('z-index', '100080', 'important');
                 }
 
-                function runGoLivePreflight() {
-                    const status = document.getElementById('goLivePreflightStatus');
+                const GO_LIVE_REQUIRED_ACCOUNTS = [
+                    { code: '111', name: 'Tiền mặt', side: 'DEBIT' },
+                    { code: '112', name: 'Tiền gửi ngân hàng', side: 'DEBIT' },
+                    { code: '131', name: 'Phải thu của khách hàng', side: 'DEBIT' },
+                    { code: '133', name: 'Thuế GTGT được khấu trừ', side: 'DEBIT' },
+                    { code: '156', name: 'Hàng hóa', side: 'DEBIT' },
+                    { code: '211', name: 'Tài sản cố định hữu hình', side: 'DEBIT' },
+                    { code: '331', name: 'Phải trả cho người bán', side: 'CREDIT' },
+                    { code: '3331', name: 'Thuế GTGT phải nộp', side: 'CREDIT' },
+                    { code: '411', name: 'Vốn đầu tư của chủ sở hữu', side: 'CREDIT' },
+                    { code: '421', name: 'Lợi nhuận sau thuế chưa phân phối', side: 'CREDIT' },
+                    { code: '511', name: 'Doanh thu bán hàng và cung cấp dịch vụ', side: 'CREDIT' },
+                    { code: '632', name: 'Giá vốn hàng bán', side: 'DEBIT' },
+                    { code: '641', name: 'Chi phí bán hàng', side: 'DEBIT' },
+                    { code: '642', name: 'Chi phí quản lý doanh nghiệp', side: 'DEBIT' }
+                ];
+
+                function getGoLiveFiscalYear() {
                     const yearInput = document.getElementById('goLiveFiscalYear');
                     const selectedYear = Number(yearInput && yearInput.value);
                     const year = selectedYear || new Date().getFullYear();
                     if (yearInput && !yearInput.value) yearInput.value = String(year);
+                    return year;
+                }
+
+                function renderGoLivePreflightResult(res, year) {
+                    const status = document.getElementById('goLivePreflightStatus');
+                    if (!res || !res.success || !res.data) {
+                        if (status) {
+                            status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                            status.innerHTML = escapeHtml(res?.message || 'Không thể chạy preflight.');
+                        }
+                        return;
+                    }
+                    const ready = res.data.ready === true;
+                    const blocked = (res.data.checks || []).filter(check => check.status !== 'READY');
+                    if (status) {
+                        status.className = ready
+                            ? 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800'
+                            : 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                        const remediationMap = {
+                            SCHEMA_HEADERS: 'SCHEMA_HEADERS',
+                            ACCOUNT_MAPPINGS: 'ACCOUNT_MAPPINGS',
+                            OPENING_BALANCES: 'OPENING_BALANCES',
+                            PURCHASE_INVOICE_PROVIDER: 'PURCHASE_INVOICE_PROVIDER',
+                            VAT_CARRY_FORWARD: 'VAT_CARRY_FORWARD',
+                            BACKUP_ROLLBACK: 'BACKUP_ROLLBACK'
+                        };
+                        const cards = (res.data.checks || []).map(check => {
+                            const ok = check.status === 'READY';
+                            const action = !ok && remediationMap[check.id]
+                                ? `<button type="button" onclick="openGoLiveRemediation('${escapeHtml(remediationMap[check.id])}')"
+                                    class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100">
+                                    Khắc phục
+                                   </button>`
+                                : '';
+                            const detail = check.details && Object.keys(check.details).length
+                                ? `<div class="mt-1 text-[10px] text-slate-500 break-words">${escapeHtml(JSON.stringify(check.details))}</div>`
+                                : '';
+                            return `<div class="p-3 rounded-xl border ${ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-white'}">
+                                <div class="flex items-center justify-between gap-3">
+                                    <div class="font-bold ${ok ? 'text-emerald-800' : 'text-rose-800'}">
+                                        <i class="fa-solid ${ok ? 'fa-circle-check' : 'fa-circle-xmark'} mr-1"></i>${escapeHtml(check.id)}
+                                    </div>
+                                    ${action}
+                                </div>
+                                <div class="mt-1 ${ok ? 'text-emerald-700' : 'text-slate-700'}">${escapeHtml(check.message)}</div>
+                                ${detail}
+                            </div>`;
+                        }).join('');
+                        status.innerHTML = `<div class="flex items-center justify-between gap-3 mb-3">
+                                <div class="font-extrabold ${ready ? 'text-emerald-800' : 'text-rose-800'}">
+                                    ${ready ? 'GO_LIVE_READY' : 'GO_LIVE_BLOCKED'}
+                                </div>
+                                <div class="text-[11px] text-slate-500">Năm tài chính: ${escapeHtml(String(year))} — ${escapeHtml(String(blocked.length))} mục chặn</div>
+                            </div>
+                            <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">${cards}</div>`;
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(ready ? 'Workbook đạt điều kiện GO_LIVE_READY.' : 'Workbook bị GO_LIVE_BLOCKED.', ready ? 'success' : 'error');
+                    }
+                }
+
+                function renderGoLiveWorkflowSteps(res) {
+                    const container = document.getElementById('goLiveWorkflowStatus');
+                    if (!res || !res.success || !res.data) {
+                        if (container) container.innerHTML = '<div class="p-2 rounded-lg border border-rose-200 text-rose-700 md:col-span-5">' + escapeHtml(res?.message || 'Không thể chạy quy trình B.') + '</div>';
+                        return;
+                    }
+                    const checks = res.data.checks || [];
+                    const byId = id => checks.find(check => check.id === id);
+                    const steps = [
+                        { label: '1. Mapping tài khoản', check: byId('ACCOUNT_MAPPINGS'), type: 'ACCOUNT_MAPPINGS' },
+                        { label: '2. Số dư Nợ/Có', check: byId('OPENING_BALANCES'), type: 'OPENING_BALANCES' },
+                        { label: '3. VAT chuyển kỳ', check: byId('VAT_CARRY_FORWARD'), type: 'VAT_CARRY_FORWARD' },
+                        { label: '4. Backup thật', check: byId('BACKUP_ROLLBACK'), type: 'BACKUP_ROLLBACK' },
+                        { label: '5. Preflight cuối', check: res.data.ready ? { status: 'READY', message: 'Tất cả điều kiện đã đạt.' } : { status: 'BLOCKED', message: 'Còn điều kiện preflight chưa đạt.' }, type: null }
+                    ];
+                    if (container) {
+                        container.innerHTML = steps.map((step, index) => {
+                            const check = step.check || { status: 'BLOCKED', message: 'Không tìm thấy kết quả kiểm tra.' };
+                            const ready = check.status === 'READY';
+                            const action = !ready && step.type
+                                ? `<button type="button" onclick="openGoLiveRemediation('${escapeHtml(step.type)}')" class="mt-2 text-indigo-700 font-bold hover:underline">Khắc phục</button>`
+                                : '';
+                            return `<div class="p-2 rounded-lg border ${ready ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}">
+                                <div class="font-bold">${index + 1}. ${escapeHtml(step.label.replace(/^\d+\.\s*/, ''))}</div>
+                                <div class="mt-0.5">${escapeHtml(check.message)}</div>
+                                ${action}
+                            </div>`;
+                        }).join('');
+                    }
+                    if (typeof showToast === 'function') {
+                        showToast(res.data.ready ? 'Bước B hoàn tất, workbook GO_LIVE_READY.' : 'Bước B còn mục chặn; dữ liệu chưa được tạo tự động.', res.data.ready ? 'success' : 'warning');
+                    }
+                }
+
+                function runGoLivePreflight() {
+                    const status = document.getElementById('goLivePreflightStatus');
+                    const year = getGoLiveFiscalYear();
                     if (status) {
                         status.className = 'p-3 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800';
                         status.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang đối soát workbook production...';
                     }
-                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    const token = getGoLiveToken();
                     if (!window.google || !google.script || !google.script.run) {
                         if (status) {
                             status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
@@ -6210,66 +6324,11 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         return;
                     }
                     google.script.run
-                        .withSuccessHandler(res => {
-                            if (!res || !res.success || !res.data) {
-                                if (status) {
-                                    status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
-                                    status.innerHTML = res?.message || 'Không thể chạy preflight.';
-                                }
-                                return;
-                            }
-                            const ready = res.data.ready === true;
-                            const blocked = (res.data.checks || []).filter(check => check.status !== 'READY');
-                            if (status) {
-                                status.className = ready
-                                    ? 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800'
-                                    : 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
-                                const remediationMap = {
-                                    SCHEMA_HEADERS: 'SCHEMA_HEADERS',
-                                    ACCOUNT_MAPPINGS: 'ACCOUNT_MAPPINGS',
-                                    OPENING_BALANCES: 'OPENING_BALANCES',
-                                    PURCHASE_INVOICE_PROVIDER: 'PURCHASE_INVOICE_PROVIDER',
-                                    VAT_CARRY_FORWARD: 'VAT_CARRY_FORWARD',
-                                    BACKUP_ROLLBACK: 'BACKUP_ROLLBACK'
-                                };
-                                const cards = (res.data.checks || []).map(check => {
-                                    const ok = check.status === 'READY';
-                                    const action = !ok && remediationMap[check.id]
-                                        ? `<button type="button" onclick="openGoLiveRemediation('${remediationMap[check.id]}')"
-                                            class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100">
-                                            Khắc phục
-                                           </button>`
-                                        : '';
-                                    const detail = check.details && Object.keys(check.details).length
-                                        ? `<div class="mt-1 text-[10px] text-slate-500 break-words">${escapeHtml(JSON.stringify(check.details))}</div>`
-                                        : '';
-                                    return `<div class="p-3 rounded-xl border ${ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-white'}">
-                                        <div class="flex items-center justify-between gap-3">
-                                            <div class="font-bold ${ok ? 'text-emerald-800' : 'text-rose-800'}">
-                                                <i class="fa-solid ${ok ? 'fa-circle-check' : 'fa-circle-xmark'} mr-1"></i>${escapeHtml(check.id)}
-                                            </div>
-                                            ${action}
-                                        </div>
-                                        <div class="mt-1 ${ok ? 'text-emerald-700' : 'text-slate-700'}">${escapeHtml(check.message)}</div>
-                                        ${detail}
-                                    </div>`;
-                                }).join('');
-                                status.innerHTML = `<div class="flex items-center justify-between gap-3 mb-3">
-                                        <div class="font-extrabold ${ready ? 'text-emerald-800' : 'text-rose-800'}">
-                                            ${ready ? 'GO_LIVE_READY' : 'GO_LIVE_BLOCKED'}
-                                        </div>
-                                        <div class="text-[11px] text-slate-500">Năm tài chính: ${year} — ${blocked.length} mục chặn</div>
-                                    </div>
-                                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">${cards}</div>`;
-                            }
-                            if (typeof showToast === 'function') {
-                                showToast(ready ? 'Workbook đạt điều kiện GO_LIVE_READY.' : 'Workbook bị GO_LIVE_BLOCKED.', ready ? 'success' : 'error');
-                            }
-                        })
+                        .withSuccessHandler(res => renderGoLivePreflightResult(res, year))
                         .withFailureHandler(err => {
                             if (status) {
                                 status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
-                                status.innerHTML = 'Lỗi preflight: ' + (err?.message || err);
+                                status.innerHTML = 'Lỗi preflight: ' + escapeHtml(err?.message || String(err));
                             }
                         })
                         .systemRunGoLivePreflight(year, token);
@@ -6277,45 +6336,20 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                 function runGoLiveWorkflow() {
                     const container = document.getElementById('goLiveWorkflowStatus');
-                    const yearInput = document.getElementById('goLiveFiscalYear');
-                    const year = Number(yearInput && yearInput.value) || new Date().getFullYear();
-                    if (yearInput) yearInput.value = String(year);
+                    const year = getGoLiveFiscalYear();
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (container) {
+                            container.innerHTML = '<div class="p-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 md:col-span-5">Không thể chạy quy trình B ngoài môi trường Apps Script.</div>';
+                        }
+                        return;
+                    }
                     if (container) {
-                        container.innerHTML = '<div class="p-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-700 md:col-span-5">Đang xác nhận quy trình B cho năm ' + year + '...</div>';
+                        container.innerHTML = '<div class="p-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-700 md:col-span-5">Đang xác nhận quy trình B cho năm ' + escapeHtml(String(year)) + '...</div>';
                     }
                     google.script.run
                         .withSuccessHandler(res => {
-                            if (!res || !res.success || !res.data) {
-                                if (container) container.innerHTML = '<div class="p-2 rounded-lg border border-rose-200 text-rose-700 md:col-span-5">' + escapeHtml(res?.message || 'Không thể chạy quy trình B.') + '</div>';
-                                return;
-                            }
-                            const checks = res.data.checks || [];
-                            const byId = id => checks.find(check => check.id === id);
-                            const steps = [
-                                { label: '1. Mapping tài khoản', check: byId('ACCOUNT_MAPPINGS'), type: 'ACCOUNT_MAPPINGS' },
-                                { label: '2. Số dư Nợ/Có', check: byId('OPENING_BALANCES'), type: 'OPENING_BALANCES' },
-                                { label: '3. VAT chuyển kỳ', check: byId('VAT_CARRY_FORWARD'), type: 'VAT_CARRY_FORWARD' },
-                                { label: '4. Backup thật', check: byId('BACKUP_ROLLBACK'), type: 'BACKUP_ROLLBACK' },
-                                { label: '5. Preflight cuối', check: res.data.ready ? { status: 'READY', message: 'Tất cả điều kiện đã đạt.' } : { status: 'BLOCKED', message: 'Còn điều kiện preflight chưa đạt.' }, type: null }
-                            ];
-                            if (container) {
-                                container.innerHTML = steps.map((step, index) => {
-                                    const check = step.check || { status: 'BLOCKED', message: 'Không tìm thấy kết quả kiểm tra.' };
-                                    const ready = check.status === 'READY';
-                                    const action = !ready && step.type
-                                        ? `<button type="button" onclick="openGoLiveRemediation('${step.type}')" class="mt-2 text-indigo-700 font-bold hover:underline">Khắc phục</button>`
-                                        : '';
-                                    return `<div class="p-2 rounded-lg border ${ready ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}">
-                                        <div class="font-bold">${index + 1}. ${escapeHtml(step.label.replace(/^\d+\.\s*/, ''))}</div>
-                                        <div class="mt-0.5">${escapeHtml(check.message)}</div>
-                                        ${action}
-                                    </div>`;
-                                }).join('');
-                            }
-                            if (typeof showToast === 'function') {
-                                showToast(res.data.ready ? 'Bước B hoàn tất, workbook GO_LIVE_READY.' : 'Bước B còn mục chặn; dữ liệu chưa được tạo tự động.', res.data.ready ? 'success' : 'warning');
-                            }
-                            runGoLivePreflight();
+                            renderGoLiveWorkflowSteps(res);
+                            renderGoLivePreflightResult(res, year);
                         })
                         .withFailureHandler(err => {
                             if (container) container.innerHTML = '<div class="p-2 rounded-lg border border-rose-200 text-rose-700 md:col-span-5">Lỗi quy trình B: ' + escapeHtml(err?.message || String(err)) + '</div>';
@@ -6328,64 +6362,177 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     if (modal) modal.remove();
                 }
 
+                function loadGoLiveFoundationForModal(type, year) {
+                    const statusEl = document.getElementById('goLiveFoundationLoadStatus');
+                    const btnMap = {
+                        ACCOUNT_MAPPINGS: 'btnSaveGoLiveMappings',
+                        OPENING_BALANCES: 'btnSaveGoLiveOpening',
+                        VAT_CARRY_FORWARD: 'btnSaveGoLiveVatCarry'
+                    };
+                    const saveBtn = document.getElementById(btnMap[type]);
+                    const setLoadingState = (msg, enableSave, isError) => {
+                        if (statusEl) {
+                            statusEl.className = isError
+                                ? 'p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700'
+                                : (enableSave
+                                    ? 'p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-700'
+                                    : 'p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700');
+                            statusEl.textContent = msg;
+                        }
+                        if (saveBtn) saveBtn.disabled = !enableSave;
+                    };
+                    if (!window.google || !google.script || !google.script.run) {
+                        setLoadingState('Không thể tải dữ liệu hiện có ngoài môi trường Apps Script.', false, true);
+                        return;
+                    }
+                    setLoadingState('Đang tải dữ liệu hiện có từ workbook...', false, false);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || res.success !== true || !res.data) {
+                                setLoadingState(res?.message || 'Không thể tải dữ liệu hiện có.', false, true);
+                                return;
+                            }
+                            const data = res.data;
+                            if (type === 'ACCOUNT_MAPPINGS') {
+                                const mappings = data.mappings || {};
+                                GO_LIVE_REQUIRED_ACCOUNTS.forEach(acct => {
+                                    const existing = mappings[acct.code];
+                                    if (!existing) return;
+                                    const nameEl = document.getElementById(`mappingName_${acct.code}`);
+                                    const sideEl = document.getElementById(`mappingSide_${acct.code}`);
+                                    const activeEl = document.getElementById(`mappingActive_${acct.code}`);
+                                    if (nameEl && existing.name) nameEl.value = existing.name;
+                                    if (sideEl && (existing.normalSide === 'DEBIT' || existing.normalSide === 'CREDIT')) sideEl.value = existing.normalSide;
+                                    if (activeEl) activeEl.checked = existing.active === true;
+                                });
+                            } else if (type === 'OPENING_BALANCES') {
+                                const balances = data.openingBalances || {};
+                                let sourceRef = '';
+                                let existingCount = 0;
+                                let allReconciled = true;
+                                GO_LIVE_REQUIRED_ACCOUNTS.forEach(acct => {
+                                    const existing = balances[acct.code];
+                                    if (!existing) {
+                                        allReconciled = false;
+                                        return;
+                                    }
+                                    existingCount++;
+                                    if (!existing.reconciled) allReconciled = false;
+                                    if (!sourceRef && existing.sourceReference) sourceRef = existing.sourceReference;
+                                    const dEl = document.getElementById(`openingDebit_${acct.code}`);
+                                    const cEl = document.getElementById(`openingCredit_${acct.code}`);
+                                    if (dEl) dEl.value = String(existing.debit ?? 0);
+                                    if (cEl) cEl.value = String(existing.credit ?? 0);
+                                });
+                                const refEl = document.getElementById('openingSourceRef');
+                                const recEl = document.getElementById('openingReconciled');
+                                if (refEl && sourceRef) refEl.value = sourceRef;
+                                if (recEl) recEl.checked = existingCount === GO_LIVE_REQUIRED_ACCOUNTS.length && allReconciled;
+                                calculateGoLiveOpeningTotals();
+                            } else if (type === 'VAT_CARRY_FORWARD') {
+                                const rows = Array.isArray(data.vatCarryForward) ? data.vatCarryForward : [];
+                                const chosen = rows.find(r => r.reconciled) || rows[0];
+                                if (chosen) {
+                                    const periodEl = document.getElementById('vatCarryPeriod');
+                                    const creditEl = document.getElementById('vatCarryCredit');
+                                    const debitEl = document.getElementById('vatCarryDebit');
+                                    const refEl = document.getElementById('vatCarrySourceRef');
+                                    const recEl = document.getElementById('vatCarryReconciled');
+                                    if (periodEl && chosen.period) {
+                                        const hasOpt = Array.from(periodEl.options || []).some(o => o.value === chosen.period);
+                                        if (hasOpt) periodEl.value = chosen.period;
+                                    }
+                                    if (creditEl) creditEl.value = String(chosen.closingCredit ?? 0);
+                                    if (debitEl) debitEl.value = String(chosen.closingDebit ?? 0);
+                                    if (refEl && chosen.sourceReference) refEl.value = chosen.sourceReference;
+                                    if (recEl) recEl.checked = chosen.reconciled === true;
+                                }
+                            }
+                            setLoadingState('Đã nạp dữ liệu hiện có cho năm ' + year + '.', true, false);
+                        })
+                        .withFailureHandler(err => {
+                            setLoadingState('Lỗi tải dữ liệu: ' + (err?.message || String(err)), false, true);
+                        })
+                        .accountingGetGoLiveFoundation(year, getGoLiveToken());
+                }
+
                 function openGoLiveRemediation(type) {
                     const old = document.getElementById('goLiveRemediationModal');
                     if (old) old.remove();
-                    const yearInput = document.getElementById('goLiveFiscalYear');
-                    const year = Number(yearInput && yearInput.value) || new Date().getFullYear();
+                    const year = getGoLiveFiscalYear();
                     let body = '';
                     if (type === 'SCHEMA_HEADERS') {
                         body = `<div class="space-y-3">
-                            <p class="text-xs text-slate-600">Tool kiểm tra header không đảo cột sheet có dữ liệu.</p>
+                            <p class="text-xs text-slate-600">Tool kiểm tra header không đảo cột sheet có dữ liệu. <strong>Cần backup thật trong 24h trước khi migrate.</strong></p>
                             <div id="goLiveSchemaHeaderResult" class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">Chưa kiểm tra.</div>
-                            <div class="flex gap-2">
+                            <div class="flex flex-wrap gap-2">
                                 <button type="button" onclick="inspectGoLiveSchemaHeaders()" class="mq-btn-secondary">Kiểm tra</button>
                                 <button type="button" onclick="repairGoLiveEmptySchemaHeaders()" class="mq-btn-primary">Sửa sheet rỗng</button>
+                                <button type="button" onclick="migrateGoLiveLegacyVatInvoices()" class="mq-btn-secondary">Migrate VatInvoices legacy</button>
+                                <button type="button" onclick="repairGoLivePurchaseOrderColumns()" class="mq-btn-secondary">Bổ sung cột PurchaseOrders</button>
                             </div>
                         </div>`;
                     } else if (type === 'BACKUP_ROLLBACK') {
                         body = `<div class="space-y-3">
-                            <p class="text-xs text-slate-600">Tạo bản sao workbook thật trên Google Drive trước go-live.</p>
+                            <p class="text-xs text-slate-600">Tạo bản sao workbook thật trên Google Drive trước khi migrate hoặc go-live.</p>
                             <label class="mq-label" for="goLiveBackupNote">Ghi chú</label>
-                            <input id="goLiveBackupNote" class="mq-input" value="Backup go-live năm ${year}">
+                            <input id="goLiveBackupNote" class="mq-input" value="Backup go-live năm ${escapeHtml(String(year))}">
                             <button type="button" onclick="createGoLiveDriveBackup()" class="mq-btn-primary w-full">Tạo bản sao thật</button>
                         </div>`;
                     } else if (type === 'ACCOUNT_MAPPINGS') {
-                        const codes = ['111','112','131','133','156','211','331','3331','411','421','511','632','641','642'];
                         body = `<div class="space-y-3">
-                            <p class="text-xs text-slate-600">Nhập mapping cho 14 tài khoản bắt buộc.</p>
-                            <div class="max-h-[480px] overflow-y-auto space-y-2">${codes.map(code =>
+                            <p class="text-xs text-slate-600">Nhập mapping cho 14 tài khoản bắt buộc (TT200).</p>
+                            <div id="goLiveFoundationLoadStatus" class="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700">Đang tải dữ liệu...</div>
+                            <div class="max-h-[460px] overflow-y-auto space-y-2">${GO_LIVE_REQUIRED_ACCOUNTS.map(acct =>
                                 `<div class="grid grid-cols-1 md:grid-cols-[90px_1fr_120px_90px] gap-2 items-end p-2 border border-slate-200 rounded-lg">
-                                    <div class="font-mono font-bold text-slate-800">${code}</div>
-                                    <input id="mappingName_${code}" class="mq-input" placeholder="Tên tài khoản">
-                                    <select id="mappingSide_${code}" class="mq-input"><option value="DEBIT">DEBIT</option><option value="CREDIT">CREDIT</option></select>
-                                    <label class="flex items-center gap-2 text-xs"><input id="mappingActive_${code}" type="checkbox" checked> Active</label>
+                                    <div class="font-mono font-bold text-slate-800">${escapeHtml(acct.code)}</div>
+                                    <input id="mappingName_${escapeHtml(acct.code)}" class="mq-input" value="${escapeHtml(acct.name)}" placeholder="Tên tài khoản">
+                                    <select id="mappingSide_${escapeHtml(acct.code)}" class="mq-input">
+                                        <option value="DEBIT" ${acct.side === 'DEBIT' ? 'selected' : ''}>DEBIT</option>
+                                        <option value="CREDIT" ${acct.side === 'CREDIT' ? 'selected' : ''}>CREDIT</option>
+                                    </select>
+                                    <label class="flex items-center gap-2 text-xs"><input id="mappingActive_${escapeHtml(acct.code)}" type="checkbox" checked> Active</label>
                                 </div>`).join('')}</div>
-                            <button type="button" onclick="saveGoLiveAccountMappings()" class="mq-btn-primary w-full">Lưu 14 mapping</button>
+                            <button id="btnSaveGoLiveMappings" type="button" disabled onclick="saveGoLiveAccountMappings()" class="mq-btn-primary w-full disabled:opacity-50">Lưu 14 mapping</button>
                         </div>`;
                     } else if (type === 'OPENING_BALANCES') {
-                        const codes = ['111','112','131','133','156','211','331','3331','411','421','511','632','641','642'];
                         body = `<div class="space-y-3">
+                            <div id="goLiveFoundationLoadStatus" class="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700">Đang tải dữ liệu...</div>
                             <div class="grid grid-cols-3 gap-2">
                                 <div><div class="text-[10px] text-slate-500">Tổng Nợ</div><strong id="openingDebitTotal" class="text-slate-900">0</strong></div>
                                 <div><div class="text-[10px] text-slate-500">Tổng Có</div><strong id="openingCreditTotal" class="text-slate-900">0</strong></div>
                                 <div><div class="text-[10px] text-slate-500">Chênh lệch</div><strong id="openingDifference" class="text-rose-700">0</strong></div>
                             </div>
-                            <div class="max-h-[480px] overflow-y-auto space-y-2">${codes.map(code =>
-                                `<div class="grid grid-cols-1 md:grid-cols-[90px_1fr_1fr] gap-2 items-end p-2 border border-slate-200 rounded-lg">
-                                    <div class="font-mono font-bold text-slate-800">${code}</div>
-                                    <input id="openingDebit_${code}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningDebit">
-                                    <input id="openingCredit_${code}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningCredit">
+                            <div class="max-h-[440px] overflow-y-auto space-y-2">${GO_LIVE_REQUIRED_ACCOUNTS.map(acct =>
+                                `<div class="grid grid-cols-1 md:grid-cols-[180px_1fr_1fr] gap-2 items-end p-2 border border-slate-200 rounded-lg">
+                                    <div class="font-mono font-bold text-slate-800">${escapeHtml(acct.code)} <span class="font-sans font-normal text-xs text-slate-500">${escapeHtml(acct.name)}</span></div>
+                                    <input id="openingDebit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningDebit">
+                                    <input id="openingCredit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningCredit">
                                 </div>`).join('')}</div>
                             <input id="openingSourceRef" class="mq-input" placeholder="Số tham chiếu đối soát/quyết toán">
                             <label class="flex items-center gap-2 text-xs"><input id="openingReconciled" type="checkbox"> Xác nhận đã đối soát Nợ = Có</label>
-                            <button type="button" onclick="saveGoLiveOpeningBalances()" class="mq-btn-primary w-full">Lưu số dư đầu kỳ</button>
+                            <button id="btnSaveGoLiveOpening" type="button" disabled onclick="saveGoLiveOpeningBalances()" class="mq-btn-primary w-full disabled:opacity-50">Lưu số dư đầu kỳ</button>
                         </div>`;
                     } else if (type === 'VAT_CARRY_FORWARD') {
+                        const monthOpts = Array.from({ length: 12 }, (_, idx) => {
+                            const m = String(idx + 1).padStart(2, '0');
+                            return `<option value="${m}">Tháng ${m} (${m})</option>`;
+                        }).join('');
                         body = `<div class="space-y-3">
+                            <div id="goLiveFoundationLoadStatus" class="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700">Đang tải dữ liệu...</div>
                             <div class="grid grid-cols-2 gap-2">
-                                <div><label class="mq-label">Kỳ</label><input id="vatCarryPeriod" class="mq-input" value="YEAR"></div>
-                                <div><label class="mq-label">Năm</label><input id="vatCarryYear" type="number" class="mq-input" value="${year}"></div>
+                                <div>
+                                    <label class="mq-label">Kỳ</label>
+                                    <select id="vatCarryPeriod" class="mq-input">
+                                        <option value="Q1" selected>Quý 1 (Q1 - Kỳ mở sổ năm)</option>
+                                        <option value="Q2">Quý 2 (Q2)</option>
+                                        <option value="Q3">Quý 3 (Q3)</option>
+                                        <option value="Q4">Quý 4 (Q4)</option>
+                                        ${monthOpts}
+                                        <option value="YEAR">Cả năm (YEAR)</option>
+                                    </select>
+                                </div>
+                                <div><label class="mq-label">Năm</label><input id="vatCarryYear" type="number" class="mq-input" value="${escapeHtml(String(year))}"></div>
                             </div>
                             <div class="grid grid-cols-2 gap-2">
                                 <div><label class="mq-label">VAT closing credit</label><input id="vatCarryCredit" type="number" min="0" step="0.01" class="mq-input" value="0"></div>
@@ -6393,12 +6540,13 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             </div>
                             <input id="vatCarrySourceRef" class="mq-input" placeholder="Số tham chiếu quyết toán">
                             <label class="flex items-center gap-2 text-xs"><input id="vatCarryReconciled" type="checkbox"> Đã đối soát VAT chuyển kỳ</label>
-                            <button type="button" onclick="saveGoLiveVatCarryForward()" class="mq-btn-primary w-full">Lưu VAT chuyển kỳ</button>
+                            <button id="btnSaveGoLiveVatCarry" type="button" disabled onclick="saveGoLiveVatCarryForward()" class="mq-btn-primary w-full disabled:opacity-50">Lưu VAT chuyển kỳ</button>
                         </div>`;
                     } else if (type === 'PURCHASE_INVOICE_PROVIDER') {
                         body = `<div class="space-y-3">
-                            <p class="text-xs text-slate-600">Chỉ cập nhật hóa đơn mua của năm tài chính ${year}.</p>
+                            <p class="text-xs text-slate-600">Chỉ cập nhật hóa đơn mua của năm tài chính ${escapeHtml(String(year))}.</p>
                             <input id="goLiveInvoiceNumber" class="mq-input" placeholder="Số hóa đơn">
+                            <input id="goLiveInvoiceVendorTaxId" class="mq-input" placeholder="MST nhà cung cấp (tùy chọn; bắt buộc nếu trùng số hóa đơn)">
                             <input id="goLiveInvoiceDate" type="date" class="mq-input">
                             <select id="goLiveInvoiceStatus" class="mq-input">
                                 <option value="">Chọn trạng thái phát hành</option>
@@ -6422,6 +6570,9 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     </div>`;
                     document.body.appendChild(modal);
                     if (type === 'OPENING_BALANCES') calculateGoLiveOpeningTotals();
+                    if (type === 'ACCOUNT_MAPPINGS' || type === 'OPENING_BALANCES' || type === 'VAT_CARRY_FORWARD') {
+                        loadGoLiveFoundationForModal(type, year);
+                    }
                 }
 
                 function getGoLiveToken() {
@@ -6440,6 +6591,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                 function inspectGoLiveSchemaHeaders() {
                     const result = document.getElementById('goLiveSchemaHeaderResult');
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (result) result.innerHTML = 'Không thể kiểm tra ngoài môi trường Apps Script.';
+                        return;
+                    }
                     if (result) result.innerHTML = 'Đang kiểm tra...';
                     google.script.run
                         .withSuccessHandler(res => {
@@ -6452,76 +6607,113 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 }
 
                 function repairGoLiveEmptySchemaHeaders() {
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể thao tác ngoài môi trường Apps Script.' });
+                        return;
+                    }
                     google.script.run
                         .withSuccessHandler(rerunGoLiveAfterRemediation)
                         .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
                         .systemRepairEmptySchemaHeaders(getGoLiveToken());
                 }
 
+                function migrateGoLiveLegacyVatInvoices() {
+                    const result = document.getElementById('goLiveSchemaHeaderResult');
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (result) result.innerHTML = 'Không thể migrate ngoài môi trường Apps Script.';
+                        return;
+                    }
+                    if (result) result.innerHTML = 'Đang migrate VatInvoices legacy...';
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (result) result.innerHTML = `<pre class="whitespace-pre-wrap">${escapeHtml(JSON.stringify(res, null, 2))}</pre>`;
+                            if (typeof showToast === 'function') showToast(res?.message || 'Hoàn tất kiểm tra VatInvoices.', res?.success ? 'success' : 'error');
+                            if (res?.success) runGoLivePreflight();
+                        })
+                        .withFailureHandler(err => {
+                            const msg = err?.message || String(err);
+                            if (result) result.innerHTML = escapeHtml(msg);
+                            if (typeof showToast === 'function') showToast(msg, 'error');
+                        })
+                        .systemMigrateLegacyVatInvoices(getGoLiveToken());
+                }
+
+                function repairGoLivePurchaseOrderColumns() {
+                    const result = document.getElementById('goLiveSchemaHeaderResult');
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (result) result.innerHTML = 'Không thể sửa cột ngoài môi trường Apps Script.';
+                        return;
+                    }
+                    if (result) result.innerHTML = 'Đang bổ sung cột PurchaseOrders...';
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (result) result.innerHTML = `<pre class="whitespace-pre-wrap">${escapeHtml(JSON.stringify(res, null, 2))}</pre>`;
+                            if (typeof showToast === 'function') showToast(res?.message || 'Hoàn tất kiểm tra PurchaseOrders.', res?.success ? 'success' : 'error');
+                            if (res?.success) runGoLivePreflight();
+                        })
+                        .withFailureHandler(err => {
+                            const msg = err?.message || String(err);
+                            if (result) result.innerHTML = escapeHtml(msg);
+                            if (typeof showToast === 'function') showToast(msg, 'error');
+                        })
+                        .systemRepairPurchaseOrderColumns(getGoLiveToken());
+                }
+
                 function createGoLiveDriveBackup() {
                     const note = document.getElementById('goLiveBackupNote')?.value || '';
-                    const yearInput = document.getElementById('goLiveFiscalYear');
-                    const year = Number(yearInput && yearInput.value) || new Date().getFullYear();
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể tạo backup ngoài môi trường Apps Script.' });
+                        return;
+                    }
                     google.script.run
-                        .withSuccessHandler(preflight => {
-                            if (!preflight?.success || !preflight.data) {
-                                rerunGoLiveAfterRemediation({ success: false, message: preflight?.message || 'Không thể kiểm tra điều kiện trước backup.' });
-                                return;
-                            }
-                            const blockers = (preflight.data.checks || []).filter(check =>
-                                check.status !== 'READY' && check.id !== 'BACKUP_ROLLBACK'
-                            );
-                            if (blockers.length > 0) {
-                                rerunGoLiveAfterRemediation({
-                                    success: false,
-                                    message: 'Chưa tạo backup: còn ' + blockers.length + ' điều kiện dữ liệu cần đạt. ' +
-                                        blockers.map(check => check.id).join(', ')
-                                });
-                                return;
-                            }
-                            google.script.run
-                                .withSuccessHandler(rerunGoLiveAfterRemediation)
-                                .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
-                                .systemCreateBackup(getGoLiveToken(), note);
-                        })
+                        .withSuccessHandler(rerunGoLiveAfterRemediation)
                         .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
-                        .systemRunGoLivePreflight(year, getGoLiveToken());
+                        .systemCreateBackup(getGoLiveToken(), note);
                 }
 
                 function saveGoLiveAccountMappings() {
-                    const codes = ['111','112','131','133','156','211','331','3331','411','421','511','632','641','642'];
-                    let completed = 0;
-                    let failed = null;
-                    const finish = res => {
-                        if (!res?.success) failed = res;
-                        completed++;
-                        if (completed === codes.length) rerunGoLiveAfterRemediation(failed || { success: true, message: 'Đã lưu 14 mapping tài khoản.' });
-                    };
-                    codes.forEach(code => {
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể lưu ngoài môi trường Apps Script.' });
+                        return;
+                    }
+                    const rows = [];
+                    for (let i = 0; i < GO_LIVE_REQUIRED_ACCOUNTS.length; i++) {
+                        const code = GO_LIVE_REQUIRED_ACCOUNTS[i].code;
                         const name = document.getElementById(`mappingName_${code}`)?.value.trim();
                         const side = document.getElementById(`mappingSide_${code}`)?.value || 'DEBIT';
                         const active = document.getElementById(`mappingActive_${code}`)?.checked === true;
-                        if (!name) { finish({ success: false, message: `Thiếu tên tài khoản ${code}.` }); return; }
-                        google.script.run
-                            .withSuccessHandler(finish)
-                            .withFailureHandler(err => finish({ success: false, message: err?.message || String(err) }))
-                            .accountingSaveAccountMapping({
-                                accountCode: code,
-                                accountName: name,
-                                normalSide: side,
-                                openingBalanceRequired: true,
-                                active: active
-                            }, getGoLiveToken());
-                    });
+                        if (!name) {
+                            rerunGoLiveAfterRemediation({ success: false, message: `Thiếu tên tài khoản ${code}.` });
+                            return;
+                        }
+                        rows.push({
+                            accountCode: code,
+                            accountName: name,
+                            normalSide: side,
+                            openingBalanceRequired: true,
+                            active: active
+                        });
+                    }
+                    const saveBtn = document.getElementById('btnSaveGoLiveMappings');
+                    if (saveBtn) saveBtn.disabled = true;
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation(res);
+                        })
+                        .withFailureHandler(err => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) });
+                        })
+                        .accountingSaveAccountMappingsBatch(rows, getGoLiveToken());
                 }
 
                 function calculateGoLiveOpeningTotals() {
-                    const codes = ['111','112','131','133','156','211','331','3331','411','421','511','632','641','642'];
                     let debit = 0;
                     let credit = 0;
-                    codes.forEach(code => {
-                        debit += Number(document.getElementById(`openingDebit_${code}`)?.value || 0);
-                        credit += Number(document.getElementById(`openingCredit_${code}`)?.value || 0);
+                    GO_LIVE_REQUIRED_ACCOUNTS.forEach(acct => {
+                        debit += Number(document.getElementById(`openingDebit_${acct.code}`)?.value || 0);
+                        credit += Number(document.getElementById(`openingCredit_${acct.code}`)?.value || 0);
                     });
                     const difference = debit - credit;
                     if (document.getElementById('openingDebitTotal')) document.getElementById('openingDebitTotal').textContent = debit.toLocaleString('vi-VN');
@@ -6534,6 +6726,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 }
 
                 function saveGoLiveOpeningBalances() {
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể lưu ngoài môi trường Apps Script.' });
+                        return;
+                    }
                     const totals = calculateGoLiveOpeningTotals();
                     if (Math.abs(totals.difference) >= 0.005) {
                         rerunGoLiveAfterRemediation({ success: false, message: 'Không thể đối soát: tổng Nợ và tổng Có chưa cân bằng.' });
@@ -6543,40 +6739,44 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         rerunGoLiveAfterRemediation({ success: false, message: 'Phải xác nhận đã đối soát Nợ = Có.' });
                         return;
                     }
-                    const codes = ['111','112','131','133','156','211','331','3331','411','421','511','632','641','642'];
-                    const yearInput = document.getElementById('goLiveFiscalYear');
-                    const fiscalYear = Number(yearInput && yearInput.value) || new Date().getFullYear();
+                    const fiscalYear = getGoLiveFiscalYear();
                     const sourceReference = document.getElementById('openingSourceRef')?.value.trim() || '';
-                    let completed = 0;
-                    let failed = null;
-                    const finish = res => {
-                        if (!res?.success) failed = res;
-                        completed++;
-                        if (completed === codes.length) rerunGoLiveAfterRemediation(failed || { success: true, message: 'Đã lưu số dư đầu kỳ đã đối soát.' });
-                    };
-                    codes.forEach(code => {
+                    const rows = [];
+                    for (let i = 0; i < GO_LIVE_REQUIRED_ACCOUNTS.length; i++) {
+                        const code = GO_LIVE_REQUIRED_ACCOUNTS[i].code;
                         const debit = Number(document.getElementById(`openingDebit_${code}`)?.value || 0);
                         const credit = Number(document.getElementById(`openingCredit_${code}`)?.value || 0);
                         if ((debit > 0 && credit > 0) || debit < 0 || credit < 0) {
-                            finish({ success: false, message: `Số dư tài khoản ${code} không hợp lệ.` });
+                            rerunGoLiveAfterRemediation({ success: false, message: `Số dư tài khoản ${code} không hợp lệ.` });
                             return;
                         }
-                        google.script.run
-                            .withSuccessHandler(finish)
-                            .withFailureHandler(err => finish({ success: false, message: err?.message || String(err) }))
-                            .accountingSaveOpeningBalance({
-                                fiscalYear: fiscalYear,
-                                branch: 'ALL',
-                                accountCode: code,
-                                openingDebit: debit,
-                                openingCredit: credit,
-                                reconciled: true,
-                                sourceReference: sourceReference
-                            }, getGoLiveToken());
-                    });
+                        rows.push({ accountCode: code, openingDebit: debit, openingCredit: credit });
+                    }
+                    const saveBtn = document.getElementById('btnSaveGoLiveOpening');
+                    if (saveBtn) saveBtn.disabled = true;
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation(res);
+                        })
+                        .withFailureHandler(err => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) });
+                        })
+                        .accountingSaveOpeningBalancesBatch({
+                            fiscalYear: fiscalYear,
+                            branch: 'ALL',
+                            sourceReference: sourceReference,
+                            reconciled: true,
+                            rows: rows
+                        }, getGoLiveToken());
                 }
 
                 function saveGoLiveVatCarryForward() {
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể lưu ngoài môi trường Apps Script.' });
+                        return;
+                    }
                     const credit = Number(document.getElementById('vatCarryCredit')?.value || 0);
                     const debit = Number(document.getElementById('vatCarryDebit')?.value || 0);
                     if ((credit > 0 && debit > 0) || credit < 0 || debit < 0) {
@@ -6587,12 +6787,20 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         rerunGoLiveAfterRemediation({ success: false, message: 'Phải xác nhận đã đối soát VAT chuyển kỳ.' });
                         return;
                     }
+                    const saveBtn = document.getElementById('btnSaveGoLiveVatCarry');
+                    if (saveBtn) saveBtn.disabled = true;
                     google.script.run
-                        .withSuccessHandler(rerunGoLiveAfterRemediation)
-                        .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
+                        .withSuccessHandler(res => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation(res);
+                        })
+                        .withFailureHandler(err => {
+                            if (saveBtn) saveBtn.disabled = false;
+                            rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) });
+                        })
                         .taxSaveVatCarryForward({
                             fiscalYear: Number(document.getElementById('vatCarryYear')?.value || new Date().getFullYear()),
-                            period: document.getElementById('vatCarryPeriod')?.value.trim() || 'YEAR',
+                            period: document.getElementById('vatCarryPeriod')?.value.trim() || 'Q1',
                             branch: 'ALL',
                             closingCredit: credit,
                             closingDebit: debit,
@@ -6602,7 +6810,12 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 }
 
                 function saveGoLivePurchaseInvoiceStatus() {
+                    if (!window.google || !google.script || !google.script.run) {
+                        rerunGoLiveAfterRemediation({ success: false, message: 'Không thể lưu ngoài môi trường Apps Script.' });
+                        return;
+                    }
                     const invoiceNumber = document.getElementById('goLiveInvoiceNumber')?.value.trim();
+                    const vendorTaxId = document.getElementById('goLiveInvoiceVendorTaxId')?.value.trim() || '';
                     const invoiceDate = document.getElementById('goLiveInvoiceDate')?.value;
                     const status = document.getElementById('goLiveInvoiceStatus')?.value;
                     if (!invoiceNumber || !status) {
@@ -6612,7 +6825,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     google.script.run
                         .withSuccessHandler(rerunGoLiveAfterRemediation)
                         .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
-                        .systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, getGoLiveToken());
+                        .systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, getGoLiveToken(), vendorTaxId);
                 }
 
                 function switchBackupTab(tabId) {
@@ -6945,6 +7158,19 @@ Bạn có chắc chắn muốn cập nhật không?`),
 
                 window.openBackupRestoreModal = openBackupRestoreModal;
                 window.runGoLivePreflight = runGoLivePreflight;
+                window.runGoLiveWorkflow = runGoLiveWorkflow;
+                window.openGoLiveRemediation = openGoLiveRemediation;
+                window.closeGoLiveRemediationModal = closeGoLiveRemediationModal;
+                window.inspectGoLiveSchemaHeaders = inspectGoLiveSchemaHeaders;
+                window.repairGoLiveEmptySchemaHeaders = repairGoLiveEmptySchemaHeaders;
+                window.migrateGoLiveLegacyVatInvoices = migrateGoLiveLegacyVatInvoices;
+                window.repairGoLivePurchaseOrderColumns = repairGoLivePurchaseOrderColumns;
+                window.createGoLiveDriveBackup = createGoLiveDriveBackup;
+                window.saveGoLiveAccountMappings = saveGoLiveAccountMappings;
+                window.calculateGoLiveOpeningTotals = calculateGoLiveOpeningTotals;
+                window.saveGoLiveOpeningBalances = saveGoLiveOpeningBalances;
+                window.saveGoLiveVatCarryForward = saveGoLiveVatCarryForward;
+                window.saveGoLivePurchaseInvoiceStatus = saveGoLivePurchaseInvoiceStatus;
                 window.switchBackupTab = switchBackupTab;
                 window.updateBackupDashboardMetrics = updateBackupDashboardMetrics;
                 window.toggleRestorePinVisibility = toggleRestorePinVisibility;

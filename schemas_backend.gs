@@ -10,8 +10,14 @@ const ERP_SCHEMAS_REGISTRY_ = {
   // --- 1. MASTER DATA ---
   Products: {
     sheetName: 'Query result',
-    primaryKey: 'ItemCode',
-    headers: ['ItemCode', 'Barcode', 'ItemName', 'Unit', 'Tax', 'CostPrice', 'PriceHN', 'PriceHCM', 'Category', 'Brand']
+    primaryKey: 'Product ID',
+    validation: 'required',
+    headers: [
+      'Product ID', 'Product Name', 'Inventory Unit Id', 'Product Barcode',
+      'Sales Tax Group Id', 'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat',
+      'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Purchasing Status',
+      'Purchase Unit Id', 'Category Name', 'Brand Name', 'Vendor ID', 'Vendor Name'
+    ]
   },
   Partners: {
     sheetName: 'Partners',
@@ -26,7 +32,8 @@ const ERP_SCHEMAS_REGISTRY_ = {
   WarehouseConfig: {
     sheetName: 'Config_Warehouse',
     primaryKey: 'Dept',
-    headers: ['Store Name', 'Dept', 'Warehouse', 'Site']
+    validation: 'prefix',
+    headers: ['Details Store', 'Dept', 'Warehouse', 'Site']
   },
   WarehouseLog: {
     sheetName: 'WarehouseLog',
@@ -42,6 +49,7 @@ const ERP_SCHEMAS_REGISTRY_ = {
   BOM_Config: {
     sheetName: 'BOM_Config',
     primaryKey: null,
+    validation: 'prefix',
     headers: ['ParentCode', 'ChildCode', 'Quantity']
   },
   BOM_Header: {
@@ -175,11 +183,9 @@ const ERP_SCHEMAS_REGISTRY_ = {
   },
   StoreConfigs: {
     sheetName: 'StoreConfigs',
-    primaryKey: 'StoreCode',
-    headers: [
-      'StoreCode', 'StoreName', 'Address', 'Phone', 'TaxCode',
-      'BankBin', 'BankName', 'BankAccount', 'AccountHolder', 'Active'
-    ]
+    primaryKey: 'Username',
+    validation: 'prefix',
+    headers: ['Username', 'CompanyName', 'Address', 'BranchName', 'MST', 'Hotline', 'FooterText']
   },
 
   // --- 5. RETAIL POS ---
@@ -258,6 +264,40 @@ function setupSchemasBackend(token) {
   };
 }
 
+function systemCompareSchemaHeaders_(def, actualHeaders) {
+  const mode = (def && def.validation) || 'exact';
+  const expected = (def && def.headers) || [];
+  const actual = (actualHeaders || []).map(function(header) { return String(header || '').trim(); });
+  const allDuplicates = actual.filter(function(header, index) {
+    return header && actual.indexOf(header) !== index;
+  }).filter(function(header, index, all) { return all.indexOf(header) === index; });
+  const duplicateHeaders = mode === 'exact'
+    ? allDuplicates
+    : allDuplicates.filter(function(header) { return expected.indexOf(header) >= 0; });
+  const missingHeaders = expected.filter(function(header) { return actual.indexOf(header) < 0; });
+  const extraHeaders = actual.filter(function(header) {
+    return header && expected.indexOf(header) < 0;
+  });
+  const mismatchedPositions = mode === 'required'
+    ? []
+    : expected.filter(function(header, index) {
+        return String(actual[index] || '').trim() !== header;
+      });
+  const ok = mode === 'exact'
+    ? (!missingHeaders.length && !mismatchedPositions.length && !duplicateHeaders.length && !extraHeaders.length)
+    : mode === 'prefix'
+      ? (!missingHeaders.length && !mismatchedPositions.length && !duplicateHeaders.length)
+      : (!missingHeaders.length && !duplicateHeaders.length);
+  return {
+    ok: ok,
+    validation: mode,
+    missingHeaders: missingHeaders,
+    mismatchedPositions: mismatchedPositions,
+    duplicateHeaders: duplicateHeaders,
+    extraHeaders: extraHeaders
+  };
+}
+
 function systemInspectSchemaHeaders(token) {
   purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
   const ss = getPurchaseSpreadsheet_();
@@ -275,26 +315,18 @@ function systemInspectSchemaHeaders(token) {
     }
     const actualHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
       .map(function(header) { return String(header || '').trim(); });
-    const duplicates = actualHeaders.filter(function(header, index) {
-      return header && actualHeaders.indexOf(header) !== index;
-    }).filter(function(header, index, all) { return all.indexOf(header) === index; });
-    const missingHeaders = def.headers.filter(function(header) { return actualHeaders.indexOf(header) < 0; });
-    const extraHeaders = actualHeaders.filter(function(header) {
-      return header && def.headers.indexOf(header) < 0;
-    });
-    const mismatchedPositions = def.headers.filter(function(header, index) {
-      return String(actualHeaders[index] || '').trim() !== header;
-    });
-    if (missingHeaders.length || extraHeaders.length || duplicates.length || mismatchedPositions.length) {
+    const comparison = systemCompareSchemaHeaders_(def, actualHeaders);
+    if (!comparison.ok) {
       mismatches.push({
         sheet: def.sheetName,
         issue: 'HEADER_MISMATCH',
+        validation: comparison.validation,
         expectedHeaders: def.headers,
         actualHeaders: actualHeaders,
-        missingHeaders: missingHeaders,
-        extraHeaders: extraHeaders,
-        duplicateHeaders: duplicates,
-        mismatchedPositions: mismatchedPositions,
+        missingHeaders: comparison.missingHeaders,
+        extraHeaders: comparison.extraHeaders,
+        duplicateHeaders: comparison.duplicateHeaders,
+        mismatchedPositions: comparison.mismatchedPositions,
         dataRowCount: Math.max(sheet.getLastRow() - 1, 0)
       });
     }

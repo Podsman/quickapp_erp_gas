@@ -46,12 +46,21 @@ class MockRange {
 }
 
 class MockSheet {
-    constructor(name) {
+    constructor(name, spreadsheet = null) {
         this.name = name;
+        this.spreadsheet = spreadsheet;
         this.values = [];
     }
 
     getName() { return this.name; }
+    setName(newName) {
+        if (this.spreadsheet && this.spreadsheet.sheets) {
+            this.spreadsheet.sheets.delete(this.name);
+            this.spreadsheet.sheets.set(newName, this);
+        }
+        this.name = newName;
+        return this;
+    }
     getLastRow() { return this.values.length; }
     getLastColumn() { return Math.max(0, ...this.values.map(row => row.length)); }
     getRange(row, column, numRows = 1, numColumns = 1) {
@@ -62,6 +71,14 @@ class MockSheet {
     }
     appendRow(row) {
         this.values.push(row.slice());
+    }
+    insertColumnBefore(columnPosition) {
+        const idx = columnPosition - 1;
+        this.values.forEach(row => {
+            while (row.length < idx) row.push('');
+            row.splice(idx, 0, '');
+        });
+        return this;
     }
     deleteRow(rowIndex) {
         if (rowIndex > 0 && rowIndex <= this.values.length) {
@@ -134,7 +151,7 @@ class MockSpreadsheet {
     getId() { return 'mock-erp-id'; }
     getUrl() { return 'https://docs.google.com/spreadsheets/d/mock-erp-id/edit'; }
     insertSheet(name) {
-        const sheet = new MockSheet(name);
+        const sheet = new MockSheet(name, this);
         this.sheets.set(name, sheet);
         return sheet;
     }
@@ -168,8 +185,11 @@ function createHarness() {
                 return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
             },
             getUuid() { uuid++; return `00000000-0000-4000-8000-${String(uuid).padStart(12, '0')}`; },
-            formatDate(date, _timezone, _format) {
+            formatDate(date, _timezone, format) {
                 const part = value => String(value).padStart(2, '0');
+                if (format === 'yyyyMMddHHmm') {
+                    return `${date.getFullYear()}${part(date.getMonth() + 1)}${part(date.getDate())}${part(date.getHours())}${part(date.getMinutes())}`;
+                }
                 return `${String(date.getFullYear()).slice(-2)}${part(date.getMonth() + 1)}${part(date.getDate())}-${part(date.getHours())}${part(date.getMinutes())}${part(date.getSeconds())}`;
             }
         },
@@ -1352,6 +1372,15 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
         'BankAccount', 'BankName', 'PaymentTerms', 'CreditLimit', 'DebtTermDays',
         'AccountCode', 'Status', 'Note', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
     ]]);
+    const prodSheet = spreadsheet.getSheetByName('Query result');
+    prodSheet.getRange(1, 1, 1, 15).setValues([[
+        'Product ID', 'Product Name', 'Inventory Unit Id', 'Product Barcode',
+        'Sales Tax Group Id', 'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat',
+        'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Purchasing Status',
+        'Purchase Unit Id', 'Category Name', 'Brand Name', 'Vendor ID', 'Vendor Name'
+    ]]);
+    const whCfgSheet = spreadsheet.getSheetByName('Config_Warehouse');
+    whCfgSheet.getRange(1, 1, 1, 4).setValues([['Details Store', 'Dept', 'Warehouse', 'Site']]);
     assert.equal(context.setupAccountingBackend(adminToken).success, true);
     assert.equal(context.setupTaxBackend(adminToken).success, true);
     assert.equal(context.taxSaveVatCarryForward({
@@ -1405,6 +1434,7 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
             .setValues([partnersHeaders]);
     }
 
+    assert.equal(context.systemCreateBackup(adminToken, 'Backup sau nhập số dư').success, true);
     const readyPreflight = context.systemRunGoLivePreflight(2026, adminToken);
     assert.equal(readyPreflight.success, true);
     assert.equal(readyPreflight.code, 'GO_LIVE_READY', JSON.stringify(readyPreflight.data));
@@ -1454,6 +1484,205 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     const storeCfgs = context.systemGetStoreConfigs(adminToken);
     assert.equal(storeCfgs.success, true);
     assert.ok(Array.isArray(storeCfgs.data));
+});
+
+test('Go-live preflight on production-like legacy workbook', () => {
+    const { context, spreadsheet } = createHarness();
+    const adminToken = session(context, 'admin');
+
+    // Production D365 Query result headers (64 columns)
+    const prodSheet = spreadsheet.getSheetByName('Query result');
+    prodSheet.values = [[
+        'Data System Name', 'Product ID', 'Product Name', 'Product Name Price Tag',
+        'Product Name Vi E Invoice', 'Product Name Vi Price Tag', 'Product Group ID', 'Brand ID',
+        'Brand Name', 'Inventory Unit Id', 'Purchase Currency Id', 'Purchase Unit Id',
+        'Purchase Tax Group Id', 'Sales Tax Group Id', 'Hanoi Sales Price',
+        'Hanoi Sales Price Exclude Vat', 'Hanoi Sales Currency Id', 'Hanoi Sales Price Quantity',
+        'Hanoi Sales Unit Id', 'Hcm Sales Price', 'Hcm Sales Price Exclude Vat',
+        'Hcm Sales Currency Id', 'Hcm Sales Price Quantity', 'Hcm Sales Unit ID',
+        'Category ID', 'Product Tracking Dimension Group ID', 'Category Name',
+        'Category Name Level 1', 'Category Name Level 2', 'Category Name Level 3',
+        'Category Name Level 4', 'Category Name Level 5', 'Category Name Level 6',
+        'Category Name Level 7', 'Category Name Level 8', 'Category Name Level 9',
+        'Net Weight', 'Vendor ID', 'Vendor Name', 'Vendor Group ID', 'Vendor Group Name',
+        'Approved Vendor Check Method', 'Shelf Life', 'Guarantee Shelf Life',
+        'Origin Country Region ID', 'Product Barcode', 'Purchasing Status',
+        'Upc Supplier', 'Upc Cat Lai', 'Charges Import Tax', 'Local Or Foreign',
+        'Is Consignment Product', 'Is Wholesales', 'Regional', 'National',
+        'Is On Hold For Purchase Transaction', 'Is On Hold For Sales Transaction',
+        'Is On Hold For Inventory', 'Is Scale Product', 'Is Blocked On Pos',
+        'AGM Product Type', 'Created Date', 'Harmonized Tariff Schedule Code', 'Is On Ecommerce'
+    ]];
+
+    // Legacy 8-column Config_Warehouse
+    const whCfg = spreadsheet.getSheetByName('Config_Warehouse');
+    whCfg.getRange(1, 1, 1, 8).setValues([[
+        'Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_Retail', 'Festive Warehouse'
+    ]]);
+
+    // BOM_Config + Festive Warehouse
+    const bomCfg = spreadsheet.insertSheet('BOM_Config');
+    bomCfg.appendRow(['ParentCode', 'ChildCode', 'Quantity', 'Festive Warehouse']);
+
+    // Legacy 7-column StoreConfigs
+    const storeCfg = spreadsheet.insertSheet('StoreConfigs');
+    storeCfg.appendRow(['Username', 'CompanyName', 'Address', 'BranchName', 'MST', 'Hotline', 'FooterText']);
+    storeCfg.appendRow(['RGSTBP', 'Annam Gourmet', '51 Xuan Dieu', 'Hanoi Centre', '0101234567', '02437180000', 'Thank you']);
+
+    const storeRes = context.systemGetStoreConfigs(adminToken);
+    assert.equal(storeRes.success, true);
+    assert.equal(storeRes.data[0].storeCode, 'RGSTBP');
+    assert.equal(storeRes.data[0].storeName, 'Hanoi Centre');
+    assert.equal(storeRes.data[0].taxCode, '0101234567');
+
+    // Legacy VatInvoices with 10% row and odd rate row
+    const legacyVat = spreadsheet.insertSheet('VatInvoices');
+    legacyVat.appendRow([
+        'SchemaVersion', 'InvoiceId', 'InvoiceNumber', 'InvoiceSeries', 'IssueDate',
+        'CustomerTaxId', 'CustomerName', 'Subtotal', 'VatAmount', 'GrandTotal', 'Status', 'CreatedAt'
+    ]);
+    legacyVat.appendRow([1, 'EINV-1', '0000101', '1C26TAA', '2026-03-10', '0109998887', 'Công ty ABC', 1000000, 100000, 1100000, 'ISSUED', '2026-03-10T10:00:00Z']);
+    legacyVat.appendRow([1, 'EINV-2', '0000102', '1C26TAA', '2026-03-11', '', 'Khách lẻ', 1000000, 70000, 1070000, 'ISSUED', '2026-03-11T10:00:00Z']);
+
+    // Legacy PurchaseOrders missing InvoiceProviderStatus
+    const expectedPoHeaders = vm.runInContext('PURCHASE_SHEETS_.orders.headers', context).slice();
+    const providerIdx = expectedPoHeaders.indexOf('InvoiceProviderStatus');
+    const legacyPoHeaders = expectedPoHeaders.filter(h => h !== 'InvoiceProviderStatus');
+    const poSheet = spreadsheet.insertSheet('PurchaseOrders');
+    poSheet.appendRow(legacyPoHeaders);
+    const makePoRow = (poId, poNum, vendorTax, invNo) => {
+        const row = Array(legacyPoHeaders.length).fill('');
+        row[legacyPoHeaders.indexOf('SchemaVersion')] = 1;
+        row[legacyPoHeaders.indexOf('Id')] = poId;
+        row[legacyPoHeaders.indexOf('OrderNumber')] = poNum;
+        row[legacyPoHeaders.indexOf('VendorTaxId')] = vendorTax;
+        row[legacyPoHeaders.indexOf('InvoiceNumber')] = invNo;
+        row[legacyPoHeaders.indexOf('InvoiceDate')] = new Date(2026, 2, 10);
+        row[legacyPoHeaders.indexOf('GrandTotal')] = 550000;
+        return row;
+    };
+    poSheet.appendRow(makePoRow('po-1', 'PO-1', '0100000001', 'INV-DUP-1'));
+    poSheet.appendRow(makePoRow('po-2', 'PO-2', '0100000002', 'INV-DUP-1'));
+
+    // 1. Preflight checks: production-aligned legacy sheets are not flagged as SCHEMA_HEADERS mismatches
+    const initialPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    assert.equal(initialPreflight.success, true);
+    const schemaCheck = initialPreflight.data.checks.find(c => c.id === 'SCHEMA_HEADERS');
+    const mismatchSheets = (schemaCheck.details.mismatches || []).map(m => m.sheet);
+    assert.equal(mismatchSheets.includes('Query result'), false);
+    assert.equal(mismatchSheets.includes('Config_Warehouse'), false);
+    assert.equal(mismatchSheets.includes('BOM_Config'), false);
+    assert.equal(mismatchSheets.includes('StoreConfigs'), false);
+    assert.equal(mismatchSheets.includes('VatInvoices'), true);
+
+    const poCheck = initialPreflight.data.checks.find(c => c.id === 'PURCHASE_INVOICE_PROVIDER');
+    assert.equal(poCheck.status, 'BLOCKED');
+    assert.deepEqual(Array.from(poCheck.details.missingColumns), ['InvoiceProviderStatus']);
+
+    // 2. Migrations require a recent backup first
+    assert.equal(context.systemMigrateLegacyVatInvoices(adminToken).code, 'BACKUP_REQUIRED');
+    assert.equal(context.systemRepairPurchaseOrderColumns(adminToken).code, 'BACKUP_REQUIRED');
+
+    // 3. Create backup, then run migrations
+    assert.equal(context.systemCreateBackup(adminToken, 'Pre-migration backup').success, true);
+
+    const vatMig = context.systemMigrateLegacyVatInvoices(adminToken);
+    assert.equal(vatMig.success, true, vatMig.message);
+    assert.equal(vatMig.data.migratedRows, 2);
+    assert.ok(spreadsheet.getSheetByName(vatMig.data.legacySheetName));
+    assert.deepEqual(Array.from(vatMig.data.reviewRows), ['0000102']);
+    assert.ok(Array.from(vatMig.data.unmappedLegacyHeaders).includes('SchemaVersion'));
+
+    const migratedVatSheet = spreadsheet.getSheetByName('VatInvoices');
+    const vatValues = migratedVatSheet.getDataRange().getValues();
+    assert.equal(vatValues[0][0], 'InvoiceNo');
+    assert.equal(vatValues[1][0], '0000101');
+    assert.equal(vatValues[1][vatValues[0].indexOf('TaxRate')], 10);
+    assert.equal(vatValues[1][vatValues[0].indexOf('BuyerType')], 'COMPANY');
+    assert.equal(vatValues[2][vatValues[0].indexOf('TaxRate')], '');
+    assert.equal(vatValues[2][vatValues[0].indexOf('BuyerType')], 'INDIVIDUAL');
+
+    const vatNoop = context.systemMigrateLegacyVatInvoices(adminToken);
+    assert.equal(vatNoop.success, true);
+    assert.equal(vatNoop.noop, true);
+
+    const poRepair = context.systemRepairPurchaseOrderColumns(adminToken);
+    assert.equal(poRepair.success, true, poRepair.message);
+    assert.deepEqual(Array.from(poRepair.data.insertedHeaders), ['InvoiceProviderStatus']);
+    const poValues = poSheet.getDataRange().getValues();
+    assert.equal(poValues[0][providerIdx], 'InvoiceProviderStatus');
+    assert.equal(poValues[1][providerIdx], '');
+    assert.equal(poValues[1][expectedPoHeaders.indexOf('GrandTotal')], 550000);
+    // Ensure purchaseEnsureSheets_ no longer throws after column insertion
+    context.setupPurchaseBackend(adminToken);
+    assert.doesNotThrow(() => context.purchaseEnsureSheets_(false));
+
+    // 4. Disambiguate purchase invoice status by VendorTaxId
+    const ambiguousRes = context.systemSavePurchaseInvoiceProviderStatus('INV-DUP-1', 'ISSUED', '2026-03-10', adminToken);
+    assert.equal(ambiguousRes.success, false);
+    assert.equal(ambiguousRes.code, 'AMBIGUOUS_INVOICE');
+    assert.deepEqual(Array.from(ambiguousRes.data.vendorTaxIds).sort(), ['0100000001', '0100000002']);
+
+    const specificRes = context.systemSavePurchaseInvoiceProviderStatus('INV-DUP-1', 'ISSUED', '2026-03-10', adminToken, '0100000001');
+    assert.equal(specificRes.success, true);
+    assert.equal(specificRes.data.updated, 1);
+
+    // 5. Batch endpoints + stale backup detection
+    assert.equal(context.systemRepairEmptySchemaHeaders(adminToken).success, true);
+    const requiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    const mappingBatchRes = context.accountingSaveAccountMappingsBatch(requiredAccounts.map(code => ({
+        accountCode: code,
+        accountName: 'Tài khoản ' + code,
+        normalSide: ['331', '3331', '411', '421', '511'].includes(code) ? 'CREDIT' : 'DEBIT',
+        active: true
+    })), adminToken);
+    assert.equal(mappingBatchRes.success, true);
+
+    const unbalancedBatch = context.accountingSaveOpeningBalancesBatch({
+        fiscalYear: 2026,
+        branch: 'ALL',
+        sourceReference: 'QS-2026',
+        reconciled: true,
+        rows: requiredAccounts.map(code => ({
+            accountCode: code,
+            openingDebit: code === '111' ? 500000 : 0,
+            openingCredit: 0
+        }))
+    }, adminToken);
+    assert.equal(unbalancedBatch.success, false);
+    assert.equal(unbalancedBatch.code, 'OPENING_UNBALANCED');
+    assert.equal(spreadsheet.getSheetByName('AccountOpeningBalances').getLastRow(), 1);
+
+    // Backdate existing backup slightly so saving balanced opening balances makes it stale
+    const bkpSheet = spreadsheet.getSheetByName('DataBackups');
+    bkpSheet.getRange(bkpSheet.getLastRow(), 2).setValue(new Date(Date.now() - 5000).toISOString());
+
+    const balancedBatch = context.accountingSaveOpeningBalancesBatch({
+        fiscalYear: 2026,
+        branch: 'ALL',
+        sourceReference: 'QS-2026',
+        reconciled: true,
+        rows: requiredAccounts.map(code => ({
+            accountCode: code,
+            openingDebit: code === '111' ? 500000 : 0,
+            openingCredit: code === '411' ? 500000 : 0
+        }))
+    }, adminToken);
+    assert.equal(balancedBatch.success, true, balancedBatch.message);
+
+    const foundation = context.accountingGetGoLiveFoundation(2026, adminToken);
+    assert.equal(foundation.success, true);
+    assert.equal(foundation.data.openingBalances['111'].debit, 500000);
+    assert.equal(foundation.data.mappings['411'].normalSide, 'CREDIT');
+
+    const stalePreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    const staleBackupCheck = stalePreflight.data.checks.find(c => c.id === 'BACKUP_ROLLBACK');
+    assert.equal(staleBackupCheck.status, 'BLOCKED');
+    assert.match(staleBackupCheck.message, /Backup cũ hơn/);
+
+    assert.equal(context.systemCreateBackup(adminToken, 'Post-foundation backup').success, true);
+    const freshPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    assert.equal(freshPreflight.data.checks.find(c => c.id === 'BACKUP_ROLLBACK').status, 'READY');
 });
 
 test('System configuration: ERP and admin backends share and migrate the Config_System schema', () => {

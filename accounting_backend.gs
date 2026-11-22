@@ -417,6 +417,240 @@ function accountingSaveOpeningBalance(payload, token) {
   }
 }
 
+function accountingGetGoLiveFoundation(year, token) {
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    var targetYear = Number(year) || new Date().getFullYear();
+    var ss = getAccountingSpreadsheet_();
+    var mappings = {};
+    var mappingSheet = ss.getSheetByName(ACCOUNTING_SHEETS_.accountMappings.name);
+    if (mappingSheet && mappingSheet.getLastRow() >= 2) {
+      var mRows = mappingSheet.getDataRange().getValues();
+      var mMap = accountingBuildHeaderMap_(mRows[0]);
+      for (var i = 1; i < mRows.length; i++) {
+        var code = String(accountingPickCell_(mRows[i], mMap, ['AccountCode'], 0) || '').trim();
+        if (!code) continue;
+        var activeVal = accountingPickCell_(mRows[i], mMap, ['Active'], 4);
+        var activeNorm = String(activeVal === undefined || activeVal === null ? '' : activeVal).trim().toUpperCase();
+        var active = activeVal === true || ['TRUE', '1', 'YES', 'ACTIVE', 'ĐANG HOẠT ĐỘNG', 'ĐANG KÍCH HOẠT'].includes(activeNorm);
+        mappings[code] = {
+          name: String(accountingPickCell_(mRows[i], mMap, ['AccountName'], 1) || '').trim(),
+          normalSide: String(accountingPickCell_(mRows[i], mMap, ['NormalSide'], 2) || 'DEBIT').trim().toUpperCase(),
+          active: active
+        };
+      }
+    }
+
+    var openingBalances = {};
+    var openingSheet = ss.getSheetByName(ACCOUNTING_SHEETS_.accountOpeningBalances.name);
+    if (openingSheet && openingSheet.getLastRow() >= 2) {
+      var oRows = openingSheet.getDataRange().getValues();
+      var oMap = accountingBuildHeaderMap_(oRows[0]);
+      for (var j = 1; j < oRows.length; j++) {
+        var rowYear = Number(accountingPickCell_(oRows[j], oMap, ['FiscalYear'], 0));
+        var rowBranch = String(accountingPickCell_(oRows[j], oMap, ['Branch'], 1) || '').trim().toUpperCase();
+        var oCode = String(accountingPickCell_(oRows[j], oMap, ['AccountCode'], 2) || '').trim();
+        if (rowYear !== targetYear || rowBranch !== 'ALL' || !oCode) continue;
+        var recNorm = String(accountingPickCell_(oRows[j], oMap, ['Reconciled'], 5) || '').trim().toUpperCase();
+        openingBalances[oCode] = {
+          debit: accountingSafeNumber_(accountingPickCell_(oRows[j], oMap, ['OpeningDebit'], 3)),
+          credit: accountingSafeNumber_(accountingPickCell_(oRows[j], oMap, ['OpeningCredit'], 4)),
+          reconciled: ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(recNorm),
+          sourceReference: String(accountingPickCell_(oRows[j], oMap, ['SourceReference'], 6) || '').trim()
+        };
+      }
+    }
+
+    var vatCarryForward = [];
+    var carrySheet = ss.getSheetByName(ACCOUNTING_SHEETS_.vatCarryForwardBalances.name);
+    if (carrySheet && carrySheet.getLastRow() >= 2) {
+      var cRows = carrySheet.getDataRange().getValues();
+      var cMap = accountingBuildHeaderMap_(cRows[0]);
+      for (var k = 1; k < cRows.length; k++) {
+        var cYear = Number(accountingPickCell_(cRows[k], cMap, ['FiscalYear'], 0));
+        var cBranch = String(accountingPickCell_(cRows[k], cMap, ['Branch'], 2) || '').trim().toUpperCase();
+        if (cYear !== targetYear || cBranch !== 'ALL') continue;
+        var cRecNorm = String(accountingPickCell_(cRows[k], cMap, ['Reconciled'], 10) || '').trim().toUpperCase();
+        vatCarryForward.push({
+          fiscalYear: cYear,
+          period: String(accountingPickCell_(cRows[k], cMap, ['Period'], 1) || '').trim().toUpperCase(),
+          branch: 'ALL',
+          taxType: String(accountingPickCell_(cRows[k], cMap, ['TaxType'], 3) || 'VAT').trim().toUpperCase(),
+          closingCredit: accountingSafeNumber_(accountingPickCell_(cRows[k], cMap, ['ClosingCredit'], 8)),
+          closingDebit: accountingSafeNumber_(accountingPickCell_(cRows[k], cMap, ['ClosingDebit'], 9)),
+          reconciled: ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(cRecNorm),
+          sourceReference: String(accountingPickCell_(cRows[k], cMap, ['SourceReference'], 11) || '').trim()
+        });
+      }
+    }
+
+    return accountingResult_(true, 'OK', 'Đã tải dữ liệu foundation kế toán.', {
+      year: targetYear,
+      mappings: mappings,
+      openingBalances: openingBalances,
+      vatCarryForward: vatCarryForward
+    });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'GO_LIVE_FOUNDATION_LOAD_ERROR', String(e && e.message || e));
+  }
+}
+
+function accountingSaveAccountMappingsBatch(rows, token) {
+  var lock;
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    if (!Array.isArray(rows) || !rows.length) {
+      throw new Error('INVALID_ACCOUNT_MAPPING: Danh sách mapping tài khoản không được trống.');
+    }
+    var seen = {};
+    var normalized = rows.map(function(item) {
+      var accountCode = String(item && item.accountCode || '').trim();
+      var accountName = String(item && item.accountName || '').trim();
+      var normalSide = String(item && item.normalSide || '').trim().toUpperCase();
+      if (!/^\d{3,4}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT'].includes(normalSide)) {
+        throw new Error('INVALID_ACCOUNT_MAPPING: Tài khoản, tên tài khoản và NormalSide bắt buộc (' + (accountCode || 'TRỐNG') + ').');
+      }
+      if (seen[accountCode]) {
+        throw new Error('INVALID_ACCOUNT_MAPPING: Trùng mã tài khoản ' + accountCode + ' trong danh sách.');
+      }
+      seen[accountCode] = true;
+      return {
+        accountCode: accountCode,
+        accountName: accountName,
+        normalSide: normalSide,
+        openingBalanceRequired: item.openingBalanceRequired !== false,
+        active: item.active !== false
+      };
+    });
+
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.accountMappings) throw new Error('SOURCE_MISSING: AccountMappings chưa được khởi tạo.');
+    var sheet = sheets.accountMappings;
+    var values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    var rowIndexByCode = {};
+    for (var i = 0; i < values.length; i++) {
+      var code = String(values[i][0] || '').trim();
+      if (code) rowIndexByCode[code] = i + 2;
+    }
+    var now = new Date();
+    var toAppend = [];
+    normalized.forEach(function(item) {
+      var row = [item.accountCode, item.accountName, item.normalSide, item.openingBalanceRequired, item.active, actor.username, now];
+      var found = rowIndexByCode[item.accountCode];
+      if (found) {
+        sheet.getRange(found, 1, 1, row.length).setValues([row]);
+      } else {
+        toAppend.push(row);
+      }
+    });
+    if (toAppend.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
+    }
+    return accountingResult_(true, 'OK', 'Đã lưu ' + normalized.length + ' mapping tài khoản.', { count: normalized.length });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'ACCOUNT_MAPPING_ERROR', String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function accountingSaveOpeningBalancesBatch(payload, token) {
+  var lock;
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    var fiscalYear = Number(payload && payload.fiscalYear);
+    var branch = String(payload && payload.branch || 'ALL').trim();
+    var sourceReference = String(payload && payload.sourceReference || '').trim();
+    var reconciled = payload && payload.reconciled === true;
+    var rows = payload && payload.rows;
+    if (!fiscalYear || !branch || !Array.isArray(rows) || !rows.length) {
+      throw new Error('INVALID_OPENING_BALANCE: Năm, chi nhánh và danh sách số dư đầu kỳ là bắt buộc.');
+    }
+    var seen = {};
+    var totalDebit = 0;
+    var totalCredit = 0;
+    var normalized = rows.map(function(item) {
+      var accountCode = String(item && item.accountCode || '').trim();
+      var openingDebit = accountingSafeNumber_(item && item.openingDebit);
+      var openingCredit = accountingSafeNumber_(item && item.openingCredit);
+      if (!/^\d{3,4}$/.test(accountCode) || openingDebit < 0 || openingCredit < 0 || (openingDebit > 0 && openingCredit > 0)) {
+        throw new Error('INVALID_OPENING_BALANCE: Số dư đầu kỳ không hợp lệ cho tài khoản ' + (accountCode || 'TRỐNG') + '.');
+      }
+      if (seen[accountCode]) {
+        throw new Error('INVALID_OPENING_BALANCE: Trùng tài khoản ' + accountCode + ' trong batch.');
+      }
+      seen[accountCode] = true;
+      totalDebit += openingDebit;
+      totalCredit += openingCredit;
+      return { accountCode: accountCode, openingDebit: openingDebit, openingCredit: openingCredit };
+    });
+    var difference = Math.round((totalDebit - totalCredit) * 100) / 100;
+    if (reconciled && Math.abs(difference) >= 0.005) {
+      return accountingResult_(false, 'OPENING_UNBALANCED', 'Không thể đối soát: tổng Nợ và tổng Có chưa cân bằng.', {
+        openingDebitTotal: totalDebit,
+        openingCreditTotal: totalCredit,
+        difference: difference
+      });
+    }
+
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.accountOpeningBalances) throw new Error('SOURCE_MISSING: AccountOpeningBalances chưa được khởi tạo.');
+    var sheet = sheets.accountOpeningBalances;
+    var values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    var rowIndexByCode = {};
+    var branchUpper = branch.toUpperCase();
+    for (var i = 0; i < values.length; i++) {
+      if (Number(values[i][0]) === fiscalYear && String(values[i][1] || '').trim().toUpperCase() === branchUpper) {
+        var code = String(values[i][2] || '').trim();
+        if (code) rowIndexByCode[code] = i + 2;
+      }
+    }
+    var now = new Date();
+    var toAppend = [];
+    normalized.forEach(function(item) {
+      var row = [
+        fiscalYear, branch, item.accountCode, item.openingDebit, item.openingCredit, reconciled,
+        sourceReference, reconciled ? actor.username : '', reconciled ? now : '',
+        actor.username, now
+      ];
+      var found = rowIndexByCode[item.accountCode];
+      if (found) {
+        sheet.getRange(found, 1, 1, row.length).setValues([row]);
+      } else {
+        toAppend.push(row);
+      }
+    });
+    if (toAppend.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
+    }
+    return accountingResult_(true, 'OK', 'Đã lưu ' + normalized.length + ' số dư đầu kỳ.', {
+      fiscalYear: fiscalYear,
+      branch: branch,
+      count: normalized.length,
+      openingDebitTotal: totalDebit,
+      openingCreditTotal: totalCredit
+    });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'OPENING_BALANCE_ERROR', String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
 function accountingSaveJournal(payload, token) {
   var lock;
   try {
