@@ -6208,6 +6208,27 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     { code: '642', name: 'Chi phí quản lý doanh nghiệp', side: 'DEBIT' }
                 ];
 
+                let lastGoLivePreflightResult = null;
+                let goLiveWizardState = {
+                    step: 1,
+                    openingMode: 'NEW_ZERO',
+                    preflight: null,
+                    year: new Date().getFullYear(),
+                    actionMessage: '',
+                    actionError: false
+                };
+
+                const GO_LIVE_CHECK_TITLES = {
+                    SCHEMA_HEADERS: 'Cấu trúc bảng dữ liệu',
+                    ACCOUNT_MAPPINGS: 'Danh mục 14 tài khoản (TT200)',
+                    OPENING_BALANCES: 'Số dư đầu kỳ (Nợ = Có)',
+                    PURCHASE_INVOICE_PROVIDER: 'Hóa đơn mua vào',
+                    VAT_CARRY_FORWARD: 'Thuế GTGT kỳ trước chuyển sang',
+                    BACKUP_ROLLBACK: 'Bản sao lưu an toàn (Google Drive)',
+                    VAT_MIXED_BREAKDOWN: 'Hóa đơn nhiều thuế suất',
+                    WAREHOUSE_RECONCILIATION: 'Đối soát chứng từ kho'
+                };
+
                 function getGoLiveFiscalYear() {
                     const yearInput = document.getElementById('goLiveFiscalYear');
                     const selectedYear = Number(yearInput && yearInput.value);
@@ -6216,7 +6237,69 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     return year;
                 }
 
+                function formatGoLiveCheckSummary(check, year) {
+                    const d = (check && check.details) || {};
+                    if (check.status === 'READY') {
+                        if (check.id === 'OPENING_BALANCES') {
+                            const debit = Number(d.openingDebitTotal || 0).toLocaleString('vi-VN');
+                            const credit = Number(d.openingCreditTotal || 0).toLocaleString('vi-VN');
+                            return `Đã đối soát đủ 14 TK năm ${year} (Tổng Nợ: ${debit} đ = Tổng Có: ${credit} đ).`;
+                        }
+                        if (check.id === 'BACKUP_ROLLBACK') {
+                            return `Đã có ${d.successfulBackupCount || 1} bản sao lưu mới nhất trên Google Drive.`;
+                        }
+                        return check.message || 'Đã đạt yêu cầu.';
+                    }
+                    if (check.id === 'SCHEMA_HEADERS') {
+                        const list = Array.isArray(d.mismatches) ? d.mismatches : [];
+                        const missingSheets = list.filter(m => m.issue === 'MISSING_SHEET' || m.issue === 'EMPTY_SHEET').map(m => m.sheet);
+                        const mismatched = list.filter(m => m.issue !== 'MISSING_SHEET' && m.issue !== 'EMPTY_SHEET').map(m => m.sheet);
+                        const parts = [];
+                        if (missingSheets.length) parts.push(`Thiếu/trống ${missingSheets.length} bảng (${missingSheets.join(', ')})`);
+                        if (mismatched.length) parts.push(`Lệch cấu trúc cột tại: ${mismatched.join(', ')}`);
+                        return parts.length ? parts.join('. ') + '.' : (check.message || 'Cần chuẩn hóa cấu trúc bảng dữ liệu.');
+                    }
+                    if (check.id === 'ACCOUNT_MAPPINGS') {
+                        const missing = Array.isArray(d.missingAccounts) ? d.missingAccounts : [];
+                        return missing.length
+                            ? `Còn thiếu ${missing.length}/14 tài khoản mặc định TT200 (${missing.join(', ')}).`
+                            : (check.message || 'Thiếu danh mục tài khoản bắt buộc.');
+                    }
+                    if (check.id === 'OPENING_BALANCES') {
+                        const missing = Array.isArray(d.missingAccounts) ? d.missingAccounts : [];
+                        const unrec = Array.isArray(d.unreconciledAccounts) ? d.unreconciledAccounts : [];
+                        const debit = Number(d.openingDebitTotal || 0).toLocaleString('vi-VN');
+                        const credit = Number(d.openingCreditTotal || 0).toLocaleString('vi-VN');
+                        const diff = Number(d.difference || 0).toLocaleString('vi-VN');
+                        const parts = [];
+                        if (missing.length) parts.push(`Chưa nhập đủ ${missing.length}/14 tài khoản năm ${year}`);
+                        if (unrec.length) parts.push(`${unrec.length} tài khoản chưa tích đối soát`);
+                        if (d.balanced === false) parts.push(`Tổng Nợ (${debit}) chưa bằng Tổng Có (${credit}), chênh ${diff}`);
+                        return parts.length ? parts.join('; ') + '.' : (check.message || 'Cần xác nhận số dư đầu kỳ.');
+                    }
+                    if (check.id === 'PURCHASE_INVOICE_PROVIDER') {
+                        if (Array.isArray(d.missingColumns) && d.missingColumns.length) {
+                            return `Bảng PurchaseOrders đang thiếu cột ${d.missingColumns.join(', ')}. Bấm Khắc phục để bổ sung cột tự động.`;
+                        }
+                        const items = Array.isArray(d.unresolvedItems) ? d.unresolvedItems : (Array.isArray(d.unresolvedInvoices) ? d.unresolvedInvoices : []);
+                        return items.length
+                            ? `Còn ${items.length} hóa đơn mua vào năm ${year} chưa có ngày hoặc chưa xác nhận trạng thái phát hành.`
+                            : (check.message || 'Cần kiểm tra trạng thái hóa đơn mua vào.');
+                    }
+                    if (check.id === 'VAT_CARRY_FORWARD') {
+                        return `Chưa xác nhận số thuế GTGT kỳ trước chuyển sang cho năm ${year} (doanh nghiệp mới đặt 0).`;
+                    }
+                    if (check.id === 'BACKUP_ROLLBACK') {
+                        if ((d.successfulBackupCount || 0) > 0 && d.latestBackupAt && d.latestFoundationChangeAt) {
+                            return 'Bản sao lưu gần nhất được chụp trước lần sửa dữ liệu kế toán vừa rồi. Hãy tạo bản sao lưu mới trước khi Go-Live.';
+                        }
+                        return 'Chưa có bản sao lưu thành công trên Google Drive. Cần tạo backup để có điểm khôi phục.';
+                    }
+                    return check.message || 'Chưa đạt yêu cầu.';
+                }
+
                 function renderGoLivePreflightResult(res, year) {
+                    lastGoLivePreflightResult = res || null;
                     const status = document.getElementById('goLivePreflightStatus');
                     if (!res || !res.success || !res.data) {
                         if (status) {
@@ -6241,29 +6324,37 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         };
                         const cards = (res.data.checks || []).map(check => {
                             const ok = check.status === 'READY';
+                            const title = GO_LIVE_CHECK_TITLES[check.id] || check.id;
+                            const summary = formatGoLiveCheckSummary(check, year);
                             const action = !ok && remediationMap[check.id]
                                 ? `<button type="button" onclick="openGoLiveRemediation('${escapeHtml(remediationMap[check.id])}')"
-                                    class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100">
+                                    class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100 shrink-0">
                                     Khắc phục
                                    </button>`
                                 : '';
                             const detail = check.details && Object.keys(check.details).length
-                                ? `<div class="mt-1 text-[10px] text-slate-500 break-words">${escapeHtml(JSON.stringify(check.details))}</div>`
+                                ? `<details class="mt-2">
+                                        <summary class="cursor-pointer text-[10px] font-semibold text-slate-500 hover:text-slate-700 select-none">Xem chi tiết kỹ thuật (JSON)</summary>
+                                        <pre class="mt-1 p-2 rounded-lg bg-slate-100 text-[10px] text-slate-600 whitespace-pre-wrap break-words">${escapeHtml(JSON.stringify(check.details, null, 2))}</pre>
+                                   </details>`
                                 : '';
                             return `<div class="p-3 rounded-xl border ${ok ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-white'}">
-                                <div class="flex items-center justify-between gap-3">
-                                    <div class="font-bold ${ok ? 'text-emerald-800' : 'text-rose-800'}">
-                                        <i class="fa-solid ${ok ? 'fa-circle-check' : 'fa-circle-xmark'} mr-1"></i>${escapeHtml(check.id)}
+                                <div class="flex items-start justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <div class="font-bold ${ok ? 'text-emerald-800' : 'text-rose-800'}">
+                                            <i class="fa-solid ${ok ? 'fa-circle-check' : 'fa-circle-xmark'} mr-1"></i>${escapeHtml(title)}
+                                        </div>
+                                        <div class="text-[10px] font-mono text-slate-400 mt-0.5">${escapeHtml(check.id)}</div>
                                     </div>
                                     ${action}
                                 </div>
-                                <div class="mt-1 ${ok ? 'text-emerald-700' : 'text-slate-700'}">${escapeHtml(check.message)}</div>
+                                <div class="mt-1.5 ${ok ? 'text-emerald-700' : 'text-slate-700'}">${escapeHtml(summary)}</div>
                                 ${detail}
                             </div>`;
                         }).join('');
-                        status.innerHTML = `<div class="flex items-center justify-between gap-3 mb-3">
+                        status.innerHTML = `<div class="flex items-center justify-between gap-3 flex-wrap mb-3">
                                 <div class="font-extrabold ${ready ? 'text-emerald-800' : 'text-rose-800'}">
-                                    ${ready ? 'GO_LIVE_READY' : 'GO_LIVE_BLOCKED'}
+                                    ${ready ? 'GO_LIVE_READY — Đủ điều kiện vận hành chính thức' : 'GO_LIVE_BLOCKED — Còn mục cần hoàn tất'}
                                 </div>
                                 <div class="text-[11px] text-slate-500">Năm tài chính: ${escapeHtml(String(year))} — ${escapeHtml(String(blocked.length))} mục chặn</div>
                             </div>
@@ -6456,10 +6547,161 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         .accountingGetGoLiveFoundation(year, getGoLiveToken());
                 }
 
+                function applyGoLiveNewBusinessOpening() {
+                    const cash = Number(document.getElementById('quickCapitalCash')?.value || 0);
+                    const bank = Number(document.getElementById('quickCapitalBank')?.value || 0);
+                    if (cash < 0 || bank < 0 || !isFinite(cash) || !isFinite(bank)) {
+                        if (typeof showToast === 'function') showToast('Số tiền góp vốn phải >= 0.', 'error');
+                        return;
+                    }
+                    GO_LIVE_REQUIRED_ACCOUNTS.forEach(acct => {
+                        const dEl = document.getElementById(`openingDebit_${acct.code}`);
+                        const cEl = document.getElementById(`openingCredit_${acct.code}`);
+                        if (dEl) dEl.value = '0';
+                        if (cEl) cEl.value = '0';
+                    });
+                    const d111 = document.getElementById('openingDebit_111');
+                    const d112 = document.getElementById('openingDebit_112');
+                    const c411 = document.getElementById('openingCredit_411');
+                    if (d111) d111.value = String(cash);
+                    if (d112) d112.value = String(bank);
+                    if (c411) c411.value = String(cash + bank);
+                    const refEl = document.getElementById('openingSourceRef');
+                    if (refEl && !refEl.value.trim()) {
+                        refEl.value = 'Mở sổ doanh nghiệp mới thành lập';
+                    }
+                    const recEl = document.getElementById('openingReconciled');
+                    if (recEl) recEl.checked = false;
+                    calculateGoLiveOpeningTotals();
+                    if (typeof showToast === 'function') {
+                        showToast('Đã điền số dư cho doanh nghiệp mới. Hãy tích xác nhận và bấm Lưu.', 'info');
+                    }
+                }
+
+                function resetGoLiveOpeningZero() {
+                    GO_LIVE_REQUIRED_ACCOUNTS.forEach(acct => {
+                        const dEl = document.getElementById(`openingDebit_${acct.code}`);
+                        const cEl = document.getElementById(`openingCredit_${acct.code}`);
+                        if (dEl) dEl.value = '0';
+                        if (cEl) cEl.value = '0';
+                    });
+                    const refEl = document.getElementById('openingSourceRef');
+                    if (refEl && !refEl.value.trim()) {
+                        refEl.value = 'Mở sổ doanh nghiệp mới thành lập';
+                    }
+                    const recEl = document.getElementById('openingReconciled');
+                    if (recEl) recEl.checked = false;
+                    calculateGoLiveOpeningTotals();
+                    if (typeof showToast === 'function') {
+                        showToast('Đã đặt toàn bộ số dư đầu kỳ về 0. Hãy tích xác nhận và bấm Lưu.', 'info');
+                    }
+                }
+
+                function pickGoLivePurchaseInvoice(invoiceNo, vendorTaxId, invoiceDate) {
+                    const numEl = document.getElementById('goLiveInvoiceNumber');
+                    const taxEl = document.getElementById('goLiveInvoiceVendorTaxId');
+                    const dateEl = document.getElementById('goLiveInvoiceDate');
+                    if (numEl) numEl.value = invoiceNo || '';
+                    if (taxEl) taxEl.value = vendorTaxId || '';
+                    if (dateEl && invoiceDate) {
+                        const iso = /^\d{4}-\d{2}-\d{2}/.test(String(invoiceDate)) ? String(invoiceDate).slice(0, 10) : '';
+                        if (iso) dateEl.value = iso;
+                    }
+                    const detailsEl = document.getElementById('goLivePurchaseFormDetails');
+                    if (detailsEl) detailsEl.open = true;
+                }
+
+                function repairGoLivePurchaseOrderColumnsFromModal() {
+                    const result = document.getElementById('goLivePurchaseRepairResult');
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (result) result.innerHTML = 'Không thể sửa cột ngoài môi trường Apps Script.';
+                        return;
+                    }
+                    if (result) {
+                        result.className = 'p-3 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800';
+                        result.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Đang bổ sung cột PurchaseOrders...';
+                    }
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (res && res.success) {
+                                rerunGoLiveAfterRemediation(res);
+                                return;
+                            }
+                            if (res && res.code === 'BACKUP_REQUIRED') {
+                                if (result) {
+                                    result.className = 'p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800 space-y-2';
+                                    result.innerHTML = `<div>${escapeHtml(res.message || 'Cần tạo backup thật trong 24h trước khi sửa cột.')}</div>
+                                        <button type="button" onclick="createGoLiveQuickBackupForPurchase()" class="mq-btn-primary text-xs">Tạo backup thật ngay</button>`;
+                                }
+                                return;
+                            }
+                            if (result) {
+                                result.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                                result.innerHTML = escapeHtml(res?.message || 'Không thể bổ sung cột PurchaseOrders.');
+                            }
+                        })
+                        .withFailureHandler(err => {
+                            if (result) {
+                                result.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                                result.innerHTML = escapeHtml(err?.message || String(err));
+                            }
+                        })
+                        .systemRepairPurchaseOrderColumns(getGoLiveToken());
+                }
+
+                function createGoLiveQuickBackupForPurchase() {
+                    const result = document.getElementById('goLivePurchaseRepairResult');
+                    if (!window.google || !google.script || !google.script.run) return;
+                    if (result) result.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Đang tạo backup thật trên Google Drive...';
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                if (result) result.innerHTML = escapeHtml(res?.message || 'Không thể tạo backup.');
+                                return;
+                            }
+                            if (typeof showToast === 'function') showToast('Đã tạo backup thành công, đang thử bổ sung cột lại...', 'success');
+                            repairGoLivePurchaseOrderColumnsFromModal();
+                        })
+                        .withFailureHandler(err => {
+                            if (result) result.innerHTML = escapeHtml(err?.message || String(err));
+                        })
+                        .systemCreateBackup(getGoLiveToken(), 'Backup trước khi bổ sung cột PurchaseOrders');
+                }
+
+                function createGoLiveQuickBackupForSchema() {
+                    const result = document.getElementById('goLiveSchemaHeaderResult');
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (result) result.innerHTML = 'Không thể tạo backup ngoài môi trường Apps Script.';
+                        return;
+                    }
+                    if (result) result.innerHTML = 'Đang tạo bản sao workbook trên Google Drive...';
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (result) result.innerHTML = `<pre class="whitespace-pre-wrap">${escapeHtml(JSON.stringify(res, null, 2))}</pre>`;
+                            if (typeof showToast === 'function') showToast(res?.message || 'Hoàn tất tạo backup.', res?.success ? 'success' : 'error');
+                            if (res?.success) runGoLivePreflight();
+                        })
+                        .withFailureHandler(err => {
+                            const msg = err?.message || String(err);
+                            if (result) result.innerHTML = escapeHtml(msg);
+                            if (typeof showToast === 'function') showToast(msg, 'error');
+                        })
+                        .systemCreateBackup(getGoLiveToken(), 'Backup trước khi chuẩn hóa cấu trúc bảng Go-Live');
+                }
+
                 function openGoLiveRemediation(type) {
                     const old = document.getElementById('goLiveRemediationModal');
                     if (old) old.remove();
                     const year = getGoLiveFiscalYear();
+                    const modalTitles = {
+                        SCHEMA_HEADERS: 'Chuẩn hóa cấu trúc bảng dữ liệu',
+                        BACKUP_ROLLBACK: 'Tạo bản sao lưu an toàn (Google Drive)',
+                        ACCOUNT_MAPPINGS: 'Danh mục 14 tài khoản kế toán (TT200)',
+                        OPENING_BALANCES: 'Số dư đầu kỳ tài khoản kế toán',
+                        VAT_CARRY_FORWARD: 'Thuế GTGT kỳ trước chuyển sang',
+                        PURCHASE_INVOICE_PROVIDER: 'Hóa đơn mua vào (Nhà cung cấp)'
+                    };
+                    const modalTitle = modalTitles[type] || 'Khắc phục Go-Live';
                     let body = '';
                     if (type === 'SCHEMA_HEADERS') {
                         body = `<div class="space-y-3">
@@ -6468,13 +6710,17 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             <div class="flex flex-wrap gap-2">
                                 <button type="button" onclick="inspectGoLiveSchemaHeaders()" class="mq-btn-secondary">Kiểm tra</button>
                                 <button type="button" onclick="repairGoLiveEmptySchemaHeaders()" class="mq-btn-primary">Sửa sheet rỗng</button>
+                                <button type="button" onclick="createGoLiveQuickBackupForSchema()" class="mq-btn-secondary">Tạo backup thật (24h)</button>
                                 <button type="button" onclick="migrateGoLiveLegacyVatInvoices()" class="mq-btn-secondary">Migrate VatInvoices legacy</button>
                                 <button type="button" onclick="repairGoLivePurchaseOrderColumns()" class="mq-btn-secondary">Bổ sung cột PurchaseOrders</button>
                             </div>
                         </div>`;
                     } else if (type === 'BACKUP_ROLLBACK') {
                         body = `<div class="space-y-3">
-                            <p class="text-xs text-slate-600">Tạo bản sao workbook thật trên Google Drive trước khi migrate hoặc go-live.</p>
+                            <div class="p-3 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800">
+                                Hệ thống kiểm tra bản sao lưu phải mới hơn lần chỉnh sửa dữ liệu kế toán gần nhất để đảm bảo khi cần khôi phục không bị mất số liệu vừa nhập.
+                            </div>
+                            <p class="text-xs text-slate-600">Tạo bản sao workbook thật trên Google Drive trước khi migrate hoặc chốt go-live.</p>
                             <label class="mq-label" for="goLiveBackupNote">Ghi chú</label>
                             <input id="goLiveBackupNote" class="mq-input" value="Backup go-live năm ${escapeHtml(String(year))}">
                             <button type="button" onclick="createGoLiveDriveBackup()" class="mq-btn-primary w-full">Tạo bản sao thật</button>
@@ -6488,8 +6734,8 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                     <div class="font-mono font-bold text-slate-800">${escapeHtml(acct.code)}</div>
                                     <input id="mappingName_${escapeHtml(acct.code)}" class="mq-input" value="${escapeHtml(acct.name)}" placeholder="Tên tài khoản">
                                     <select id="mappingSide_${escapeHtml(acct.code)}" class="mq-input">
-                                        <option value="DEBIT" ${acct.side === 'DEBIT' ? 'selected' : ''}>DEBIT</option>
-                                        <option value="CREDIT" ${acct.side === 'CREDIT' ? 'selected' : ''}>CREDIT</option>
+                                        <option value="DEBIT" ${acct.side === 'DEBIT' ? 'selected' : ''}>DEBIT (Dư Nợ)</option>
+                                        <option value="CREDIT" ${acct.side === 'CREDIT' ? 'selected' : ''}>CREDIT (Dư Có)</option>
                                     </select>
                                     <label class="flex items-center gap-2 text-xs"><input id="mappingActive_${escapeHtml(acct.code)}" type="checkbox" checked> Active</label>
                                 </div>`).join('')}</div>
@@ -6498,18 +6744,50 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     } else if (type === 'OPENING_BALANCES') {
                         body = `<div class="space-y-3">
                             <div id="goLiveFoundationLoadStatus" class="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700">Đang tải dữ liệu...</div>
+                            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-2">
+                                <div class="text-xs font-bold text-emerald-900"><i class="fa-solid fa-seedling mr-1"></i>Hỗ trợ doanh nghiệp mới thành lập</div>
+                                <p class="text-[11px] text-emerald-800">Nếu mới bắt đầu: nhập tiền góp vốn (hoặc giữ 0 nếu chưa góp), hệ thống tự cân đối sang TK 411 để Tổng Nợ = Tổng Có.</p>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                    <div>
+                                        <label for="quickCapitalCash" class="mq-label text-[11px]">Tiền mặt góp vốn ban đầu (TK 111 - Nợ)</label>
+                                        <input id="quickCapitalCash" type="number" min="0" step="1" class="mq-input" value="0">
+                                    </div>
+                                    <div>
+                                        <label for="quickCapitalBank" class="mq-label text-[11px]">Tiền gửi ngân hàng góp vốn (TK 112 - Nợ)</label>
+                                        <input id="quickCapitalBank" type="number" min="0" step="1" class="mq-input" value="0">
+                                    </div>
+                                </div>
+                                <div class="flex flex-wrap gap-2 pt-1">
+                                    <button type="button" onclick="applyGoLiveNewBusinessOpening()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold">Áp dụng cho DN mới</button>
+                                    <button type="button" onclick="resetGoLiveOpeningZero()" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">Đặt tất cả về 0</button>
+                                </div>
+                            </div>
                             <div class="grid grid-cols-3 gap-2">
                                 <div><div class="text-[10px] text-slate-500">Tổng Nợ</div><strong id="openingDebitTotal" class="text-slate-900">0</strong></div>
                                 <div><div class="text-[10px] text-slate-500">Tổng Có</div><strong id="openingCreditTotal" class="text-slate-900">0</strong></div>
                                 <div><div class="text-[10px] text-slate-500">Chênh lệch</div><strong id="openingDifference" class="text-rose-700">0</strong></div>
                             </div>
-                            <div class="max-h-[440px] overflow-y-auto space-y-2">${GO_LIVE_REQUIRED_ACCOUNTS.map(acct =>
-                                `<div class="grid grid-cols-1 md:grid-cols-[180px_1fr_1fr] gap-2 items-end p-2 border border-slate-200 rounded-lg">
-                                    <div class="font-mono font-bold text-slate-800">${escapeHtml(acct.code)} <span class="font-sans font-normal text-xs text-slate-500">${escapeHtml(acct.name)}</span></div>
-                                    <input id="openingDebit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningDebit">
-                                    <input id="openingCredit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="OpeningCredit">
+                            <div class="hidden md:grid md:grid-cols-[230px_1fr_1fr] gap-2 px-2 py-1.5 bg-slate-100 rounded-lg text-[11px] font-bold text-slate-700">
+                                <div>Tài khoản (TT200)</div>
+                                <div>Dư Nợ đầu kỳ (VNĐ)</div>
+                                <div>Dư Có đầu kỳ (VNĐ)</div>
+                            </div>
+                            <div class="max-h-[380px] overflow-y-auto space-y-2">${GO_LIVE_REQUIRED_ACCOUNTS.map(acct =>
+                                `<div class="grid grid-cols-1 md:grid-cols-[230px_1fr_1fr] gap-2 items-center p-2 border border-slate-200 rounded-lg">
+                                    <div>
+                                        <div class="font-mono font-bold text-slate-800">${escapeHtml(acct.code)} <span class="font-sans font-semibold text-xs text-slate-700">${escapeHtml(acct.name)}</span></div>
+                                        <div class="text-[10px] text-slate-400">${acct.side === 'DEBIT' ? 'Thường dư Nợ' : 'Thường dư Có'}</div>
+                                    </div>
+                                    <div>
+                                        <div class="md:hidden text-[10px] font-semibold text-slate-500 mb-0.5">Nợ đầu kỳ (VNĐ)</div>
+                                        <input id="openingDebit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="Dư Nợ đầu kỳ">
+                                    </div>
+                                    <div>
+                                        <div class="md:hidden text-[10px] font-semibold text-slate-500 mb-0.5">Có đầu kỳ (VNĐ)</div>
+                                        <input id="openingCredit_${escapeHtml(acct.code)}" type="number" min="0" step="0.01" class="mq-input" value="0" oninput="calculateGoLiveOpeningTotals()" placeholder="Dư Có đầu kỳ">
+                                    </div>
                                 </div>`).join('')}</div>
-                            <input id="openingSourceRef" class="mq-input" placeholder="Số tham chiếu đối soát/quyết toán">
+                            <input id="openingSourceRef" class="mq-input" placeholder="Số tham chiếu đối soát/quyết toán (VD: Mở sổ doanh nghiệp mới thành lập)">
                             <label class="flex items-center gap-2 text-xs"><input id="openingReconciled" type="checkbox"> Xác nhận đã đối soát Nợ = Có</label>
                             <button id="btnSaveGoLiveOpening" type="button" disabled onclick="saveGoLiveOpeningBalances()" class="mq-btn-primary w-full disabled:opacity-50">Lưu số dư đầu kỳ</button>
                         </div>`;
@@ -6520,6 +6798,9 @@ Bạn có chắc chắn muốn cập nhật không?`),
                         }).join('');
                         body = `<div class="space-y-3">
                             <div id="goLiveFoundationLoadStatus" class="p-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs text-sky-700">Đang tải dữ liệu...</div>
+                            <div class="p-3 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800">
+                                Doanh nghiệp mới thành lập (chưa kê khai kỳ trước): giữ nguyên cả hai ô bằng <strong>0</strong>, ghi chú <em>"Mở sổ doanh nghiệp mới thành lập"</em>, tích xác nhận và bấm Lưu.
+                            </div>
                             <div class="grid grid-cols-2 gap-2">
                                 <div>
                                     <label class="mq-label">Kỳ</label>
@@ -6534,16 +6815,48 @@ Bạn có chắc chắn muốn cập nhật không?`),
                                 </div>
                                 <div><label class="mq-label">Năm</label><input id="vatCarryYear" type="number" class="mq-input" value="${escapeHtml(String(year))}"></div>
                             </div>
-                            <div class="grid grid-cols-2 gap-2">
-                                <div><label class="mq-label">VAT closing credit</label><input id="vatCarryCredit" type="number" min="0" step="0.01" class="mq-input" value="0"></div>
-                                <div><label class="mq-label">VAT closing debit</label><input id="vatCarryDebit" type="number" min="0" step="0.01" class="mq-input" value="0"></div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                <div>
+                                    <label for="vatCarryCredit" class="mq-label">Thuế GTGT còn được khấu trừ kỳ trước chuyển sang — Chỉ tiêu [21] (VNĐ)</label>
+                                    <input id="vatCarryCredit" type="number" min="0" step="0.01" class="mq-input" value="0">
+                                </div>
+                                <div>
+                                    <label for="vatCarryDebit" class="mq-label">Thuế GTGT còn phải nộp kỳ trước chuyển sang (VNĐ)</label>
+                                    <input id="vatCarryDebit" type="number" min="0" step="0.01" class="mq-input" value="0">
+                                </div>
                             </div>
-                            <input id="vatCarrySourceRef" class="mq-input" placeholder="Số tham chiếu quyết toán">
+                            <input id="vatCarrySourceRef" class="mq-input" placeholder="Số tham chiếu quyết toán (VD: Mở sổ doanh nghiệp mới thành lập)">
                             <label class="flex items-center gap-2 text-xs"><input id="vatCarryReconciled" type="checkbox"> Đã đối soát VAT chuyển kỳ</label>
                             <button id="btnSaveGoLiveVatCarry" type="button" disabled onclick="saveGoLiveVatCarryForward()" class="mq-btn-primary w-full disabled:opacity-50">Lưu VAT chuyển kỳ</button>
                         </div>`;
                     } else if (type === 'PURCHASE_INVOICE_PROVIDER') {
-                        body = `<div class="space-y-3">
+                        const checks = lastGoLivePreflightResult && lastGoLivePreflightResult.data && Array.isArray(lastGoLivePreflightResult.data.checks)
+                            ? lastGoLivePreflightResult.data.checks
+                            : [];
+                        const poCheck = checks.find(c => c.id === 'PURCHASE_INVOICE_PROVIDER');
+                        const poDetails = (poCheck && poCheck.details) || {};
+                        const missingCols = Array.isArray(poDetails.missingColumns) ? poDetails.missingColumns : [];
+                        const unresolvedItems = Array.isArray(poDetails.unresolvedItems)
+                            ? poDetails.unresolvedItems
+                            : (Array.isArray(poDetails.unresolvedInvoices) ? poDetails.unresolvedInvoices.map(n => ({ invoiceNumber: n, vendorTaxId: '', invoiceDate: '' })) : []);
+                        const invoiceChips = unresolvedItems.length
+                            ? `<div class="space-y-1.5">
+                                <div class="text-[11px] font-bold text-slate-700">Danh sách hóa đơn chưa hoàn tất (${unresolvedItems.length}) — bấm để điền nhanh:</div>
+                                <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">${unresolvedItems.map(item => {
+                                    const invNo = String(item.invoiceNumber || '');
+                                    const taxId = String(item.vendorTaxId || '');
+                                    const invDate = String(item.invoiceDate || '');
+                                    const label = [invNo, taxId ? ('MST: ' + taxId) : '', invDate].filter(Boolean).join(' • ');
+                                    return `<button type="button"
+                                        data-inv="${escapeHtml(invNo)}" data-tax="${escapeHtml(taxId)}" data-date="${escapeHtml(invDate)}"
+                                        onclick="pickGoLivePurchaseInvoice(this.dataset.inv, this.dataset.tax, this.dataset.date)"
+                                        class="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-semibold">
+                                        ${escapeHtml(label)}
+                                    </button>`;
+                                }).join('')}</div>
+                              </div>`
+                            : '';
+                        const invoiceFormFields = `<div class="space-y-3">
                             <p class="text-xs text-slate-600">Chỉ cập nhật hóa đơn mua của năm tài chính ${escapeHtml(String(year))}.</p>
                             <input id="goLiveInvoiceNumber" class="mq-input" placeholder="Số hóa đơn">
                             <input id="goLiveInvoiceVendorTaxId" class="mq-input" placeholder="MST nhà cung cấp (tùy chọn; bắt buộc nếu trùng số hóa đơn)">
@@ -6557,13 +6870,32 @@ Bạn có chắc chắn muốn cập nhật không?`),
                             </select>
                             <button type="button" onclick="saveGoLivePurchaseInvoiceStatus()" class="mq-btn-primary w-full">Cập nhật trạng thái</button>
                         </div>`;
+                        if (missingCols.length) {
+                            body = `<div class="space-y-3">
+                                <div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">
+                                    <div class="font-bold">Bảng PurchaseOrders đang thiếu cột: ${escapeHtml(missingCols.join(', '))}</div>
+                                    <div class="mt-1">Cần bổ sung đủ cột vào bảng trước khi kiểm tra hoặc cập nhật trạng thái hóa đơn mua vào.</div>
+                                </div>
+                                <div id="goLivePurchaseRepairResult" class="text-xs text-slate-600"></div>
+                                <button type="button" onclick="repairGoLivePurchaseOrderColumnsFromModal()" class="mq-btn-primary w-full">Bổ sung cột PurchaseOrders ngay</button>
+                                <details id="goLivePurchaseFormDetails" class="pt-2 border-t border-slate-200">
+                                    <summary class="cursor-pointer text-xs font-bold text-slate-600 hover:text-slate-900 select-none">Cập nhật trạng thái từng hóa đơn sau khi đã đủ cột</summary>
+                                    <div class="mt-3">${invoiceFormFields}</div>
+                                </details>
+                            </div>`;
+                        } else {
+                            body = `<div class="space-y-3">
+                                ${invoiceChips}
+                                ${invoiceFormFields}
+                            </div>`;
+                        }
                     }
                     const modal = document.createElement('div');
                     modal.id = 'goLiveRemediationModal';
-                    modal.className = 'fixed inset-0 z-[100200] bg-slate-950/40 flex items-center justify-center p-4';
+                    modal.className = 'fixed inset-0 z-[100220] bg-slate-950/40 flex items-center justify-center p-4';
                     modal.innerHTML = `<div class="mq-card w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
                         <div class="flex items-center justify-between border-b border-slate-200 pb-3">
-                            <h3 class="text-sm font-extrabold text-slate-900">Khắc phục Go-Live</h3>
+                            <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(modalTitle)}</h3>
                             <button type="button" onclick="closeGoLiveRemediationModal()" class="text-slate-500 hover:text-slate-900"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                         ${body}
@@ -6586,7 +6918,11 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     }
                     if (typeof showToast === 'function') showToast(res.message || 'Đã lưu thành công.', 'success');
                     closeGoLiveRemediationModal();
-                    runGoLivePreflight();
+                    if (document.getElementById('goLiveOnboardingWizardModal')) {
+                        refreshGoLiveWizard(false);
+                    } else {
+                        runGoLivePreflight();
+                    }
                 }
 
                 function inspectGoLiveSchemaHeaders() {
@@ -6825,6 +7161,647 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     google.script.run
                         .withSuccessHandler(rerunGoLiveAfterRemediation)
                         .withFailureHandler(err => rerunGoLiveAfterRemediation({ success: false, message: err?.message || String(err) }))
+                        .systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, getGoLiveToken(), vendorTaxId);
+                }
+
+                function openGoLiveOnboardingWizard() {
+                    const old = document.getElementById('goLiveOnboardingWizardModal');
+                    if (old) old.remove();
+                    const year = getGoLiveFiscalYear();
+                    goLiveWizardState.year = year;
+                    goLiveWizardState.actionMessage = '';
+                    goLiveWizardState.actionError = false;
+                    const modal = document.createElement('div');
+                    modal.id = 'goLiveOnboardingWizardModal';
+                    modal.className = 'fixed inset-0 z-[100210] bg-slate-950/50 flex items-center justify-center p-4';
+                    modal.innerHTML = `<div class="mq-card w-full max-w-4xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                            <div>
+                                <h3 class="text-base font-extrabold text-slate-900"><i class="fa-solid fa-wand-magic-sparkles text-emerald-600 mr-2"></i>Hướng dẫn thiết lập Go-Live (Năm tài chính <span id="wizardFiscalYearLabel">${escapeHtml(String(year))}</span>)</h3>
+                                <p class="text-[11px] text-slate-500 mt-0.5">Thực hiện tuần tự 5 bước để sẵn sàng vận hành. Doanh nghiệp mới có thể mở sổ từ 0 hoặc nhập vốn góp ban đầu.</p>
+                            </div>
+                            <button type="button" onclick="closeGoLiveOnboardingWizard()" class="text-slate-500 hover:text-slate-900 p-1"><i class="fa-solid fa-xmark text-lg"></i></button>
+                        </div>
+                        <div id="goLiveWizardBody" class="space-y-4">
+                            <div class="p-4 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800">
+                                <i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang kiểm tra trạng thái workbook hiện tại...
+                            </div>
+                        </div>
+                    </div>`;
+                    document.body.appendChild(modal);
+                    refreshGoLiveWizard(true);
+                }
+
+                function closeGoLiveOnboardingWizard() {
+                    const modal = document.getElementById('goLiveOnboardingWizardModal');
+                    if (modal) modal.remove();
+                }
+
+                function goLiveWizardGoToStep(step) {
+                    const n = Number(step);
+                    if (n >= 1 && n <= 5) {
+                        goLiveWizardState.step = n;
+                        goLiveWizardState.actionMessage = '';
+                        goLiveWizardState.actionError = false;
+                        renderGoLiveWizardBody();
+                    }
+                }
+
+                function goLiveWizardSelectOpeningMode(mode) {
+                    goLiveWizardState.openingMode = mode;
+                    goLiveWizardState.actionMessage = '';
+                    goLiveWizardState.actionError = false;
+                    renderGoLiveWizardBody();
+                }
+
+                function refreshGoLiveWizard(autoAdvance) {
+                    const body = document.getElementById('goLiveWizardBody');
+                    const year = getGoLiveFiscalYear();
+                    goLiveWizardState.year = year;
+                    const yearLbl = document.getElementById('wizardFiscalYearLabel');
+                    if (yearLbl) yearLbl.textContent = String(year);
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (body) {
+                            body.innerHTML = '<div class="p-4 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">Không thể chạy hướng dẫn thiết lập ngoài môi trường Apps Script.</div>';
+                        }
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            goLiveWizardState.preflight = res;
+                            renderGoLivePreflightResult(res, year);
+                            if (res && res.success && res.data && autoAdvance) {
+                                const checks = res.data.checks || [];
+                                const byId = id => checks.find(c => c.id === id);
+                                const schemaCheck = byId('SCHEMA_HEADERS');
+                                const poCheck = byId('PURCHASE_INVOICE_PROVIDER');
+                                const poMissingCols = poCheck && poCheck.details && Array.isArray(poCheck.details.missingColumns) && poCheck.details.missingColumns.length > 0;
+                                if ((schemaCheck && schemaCheck.status !== 'READY') || poMissingCols) {
+                                    goLiveWizardState.step = 1;
+                                } else if (byId('ACCOUNT_MAPPINGS')?.status !== 'READY') {
+                                    goLiveWizardState.step = 2;
+                                } else if (byId('OPENING_BALANCES')?.status !== 'READY' || byId('VAT_CARRY_FORWARD')?.status !== 'READY') {
+                                    goLiveWizardState.step = 3;
+                                } else if (poCheck && poCheck.status !== 'READY') {
+                                    goLiveWizardState.step = 4;
+                                } else {
+                                    goLiveWizardState.step = 5;
+                                }
+                            }
+                            renderGoLiveWizardBody();
+                        })
+                        .withFailureHandler(err => {
+                            if (body) {
+                                body.innerHTML = `<div class="p-4 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">Lỗi kiểm tra trạng thái: ${escapeHtml(err?.message || String(err))}</div>`;
+                            }
+                        })
+                        .systemRunGoLivePreflight(year, getGoLiveToken());
+                }
+
+                function wizardSetActionResult(msg, isError) {
+                    goLiveWizardState.actionMessage = msg || '';
+                    goLiveWizardState.actionError = !!isError;
+                    const box = document.getElementById('goLiveWizardActionResult');
+                    if (box) {
+                        if (!msg) {
+                            box.className = 'hidden';
+                            box.innerHTML = '';
+                        } else {
+                            box.className = isError
+                                ? 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 whitespace-pre-wrap'
+                                : 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 whitespace-pre-wrap';
+                            box.textContent = msg;
+                        }
+                    }
+                }
+
+                function wizardUpdateCapitalPreview() {
+                    const cash = Number(document.getElementById('wizardCapitalCash')?.value || 0);
+                    const bank = Number(document.getElementById('wizardCapitalBank')?.value || 0);
+                    const total = (isFinite(cash) && cash > 0 ? cash : 0) + (isFinite(bank) && bank > 0 ? bank : 0);
+                    const preview = document.getElementById('wizardCapitalPreview');
+                    if (preview) {
+                        preview.innerHTML = `Tổng Nợ: <strong>${total.toLocaleString('vi-VN')} đ</strong> (TK 111: ${cash.toLocaleString('vi-VN')} đ + TK 112: ${bank.toLocaleString('vi-VN')} đ) = Tổng Có: <strong>${total.toLocaleString('vi-VN')} đ</strong> (TK 411 Vốn góp) • VAT chuyển kỳ = 0 đ`;
+                    }
+                }
+
+                function renderGoLiveWizardBody() {
+                    const body = document.getElementById('goLiveWizardBody');
+                    if (!body) return;
+                    const res = goLiveWizardState.preflight;
+                    if (!res || !res.success || !res.data) {
+                        body.innerHTML = `<div class="p-4 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">${escapeHtml(res?.message || 'Không lấy được dữ liệu preflight.')}</div>`;
+                        return;
+                    }
+                    const year = goLiveWizardState.year || getGoLiveFiscalYear();
+                    const checks = res.data.checks || [];
+                    const byId = id => checks.find(c => c.id === id);
+                    const schemaCheck = byId('SCHEMA_HEADERS') || { status: 'BLOCKED', details: {} };
+                    const mappingCheck = byId('ACCOUNT_MAPPINGS') || { status: 'BLOCKED', details: {} };
+                    const openingCheck = byId('OPENING_BALANCES') || { status: 'BLOCKED', details: {} };
+                    const vatCarryCheck = byId('VAT_CARRY_FORWARD') || { status: 'BLOCKED', details: {} };
+                    const poCheck = byId('PURCHASE_INVOICE_PROVIDER') || { status: 'BLOCKED', details: {} };
+                    const backupCheck = byId('BACKUP_ROLLBACK') || { status: 'BLOCKED', details: {} };
+
+                    const mismatches = (schemaCheck.details && Array.isArray(schemaCheck.details.mismatches)) ? schemaCheck.details.mismatches : [];
+                    const poMissingCols = (poCheck.details && Array.isArray(poCheck.details.missingColumns)) ? poCheck.details.missingColumns : [];
+                    const hasRecent24h = !!(backupCheck.details && backupCheck.details.hasRecentBackup24h);
+
+                    const step1Ok = schemaCheck.status === 'READY' && poMissingCols.length === 0;
+                    const step2Ok = mappingCheck.status === 'READY';
+                    const step3Ok = openingCheck.status === 'READY' && vatCarryCheck.status === 'READY';
+                    const step4Ok = poCheck.status === 'READY';
+                    const step5Ok = res.data.ready === true;
+
+                    const navItems = [
+                        { num: 1, title: '1. Chuẩn hóa dữ liệu', ok: step1Ok },
+                        { num: 2, title: '2. 14 tài khoản TT200', ok: step2Ok },
+                        { num: 3, title: '3. Số dư & VAT', ok: step3Ok },
+                        { num: 4, title: '4. Hóa đơn mua vào', ok: step4Ok },
+                        { num: 5, title: '5. Backup & Go-Live', ok: step5Ok }
+                    ];
+                    const stepperHtml = `<div class="grid grid-cols-2 sm:grid-cols-5 gap-2">${navItems.map(item => {
+                        const active = goLiveWizardState.step === item.num;
+                        const cls = active
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-900 ring-2 ring-indigo-200'
+                            : (item.ok
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50');
+                        return `<button type="button" onclick="goLiveWizardGoToStep(${item.num})"
+                            class="p-2.5 rounded-xl border text-left text-[11px] font-bold transition cursor-pointer ${cls}">
+                            <div class="flex items-center justify-between gap-1">
+                                <span>${escapeHtml(item.title)}</span>
+                                <i class="fa-solid ${item.ok ? 'fa-circle-check text-emerald-600' : 'fa-circle text-slate-300'}"></i>
+                            </div>
+                        </button>`;
+                    }).join('')}</div>`;
+
+                    const actionBoxHtml = goLiveWizardState.actionMessage
+                        ? `<div id="goLiveWizardActionResult" class="p-3 rounded-xl border ${goLiveWizardState.actionError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'} text-xs whitespace-pre-wrap">${escapeHtml(goLiveWizardState.actionMessage)}</div>`
+                        : `<div id="goLiveWizardActionResult" class="hidden"></div>`;
+
+                    let contentHtml = '';
+                    if (goLiveWizardState.step === 1) {
+                        const emptyOrMissing = mismatches.filter(m => m.issue === 'MISSING_SHEET' || m.issue === 'EMPTY_SHEET');
+                        const hasLegacyVat = mismatches.some(m => m.sheet === 'VatInvoices');
+                        const needMigration = hasLegacyVat || poMissingCols.length > 0;
+                        if (step1Ok) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-3">
+                                <div class="font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Tất cả bảng dữ liệu đã đúng chuẩn ERP.</div>
+                                <button type="button" onclick="goLiveWizardGoToStep(2)" class="mq-btn-primary">Tiếp tục Bước 2 →</button>
+                            </div>`;
+                        } else {
+                            const btnMissing = emptyOrMissing.length
+                                ? `<button type="button" onclick="goLiveWizardRepairEmptySchemas()" class="mq-btn-primary">Khởi tạo bảng kế toán còn thiếu (${emptyOrMissing.length} bảng)</button>`
+                                : '';
+                            let migrationBtns = '';
+                            if (needMigration) {
+                                if (!hasRecent24h) {
+                                    migrationBtns = `<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 space-y-2">
+                                        <div>Trước khi chuyển đổi bảng cũ (VatInvoices / PurchaseOrders), hệ thống bắt buộc chụp 1 bản backup an toàn lên Google Drive.</div>
+                                        <button type="button" onclick="goLiveWizardCreateBackup(false)" class="mq-btn-primary">Tạo Backup an toàn trước khi nâng cấp bảng</button>
+                                    </div>`;
+                                } else {
+                                    migrationBtns = `<div class="flex flex-wrap gap-2">
+                                        ${hasLegacyVat ? '<button type="button" onclick="goLiveWizardMigrateVat()" class="mq-btn-primary">Chuyển đổi VatInvoices chuẩn mới</button>' : ''}
+                                        ${poMissingCols.length ? '<button type="button" onclick="goLiveWizardRepairPurchaseCols()" class="mq-btn-primary">Bổ sung cột PurchaseOrders</button>' : ''}
+                                    </div>`;
+                                }
+                            }
+                            const otherMismatches = mismatches.filter(m => m.issue !== 'MISSING_SHEET' && m.issue !== 'EMPTY_SHEET' && m.sheet !== 'VatInvoices');
+                            const otherHtml = otherMismatches.length
+                                ? `<div class="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">
+                                    Còn bảng lệch cột không tự sửa: ${escapeHtml(otherMismatches.map(m => m.sheet).join(', '))}. Hãy bấm "Kiểm tra" trong mục SCHEMA_HEADERS để đối chiếu thủ công.
+                                  </div>`
+                                : '';
+                            contentHtml = `<div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+                                <div class="font-bold text-slate-900">Bước 1: Chuẩn hóa cấu trúc bảng dữ liệu</div>
+                                <p class="text-slate-600">${escapeHtml(formatGoLiveCheckSummary(schemaCheck, year))}</p>
+                                ${poMissingCols.length ? `<p class="text-amber-700">Bảng PurchaseOrders đang thiếu cột: ${escapeHtml(poMissingCols.join(', '))}.</p>` : ''}
+                                <div class="flex flex-wrap gap-2">${btnMissing}</div>
+                                ${migrationBtns}
+                                ${otherHtml}
+                            </div>`;
+                        }
+                    } else if (goLiveWizardState.step === 2) {
+                        if (step2Ok) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-3">
+                                <div class="font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Đã cấu hình đủ 14 tài khoản kế toán chuẩn TT200.</div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button type="button" onclick="goLiveWizardGoToStep(3)" class="mq-btn-primary">Tiếp tục Bước 3 →</button>
+                                    <button type="button" onclick="openGoLiveRemediation('ACCOUNT_MAPPINGS')" class="mq-btn-secondary">Xem / chỉnh sửa 14 TK</button>
+                                </div>
+                            </div>`;
+                        } else {
+                            const missingAccountSheet = mismatches.some(m => m.sheet === 'AccountMappings');
+                            const tableRows = GO_LIVE_REQUIRED_ACCOUNTS.map(acct => `
+                                <tr class="border-t border-slate-100">
+                                    <td class="py-1.5 px-2 font-mono font-bold text-slate-800">${escapeHtml(acct.code)}</td>
+                                    <td class="py-1.5 px-2 text-slate-700">${escapeHtml(acct.name)}</td>
+                                    <td class="py-1.5 px-2 text-slate-600">${acct.side === 'DEBIT' ? 'Bên Nợ (DEBIT)' : 'Bên Có (CREDIT)'}</td>
+                                </tr>`).join('');
+                            contentHtml = `<div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+                                <div class="font-bold text-slate-900">Bước 2: Xác nhận danh mục 14 tài khoản kế toán (Thông tư 200)</div>
+                                <p class="text-slate-600">Hệ thống đã chuẩn bị sẵn 14 tài khoản cốt lõi (Tiền, Công nợ, Kho, Thuế, Doanh thu, Chi phí). Bạn chỉ cần kiểm tra và bấm xác nhận.</p>
+                                <div class="max-h-60 overflow-y-auto border border-slate-200 rounded-xl">
+                                    <table class="w-full text-left text-xs">
+                                        <thead class="bg-slate-50 text-slate-600 sticky top-0">
+                                            <tr><th class="py-1.5 px-2">Mã TK</th><th class="py-1.5 px-2">Tên tài khoản</th><th class="py-1.5 px-2">Chiều số dư</th></tr>
+                                        </thead>
+                                        <tbody>${tableRows}</tbody>
+                                    </table>
+                                </div>
+                                ${missingAccountSheet
+                                    ? `<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 flex items-center justify-between gap-2">
+                                            <span>Chưa khởi tạo bảng AccountMappings. Vui lòng hoàn tất Bước 1 trước.</span>
+                                            <button type="button" onclick="goLiveWizardGoToStep(1)" class="mq-btn-secondary shrink-0">Quay lại Bước 1</button>
+                                       </div>`
+                                    : `<div class="flex flex-wrap gap-2">
+                                            <button type="button" onclick="goLiveWizardSaveDefaultMappings()" class="mq-btn-primary">Xác nhận & Lưu 14 tài khoản TT200</button>
+                                            <button type="button" onclick="openGoLiveRemediation('ACCOUNT_MAPPINGS')" class="mq-btn-secondary">Tùy chỉnh chi tiết</button>
+                                       </div>`}
+                            </div>`;
+                        }
+                    } else if (goLiveWizardState.step === 3) {
+                        if (step3Ok) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-3">
+                                <div class="font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Đã đối soát Số dư đầu kỳ (Nợ = Có) và Thuế GTGT chuyển kỳ cho năm ${escapeHtml(String(year))}.</div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button type="button" onclick="goLiveWizardGoToStep(4)" class="mq-btn-primary">Tiếp tục Bước 4 →</button>
+                                    <button type="button" onclick="openGoLiveRemediation('OPENING_BALANCES')" class="mq-btn-secondary">Sửa số dư đầu kỳ</button>
+                                    <button type="button" onclick="openGoLiveRemediation('VAT_CARRY_FORWARD')" class="mq-btn-secondary">Sửa VAT chuyển kỳ</button>
+                                </div>
+                            </div>`;
+                        } else {
+                            const mode = goLiveWizardState.openingMode || 'NEW_ZERO';
+                            const monthOpts = Array.from({ length: 12 }, (_, idx) => {
+                                const m = String(idx + 1).padStart(2, '0');
+                                return `<option value="${m}">Tháng ${m} (${m})</option>`;
+                            }).join('');
+                            const modeCard = (id, title, desc) => {
+                                const active = mode === id;
+                                return `<button type="button" onclick="goLiveWizardSelectOpeningMode('${id}')"
+                                    class="p-3 rounded-xl border text-left transition cursor-pointer ${active ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-200' : 'border-slate-200 bg-white hover:bg-slate-50'}">
+                                    <div class="font-bold text-slate-900">${escapeHtml(title)}</div>
+                                    <div class="text-[11px] text-slate-600 mt-1">${escapeHtml(desc)}</div>
+                                </button>`;
+                            };
+                            let modeDetail = '';
+                            if (mode === 'NEW_ZERO' || mode === 'NEW_CAPITAL') {
+                                const isCap = mode === 'NEW_CAPITAL';
+                                const defaultRef = isCap ? 'Mở sổ góp vốn điều lệ doanh nghiệp mới' : 'Mở sổ doanh nghiệp mới thành lập';
+                                modeDetail = `<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                                    ${isCap ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                        <div>
+                                            <label for="wizardCapitalCash" class="mq-label">Tiền mặt tại quỹ góp vốn (TK 111 - Nợ)</label>
+                                            <input id="wizardCapitalCash" type="number" min="0" step="1" value="0" oninput="wizardUpdateCapitalPreview()" class="mq-input">
+                                        </div>
+                                        <div>
+                                            <label for="wizardCapitalBank" class="mq-label">Tiền gửi ngân hàng góp vốn (TK 112 - Nợ)</label>
+                                            <input id="wizardCapitalBank" type="number" min="0" step="1" value="0" oninput="wizardUpdateCapitalPreview()" class="mq-input">
+                                        </div>
+                                    </div>
+                                    <div id="wizardCapitalPreview" class="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] text-emerald-900">
+                                        Tổng Nợ: <strong>0 đ</strong> (TK 111 + TK 112) = Tổng Có: <strong>0 đ</strong> (TK 411 Vốn góp) • VAT chuyển kỳ = 0 đ
+                                    </div>`
+                                    : `<div class="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] text-emerald-900">
+                                        Toàn bộ 14 tài khoản đầu kỳ = <strong>0 đ</strong> (Nợ = Có = 0) và Thuế GTGT kỳ trước chuyển sang = <strong>0 đ</strong>.
+                                    </div>`}
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                        <div>
+                                            <label for="wizardVatPeriod" class="mq-label">Kỳ mở sổ thuế GTGT năm ${escapeHtml(String(year))}</label>
+                                            <select id="wizardVatPeriod" class="mq-input">
+                                                <option value="Q1" selected>Quý 1 (Q1 - Kỳ mở sổ năm)</option>
+                                                <option value="Q2">Quý 2 (Q2)</option>
+                                                <option value="Q3">Quý 3 (Q3)</option>
+                                                <option value="Q4">Quý 4 (Q4)</option>
+                                                ${monthOpts}
+                                                <option value="YEAR">Cả năm (YEAR)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="wizardOpeningSourceRef" class="mq-label">Ghi chú / Tham chiếu mở sổ</label>
+                                            <input id="wizardOpeningSourceRef" class="mq-input" value="${escapeHtml(defaultRef)}">
+                                        </div>
+                                    </div>
+                                    <label class="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                                        <input id="wizardConfirmOpening" type="checkbox"> Tôi xác nhận số dư đầu kỳ và VAT chuyển kỳ năm ${escapeHtml(String(year))} là chính xác.
+                                    </label>
+                                    <button id="btnWizardSaveOpening" type="button" onclick="goLiveWizardSaveNewBusinessOpening()" class="mq-btn-primary w-full">
+                                        ${isCap ? 'Lưu vốn góp mở sổ & Tiếp tục' : 'Lưu mở sổ (0đ) & Tiếp tục'}
+                                    </button>
+                                </div>`;
+                            } else {
+                                modeDetail = `<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                                    <p class="text-slate-700">Doanh nghiệp đã hoạt động vui lòng nhập số dư đầu kỳ từ Bảng cân đối tài khoản kỳ trước và số thuế GTGT chuyển kỳ từ tờ khai kỳ trước.</p>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="openGoLiveRemediation('OPENING_BALANCES')" class="mq-btn-primary">Mở bảng nhập 14 TK đầu kỳ</button>
+                                        <button type="button" onclick="openGoLiveRemediation('VAT_CARRY_FORWARD')" class="mq-btn-secondary">Mở bảng nhập VAT chuyển kỳ</button>
+                                    </div>
+                                </div>`;
+                            }
+                            contentHtml = `<div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+                                <div class="font-bold text-slate-900">Bước 3: Chọn mô hình mở sổ đầu kỳ & VAT năm ${escapeHtml(String(year))}</div>
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                    ${modeCard('NEW_ZERO', 'Mở sổ từ 0 (DN mới)', 'Chưa phát sinh số dư kỳ trước; chưa góp vốn hoặc ghi nhận sau.')}
+                                    ${modeCard('NEW_CAPITAL', 'Đã góp vốn ban đầu', 'Nhập nhanh tiền mặt / ngân hàng, hệ thống tự cân đối sang Vốn góp (TK 411).')}
+                                    ${modeCard('EXISTING', 'DN đã hoạt động', 'Nhập đầy đủ số dư 14 TK và VAT từ báo cáo quyết toán kỳ trước.')}
+                                </div>
+                                ${modeDetail}
+                            </div>`;
+                        }
+                    } else if (goLiveWizardState.step === 4) {
+                        if (step4Ok) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-3">
+                                <div class="font-bold"><i class="fa-solid fa-circle-check mr-1"></i>Không có hóa đơn mua vào cần xử lý.</div>
+                                <button type="button" onclick="goLiveWizardGoToStep(5)" class="mq-btn-primary">Tiếp tục Bước 5 →</button>
+                            </div>`;
+                        } else if (poMissingCols.length) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 space-y-3">
+                                <div class="font-bold">Bảng PurchaseOrders đang thiếu cột: ${escapeHtml(poMissingCols.join(', '))}</div>
+                                ${hasRecent24h
+                                    ? '<button type="button" onclick="goLiveWizardRepairPurchaseCols()" class="mq-btn-primary">Bổ sung cột PurchaseOrders ngay</button>'
+                                    : '<button type="button" onclick="goLiveWizardCreateBackup(false)" class="mq-btn-primary">Tạo Backup an toàn trước khi bổ sung cột</button>'}
+                            </div>`;
+                        } else {
+                            const items = (poCheck.details && Array.isArray(poCheck.details.unresolvedItems))
+                                ? poCheck.details.unresolvedItems
+                                : ((poCheck.details && Array.isArray(poCheck.details.unresolvedInvoices))
+                                    ? poCheck.details.unresolvedInvoices.map(n => ({ invoiceNumber: n, vendorTaxId: '', invoiceDate: '' }))
+                                    : []);
+                            const chips = items.map(item => {
+                                const invNo = String(item.invoiceNumber || '');
+                                const taxId = String(item.vendorTaxId || '');
+                                const invDate = String(item.invoiceDate || '');
+                                const label = [invNo, taxId ? ('MST: ' + taxId) : '', invDate].filter(Boolean).join(' • ');
+                                return `<button type="button"
+                                    data-inv="${escapeHtml(invNo)}" data-tax="${escapeHtml(taxId)}" data-date="${escapeHtml(invDate)}"
+                                    onclick="goLiveWizardPickInvoice(this.dataset.inv, this.dataset.tax, this.dataset.date)"
+                                    class="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-semibold">
+                                    ${escapeHtml(label)}
+                                </button>`;
+                            }).join('');
+                            contentHtml = `<div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+                                <div class="font-bold text-slate-900">Bước 4: Xác nhận trạng thái hóa đơn mua vào năm ${escapeHtml(String(year))}</div>
+                                <p class="text-slate-600">Chọn từng hóa đơn bên dưới để điền nhanh, sau đó xác nhận ngày và trạng thái phát hành:</p>
+                                <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">${chips}</div>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                    <input id="wizardInvoiceNumber" class="mq-input" placeholder="Số hóa đơn">
+                                    <input id="wizardInvoiceVendorTaxId" class="mq-input" placeholder="MST nhà cung cấp (nếu trùng số)">
+                                    <input id="wizardInvoiceDate" type="date" class="mq-input">
+                                    <select id="wizardInvoiceStatus" class="mq-input">
+                                        <option value="">Chọn trạng thái phát hành</option>
+                                        <option value="ISSUED">ISSUED</option>
+                                        <option value="SIGNED">SIGNED</option>
+                                        <option value="COMPLETED">COMPLETED</option>
+                                        <option value="ĐÃ PHÁT HÀNH">ĐÃ PHÁT HÀNH</option>
+                                    </select>
+                                </div>
+                                <button type="button" onclick="goLiveWizardSaveInvoiceStatus()" class="mq-btn-primary w-full">Cập nhật hóa đơn & Kiểm tra lại</button>
+                            </div>`;
+                        }
+                    } else {
+                        const blockers = checks.filter(c => c.status !== 'READY' && c.id !== 'BACKUP_ROLLBACK');
+                        const stepJumpMap = {
+                            SCHEMA_HEADERS: 1,
+                            ACCOUNT_MAPPINGS: 2,
+                            OPENING_BALANCES: 3,
+                            VAT_CARRY_FORWARD: 3,
+                            PURCHASE_INVOICE_PROVIDER: 4
+                        };
+                        if (step5Ok) {
+                            contentHtml = `<div class="p-5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 space-y-3 text-center">
+                                <div class="text-2xl text-emerald-600"><i class="fa-solid fa-circle-check"></i></div>
+                                <div class="text-base font-extrabold">GO_LIVE_READY — Hệ thống đã sẵn sàng vận hành!</div>
+                                <p class="text-xs text-emerald-800">Toàn bộ cấu trúc bảng, 14 tài khoản TT200, số dư đầu kỳ, VAT chuyển kỳ, hóa đơn và bản sao lưu an toàn năm ${escapeHtml(String(year))} đã hợp lệ.</p>
+                                <button type="button" onclick="closeGoLiveOnboardingWizard()" class="mq-btn-primary">Hoàn tất & Đóng</button>
+                            </div>`;
+                        } else if (blockers.length) {
+                            contentHtml = `<div class="p-4 rounded-xl border border-amber-200 bg-amber-50 space-y-3 text-xs text-amber-900">
+                                <div class="font-bold">Còn ${blockers.length} mục dữ liệu cần hoàn tất trước khi tạo backup chốt Go-Live:</div>
+                                <div class="space-y-1.5">${blockers.map(c => {
+                                    const targetStep = stepJumpMap[c.id];
+                                    return `<div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white border border-amber-200">
+                                        <span>${escapeHtml(GO_LIVE_CHECK_TITLES[c.id] || c.id)}: ${escapeHtml(formatGoLiveCheckSummary(c, year))}</span>
+                                        ${targetStep ? `<button type="button" onclick="goLiveWizardGoToStep(${targetStep})" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold shrink-0">Tới Bước ${targetStep}</button>` : ''}
+                                    </div>`;
+                                }).join('')}</div>
+                            </div>`;
+                        } else {
+                            contentHtml = `<div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs">
+                                <div class="font-bold text-slate-900">Bước 5: Tạo bản sao lưu chốt Go-Live trên Google Drive</div>
+                                <p class="text-slate-600">${escapeHtml(formatGoLiveCheckSummary(backupCheck, year))}</p>
+                                <button type="button" onclick="goLiveWizardCreateBackup(true)" class="mq-btn-primary w-full">Tạo bản sao lưu chốt Go-Live & Kiểm tra cuối</button>
+                            </div>`;
+                        }
+                    }
+
+                    body.innerHTML = `${stepperHtml}${actionBoxHtml}${contentHtml}`;
+                }
+
+                function goLiveWizardCreateBackup(isFinal) {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    wizardSetActionResult('Đang tạo bản sao workbook thật trên Google Drive...', false);
+                    const note = isFinal
+                        ? ('Backup chốt Go-Live năm ' + (goLiveWizardState.year || getGoLiveFiscalYear()))
+                        : ('Backup trước nâng cấp bảng Go-Live năm ' + (goLiveWizardState.year || getGoLiveFiscalYear()));
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể tạo backup.', true);
+                                return;
+                            }
+                            wizardSetActionResult(res.message || 'Đã tạo bản sao lưu thành công.', false);
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
+                        .systemCreateBackup(getGoLiveToken(), note);
+                }
+
+                function goLiveWizardRepairEmptySchemas() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    wizardSetActionResult('Đang khởi tạo các bảng còn thiếu...', false);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể khởi tạo bảng.', true);
+                                return;
+                            }
+                            wizardSetActionResult(res.message || 'Đã khởi tạo bảng kế toán thành công.', false);
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
+                        .systemRepairEmptySchemaHeaders(getGoLiveToken());
+                }
+
+                function goLiveWizardMigrateVat() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    wizardSetActionResult('Đang chuyển đổi cấu trúc VatInvoices...', false);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể migrate VatInvoices.', true);
+                                return;
+                            }
+                            const data = res.data || {};
+                            const review = Array.isArray(data.reviewRows) ? data.reviewRows : [];
+                            let msg = res.message || 'Đã chuẩn hóa bảng VatInvoices.';
+                            if (review.length) {
+                                msg += `\nLưu ý: Có ${review.length} hóa đơn thuế suất lẻ cần kế toán kiểm tra lại cột TaxRate: ${review.join(', ')}`;
+                            }
+                            wizardSetActionResult(msg, false);
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
+                        .systemMigrateLegacyVatInvoices(getGoLiveToken());
+                }
+
+                function goLiveWizardRepairPurchaseCols() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    wizardSetActionResult('Đang bổ sung cột thiếu vào PurchaseOrders...', false);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể bổ sung cột PurchaseOrders.', true);
+                                return;
+                            }
+                            wizardSetActionResult(res.message || 'Đã bổ sung cột PurchaseOrders.', false);
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
+                        .systemRepairPurchaseOrderColumns(getGoLiveToken());
+                }
+
+                function goLiveWizardSaveDefaultMappings() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    wizardSetActionResult('Đang lưu 14 tài khoản mặc định TT200...', false);
+                    const rows = GO_LIVE_REQUIRED_ACCOUNTS.map(acct => ({
+                        accountCode: acct.code,
+                        accountName: acct.name,
+                        normalSide: acct.side,
+                        openingBalanceRequired: true,
+                        active: true
+                    }));
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể lưu 14 tài khoản.', true);
+                                return;
+                            }
+                            wizardSetActionResult(res.message || 'Đã lưu 14 tài khoản TT200.', false);
+                            goLiveWizardState.step = 3;
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
+                        .accountingSaveAccountMappingsBatch(rows, getGoLiveToken());
+                }
+
+                function goLiveWizardSaveNewBusinessOpening() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    const confirmed = document.getElementById('wizardConfirmOpening')?.checked === true;
+                    if (!confirmed) {
+                        wizardSetActionResult('Vui lòng tích vào ô xác nhận số dư đầu kỳ và VAT chuyển kỳ trước khi lưu.', true);
+                        return;
+                    }
+                    const mode = goLiveWizardState.openingMode || 'NEW_ZERO';
+                    const cash = mode === 'NEW_CAPITAL' ? Number(document.getElementById('wizardCapitalCash')?.value || 0) : 0;
+                    const bank = mode === 'NEW_CAPITAL' ? Number(document.getElementById('wizardCapitalBank')?.value || 0) : 0;
+                    if (cash < 0 || bank < 0 || !isFinite(cash) || !isFinite(bank)) {
+                        wizardSetActionResult('Số tiền góp vốn phải >= 0.', true);
+                        return;
+                    }
+                    const year = goLiveWizardState.year || getGoLiveFiscalYear();
+                    const period = document.getElementById('wizardVatPeriod')?.value || 'Q1';
+                    const sourceRef = document.getElementById('wizardOpeningSourceRef')?.value.trim() || 'Mở sổ doanh nghiệp mới thành lập';
+                    const rows = GO_LIVE_REQUIRED_ACCOUNTS.map(acct => {
+                        let openingDebit = 0;
+                        let openingCredit = 0;
+                        if (acct.code === '111') openingDebit = cash;
+                        if (acct.code === '112') openingDebit = bank;
+                        if (acct.code === '411') openingCredit = cash + bank;
+                        return { accountCode: acct.code, openingDebit, openingCredit };
+                    });
+                    const btn = document.getElementById('btnWizardSaveOpening');
+                    if (btn) btn.disabled = true;
+                    wizardSetActionResult('Đang lưu số dư đầu kỳ và VAT chuyển kỳ...', false);
+                    google.script.run
+                        .withSuccessHandler(openRes => {
+                            if (!openRes || !openRes.success) {
+                                if (btn) btn.disabled = false;
+                                wizardSetActionResult(openRes?.message || 'Không thể lưu số dư đầu kỳ.', true);
+                                return;
+                            }
+                            google.script.run
+                                .withSuccessHandler(vatRes => {
+                                    if (btn) btn.disabled = false;
+                                    if (!vatRes || !vatRes.success) {
+                                        wizardSetActionResult(vatRes?.message || 'Đã lưu số dư đầu kỳ nhưng chưa lưu được VAT chuyển kỳ.', true);
+                                        return;
+                                    }
+                                    wizardSetActionResult('Đã lưu xong Số dư đầu kỳ & VAT chuyển kỳ.', false);
+                                    goLiveWizardState.step = 4;
+                                    refreshGoLiveWizard(false);
+                                })
+                                .withFailureHandler(err => {
+                                    if (btn) btn.disabled = false;
+                                    wizardSetActionResult(err?.message || String(err), true);
+                                })
+                                .taxSaveVatCarryForward({
+                                    fiscalYear: year,
+                                    period: period,
+                                    branch: 'ALL',
+                                    closingCredit: 0,
+                                    closingDebit: 0,
+                                    reconciled: true,
+                                    sourceReference: sourceRef
+                                }, getGoLiveToken());
+                        })
+                        .withFailureHandler(err => {
+                            if (btn) btn.disabled = false;
+                            wizardSetActionResult(err?.message || String(err), true);
+                        })
+                        .accountingSaveOpeningBalancesBatch({
+                            fiscalYear: year,
+                            branch: 'ALL',
+                            sourceReference: sourceRef,
+                            reconciled: true,
+                            rows: rows
+                        }, getGoLiveToken());
+                }
+
+                function goLiveWizardPickInvoice(invNo, vendorTaxId, invDate) {
+                    const nEl = document.getElementById('wizardInvoiceNumber');
+                    const tEl = document.getElementById('wizardInvoiceVendorTaxId');
+                    const dEl = document.getElementById('wizardInvoiceDate');
+                    if (nEl) nEl.value = invNo || '';
+                    if (tEl) tEl.value = vendorTaxId || '';
+                    if (dEl && invDate) {
+                        const iso = /^\d{4}-\d{2}-\d{2}/.test(String(invDate)) ? String(invDate).slice(0, 10) : '';
+                        if (iso) dEl.value = iso;
+                    }
+                }
+
+                function goLiveWizardSaveInvoiceStatus() {
+                    if (!window.google || !google.script || !google.script.run) return;
+                    const invoiceNumber = document.getElementById('wizardInvoiceNumber')?.value.trim();
+                    const vendorTaxId = document.getElementById('wizardInvoiceVendorTaxId')?.value.trim() || '';
+                    const invoiceDate = document.getElementById('wizardInvoiceDate')?.value;
+                    const status = document.getElementById('wizardInvoiceStatus')?.value;
+                    if (!invoiceNumber || !status) {
+                        wizardSetActionResult('Vui lòng chọn số hóa đơn và trạng thái phát hành.', true);
+                        return;
+                    }
+                    wizardSetActionResult('Đang cập nhật trạng thái hóa đơn...', false);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success) {
+                                wizardSetActionResult(res?.message || 'Không thể cập nhật hóa đơn.', true);
+                                return;
+                            }
+                            wizardSetActionResult(res.message || 'Đã cập nhật trạng thái hóa đơn.', false);
+                            refreshGoLiveWizard(false);
+                        })
+                        .withFailureHandler(err => wizardSetActionResult(err?.message || String(err), true))
                         .systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, getGoLiveToken(), vendorTaxId);
                 }
 
@@ -7171,6 +8148,26 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 window.saveGoLiveOpeningBalances = saveGoLiveOpeningBalances;
                 window.saveGoLiveVatCarryForward = saveGoLiveVatCarryForward;
                 window.saveGoLivePurchaseInvoiceStatus = saveGoLivePurchaseInvoiceStatus;
+                window.applyGoLiveNewBusinessOpening = applyGoLiveNewBusinessOpening;
+                window.resetGoLiveOpeningZero = resetGoLiveOpeningZero;
+                window.pickGoLivePurchaseInvoice = pickGoLivePurchaseInvoice;
+                window.repairGoLivePurchaseOrderColumnsFromModal = repairGoLivePurchaseOrderColumnsFromModal;
+                window.createGoLiveQuickBackupForPurchase = createGoLiveQuickBackupForPurchase;
+                window.createGoLiveQuickBackupForSchema = createGoLiveQuickBackupForSchema;
+                window.openGoLiveOnboardingWizard = openGoLiveOnboardingWizard;
+                window.closeGoLiveOnboardingWizard = closeGoLiveOnboardingWizard;
+                window.goLiveWizardGoToStep = goLiveWizardGoToStep;
+                window.goLiveWizardSelectOpeningMode = goLiveWizardSelectOpeningMode;
+                window.refreshGoLiveWizard = refreshGoLiveWizard;
+                window.wizardUpdateCapitalPreview = wizardUpdateCapitalPreview;
+                window.goLiveWizardCreateBackup = goLiveWizardCreateBackup;
+                window.goLiveWizardRepairEmptySchemas = goLiveWizardRepairEmptySchemas;
+                window.goLiveWizardMigrateVat = goLiveWizardMigrateVat;
+                window.goLiveWizardRepairPurchaseCols = goLiveWizardRepairPurchaseCols;
+                window.goLiveWizardSaveDefaultMappings = goLiveWizardSaveDefaultMappings;
+                window.goLiveWizardSaveNewBusinessOpening = goLiveWizardSaveNewBusinessOpening;
+                window.goLiveWizardPickInvoice = goLiveWizardPickInvoice;
+                window.goLiveWizardSaveInvoiceStatus = goLiveWizardSaveInvoiceStatus;
                 window.switchBackupTab = switchBackupTab;
                 window.updateBackupDashboardMetrics = updateBackupDashboardMetrics;
                 window.toggleRestorePinVisibility = toggleRestorePinVisibility;

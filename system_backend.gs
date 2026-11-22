@@ -280,6 +280,15 @@ function systemRunGoLivePreflight(year, token) {
     const purchaseSheet = ss.getSheetByName('PurchaseOrders');
     var purchaseProviderMissing = [];
     var purchaseMissingColumns = [];
+    var purchaseUnresolvedItems = [];
+    const formatPurchaseIsoDate = function(value) {
+      if (value instanceof Date && !isNaN(value.getTime())) {
+        return value.getFullYear() + '-' +
+          String(value.getMonth() + 1).padStart(2, '0') + '-' +
+          String(value.getDate()).padStart(2, '0');
+      }
+      return String(value || '').trim();
+    };
     if (!purchaseSheet || purchaseSheet.getLastRow() < 1) {
       purchaseProviderMissing.push('PurchaseOrders chưa được khởi tạo');
     } else {
@@ -288,6 +297,8 @@ function systemRunGoLivePreflight(year, token) {
       const providerIdx = purchaseHeaders.InvoiceProviderStatus;
       const numberIdx = purchaseHeaders.InvoiceNumber;
       const dateIdx = purchaseHeaders.InvoiceDate;
+      const vendorTaxIdx = purchaseHeaders.VendorTaxId;
+      const vendorNameIdx = purchaseHeaders.VendorName;
       purchaseMissingColumns = ['InvoiceProviderStatus', 'InvoiceNumber', 'InvoiceDate'].filter(function(col) {
         return purchaseHeaders[col] === undefined;
       });
@@ -303,12 +314,19 @@ function systemRunGoLivePreflight(year, token) {
           const status = rows[i][providerIdx];
           if (!invoiceDate || !systemGoLiveProviderIssued_(status)) {
             purchaseProviderMissing.push(number);
+            purchaseUnresolvedItems.push({
+              invoiceNumber: number,
+              vendorTaxId: vendorTaxIdx !== undefined ? String(rows[i][vendorTaxIdx] || '').trim() : '',
+              vendorName: vendorNameIdx !== undefined ? String(rows[i][vendorNameIdx] || '').trim() : '',
+              invoiceDate: formatPurchaseIsoDate(invoiceDate)
+            });
           }
         }
       }
     }
     const purchaseDetails = { unresolvedInvoices: purchaseProviderMissing.slice(0, 50) };
     if (purchaseMissingColumns.length) purchaseDetails.missingColumns = purchaseMissingColumns;
+    if (purchaseUnresolvedItems.length) purchaseDetails.unresolvedItems = purchaseUnresolvedItems.slice(0, 50);
     addCheck('PURCHASE_INVOICE_PROVIDER',
       purchaseProviderMissing.length === 0 ? 'READY' : 'BLOCKED',
       purchaseProviderMissing.length === 0
@@ -372,7 +390,8 @@ function systemRunGoLivePreflight(year, token) {
       {
         successfulBackupCount: successfulBackupCount,
         latestBackupAt: latestBackupAt ? latestBackupAt.toISOString() : null,
-        latestFoundationChangeAt: latestFoundationChangeAt ? latestFoundationChangeAt.toISOString() : null
+        latestFoundationChangeAt: latestFoundationChangeAt ? latestFoundationChangeAt.toISOString() : null,
+        hasRecentBackup24h: systemHasRecentBackup_(ss)
       });
 
     var vatMixedMismatch = [];

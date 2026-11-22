@@ -1578,6 +1578,8 @@ test('Go-live preflight on production-like legacy workbook', () => {
     const poCheck = initialPreflight.data.checks.find(c => c.id === 'PURCHASE_INVOICE_PROVIDER');
     assert.equal(poCheck.status, 'BLOCKED');
     assert.deepEqual(Array.from(poCheck.details.missingColumns), ['InvoiceProviderStatus']);
+    const initialBackupCheck = initialPreflight.data.checks.find(c => c.id === 'BACKUP_ROLLBACK');
+    assert.equal(initialBackupCheck.details.hasRecentBackup24h, false);
 
     // 2. Migrations require a recent backup first
     assert.equal(context.systemMigrateLegacyVatInvoices(adminToken).code, 'BACKUP_REQUIRED');
@@ -1585,6 +1587,8 @@ test('Go-live preflight on production-like legacy workbook', () => {
 
     // 3. Create backup, then run migrations
     assert.equal(context.systemCreateBackup(adminToken, 'Pre-migration backup').success, true);
+    const postBackupPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    assert.equal(postBackupPreflight.data.checks.find(c => c.id === 'BACKUP_ROLLBACK').details.hasRecentBackup24h, true);
 
     const vatMig = context.systemMigrateLegacyVatInvoices(adminToken);
     assert.equal(vatMig.success, true, vatMig.message);
@@ -1616,6 +1620,15 @@ test('Go-live preflight on production-like legacy workbook', () => {
     // Ensure purchaseEnsureSheets_ no longer throws after column insertion
     context.setupPurchaseBackend(adminToken);
     assert.doesNotThrow(() => context.purchaseEnsureSheets_(false));
+
+    const preInvoiceFixPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    const unresolvedPoCheck = preInvoiceFixPreflight.data.checks.find(c => c.id === 'PURCHASE_INVOICE_PROVIDER');
+    assert.equal(unresolvedPoCheck.status, 'BLOCKED');
+    assert.ok(Array.isArray(unresolvedPoCheck.details.unresolvedItems));
+    assert.equal(unresolvedPoCheck.details.unresolvedItems.length, 2);
+    assert.equal(unresolvedPoCheck.details.unresolvedItems[0].invoiceNumber, 'INV-DUP-1');
+    assert.equal(unresolvedPoCheck.details.unresolvedItems[0].vendorTaxId, '0100000001');
+    assert.equal(unresolvedPoCheck.details.unresolvedItems[0].invoiceDate, '2026-03-10');
 
     // 4. Disambiguate purchase invoice status by VendorTaxId
     const ambiguousRes = context.systemSavePurchaseInvoiceProviderStatus('INV-DUP-1', 'ISSUED', '2026-03-10', adminToken);
@@ -1824,7 +1837,15 @@ test('Client module scripts (Settings, POS, Warehouse) parse cleanly with zero f
 
     assert.doesNotThrow(() => new Function(settingsScript), 'Settings script should parse cleanly');
     assert.ok(settingsScript.includes('function runGoLivePreflight'), 'Settings JS must expose go-live preflight');
+    assert.ok(settingsScript.includes('function openGoLiveOnboardingWizard'), 'Settings JS must expose go-live onboarding wizard');
+    assert.ok(settingsScript.includes('Dư Nợ đầu kỳ'), 'Opening balance modal must label debit column clearly');
+    assert.ok(settingsScript.includes('Dư Có đầu kỳ'), 'Opening balance modal must label credit column clearly');
+    assert.ok(settingsScript.includes('Chỉ tiêu [21]'), 'VAT carry-forward modal must explain indicator [21]');
+    assert.ok(settingsScript.includes('applyGoLiveNewBusinessOpening'), 'Opening balance modal must include new-business helper');
+    assert.ok(settingsScript.includes('missingColumns'), 'Purchase invoice remediation must handle missing columns');
     assert.ok(settingsModal.includes('id="goLivePreflightStatus"'), 'Settings modal must expose go-live preflight status');
+    assert.ok(settingsModal.includes('id="btnOpenGoLiveWizard"'), 'Settings modal must expose onboarding wizard button');
+    assert.ok(settingsModal.includes('openGoLiveOnboardingWizard()'), 'Settings modal must invoke onboarding wizard');
     assert.doesNotThrow(() => new Function(posScript), 'POS script should parse cleanly');
     assert.doesNotThrow(() => new Function(whScript), 'Warehouse script should parse cleanly');
 
