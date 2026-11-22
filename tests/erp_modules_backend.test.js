@@ -131,6 +131,7 @@ class MockSpreadsheet {
 
     getSheetByName(name) { return this.sheets.get(name) || null; }
     getSheets() { return Array.from(this.sheets.values()); }
+    getId() { return 'mock-erp-id'; }
     getUrl() { return 'https://docs.google.com/spreadsheets/d/mock-erp-id/edit'; }
     insertSheet(name) {
         const sheet = new MockSheet(name);
@@ -187,6 +188,18 @@ function createHarness() {
                     waitLock() { return true; },
                     tryLock() { return true; },
                     releaseLock() {}
+                };
+            }
+        },
+        DriveApp: {
+            getFileById(_id) {
+                return {
+                    makeCopy(name) {
+                        return {
+                            getId() { return `COPY-${name}`; },
+                            getUrl() { return `https://drive.google.test/copy/${encodeURIComponent(name)}`; }
+                        };
+                    }
                 };
             }
         },
@@ -1313,6 +1326,9 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     const backupRes = context.systemCreateBackup(adminToken, 'Bản sao lưu kiểm thử');
     assert.equal(backupRes.success, true);
     assert.ok(backupRes.backupId);
+    assert.ok(backupRes.copyId);
+    assert.ok(backupRes.fileUrl);
+    assert.notEqual(backupRes.fileUrl, spreadsheet.getUrl());
 
     const backupsList = context.systemGetBackups(adminToken);
     assert.equal(backupsList.success, true);
@@ -1371,10 +1387,68 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
         assert.equal(opening.success, true, opening.message);
     });
 
+    const headerPartnersSheet = spreadsheet.getSheetByName('Partners');
+    if (headerPartnersSheet && headerPartnersSheet.getLastColumn() > 0) {
+        headerPartnersSheet.getRange(1, 1).setValue('WRONG_PARTNER_HEADER');
+        const headerInspection = context.systemInspectSchemaHeaders(adminToken);
+        assert.equal(headerInspection.success, true);
+        assert.ok(headerInspection.data.mismatches.some(item => item.sheet === 'Partners'));
+        context.systemRepairEmptySchemaHeaders(adminToken);
+        assert.equal(headerPartnersSheet.getRange(1, 1).getValue(), 'WRONG_PARTNER_HEADER');
+        const partnersHeaders = [
+            'SchemaVersion', 'PartnerCode', 'PartnerName', 'PartnerType', 'PartnerGroup',
+            'TaxId', 'ContactPerson', 'Phone', 'Email', 'Address', 'City',
+            'BankAccount', 'BankName', 'PaymentTerms', 'CreditLimit', 'DebtTermDays',
+            'AccountCode', 'Status', 'Note', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+        ];
+        headerPartnersSheet.getRange(1, 1, 1, partnersHeaders.length)
+            .setValues([partnersHeaders]);
+    }
+
     const readyPreflight = context.systemRunGoLivePreflight(2026, adminToken);
     assert.equal(readyPreflight.success, true);
     assert.equal(readyPreflight.code, 'GO_LIVE_READY', JSON.stringify(readyPreflight.data));
     assert.equal(readyPreflight.data.ready, true);
+
+    const unbalanced = context.accountingSaveOpeningBalance({
+        fiscalYear: 2026,
+        branch: 'ALL',
+        accountCode: '111',
+        openingDebit: 100,
+        openingCredit: 0,
+        reconciled: true,
+        sourceReference: 'Unbalanced test'
+    }, adminToken);
+    assert.equal(unbalanced.success, true);
+    const blockedPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    const openingCheck = blockedPreflight.data.checks.find(check => check.id === 'OPENING_BALANCES');
+    assert.equal(openingCheck.status, 'BLOCKED');
+    assert.equal(openingCheck.details.openingDebitTotal, 100);
+    assert.equal(openingCheck.details.openingCreditTotal, 0);
+    assert.equal(openingCheck.details.balanced, false);
+
+    assert.equal(context.accountingSaveOpeningBalance({
+        fiscalYear: 2026,
+        branch: 'ALL',
+        accountCode: '111',
+        openingDebit: 0,
+        openingCredit: 0,
+        reconciled: true,
+        sourceReference: 'Restored test'
+    }, adminToken).success, true);
+
+    const purchaseSheet = spreadsheet.getSheetByName('PurchaseOrders');
+    if (purchaseSheet) {
+        purchaseSheet.appendRow([
+            1, 'old-id', 'PO-OLD', 'ALL', '', '', '', '', '', '', '', '', '',
+            new Date(2025, 0, 15), '', '', '', '', '', '', '', '', 'INV-OLD',
+            new Date(2025, 0, 16), '', '', '', '', '', '', '', '', '', '', '',
+            '', '', '', '', '', '', '', '', '', ''
+        ]);
+        const oldYearPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+        assert.equal(oldYearPreflight.data.checks.find(check => check.id === 'PURCHASE_INVOICE_PROVIDER').status, 'READY');
+        assert.equal(context.systemSavePurchaseInvoiceProviderStatus('INV-OLD', 'ISSUED', '2025-01-16', adminToken).success, true);
+    }
 
     // 4. Store Configs
     const storeCfgs = context.systemGetStoreConfigs(adminToken);

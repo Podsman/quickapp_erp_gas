@@ -84,6 +84,13 @@ function systemGoLiveProviderIssued_(value) {
   );
 }
 
+function systemGoLiveInvoiceYear_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) return value.getFullYear();
+  const text = String(value || '').trim();
+  const match = text.match(/(\d{4})/);
+  return match ? Number(match[1]) : null;
+}
+
 function systemRunGoLivePreflight(year, token) {
   try {
     const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
@@ -170,6 +177,9 @@ function systemRunGoLivePreflight(year, token) {
     const openingSheet = ss.getSheetByName('AccountOpeningBalances');
     var openingMissing = [];
     var openingUnreconciled = [];
+    var openingDebitTotal = 0;
+    var openingCreditTotal = 0;
+    var openingTotalDifference = 0;
     if (!openingSheet || openingSheet.getLastRow() < 2) {
       openingMissing = requiredAccounts.slice();
     } else {
@@ -179,6 +189,8 @@ function systemRunGoLivePreflight(year, token) {
       const branchIdx = openingHeaders.Branch;
       const codeIdx = openingHeaders.AccountCode;
       const reconciledIdx = openingHeaders.Reconciled;
+      const debitIdx = openingHeaders.OpeningDebit;
+      const creditIdx = openingHeaders.OpeningCredit;
       const reconciledByAccount = {};
       for (let i = 1; i < rows.length; i++) {
         if (yearIdx === undefined || branchIdx === undefined || codeIdx === undefined || reconciledIdx === undefined) break;
@@ -187,18 +199,32 @@ function systemRunGoLivePreflight(year, token) {
         const code = String(rows[i][codeIdx] || '').trim();
         const reconciled = systemGoLiveIsTrue_(rows[i][reconciledIdx]);
         if (branch === 'ALL' && code) {
-          if (reconciled) reconciledByAccount[code] = true;
-          else openingUnreconciled.push(code);
+          if (reconciled) {
+            reconciledByAccount[code] = true;
+            if (debitIdx !== undefined) openingDebitTotal += Number(rows[i][debitIdx] || 0);
+            if (creditIdx !== undefined) openingCreditTotal += Number(rows[i][creditIdx] || 0);
+          } else {
+            openingUnreconciled.push(code);
+          }
         }
       }
       openingMissing = requiredAccounts.filter(function(code) { return !reconciledByAccount[code]; });
+      openingTotalDifference = Math.round((openingDebitTotal - openingCreditTotal) * 100) / 100;
     }
+    const openingBalanced = Math.abs(openingTotalDifference) < 0.005;
     addCheck('OPENING_BALANCES',
-      openingMissing.length === 0 && openingUnreconciled.length === 0 ? 'READY' : 'BLOCKED',
-      openingMissing.length === 0 && openingUnreconciled.length === 0
+      openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced ? 'READY' : 'BLOCKED',
+      openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced
         ? 'Số dư đầu kỳ đã reconciled cho năm ' + year + '.'
-        : 'Số dư đầu kỳ thiếu hoặc chưa reconciled.',
-      { missingAccounts: openingMissing, unreconciledAccounts: openingUnreconciled });
+        : 'Số dư đầu kỳ thiếu, chưa reconciled hoặc không cân đối Nợ = Có.',
+      {
+        missingAccounts: openingMissing,
+        unreconciledAccounts: openingUnreconciled,
+        openingDebitTotal: openingDebitTotal,
+        openingCreditTotal: openingCreditTotal,
+        difference: openingTotalDifference,
+        balanced: openingBalanced
+      });
 
     const purchaseSheet = ss.getSheetByName('PurchaseOrders');
     var purchaseProviderMissing = [];
@@ -216,8 +242,10 @@ function systemRunGoLivePreflight(year, token) {
         for (let i = 1; i < rows.length; i++) {
           const number = String(rows[i][numberIdx] || '').trim();
           if (!number) continue;
-          const status = rows[i][providerIdx];
           const invoiceDate = rows[i][dateIdx];
+          const invoiceYear = systemGoLiveInvoiceYear_(invoiceDate);
+          if (invoiceYear !== null && invoiceYear !== year) continue;
+          const status = rows[i][providerIdx];
           if (!invoiceDate || !systemGoLiveProviderIssued_(status)) {
             purchaseProviderMissing.push(number);
           }
@@ -531,13 +559,29 @@ function systemCreateBackup(token, note) {
     totalRows += s.getLastRow();
   });
 
+  let copyUrl = '';
+  let copyId = '';
+  try {
+    const copyName = 'ERP-Backup-' + now.toISOString().replace(/[:.]/g, '-') + '-' + backupId;
+    const copy = DriveApp.getFileById(ss.getId()).makeCopy(copyName);
+    copyId = copy.getId();
+    copyUrl = copy.getUrl();
+  } catch (error) {
+    return {
+      success: false,
+      code: 'BACKUP_COPY_FAILED',
+      message: 'Không thể tạo bản sao workbook trên Google Drive: ' + String(error && error.message || error),
+      data: null
+    };
+  }
+
   const row = [
     backupId,
     now.toISOString(),
     actor.name || actor.email || 'Admin',
     sheets.length,
     totalRows,
-    ss.getUrl ? ss.getUrl() : '',
+    copyUrl,
     'SUCCESS',
     String(note || 'Sao lưu định kỳ dữ liệu ERP trên Google Sheets').trim()
   ];
@@ -548,6 +592,8 @@ function systemCreateBackup(token, note) {
     success: true,
     message: 'Đã tạo bản snapshot sao lưu: ' + backupId,
     backupId: backupId,
+    copyId: copyId,
+    fileUrl: copyUrl,
     sheetsCount: sheets.length,
     totalRows: totalRows
   };
@@ -585,6 +631,41 @@ function systemGetBackups(token) {
   }
 
   return { success: true, data: list };
+}
+
+function systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, token) {
+  const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
+  const normalizedStatus = String(status || '').trim().toUpperCase();
+  const fixedStatuses = ['ISSUED', 'SIGNED', 'COMPLETED', 'ĐÃ PHÁT HÀNH'];
+  const number = String(invoiceNumber || '').trim();
+  if (!number || !fixedStatuses.includes(normalizedStatus)) {
+    return { success: false, code: 'INVALID_PROVIDER_STATUS', message: 'Số hóa đơn và trạng thái phát hành hợp lệ là bắt buộc.' };
+  }
+  const ss = getPurchaseSpreadsheet_();
+  const sheet = ss.getSheetByName('PurchaseOrders');
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet PurchaseOrders.' };
+  }
+  const rows = sheet.getDataRange().getValues();
+  const headers = systemGoLiveHeaderMap_(rows[0].map(function(header) { return String(header || '').trim(); }));
+  const numberIdx = headers.InvoiceNumber;
+  const statusIdx = headers.InvoiceProviderStatus;
+  const dateIdx = headers.InvoiceDate;
+  if (numberIdx === undefined || statusIdx === undefined) {
+    return { success: false, code: 'HEADER_MISMATCH', message: 'Thiếu cột InvoiceNumber hoặc InvoiceProviderStatus.' };
+  }
+  let updated = 0;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][numberIdx] || '').trim() !== number) continue;
+    sheet.getRange(i + 1, statusIdx + 1).setValue(normalizedStatus);
+    if (invoiceDate && dateIdx !== undefined) {
+      const parsedDate = new Date(invoiceDate);
+      if (!isNaN(parsedDate.getTime())) sheet.getRange(i + 1, dateIdx + 1).setValue(parsedDate);
+    }
+    updated++;
+  }
+  if (!updated) return { success: false, code: 'INVOICE_NOT_FOUND', message: 'Không tìm thấy hóa đơn mua vào: ' + number };
+  return { success: true, code: 'OK', message: 'Đã cập nhật trạng thái hóa đơn mua vào.', data: { invoiceNumber: number, status: normalizedStatus, updated: updated } };
 }
 
 /**

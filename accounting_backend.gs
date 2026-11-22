@@ -339,6 +339,10 @@ function accountingSaveAccountMapping(payload, token) {
   try {
     var actor = getAccountingActor_(token);
     accountingRequireFoundationRole_(actor);
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
     var accountCode = String(payload && payload.accountCode || '').trim();
     var accountName = String(payload && payload.accountName || '').trim();
     var normalSide = String(payload && payload.normalSide || '').trim().toUpperCase();
@@ -356,16 +360,6 @@ function accountingSaveAccountMapping(payload, token) {
     var found = -1;
     for (var i = 0; i < values.length; i++) {
       if (String(values[i][0] || '').trim() === accountCode) { found = i + 2; break; }
-    }
-    if (typeof LockService !== 'undefined') {
-      if (typeof LockService !== 'undefined') {
-        if (typeof LockService !== 'undefined') {
-          if (typeof LockService !== 'undefined') {
-            lock = LockService.getScriptLock();
-            lock.waitLock(10000);
-          }
-        }
-      }
     }
     if (found > 0) sheet.getRange(found, 1, 1, row.length).setValues([row]);
     else sheet.appendRow(row);

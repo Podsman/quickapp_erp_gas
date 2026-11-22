@@ -258,6 +258,78 @@ function setupSchemasBackend(token) {
   };
 }
 
+function systemInspectSchemaHeaders(token) {
+  purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
+  const ss = getPurchaseSpreadsheet_();
+  const mismatches = [];
+  Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(function(key) {
+    const def = ERP_SCHEMAS_REGISTRY_[key];
+    const sheet = ss.getSheetByName(def.sheetName);
+    if (!sheet) {
+      mismatches.push({ sheet: def.sheetName, issue: 'MISSING_SHEET', expectedHeaders: def.headers, actualHeaders: [] });
+      return;
+    }
+    if (sheet.getLastRow() === 0) {
+      mismatches.push({ sheet: def.sheetName, issue: 'EMPTY_SHEET', expectedHeaders: def.headers, actualHeaders: [] });
+      return;
+    }
+    const actualHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+      .map(function(header) { return String(header || '').trim(); });
+    const duplicates = actualHeaders.filter(function(header, index) {
+      return header && actualHeaders.indexOf(header) !== index;
+    }).filter(function(header, index, all) { return all.indexOf(header) === index; });
+    const missingHeaders = def.headers.filter(function(header) { return actualHeaders.indexOf(header) < 0; });
+    const extraHeaders = actualHeaders.filter(function(header) {
+      return header && def.headers.indexOf(header) < 0;
+    });
+    const mismatchedPositions = def.headers.filter(function(header, index) {
+      return String(actualHeaders[index] || '').trim() !== header;
+    });
+    if (missingHeaders.length || extraHeaders.length || duplicates.length || mismatchedPositions.length) {
+      mismatches.push({
+        sheet: def.sheetName,
+        issue: 'HEADER_MISMATCH',
+        expectedHeaders: def.headers,
+        actualHeaders: actualHeaders,
+        missingHeaders: missingHeaders,
+        extraHeaders: extraHeaders,
+        duplicateHeaders: duplicates,
+        mismatchedPositions: mismatchedPositions,
+        dataRowCount: Math.max(sheet.getLastRow() - 1, 0)
+      });
+    }
+  });
+  return { success: true, data: { mismatchCount: mismatches.length, mismatches: mismatches } };
+}
+
+function systemRepairEmptySchemaHeaders(token) {
+  purchaseRequireActor_(token, ['admin', 'superadmin']);
+  const ss = getPurchaseSpreadsheet_();
+  const initialized = [];
+  const unchanged = [];
+  Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(function(key) {
+    const def = ERP_SCHEMAS_REGISTRY_[key];
+    let sheet = ss.getSheetByName(def.sheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(def.sheetName);
+      sheet.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
+      sheet.setFrozenRows(1);
+      initialized.push(def.sheetName);
+    } else if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
+      sheet.setFrozenRows(1);
+      initialized.push(def.sheetName);
+    } else {
+      unchanged.push(def.sheetName);
+    }
+  });
+  return {
+    success: true,
+    data: { initialized: initialized, unchanged: unchanged },
+    message: 'Đã khởi tạo header cho sheet rỗng; sheet có dữ liệu được giữ nguyên để sửa thủ công.'
+  };
+}
+
 /**
  * Lấy toàn bộ danh mục Schemas ERP chuẩn hóa
  */
