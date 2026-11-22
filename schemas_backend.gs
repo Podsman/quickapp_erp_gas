@@ -33,7 +33,8 @@ const ERP_SCHEMAS_REGISTRY_ = {
     primaryKey: null,
     headers: [
       'Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity',
-      'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp'
+      'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp',
+      'VoucherId', 'OperationId', 'LedgerLineId'
     ]
   },
 
@@ -160,7 +161,7 @@ const ERP_SCHEMAS_REGISTRY_ = {
   Config_System: {
     sheetName: 'Config_System',
     primaryKey: 'ConfigKey',
-    headers: ['ConfigKey', 'ConfigValue', 'Group', 'Description', 'UpdatedAt', 'UpdatedBy']
+    headers: ['Category', 'ConfigKey', 'ConfigValue', 'Description', 'UpdatedAt', 'UpdatedBy']
   },
   AuditLog: {
     sheetName: 'AuditLog',

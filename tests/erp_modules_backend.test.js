@@ -1286,6 +1286,7 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     const adminToken = session(context, 'admin');
 
     context.setupSystemBackend(adminToken);
+    context.setupErpMasterSheets(adminToken);
 
     // 1. Dynamic configuration
     const saveCfg = context.systemSaveConfig(adminToken, 'VAT_DEFAULT_RATE', '8%', 'Thuế', 'Thuế GTGT áp dụng mặc định');
@@ -1323,6 +1324,57 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     assert.equal(preflight.data.ready, false);
     assert.ok(preflight.data.checks.some(check => check.id === 'SCHEMA_HEADERS'));
     assert.ok(preflight.data.checks.some(check => check.id === 'OPENING_BALANCES'));
+
+    if (typeof context.partnersEnsureSheet_ === 'function') {
+        assert.ok(context.partnersEnsureSheet_(true));
+    }
+    const partnersSheet = spreadsheet.getSheetByName('Partners');
+    assert.ok(partnersSheet, 'Partners sheet must exist');
+    partnersSheet.getRange(1, 1, 1, 22).setValues([[
+        'SchemaVersion', 'PartnerCode', 'PartnerName', 'PartnerType', 'PartnerGroup',
+        'TaxId', 'ContactPerson', 'Phone', 'Email', 'Address', 'City',
+        'BankAccount', 'BankName', 'PaymentTerms', 'CreditLimit', 'DebtTermDays',
+        'AccountCode', 'Status', 'Note', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]]);
+    assert.equal(context.setupAccountingBackend(adminToken).success, true);
+    assert.equal(context.setupTaxBackend(adminToken).success, true);
+    assert.equal(context.taxSaveVatCarryForward({
+        fiscalYear: 2026,
+        period: 'Q1',
+        branch: 'ALL',
+        closingCredit: 0,
+        closingDebit: 0,
+        reconciled: true,
+        sourceReference: 'Test go-live reconciliation only'
+    }, adminToken).success, true);
+
+    const requiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    requiredAccounts.forEach(code => {
+        const mapping = context.accountingSaveAccountMapping({
+            accountCode: code,
+            accountName: 'Tài khoản go-live ' + code,
+            normalSide: ['112', '131', '156', '211', '3331', '641', '642', '632'].includes(code) ? 'DEBIT' : 'CREDIT',
+            openingBalanceRequired: true,
+            active: true
+        }, adminToken);
+        assert.equal(mapping.success, true, mapping.message);
+
+        const opening = context.accountingSaveOpeningBalance({
+            fiscalYear: 2026,
+            branch: 'ALL',
+            accountCode: code,
+            openingDebit: 0,
+            openingCredit: 0,
+            reconciled: true,
+            sourceReference: 'Test go-live reconciliation only'
+        }, adminToken);
+        assert.equal(opening.success, true, opening.message);
+    });
+
+    const readyPreflight = context.systemRunGoLivePreflight(2026, adminToken);
+    assert.equal(readyPreflight.success, true);
+    assert.equal(readyPreflight.code, 'GO_LIVE_READY', JSON.stringify(readyPreflight.data));
+    assert.equal(readyPreflight.data.ready, true);
 
     // 4. Store Configs
     const storeCfgs = context.systemGetStoreConfigs(adminToken);

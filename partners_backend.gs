@@ -79,6 +79,8 @@ function partnersEnsureSheet_(createMissing) {
     if (SEED_DEFAULT_PARTNERS_.length > 0) {
       sheet.getRange(2, 1, SEED_DEFAULT_PARTNERS_.length, PARTNER_SHEET_HEADERS_.length).setValues(SEED_DEFAULT_PARTNERS_);
     }
+  } else if (sheet.getLastRow() === 1) {
+    sheet.getRange(1, 1, 1, PARTNER_SHEET_HEADERS_.length).setValues([PARTNER_SHEET_HEADERS_]);
   } else if (sheet.getLastColumn() < PARTNER_SHEET_HEADERS_.length) {
     var existingCols = sheet.getLastColumn();
     var missingHeaders = PARTNER_SHEET_HEADERS_.slice(existingCols);

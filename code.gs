@@ -12485,6 +12485,12 @@ function aiQuerySheetsMasterDataRag(query, limit) {
 function setupErpMasterSheets(token) {
   try {
     const results = {};
+    if (typeof partnersEnsureSheet_ === 'function') {
+      const partnersSheet = partnersEnsureSheet_(true);
+      results.partners = partnersSheet
+        ? { success: true, message: 'Khởi tạo cấu trúc đối tác thành công.' }
+        : { success: false, message: 'Không thể khởi tạo bảng Partners.' };
+    }
     if (typeof setupSalesBackend === 'function') {
       results.sales = setupSalesBackend(token);
     }

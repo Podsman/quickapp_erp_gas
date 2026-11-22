@@ -57,6 +57,33 @@ function setupSystemBackend(token) {
   };
 }
 
+function systemGoLiveHeaderMap_(headers) {
+  const map = {};
+  (headers || []).forEach(function(header, index) {
+    const key = String(header || '').trim();
+    if (key) map[key] = index;
+  });
+  return map;
+}
+
+function systemGoLiveIsTrue_(value) {
+  return ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(
+    String(value || '').trim().toUpperCase()
+  );
+}
+
+function systemGoLiveIsActive_(value) {
+  const normalized = String(value || '').trim().toUpperCase();
+  if (!normalized) return false;
+  return ['TRUE', '1', 'YES', 'ACTIVE', 'ĐANG HOẠT ĐỘNG', 'ĐANG KÍCH HOẠT'].includes(normalized);
+}
+
+function systemGoLiveProviderIssued_(value) {
+  return ['ISSUED', 'SIGNED', 'COMPLETED', 'ĐÃ XUẤT', 'ĐÃ PHÁT HÀNH', 'ISSUED_BY_PROVIDER'].includes(
+    String(value || '').trim().toUpperCase()
+  );
+}
+
 function systemRunGoLivePreflight(year, token) {
   try {
     const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
@@ -71,28 +98,50 @@ function systemRunGoLivePreflight(year, token) {
 
     // Schema/header validation is exact and read-only.
     let schemaMismatchCount = 0;
+    const schemaMismatchDetails = [];
     if (typeof ERP_SCHEMAS_REGISTRY_ !== 'undefined') {
       Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(function(key) {
         const def = ERP_SCHEMAS_REGISTRY_[key];
         const sheet = ss.getSheetByName(def.sheetName);
         if (!sheet) {
           schemaMismatchCount++;
+          schemaMismatchDetails.push({ sheet: def.sheetName, issue: 'MISSING_SHEET' });
           return;
         }
         if (sheet.getLastRow() < 1) {
           schemaMismatchCount++;
+          schemaMismatchDetails.push({ sheet: def.sheetName, issue: 'MISSING_HEADER_ROW' });
           return;
         }
-        const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-        def.headers.forEach(function(header, index) {
-          if (String(actual[index] || '').trim() !== header) schemaMismatchCount++;
+        const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+          .map(function(header) { return String(header || '').trim(); });
+        const duplicates = actual.filter(function(header, index) {
+          return header && actual.indexOf(header) !== index;
+        }).filter(function(header, index, all) { return all.indexOf(header) === index; });
+        const missingHeaders = def.headers.filter(function(header) { return actual.indexOf(header) < 0; });
+        const mismatchedPositions = def.headers.filter(function(header, index) {
+          return String(actual[index] || '').trim() !== header;
         });
+        const extraHeaders = actual.filter(function(header) {
+          return header && def.headers.indexOf(header) < 0;
+        });
+        if (missingHeaders.length || mismatchedPositions.length || duplicates.length || extraHeaders.length) {
+          schemaMismatchCount++;
+          schemaMismatchDetails.push({
+            sheet: def.sheetName,
+            missingHeaders: missingHeaders,
+            mismatchedPositions: mismatchedPositions,
+            duplicateHeaders: duplicates,
+            extraHeaders: extraHeaders
+          });
+        }
       });
     }
     addCheck('SCHEMA_HEADERS',
       schemaMismatchCount === 0 ? 'READY' : 'BLOCKED',
       schemaMismatchCount === 0 ? 'Header registry khớp schema ERP.' : 'Có sheet thiếu hoặc header registry không khớp.', {
-        mismatchCount: schemaMismatchCount
+        mismatchCount: schemaMismatchCount,
+        mismatches: schemaMismatchDetails.slice(0, 50)
       });
 
     const mappingSheet = ss.getSheetByName('AccountMappings');
@@ -102,11 +151,14 @@ function systemRunGoLivePreflight(year, token) {
       mappingMissing = requiredAccounts.slice();
     } else {
       const rows = mappingSheet.getDataRange().getValues();
+      const mappingHeaders = systemGoLiveHeaderMap_(rows[0]);
+      const codeIdx = mappingHeaders.AccountCode;
+      const activeIdx = mappingHeaders.Active;
       const mapped = {};
       for (let i = 1; i < rows.length; i++) {
-        const code = String(rows[i][0] || '').trim();
-        const active = String(rows[i][4] || '').trim().toUpperCase();
-        if (code && !['FALSE', '0', 'INACTIVE'].includes(active)) mapped[code] = true;
+        if (codeIdx === undefined || activeIdx === undefined) break;
+        const code = String(rows[i][codeIdx] || '').trim();
+        if (code && systemGoLiveIsActive_(rows[i][activeIdx])) mapped[code] = true;
       }
       mappingMissing = requiredAccounts.filter(function(code) { return !mapped[code]; });
     }
@@ -122,12 +174,18 @@ function systemRunGoLivePreflight(year, token) {
       openingMissing = requiredAccounts.slice();
     } else {
       const rows = openingSheet.getDataRange().getValues();
+      const openingHeaders = systemGoLiveHeaderMap_(rows[0]);
+      const yearIdx = openingHeaders.FiscalYear;
+      const branchIdx = openingHeaders.Branch;
+      const codeIdx = openingHeaders.AccountCode;
+      const reconciledIdx = openingHeaders.Reconciled;
       const reconciledByAccount = {};
       for (let i = 1; i < rows.length; i++) {
-        if (Number(rows[i][0]) !== year) continue;
-        const branch = String(rows[i][1] || '').trim().toUpperCase();
-        const code = String(rows[i][2] || '').trim();
-        const reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(rows[i][5] || '').trim().toUpperCase());
+        if (yearIdx === undefined || branchIdx === undefined || codeIdx === undefined || reconciledIdx === undefined) break;
+        if (Number(rows[i][yearIdx]) !== year) continue;
+        const branch = String(rows[i][branchIdx] || '').trim().toUpperCase();
+        const code = String(rows[i][codeIdx] || '').trim();
+        const reconciled = systemGoLiveIsTrue_(rows[i][reconciledIdx]);
         if (branch === 'ALL' && code) {
           if (reconciled) reconciledByAccount[code] = true;
           else openingUnreconciled.push(code);
@@ -148,18 +206,19 @@ function systemRunGoLivePreflight(year, token) {
       purchaseProviderMissing.push('PurchaseOrders chưa được khởi tạo');
     } else {
       const rows = purchaseSheet.getDataRange().getValues();
-      const headers = rows[0].map(function(h) { return String(h || '').trim(); });
-      const providerIdx = headers.indexOf('InvoiceProviderStatus');
-      const numberIdx = headers.indexOf('InvoiceNumber');
-      const dateIdx = headers.indexOf('InvoiceDate');
-      if (providerIdx < 0 || numberIdx < 0 || dateIdx < 0) {
+      const purchaseHeaders = systemGoLiveHeaderMap_(rows[0].map(function(h) { return String(h || '').trim(); }));
+      const providerIdx = purchaseHeaders.InvoiceProviderStatus;
+      const numberIdx = purchaseHeaders.InvoiceNumber;
+      const dateIdx = purchaseHeaders.InvoiceDate;
+      if (providerIdx === undefined || numberIdx === undefined || dateIdx === undefined) {
         purchaseProviderMissing.push('Thiếu InvoiceProviderStatus/InvoiceNumber/InvoiceDate');
       } else {
         for (let i = 1; i < rows.length; i++) {
           const number = String(rows[i][numberIdx] || '').trim();
           if (!number) continue;
-          const status = String(rows[i][providerIdx] || '').trim().toUpperCase();
-          if (!['ISSUED', 'SIGNED', 'COMPLETED', 'ĐÃ XUẤT', 'ĐÃ PHÁT HÀNH'].includes(status)) {
+          const status = rows[i][providerIdx];
+          const invoiceDate = rows[i][dateIdx];
+          if (!invoiceDate || !systemGoLiveProviderIssued_(status)) {
             purchaseProviderMissing.push(number);
           }
         }
@@ -176,9 +235,13 @@ function systemRunGoLivePreflight(year, token) {
     var carryMissing = true;
     if (carrySheet && carrySheet.getLastRow() >= 2) {
       const rows = carrySheet.getDataRange().getValues();
+      const carryHeaders = systemGoLiveHeaderMap_(rows[0].map(function(h) { return String(h || '').trim(); }));
+      const yearIdx = carryHeaders.FiscalYear;
+      const reconciledIdx = carryHeaders.Reconciled;
       for (let i = 1; i < rows.length; i++) {
-        if (Number(rows[i][0]) === year &&
-            ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(rows[i][10] || '').trim().toUpperCase())) {
+        if (yearIdx === undefined || reconciledIdx === undefined) break;
+        if (Number(rows[i][yearIdx]) === year &&
+            systemGoLiveIsTrue_(rows[i][reconciledIdx])) {
           carryMissing = false;
           break;
         }
@@ -193,9 +256,13 @@ function systemRunGoLivePreflight(year, token) {
     var successfulBackupCount = 0;
     if (backupSheet && backupSheet.getLastRow() >= 2) {
       const rows = backupSheet.getDataRange().getValues();
+      const backupHeaders = systemGoLiveHeaderMap_(rows[0].map(function(h) { return String(h || '').trim(); }));
+      const statusIdx = backupHeaders.Status;
+      const fileUrlIdx = backupHeaders.FileUrl;
       for (let i = 1; i < rows.length; i++) {
-        const status = String(rows[i][6] || '').trim().toUpperCase();
-        const fileUrl = String(rows[i][5] || '').trim();
+        if (statusIdx === undefined || fileUrlIdx === undefined) break;
+        const status = String(rows[i][statusIdx] || '').trim().toUpperCase();
+        const fileUrl = String(rows[i][fileUrlIdx] || '').trim();
         if (fileUrl && ['SUCCESS', 'SUCCESSFUL', 'THÀNH CÔNG', 'COMPLETED'].includes(status)) {
           successfulBackupCount++;
         }
