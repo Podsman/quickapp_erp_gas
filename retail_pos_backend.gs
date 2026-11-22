@@ -139,8 +139,10 @@ function saveRetailPosBranchConfig(payload, token) {
 
     var spreadsheet = retailPosGetSpreadsheet_();
     var sheet = retailPosEnsureSheet_(spreadsheet, 'branches', false);
-    lock = LockService.getScriptLock();
-    lock.waitLock(10000);
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
     var rows = sheet.getDataRange().getValues();
     var matches = [];
     for (var i = 1; i < rows.length; i++) {
@@ -393,8 +395,10 @@ function retailPosAvailableStock_(warehouse, sku, sheet) {
     var status = String(row[11] || '').trim().toUpperCase();
     var quantity = Number(row[5]);
     if (!isFinite(quantity) || quantity < 0) continue;
-    if (['IMPORT', 'RETURN', 'NHẬP'].includes(action)) stock += quantity;
-    if (['EXPORT', 'XUẤT'].includes(action) && ['DONE', 'HOÀN THÀNH'].includes(status)) stock -= quantity;
+    if (['IMPORT', 'RETURN', 'NHẬP'].includes(action) &&
+        ['DONE', 'COMPLETED', 'HOÀN THÀNH', 'POSTED'].includes(status)) stock += quantity;
+    if (['EXPORT', 'XUẤT'].includes(action) &&
+        ['DONE', 'COMPLETED', 'HOÀN THÀNH', 'POSTED'].includes(status)) stock -= quantity;
   }
   return stock;
 }
@@ -542,6 +546,215 @@ function submitRetailPosSale(payload, token) {
     var method = String(payment.method || '').trim().toUpperCase();
     if (!['CASH', 'BANK_TRANSFER', 'CARD', 'DEPOSIT'].includes(method)) {
       throw new Error('INVALID_PAYMENT_METHOD: Phương thức thanh toán không được hỗ trợ.');
+    }
+
+    function confirmRetailPosVatInvoice(payload, token) {
+      var lock;
+      try {
+        var actor = retailPosActor_(token, true);
+        if (!payload || typeof payload !== 'object') throw new Error('INVALID_VAT_CONFIRMATION: Thiếu dữ liệu xác nhận hóa đơn điện tử.');
+        var saleId = String(payload.saleId || '').trim();
+        var invoiceNo = String(payload.invoiceNo || '').trim();
+        var serial = String(payload.invoiceSeries || '').trim();
+        var providerReference = String(payload.providerReference || '').trim();
+        var invoiceDate = retailPosNormalizeDate_(payload.invoiceDate);
+        var signedDate = payload.signedDate ? retailPosNormalizeDate_(payload.signedDate) : '';
+        var taxRate = String(payload.taxRate || '').trim().toUpperCase();
+        var subtotal = Number(payload.subtotal);
+        var taxAmount = Number(payload.taxAmount);
+        var totalAmount = Number(payload.totalAmount);
+        var taxBreakdownJson = '';
+        var taxBreakdownJson = '';
+        var taxBreakdown = Array.isArray(payload.taxBreakdown) ? payload.taxBreakdown : null;
+        var taxBreakdownJson = '';
+        if (taxBreakdown && taxBreakdown.length) {
+          var breakdownSubtotal = 0;
+          var breakdownTax = 0;
+          var normalizedBreakdown = [];
+          for (var b = 0; b < taxBreakdown.length; b++) {
+            var part = taxBreakdown[b];
+            var partRate = String(part && part.taxRate || '').trim().toUpperCase();
+            var partSubtotal = Number(part && part.subtotal);
+            var partTax = Number(part && part.taxAmount);
+            if (!['KCT', '0%', '5%', '8%', '10%'].includes(partRate) ||
+                !isFinite(partSubtotal) || partSubtotal < 0 ||
+                !isFinite(partTax) || partTax < 0) {
+              throw new Error('INVALID_VAT_CONFIRMATION: Breakdown thuế suất không hợp lệ.');
+            }
+            breakdownSubtotal += partSubtotal;
+            breakdownTax += partTax;
+            normalizedBreakdown.push({ taxRate: partRate, subtotal: partSubtotal, taxAmount: partTax });
+          }
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            throw new Error('VAT_CONFIRMATION_MISMATCH: Breakdown thuế không khớp tổng hóa đơn.');
+          }
+          taxBreakdownJson = JSON.stringify(normalizedBreakdown);
+          taxRate = normalizedBreakdown.length === 1 ? normalizedBreakdown[0].taxRate : 'MIXED';
+        }
+        var taxBreakdown = Array.isArray(payload.taxBreakdown) ? payload.taxBreakdown : null;
+        var taxBreakdownJson = '';
+        if (taxBreakdown && taxBreakdown.length) {
+          var breakdownSubtotal = 0;
+          var breakdownTax = 0;
+          var normalizedBreakdown = [];
+          for (var b = 0; b < taxBreakdown.length; b++) {
+            var part = taxBreakdown[b];
+            var partRate = String(part && part.taxRate || '').trim().toUpperCase();
+            var partSubtotal = Number(part && part.subtotal);
+            var partTax = Number(part && part.taxAmount);
+            if (!['KCT', '0%', '5%', '8%', '10%'].includes(partRate) ||
+                !isFinite(partSubtotal) || partSubtotal < 0 ||
+                !isFinite(partTax) || partTax < 0) {
+              throw new Error('INVALID_VAT_CONFIRMATION: Breakdown thuế suất không hợp lệ.');
+            }
+            breakdownSubtotal += partSubtotal;
+            breakdownTax += partTax;
+            normalizedBreakdown.push({ taxRate: partRate, subtotal: partSubtotal, taxAmount: partTax });
+          }
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            throw new Error('VAT_CONFIRMATION_MISMATCH: Breakdown thuế không khớp tổng hóa đơn.');
+          }
+          taxBreakdownJson = JSON.stringify(normalizedBreakdown);
+          taxRate = normalizedBreakdown.length === 1 ? normalizedBreakdown[0].taxRate : 'MIXED';
+        }
+        var taxBreakdown = Array.isArray(payload.taxBreakdown) ? payload.taxBreakdown : null;
+        var taxBreakdownJson = '';
+        if (taxBreakdown && taxBreakdown.length) {
+          var breakdownSubtotal = 0;
+          var breakdownTax = 0;
+          var normalizedBreakdown = [];
+          for (var b = 0; b < taxBreakdown.length; b++) {
+            var part = taxBreakdown[b];
+            var partRate = String(part && part.taxRate || '').trim().toUpperCase();
+            var partSubtotal = Number(part && part.subtotal);
+            var partTax = Number(part && part.taxAmount);
+            if (!['KCT', '0%', '5%', '8%', '10%'].includes(partRate) ||
+                !isFinite(partSubtotal) || partSubtotal < 0 ||
+                !isFinite(partTax) || partTax < 0) {
+              throw new Error('INVALID_VAT_CONFIRMATION: Breakdown thuế suất không hợp lệ.');
+            }
+            breakdownSubtotal += partSubtotal;
+            breakdownTax += partTax;
+            normalizedBreakdown.push({ taxRate: partRate, subtotal: partSubtotal, taxAmount: partTax });
+          }
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            throw new Error('VAT_CONFIRMATION_MISMATCH: Breakdown thuế không khớp tổng hóa đơn.');
+          }
+          taxBreakdownJson = JSON.stringify(normalizedBreakdown);
+          taxRate = normalizedBreakdown.length === 1 ? normalizedBreakdown[0].taxRate : 'MIXED';
+        }
+        var taxBreakdown = Array.isArray(payload.taxBreakdown) ? payload.taxBreakdown : null;
+        var taxBreakdownJson = '';
+        if (taxBreakdown && taxBreakdown.length) {
+          var breakdownSubtotal = 0;
+          var breakdownTax = 0;
+          var normalizedBreakdown = [];
+          for (var b = 0; b < taxBreakdown.length; b++) {
+            var part = taxBreakdown[b];
+            var partRate = String(part && part.taxRate || '').trim().toUpperCase();
+            var partSubtotal = Number(part && part.subtotal);
+            var partTax = Number(part && part.taxAmount);
+            if (!['KCT', '0%', '5%', '8%', '10%'].includes(partRate) ||
+                !isFinite(partSubtotal) || partSubtotal < 0 ||
+                !isFinite(partTax) || partTax < 0) {
+              throw new Error('INVALID_VAT_CONFIRMATION: Breakdown thuế suất không hợp lệ.');
+            }
+            breakdownSubtotal += partSubtotal;
+            breakdownTax += partTax;
+            normalizedBreakdown.push({ taxRate: partRate, subtotal: partSubtotal, taxAmount: partTax });
+          }
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            throw new Error('VAT_CONFIRMATION_MISMATCH: Breakdown thuế không khớp tổng hóa đơn.');
+          }
+          taxBreakdownJson = JSON.stringify(normalizedBreakdown);
+          taxRate = normalizedBreakdown.length === 1 ? normalizedBreakdown[0].taxRate : 'MIXED';
+        }
+        if (!saleId || !invoiceNo || !serial || !providerReference || !invoiceDate ||
+            !['KCT', '0%', '5%', '8%', '10%', 'MIXED'].includes(taxRate) ||
+            !isFinite(subtotal) || subtotal < 0 || !isFinite(taxAmount) || taxAmount < 0 ||
+            !isFinite(totalAmount) || totalAmount < 0) {
+          throw new Error('INVALID_VAT_CONFIRMATION: Provider confirmation thiếu số/ký hiệu/ngày, thuế suất hoặc tổng tiền hợp lệ.');
+        }
+        var spreadsheet = retailPosGetSpreadsheet_();
+        var salesSheet = retailPosEnsureSheet_(spreadsheet, 'sales', false);
+        var salesData = salesSheet.getDataRange().getValues();
+        var salesHeaders = salesData[0].map(function(h) { return String(h || '').trim(); });
+        var saleRow = -1;
+        var saleBranch = '';
+        var saleTotal = 0;
+        for (var i = 1; i < salesData.length; i++) {
+          if (String(salesData[i][1] || '').trim() === saleId) {
+            saleRow = i + 1;
+            saleBranch = String(salesData[i][4] || '').trim();
+            saleTotal = Number(salesData[i][13]) || 0;
+            break;
+          }
+        }
+        if (saleRow < 0) throw new Error('VAT_CONFIRMATION_NOT_FOUND: Không tìm thấy giao dịch POS.');
+        if (!actor.isGlobal && !actor.allowedStores.includes(saleBranch)) {
+          throw new Error('BRANCH_FORBIDDEN: Không có quyền xác nhận hóa đơn cho chi nhánh giao dịch.');
+        }
+        if (totalAmount !== saleTotal) throw new Error('VAT_CONFIRMATION_MISMATCH: Tổng hóa đơn không khớp tổng giao dịch POS.');
+
+        var vatSheet = spreadsheet.getSheetByName('VatInvoices');
+        if (!vatSheet || vatSheet.getLastRow() < 1) throw new Error('SOURCE_MISSING: Bảng VatInvoices chưa được khởi tạo.');
+        var vatHeaders = vatSheet.getRange(1, 1, 1, vatSheet.getLastColumn()).getValues()[0].map(function(h) { return String(h || '').trim(); });
+        var vatIndex = {};
+        vatHeaders.forEach(function(header, index) { vatIndex[header] = index; });
+        ['InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'BuyerType', 'CustomerName', 'CompanyName',
+          'TaxCode', 'Address', 'Email', 'Phone', 'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount',
+          'Status', 'ProviderStatus', 'SignedDate', 'ProviderReference', 'CreatedBy', 'CreatedAt'].forEach(function(header) {
+            if (vatIndex[header] === undefined) throw new Error('SCHEMA_MISMATCH: VatInvoices thiếu cột ' + header + '.');
+          });
+        var vatData = vatSheet.getDataRange().getValues();
+        for (var v = 1; v < vatData.length; v++) {
+          if (String(vatData[v][vatIndex.InvoiceNo] || '').trim() === invoiceNo ||
+              String(vatData[v][vatIndex.ProviderReference] || '').trim() === providerReference) {
+            throw new Error('DUPLICATE_VAT_INVOICE: Số hóa đơn hoặc provider reference đã tồn tại.');
+          }
+        }
+
+        lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        var now = new Date();
+        var vatRow = vatHeaders.map(function(header) { return ''; });
+        vatRow[vatIndex.InvoiceNo] = invoiceNo;
+        vatRow[vatIndex.Serial] = serial;
+        vatRow[vatIndex.InvoiceDate] = invoiceDate;
+        vatRow[vatIndex.OrderId] = saleId;
+        vatRow[vatIndex.BuyerType] = String(payload.buyerType || '').trim().toUpperCase();
+        vatRow[vatIndex.CustomerName] = String(payload.customerName || '').trim();
+        vatRow[vatIndex.CompanyName] = String(payload.companyName || '').trim();
+        vatRow[vatIndex.TaxCode] = String(payload.taxCode || '').trim();
+        vatRow[vatIndex.Address] = String(payload.address || '').trim();
+        vatRow[vatIndex.Email] = String(payload.email || '').trim();
+        vatRow[vatIndex.Phone] = String(payload.phone || '').trim();
+        vatRow[vatIndex.Subtotal] = subtotal;
+        vatRow[vatIndex.TaxRate] = taxRate;
+        vatRow[vatIndex.TaxAmount] = taxAmount;
+        vatRow[vatIndex.TotalAmount] = totalAmount;
+        vatRow[vatIndex.Status] = 'ISSUED';
+        vatRow[vatIndex.ProviderStatus] = 'ISSUED';
+        vatRow[vatIndex.SignedDate] = signedDate || now;
+        vatRow[vatIndex.ProviderReference] = providerReference;
+        if (vatIndex.TaxBreakdownJson !== undefined) vatRow[vatIndex.TaxBreakdownJson] =
+          Array.isArray(payload.taxBreakdown) ? JSON.stringify(payload.taxBreakdown) : '';
+        vatRow[vatIndex.CreatedBy] = actor.username;
+        vatRow[vatIndex.CreatedAt] = now;
+        vatSheet.appendRow(vatRow);
+        var vatStatusCol = salesHeaders.indexOf('VatRequestStatus') + 1;
+        if (vatStatusCol > 0) salesSheet.getRange(saleRow, vatStatusCol).setValue('ISSUED');
+        return retailPosResult_(true, 'OK', 'Đã ghi nhận hóa đơn điện tử đã ký từ provider.', {
+          saleId: saleId, invoiceNo: invoiceNo, serial: serial, providerReference: providerReference
+        });
+      } catch (error) {
+        if (error && error.success === false) return error;
+        var raw = String(error && error.message || error);
+        var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'VAT_CONFIRMATION_FAILED';
+        return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : raw);
+      } finally {
+        if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+      }
     }
 
     var spreadsheet = retailPosGetSpreadsheet_();
@@ -702,6 +915,109 @@ function submitRetailPosSale(payload, token) {
         console.error('Unable to release POS lock: ' + String(releaseError && releaseError.message || releaseError));
       }
     }
+  }
+}
+
+function confirmRetailPosVatInvoice(payload, token) {
+  var lock;
+  try {
+    var actor = retailPosActor_(token, true);
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_VAT_CONFIRMATION: Thiếu dữ liệu xác nhận hóa đơn điện tử.');
+    var saleId = String(payload.saleId || '').trim();
+    var invoiceNo = String(payload.invoiceNo || '').trim();
+    var serial = String(payload.invoiceSeries || '').trim();
+    var providerReference = String(payload.providerReference || '').trim();
+    var invoiceDate = retailPosNormalizeDate_(payload.invoiceDate);
+    var signedDate = payload.signedDate ? retailPosNormalizeDate_(payload.signedDate) : '';
+    var taxRate = String(payload.taxRate || '').trim().toUpperCase();
+    var subtotal = Number(payload.subtotal);
+    var taxAmount = Number(payload.taxAmount);
+    var totalAmount = Number(payload.totalAmount);
+    if (!saleId || !invoiceNo || !serial || !providerReference || !invoiceDate ||
+        !['KCT', '0%', '5%', '8%', '10%', 'MIXED'].includes(taxRate) ||
+        !isFinite(subtotal) || subtotal < 0 || !isFinite(taxAmount) || taxAmount < 0 ||
+        !isFinite(totalAmount) || totalAmount < 0) {
+      throw new Error('INVALID_VAT_CONFIRMATION: Provider confirmation thiếu số/ký hiệu/ngày, thuế suất hoặc tổng tiền hợp lệ.');
+    }
+    var spreadsheet = retailPosGetSpreadsheet_();
+    var salesSheet = retailPosEnsureSheet_(spreadsheet, 'sales', false);
+    var salesData = salesSheet.getDataRange().getValues();
+    var salesHeaders = salesData[0].map(function(h) { return String(h || '').trim(); });
+    var saleRow = -1;
+    var saleBranch = '';
+    var saleTotal = 0;
+    for (var i = 1; i < salesData.length; i++) {
+      if (String(salesData[i][1] || '').trim() === saleId) {
+        saleRow = i + 1;
+        saleBranch = String(salesData[i][4] || '').trim();
+        saleTotal = Number(salesData[i][13]) || 0;
+        break;
+      }
+    }
+    if (saleRow < 0) throw new Error('VAT_CONFIRMATION_NOT_FOUND: Không tìm thấy giao dịch POS.');
+    if (!actor.isGlobal && !actor.allowedStores.includes(saleBranch)) {
+      throw new Error('BRANCH_FORBIDDEN: Không có quyền xác nhận hóa đơn cho chi nhánh giao dịch.');
+    }
+    if (totalAmount !== saleTotal) throw new Error('VAT_CONFIRMATION_MISMATCH: Tổng hóa đơn không khớp tổng giao dịch POS.');
+    var vatSheet = spreadsheet.getSheetByName('VatInvoices');
+    if (!vatSheet || vatSheet.getLastRow() < 1) throw new Error('SOURCE_MISSING: Bảng VatInvoices chưa được khởi tạo.');
+    var vatHeaders = vatSheet.getRange(1, 1, 1, vatSheet.getLastColumn()).getValues()[0].map(function(h) { return String(h || '').trim(); });
+    var vatIndex = {};
+    vatHeaders.forEach(function(header, index) { vatIndex[header] = index; });
+    ['InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'BuyerType', 'CustomerName', 'CompanyName',
+      'TaxCode', 'Address', 'Email', 'Phone', 'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount',
+      'Status', 'ProviderStatus', 'SignedDate', 'ProviderReference', 'CreatedBy', 'CreatedAt'].forEach(function(header) {
+        if (vatIndex[header] === undefined) throw new Error('SCHEMA_MISMATCH: VatInvoices thiếu cột ' + header + '.');
+      });
+    var vatData = vatSheet.getDataRange().getValues();
+    for (var v = 1; v < vatData.length; v++) {
+      if (String(vatData[v][vatIndex.InvoiceNo] || '').trim() === invoiceNo ||
+          String(vatData[v][vatIndex.ProviderReference] || '').trim() === providerReference) {
+        throw new Error('DUPLICATE_VAT_INVOICE: Số hóa đơn hoặc provider reference đã tồn tại.');
+      }
+    }
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    var now = new Date();
+    var vatRow = vatHeaders.map(function() { return ''; });
+    vatRow[vatIndex.InvoiceNo] = invoiceNo;
+    vatRow[vatIndex.Serial] = serial;
+    vatRow[vatIndex.InvoiceDate] = invoiceDate;
+    vatRow[vatIndex.OrderId] = saleId;
+    vatRow[vatIndex.BuyerType] = String(payload.buyerType || '').trim().toUpperCase();
+    vatRow[vatIndex.CustomerName] = String(payload.customerName || '').trim();
+    vatRow[vatIndex.CompanyName] = String(payload.companyName || '').trim();
+    vatRow[vatIndex.TaxCode] = String(payload.taxCode || '').trim();
+    vatRow[vatIndex.Address] = String(payload.address || '').trim();
+    vatRow[vatIndex.Email] = String(payload.email || '').trim();
+    vatRow[vatIndex.Phone] = String(payload.phone || '').trim();
+    vatRow[vatIndex.Subtotal] = subtotal;
+    vatRow[vatIndex.TaxRate] = taxRate;
+    vatRow[vatIndex.TaxAmount] = taxAmount;
+    vatRow[vatIndex.TotalAmount] = totalAmount;
+    vatRow[vatIndex.Status] = 'ISSUED';
+    vatRow[vatIndex.ProviderStatus] = 'ISSUED';
+    vatRow[vatIndex.SignedDate] = signedDate || now;
+    vatRow[vatIndex.ProviderReference] = providerReference;
+    if (vatIndex.TaxBreakdownJson !== undefined) vatRow[vatIndex.TaxBreakdownJson] =
+      Array.isArray(payload.taxBreakdown) ? JSON.stringify(payload.taxBreakdown) : '';
+    vatRow[vatIndex.CreatedBy] = actor.username;
+    vatRow[vatIndex.CreatedAt] = now;
+    vatSheet.appendRow(vatRow);
+    var vatStatusCol = salesHeaders.indexOf('VatRequestStatus') + 1;
+    if (vatStatusCol > 0) salesSheet.getRange(saleRow, vatStatusCol).setValue('ISSUED');
+    return retailPosResult_(true, 'OK', 'Đã ghi nhận hóa đơn điện tử đã ký từ provider.', {
+      saleId: saleId, invoiceNo: invoiceNo, serial: serial, providerReference: providerReference
+    });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    var raw = String(error && error.message || error);
+    var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'VAT_CONFIRMATION_FAILED';
+    return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : raw);
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
   }
 }
 

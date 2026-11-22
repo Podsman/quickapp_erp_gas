@@ -97,6 +97,54 @@ const ERP_SCHEMAS_REGISTRY_ = {
       'Notes', 'CreatedBy', 'CreatedAt'
     ]
   },
+  AccountMappings: {
+    sheetName: 'AccountMappings',
+    primaryKey: 'AccountCode',
+    headers: [
+      'AccountCode', 'AccountName', 'NormalSide', 'OpeningBalanceRequired',
+      'Active', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  AccountOpeningBalances: {
+    sheetName: 'AccountOpeningBalances',
+    primaryKey: null,
+    headers: [
+      'FiscalYear', 'Branch', 'AccountCode', 'OpeningDebit', 'OpeningCredit',
+      'Reconciled', 'SourceReference', 'ReconciledBy', 'ReconciledAt',
+      'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  GeneralLedger: {
+    sheetName: 'GeneralLedger',
+    primaryKey: 'JournalId',
+    headers: [
+      'SchemaVersion', 'JournalId', 'LineId', 'PostingDate', 'FiscalYear',
+      'Period', 'Branch', 'AccountCode', 'Debit', 'Credit', 'SourceType',
+      'SourceId', 'Description', 'Status', 'CreatedBy', 'CreatedAt',
+      'PostedBy', 'PostedAt'
+    ]
+  },
+  VatInputClassifications: {
+    sheetName: 'VatInputClassifications',
+    primaryKey: 'InvoiceNumber',
+    headers: [
+      'PurchaseOrderId', 'InvoiceNumber', 'InvoiceSeries', 'InvoiceDate',
+      'VendorTaxId', 'SupplierName', 'Subtotal', 'TaxRate', 'TaxAmount',
+      'DeductibleTaxAmount', 'DeductibleStatus', 'NonDeductibleReason',
+      'DebitAccount', 'CreditAccount', 'Reconciled', 'ReconciledBy',
+      'ReconciledAt', 'CreatedBy', 'CreatedAt'
+    ]
+  },
+  VatCarryForwardBalances: {
+    sheetName: 'VatCarryForwardBalances',
+    primaryKey: null,
+    headers: [
+      'FiscalYear', 'Period', 'Branch', 'TaxType', 'OpeningCredit',
+      'OpeningDebit', 'AssessedAmount', 'PaidAmount', 'ClosingCredit',
+      'ClosingDebit', 'Reconciled', 'SourceReference', 'ReconciledBy',
+      'ReconciledAt', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
   VatInvoices: {
     sheetName: 'VatInvoices',
     primaryKey: 'InvoiceNo',
@@ -104,7 +152,7 @@ const ERP_SCHEMAS_REGISTRY_ = {
       'InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'OrderType', 'BuyerType',
       'CustomerName', 'CompanyName', 'TaxCode', 'Address', 'Email', 'Phone',
       'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount', 'Status', 'ProviderStatus',
-      'SignedDate', 'ProviderReference', 'CreatedBy', 'CreatedAt'
+      'SignedDate', 'ProviderReference', 'TaxBreakdownJson', 'CreatedBy', 'CreatedAt'
     ]
   },
 

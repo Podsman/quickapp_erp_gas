@@ -6191,6 +6191,54 @@ Bạn có chắc chắn muốn cập nhật không?`),
                     modal.style.setProperty('z-index', '100080', 'important');
                 }
 
+                function runGoLivePreflight() {
+                    const status = document.getElementById('goLivePreflightStatus');
+                    if (status) {
+                        status.className = 'p-3 rounded-xl border border-sky-200 bg-sky-50 text-xs text-sky-800';
+                        status.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang đối soát workbook production...';
+                    }
+                    const token = sessionStorage.getItem('purchaseSession') || '';
+                    const year = new Date().getFullYear();
+                    if (!window.google || !google.script || !google.script.run) {
+                        if (status) {
+                            status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                            status.innerHTML = 'Không thể chạy preflight ngoài môi trường Apps Script. Workbook production chưa được ghi/đẩy.';
+                        }
+                        return;
+                    }
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            if (!res || !res.success || !res.data) {
+                                if (status) {
+                                    status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                                    status.innerHTML = res?.message || 'Không thể chạy preflight.';
+                                }
+                                return;
+                            }
+                            const ready = res.data.ready === true;
+                            const blocked = (res.data.checks || []).filter(check => check.status !== 'READY');
+                            if (status) {
+                                status.className = ready
+                                    ? 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-800'
+                                    : 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                                status.innerHTML = ready
+                                    ? '<strong>GO_LIVE_READY</strong> — toàn bộ điều kiện go-live đã đạt.'
+                                    : `<strong>GO_LIVE_BLOCKED</strong> — ${blocked.length} điều kiện chưa đạt: `
+                                        + blocked.map(check => `<div class="mt-1"><i class="fa-solid fa-circle-xmark mr-1"></i>${check.message}</div>`).join('');
+                            }
+                            if (typeof showToast === 'function') {
+                                showToast(ready ? 'Workbook đạt điều kiện GO_LIVE_READY.' : 'Workbook bị GO_LIVE_BLOCKED.', ready ? 'success' : 'error');
+                            }
+                        })
+                        .withFailureHandler(err => {
+                            if (status) {
+                                status.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800';
+                                status.innerHTML = 'Lỗi preflight: ' + (err?.message || err);
+                            }
+                        })
+                        .systemRunGoLivePreflight(year, token);
+                }
+
                 function switchBackupTab(tabId) {
                     document.querySelectorAll('.backup-tab-content').forEach(el => el.classList.add('hidden'));
                     document.querySelectorAll('#backupTabs .tab-btn').forEach(btn => btn.classList.remove('active'));
@@ -6520,6 +6568,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 }
 
                 window.openBackupRestoreModal = openBackupRestoreModal;
+                window.runGoLivePreflight = runGoLivePreflight;
                 window.switchBackupTab = switchBackupTab;
                 window.updateBackupDashboardMetrics = updateBackupDashboardMetrics;
                 window.toggleRestorePinVisibility = toggleRestorePinVisibility;

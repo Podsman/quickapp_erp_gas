@@ -106,17 +106,54 @@ test('Accounting backend enforces fail-closed auth and branch scopes without see
 
     // Empty CSDL yields strict zero values with zero hardcoded fallback numbers
     const bs = context.accountingGetBalanceSheet(2026, 'YEAR', 'ALL', 'admin-tok');
-    assert.equal(bs.success, true);
-    assert.equal(bs.data.meta.unit, '');
-    assert.equal(bs.data.meta.taxCode, '');
-    assert.equal(bs.data.meta.isBalanced, true);
-    assert.equal(bs.data.kpis.totalAssets, 0);
+    assert.equal(bs.success, false);
+    assert.equal(bs.code, 'REPORT_INCOMPLETE');
+    assert.match(bs.message, /sổ cái đầy đủ, số dư đầu kỳ/);
 
     const pnl = context.accountingGetFinancialPnl(2026, 'YEAR', 'ALL', 'admin-tok');
-    assert.equal(pnl.success, true);
-    assert.equal(pnl.data.kpis.netRevenue, 0);
-    assert.equal(pnl.data.kpis.netProfitAfterTax, 0);
-    assert.equal(pnl.data.kpis.netMarginPct, '0.0%');
+    assert.equal(pnl.success, false);
+    assert.equal(pnl.code, 'REPORT_INCOMPLETE');
+    assert.match(pnl.message, /giá vốn cùng sổ cái đã đối soát/);
+
+    const cashFlow = context.accountingGetCashFlowStatement(2026, 'YEAR', 'admin-tok');
+    assert.equal(cashFlow.success, false);
+    assert.equal(cashFlow.code, 'REPORT_INCOMPLETE');
+
+    const trialBalance = context.accountingGetTrialBalance(2026, 'YEAR', 'admin-tok');
+    assert.equal(trialBalance.success, false);
+    assert.equal(trialBalance.code, 'REPORT_INCOMPLETE', trialBalance.message);
+
+    // Foundation tables are created without seed rows; test-only reconciliation proves the live flow
+    const setupFoundation = context.setupAccountingBackend('admin-tok');
+    assert.equal(setupFoundation.success, true, setupFoundation.message);
+    const mapping111 = context.accountingSaveAccountMapping({ accountCode: '111', accountName: 'Tiền mặt', normalSide: 'DEBIT', openingBalanceRequired: true, active: true }, 'admin-tok');
+    assert.equal(mapping111.success, true, mapping111.message);
+    const mapping411 = context.accountingSaveAccountMapping({ accountCode: '411', accountName: 'Vốn chủ sở hữu', normalSide: 'CREDIT', openingBalanceRequired: true, active: true }, 'admin-tok');
+    assert.equal(mapping411.success, true, mapping411.message);
+    const opening111 = context.accountingSaveOpeningBalance({ fiscalYear: 2026, branch: 'ALL', accountCode: '111', openingDebit: 100000, openingCredit: 0, reconciled: true, sourceReference: 'Test opening only' }, 'admin-tok');
+    assert.equal(opening111.success, true, opening111.message);
+    assert.equal(context.accountingSaveOpeningBalance({ fiscalYear: 2026, branch: 'ALL', accountCode: '411', openingDebit: 0, openingCredit: 100000, reconciled: true, sourceReference: 'Test opening only' }, 'admin-tok').success, true);
+    assert.equal(context.accountingSaveJournal({
+        journalId: 'JRN-TEST-001',
+        postingDate: '2026-11-22',
+        fiscalYear: 2026,
+        period: 'YEAR',
+        branch: 'ALL',
+        sourceType: 'TEST',
+        sourceId: 'TEST-ONLY',
+        description: 'Test balanced journal',
+        status: 'POSTED',
+        lines: [
+            { accountCode: '111', debit: 25000, credit: 0, description: 'Test debit' },
+            { accountCode: '411', debit: 0, credit: 25000, description: 'Test credit' }
+        ]
+    }, 'admin-tok').success, true);
+    const foundation = context.accountingGetFoundationStatus(2026, 'YEAR', 'ALL', 'admin-tok');
+    assert.equal(foundation.success, true);
+    assert.equal(foundation.data.completeness, 'READY');
+    const reconciledTrial = context.accountingGetTrialBalance(2026, 'YEAR', 'admin-tok');
+    assert.equal(reconciledTrial.success, true);
+    assert.equal(reconciledTrial.code, 'OK');
 
     const dailyLegacy = context.accountingGetDailyPnl('admin-tok');
     assert.equal(dailyLegacy.success, false);
@@ -215,7 +252,8 @@ test('Desktop Accounting ERP Dynamic UI, Core Registry, Auth Hub & CSS Dark/Ligh
         'accountingPaymentsModal', 'accountingShiftReconcileModal', 'accountingBankStatementModal',
         'accountingDailyFinancialsModal', 'accountingCreateReceiptSubmodal', 'accountingCreatePaymentSubmodal',
         'accountingCreateShiftSubmodal', 'accountingCreateBankTransSubmodal',
-        'acct-workspace-nav', 'toggleTheme()', 'tabular-nums', 'acct-no-cap',
+        'acct-workspace-nav', 'acct-modal-body', 'acct-table-card', 'acct-table-scroll', 'acct-submodal-header',
+        'toggleTheme()', 'tabular-nums', 'acct-no-cap',
         'acctCustomerDatalist', 'acctVendorDatalist', 'acctBankAccountDatalist'
     ].forEach(token => assert.ok(modalHtml.includes(token), `Missing UI contract: ${token}`));
 
@@ -232,6 +270,10 @@ test('Desktop Accounting ERP Dynamic UI, Core Registry, Auth Hub & CSS Dark/Ligh
     assert.ok(cssComp.includes('.accounting-erp-modal > .modal-box {\n        padding: 0 !important;'));
     assert.ok(cssComp.includes('z-index: 100090 !important;'));
     assert.ok(cssComp.includes('body.light-mode .accounting-erp-modal .acct-header-bar h2'));
+    assert.equal(cssComp.includes('.accounting-erp-modal div.overflow-hidden:has(table)'), false);
+    assert.equal(cssComp.includes('.accounting-erp-modal div.overflow-y-auto:has(table)'), false);
+    assert.ok(cssComp.includes('body.light-mode .accounting-erp-modal .modal-box.acct-erp-shell .acct-header-bar h2.text-white'));
+    assert.ok(cssComp.includes('.accounting-erp-modal > .modal-box > .acct-modal-body'));
 });
 
 test('Client Accounting JS handles empty CSDL state resets, XSS escaping, Escape close & shift math cleanly in VM', () => {

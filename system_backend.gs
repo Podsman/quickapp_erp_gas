@@ -57,6 +57,209 @@ function setupSystemBackend(token) {
   };
 }
 
+function systemRunGoLivePreflight(year, token) {
+  try {
+    const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
+    const ss = getPurchaseSpreadsheet_();
+    year = Number(year) || new Date().getFullYear();
+    const checks = [];
+    const missing = [];
+    const addCheck = function(id, status, message, details) {
+      checks.push({ id: id, status: status, message: message, details: details || {} });
+      if (status !== 'READY') missing.push(message);
+    };
+
+    // Schema/header validation is exact and read-only.
+    let schemaMismatchCount = 0;
+    if (typeof ERP_SCHEMAS_REGISTRY_ !== 'undefined') {
+      Object.keys(ERP_SCHEMAS_REGISTRY_).forEach(function(key) {
+        const def = ERP_SCHEMAS_REGISTRY_[key];
+        const sheet = ss.getSheetByName(def.sheetName);
+        if (!sheet) {
+          schemaMismatchCount++;
+          return;
+        }
+        if (sheet.getLastRow() < 1) {
+          schemaMismatchCount++;
+          return;
+        }
+        const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+        def.headers.forEach(function(header, index) {
+          if (String(actual[index] || '').trim() !== header) schemaMismatchCount++;
+        });
+      });
+    }
+    addCheck('SCHEMA_HEADERS',
+      schemaMismatchCount === 0 ? 'READY' : 'BLOCKED',
+      schemaMismatchCount === 0 ? 'Header registry khớp schema ERP.' : 'Có sheet thiếu hoặc header registry không khớp.', {
+        mismatchCount: schemaMismatchCount
+      });
+
+    const mappingSheet = ss.getSheetByName('AccountMappings');
+    const requiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    var mappingMissing = [];
+    if (!mappingSheet || mappingSheet.getLastRow() < 2) {
+      mappingMissing = requiredAccounts.slice();
+    } else {
+      const rows = mappingSheet.getDataRange().getValues();
+      const mapped = {};
+      for (let i = 1; i < rows.length; i++) {
+        const code = String(rows[i][0] || '').trim();
+        const active = String(rows[i][4] || '').trim().toUpperCase();
+        if (code && !['FALSE', '0', 'INACTIVE'].includes(active)) mapped[code] = true;
+      }
+      mappingMissing = requiredAccounts.filter(function(code) { return !mapped[code]; });
+    }
+    addCheck('ACCOUNT_MAPPINGS',
+      mappingMissing.length === 0 ? 'READY' : 'BLOCKED',
+      mappingMissing.length === 0 ? 'Mapping tài khoản bắt buộc đã đủ.' : 'Thiếu hoặc inactive account mappings.',
+      { missingAccounts: mappingMissing });
+
+    const openingSheet = ss.getSheetByName('AccountOpeningBalances');
+    var openingMissing = [];
+    var openingUnreconciled = [];
+    if (!openingSheet || openingSheet.getLastRow() < 2) {
+      openingMissing = requiredAccounts.slice();
+    } else {
+      const rows = openingSheet.getDataRange().getValues();
+      const reconciledByAccount = {};
+      for (let i = 1; i < rows.length; i++) {
+        if (Number(rows[i][0]) !== year) continue;
+        const branch = String(rows[i][1] || '').trim().toUpperCase();
+        const code = String(rows[i][2] || '').trim();
+        const reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(rows[i][5] || '').trim().toUpperCase());
+        if (branch === 'ALL' && code) {
+          if (reconciled) reconciledByAccount[code] = true;
+          else openingUnreconciled.push(code);
+        }
+      }
+      openingMissing = requiredAccounts.filter(function(code) { return !reconciledByAccount[code]; });
+    }
+    addCheck('OPENING_BALANCES',
+      openingMissing.length === 0 && openingUnreconciled.length === 0 ? 'READY' : 'BLOCKED',
+      openingMissing.length === 0 && openingUnreconciled.length === 0
+        ? 'Số dư đầu kỳ đã reconciled cho năm ' + year + '.'
+        : 'Số dư đầu kỳ thiếu hoặc chưa reconciled.',
+      { missingAccounts: openingMissing, unreconciledAccounts: openingUnreconciled });
+
+    const purchaseSheet = ss.getSheetByName('PurchaseOrders');
+    var purchaseProviderMissing = [];
+    if (!purchaseSheet || purchaseSheet.getLastRow() < 1) {
+      purchaseProviderMissing.push('PurchaseOrders chưa được khởi tạo');
+    } else {
+      const rows = purchaseSheet.getDataRange().getValues();
+      const headers = rows[0].map(function(h) { return String(h || '').trim(); });
+      const providerIdx = headers.indexOf('InvoiceProviderStatus');
+      const numberIdx = headers.indexOf('InvoiceNumber');
+      const dateIdx = headers.indexOf('InvoiceDate');
+      if (providerIdx < 0 || numberIdx < 0 || dateIdx < 0) {
+        purchaseProviderMissing.push('Thiếu InvoiceProviderStatus/InvoiceNumber/InvoiceDate');
+      } else {
+        for (let i = 1; i < rows.length; i++) {
+          const number = String(rows[i][numberIdx] || '').trim();
+          if (!number) continue;
+          const status = String(rows[i][providerIdx] || '').trim().toUpperCase();
+          if (!['ISSUED', 'SIGNED', 'COMPLETED', 'ĐÃ XUẤT', 'ĐÃ PHÁT HÀNH'].includes(status)) {
+            purchaseProviderMissing.push(number);
+          }
+        }
+      }
+    }
+    addCheck('PURCHASE_INVOICE_PROVIDER',
+      purchaseProviderMissing.length === 0 ? 'READY' : 'BLOCKED',
+      purchaseProviderMissing.length === 0
+        ? 'Trạng thái hóa đơn mua vào đã được xác nhận provider.'
+        : 'Có hóa đơn mua vào thiếu số/được phát hành hoặc provider status.',
+      { unresolvedInvoices: purchaseProviderMissing.slice(0, 50) });
+
+    const carrySheet = ss.getSheetByName('VatCarryForwardBalances');
+    var carryMissing = true;
+    if (carrySheet && carrySheet.getLastRow() >= 2) {
+      const rows = carrySheet.getDataRange().getValues();
+      for (let i = 1; i < rows.length; i++) {
+        if (Number(rows[i][0]) === year &&
+            ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(rows[i][10] || '').trim().toUpperCase())) {
+          carryMissing = false;
+          break;
+        }
+      }
+    }
+    addCheck('VAT_CARRY_FORWARD',
+      carryMissing ? 'BLOCKED' : 'READY',
+      carryMissing ? 'Chưa có VAT carry-forward đã reconciled cho năm tài chính.' : 'VAT carry-forward đã reconciled.',
+      { year: year });
+
+    const backupSheet = ss.getSheetByName('DataBackups');
+    var successfulBackupCount = 0;
+    if (backupSheet && backupSheet.getLastRow() >= 2) {
+      const rows = backupSheet.getDataRange().getValues();
+      for (let i = 1; i < rows.length; i++) {
+        const status = String(rows[i][6] || '').trim().toUpperCase();
+        const fileUrl = String(rows[i][5] || '').trim();
+        if (fileUrl && ['SUCCESS', 'SUCCESSFUL', 'THÀNH CÔNG', 'COMPLETED'].includes(status)) {
+          successfulBackupCount++;
+        }
+      }
+    }
+    addCheck('BACKUP_ROLLBACK',
+      successfulBackupCount > 0 ? 'READY' : 'BLOCKED',
+      successfulBackupCount > 0 ? 'Có snapshot/backup thành công để rollback.' : 'Chưa có backup thành công trước rollout.',
+      { successfulBackupCount: successfulBackupCount });
+
+    var vatMixedMismatch = [];
+    const vatSheet = ss.getSheetByName('VatInvoices');
+    if (vatSheet && vatSheet.getLastRow() >= 2) {
+      const rows = vatSheet.getDataRange().getValues();
+      const headers = rows[0].map(function(h) { return String(h || '').trim(); });
+      const rateIdx = headers.indexOf('TaxRate');
+      const breakdownIdx = headers.indexOf('TaxBreakdownJson');
+      const subtotalIdx = headers.indexOf('Subtotal');
+      const taxIdx = headers.indexOf('TaxAmount');
+      if (rateIdx >= 0 && breakdownIdx >= 0) {
+        for (let i = 1; i < rows.length; i++) {
+          if (String(rows[i][rateIdx] || '').trim().toUpperCase() !== 'MIXED') continue;
+          try {
+            const breakdown = JSON.parse(String(rows[i][breakdownIdx] || ''));
+            const subtotal = breakdown.reduce(function(sum, part) { return sum + Number(part.subtotal || 0); }, 0);
+            const tax = breakdown.reduce(function(sum, part) { return sum + Number(part.taxAmount || 0); }, 0);
+            if (subtotal !== Number(rows[i][subtotalIdx]) || tax !== Number(rows[i][taxIdx])) {
+              vatMixedMismatch.push(String(rows[i][headers.indexOf('InvoiceNo')] || ('row-' + (i + 1))));
+            }
+          } catch (e) {
+            vatMixedMismatch.push(String(rows[i][headers.indexOf('InvoiceNo')] || ('row-' + (i + 1))));
+          }
+        }
+      }
+    }
+    addCheck('VAT_MIXED_BREAKDOWN',
+      vatMixedMismatch.length === 0 ? 'READY' : 'BLOCKED',
+      vatMixedMismatch.length === 0 ? 'VAT mixed-breakdown cân đối hoặc không có dòng MIXED.' : 'Có hóa đơn MIXED thiếu/không khớp breakdown.',
+      { invoiceNumbers: vatMixedMismatch.slice(0, 50) });
+
+    var warehouseStatus = { completeness: 'READY', pendingCount: 0, items: [] };
+    if (typeof warehouseGetReconciliationStatus === 'function') {
+      const reconciliation = warehouseGetReconciliationStatus(token);
+      if (reconciliation && reconciliation.success) warehouseStatus = reconciliation.data || warehouseStatus;
+    }
+    addCheck('WAREHOUSE_RECONCILIATION',
+      warehouseStatus.completeness === 'READY' ? 'READY' : 'BLOCKED',
+      warehouseStatus.completeness === 'READY' ? 'Không có chứng từ kho dở dang.' : 'Có chứng từ kho dở dang cần reconciled.',
+      { pendingCount: warehouseStatus.pendingCount, items: (warehouseStatus.items || []).slice(0, 50) });
+
+    const blockedChecks = checks.filter(function(check) { return check.status !== 'READY'; });
+    const ready = blockedChecks.length === 0;
+    return {
+      success: true,
+      code: ready ? 'GO_LIVE_READY' : 'GO_LIVE_BLOCKED',
+      message: ready ? 'Tất cả điều kiện go-live đã đạt.' : 'Go-live pháp định bị chặn bởi các điều kiện chưa đạt.',
+      data: { year: year, ready: ready, blockedCount: blockedChecks.length, checks: checks }
+    };
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return { success: false, code: 'GO_LIVE_PREFLIGHT_ERROR', message: 'Không thể chạy preflight: ' + String(error && error.message || error), data: null };
+  }
+}
+
 /**
  * 1. ĐỌC CẤU HÌNH THAM SỐ HỆ THỐNG (CONFIG_SYSTEM)
  */

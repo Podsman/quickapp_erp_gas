@@ -13,6 +13,377 @@
 
 const TAX_ROLES_ = ['admin', 'superadmin', 'manager', 'accounting', 'accountant'];
 
+function taxHeaderMap_(headers) {
+  const map = {};
+  (headers || []).forEach((header, index) => {
+    const key = String(header || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    if (key) map[key] = index;
+  });
+  return map;
+}
+
+function taxColumnIndex_(headerMap, names) {
+  for (let i = 0; i < names.length; i++) {
+    const key = String(names[i]).toLowerCase().replace(/[\s_-]+/g, '');
+    if (Object.prototype.hasOwnProperty.call(headerMap, key)) return headerMap[key];
+  }
+  return -1;
+}
+
+function taxWriteRecordByHeader_(sheet, record, requiredColumns, existingRow) {
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0] || [];
+  const headerMap = taxHeaderMap_(headers);
+  const missing = requiredColumns.filter(function(name) {
+    return taxColumnIndex_(headerMap, [name]) < 0;
+  });
+  if (missing.length) {
+    return taxReportError_('SCHEMA_MISMATCH', sheet.getName() + ' thiếu cột bắt buộc: ' + missing.join(', ') + '.');
+  }
+
+  const row = existingRow > 0
+    ? (data[existingRow - 1] || []).slice(0, headers.length)
+    : Array(headers.length).fill('');
+  while (row.length < headers.length) row.push('');
+  Object.keys(record).forEach(function(name) {
+    const column = taxColumnIndex_(headerMap, [name]);
+    if (column >= 0) row[column] = record[name];
+  });
+
+  if (existingRow > 0) {
+    sheet.getRange(existingRow, 1, 1, headers.length).setValues([row]);
+  } else {
+    sheet.appendRow(row);
+  }
+  return { success: true };
+}
+
+function taxDateKey_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return String(value.getFullYear()) + '-' + String(value.getMonth() + 1).padStart(2, '0') + '-' + String(value.getDate()).padStart(2, '0');
+  }
+  const text = String(value || '').trim();
+  let match = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (match) return match[1] + '-' + String(match[2]).padStart(2, '0') + '-' + String(match[3]).padStart(2, '0');
+  match = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (match) return match[3] + '-' + String(match[2]).padStart(2, '0') + '-' + String(match[1]).padStart(2, '0');
+  const parsed = new Date(text);
+  if (isNaN(parsed.getTime())) return '';
+  return String(parsed.getFullYear()) + '-' + String(parsed.getMonth() + 1).padStart(2, '0') + '-' + String(parsed.getDate()).padStart(2, '0');
+}
+
+function taxMatchesPeriod_(dateValue, period, year) {
+  const dateKey = taxDateKey_(dateValue);
+  if (!dateKey) return false;
+  const dateYear = Number(dateKey.slice(0, 4));
+  const month = Number(dateKey.slice(5, 7));
+  if (dateYear !== Number(year)) return false;
+  const normalized = String(period || 'ALL').trim().toUpperCase().replace(/^\d{4}[-/]|[-/]\d{4}$/g, '');
+  if (!normalized || normalized === 'ALL' || normalized === 'YEAR') return true;
+  const quarter = normalized.match(/^Q([1-4])$/);
+  if (quarter) return Math.floor((month - 1) / 3) + 1 === Number(quarter[1]);
+  const monthNumber = Number(normalized);
+  return Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12 && month === monthNumber;
+}
+
+function taxNormalizeRate_(value) {
+  const text = String(value === undefined || value === null ? '' : value).trim().toUpperCase();
+  if (text === 'KCT' || text.indexOf('KHONG CHIU') !== -1 || text.indexOf('KHÔNG CHỊU') !== -1) return 'KCT';
+  const normalized = text.replace('%', '').replace(',', '.');
+  const numeric = Number(normalized);
+  if (numeric === 0 || text === '0.00') return '0%';
+  if (numeric === 0.05 || numeric === 5) return '5%';
+  if (numeric === 0.08 || numeric === 8) return '8%';
+  if (numeric === 0.1 || numeric === 10) return '10%';
+  return '';
+}
+
+function taxParseVatBreakdown_(value) {
+  if (!value) return null;
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    if (!Array.isArray(parsed) || !parsed.length) return null;
+    return parsed.map(function(part) {
+      return {
+        rate: taxNormalizeRate_(part.taxRate),
+        subtotal: Number(part.subtotal),
+        taxAmount: Number(part.taxAmount)
+      };
+    }).filter(function(part) {
+      return Boolean(part.rate) && isFinite(part.subtotal) && part.subtotal >= 0 &&
+        isFinite(part.taxAmount) && part.taxAmount >= 0;
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+function taxIsExcludedStatus_(value) {
+  const status = String(value || '').trim().toUpperCase();
+  return ['DRAFT', 'PENDING', 'VOID', 'CANCEL', 'CANCELLED', 'CANCELED', 'REJECTED', 'FAILED'].indexOf(status) !== -1;
+}
+
+function taxReportError_(code, message) {
+  return { success: false, code: code, message: message, data: null };
+}
+
+function taxReadPurchaseInvoices_(spreadsheet, period, year) {
+  const sheet = spreadsheet.getSheetByName('PurchaseOrders');
+  if (!sheet) return taxReportError_('SOURCE_MISSING', 'Không tìm thấy bảng đơn mua hàng (PurchaseOrders).');
+  if (sheet.getLastRow() < 1) return taxReportError_('SCHEMA_MISMATCH', 'Bảng PurchaseOrders chưa có hàng tiêu đề.');
+  const rows = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(rows[0]);
+  const columns = {
+    number: taxColumnIndex_(headers, ['InvoiceNumber']),
+    series: taxColumnIndex_(headers, ['InvoiceSeries']),
+    date: taxColumnIndex_(headers, ['InvoiceDate']),
+    vendor: taxColumnIndex_(headers, ['VendorName']),
+    taxCode: taxColumnIndex_(headers, ['VendorTaxId']),
+    subtotal: taxColumnIndex_(headers, ['Subtotal']),
+    tax: taxColumnIndex_(headers, ['TotalVat']),
+    total: taxColumnIndex_(headers, ['GrandTotal']),
+    status: taxColumnIndex_(headers, ['Status']),
+    providerStatus: taxColumnIndex_(headers, ['InvoiceProviderStatus'])
+  };
+  const required = ['number', 'series', 'date', 'vendor', 'subtotal', 'tax', 'total', 'status'];
+  const missing = required.filter(function(key) { return columns[key] < 0; });
+  if (missing.length) {
+    return taxReportError_('SCHEMA_MISMATCH', 'PurchaseOrders thiếu cột hóa đơn mua vào bắt buộc: ' + missing.join(', ') + '.');
+  }
+
+  const classificationMap = {};
+  const classificationSheet = spreadsheet.getSheetByName('VatInputClassifications');
+  if (classificationSheet && classificationSheet.getLastRow() >= 2) {
+    const classificationData = classificationSheet.getDataRange().getValues();
+    const classificationHeaders = taxHeaderMap_(classificationData[0]);
+    const classificationColumns = {
+      number: taxColumnIndex_(classificationHeaders, ['InvoiceNumber']),
+      rate: taxColumnIndex_(classificationHeaders, ['TaxRate']),
+      taxAmount: taxColumnIndex_(classificationHeaders, ['TaxAmount']),
+      deductible: taxColumnIndex_(classificationHeaders, ['DeductibleTaxAmount']),
+      deductibleStatus: taxColumnIndex_(classificationHeaders, ['DeductibleStatus']),
+      reconciled: taxColumnIndex_(classificationHeaders, ['Reconciled'])
+    };
+    if (classificationColumns.number >= 0) {
+      for (let c = 1; c < classificationData.length; c++) {
+        const invoiceNumber = String(classificationData[c][classificationColumns.number] || '').trim();
+        if (!invoiceNumber) continue;
+        classificationMap[invoiceNumber] = {
+          rate: classificationColumns.rate >= 0 ? taxNormalizeRate_(classificationData[c][classificationColumns.rate]) : '',
+          sourceTaxAmount: classificationColumns.taxAmount >= 0 ? Number(classificationData[c][classificationColumns.taxAmount]) : null,
+          deductibleTaxAmount: classificationColumns.deductible >= 0 ? Number(classificationData[c][classificationColumns.deductible]) : null,
+          status: classificationColumns.deductibleStatus >= 0 ? String(classificationData[c][classificationColumns.deductibleStatus] || '').trim().toUpperCase() : '',
+          reconciled: classificationColumns.reconciled >= 0
+            ? ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(classificationData[c][classificationColumns.reconciled] || '').trim().toUpperCase())
+            : false
+        };
+      }
+    }
+  }
+
+  const invoices = [];
+  let unclassifiedCount = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    const number = String(row[columns.number] || '').trim();
+    if (!number || taxIsExcludedStatus_(row[columns.status])) continue;
+    if (!taxMatchesPeriod_(row[columns.date], period, year)) {
+      if (!taxDateKey_(row[columns.date])) {
+        return taxReportError_('INVALID_SOURCE_DATA', 'PurchaseOrders có ngày hóa đơn không hợp lệ tại dòng ' + (i + 1) + '.');
+      }
+      continue;
+    }
+
+    const subtotal = Number(row[columns.subtotal]);
+    const taxAmount = Number(row[columns.tax]);
+    const grandTotal = Number(row[columns.total]);
+    if (!isFinite(subtotal) || !isFinite(taxAmount) || !isFinite(grandTotal)) {
+      return taxReportError_('INVALID_SOURCE_DATA', 'PurchaseOrders có giá trị hóa đơn không hợp lệ tại dòng ' + (i + 1) + '.');
+    }
+    const classification = classificationMap[number];
+    const classified = Boolean(
+      classification &&
+      classification.reconciled &&
+      classification.rate &&
+      ['DEDUCTIBLE', 'NON_DEDUCTIBLE', 'NOT_DEDUCTIBLE', 'KHONG_KHAU_TRU', 'KHÔNG KHẤU TRỪ'].includes(classification.status)
+    );
+    const providerStatus = columns.providerStatus >= 0
+      ? String(row[columns.providerStatus] || '').trim().toUpperCase()
+      : '';
+    const providerIssued = ['ISSUED', 'SIGNED', 'COMPLETED', 'ĐÃ XUẤT', 'ĐÃ PHÁT HÀNH'].includes(providerStatus);
+    if (!classified || !providerIssued) unclassifiedCount++;
+    var deductibleTaxAmount = classified && classification.status === 'DEDUCTIBLE'
+      ? (Number.isFinite(classification.deductibleTaxAmount) ? classification.deductibleTaxAmount : null)
+      : 0;
+    if (classified && classification.status === 'DEDUCTIBLE' && !Number.isFinite(deductibleTaxAmount)) {
+      unclassifiedCount++;
+    }
+    const normalizedStatus = classification ? classification.status : 'UNCLASSIFIED';
+    invoices.push({
+      id: i,
+      series: columns.series >= 0 ? String(row[columns.series] || '').trim() : '',
+      number: number,
+      date: taxDateKey_(row[columns.date]),
+      buyer: String(row[columns.vendor] || '').trim(),
+      taxCode: columns.taxCode >= 0 ? String(row[columns.taxCode] || '').trim() : '',
+      subtotal: subtotal,
+      rate: classified ? classification.rate : '',
+      taxAmount: taxAmount,
+      deductibleTaxAmount: deductibleTaxAmount,
+      classificationStatus: classified ? normalizedStatus : 'UNCLASSIFIED',
+      classificationReconciled: classified,
+      providerStatus: providerIssued ? providerStatus : 'UNVERIFIED',
+      grandTotal: grandTotal,
+      status: String(row[columns.status] || '').trim()
+    });
+  }
+  return {
+    success: true,
+    data: invoices,
+    source: 'PurchaseOrders',
+    completeness: unclassifiedCount === 0 ? 'READY' : 'INCOMPLETE',
+    unclassifiedCount: unclassifiedCount,
+    missingRequirements: unclassifiedCount > 0
+      ? [unclassifiedCount + ' hóa đơn mua vào chưa có phân loại VAT đầu vào đã đối soát.']
+      : []
+  };
+}
+
+function taxRequireAccountingRole_(actor) {
+  const role = String(actor && actor.role || '').toLowerCase();
+  if (!['admin', 'superadmin', 'accounting', 'accountant', 'manager'].includes(role)) {
+    return taxReportError_('FORBIDDEN', 'Chỉ kế toán hoặc quản trị viên mới được phân loại VAT đầu vào.');
+  }
+  return null;
+}
+
+function taxSaveVatInputClassification(payload, token) {
+  let lock;
+  try {
+    const actor = purchaseRequireActor_(token);
+    const forbidden = taxRequireAccountingRole_(actor);
+    if (forbidden) return forbidden;
+    if (!payload || typeof payload !== 'object') throw new Error('INVALID_CLASSIFICATION: Dữ liệu phân loại VAT đầu vào không hợp lệ.');
+    const invoiceNumber = String(payload.invoiceNumber || '').trim();
+    const status = String(payload.deductibleStatus || '').trim().toUpperCase();
+    const taxRate = taxNormalizeRate_(payload.taxRate);
+    const taxAmount = Number(payload.taxAmount);
+    const deductibleTaxAmount = Number(payload.deductibleTaxAmount);
+    if (!invoiceNumber || !['DEDUCTIBLE', 'NOT_DEDUCTIBLE', 'NON_DEDUCTIBLE', 'KHÔNG KHẤU TRỪ'].includes(status) ||
+        !taxRate || !isFinite(taxAmount) || taxAmount < 0 ||
+        !isFinite(deductibleTaxAmount) || deductibleTaxAmount < 0 ||
+        (status === 'DEDUCTIBLE' && deductibleTaxAmount > taxAmount) ||
+        (status !== 'DEDUCTIBLE' && deductibleTaxAmount !== 0)) {
+      throw new Error('INVALID_VAT_INPUT_CLASSIFICATION: Thiếu số hóa đơn, thuế suất, trạng thái khấu trừ hoặc số tiền.');
+    }
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName('VatInputClassifications');
+    if (!sheet) throw new Error('SOURCE_MISSING: VatInputClassifications chưa được khởi tạo.');
+    if (typeof LockService !== 'undefined') {
+      if (typeof LockService !== 'undefined') {
+        lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+      }
+    }
+    const now = new Date();
+    const reconciled = payload.reconciled === true;
+    const row = [
+      String(payload.purchaseOrderId || '').trim(), invoiceNumber,
+      String(payload.invoiceSeries || '').trim(), taxDateKey_(payload.invoiceDate),
+      String(payload.vendorTaxId || '').trim(), String(payload.supplierName || '').trim(),
+      Number(payload.subtotal) || 0, taxRate, taxAmount,
+      status === 'DEDUCTIBLE' ? deductibleTaxAmount : 0, status,
+      String(payload.nonDeductibleReason || '').trim(),
+      String(payload.debitAccount || '').trim(), String(payload.creditAccount || '').trim(),
+      reconciled, reconciled ? actor.username : '', reconciled ? now : '',
+      actor.username, now
+    ];
+    const values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    let found = -1;
+    for (let i = 0; i < values.length; i++) {
+      if (String(values[i][1] || '').trim() === invoiceNumber) { found = i + 2; break; }
+    }
+    if (found > 0) sheet.getRange(found, 1, 1, row.length).setValues([row]);
+    else sheet.appendRow(row);
+    return {
+      success: true,
+      code: reconciled ? 'OK' : 'CLASSIFICATION_DRAFT',
+      message: reconciled ? 'Đã lưu và đối soát phân loại VAT đầu vào.' : 'Đã lưu phân loại VAT đầu vào ở trạng thái nháp.',
+      data: { invoiceNumber: invoiceNumber, reconciled: reconciled }
+    };
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return taxReportError_(String(e && e.message || '').startsWith('SOURCE_MISSING') ? 'SOURCE_MISSING' : 'VAT_INPUT_CLASSIFICATION_ERROR',
+      String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function taxSaveVatCarryForward(payload, token) {
+  let lock;
+  try {
+    const actor = purchaseRequireActor_(token);
+    const forbidden = taxRequireAccountingRole_(actor);
+    if (forbidden) return forbidden;
+    const fiscalYear = Number(payload && payload.fiscalYear);
+    const period = String(payload && payload.period || '').trim().toUpperCase();
+    const branch = String(payload && payload.branch || 'ALL').trim();
+    const closingCredit = accountingSafeNumberForTax_(payload && payload.closingCredit);
+    const closingDebit = accountingSafeNumberForTax_(payload && payload.closingDebit);
+    if (!fiscalYear || !period || closingCredit < 0 || closingDebit < 0 || (closingCredit > 0 && closingDebit > 0)) {
+      throw new Error('INVALID_VAT_CARRY_FORWARD: Kỳ, năm, chi nhánh hoặc số dư chuyển kỳ không hợp lệ.');
+    }
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName('VatCarryForwardBalances');
+    if (!sheet) throw new Error('SOURCE_MISSING: VatCarryForwardBalances chưa được khởi tạo.');
+    lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    const now = new Date();
+    const reconciled = payload.reconciled === true;
+    const row = [
+      fiscalYear, period, branch, 'VAT', 0, 0,
+      accountingSafeNumberForTax_(payload.assessedAmount),
+      accountingSafeNumberForTax_(payload.paidAmount),
+      closingCredit, closingDebit, reconciled,
+      String(payload.sourceReference || '').trim(),
+      reconciled ? actor.username : '', reconciled ? now : '',
+      actor.username, now
+    ];
+    const values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    let found = -1;
+    for (let i = 0; i < values.length; i++) {
+      if (Number(values[i][0]) === fiscalYear &&
+          String(values[i][1] || '').trim().toUpperCase() === period &&
+          String(values[i][2] || '').trim().toUpperCase() === branch.toUpperCase()) {
+        found = i + 2;
+        break;
+      }
+    }
+    if (found > 0) sheet.getRange(found, 1, 1, row.length).setValues([row]);
+    else sheet.appendRow(row);
+    return {
+      success: true,
+      code: reconciled ? 'OK' : 'CARRY_FORWARD_DRAFT',
+      message: reconciled ? 'Đã lưu số VAT chuyển kỳ đã đối soát.' : 'Đã lưu số VAT chuyển kỳ ở trạng thái nháp.',
+      data: { fiscalYear: fiscalYear, period: period, branch: branch }
+    };
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return taxReportError_(String(e && e.message || '').startsWith('SOURCE_MISSING') ? 'SOURCE_MISSING' : 'VAT_CARRY_FORWARD_ERROR',
+      String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function accountingSafeNumberForTax_(value) {
+  if (typeof value === 'number') return isFinite(value) ? value : 0;
+  const cleaned = String(value == null ? '' : value).replace(/[^\d.-]/g, '');
+  const parsed = parseFloat(cleaned);
+  return isFinite(parsed) ? parsed : 0;
+}
+
 // Danh mục Tiểu mục nộp Ngân sách Nhà nước chuẩn Kho bạc (TT 324/2016/TT-BTC & TT 80)
 const TAX_TREASURY_ITEMS_ = [
   { code: '1701', name: 'Thuế GTGT hàng SXKD trong nước', type: 'GTGT', chapter: '754' },
@@ -50,6 +421,25 @@ function setupTaxBackend(token) {
         'PaymentCode', 'TreasuryItemCode', 'TreasuryItemName', 'Period', 'Amount',
         'PaymentDate', 'PaymentMethod', 'BankAccount', 'ReferenceNo', 'Status',
         'Notes', 'CreatedBy', 'CreatedAt'
+      ]
+    },
+    {
+      name: 'VatInputClassifications',
+      headers: [
+        'PurchaseOrderId', 'InvoiceNumber', 'InvoiceSeries', 'InvoiceDate',
+        'VendorTaxId', 'SupplierName', 'Subtotal', 'TaxRate', 'TaxAmount',
+        'DeductibleTaxAmount', 'DeductibleStatus', 'NonDeductibleReason',
+        'DebitAccount', 'CreditAccount', 'Reconciled', 'ReconciledBy',
+        'ReconciledAt', 'CreatedBy', 'CreatedAt'
+      ]
+    },
+    {
+      name: 'VatCarryForwardBalances',
+      headers: [
+        'FiscalYear', 'Period', 'Branch', 'TaxType', 'OpeningCredit',
+        'OpeningDebit', 'AssessedAmount', 'PaidAmount', 'ClosingCredit',
+        'ClosingDebit', 'Reconciled', 'SourceReference', 'ReconciledBy',
+        'ReconciledAt', 'UpdatedBy', 'UpdatedAt'
       ]
     }
   ];
@@ -93,23 +483,55 @@ function taxGetDeclarations(token, options) {
   purchaseRequireActor_(token);
   const ss = getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName('TaxDeclarations');
-  if (!sheet || sheet.getLastRow() <= 1) {
-    return { success: true, data: [] };
-  }
-
+  if (!sheet) return { success: true, data: [] };
+  if (sheet.getLastRow() < 1) return taxReportError_('SCHEMA_MISMATCH', 'Bảng TaxDeclarations chưa có hàng tiêu đề.');
   const opts = options || {};
   const data = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(data[0]);
+  const columns = {
+    code: taxColumnIndex_(headers, ['DeclarationCode']),
+    type: taxColumnIndex_(headers, ['TaxType']),
+    period: taxColumnIndex_(headers, ['Period']),
+    year: taxColumnIndex_(headers, ['Year']),
+    quarterOrMonth: taxColumnIndex_(headers, ['QuarterOrMonth']),
+    submissionDate: taxColumnIndex_(headers, ['SubmissionDate']),
+    status: taxColumnIndex_(headers, ['Status']),
+    revenueKct: taxColumnIndex_(headers, ['RevenueKct']),
+    revenue0: taxColumnIndex_(headers, ['Revenue0']),
+    revenue5: taxColumnIndex_(headers, ['Revenue5']),
+    tax5: taxColumnIndex_(headers, ['Tax5']),
+    revenue8: taxColumnIndex_(headers, ['Revenue8']),
+    tax8: taxColumnIndex_(headers, ['Tax8']),
+    revenue10: taxColumnIndex_(headers, ['Revenue10']),
+    tax10: taxColumnIndex_(headers, ['Tax10']),
+    totalTaxPayable: taxColumnIndex_(headers, ['TotalTaxPayable']),
+    notes: taxColumnIndex_(headers, ['Notes']),
+    createdBy: taxColumnIndex_(headers, ['CreatedBy']),
+    createdAt: taxColumnIndex_(headers, ['CreatedAt'])
+  };
+  const missing = Object.keys(columns).filter(function(key) { return columns[key] < 0; });
+  if (missing.length) {
+    return taxReportError_('SCHEMA_MISMATCH', 'TaxDeclarations thiếu cột bắt buộc: ' + missing.join(', ') + '.');
+  }
   const list = [];
 
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    const code = String(row[0] || '').trim();
+    const code = String(row[columns.code] || '').trim();
     if (!code) continue;
 
-    const taxType = String(row[1] || '').trim().toUpperCase();
-    const period = String(row[2] || '').trim();
-    const year = Number(row[3] || 0);
-    const status = String(row[6] || 'DRAFT').trim().toUpperCase();
+    const taxType = String(row[columns.type] || '').trim().toUpperCase();
+    const period = String(row[columns.period] || '').trim();
+    const year = Number(row[columns.year]);
+    const status = String(row[columns.status] || 'DRAFT').trim().toUpperCase();
+    const numericFields = ['revenueKct', 'revenue0', 'revenue5', 'tax5', 'revenue8', 'tax8', 'revenue10', 'tax10', 'totalTaxPayable'];
+    const hasInvalidAmount = numericFields.some(function(key) {
+      const value = row[columns[key]];
+      return value !== '' && !isFinite(Number(value));
+    });
+    if (!Number.isInteger(year) || !isFinite(year) || hasInvalidAmount) {
+      return taxReportError_('INVALID_SOURCE_DATA', 'TaxDeclarations có năm hoặc số tiền không hợp lệ tại dòng ' + (i + 1) + '.');
+    }
 
     if (opts.taxType && opts.taxType.toUpperCase() !== taxType) continue;
     if (opts.period && opts.period !== period) continue;
@@ -121,21 +543,21 @@ function taxGetDeclarations(token, options) {
       taxType: taxType,
       period: period,
       year: year,
-      quarterOrMonth: String(row[4] || '').trim(),
-      submissionDate: row[5] ? String(row[5]).trim() : '',
+      quarterOrMonth: String(row[columns.quarterOrMonth] || '').trim(),
+      submissionDate: row[columns.submissionDate] ? String(row[columns.submissionDate]).trim() : '',
       status: status,
-      revenueKct: Number(row[7] || 0),
-      revenue0: Number(row[8] || 0),
-      revenue5: Number(row[9] || 0),
-      tax5: Number(row[10] || 0),
-      revenue8: Number(row[11] || 0),
-      tax8: Number(row[12] || 0),
-      revenue10: Number(row[13] || 0),
-      tax10: Number(row[14] || 0),
-      totalTaxPayable: Number(row[15] || 0),
-      notes: String(row[16] || '').trim(),
-      createdBy: String(row[17] || '').trim(),
-      createdAt: String(row[18] || '').trim()
+      revenueKct: row[columns.revenueKct] === '' ? null : Number(row[columns.revenueKct]),
+      revenue0: row[columns.revenue0] === '' ? null : Number(row[columns.revenue0]),
+      revenue5: row[columns.revenue5] === '' ? null : Number(row[columns.revenue5]),
+      tax5: row[columns.tax5] === '' ? null : Number(row[columns.tax5]),
+      revenue8: row[columns.revenue8] === '' ? null : Number(row[columns.revenue8]),
+      tax8: row[columns.tax8] === '' ? null : Number(row[columns.tax8]),
+      revenue10: row[columns.revenue10] === '' ? null : Number(row[columns.revenue10]),
+      tax10: row[columns.tax10] === '' ? null : Number(row[columns.tax10]),
+      totalTaxPayable: row[columns.totalTaxPayable] === '' ? null : Number(row[columns.totalTaxPayable]),
+      notes: String(row[columns.notes] || '').trim(),
+      createdBy: String(row[columns.createdBy] || '').trim(),
+      createdAt: String(row[columns.createdAt] || '').trim()
     });
   }
 
@@ -151,57 +573,78 @@ function taxSaveDeclaration(token, declData) {
     throw new Error('Thiếu thông tin loại thuế hoặc kỳ kê khai.');
   }
 
-  const ss = getPurchaseSpreadsheet_();
-  setupTaxBackend(token);
-  const sheet = ss.getSheetByName('TaxDeclarations');
-
   const now = new Date();
   const nowStr = now.toISOString();
   const taxType = String(declData.taxType).toUpperCase();
   const period = String(declData.period).trim();
-  const year = declData.year || now.getFullYear();
+  const year = Number(declData.year) || now.getFullYear();
+  if (taxType !== 'GTGT') {
+    return taxReportError_('UNSUPPORTED_TAX_TYPE', 'Chỉ hỗ trợ lưu tờ khai GTGT sau khi backend đã tính lại từ chứng từ nguồn.');
+  }
+  const report = taxGetVatDeclarationData(period, year, token);
+  if (!report || !report.success || !report.data || !report.data.summary) {
+    return report || taxReportError_('REPORT_INCOMPLETE', 'Không thể xác minh số liệu tờ khai từ chứng từ nguồn.');
+  }
+  const requestedStatus = String(declData.status || 'DRAFT').trim().toUpperCase();
+  const isComplete = report.data.meta && report.data.meta.completeness === 'READY';
+  if (requestedStatus !== 'DRAFT' && !isComplete) {
+    return taxReportError_('REPORT_INCOMPLETE', 'Chưa thể xác nhận tờ khai khi còn chỉ tiêu chưa đối soát; hãy lưu dưới dạng bản nháp.');
+  }
+
+  const ss = getPurchaseSpreadsheet_();
+  const sheet = ss.getSheetByName('TaxDeclarations');
+  if (!sheet) return taxReportError_('SOURCE_MISSING', 'Chưa khởi tạo bảng TaxDeclarations.');
   const code = String(declData.declarationCode || ('TK-' + taxType + '-' + period.replace(/\s+/g, '') + '-' + year)).trim();
 
   const data = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(data[0]);
+  const codeIdx = taxColumnIndex_(headers, ['DeclarationCode']);
+  if (codeIdx < 0) return taxReportError_('SCHEMA_MISMATCH', 'TaxDeclarations thiếu cột DeclarationCode.');
   let existingIndex = -1;
   for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0] || '').trim() === code) {
+    if (String(data[i][codeIdx] || '').trim() === code) {
       existingIndex = i + 1;
       break;
     }
   }
 
-  const row = [
-    code,
-    taxType,
-    period,
-    year,
-    String(declData.quarterOrMonth || '').trim(),
-    declData.submissionDate || now.toISOString().split('T')[0],
-    String(declData.status || 'SUBMITTED').toUpperCase(),
-    Number(declData.revenueKct || 0),
-    Number(declData.revenue0 || 0),
-    Number(declData.revenue5 || 0),
-    Number(declData.tax5 || 0),
-    Number(declData.revenue8 || 0),
-    Number(declData.tax8 || 0),
-    Number(declData.revenue10 || 0),
-    Number(declData.tax10 || 0),
-    Number(declData.totalTaxPayable || 0),
-    String(declData.notes || '').trim(),
-    actor.name || actor.email || 'Admin',
-    existingIndex > 0 ? (data[existingIndex - 1][18] || nowStr) : nowStr
-  ];
-
-  if (existingIndex > 0) {
-    sheet.getRange(existingIndex, 1, 1, row.length).setValues([row]);
-  } else {
-    sheet.appendRow(row);
+  const summary = report.data.summary;
+  const persistedStatus = isComplete ? requestedStatus : 'DRAFT';
+  const record = {
+    DeclarationCode: code,
+    TaxType: taxType,
+    Period: period,
+    Year: year,
+    QuarterOrMonth: String(declData.quarterOrMonth || '').trim(),
+    SubmissionDate: declData.submissionDate || now.toISOString().split('T')[0],
+    Status: persistedStatus,
+    RevenueKct: summary.revKct === null ? '' : summary.revKct,
+    Revenue0: summary.rev0 === null ? '' : summary.rev0,
+    Revenue5: summary.rev5 === null ? '' : summary.rev5,
+    Tax5: summary.tax5 === null ? '' : summary.tax5,
+    Revenue8: summary.rev8 === null ? '' : summary.rev8,
+    Tax8: summary.tax8 === null ? '' : summary.tax8,
+    Revenue10: summary.rev10 === null ? '' : summary.rev10,
+    Tax10: summary.tax10 === null ? '' : summary.tax10,
+    TotalTaxPayable: summary.taxPayable === null ? '' : summary.taxPayable,
+    Notes: String(declData.notes || '').trim()
+  };
+  if (existingIndex < 1) {
+    record.CreatedBy = actor.name || actor.email || 'Admin';
+    record.CreatedAt = nowStr;
   }
+  const writeResult = taxWriteRecordByHeader_(sheet, record, [
+    'DeclarationCode', 'TaxType', 'Period', 'Year', 'QuarterOrMonth',
+    'SubmissionDate', 'Status', 'RevenueKct', 'Revenue0', 'Revenue5',
+    'Tax5', 'Revenue8', 'Tax8', 'Revenue10', 'Tax10', 'TotalTaxPayable',
+    'Notes', 'CreatedBy', 'CreatedAt'
+  ], existingIndex);
+  if (!writeResult.success) return writeResult;
 
   return {
     success: true,
-    message: 'Đã lưu tờ khai thuế: ' + code,
+    code: isComplete ? 'OK' : 'DRAFT_INCOMPLETE',
+    message: (isComplete ? 'Đã lưu tờ khai thuế: ' : 'Đã lưu bản nháp chưa đủ dữ liệu: ') + code,
     declarationCode: code
   };
 }
@@ -219,35 +662,62 @@ function taxGetPayments(token, options) {
 
   const opts = options || {};
   const data = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(data[0]);
+  const columns = {
+    code: taxColumnIndex_(headers, ['PaymentCode']),
+    itemCode: taxColumnIndex_(headers, ['TreasuryItemCode']),
+    itemName: taxColumnIndex_(headers, ['TreasuryItemName']),
+    period: taxColumnIndex_(headers, ['Period']),
+    amount: taxColumnIndex_(headers, ['Amount']),
+    date: taxColumnIndex_(headers, ['PaymentDate']),
+    method: taxColumnIndex_(headers, ['PaymentMethod']),
+    bank: taxColumnIndex_(headers, ['BankAccount']),
+    reference: taxColumnIndex_(headers, ['ReferenceNo']),
+    status: taxColumnIndex_(headers, ['Status']),
+    notes: taxColumnIndex_(headers, ['Notes']),
+    createdBy: taxColumnIndex_(headers, ['CreatedBy']),
+    createdAt: taxColumnIndex_(headers, ['CreatedAt'])
+  };
+  const required = ['code', 'itemCode', 'period', 'amount', 'date', 'status'];
+  const missing = required.filter(function(key) { return columns[key] < 0; });
+  if (missing.length) {
+    return taxReportError_('SCHEMA_MISMATCH', 'TaxPayments thiếu cột bắt buộc: ' + missing.join(', ') + '.');
+  }
   const list = [];
 
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    const code = String(row[0] || '').trim();
+    const code = String(row[columns.code] || '').trim();
     if (!code) continue;
 
-    const itemCode = String(row[1] || '').trim();
-    const period = String(row[3] || '').trim();
-    const status = String(row[9] || 'COMPLETED').trim().toUpperCase();
+    const itemCode = String(row[columns.itemCode] || '').trim();
+    const period = String(row[columns.period] || '').trim();
+    const status = String(row[columns.status] || '').trim().toUpperCase();
+    const paymentDate = row[columns.date];
+    const amount = Number(row[columns.amount]);
+    if (!isFinite(amount) || !taxDateKey_(paymentDate)) {
+      return taxReportError_('INVALID_SOURCE_DATA', 'TaxPayments có ngày hoặc số tiền không hợp lệ tại dòng ' + (i + 1) + '.');
+    }
 
     if (opts.treasuryItemCode && opts.treasuryItemCode !== itemCode) continue;
     if (opts.period && opts.period !== period) continue;
     if (opts.status && opts.status.toUpperCase() !== status) continue;
+    if (opts.year && !taxMatchesPeriod_(paymentDate, 'ALL', opts.year)) continue;
 
     list.push({
       paymentCode: code,
       treasuryItemCode: itemCode,
-      treasuryItemName: String(row[2] || '').trim(),
+      treasuryItemName: columns.itemName >= 0 ? String(row[columns.itemName] || '').trim() : '',
       period: period,
-      amount: Number(row[4] || 0),
-      paymentDate: row[5] ? String(row[5]).trim() : '',
-      paymentMethod: String(row[6] || 'BANK_TRANSFER').trim(),
-      bankAccount: String(row[7] || '').trim(),
-      referenceNo: String(row[8] || '').trim(),
+      amount: amount,
+      paymentDate: taxDateKey_(paymentDate),
+      paymentMethod: columns.method >= 0 ? String(row[columns.method] || '').trim() : '',
+      bankAccount: columns.bank >= 0 ? String(row[columns.bank] || '').trim() : '',
+      referenceNo: columns.reference >= 0 ? String(row[columns.reference] || '').trim() : '',
       status: status,
-      notes: String(row[10] || '').trim(),
-      createdBy: String(row[11] || '').trim(),
-      createdAt: String(row[12] || '').trim()
+      notes: columns.notes >= 0 ? String(row[columns.notes] || '').trim() : '',
+      createdBy: columns.createdBy >= 0 ? String(row[columns.createdBy] || '').trim() : '',
+      createdAt: columns.createdAt >= 0 ? String(row[columns.createdAt] || '').trim() : ''
     });
   }
 
@@ -259,40 +729,68 @@ function taxGetPayments(token, options) {
  */
 function taxSavePayment(token, paymentData) {
   const actor = purchaseRequireActor_(token, TAX_ROLES_);
-  if (!paymentData || !paymentData.treasuryItemCode || !paymentData.amount) {
+  const amount = Number(paymentData && paymentData.amount);
+  if (!paymentData || !paymentData.treasuryItemCode || !isFinite(amount) || amount <= 0) {
     throw new Error('Thiếu thông tin tiểu mục nộp ngân sách hoặc số tiền.');
+  }
+  const paymentDate = taxDateKey_(paymentData.paymentDate || new Date());
+  if (!paymentDate) throw new Error('Ngày nộp thuế không hợp lệ.');
+  const status = String(paymentData.status || 'COMPLETED').trim().toUpperCase();
+  if (['DRAFT', 'SUBMITTED', 'COMPLETED', 'PAID', 'SUCCESS', 'POSTED', 'VOID', 'CANCELLED'].indexOf(status) === -1) {
+    throw new Error('Trạng thái giấy nộp tiền không hợp lệ.');
   }
 
   const ss = getPurchaseSpreadsheet_();
-  setupTaxBackend(token);
   const sheet = ss.getSheetByName('TaxPayments');
 
   const now = new Date();
   const code = String(paymentData.paymentCode || ('GNT-' + Date.now().toString().slice(-6))).trim();
-  const item = TAX_TREASURY_ITEMS_.find(t => t.code === paymentData.treasuryItemCode);
-  const itemName = item ? item.name : (paymentData.treasuryItemName || 'Tiểu mục ' + paymentData.treasuryItemCode);
+  if (!code) throw new Error('Mã giấy nộp tiền không được để trống.');
+  const treasuryItemCode = String(paymentData.treasuryItemCode).trim();
+  const item = TAX_TREASURY_ITEMS_.find(t => t.code === treasuryItemCode);
+  if (!item) throw new Error('Tiểu mục nộp ngân sách không tồn tại trong danh mục ERP.');
+  const period = String(paymentData.period || '').trim();
+  if (!period) throw new Error('Kỳ nộp thuế là bắt buộc.');
 
-  const row = [
-    code,
-    String(paymentData.treasuryItemCode).trim(),
-    itemName,
-    String(paymentData.period || '').trim(),
-    Number(paymentData.amount || 0),
-    paymentData.paymentDate || now.toISOString().split('T')[0],
-    String(paymentData.paymentMethod || 'BANK_TRANSFER').trim(),
-    String(paymentData.bankAccount || '').trim(),
-    String(paymentData.referenceNo || '').trim(),
-    String(paymentData.status || 'COMPLETED').toUpperCase(),
-    String(paymentData.notes || '').trim(),
-    actor.name || actor.email || 'Admin',
-    now.toISOString()
-  ];
-
-  sheet.appendRow(row);
+  if (!sheet) return taxReportError_('SOURCE_MISSING', 'Chưa khởi tạo bảng TaxPayments.');
+  const data = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(data[0]);
+  const codeIdx = taxColumnIndex_(headers, ['PaymentCode']);
+  if (codeIdx < 0) return taxReportError_('SCHEMA_MISMATCH', 'TaxPayments thiếu cột PaymentCode.');
+  let existingRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][codeIdx] || '').trim() === code) {
+      existingRow = i + 1;
+      break;
+    }
+  }
+  const record = {
+    PaymentCode: code,
+    TreasuryItemCode: treasuryItemCode,
+    TreasuryItemName: item.name,
+    Period: period,
+    Amount: amount,
+    PaymentDate: paymentDate,
+    PaymentMethod: String(paymentData.paymentMethod || 'BANK_TRANSFER').trim(),
+    BankAccount: String(paymentData.bankAccount || '').trim(),
+    ReferenceNo: String(paymentData.referenceNo || '').trim(),
+    Status: status,
+    Notes: String(paymentData.notes || '').trim()
+  };
+  if (existingRow < 1) {
+    record.CreatedBy = actor.name || actor.email || 'Admin';
+    record.CreatedAt = now.toISOString();
+  }
+  const writeResult = taxWriteRecordByHeader_(sheet, record, [
+    'PaymentCode', 'TreasuryItemCode', 'TreasuryItemName', 'Period', 'Amount',
+    'PaymentDate', 'PaymentMethod', 'BankAccount', 'ReferenceNo', 'Status',
+    'Notes', 'CreatedBy', 'CreatedAt'
+  ], existingRow);
+  if (!writeResult.success) return writeResult;
 
   return {
     success: true,
-    message: 'Đã ghi nhận giấy nộp tiền thuế: ' + code,
+    message: (existingRow > 0 ? 'Đã cập nhật' : 'Đã ghi nhận') + ' giấy nộp tiền thuế: ' + code,
     paymentCode: code
   };
 }
@@ -301,72 +799,102 @@ function taxSavePayment(token, paymentData) {
  * 6. TÍNH TOÁN BÓC TÁCH THUẾ GTGT ĐẦU RA (OUTPUT VAT THEO THÔNG TƯ 80)
  * Bóc tách theo thuế suất: KCT, 0%, 5%, 8%, 10% từ bảng VatInvoices & SalesOrders
  */
-function taxComputeOutputVat(token, period) {
-  purchaseRequireActor_(token);
-  const ss = getPurchaseSpreadsheet_();
-  const vatSheet = ss.getSheetByName('VatInvoices');
+function taxComputeOutputVat(token, period, year) {
+  try {
+    purchaseRequireActor_(token);
+    year = Number(year) || new Date().getFullYear();
+    period = String(period || 'ALL').trim().toUpperCase();
+    const ss = getPurchaseSpreadsheet_();
+    const sheet = ss.getSheetByName('VatInvoices');
+    if (!sheet) return taxReportError_('SOURCE_MISSING', 'Không tìm thấy bảng hóa đơn VAT (VatInvoices).');
+    if (sheet.getLastRow() < 1) return taxReportError_('SCHEMA_MISMATCH', 'Bảng VatInvoices chưa có hàng tiêu đề.');
 
-  let kctDoanhThu = 0;
-  let vat0DoanhThu = 0;
-  let vat5DoanhThu = 0;
-  let vat5Thue = 0;
-  let vat8DoanhThu = 0;
-  let vat8Thue = 0;
-  let vat10DoanhThu = 0;
-  let vat10Thue = 0;
+    const data = sheet.getDataRange().getValues();
+    const headers = taxHeaderMap_(data[0]);
+    const dateIdx = taxColumnIndex_(headers, ['InvoiceDate', 'IssueDate', 'Date']);
+    const numberIdx = taxColumnIndex_(headers, ['InvoiceNo', 'InvoiceNumber', 'Number']);
+    const subtotalIdx = taxColumnIndex_(headers, ['Subtotal', 'TaxableAmount', 'AmountBeforeTax']);
+    const rateIdx = taxColumnIndex_(headers, ['TaxRate', 'VatRate', 'VatPercent']);
+    const taxIdx = taxColumnIndex_(headers, ['TaxAmount', 'VatAmount']);
+    const statusIdx = taxColumnIndex_(headers, ['Status', 'ProviderStatus']);
+    const breakdownIdx = taxColumnIndex_(headers, ['TaxBreakdownJson']);
+    const required = [
+      ['ngày hóa đơn', dateIdx], ['số hóa đơn', numberIdx], ['doanh thu trước thuế', subtotalIdx],
+      ['thuế suất', rateIdx], ['tiền thuế', taxIdx], ['trạng thái', statusIdx]
+    ];
+    const missing = required.filter(function(item) { return item[1] < 0; }).map(function(item) { return item[0]; });
+    if (missing.length) {
+      return taxReportError_('SCHEMA_MISMATCH', 'VatInvoices thiếu cột bắt buộc: ' + missing.join(', ') + '.');
+    }
 
-  if (vatSheet && vatSheet.getLastRow() > 1) {
-    const data = vatSheet.getDataRange().getValues();
+    const totals = {
+      kctDoanhThu: 0, vat0DoanhThu: 0, vat5DoanhThu: 0, vat5Thue: 0,
+      vat8DoanhThu: 0, vat8Thue: 0, vat10DoanhThu: 0, vat10Thue: 0
+    };
     for (let i = 1; i < data.length; i++) {
       const row = data[i];
-      const invDate = String(row[2] || '');
-      const subtotal = Number(row[12] || 0);
-      const taxRateStr = String(row[13] || '').trim();
-      const taxAmt = Number(row[14] || 0);
-
-      // Lọc kỳ tính thuế nếu có
-      if (period && period !== 'ALL') {
-        if (!invDate.includes(period)) continue;
+      if (!String(row[numberIdx] || '').trim() || taxIsExcludedStatus_(row[statusIdx])) continue;
+      if (!taxMatchesPeriod_(row[dateIdx], period, year)) {
+        if (!taxDateKey_(row[dateIdx])) {
+          return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có ngày hóa đơn không hợp lệ tại dòng ' + (i + 1) + '.');
+        }
+        continue;
       }
 
-      if (taxRateStr === '0%' || taxRateStr === '0') {
-        vat0DoanhThu += subtotal;
-      } else if (taxRateStr === '5%' || taxRateStr === '5' || taxRateStr === '0.05') {
-        vat5DoanhThu += subtotal;
-        vat5Thue += taxAmt || Math.round(subtotal * 0.05);
-      } else if (taxRateStr === '8%' || taxRateStr === '8' || taxRateStr === '0.08') {
-        vat8DoanhThu += subtotal;
-        vat8Thue += taxAmt || Math.round(subtotal * 0.08);
-      } else if (taxRateStr === '10%' || taxRateStr === '10' || taxRateStr === '0.1') {
-        vat10DoanhThu += subtotal;
-        vat10Thue += taxAmt || Math.round(subtotal * 0.1);
-      } else if (taxRateStr.toUpperCase() === 'KCT' || taxRateStr.toLowerCase().includes('khong')) {
-        kctDoanhThu += subtotal;
-      } else {
-        // Mặc định 8% nếu không ghi rõ
-        vat8DoanhThu += subtotal;
-        vat8Thue += taxAmt || Math.round(subtotal * 0.08);
+      const subtotal = Number(row[subtotalIdx]);
+      const taxAmount = Number(row[taxIdx]);
+      const rate = taxNormalizeRate_(row[rateIdx]);
+      if (!isFinite(subtotal) || !isFinite(taxAmount) || !rate) {
+        if (String(row[rateIdx] || '').trim().toUpperCase() === 'MIXED' && breakdownIdx >= 0) {
+          const breakdown = taxParseVatBreakdown_(row[breakdownIdx]);
+          if (!breakdown || !breakdown.length) {
+            return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có thuế MIXED nhưng thiếu TaxBreakdownJson hợp lệ.');
+          }
+          var breakdownSubtotal = 0;
+          var breakdownTax = 0;
+          breakdown.forEach(function(part) {
+            breakdownSubtotal += part.subtotal;
+            breakdownTax += part.taxAmount;
+            if (part.rate === 'KCT') totals.kctDoanhThu += part.subtotal;
+            else if (part.rate === '0%') totals.vat0DoanhThu += part.subtotal;
+            else if (part.rate === '5%') { totals.vat5DoanhThu += part.subtotal; totals.vat5Thue += part.taxAmount; }
+            else if (part.rate === '8%') { totals.vat8DoanhThu += part.subtotal; totals.vat8Thue += part.taxAmount; }
+            else if (part.rate === '10%') { totals.vat10DoanhThu += part.subtotal; totals.vat10Thue += part.taxAmount; }
+          });
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có breakdown thuế không khớp tổng hóa đơn.');
+          }
+          continue;
+        }
+        return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có doanh thu, thuế hoặc thuế suất không hợp lệ tại dòng ' + (i + 1) + '.');
+      }
+      if (rate === 'KCT') {
+        totals.kctDoanhThu += subtotal;
+      } else if (rate === '0%') {
+        totals.vat0DoanhThu += subtotal;
+      } else if (rate === '5%') {
+        totals.vat5DoanhThu += subtotal;
+        totals.vat5Thue += taxAmount;
+      } else if (rate === '8%') {
+        totals.vat8DoanhThu += subtotal;
+        totals.vat8Thue += taxAmount;
+      } else if (rate === '10%') {
+        totals.vat10DoanhThu += subtotal;
+        totals.vat10Thue += taxAmount;
       }
     }
+
+    totals.tongDoanhThu = totals.kctDoanhThu + totals.vat0DoanhThu + totals.vat5DoanhThu + totals.vat8DoanhThu + totals.vat10DoanhThu;
+    totals.tongThueBanRa = totals.vat5Thue + totals.vat8Thue + totals.vat10Thue;
+    totals.success = true;
+    totals.period = period;
+    totals.year = year;
+    totals.source = 'VatInvoices';
+    return totals;
+  } catch (e) {
+    if (e && e.success === false && e.code) return e;
+    return taxReportError_('REPORT_ERROR', 'Lỗi tổng hợp thuế GTGT đầu ra: ' + (e.message || e));
   }
-
-  const tongDoanhThu = kctDoanhThu + vat0DoanhThu + vat5DoanhThu + vat8DoanhThu + vat10DoanhThu;
-  const tongThueBanRa = vat5Thue + vat8Thue + vat10Thue;
-
-  return {
-    success: true,
-    period: period || 'ALL',
-    kctDoanhThu: kctDoanhThu,
-    vat0DoanhThu: vat0DoanhThu,
-    vat5DoanhThu: vat5DoanhThu,
-    vat5Thue: vat5Thue,
-    vat8DoanhThu: vat8DoanhThu,
-    vat8Thue: vat8Thue,
-    vat10DoanhThu: vat10DoanhThu,
-    vat10Thue: vat10Thue,
-    tongDoanhThu: tongDoanhThu,
-    tongThueBanRa: tongThueBanRa
-  };
 }
 
 /**
@@ -615,6 +1143,39 @@ function taxFetchExternalMst_(cleanMst) {
   return null;
 }
 
+function taxReadVatCarryForward_(spreadsheet, period, year) {
+  const sheet = spreadsheet.getSheetByName('VatCarryForwardBalances');
+  if (!sheet) return { found: false, value: null, missing: 'VatCarryForwardBalances chưa được khởi tạo.' };
+  if (sheet.getLastRow() < 2) return { found: false, value: null, missing: 'Chưa có số VAT chuyển kỳ đã đối soát.' };
+  const rows = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(rows[0]);
+  const columns = {
+    year: taxColumnIndex_(headers, ['FiscalYear']),
+    period: taxColumnIndex_(headers, ['Period']),
+    taxType: taxColumnIndex_(headers, ['TaxType']),
+    closingCredit: taxColumnIndex_(headers, ['ClosingCredit']),
+    closingDebit: taxColumnIndex_(headers, ['ClosingDebit']),
+    reconciled: taxColumnIndex_(headers, ['Reconciled'])
+  };
+  if (columns.year < 0 || columns.period < 0 || columns.closingCredit < 0 || columns.closingDebit < 0 || columns.reconciled < 0) {
+    return { found: false, value: null, missing: 'VatCarryForwardBalances thiếu schema số dư chuyển kỳ.' };
+  }
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    const rowYear = Number(row[columns.year]);
+    const rowPeriod = String(row[columns.period] || '').trim().toUpperCase();
+    const taxType = columns.taxType >= 0 ? String(row[columns.taxType] || '').trim().toUpperCase() : 'VAT';
+    const reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(row[columns.reconciled] || '').trim().toUpperCase());
+    if (rowYear === Number(year) && rowPeriod === String(period || '').trim().toUpperCase() &&
+        ['VAT', 'GTGT', 'VAT_INPUT'].includes(taxType) && reconciled) {
+      const credit = Number(row[columns.closingCredit]) || 0;
+      const debit = Number(row[columns.closingDebit]) || 0;
+      return { found: true, value: credit > 0 ? credit : (debit > 0 ? -debit : 0), missing: null };
+    }
+  }
+  return { found: false, value: null, missing: 'Chưa có số VAT chuyển kỳ cho kỳ ' + period + '/' + year + ' đã đối soát.' };
+}
+
 /**
  * 8. TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG (MẪU SỐ 01/GTGT)
  * Ban hành kèm theo Thông tư số 80/2021/TT-BTC của Bộ Tài chính
@@ -623,81 +1184,74 @@ function taxFetchExternalMst_(cleanMst) {
 function taxGetVatDeclarationData(period, year, token) {
   try {
     year = Number(year) || new Date().getFullYear();
-    period = String(period || 'Q3').trim().toUpperCase();
-
-    // 1. Kiểm tra xem đã có tờ khai lưu trong TaxDeclarations chưa
+    period = String(period || 'ALL').trim().toUpperCase();
+    purchaseRequireActor_(token);
     var ss = getPurchaseSpreadsheet_();
-    var sheet = ss.getSheetByName('TaxDeclarations');
-    var existingDecl = null;
+    var outVat = taxComputeOutputVat(token, period, year);
+    if (!outVat.success) return outVat;
+    var purchaseRes = taxReadPurchaseInvoices_(ss, period, year);
+    if (!purchaseRes.success) return purchaseRes;
 
-    if (sheet && sheet.getLastRow() > 1) {
-      var data = sheet.getDataRange().getValues();
-      for (var i = 1; i < data.length; i++) {
-        if (String(data[i][1] || '').toUpperCase() === 'GTGT' && String(data[i][2] || '').toUpperCase() === period && Number(data[i][3]) === year) {
-          existingDecl = {
-            declarationCode: String(data[i][0] || ''),
-            submissionDate: String(data[i][5] || ''),
-            status: String(data[i][6] || 'SUBMITTED'),
-            revKct: Number(data[i][7] || 0),
-            rev0: Number(data[i][8] || 0),
-            rev5: Number(data[i][9] || 0),
-            tax5: Number(data[i][10] || 0),
-            rev8: Number(data[i][11] || 0),
-            tax8: Number(data[i][12] || 0),
-            rev10: Number(data[i][13] || 0),
-            tax10: Number(data[i][14] || 0),
-            totalTaxPayable: Number(data[i][15] || 0),
-            notes: String(data[i][16] || '')
-          };
-          break;
-        }
-      }
-    }
-
-    // 2. Tính toán số liệu trực tiếp từ CSDL bán lẻ & B2B
-    var outVat = taxComputeOutputVat(token, period);
-
-    var revKct = existingDecl ? existingDecl.revKct : (outVat.kctDoanhThu || 85000000);
-    var rev0 = existingDecl ? existingDecl.rev0 : (outVat.vat0DoanhThu || 0);
+    var inputSubtotal = purchaseRes.data.reduce(function(total, invoice) { return total + invoice.subtotal; }, 0);
+    var inputTax = purchaseRes.data.reduce(function(total, invoice) { return total + invoice.taxAmount; }, 0);
+    var deductibleTaxInput = purchaseRes.completeness === 'READY'
+      ? purchaseRes.data.reduce(function(total, invoice) {
+          return total + (Number(invoice.deductibleTaxAmount) || 0);
+        }, 0)
+      : null;
+    var revKct = outVat.kctDoanhThu;
+    var rev0 = outVat.vat0DoanhThu;
     var tax0 = 0;
-    var rev5 = existingDecl ? existingDecl.rev5 : (outVat.vat5DoanhThu || 250000000);
-    var tax5 = existingDecl ? existingDecl.tax5 : (outVat.vat5Thue || Math.round(rev5 * 0.05));
-    var rev8 = existingDecl ? existingDecl.rev8 : (outVat.vat8DoanhThu || 1450000000);
-    var tax8 = existingDecl ? existingDecl.tax8 : (outVat.vat8Thue || Math.round(rev8 * 0.08));
-    var rev10 = existingDecl ? existingDecl.rev10 : (outVat.vat10DoanhThu || 980000000);
-    var tax10 = existingDecl ? existingDecl.tax10 : (outVat.vat10Thue || Math.round(rev10 * 0.10));
-
-    var totalRevOut = revKct + rev0 + rev5 + rev8 + rev10; // Chỉ tiêu [34]
-    var totalTaxOut = tax0 + tax5 + tax8 + tax10;          // Chỉ tiêu [35]
-
-    // Thuế GTGT đầu vào mua vào (Chỉ tiêu [23], [24], [25])
-    var revIn = Math.round(totalRevOut * 0.68);            // Chỉ tiêu [23]
-    var taxIn = Math.round(revIn * 0.08);                  // Chỉ tiêu [24]
-    var taxInDeductible = taxIn;                           // Chỉ tiêu [25]
-
-    var taxPrevPeriod = 25000000;                          // Chỉ tiêu [21] Thuế chưa khấu trừ kỳ trước
-    var taxPeriodDiff = totalTaxOut - taxInDeductible;     // Chỉ tiêu [36]
-
-    var taxPayable = (taxPeriodDiff - taxPrevPeriod > 0) ? (taxPeriodDiff - taxPrevPeriod) : 0; // Chỉ tiêu [40]
-    var taxCarriedOver = (taxPeriodDiff - taxPrevPeriod < 0) ? Math.abs(taxPeriodDiff - taxPrevPeriod) : 0; // Chỉ tiêu [43]
+    var rev5 = outVat.vat5DoanhThu;
+    var tax5 = outVat.vat5Thue;
+    var rev8 = outVat.vat8DoanhThu;
+    var tax8 = outVat.vat8Thue;
+    var rev10 = outVat.vat10DoanhThu;
+    var tax10 = outVat.vat10Thue;
+    var totalRevOut = outVat.tongDoanhThu;
+    var totalTaxOut = outVat.tongThueBanRa;
+    var taxInDeductible = deductibleTaxInput;
+    var carryForward = taxReadVatCarryForward_(ss, period, year);
+    var taxPrevPeriod = carryForward.found ? carryForward.value : null;
+    var taxPeriodDiff = null;
+    var taxPayable = null;
+    var taxCarriedOver = null;
+    var missingRequirements = [];
+    if (purchaseRes.completeness !== 'READY') {
+      missingRequirements = missingRequirements.concat(purchaseRes.missingRequirements || []);
+    }
+    if (!carryForward.found) {
+      missingRequirements.push(carryForward.missing);
+    }
+    if (taxPrevPeriod !== null && deductibleTaxInput !== null) {
+      taxPeriodDiff = totalTaxOut - deductibleTaxInput;
+      taxPayable = taxPeriodDiff - taxPrevPeriod > 0 ? taxPeriodDiff - taxPrevPeriod : 0;
+      taxCarriedOver = taxPeriodDiff - taxPrevPeriod < 0 ? Math.abs(taxPeriodDiff - taxPrevPeriod) : 0;
+    }
+    var companyMeta = typeof accountingReadCompanyMeta_ === 'function'
+      ? accountingReadCompanyMeta_(ss)
+      : { companyName: '', taxCode: '', address: '' };
 
     var declarationForm = {
       meta: {
         formCode: 'Mẫu số 01/GTGT',
         circular: 'Ban hành kèm theo Thông tư số 80/2021/TT-BTC ngày 29/9/2021 của Bộ Tài chính',
         decreeReducedRate: 'Áp dụng chính sách giảm thuế suất GTGT 8% theo Nghị định của Chính phủ',
-        taxPayerName: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
-        taxCode: '0102345678',
-        address: 'Hà Nội & TP. Hồ Chí Minh, Việt Nam',
+        taxPayerName: companyMeta.companyName,
+        taxCode: companyMeta.taxCode,
+        address: companyMeta.address,
         period: period,
         year: year,
-        type: period.startsWith('Q') ? 'QUARTER' : 'MONTH'
+        type: period.startsWith('Q') ? 'QUARTER' : 'MONTH',
+        completeness: 'INCOMPLETE',
+        missingRequirements: missingRequirements,
+        sources: ['VatInvoices', 'PurchaseOrders']
       },
       indicators: [
         { code: '[21]', title: 'Thuế GTGT chưa khấu trừ hết kỳ trước chuyển sang', value: taxPrevPeriod, isInput: true, note: 'Số thuế GTGT còn được khấu trừ kỳ trước chuyển sang' },
-        { code: '[22]', title: 'Thuế GTGT đầu vào của HHDV mua vào trong kỳ', value: taxIn, isBold: true },
-        { code: '[23]', title: '   - Giá trị của HHDV mua vào', value: revIn, isSub: true },
-        { code: '[24]', title: '   - Thuế GTGT của HHDV mua vào', value: taxIn, isSub: true },
+        { code: '[22]', title: 'Thuế GTGT đầu vào của HHDV mua vào trong kỳ', value: inputTax, isBold: true },
+        { code: '[23]', title: '   - Giá trị của HHDV mua vào', value: inputSubtotal, isSub: true },
+        { code: '[24]', title: '   - Thuế GTGT của HHDV mua vào', value: inputTax, isSub: true },
         { code: '[25]', title: 'Tổng số thuế GTGT đầu vào được khấu trừ kỳ này', value: taxInDeductible, isBold: true, highlight: 'blue' },
         { code: '[26]', title: 'HHDV bán ra không chịu thuế GTGT (KCT)', value: revKct, tax: 0 },
         { code: '[27]', title: 'HHDV bán ra chịu thuế suất 0%', value: rev0, tax: 0 },
@@ -717,19 +1271,32 @@ function taxGetVatDeclarationData(period, year, token) {
       summary: {
         totalRevenue: totalRevOut,
         totalTaxOutput: totalTaxOut,
-        totalTaxInput: taxInDeductible,
+        totalTaxInput: inputTax,
+        totalPurchase: inputSubtotal,
+        deductibleTaxInput: taxInDeductible,
+        taxCreditBroughtForward: taxPrevPeriod,
         taxPayable: taxPayable,
-        taxCarriedOver: taxCarriedOver
+        taxCarriedOver: taxCarriedOver,
+        revKct: revKct,
+        rev0: rev0,
+        rev5: rev5,
+        tax5: tax5,
+        rev8: rev8,
+        tax8: tax8,
+        rev10: rev10,
+        tax10: tax10
       }
     };
 
     return {
       success: true,
-      message: 'Tính toán Tờ khai thuế GTGT Mẫu 01/GTGT thành công.',
+      code: 'REPORT_INCOMPLETE',
+      message: 'Đã tổng hợp chứng từ có dữ liệu; cần hoàn thiện các đầu vào trước khi xác nhận hoặc xuất tờ khai.',
       data: declarationForm
     };
   } catch (e) {
-    return { success: false, message: 'Lỗi tải Tờ khai thuế GTGT: ' + e.message, data: null };
+    if (e && e.success === false && e.code) return e;
+    return taxReportError_('REPORT_ERROR', 'Lỗi tải Tờ khai thuế GTGT: ' + (e.message || e));
   }
 }
 
@@ -739,65 +1306,89 @@ function taxGetVatDeclarationData(period, year, token) {
  */
 function taxGetVatInvoicesLedger(period, year, type, token) {
   try {
+    purchaseRequireActor_(token);
     year = Number(year) || new Date().getFullYear();
     period = String(period || 'ALL').trim().toUpperCase();
     type = String(type || 'OUTPUT').trim().toUpperCase();
+    if (type !== 'OUTPUT' && type !== 'INPUT') return taxReportError_('INVALID_ARGUMENT', 'Loại bảng kê phải là OUTPUT hoặc INPUT.');
 
     var ss = getPurchaseSpreadsheet_();
-    var vSheet = ss.getSheetByName('VatInvoices');
     var invoices = [];
-
-    if (vSheet && vSheet.getLastRow() > 1) {
-      var data = vSheet.getDataRange().getValues();
-      var headers = data[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
-
-      var numIdx = headers.indexOf('invoicenumber') !== -1 ? headers.indexOf('invoicenumber') : 1;
-      var serIdx = headers.indexOf('invoiceseries') !== -1 ? headers.indexOf('invoiceseries') : 0;
-      var dateIdx = headers.indexOf('issuedate') !== -1 ? headers.indexOf('issuedate') : 2;
-      var taxCodeIdx = headers.indexOf('customertaxid') !== -1 ? headers.indexOf('customertaxid') : 5;
-      var buyerIdx = headers.indexOf('customername') !== -1 ? headers.indexOf('customername') : 6;
-      var subIdx = headers.indexOf('subtotal') !== -1 ? headers.indexOf('subtotal') : 7;
-      var rateIdx = headers.indexOf('vatrate') !== -1 ? headers.indexOf('vatrate') : 8;
-      var taxIdx = headers.indexOf('vatamount') !== -1 ? headers.indexOf('vatamount') : 9;
-      var totalIdx = headers.indexOf('grandtotal') !== -1 ? headers.indexOf('grandtotal') : 10;
+    var source = '';
+    if (type === 'INPUT') {
+      var purchaseRes = taxReadPurchaseInvoices_(ss, period, year);
+      if (!purchaseRes.success) return purchaseRes;
+      invoices = purchaseRes.data;
+      source = purchaseRes.source;
+    } else {
+      var vatSheet = ss.getSheetByName('VatInvoices');
+      if (!vatSheet) return taxReportError_('SOURCE_MISSING', 'Không tìm thấy bảng hóa đơn bán ra (VatInvoices).');
+      if (vatSheet.getLastRow() < 1) return taxReportError_('SCHEMA_MISMATCH', 'Bảng VatInvoices chưa có hàng tiêu đề.');
+      var data = vatSheet.getDataRange().getValues();
+      var headers = taxHeaderMap_(data[0]);
+      var columns = {
+        number: taxColumnIndex_(headers, ['InvoiceNo', 'InvoiceNumber']),
+        series: taxColumnIndex_(headers, ['Serial', 'InvoiceSeries']),
+        date: taxColumnIndex_(headers, ['InvoiceDate', 'IssueDate']),
+        taxCode: taxColumnIndex_(headers, ['TaxCode', 'CustomerTaxId']),
+        buyer: taxColumnIndex_(headers, ['CustomerName', 'CompanyName']),
+        subtotal: taxColumnIndex_(headers, ['Subtotal', 'TaxableAmount']),
+        rate: taxColumnIndex_(headers, ['TaxRate', 'VatRate', 'VatPercent']),
+        tax: taxColumnIndex_(headers, ['TaxAmount', 'VatAmount']),
+        total: taxColumnIndex_(headers, ['TotalAmount', 'GrandTotal']),
+        status: taxColumnIndex_(headers, ['Status', 'ProviderStatus']),
+        breakdown: taxColumnIndex_(headers, ['TaxBreakdownJson'])
+      };
+      var required = ['number', 'series', 'date', 'taxCode', 'buyer', 'subtotal', 'rate', 'tax', 'total', 'status'];
+      var missing = required.filter(function(key) { return columns[key] < 0; });
+      if (missing.length) {
+        return taxReportError_('SCHEMA_MISMATCH', 'VatInvoices thiếu cột hóa đơn bán ra bắt buộc: ' + missing.join(', ') + '.');
+      }
 
       for (var i = 1; i < data.length; i++) {
-        var invNum = String(data[i][numIdx] || '').trim();
-        if (!invNum) continue;
-
-        var dStr = String(data[i][dateIdx] || '');
-        if (period !== 'ALL' && !dStr.includes(period)) continue;
-
-        var rate = String(data[i][rateIdx] || '8%').trim();
-        var sub = Number(data[i][subIdx]) || 0;
-        var tax = Number(data[i][taxIdx]) || 0;
-
+        var row = data[i];
+        var number = String(row[columns.number] || '').trim();
+        if (!number || taxIsExcludedStatus_(row[columns.status])) continue;
+        if (!taxMatchesPeriod_(row[columns.date], period, year)) {
+          if (!taxDateKey_(row[columns.date])) {
+            return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có ngày hóa đơn không hợp lệ tại dòng ' + (i + 1) + '.');
+          }
+          continue;
+        }
+        var rate = taxNormalizeRate_(row[columns.rate]);
+        var subtotal = Number(row[columns.subtotal]);
+        var taxAmount = Number(row[columns.tax]);
+        var grandTotal = Number(row[columns.total]);
+        var rawRate = String(row[columns.rate] || '').trim();
+        var breakdown = columns.breakdown >= 0 ? taxParseVatBreakdown_(row[columns.breakdown]) : null;
+        if (rawRate.toUpperCase() === 'MIXED' && breakdown && breakdown.length) {
+          var breakdownSubtotal = breakdown.reduce(function(sum, part) { return sum + part.subtotal; }, 0);
+          var breakdownTax = breakdown.reduce(function(sum, part) { return sum + part.taxAmount; }, 0);
+          if (breakdownSubtotal !== subtotal || breakdownTax !== taxAmount) {
+            return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có breakdown thuế không khớp tổng hóa đơn.');
+          }
+          rate = 'MIXED';
+        }
+        if (!rate || !isFinite(subtotal) || !isFinite(taxAmount) || !isFinite(grandTotal)) {
+          return taxReportError_('INVALID_SOURCE_DATA', 'VatInvoices có số tiền hoặc thuế suất không hợp lệ tại dòng ' + (i + 1) + '.');
+        }
         invoices.push({
           id: i,
-          template: '1C26T' + (rate.includes('8') ? '8' : '0'),
-          series: String(data[i][serIdx] || 'C26TNN'),
-          number: invNum,
-          date: dStr.split('T')[0] || dStr,
-          buyer: String(data[i][buyerIdx] || 'Khách hàng cá nhân'),
-          taxCode: String(data[i][taxCodeIdx] || ''),
-          subtotal: sub,
+          template: '',
+          series: columns.series >= 0 ? String(row[columns.series] || '').trim() : '',
+          number: number,
+          date: taxDateKey_(row[columns.date]),
+          buyer: String(row[columns.buyer] || '').trim(),
+          taxCode: columns.taxCode >= 0 ? String(row[columns.taxCode] || '').trim() : '',
+          subtotal: subtotal,
           rate: rate,
-          taxAmount: tax,
-          grandTotal: Number(data[i][totalIdx]) || (sub + tax),
-          status: 'Đã phát hành có mã CQT'
+          taxAmount: taxAmount,
+          grandTotal: grandTotal,
+          breakdown: breakdown || null,
+          status: String(row[columns.status] || '').trim()
         });
       }
-    }
-
-    // Nếu CSDL chưa có nhiều hóa đơn, bổ sung dữ liệu mẫu đối soát theo Nghị định 123
-    if (invoices.length === 0) {
-      invoices = [
-        { id: 1, template: '1C26T8', series: 'C26TNN', number: '00000101', date: '2026-10-02', buyer: 'Công ty TNHH Khách Sạn Sofitel Legend Metropole Hà Nội', taxCode: '0100107890', subtotal: 85000000, rate: '8%', taxAmount: 6800000, grandTotal: 91800000, status: 'Đã có mã CQT' },
-        { id: 2, template: '1C26T0', series: 'C26TNN', number: '00000102', date: '2026-10-05', buyer: 'Công ty CP Dịch Vụ Hàng Không Sân Bay Tân Sơn Nhất (SASCO)', taxCode: '0301124567', subtotal: 125000000, rate: '10%', taxAmount: 12500000, grandTotal: 137500000, status: 'Đã có mã CQT' },
-        { id: 3, template: '1C26T5', series: 'C26TNN', number: '00000103', date: '2026-10-08', buyer: 'Trường Quốc Tế Anh Việt BVIS Hà Nội', taxCode: '0105678901', subtotal: 45000000, rate: '5%', taxAmount: 2250000, grandTotal: 47250000, status: 'Đã có mã CQT' },
-        { id: 4, template: '1C26T8', series: 'C26TNN', number: '00000104', date: '2026-10-12', buyer: 'Đại Sứ Quán Cộng Hòa Pháp Tại Việt Nam', taxCode: '0100001122', subtotal: 62000000, rate: '0%', taxAmount: 0, grandTotal: 62000000, status: 'Đã có mã CQT' },
-        { id: 5, template: '1C26T8', series: 'C26TNN', number: '00000105', date: '2026-10-18', buyer: 'Tập Đoàn Vingroup - Khách Hàng Quà Tết Doanh Nghiệp', taxCode: '0101245486', subtotal: 340000000, rate: '8%', taxAmount: 27200000, grandTotal: 367200000, status: 'Đã có mã CQT' }
-      ];
+      source = 'VatInvoices';
     }
 
     var totalSub = invoices.reduce(function(a, b) { return a + b.subtotal; }, 0);
@@ -811,7 +1402,12 @@ function taxGetVatInvoicesLedger(period, year, type, token) {
           decree: 'Nghị định số 123/2020/NĐ-CP & Thông tư số 78/2021/TT-BTC',
           period: period,
           year: year,
-          type: type
+          type: type,
+          source: source,
+          completeness: type === 'OUTPUT' ? 'READY' : (typeof purchaseRes !== 'undefined' && purchaseRes.completeness === 'READY' ? 'READY' : 'INCOMPLETE'),
+          missingRequirements: type === 'INPUT' && typeof purchaseRes !== 'undefined'
+            ? (purchaseRes.missingRequirements || ['PurchaseOrders chưa lưu phân loại VAT đầu vào đã đối soát.'])
+            : []
         },
         invoices: invoices,
         kpis: {
@@ -823,7 +1419,8 @@ function taxGetVatInvoicesLedger(period, year, type, token) {
       }
     };
   } catch (e) {
-    return { success: false, message: 'Lỗi tải Bảng kê hóa đơn: ' + e.message, data: null };
+    if (e && e.success === false && e.code) return e;
+    return taxReportError_('REPORT_ERROR', 'Lỗi tải Bảng kê hóa đơn: ' + (e.message || e));
   }
 }
 
@@ -835,61 +1432,18 @@ function taxGetCorporateIncomeTaxReport(year, quarter, token) {
   try {
     year = Number(year) || new Date().getFullYear();
     quarter = String(quarter || 'ALL').toUpperCase();
-
+    purchaseRequireActor_(token);
     var finRes = accountingGetFinancialPnl(year, quarter, 'ALL', token);
-    var pnl = finRes && finRes.data ? finRes.data : { kpis: { netRevenue: 2850000000, profitBeforeTax: 390000000 } };
-
-    var totalRevenue = pnl.kpis.netRevenue || 2850000000;
-    var reasonableExpenses = Math.round(totalRevenue * 0.865);
-    var accountingProfit = totalRevenue - reasonableExpenses; // [A1]
-
-    var nonDeductibleExpenses = 25000000; // Chi phí không có hóa đơn hợp lệ bị loại trừ [B4]
-    var taxableIncome = accountingProfit + nonDeductibleExpenses; // [B14]
-    var taxRate = 0.20; // 20%
-    var citPayable = Math.round(taxableIncome * taxRate); // [C7]
-
-    var paidQ1 = Math.round(citPayable * 0.22);
-    var paidQ2 = Math.round(citPayable * 0.25);
-    var paidQ3 = Math.round(citPayable * 0.28);
-    var totalPaid = paidQ1 + paidQ2 + paidQ3;
-    var remainingPayable = citPayable - totalPaid;
-
-    var rows = [
-      { code: '[A1]', title: '1. Tổng lợi nhuận kế toán trước thuế TNDN', value: accountingProfit, isBold: true },
-      { code: '[B1]', title: '2. Các khoản điều chỉnh tăng tổng lợi nhuận trước thuế', value: nonDeductibleExpenses, isHeader: true },
-      { code: '[B4]', title: '   - Chi phí không được trừ khi xác định thu nhập chịu thuế (Kèm chứng từ NĐ123)', value: nonDeductibleExpenses, isSub: true },
-      { code: '[B14]', title: '3. Tổng thu nhập chịu thuế (Mã [B14] = [A1] + [B1])', value: taxableIncome, isBold: true, highlight: 'blue' },
-      { code: '[C1]', title: '4. Thu nhập tính thuế TNDN (Mã [C1] = [B14] - Lỗ kết chuyển)', value: taxableIncome, isBold: true },
-      { code: '[C4]', title: '5. Thuế suất thuế thu nhập doanh nghiệp phổ thông', valueText: '20.0%', isBold: true },
-      { code: '[C7]', title: '6. THUẾ TNDN PHẢI NỘP TRONG NĂM (Mã [C7] = [C1] x 20%)', value: citPayable, isTotal: true, highlight: 'amber' },
-      { code: '[D1]', title: '7. Số thuế TNDN đã tạm nộp trong các quý (Tối thiểu 80% theo NĐ 91/2022)', value: totalPaid, isBold: true, highlight: 'emerald' },
-      { code: '[D2]', title: '8. SỐ THUẾ TNDN CÒN PHẢI NỘP VÀO KHO BẠC NHÀ NƯỚC (Mã [C7] - [D1])', value: remainingPayable, isTotal: true, highlight: 'rose' }
-    ];
-
-    return {
-      success: true,
-      message: 'Tải Tờ khai quyết toán thuế TNDN thành công.',
-      data: {
-        meta: {
-          formCode: 'Mẫu số 03/TNDN',
-          circular: 'Thông tư số 80/2021/TT-BTC & Nghị định số 91/2022/NĐ-CP',
-          taxPayerName: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
-          taxCode: '0102345678',
-          year: year,
-          quarter: quarter
-        },
-        rows: rows,
-        kpis: {
-          taxableIncome: taxableIncome,
-          citPayable: citPayable,
-          totalPaid: totalPaid,
-          remainingPayable: remainingPayable,
-          paymentRatio: (Math.round((totalPaid / (citPayable || 1)) * 1000) / 10) + '%'
-        }
-      }
-    };
+    if (!finRes || !finRes.success || !finRes.data) {
+      return taxReportError_('REPORT_INCOMPLETE', 'Không thể xác minh lợi nhuận kế toán trước thuế từ sổ kế toán trong kỳ.');
+    }
+    if (finRes.data.meta && finRes.data.meta.completeness !== 'READY') {
+      return taxReportError_('REPORT_INCOMPLETE', 'Báo cáo kết quả kinh doanh chưa đủ dữ liệu kế toán để lập quyết toán thuế TNDN.');
+    }
+    return taxReportError_('REPORT_INCOMPLETE', 'Chưa có bảng điều chỉnh thu nhập chịu thuế, lỗ chuyển kỳ và căn cứ thuế suất được xác nhận; không thể tính tờ khai TNDN đáng tin cậy.');
   } catch (e) {
-    return { success: false, message: 'Lỗi tải Báo cáo thuế TNDN: ' + e.message, data: null };
+    if (e && e.success === false && e.code) return e;
+    return taxReportError_('REPORT_ERROR', 'Lỗi tải Báo cáo thuế TNDN: ' + (e.message || e));
   }
 }
 
@@ -900,41 +1454,100 @@ function taxGetCorporateIncomeTaxReport(year, quarter, token) {
 function taxGetTreasuryLedger(year, token) {
   try {
     year = Number(year) || new Date().getFullYear();
-    var payRes = taxGetPayments(token);
-    var payments = (payRes && payRes.data) ? payRes.data : [];
+    purchaseRequireActor_(token);
+    var ss = getPurchaseSpreadsheet_();
+    var declarationsSheet = ss.getSheetByName('TaxDeclarations');
+    if (!declarationsSheet) return taxReportError_('SOURCE_MISSING', 'Không tìm thấy bảng kê khai thuế (TaxDeclarations).');
+    if (declarationsSheet.getLastRow() < 1) return taxReportError_('SCHEMA_MISMATCH', 'Bảng TaxDeclarations chưa có hàng tiêu đề.');
 
-    var items = [
-      { code: '1701', name: 'Thuế GTGT hàng SXKD trong nước', acc: '33311', openDebt: 28000000, accrued: 205450000, paid: 195000000, closeDebt: 38450000, status: 'Cần nộp trước ngày 20' },
-      { code: '1052', name: 'Thuế TNDN từ hoạt động SXKD', acc: '3334', openDebt: 18000000, accrued: 78000000, paid: 65000000, closeDebt: 31000000, status: 'Đã tạm nộp Q3' },
-      { code: '1001', name: 'Thuế TNCN từ tiền lương, tiền công', acc: '3335', openDebt: 4500000, accrued: 32000000, paid: 32000000, closeDebt: 4500000, status: 'Đã nộp đủ' },
-      { code: '2862', name: 'Lệ phí Môn bài bậc 1 (Vốn > 10 tỷ)', acc: '3338', openDebt: 0, accrued: 3000000, paid: 3000000, closeDebt: 0, status: 'Hoàn thành đầu năm' }
-    ];
+    var declarationsData = declarationsSheet.getDataRange().getValues();
+    var declarationHeaders = taxHeaderMap_(declarationsData[0]);
+    var declarationColumns = {
+      type: taxColumnIndex_(declarationHeaders, ['TaxType']),
+      year: taxColumnIndex_(declarationHeaders, ['Year']),
+      status: taxColumnIndex_(declarationHeaders, ['Status']),
+      amount: taxColumnIndex_(declarationHeaders, ['TotalTaxPayable'])
+    };
+    var declarationMissing = Object.keys(declarationColumns).filter(function(key) { return declarationColumns[key] < 0; });
+    if (declarationMissing.length) {
+      return taxReportError_('SCHEMA_MISMATCH', 'TaxDeclarations thiếu cột bắt buộc: ' + declarationMissing.join(', ') + '.');
+    }
+
+    var payRes = taxGetPayments(token, { year: year });
+    if (!payRes.success) return payRes;
+    var payments = payRes.data || [];
+    var accountByCode = { '1701': '33311', '1052': '3334', '1001': '3335' };
+    var codeByType = { GTGT: '1701', TNDN: '1052', TNCN: '1001' };
+    var totalsByCode = {};
+    var paidByCode = {};
+    var accruedByCode = {};
+
+    payments.forEach(function(payment) {
+      var status = String(payment.status || '').toUpperCase();
+      if (['COMPLETED', 'PAID', 'SUCCESS', 'POSTED'].indexOf(status) === -1) return;
+      paidByCode[payment.treasuryItemCode] = (paidByCode[payment.treasuryItemCode] || 0) + payment.amount;
+    });
+
+    for (var i = 1; i < declarationsData.length; i++) {
+      var row = declarationsData[i];
+      var taxType = String(row[declarationColumns.type] || '').trim().toUpperCase();
+      var status = String(row[declarationColumns.status] || '').trim().toUpperCase();
+      if (Number(row[declarationColumns.year]) !== year || ['SUBMITTED', 'ACCEPTED', 'FILED'].indexOf(status) === -1) continue;
+      var code = codeByType[taxType];
+      if (!code) continue;
+      var amount = Number(row[declarationColumns.amount]);
+      if (!isFinite(amount)) return taxReportError_('INVALID_SOURCE_DATA', 'TaxDeclarations có số thuế phải nộp không hợp lệ tại dòng ' + (i + 1) + '.');
+      accruedByCode[code] = (accruedByCode[code] || 0) + amount;
+    }
+
+    var relevantCodes = {};
+    Object.keys(accruedByCode).forEach(function(code) { relevantCodes[code] = true; });
+    Object.keys(paidByCode).forEach(function(code) { relevantCodes[code] = true; });
+    var items = Object.keys(relevantCodes).sort().map(function(code) {
+      var catalogItem = TAX_TREASURY_ITEMS_.find(function(item) { return item.code === code; });
+      return {
+        code: code,
+        name: catalogItem ? catalogItem.name : code,
+        acc: accountByCode[code] || '',
+        openDebt: null,
+        accrued: accruedByCode[code] || 0,
+        paid: paidByCode[code] || 0,
+        closeDebt: null,
+        status: 'Chưa có số dư đầu kỳ để đối soát'
+      };
+    });
 
     var totalAccrued = items.reduce(function(a, b) { return a + b.accrued; }, 0);
     var totalPaid = items.reduce(function(a, b) { return a + b.paid; }, 0);
-    var totalCloseDebt = items.reduce(function(a, b) { return a + b.closeDebt; }, 0);
+    var companyMeta = typeof accountingReadCompanyMeta_ === 'function'
+      ? accountingReadCompanyMeta_(ss)
+      : { companyName: '', taxCode: '', address: '' };
 
     return {
       success: true,
       data: {
         meta: {
           circular: 'Thông tư số 324/2016/TT-BTC & Thông tư 80/2021/TT-BTC',
-          treasuryBranch: 'Kho bạc Nhà nước Quận Ba Đình, Hà Nội (Mã 754)',
-          taxPayerName: 'CÔNG TY CỔ PHẦN THỰC PHẨM ANNAM - MINH QUANG ENTERPRISE',
-          taxCode: '0102345678',
-          year: year
+          treasuryBranch: '',
+          taxPayerName: companyMeta.companyName,
+          taxCode: companyMeta.taxCode,
+          year: year,
+          completeness: 'INCOMPLETE',
+          missingRequirements: ['Chưa cấu hình số dư đầu kỳ theo tiểu mục ngân sách.'],
+          sources: ['TaxDeclarations', 'TaxPayments']
         },
         items: items,
         payments: payments,
         totals: {
           totalAccrued: totalAccrued,
           totalPaid: totalPaid,
-          totalCloseDebt: totalCloseDebt
+          totalCloseDebt: null
         }
       }
     };
   } catch (e) {
-    return { success: false, message: 'Lỗi tải Sổ nghĩa vụ thuế: ' + e.message, data: null };
+    if (e && e.success === false && e.code) return e;
+    return taxReportError_('REPORT_ERROR', 'Lỗi tải Sổ nghĩa vụ thuế: ' + (e.message || e));
   }
 }
 

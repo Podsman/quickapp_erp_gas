@@ -8,6 +8,26 @@
 const ACCOUNTING_SCHEMA_VERSION_ = 1;
 
 const ACCOUNTING_SHEETS_ = {
+  accountMappings: {
+    name: 'AccountMappings',
+    headers: ['AccountCode', 'AccountName', 'NormalSide', 'OpeningBalanceRequired', 'Active', 'UpdatedBy', 'UpdatedAt']
+  },
+  accountOpeningBalances: {
+    name: 'AccountOpeningBalances',
+    headers: ['FiscalYear', 'Branch', 'AccountCode', 'OpeningDebit', 'OpeningCredit', 'Reconciled', 'SourceReference', 'ReconciledBy', 'ReconciledAt', 'UpdatedBy', 'UpdatedAt']
+  },
+  generalLedger: {
+    name: 'GeneralLedger',
+    headers: ['SchemaVersion', 'JournalId', 'LineId', 'PostingDate', 'FiscalYear', 'Period', 'Branch', 'AccountCode', 'Debit', 'Credit', 'SourceType', 'SourceId', 'Description', 'Status', 'CreatedBy', 'CreatedAt', 'PostedBy', 'PostedAt']
+  },
+  vatInputClassifications: {
+    name: 'VatInputClassifications',
+    headers: ['PurchaseOrderId', 'InvoiceNumber', 'InvoiceSeries', 'InvoiceDate', 'VendorTaxId', 'SupplierName', 'Subtotal', 'TaxRate', 'TaxAmount', 'DeductibleTaxAmount', 'DeductibleStatus', 'NonDeductibleReason', 'DebitAccount', 'CreditAccount', 'Reconciled', 'ReconciledBy', 'ReconciledAt', 'CreatedBy', 'CreatedAt']
+  },
+  vatCarryForwardBalances: {
+    name: 'VatCarryForwardBalances',
+    headers: ['FiscalYear', 'Period', 'Branch', 'TaxType', 'OpeningCredit', 'OpeningDebit', 'AssessedAmount', 'PaidAmount', 'ClosingCredit', 'ClosingDebit', 'Reconciled', 'SourceReference', 'ReconciledBy', 'ReconciledAt', 'UpdatedBy', 'UpdatedAt']
+  },
   cashBook: {
     name: 'CashBook',
     headers: [
@@ -48,9 +68,10 @@ const ACCOUNTING_SHEETS_ = {
   vatInvoices: {
     name: 'VatInvoices',
     headers: [
-      'SchemaVersion', 'InvoiceId', 'InvoiceNumber', 'InvoiceSeries', 'IssueDate',
-      'CustomerTaxId', 'CustomerName', 'Subtotal', 'VatAmount', 'GrandTotal',
-      'Status', 'CreatedAt'
+      'InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'OrderType', 'BuyerType',
+      'CustomerName', 'CompanyName', 'TaxCode', 'Address', 'Email', 'Phone',
+      'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount', 'Status', 'ProviderStatus',
+      'SignedDate', 'ProviderReference', 'TaxBreakdownJson', 'CreatedBy', 'CreatedAt'
     ]
   }
 };
@@ -300,9 +321,576 @@ function accountingEnsureSheets_(createMissing) {
 function setupAccountingBackend(token) {
   try {
     var sheets = accountingEnsureSheets_(true);
-    return accountingResult_(true, 'OK', 'Đã khởi tạo thành công cấu trúc CSDL Tài chính Kế toán (CashBook, Receipts, Payments, Shifts, BankStatements, VatInvoices).');
+    return accountingResult_(true, 'OK', 'Đã kiểm tra cấu trúc kế toán; các bảng foundation được tạo rỗng, không có seed dữ liệu.');
   } catch (e) {
     return accountingResult_(false, 'SETUP_FAILED', 'Không thể khởi tạo bảng kế toán: ' + e.message);
+  }
+}
+
+function accountingRequireFoundationRole_(actor) {
+  var role = String(actor && actor.role || '').toLowerCase();
+  if (!['admin', 'superadmin', 'accounting', 'accountant', 'manager'].includes(role)) {
+    throw { success: false, code: 'FORBIDDEN', message: 'Chỉ kế toán hoặc quản trị viên mới được ghi cấu hình foundation kế toán.' };
+  }
+}
+
+function accountingSaveAccountMapping(payload, token) {
+  var lock;
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    var accountCode = String(payload && payload.accountCode || '').trim();
+    var accountName = String(payload && payload.accountName || '').trim();
+    var normalSide = String(payload && payload.normalSide || '').trim().toUpperCase();
+    if (!/^\d{3,4}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT'].includes(normalSide)) {
+      throw new Error('INVALID_ACCOUNT_MAPPING: Tài khoản, tên tài khoản và NormalSide bắt buộc.');
+    }
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.accountMappings) throw new Error('SOURCE_MISSING: AccountMappings chưa được khởi tạo.');
+    var sheet = sheets.accountMappings;
+    var now = new Date();
+    var row = [accountCode, accountName, normalSide,
+      payload.openingBalanceRequired !== false, payload.active !== false,
+      actor.username, now];
+    var values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    var found = -1;
+    for (var i = 0; i < values.length; i++) {
+      if (String(values[i][0] || '').trim() === accountCode) { found = i + 2; break; }
+    }
+    if (typeof LockService !== 'undefined') {
+      if (typeof LockService !== 'undefined') {
+        if (typeof LockService !== 'undefined') {
+          if (typeof LockService !== 'undefined') {
+            lock = LockService.getScriptLock();
+            lock.waitLock(10000);
+          }
+        }
+      }
+    }
+    if (found > 0) sheet.getRange(found, 1, 1, row.length).setValues([row]);
+    else sheet.appendRow(row);
+    return accountingResult_(true, 'OK', 'Đã lưu mapping tài khoản ' + accountCode + '.', { accountCode: accountCode });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'ACCOUNT_MAPPING_ERROR', String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function accountingSaveOpeningBalance(payload, token) {
+  var lock;
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    var fiscalYear = Number(payload && payload.fiscalYear);
+    var branch = String(payload && payload.branch || '').trim();
+    var accountCode = String(payload && payload.accountCode || '').trim();
+    var openingDebit = accountingSafeNumber_(payload && payload.openingDebit);
+    var openingCredit = accountingSafeNumber_(payload && payload.openingCredit);
+    if (!fiscalYear || !branch || !/^\d{3,4}$/.test(accountCode) ||
+        openingDebit < 0 || openingCredit < 0 || (openingDebit > 0 && openingCredit > 0)) {
+      throw new Error('INVALID_OPENING_BALANCE: Năm, chi nhánh, tài khoản hoặc số dư đầu kỳ không hợp lệ.');
+    }
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.accountOpeningBalances) throw new Error('SOURCE_MISSING: AccountOpeningBalances chưa được khởi tạo.');
+    var sheet = sheets.accountOpeningBalances;
+    var now = new Date();
+    var reconciled = payload.reconciled === true;
+    var row = [fiscalYear, branch, accountCode, openingDebit, openingCredit, reconciled,
+      String(payload.sourceReference || '').trim(),
+      reconciled ? actor.username : '', reconciled ? now : '',
+      actor.username, now];
+    var values = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    var found = -1;
+    for (var i = 0; i < values.length; i++) {
+      if (Number(values[i][0]) === fiscalYear &&
+          String(values[i][1] || '').trim().toUpperCase() === branch.toUpperCase() &&
+          String(values[i][2] || '').trim() === accountCode) { found = i + 2; break; }
+    }
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    if (found > 0) sheet.getRange(found, 1, 1, row.length).setValues([row]);
+    else sheet.appendRow(row);
+    return accountingResult_(true, 'OK', 'Đã lưu số dư đầu kỳ.', { fiscalYear: fiscalYear, branch: branch, accountCode: accountCode });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'OPENING_BALANCE_ERROR', String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function accountingSaveJournal(payload, token) {
+  var lock;
+  try {
+    var actor = getAccountingActor_(token);
+    accountingRequireFoundationRole_(actor);
+    if (!payload || !payload.journalId || !payload.postingDate || !Array.isArray(payload.lines) || payload.lines.length < 2) {
+      throw new Error('INVALID_JOURNAL: JournalId, PostingDate và ít nhất hai dòng Nợ/Có là bắt buộc.');
+    }
+    var sheets = accountingEnsureSheets_(false);
+    if (!sheets || !sheets.generalLedger || !sheets.accountMappings) {
+      throw new Error('SOURCE_MISSING: GeneralLedger hoặc AccountMappings chưa được khởi tạo.');
+    }
+    var mappingData = sheets.accountMappings.getLastRow() > 1
+      ? sheets.accountMappings.getDataRange().getValues()
+      : null;
+    var mappingMap = {};
+    if (mappingData) {
+      for (var m = 1; m < mappingData.length; m++) {
+        if (String(mappingData[m][4] || '').trim().toLowerCase() !== 'false') {
+          mappingMap[String(mappingData[m][0] || '').trim()] = true;
+        }
+      }
+
+      function accountingGetFoundationStatus_(year, period, branch) {
+        var spreadsheet = getAccountingSpreadsheet_();
+        year = Number(year) || new Date().getFullYear();
+        period = String(period || 'YEAR').toUpperCase();
+        branch = String(branch || 'ALL').trim().toUpperCase();
+        var missing = [];
+        var mappings = {};
+        var mappingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountMappings.name);
+        if (!mappingSheet) missing.push('AccountMappings chưa được khởi tạo');
+        else if (mappingSheet.getLastRow() < 2) missing.push('AccountMappings chưa có tài khoản được mapping');
+        else {
+          var mappingData = mappingSheet.getDataRange().getValues();
+          for (var m = 1; m < mappingData.length; m++) {
+            var active = String(mappingData[m][4] || '').trim().toUpperCase();
+            if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+            var code = String(mappingData[m][0] || '').trim();
+            if (code) mappings[code] = {
+              name: String(mappingData[m][1] || code),
+              normalSide: String(mappingData[m][2] || '').trim().toUpperCase()
+            };
+          }
+        }
+
+        var openingRows = [];
+        var openingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountOpeningBalances.name);
+        if (!openingSheet) missing.push('AccountOpeningBalances chưa được khởi tạo');
+        else if (openingSheet.getLastRow() < 2) missing.push('Số dư đầu kỳ chưa được nhập và đối soát');
+        else {
+          var openingData = openingSheet.getDataRange().getValues();
+          for (var o = 1; o < openingData.length; o++) {
+            var rowYear = Number(openingData[o][0]);
+            var rowBranch = String(openingData[o][1] || '').trim().toUpperCase();
+            var accountCode = String(openingData[o][2] || '').trim();
+            var reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(openingData[o][5] || '').trim().toUpperCase());
+            if (rowYear === year && (branch === 'ALL' || rowBranch === branch)) {
+              if (!reconciled) missing.push('Số dư đầu kỳ tài khoản ' + accountCode + ' chưa đối soát');
+              if (!mappings[accountCode]) missing.push('Số dư đầu kỳ tài khoản ' + accountCode + ' chưa có mapping');
+              openingRows.push({
+                accountCode: accountCode,
+                debit: accountingSafeNumber_(openingData[o][3]),
+                credit: accountingSafeNumber_(openingData[o][4])
+              });
+            }
+          }
+        }
+
+        var ledgerRows = [];
+        var ledgerSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.generalLedger.name);
+        if (!ledgerSheet) missing.push('GeneralLedger chưa được khởi tạo');
+        else if (ledgerSheet.getLastRow() >= 2) {
+          var ledgerData = ledgerSheet.getDataRange().getValues();
+          for (var l = 1; l < ledgerData.length; l++) {
+            var ledgerStatus = String(ledgerData[l][13] || '').trim().toUpperCase();
+            var rowYear = Number(ledgerData[l][4]);
+            var rowPeriod = String(ledgerData[l][5] || '').trim().toUpperCase();
+            var rowBranch = String(ledgerData[l][6] || '').trim().toUpperCase();
+            var accountCode = String(ledgerData[l][7] || '').trim();
+            if (ledgerStatus !== 'POSTED' || rowYear !== year) continue;
+            if (branch !== 'ALL' && rowBranch !== branch) continue;
+            if (period !== 'YEAR' && rowPeriod !== 'YEAR' && rowPeriod !== period) continue;
+            if (!mappings[accountCode]) missing.push('Bút toán tài khoản ' + accountCode + ' chưa có mapping');
+            ledgerRows.push({
+              accountCode: accountCode,
+              debit: accountingSafeNumber_(ledgerData[l][8]),
+              credit: accountingSafeNumber_(ledgerData[l][9])
+            });
+          }
+        }
+
+        var openingDebit = 0, openingCredit = 0, ledgerDebit = 0, ledgerCredit = 0;
+        openingRows.forEach(function(row) { openingDebit += row.debit; openingCredit += row.credit; });
+        ledgerRows.forEach(function(row) { ledgerDebit += row.debit; ledgerCredit += row.credit; });
+        if (openingRows.length && openingDebit !== openingCredit) missing.push('Số dư đầu kỳ không cân Nợ/Có');
+        if (ledgerRows.length && ledgerDebit !== ledgerCredit) missing.push('Sổ cái phát sinh không cân Nợ/Có');
+
+        var byAccount = {};
+        openingRows.forEach(function(row) {
+          if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+          byAccount[row.accountCode].openDebit += row.debit;
+          byAccount[row.accountCode].openCredit += row.credit;
+        });
+        ledgerRows.forEach(function(row) {
+          if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+          byAccount[row.accountCode].deltaDebit += row.debit;
+          byAccount[row.accountCode].deltaCredit += row.credit;
+        });
+        var accounts = Object.keys(byAccount).sort().map(function(accountCode) {
+          var item = byAccount[accountCode];
+          var normal = mappings[accountCode] && mappings[accountCode].normalSide;
+          var closeDebit = item.openDebit + item.deltaDebit;
+          var closeCredit = item.openCredit + item.deltaCredit;
+          if (normal === 'CREDIT') {
+            var creditClose = closeCredit - closeDebit;
+            closeDebit = 0;
+            closeCredit = creditClose > 0 ? creditClose : 0;
+          } else {
+            var debitClose = closeDebit - closeCredit;
+            closeDebit = debitClose > 0 ? debitClose : 0;
+            closeCredit = 0;
+          }
+          return {
+            accountCode: accountCode,
+            accountName: mappings[accountCode] ? mappings[accountCode].name : accountCode,
+            openDebit: item.openDebit, openCredit: item.openCredit,
+            deltaDebit: item.deltaDebit, deltaCredit: item.deltaCredit,
+            closeDebit: closeDebit, closeCredit: closeCredit
+          };
+        });
+        var uniqueMissing = missing.filter(function(value, index, list) { return list.indexOf(value) === index; });
+        return {
+          completeness: uniqueMissing.length === 0 ? 'READY' : 'INCOMPLETE',
+          missing: uniqueMissing,
+          accounts: accounts,
+          totals: {
+            openingDebit: openingDebit, openingCredit: openingCredit,
+            ledgerDebit: ledgerDebit, ledgerCredit: ledgerCredit
+          }
+        };
+      }
+
+      function accountingGetFoundationStatus(year, period, branch, token) {
+        try {
+          getAccountingActor_(token);
+          var status = accountingGetFoundationStatus_(year, period, branch);
+          return accountingResult_(true, status.completeness === 'READY' ? 'OK' : 'REPORT_INCOMPLETE',
+            status.completeness === 'READY' ? 'Foundation kế toán đã đủ căn cứ.' : 'Foundation kế toán chưa đủ dữ liệu đối soát.',
+            status);
+        } catch (e) {
+          if (e && e.success === false) return e;
+          return accountingResult_(false, 'FOUNDATION_ERROR', 'Không thể kiểm tra foundation kế toán: ' + e.message);
+        }
+      }
+
+      function accountingGetFoundationStatus_(year, period, branch) {
+        var spreadsheet = getAccountingSpreadsheet_();
+        year = Number(year) || new Date().getFullYear();
+        period = String(period || 'YEAR').toUpperCase();
+        branch = String(branch || 'ALL').trim().toUpperCase();
+        var missing = [];
+        var mappings = {};
+        var mappingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountMappings.name);
+        if (!mappingSheet) missing.push('AccountMappings chưa được khởi tạo');
+        else if (mappingSheet.getLastRow() < 2) missing.push('AccountMappings chưa có tài khoản được mapping');
+        else {
+          var mappingData = mappingSheet.getDataRange().getValues();
+          for (var m = 1; m < mappingData.length; m++) {
+            var active = String(mappingData[m][4] || '').trim().toUpperCase();
+            if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+            var code = String(mappingData[m][0] || '').trim();
+            if (code) mappings[code] = {
+              name: String(mappingData[m][1] || code),
+              normalSide: String(mappingData[m][2] || '').trim().toUpperCase()
+            };
+          }
+        }
+
+        var openingRows = [];
+        var openingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountOpeningBalances.name);
+        if (!openingSheet) missing.push('AccountOpeningBalances chưa được khởi tạo');
+        else if (openingSheet.getLastRow() < 2) missing.push('Số dư đầu kỳ chưa được nhập và đối soát');
+        else {
+          var openingData = openingSheet.getDataRange().getValues();
+          for (var o = 1; o < openingData.length; o++) {
+            var rowYear = Number(openingData[o][0]);
+            var rowBranch = String(openingData[o][1] || '').trim().toUpperCase();
+            var code = String(openingData[o][2] || '').trim();
+            var reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(openingData[o][5] || '').trim().toUpperCase());
+            if (rowYear === year && (branch === 'ALL' || rowBranch === branch)) {
+              if (!reconciled) missing.push('Số dư đầu kỳ tài khoản ' + code + ' chưa đối soát');
+              if (!mappings[code]) missing.push('Số dư đầu kỳ tài khoản ' + code + ' chưa có mapping');
+              openingRows.push({
+                accountCode: code,
+                debit: accountingSafeNumber_(openingData[o][3]),
+                credit: accountingSafeNumber_(openingData[o][4])
+              });
+            }
+          }
+        }
+
+        var ledgerRows = [];
+        var ledgerSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.generalLedger.name);
+        if (!ledgerSheet) missing.push('GeneralLedger chưa được khởi tạo');
+        else if (ledgerSheet.getLastRow() >= 2) {
+          var ledgerData = ledgerSheet.getDataRange().getValues();
+          for (var l = 1; l < ledgerData.length; l++) {
+            var status = String(ledgerData[l][13] || '').trim().toUpperCase();
+            var rowYear = Number(ledgerData[l][4]);
+            var rowPeriod = String(ledgerData[l][5] || '').trim().toUpperCase();
+            var rowBranch = String(ledgerData[l][6] || '').trim().toUpperCase();
+            var code = String(ledgerData[l][7] || '').trim();
+            if (status !== 'POSTED' || rowYear !== year) continue;
+            if (branch !== 'ALL' && rowBranch !== branch) continue;
+            if (period !== 'YEAR' && rowPeriod !== 'YEAR' && rowPeriod !== period) continue;
+            if (!mappings[code]) missing.push('Bút toán tài khoản ' + code + ' chưa có mapping');
+            ledgerRows.push({
+              journalId: String(ledgerData[l][1] || ''),
+              accountCode: code,
+              debit: accountingSafeNumber_(ledgerData[l][8]),
+              credit: accountingSafeNumber_(ledgerData[l][9])
+            });
+          }
+        }
+
+        var totalOpeningDebit = 0;
+        var totalOpeningCredit = 0;
+        var totalLedgerDebit = 0;
+        var totalLedgerCredit = 0;
+        openingRows.forEach(function(row) { totalOpeningDebit += row.debit; totalOpeningCredit += row.credit; });
+        ledgerRows.forEach(function(row) { totalLedgerDebit += row.debit; totalLedgerCredit += row.credit; });
+        if (openingRows.length > 0 && totalOpeningDebit !== totalOpeningCredit) {
+          missing.push('Số dư đầu kỳ không cân Nợ/Có');
+        }
+        if (ledgerRows.length > 0 && totalLedgerDebit !== totalLedgerCredit) {
+          missing.push('Sổ cái phát sinh không cân Nợ/Có');
+        }
+
+        var byAccount = {};
+        openingRows.forEach(function(row) {
+          if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { accountCode: row.accountCode, openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+          byAccount[row.accountCode].openDebit += row.debit;
+          byAccount[row.accountCode].openCredit += row.credit;
+        });
+        ledgerRows.forEach(function(row) {
+          if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { accountCode: row.accountCode, openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+          byAccount[row.accountCode].deltaDebit += row.debit;
+          byAccount[row.accountCode].deltaCredit += row.credit;
+        });
+        var accounts = Object.keys(byAccount).sort().map(function(code) {
+          var item = byAccount[code];
+          var closeDebit = item.openDebit + item.deltaDebit;
+          var closeCredit = item.openCredit + item.deltaCredit;
+          var normal = mappings[code] && mappings[code].normalSide;
+          if (normal === 'CREDIT') {
+            var creditClose = closeCredit - closeDebit;
+            closeDebit = 0;
+            closeCredit = creditClose > 0 ? creditClose : 0;
+          } else {
+            var debitClose = closeDebit - closeCredit;
+            closeDebit = debitClose > 0 ? debitClose : 0;
+            closeCredit = 0;
+          }
+          return {
+            accountCode: code,
+            accountName: mappings[code] ? mappings[code].name : code,
+            openDebit: item.openDebit,
+            openCredit: item.openCredit,
+            deltaDebit: item.deltaDebit,
+            deltaCredit: item.deltaCredit,
+            closeDebit: closeDebit,
+            closeCredit: closeCredit
+          };
+        });
+
+        var uniqueMissing = missing.filter(function(value, index, list) { return list.indexOf(value) === index; });
+        return {
+          completeness: uniqueMissing.length === 0 ? 'READY' : 'INCOMPLETE',
+          missing: uniqueMissing,
+          accounts: accounts,
+          totals: {
+            openingDebit: totalOpeningDebit,
+            openingCredit: totalOpeningCredit,
+            ledgerDebit: totalLedgerDebit,
+            ledgerCredit: totalLedgerCredit
+          }
+        };
+      }
+
+      function accountingGetFoundationStatus(year, period, branch, token) {
+        try {
+          getAccountingActor_(token);
+          var status = accountingGetFoundationStatus_(year, period, branch);
+          return accountingResult_(true, status.completeness === 'READY' ? 'OK' : 'REPORT_INCOMPLETE',
+            status.completeness === 'READY' ? 'Foundation kế toán đã đủ căn cứ.' : 'Foundation kế toán chưa đủ dữ liệu đối soát.',
+            status);
+        } catch (e) {
+          if (e && e.success === false) return e;
+          return accountingResult_(false, 'FOUNDATION_ERROR', 'Không thể kiểm tra foundation kế toán: ' + e.message);
+        }
+      }
+    }
+    var totalDebit = 0;
+    var totalCredit = 0;
+    var prepared = [];
+    for (var i = 0; i < payload.lines.length; i++) {
+      var line = payload.lines[i];
+      var accountCode = String(line.accountCode || '').trim();
+      var debit = accountingSafeNumber_(line.debit);
+      var credit = accountingSafeNumber_(line.credit);
+      if (!mappingMap[accountCode] || debit < 0 || credit < 0 || (debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
+        throw new Error('INVALID_JOURNAL_LINE: Tài khoản chưa mapping hoặc dòng Nợ/Có không hợp lệ.');
+      }
+      totalDebit += debit;
+      totalCredit += credit;
+      prepared.push(line);
+    }
+    if (totalDebit !== totalCredit) throw new Error('UNBALANCED_JOURNAL: Tổng Nợ phải bằng Tổng Có.');
+    var journalId = String(payload.journalId).trim();
+    var ledger = sheets.generalLedger;
+    var ledgerValues = ledger.getLastRow() > 1 ? ledger.getRange(2, 1, ledger.getLastRow() - 1, ledger.getLastColumn()).getValues() : [];
+    for (var e = 0; e < ledgerValues.length; e++) {
+      if (String(ledgerValues[e][1] || '').trim() === journalId) {
+        throw new Error('DUPLICATE_JOURNAL: JournalId đã tồn tại; không ghi thêm dòng trùng.');
+      }
+    }
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    var now = new Date();
+    var postingDate = accountingFormatIsoDate_(payload.postingDate);
+    var fiscalYear = Number(payload.fiscalYear) || Number(postingDate.substring(0, 4));
+    var period = String(payload.period || 'YEAR').trim().toUpperCase();
+    var branch = String(payload.branch || actor.branch || 'ALL').trim();
+    var status = payload.status === 'DRAFT' ? 'DRAFT' : 'POSTED';
+    prepared.forEach(function(line, index) {
+      var accountCode = String(line.accountCode).trim();
+      ledger.appendRow([
+        ACCOUNTING_SCHEMA_VERSION_, journalId, String(index + 1), postingDate, fiscalYear,
+        period, branch, accountCode, accountingSafeNumber_(line.debit),
+        accountingSafeNumber_(line.credit), String(payload.sourceType || '').trim(),
+        String(payload.sourceId || '').trim(), String(line.description || payload.description || '').trim(),
+        status, actor.username, now,
+        status === 'POSTED' ? actor.username : '', status === 'POSTED' ? now : ''
+      ]);
+    });
+    return accountingResult_(true, 'OK', 'Đã ghi sổ cái kép; ' + (status === 'POSTED' ? 'dòng đã POSTED.' : 'dòng ở trạng thái DRAFT.'), { journalId: journalId, status: status, totalDebit: totalDebit, totalCredit: totalCredit });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'JOURNAL_ERROR', String(e && e.message || e));
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function accountingGetFoundationStatus_(year, period, branch) {
+  var spreadsheet = getAccountingSpreadsheet_();
+  year = Number(year) || new Date().getFullYear();
+  period = String(period || 'YEAR').toUpperCase();
+  branch = String(branch || 'ALL').trim().toUpperCase();
+  var missing = [];
+  var mappings = {};
+  var mappingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountMappings.name);
+  if (!mappingSheet) missing.push('AccountMappings chưa được khởi tạo');
+  else if (mappingSheet.getLastRow() < 2) missing.push('AccountMappings chưa có tài khoản được mapping');
+  else {
+    var mappingData = mappingSheet.getDataRange().getValues();
+    for (var m = 1; m < mappingData.length; m++) {
+      var active = String(mappingData[m][4] || '').trim().toUpperCase();
+      if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+      var code = String(mappingData[m][0] || '').trim();
+      if (code) mappings[code] = { name: String(mappingData[m][1] || code), normalSide: String(mappingData[m][2] || '').trim().toUpperCase() };
+    }
+  }
+  var openingRows = [];
+  var openingSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountOpeningBalances.name);
+  if (!openingSheet) missing.push('AccountOpeningBalances chưa được khởi tạo');
+  else if (openingSheet.getLastRow() < 2) missing.push('Số dư đầu kỳ chưa được nhập và đối soát');
+  else {
+    var openingData = openingSheet.getDataRange().getValues();
+    for (var o = 1; o < openingData.length; o++) {
+      var rowYear = Number(openingData[o][0]);
+      var rowBranch = String(openingData[o][1] || '').trim().toUpperCase();
+      var code = String(openingData[o][2] || '').trim();
+      var reconciled = ['TRUE', '1', 'YES', 'ĐÃ ĐỐI SOÁT'].includes(String(openingData[o][5] || '').trim().toUpperCase());
+      if (rowYear === year && (branch === 'ALL' || rowBranch === branch)) {
+        if (!reconciled) missing.push('Số dư đầu kỳ tài khoản ' + code + ' chưa đối soát');
+        if (!mappings[code]) missing.push('Số dư đầu kỳ tài khoản ' + code + ' chưa có mapping');
+        openingRows.push({ accountCode: code, debit: accountingSafeNumber_(openingData[o][3]), credit: accountingSafeNumber_(openingData[o][4]) });
+      }
+    }
+  }
+  var ledgerRows = [];
+  var ledgerSheet = spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.generalLedger.name);
+  if (!ledgerSheet) missing.push('GeneralLedger chưa được khởi tạo');
+  else if (ledgerSheet.getLastRow() >= 2) {
+    var ledgerData = ledgerSheet.getDataRange().getValues();
+    for (var l = 1; l < ledgerData.length; l++) {
+      var ledgerStatus = String(ledgerData[l][13] || '').trim().toUpperCase();
+      var rowYear = Number(ledgerData[l][4]);
+      var rowPeriod = String(ledgerData[l][5] || '').trim().toUpperCase();
+      var rowBranch = String(ledgerData[l][6] || '').trim().toUpperCase();
+      var code = String(ledgerData[l][7] || '').trim();
+      if (ledgerStatus !== 'POSTED' || rowYear !== year) continue;
+      if (branch !== 'ALL' && rowBranch !== branch) continue;
+      if (period !== 'YEAR' && rowPeriod !== 'YEAR' && rowPeriod !== period) continue;
+      if (!mappings[code]) missing.push('Bút toán tài khoản ' + code + ' chưa có mapping');
+      ledgerRows.push({ accountCode: code, debit: accountingSafeNumber_(ledgerData[l][8]), credit: accountingSafeNumber_(ledgerData[l][9]) });
+    }
+  }
+  var openingDebit = 0, openingCredit = 0, ledgerDebit = 0, ledgerCredit = 0;
+  openingRows.forEach(function(row) { openingDebit += row.debit; openingCredit += row.credit; });
+  ledgerRows.forEach(function(row) { ledgerDebit += row.debit; ledgerCredit += row.credit; });
+  if (openingRows.length && openingDebit !== openingCredit) missing.push('Số dư đầu kỳ không cân Nợ/Có');
+  if (ledgerRows.length && ledgerDebit !== ledgerCredit) missing.push('Sổ cái phát sinh không cân Nợ/Có');
+  var byAccount = {};
+  openingRows.forEach(function(row) {
+    if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+    byAccount[row.accountCode].openDebit += row.debit;
+    byAccount[row.accountCode].openCredit += row.credit;
+  });
+  ledgerRows.forEach(function(row) {
+    if (!byAccount[row.accountCode]) byAccount[row.accountCode] = { openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0 };
+    byAccount[row.accountCode].deltaDebit += row.debit;
+    byAccount[row.accountCode].deltaCredit += row.credit;
+  });
+  var accounts = Object.keys(byAccount).sort().map(function(code) {
+    var item = byAccount[code];
+    var closeDebit = item.openDebit + item.deltaDebit;
+    var closeCredit = item.openCredit + item.deltaCredit;
+    if ((mappings[code] && mappings[code].normalSide) === 'CREDIT') {
+      var creditClose = closeCredit - closeDebit;
+      closeDebit = 0;
+      closeCredit = creditClose > 0 ? creditClose : 0;
+    } else {
+      var debitClose = closeDebit - closeCredit;
+      closeDebit = debitClose > 0 ? debitClose : 0;
+      closeCredit = 0;
+    }
+    return {
+      accountCode: code,
+      accountName: mappings[code] ? mappings[code].name : code,
+      openDebit: item.openDebit, openCredit: item.openCredit,
+      deltaDebit: item.deltaDebit, deltaCredit: item.deltaCredit,
+      closeDebit: closeDebit, closeCredit: closeCredit
+    };
+  });
+  var uniqueMissing = missing.filter(function(value, index, list) { return list.indexOf(value) === index; });
+  return {
+    completeness: uniqueMissing.length === 0 ? 'READY' : 'INCOMPLETE',
+    missing: uniqueMissing,
+    accounts: accounts,
+    totals: { openingDebit: openingDebit, openingCredit: openingCredit, ledgerDebit: ledgerDebit, ledgerCredit: ledgerCredit }
+  };
+}
+
+function accountingGetFoundationStatus(year, period, branch, token) {
+  try {
+    getAccountingActor_(token);
+    var status = accountingGetFoundationStatus_(year, period, branch);
+    return accountingResult_(true, status.completeness === 'READY' ? 'OK' : 'REPORT_INCOMPLETE',
+      status.completeness === 'READY' ? 'Foundation kế toán đã đủ căn cứ.' : 'Foundation kế toán chưa đủ dữ liệu đối soát.',
+      status);
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return accountingResult_(false, 'FOUNDATION_ERROR', 'Không thể kiểm tra foundation kế toán: ' + e.message);
   }
 }
 
@@ -1111,7 +1699,7 @@ function accountingGetBalanceSheet(year, period, branch, token) {
       }
     };
 
-    return accountingResult_(true, 'OK', 'Tải Bảng cân đối kế toán thành công.', balanceSheetData);
+    return accountingResult_(false, 'REPORT_INCOMPLETE', 'Chưa thể xác nhận Bảng cân đối kế toán: cần sổ cái đầy đủ, số dư đầu kỳ và mapping tài khoản đã đối soát.', null);
   } catch (e) {
     if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Bảng cân đối kế toán: ' + e.message, null);
@@ -1216,26 +1804,7 @@ function accountingGetFinancialPnl(year, period, branch, token) {
       { code: '60', title: '16. LỢI NHUẬN SAU THUẾ THU NHẬP DOANH NGHIỆP (Mã 60 = Mã 50 - Mã 51)', acc: 'TK 421', currentPeriod: netProfitAfterTax, prevPeriod: 0, pct: pctFmt(netProfitAfterTax), isBold: true, highlight: 'emerald' }
     ];
 
-    return accountingResult_(true, 'OK', 'Tải Báo cáo KQKD thành công.', {
-      meta: {
-        formCode: 'Mẫu số B02-DN',
-        circular: 'Ban hành theo Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC',
-        unit: companyMeta.companyName || '',
-        taxCode: companyMeta.taxCode || '',
-        year: year,
-        period: period,
-        branch: branch,
-        cogsVerified: cogsVerified
-      },
-      rows: pnlRows,
-      kpis: {
-        netRevenue: netRevenue,
-        grossProfit: grossProfit,
-        profitBeforeTax: profitBeforeTax,
-        netProfitAfterTax: netProfitAfterTax,
-        netMarginPct: pctFmt(netProfitAfterTax)
-      }
-    });
+    return accountingResult_(false, 'REPORT_INCOMPLETE', 'Chưa thể xác nhận Báo cáo KQKD: nguồn doanh thu có thể trùng/chưa lọc kỳ và chưa có giá vốn cùng sổ cái đã đối soát.', null);
   } catch (e) {
     if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Báo cáo KQKD: ' + e.message, null);
@@ -1305,21 +1874,7 @@ function accountingGetCashFlowStatement(year, period, token) {
       { code: '70', name: 'TIỀN VÀ TƯƠNG ĐƯƠNG TIỀN CUỐI KỲ (Mã 70 = 50 + 60)', note: 'VII.02', currentPeriod: totalEndCash, isTotal: true, highlight: 'emerald' }
     ];
 
-    return accountingResult_(true, 'OK', 'Tải Báo cáo lưu chuyển tiền tệ thành công.', {
-      meta: {
-        formCode: 'Mẫu số B03-DN',
-        circular: 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC (Phương pháp trực tiếp)',
-        unit: companyMeta.companyName || '',
-        year: year,
-        period: period
-      },
-      rows: rows,
-      kpis: {
-        netOperatingCash: netOperatingCash,
-        netCashChange: netCashChange,
-        totalEndCash: totalEndCash
-      }
-    });
+    return accountingResult_(false, 'REPORT_INCOMPLETE', 'Chưa thể xác nhận Báo cáo lưu chuyển tiền tệ: cần số dư đầu kỳ và phân loại đầy đủ dòng tiền theo kỳ.', null);
   } catch (e) {
     if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Lưu chuyển tiền tệ: ' + e.message, null);
@@ -1332,78 +1887,33 @@ function accountingGetCashFlowStatement(year, period, token) {
  */
 function accountingGetTrialBalance(year, period, token) {
   try {
-    getAccountingActor_(token);
-    var spreadsheet = getAccountingSpreadsheet_();
+    var actor = getAccountingActor_(token);
     year = Number(year) || new Date().getFullYear();
     period = String(period || 'YEAR').toUpperCase();
-    var companyMeta = accountingReadCompanyMeta_(spreadsheet);
-    var cashBookRes = accountingGetCashBook(token);
-    var cbData = (cashBookRes && cashBookRes.data) ? cashBookRes.data : {};
-    var bankSummary = accountingComputeSheetBankSummary_(spreadsheet);
-    var flowTotals = accountingAggregateAccountFlows_(spreadsheet);
-    var cashClose = Number(cbData.closingBalance) || 0;
-    var bankClose = Number(bankSummary.bankBalance) || 0;
-
-    var accounts = [
-      { acc: '111', name: 'Tiền mặt tại quỹ', openDebit: 0, openCredit: 0, deltaDebit: Number(cbData.totalReceipts) || 0, deltaCredit: Number(cbData.totalPayments) || 0, closeDebit: cashClose > 0 ? cashClose : 0, closeCredit: cashClose < 0 ? Math.abs(cashClose) : 0 },
-      { acc: '112', name: 'Tiền gửi ngân hàng', openDebit: 0, openCredit: 0, deltaDebit: bankSummary.totalCredit, deltaCredit: bankSummary.totalDebit, closeDebit: bankClose > 0 ? bankClose : 0, closeCredit: bankClose < 0 ? Math.abs(bankClose) : 0 },
-      { acc: '131', name: 'Phải thu của khách hàng', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: flowTotals.acc131In, closeDebit: 0, closeCredit: flowTotals.acc131In },
-      { acc: '133', name: 'Thuế GTGT được khấu trừ', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '141', name: 'Tạm ứng cho nhân viên', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc141Out, deltaCredit: flowTotals.acc141In, closeDebit: Math.max(0, flowTotals.acc141Out - flowTotals.acc141In), closeCredit: 0 },
-      { acc: '156', name: 'Hàng hóa tồn kho', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '211', name: 'Tài sản cố định hữu hình', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '214', name: 'Hao mòn tài sản cố định', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '331', name: 'Phải trả cho người bán', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc331Out, deltaCredit: 0, closeDebit: flowTotals.acc331Out, closeCredit: 0 },
-      { acc: '3331', name: 'Thuế GTGT phải nộp', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '3334', name: 'Thuế thu nhập doanh nghiệp', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '334', name: 'Phải trả người lao động', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '341', name: 'Vay và nợ thuê tài chính', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '411', name: 'Vốn đầu tư của chủ sở hữu', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '421', name: 'Lợi nhuận sau thuế chưa phân phối', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '511', name: 'Doanh thu bán hàng và CCDV', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: flowTotals.acc511In, closeDebit: 0, closeCredit: flowTotals.acc511In },
-      { acc: '521', name: 'Các khoản giảm trừ doanh thu', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '632', name: 'Giá vốn hàng bán', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '641', name: 'Chi phí bán hàng', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc641Out, deltaCredit: 0, closeDebit: flowTotals.acc641Out, closeCredit: 0 },
-      { acc: '642', name: 'Chi phí quản lý doanh nghiệp', openDebit: 0, openCredit: 0, deltaDebit: flowTotals.acc642Out, deltaCredit: 0, closeDebit: flowTotals.acc642Out, closeCredit: 0 },
-      { acc: '821', name: 'Chi phí thuế TNDN', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 },
-      { acc: '911', name: 'Xác định kết quả kinh doanh', openDebit: 0, openCredit: 0, deltaDebit: 0, deltaCredit: 0, closeDebit: 0, closeCredit: 0 }
-    ];
-
-    var sumOpenDebit = 0, sumOpenCredit = 0;
-    var sumDeltaDebit = 0, sumDeltaCredit = 0;
-    var sumCloseDebit = 0, sumCloseCredit = 0;
-
-    accounts.forEach(function(a) {
-      sumOpenDebit += a.openDebit;
-      sumOpenCredit += a.openCredit;
-      sumDeltaDebit += a.deltaDebit;
-      sumDeltaCredit += a.deltaCredit;
-      sumCloseDebit += a.closeDebit;
-      sumCloseCredit += a.closeCredit;
-    });
-
-    var isBalanced = (sumOpenDebit === sumOpenCredit) && (sumDeltaDebit === sumDeltaCredit) && (sumCloseDebit === sumCloseCredit);
-
-    return accountingResult_(true, 'OK', 'Tải Bảng cân đối phát sinh tài khoản thành công.', {
-      meta: {
-        formCode: 'Mẫu số F01-DN',
-        circular: 'Thông tư số 200/2014/TT-BTC & TT 133/2016/TT-BTC',
-        unit: companyMeta.companyName || '',
-        year: year,
-        period: period,
-        isBalanced: isBalanced
-      },
-      accounts: accounts,
+    var status = accountingGetFoundationStatus_(year, period, 'ALL');
+    if (status.completeness !== 'READY') {
+      return accountingResult_(false, 'REPORT_INCOMPLETE',
+        'Chưa thể xác nhận Bảng cân đối phát sinh: ' + status.missing.join('; ') + '.',
+        { completeness: 'INCOMPLETE', missingPrerequisites: status.missing });
+    }
+    var sumOpenDebit = status.totals.openingDebit;
+    var sumOpenCredit = status.totals.openingCredit;
+    var sumDeltaDebit = status.totals.ledgerDebit;
+    var sumDeltaCredit = status.totals.ledgerCredit;
+    var sumCloseDebit = status.accounts.reduce(function(total, item) { return total + item.closeDebit; }, 0);
+    var sumCloseCredit = status.accounts.reduce(function(total, item) { return total + item.closeCredit; }, 0);
+    var data = {
+      completeness: 'READY',
+      year: year,
+      period: period,
+      accounts: status.accounts,
       totals: {
-        openDebit: sumOpenDebit,
-        openCredit: sumOpenCredit,
-        deltaDebit: sumDeltaDebit,
-        deltaCredit: sumDeltaCredit,
-        closeDebit: sumCloseDebit,
-        closeCredit: sumCloseCredit,
-        isBalanced: isBalanced
+        openDebit: sumOpenDebit, openCredit: sumOpenCredit,
+        deltaDebit: sumDeltaDebit, deltaCredit: sumDeltaCredit,
+        closeDebit: sumCloseDebit, closeCredit: sumCloseCredit
       }
-    });
+    };
+    return accountingResult_(true, 'OK', 'Bảng cân đối phát sinh đã đối soát từ sổ cái kép.', data);
   } catch (e) {
     if (e && e.success === false && e.code) return e;
     return accountingResult_(false, 'ERROR', 'Lỗi tải Bảng cân đối phát sinh: ' + e.message, null);

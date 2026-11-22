@@ -435,10 +435,7 @@ function salesSaveOrder(payload, token) {
       grandTotal += (afterD + v);
     });
 
-    if (payload.grandTotal && (!grandTotal || lines.length === 0)) {
-      grandTotal = Number(payload.grandTotal) || Number(payload.total) || 0;
-      subtotal = grandTotal;
-    }
+    if (!lines.length) return salesResult_(false, 'VALIDATION_ERROR', 'Đơn bán hàng phải có ít nhất một dòng hàng; không chấp nhận tổng tiền do client gửi mà không có chứng từ dòng.');
 
     var status = payload.status || 'PACKING';
     var statusText = payload.statusText || 'Đang đóng gói kho';
@@ -487,6 +484,13 @@ function salesSaveOrder(payload, token) {
     }
 
     if (existingRow > 0) {
+      var existingData = oSheet.getRange(existingRow, 1, 1, oSheet.getLastColumn()).getValues()[0];
+      var existingStatus = String(existingData[17] || '').trim();
+      var existingStatusText = String(existingData[18] || '').trim();
+      if (existingStatus) {
+        row[17] = existingStatus;
+        row[18] = existingStatusText || existingStatus;
+      }
       oSheet.getRange(existingRow, 1, 1, row.length).setValues([row]);
     } else {
       oSheet.appendRow(row);
@@ -548,6 +552,10 @@ function salesUpdateOrderStatus(orderIdOrPayload, status, token) {
       status = orderIdOrPayload.status;
       orderId = orderIdOrPayload.orderId || orderIdOrPayload.id;
     }
+    var actor = getSalesActor_(token);
+    status = String(status || '').trim().toUpperCase();
+    var allowedStatuses = ['DRAFT', 'CONFIRMED', 'PACKING', 'SHIPPING', 'DELIVERED', 'COMPLETED', 'CANCELLED'];
+    if (!allowedStatuses.includes(status)) return salesResult_(false, 'INVALID_STATUS', 'Trạng thái đơn bán không hợp lệ.');
     var sheets = salesEnsureSheets_(false);
     if (!sheets || !sheets.orders) return salesResult_(false, 'NOT_FOUND', 'Bảng đơn hàng chưa tạo.');
     var oSheet = sheets.orders;
@@ -559,9 +567,31 @@ function salesUpdateOrderStatus(orderIdOrPayload, status, token) {
     var idIdx = oHeaders.indexOf('OrderId');
     var stIdx = oHeaders.indexOf('Status');
     var txtIdx = oHeaders.indexOf('StatusText');
+    var branchIdx = oHeaders.indexOf('Branch');
 
     for (var i = 1; i < oData.length; i++) {
       if (String(oData[i][idIdx] || '').trim() === String(orderId).trim()) {
+        var currentStatus = String(oData[i][stIdx] || '').trim().toUpperCase();
+        var orderBranch = String(branchIdx >= 0 ? oData[i][branchIdx] : '').trim();
+        var allowedStores = Array.isArray(actor.allowedStores) ? actor.allowedStores : ['ALL'];
+        if (!allowedStores.includes('ALL') && orderBranch && !allowedStores.includes(orderBranch)) {
+          return salesResult_(false, 'FORBIDDEN', 'Không có quyền cập nhật trạng thái đơn của chi nhánh này.');
+        }
+        var allowedTransitions = {
+          DRAFT: ['CONFIRMED', 'PACKING', 'CANCELLED'],
+          CONFIRMED: ['PACKING', 'CANCELLED'],
+          PACKING: ['SHIPPING', 'DELIVERED', 'COMPLETED', 'CANCELLED'],
+          SHIPPING: ['DELIVERED', 'COMPLETED', 'CANCELLED'],
+          DELIVERED: ['COMPLETED', 'CANCELLED'],
+          COMPLETED: [],
+          CANCELLED: []
+        };
+        if (currentStatus !== status && (!allowedTransitions[currentStatus] || !allowedTransitions[currentStatus].includes(status))) {
+          return salesResult_(false, 'INVALID_STATE', 'Chuyển trạng thái đơn từ ' + (currentStatus || 'TRỐNG') + ' sang ' + status + ' không hợp lệ.');
+        }
+        if (status === 'COMPLETED' && currentStatus !== 'COMPLETED') {
+          salesPostCompletedOrder_(orderId, oData[i], oHeaders, actor);
+        }
         var statusTexts = {
           DRAFT: 'Bản nháp',
           CONFIRMED: 'Đã xác nhận',
@@ -578,6 +608,138 @@ function salesUpdateOrderStatus(orderIdOrPayload, status, token) {
         return salesResult_(true, 'OK', 'Đã cập nhật trạng thái đơn hàng ' + orderId + ' thành ' + (statusTexts[status] || status), { id: orderId, status: status });
       }
     }
+
+    function salesPostCompletedOrder_(orderId, orderRow, orderHeaders, actor) {
+      var spreadsheet = getSalesSpreadsheet_();
+      var linesSheet = spreadsheet.getSheetByName(SALES_SHEETS_.lines.name);
+      var warehouseSheet = spreadsheet.getSheetByName('WarehouseLog');
+      var ledgerSheet = spreadsheet.getSheetByName('GeneralLedger');
+      var mappingSheet = spreadsheet.getSheetByName('AccountMappings');
+      if (!linesSheet || !warehouseSheet || !ledgerSheet || !mappingSheet) {
+        throw new Error('SALES_POSTING_INCOMPLETE: Thiếu WarehouseLog, GeneralLedger hoặc AccountMappings để ghi xuất kho/bút toán.');
+      }
+      var lineData = linesSheet.getDataRange().getValues();
+      var lineHeaders = lineData[0].map(function(h) { return String(h || '').trim(); });
+      var orderIdIdx = lineHeaders.indexOf('OrderId');
+      var itemCodeIdx = lineHeaders.indexOf('ItemCode');
+      var itemNameIdx = lineHeaders.indexOf('ItemName');
+      var unitIdx = lineHeaders.indexOf('Unit');
+      var qtyIdx = lineHeaders.indexOf('Quantity');
+      var totalIdx = lineHeaders.indexOf('TotalAmount');
+      if (orderIdIdx < 0 || itemCodeIdx < 0 || qtyIdx < 0 || totalIdx < 0) {
+        throw new Error('SALES_POSTING_SCHEMA_UNAVAILABLE: SalesOrderLines thiếu mã hàng, số lượng hoặc thành tiền.');
+      }
+      var requiredAccounts = ['156', '632', '131', '511'];
+      var mappingData = mappingSheet.getDataRange().getValues();
+      var mapped = {};
+      for (var m = 1; m < mappingData.length; m++) {
+        var code = String(mappingData[m][0] || '').trim();
+        var active = String(mappingData[m][4] || '').trim().toUpperCase();
+        if (code && active !== 'FALSE' && active !== '0' && active !== 'INACTIVE') mapped[code] = true;
+      }
+      var missingAccounts = requiredAccounts.filter(function(code) { return !mapped[code]; });
+      if (missingAccounts.length) {
+        throw new Error('SALES_POSTING_INCOMPLETE: Thiếu mapping tài khoản ' + missingAccounts.join(', ') + '.');
+      }
+
+      var productSheet = spreadsheet.getSheetByName('Query result');
+      var costMap = {};
+      if (productSheet && productSheet.getLastRow() > 1) {
+        var productData = productSheet.getDataRange().getValues();
+        var productHeaders = productData[0].map(function(h) { return String(h || '').trim(); });
+        var productCodeIdx = productHeaders.indexOf('i') >= 0 ? productHeaders.indexOf('i') :
+          (productHeaders.indexOf('ItemCode') >= 0 ? productHeaders.indexOf('ItemCode') : productHeaders.indexOf('Mã sản phẩm'));
+        var costIdx = productHeaders.indexOf('wHN') >= 0 ? productHeaders.indexOf('wHN') :
+          (productHeaders.indexOf('CostPrice') >= 0 ? productHeaders.indexOf('CostPrice') : productHeaders.indexOf('Giá vốn'));
+        if (productCodeIdx >= 0 && costIdx >= 0) {
+          for (var p = 1; p < productData.length; p++) {
+            var code = String(productData[p][productCodeIdx] || '').trim();
+            if (code) costMap[code] = Number(productData[p][costIdx]);
+          }
+        }
+      }
+
+      var lines = [];
+      var revenue = 0;
+      var cogs = 0;
+      for (var i = 1; i < lineData.length; i++) {
+        if (String(lineData[i][orderIdIdx] || '').trim() !== String(orderId).trim()) continue;
+        var itemCode = String(lineData[i][itemCodeIdx] || '').trim();
+        var qty = Number(lineData[i][qtyIdx]);
+        var lineRevenue = Number(lineData[i][totalIdx]);
+        var cost = costMap[itemCode];
+        if (!itemCode || !isFinite(qty) || qty <= 0 || !isFinite(lineRevenue) || lineRevenue < 0 ||
+            !isFinite(cost) || cost < 0) {
+          throw new Error('SALES_POSTING_DATA_INVALID: Thiếu số lượng, thành tiền hoặc giá vốn thực tế cho mã ' + (itemCode || 'TRỐNG') + '.');
+        }
+        lines.push({
+          itemCode: itemCode,
+          itemName: String(itemNameIdx >= 0 ? lineData[i][itemNameIdx] : itemCode),
+          unit: String(unitIdx >= 0 ? lineData[i][unitIdx] : ''),
+          qty: qty,
+          revenue: lineRevenue,
+          cogs: Math.round(cost * qty)
+        });
+        revenue += lineRevenue;
+        cogs += Math.round(cost * qty);
+      }
+      if (!lines.length) throw new Error('SALES_POSTING_INCOMPLETE: Đơn chưa có dòng bán để ghi xuất kho.');
+
+      var journalId = 'SO-COMPLETED-' + String(orderId);
+      var ledgerData = ledgerSheet.getLastRow() > 1 ? ledgerSheet.getDataRange().getValues() : [];
+      for (var l = 1; l < ledgerData.length; l++) {
+        if (String(ledgerData[l][1] || '').trim() === journalId) {
+          throw new Error('SALES_POSTING_DUPLICATE: JournalId đã tồn tại; không ghi trùng bút toán.');
+        }
+      }
+      var warehouseData = warehouseSheet.getLastRow() > 1 ? warehouseSheet.getDataRange().getValues() : [];
+      var sourceNote = '[SO:' + orderId + ']';
+      for (var w = 1; w < warehouseData.length; w++) {
+        if (String(warehouseData[w][9] || '').includes(sourceNote)) {
+          throw new Error('SALES_POSTING_DUPLICATE: Đã tồn tại dòng xuất kho cho đơn bán này.');
+        }
+      }
+
+      var lock;
+      if (typeof LockService !== 'undefined') {
+        lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+      }
+      try {
+        var now = new Date();
+        var branchIdx = orderHeaders.indexOf('Branch');
+        var warehouseIdx = orderHeaders.indexOf('Warehouse');
+        var branch = String(branchIdx >= 0 ? orderRow[branchIdx] : '').trim();
+        var warehouse = String(warehouseIdx >= 0 ? orderRow[warehouseIdx] : '').trim();
+        var voucherNo = 'PXK-SO-' + String(orderId);
+        lines.forEach(function(line) {
+          warehouseSheet.appendRow([
+            now, 'EXPORT', line.itemCode, line.itemName, line.unit, line.qty, actor.username,
+            branch || warehouse || 'ALL', 'Customer', '[' + voucherNo + '] ' + sourceNote,
+            salesFormatDate_(now), 'POSTED', ''
+          ]);
+        });
+        var ledgerHeaders = ledgerSheet.getRange(1, 1, 1, ledgerSheet.getLastColumn()).getValues()[0];
+        var ledgerVersionIdx = ledgerHeaders.indexOf('SchemaVersion');
+        var ledger = [
+          [1, journalId, '1', salesFormatDate_(now), now.getFullYear(), 'YEAR', branch || 'ALL', '131', revenue, 0, 'SALES', orderId, 'Doanh thu bán hàng ' + orderId, 'POSTED', actor.username, now, actor.username, now],
+          [1, journalId, '2', salesFormatDate_(now), now.getFullYear(), 'YEAR', branch || 'ALL', '511', 0, revenue, 'SALES', orderId, 'Doanh thu bán hàng ' + orderId, 'POSTED', actor.username, now, actor.username, now],
+          [1, journalId, '3', salesFormatDate_(now), now.getFullYear(), 'YEAR', branch || 'ALL', '632', cogs, 0, 'SALES', orderId, 'Giá vốn đơn bán ' + orderId, 'POSTED', actor.username, now, actor.username, now],
+          [1, journalId, '4', salesFormatDate_(now), now.getFullYear(), 'YEAR', branch || 'ALL', '156', 0, cogs, 'SALES', orderId, 'Giá vốn đơn bán ' + orderId, 'POSTED', actor.username, now, actor.username, now]
+        ];
+        ledgerSheet.getRange(ledgerSheet.getLastRow() + 1, 1, ledger.length, ledger[0].length).setValues(ledger);
+      } finally {
+        if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+      }
+    }
+
+    function salesFormatDate_(date) {
+      if (!(date instanceof Date) || isNaN(date.getTime())) return '';
+      var y = date.getFullYear();
+      var m = ('0' + (date.getMonth() + 1)).slice(-2);
+      var d = ('0' + date.getDate()).slice(-2);
+      return y + '-' + m + '-' + d;
+    }
     return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy đơn hàng ' + orderId);
   } catch (e) {
     return salesResult_(false, 'ERROR', 'Lỗi cập nhật trạng thái: ' + e.message);
@@ -586,6 +748,7 @@ function salesUpdateOrderStatus(orderIdOrPayload, status, token) {
 
 function salesDeleteOrder(orderId, token) {
   try {
+    var actor = getSalesActor_(token);
     var sheets = salesEnsureSheets_(false);
     if (!sheets || !sheets.orders) return salesResult_(false, 'NOT_FOUND', 'Bảng đơn hàng chưa tạo.');
     var oSheet = sheets.orders;
@@ -595,6 +758,10 @@ function salesDeleteOrder(orderId, token) {
     var oData = oSheet.getDataRange().getValues();
     for (var i = 1; i < oData.length; i++) {
       if (String(oData[i][1] || '').trim() === String(orderId).trim()) {
+        var status = String(oData[i][17] || '').trim().toUpperCase();
+        if (['COMPLETED', 'DELIVERED', 'SHIPPING', 'CONFIRMED', 'PACKING'].includes(status)) {
+          return salesResult_(false, 'INVALID_STATE', 'Không được vật lý xóa đơn bán đã phát sinh nghiệp vụ; hãy hủy và đảo bút toán nếu cần.');
+        }
         oSheet.deleteRow(i + 1);
         // Xóa dòng chi tiết lines
         if (sheets.lines && sheets.lines.getLastRow() > 1) {

@@ -10,6 +10,7 @@ const PURCHASE_SHEETS_ = {
       'VendorTaxId', 'VendorAddress', 'ContactPerson', 'Phone', 'Email', 'BankAccount',
       'OrderDate', 'DeliveryDate', 'PaymentTerm', 'BuyerStaff', 'Note', 'Status', 'StatusText',
       'InvoiceForm', 'InvoiceSeries', 'InvoiceNumber', 'InvoiceDate', 'InvoiceLookupCode',
+      'InvoiceProviderStatus',
       'ShippingCost', 'AllocationMethod', 'Subtotal', 'TotalDiscount', 'TotalVat', 'GrandTotal',
       'CreatedBy', 'CreatedAt', 'UpdatedBy', 'UpdatedAt', 'ApprovedBy', 'ApprovedAt',
       'Version', 'IdempotencyKey', 'RequestHash', 'ApprovalKey', 'ApprovalHash'
@@ -415,6 +416,7 @@ function purchaseObjectFromRow_(row, lineSheet) {
     invNumber: String(row.InvoiceNumber || ''),
     invDate: String(row.InvoiceDate || ''),
     invLookupCode: String(row.InvoiceLookupCode || ''),
+    invProviderStatus: String(row.InvoiceProviderStatus || ''),
     shippingCost: Number(row.ShippingCost) || 0,
     allocationMethod: String(row.AllocationMethod || 'VALUE'),
     subtotal: Number(row.Subtotal) || 0,
@@ -625,6 +627,7 @@ function purchaseNormalizeOrder_(input, actor) {
     invNumber: String(input.invNumber || '').trim().slice(0, 50),
     invDate: input.invDate ? purchaseValidateDate_(input.invDate, 'Ngày hóa đơn') : '',
     invLookupCode: String(input.invLookupCode || '').trim().slice(0, 100),
+    invProviderStatus: String(input.invProviderStatus || '').trim().toUpperCase().slice(0, 30),
     shippingCost: Math.round(shippingCost),
     allocationMethod: String(input.allocationMethod || 'VALUE').trim(),
     subtotal: subtotal,
@@ -650,7 +653,7 @@ function purchaseOrderRow_(order, metadata) {
     order.contactPerson, order.phone, order.email, order.bankAccount, order.orderDate,
     order.deliveryDate, order.paymentTerm, order.buyerStaff, order.note, metadata.status,
     metadata.statusText, order.invForm, order.invSerial, order.invNumber, order.invDate,
-    order.invLookupCode, order.shippingCost, order.allocationMethod, order.subtotal,
+    order.invLookupCode, order.invProviderStatus, order.shippingCost, order.allocationMethod, order.subtotal,
     order.totalDiscount, order.totalVat, order.grandTotal, metadata.createdBy,
     metadata.createdAt, metadata.updatedBy, metadata.updatedAt, metadata.approvedBy,
     metadata.approvedAt, metadata.version, metadata.idempotencyKey, metadata.requestHash,
@@ -766,7 +769,8 @@ function purchaseSaveOrder(payload, token) {
       DeliveryDate: incoming.deliveryDate, PaymentTerm: incoming.paymentTerm, BuyerStaff: incoming.buyerStaff,
       Note: incoming.note, Status: metadata.status, StatusText: metadata.statusText, InvoiceForm: incoming.invForm,
       InvoiceSeries: incoming.invSerial, InvoiceNumber: incoming.invNumber, InvoiceDate: incoming.invDate,
-      InvoiceLookupCode: incoming.invLookupCode, ShippingCost: incoming.shippingCost, AllocationMethod: incoming.allocationMethod,
+      InvoiceLookupCode: incoming.invLookupCode, InvoiceProviderStatus: incoming.invProviderStatus,
+      ShippingCost: incoming.shippingCost, AllocationMethod: incoming.allocationMethod,
       Subtotal: incoming.subtotal, TotalDiscount: incoming.totalDiscount, TotalVat: incoming.totalVat,
       GrandTotal: incoming.grandTotal, Version: version, CreatedBy: metadata.createdBy
     }, sheets.lines));

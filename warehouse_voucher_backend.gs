@@ -294,6 +294,92 @@ function setupWarehouseVoucherBackend(token) {
   }
 }
 
+function warehouseGetReconciliationStatus(token) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var spreadsheet = getPurchaseSpreadsheet_();
+    var items = [];
+    var pendingStatuses = ['DRAFT', 'PENDING_APPROVAL', 'POSTING', 'PROCESSING', 'PREPARING', 'RECOVERY_REQUIRED', 'PENDING'];
+
+    var receipts = spreadsheet.getSheetByName('PurchaseReceipts');
+    if (receipts && receipts.getLastRow() >= 2) {
+      var receiptData = receipts.getDataRange().getValues();
+      var receiptHeaders = receiptData[0].map(function(h) { return String(h || '').trim(); });
+      var receiptStatusIdx = receiptHeaders.indexOf('Status');
+      var receiptIdIdx = receiptHeaders.indexOf('ReceiptId');
+      var receiptBranchIdx = receiptHeaders.indexOf('Branch');
+      var receiptErrorIdx = receiptHeaders.indexOf('Error');
+      for (var r = 1; r < receiptData.length; r++) {
+        var status = String(receiptData[r][receiptStatusIdx] || '').trim().toUpperCase();
+        var branch = String(receiptData[r][receiptBranchIdx] || '').trim();
+        if (pendingStatuses.includes(status) &&
+            (actor.isGlobal || !branch || (actor.allowedStores || []).includes(branch))) {
+          items.push({
+            type: 'PURCHASE_RECEIPT',
+            id: String(receiptData[r][receiptIdIdx] || ''),
+            status: status,
+            branch: branch,
+            error: receiptErrorIdx >= 0 ? String(receiptData[r][receiptErrorIdx] || '') : ''
+          });
+        }
+      }
+    }
+
+    var vouchers = spreadsheet.getSheetByName('WarehouseVouchers');
+    if (vouchers && vouchers.getLastRow() >= 2) {
+      var voucherData = vouchers.getDataRange().getValues();
+      var voucherHeaders = voucherData[0].map(function(h) { return String(h || '').trim(); });
+      var voucherStatusIdx = voucherHeaders.indexOf('Status');
+      var voucherIdIdx = voucherHeaders.indexOf('Id');
+      var voucherNumberIdx = voucherHeaders.indexOf('VoucherNumber');
+      var voucherBranchIdx = voucherHeaders.indexOf('SourceBranch');
+      var voucherErrorIdx = voucherHeaders.indexOf('RecoveryError');
+      for (var v = 1; v < voucherData.length; v++) {
+        var voucherStatus = String(voucherData[v][voucherStatusIdx] || '').trim().toUpperCase();
+        var voucherBranch = String(voucherData[v][voucherBranchIdx] || '').trim();
+        if (pendingStatuses.includes(voucherStatus) &&
+            (actor.isGlobal || !voucherBranch || (actor.allowedStores || []).includes(voucherBranch))) {
+          items.push({
+            type: 'WAREHOUSE_VOUCHER',
+            id: String(voucherData[v][voucherIdIdx] || ''),
+            number: String(voucherData[v][voucherNumberIdx] || ''),
+            status: voucherStatus,
+            branch: voucherBranch,
+            error: voucherErrorIdx >= 0 ? String(voucherData[v][voucherErrorIdx] || '') : ''
+          });
+        }
+      }
+    }
+
+    var warehouseLog = spreadsheet.getSheetByName('WarehouseLog');
+    if (warehouseLog && warehouseLog.getLastRow() >= 2) {
+      var logData = warehouseLog.getDataRange().getValues();
+      for (var w = 1; w < logData.length; w++) {
+        var logStatus = String(logData[w][11] || '').trim().toUpperCase();
+        var logBranch = String(logData[w][7] || '').trim();
+        if (pendingStatuses.includes(logStatus) &&
+            (actor.isGlobal || !logBranch || (actor.allowedStores || []).includes(logBranch))) {
+          items.push({
+            type: 'WAREHOUSE_LEDGER',
+            id: String(logData[w][9] || ''),
+            status: logStatus,
+            branch: logBranch,
+            error: ''
+          });
+        }
+      }
+    }
+    return purchaseResult_(true, 'OK', 'Đã đối soát danh sách chứng từ cần hoàn tất.', {
+      completeness: items.length === 0 ? 'READY' : 'INCOMPLETE',
+      pendingCount: items.length,
+      items: items
+    });
+  } catch (error) {
+    if (error && error.success === false) return error;
+    return purchaseResult_(false, 'RECONCILIATION_ERROR', 'Không thể đối soát chứng từ kho: ' + String(error && error.message || error));
+  }
+}
+
 function warehouseVoucherRequiredSheets_() {
   var sheets = warehouseVoucherEnsureSheets_(false);
   if (!sheets) throw new Error('SCHEMA_NOT_INITIALIZED: Admin cần chạy setupWarehouseVoucherBackend trước khi dùng vòng đời chứng từ kho.');

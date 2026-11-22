@@ -32,6 +32,93 @@ function setupReportsBackend(token) {
   }
 }
 
+  function reportsResolveBranchMap_(spreadsheet) {
+    var result = { byKey: {}, byRegion: { HN: [], HCM: [] }, configured: false };
+    var sheet = spreadsheet.getSheetByName('RetailPOSBranches');
+    if (!sheet || sheet.getLastRow() < 2) return result;
+    var rows = sheet.getDataRange().getValues();
+    var headers = rows[0].map(function(h) { return String(h || '').trim(); });
+    var branchIdx = headers.indexOf('Branch');
+    var warehouseIdx = headers.indexOf('Warehouse');
+    var regionIdx = headers.indexOf('PriceRegion');
+    var enabledIdx = headers.indexOf('Enabled');
+    if (branchIdx < 0 || warehouseIdx < 0 || regionIdx < 0) {
+      throw new Error('REPORT_BRANCH_SCHEMA_UNAVAILABLE: RetailPOSBranches thiếu Branch, Warehouse hoặc PriceRegion.');
+    }
+
+    for (var i = 1; i < rows.length; i++) {
+      var branch = String(rows[i][branchIdx] || '').trim();
+      var warehouse = String(rows[i][warehouseIdx] || '').trim();
+      var region = String(rows[i][regionIdx] || '').trim().toUpperCase();
+      var enabled = enabledIdx < 0 ? true : ['true', '1', 'yes', 'active', 'enabled', 'dang su dung', 'đang sử dụng'].includes(
+        String(rows[i][enabledIdx] || '').trim().toLowerCase()
+      );
+      if (!branch || !warehouse || !['HN', 'HCM'].includes(region) || !enabled) continue;
+      result.configured = true;
+      [branch, warehouse].forEach(function(key) {
+        result.byKey[String(key).trim().toUpperCase()] = region;
+      });
+      result.byRegion[region].push({ branch: branch, warehouse: warehouse });
+    }
+    return result;
+  }
+
+  function reportsResolveBranchRegion_(branchValue, branchMap) {
+    var value = String(branchValue || '').trim();
+    if (!value) return null;
+    var upper = value.toUpperCase();
+    if (branchMap.byKey[upper]) return branchMap.byKey[upper];
+    var exactKeys = Object.keys(branchMap.byKey);
+    for (var i = 0; i < exactKeys.length; i++) {
+      var key = exactKeys[i];
+      if (upper.includes(key)) return branchMap.byKey[key];
+    }
+    return null;
+  }
+
+  function reportsPeriodBounds_(period, now) {
+    var normalized = String(period || 'MONTH').trim().toUpperCase();
+    var reference = now instanceof Date && !isNaN(now.getTime()) ? now : new Date();
+    var start;
+    var end;
+    if (normalized === 'YEAR') {
+      start = new Date(reference.getFullYear(), 0, 1);
+      end = new Date(reference.getFullYear(), 11, 31, 23, 59, 59, 999);
+    } else if (normalized === 'QUARTER') {
+      var quarterStartMonth = Math.floor(reference.getMonth() / 3) * 3;
+      start = new Date(reference.getFullYear(), quarterStartMonth, 1);
+      end = new Date(reference.getFullYear(), quarterStartMonth + 3, 0, 23, 59, 59, 999);
+    } else if (normalized === 'MONTH') {
+      start = new Date(reference.getFullYear(), reference.getMonth(), 1);
+      end = new Date(reference.getFullYear(), reference.getMonth() + 1, 0, 23, 59, 59, 999);
+    } else {
+      throw new Error('INVALID_REPORT_PERIOD: Chỉ hỗ trợ MONTH, QUARTER hoặc YEAR.');
+    }
+    return { normalized: normalized, start: start, end: end };
+  }
+
+  function reportsParseDate_(value) {
+    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+    if (typeof value === 'number') {
+      var serial = new Date(value);
+      return isNaN(serial.getTime()) ? null : serial;
+    }
+    var text = String(value || '').trim();
+    if (!text) return null;
+    var isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(text);
+    if (isoDate) {
+      var iso = new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
+      return isNaN(iso.getTime()) ? null : iso;
+    }
+    var displayDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(text);
+    if (displayDate) {
+      var display = new Date(Number(displayDate[3]), Number(displayDate[2]) - 1, Number(displayDate[1]));
+      return isNaN(display.getTime()) ? null : display;
+    }
+    var parsed = new Date(text);
+    return isNaN(parsed.getTime()) ? null : parsed;
+  }
+
 /**
  * 1. BÁO CÁO DOANH THU THEO MỐC THỜI GIAN (REVENUE BY TIME)
  * Aggregates POS revenue from InvoiceLog and B2B revenue from SalesOrders
@@ -199,8 +286,56 @@ function reportsGetGrossMargin(token) {
       }
     }
 
-    // Quét chi tiết bán lẻ từ InvoiceLog hoặc WarehouseLog
-    var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
+    // POS chuẩn trước; chỉ fallback InvoiceLog cho workbook legacy để tránh cộng trùng mirror.
+    var retailPosSheet = spreadsheet.getSheetByName('RetailPOSSales');
+    var retailPosLinesSheet = spreadsheet.getSheetByName('RetailPOSSaleLines');
+    var hasRetailPos = Boolean(retailPosSheet && retailPosSheet.getLastRow() > 1 &&
+      retailPosLinesSheet && retailPosLinesSheet.getLastRow() > 1);
+    if (hasRetailPos) {
+      var posData = retailPosSheet.getDataRange().getValues();
+      var posHeaders = posData[0].map(function(h) { return String(h || '').trim(); });
+      var posStatusIdx = posHeaders.indexOf('Status');
+      var posSaleIdIdx = posHeaders.indexOf('SaleId');
+      var completedPosIds = {};
+      for (var posRow = 1; posRow < posData.length; posRow++) {
+        var posStatus = String(posData[posRow][posStatusIdx] || '').trim().toUpperCase();
+        if (posStatus === 'COMPLETED') completedPosIds[String(posData[posRow][posSaleIdIdx] || '').trim()] = true;
+      }
+      var posLineData = retailPosLinesSheet.getDataRange().getValues();
+      var posLineHeaders = posLineData[0].map(function(h) { return String(h || '').trim(); });
+      var posLineSaleIdIdx = posLineHeaders.indexOf('SaleId');
+      var posLineSkuIdx = posLineHeaders.indexOf('Sku');
+      var posLineNameIdx = posLineHeaders.indexOf('Name');
+      var posLineQtyIdx = posLineHeaders.indexOf('Quantity');
+      var posLineRevenueIdx = posLineHeaders.indexOf('GrossAmount');
+      if (posLineSaleIdIdx < 0 || posLineSkuIdx < 0 || posLineQtyIdx < 0 || posLineRevenueIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: RetailPOSSaleLines thiếu mã đơn, mã hàng, số lượng hoặc doanh thu.');
+      }
+      for (var posLine = 1; posLine < posLineData.length; posLine++) {
+        var posSaleId = String(posLineData[posLine][posLineSaleIdIdx] || '').trim();
+        if (!completedPosIds[posSaleId]) continue;
+        var posSku = String(posLineData[posLine][posLineSkuIdx] || '').trim();
+        var posQty = Number(posLineData[posLine][posLineQtyIdx]);
+        var posRevenue = Number(posLineData[posLine][posLineRevenueIdx]);
+        if (!posSku || !isFinite(posQty) || posQty <= 0 || !isFinite(posRevenue) || posRevenue < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: RetailPOSSaleLines có dữ liệu không hợp lệ.');
+        }
+        if (!costPriceMap[posSku] || costPriceMap[posSku].cogs === null || !isFinite(costPriceMap[posSku].cogs) || costPriceMap[posSku].cogs < 0) {
+          throw new Error('DASHBOARD_DATA_INVALID: Thiếu giá vốn thực tế cho mặt hàng ' + posSku + '.');
+        }
+        if (!productMap[posSku]) {
+          productMap[posSku] = {
+            sku: posSku, name: posLineNameIdx >= 0 ? String(posLineData[posLine][posLineNameIdx] || posSku) : posSku,
+            cat: costPriceMap[posSku].cat, qty: 0, revenue: 0, cogs: 0, margin: 0, pct: 0
+          };
+        }
+        productMap[posSku].qty += posQty;
+        productMap[posSku].revenue += posRevenue;
+        productMap[posSku].cogs += Math.round(costPriceMap[posSku].cogs * posQty);
+      }
+    }
+
+    var invSheet = hasRetailPos ? null : spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
     if (invSheet && invSheet.getLastRow() > 1) {
       var invData = invSheet.getDataRange().getValues();
       var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
@@ -454,8 +589,29 @@ function reportsGetBranchComparison(token) {
       'TP.HCM': { code: 'RGSTB', name: 'Store Thảo Điền Quận 2', region: 'TP.HCM', orders: 0, revenue: 0, aov: 0, pct: '0%' }
     };
 
-    // Đọc từ InvoiceLog
-    var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
+    // Nguồn POS chuẩn trước, fallback InvoiceLog chỉ cho workbook legacy.
+    var retailPosSheet = spreadsheet.getSheetByName('RetailPOSSales');
+    var invSheet = (!retailPosSheet || retailPosSheet.getLastRow() < 2)
+      ? spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog')
+      : null;
+    if (retailPosSheet && retailPosSheet.getLastRow() > 1) {
+      var retailPosData = retailPosSheet.getDataRange().getValues();
+      var retailPosHeaders = retailPosData[0].map(function(h) { return String(h || '').trim(); });
+      var retailPosBranchIdx = retailPosHeaders.indexOf('Branch');
+      var retailPosTotalIdx = retailPosHeaders.indexOf('GrandTotal');
+      var retailPosStatusIdx = retailPosHeaders.indexOf('Status');
+      if (retailPosBranchIdx < 0 || retailPosTotalIdx < 0 || retailPosStatusIdx < 0) {
+        throw new Error('DASHBOARD_SCHEMA_UNAVAILABLE: RetailPOSSales thiếu chi nhánh, tổng tiền hoặc trạng thái.');
+      }
+      for (var rp = 1; rp < retailPosData.length; rp++) {
+        if (String(retailPosData[rp][retailPosStatusIdx] || '').trim().toUpperCase() !== 'COMPLETED') continue;
+        var rpTotal = Number(retailPosData[rp][retailPosTotalIdx]) || 0;
+        var rpName = String(retailPosData[rp][retailPosBranchIdx] || '');
+        var rpRegion = (rpName.toUpperCase().includes('HCM') || rpName.toUpperCase().includes('THAO DIEN') || rpName.toUpperCase().includes('THẢO ĐIỀN')) ? 'TP.HCM' : 'Hà Nội';
+        branchMap[rpRegion].orders++;
+        branchMap[rpRegion].revenue += rpTotal;
+      }
+    }
     if (invSheet && invSheet.getLastRow() > 1) {
       var invData = invSheet.getDataRange().getValues();
       var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
@@ -512,6 +668,15 @@ function reportsGetOmnichannelRevenue(period, branch, token) {
     var spreadsheet = getReportsSpreadsheet_();
     branch = String(branch || 'ALL').toUpperCase();
     period = String(period || 'MONTH').toUpperCase();
+    if (!['ALL', 'HN', 'HCM'].includes(branch)) {
+      throw new Error('INVALID_REPORT_BRANCH: Chỉ hỗ trợ ALL, HN hoặc HCM.');
+    }
+    var bounds = reportsPeriodBounds_(period, new Date());
+    var branchMap = reportsResolveBranchMap_(spreadsheet);
+    var missingPrerequisites = [];
+    var branchUnmappedCount = 0;
+    var periodInvalidCount = 0;
+    var dateSourceMissing = false;
 
     var channelData = {
       pos: { name: 'Bán lẻ tại quầy POS', orders: 0, revenue: 0, pct: '0%' },
@@ -527,48 +692,109 @@ function reportsGetOmnichannelRevenue(period, branch, token) {
     };
 
     var cashierMap = {};
+    var posSourcesUsed = [];
 
-    // 1. Quét InvoiceLog
-    var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
-    if (invSheet && invSheet.getLastRow() > 1) {
-      var invData = invSheet.getDataRange().getValues();
-      var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
-      var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') : (invHeaders.indexOf('TotalAmount') !== -1 ? invHeaders.indexOf('TotalAmount') : invHeaders.indexOf('GrandTotal'));
-      var bIdx = invHeaders.indexOf('Branch') !== -1 ? invHeaders.indexOf('Branch') : invHeaders.indexOf('Store');
-      var staffIdx = invHeaders.indexOf('Staff') !== -1 ? invHeaders.indexOf('Staff') : invHeaders.indexOf('Cashier');
-      var payMethodIdx = invHeaders.indexOf('PaymentMethod') !== -1 ? invHeaders.indexOf('PaymentMethod') : invHeaders.indexOf('Method');
+    // Nguồn POS chuẩn trước; không cộng mirror InvoiceLog để tránh trùng giao dịch.
+    var retailPosSheet = spreadsheet.getSheetByName('RetailPOSSales');
+    if (retailPosSheet && retailPosSheet.getLastRow() > 1) {
+      var posData = retailPosSheet.getDataRange().getValues();
+      var posHeaders = posData[0].map(function(h) { return String(h || '').trim(); });
+      var posTotalIdx = posHeaders.indexOf('GrandTotal');
+      var posDateIdx = posHeaders.indexOf('BusinessDate');
+      var posBranchIdx = posHeaders.indexOf('Branch');
+      var posCashierIdx = posHeaders.indexOf('Cashier');
+      var posMethodIdx = posHeaders.indexOf('PaymentMethod');
+      var posStatusIdx = posHeaders.indexOf('Status');
+      if (posTotalIdx < 0 || posDateIdx < 0 || posBranchIdx < 0 || posCashierIdx < 0 || posMethodIdx < 0 || posStatusIdx < 0) {
+        throw new Error('REPORT_SCHEMA_UNAVAILABLE: RetailPOSSales thiếu tổng tiền, ngày, chi nhánh, thu ngân, phương thức hoặc trạng thái.');
+      }
+      posSourcesUsed.push('RetailPOSSales');
 
-      for (var i = 1; i < invData.length; i++) {
-        var bName = String(invData[i][bIdx] || 'Hà Nội');
-        var isHcm = bName.includes('HCM') || bName.includes('Sài Gòn') || bName.includes('Thảo Điền');
-        if (branch === 'HN' && isHcm) continue;
-        if (branch === 'HCM' && !isHcm) continue;
+      for (var i = 1; i < posData.length; i++) {
+        var posStatus = String(posData[i][posStatusIdx] || '').trim().toUpperCase();
+        if (posStatus === 'VOID' || posStatus === 'CANCELLED' || posStatus === 'RECONCILIATION_REQUIRED') continue;
+        var posDate = reportsParseDate_(posData[i][posDateIdx]);
+        if (!posDate) { periodInvalidCount++; continue; }
+        if (posDate < bounds.start || posDate > bounds.end) continue;
+        var posRegion = reportsResolveBranchRegion_(posData[i][posBranchIdx], branchMap);
+        if (!posRegion) { branchUnmappedCount++; continue; }
+        if (branch !== 'ALL' && branch !== posRegion) continue;
 
-        var total = Number(invData[i][totalIdx]) || 0;
+        var posTotal = Number(posData[i][posTotalIdx]);
+        if (posData[i][posTotalIdx] === '' || !isFinite(posTotal) || posTotal < 0) {
+          throw new Error('REPORT_DATA_INVALID: RetailPOSSales có tổng tiền không hợp lệ.');
+        }
         channelData.pos.orders++;
-        channelData.pos.revenue += total;
+        channelData.pos.revenue += posTotal;
 
-        var pm = String(invData[i][payMethodIdx] || 'CASH').toUpperCase();
-        if (pm.includes('QR') || pm.includes('BANK') || pm.includes('TRANSFER')) {
-          paymentData.qr.amount += total;
-          paymentData.qr.count++;
-        } else if (pm.includes('CARD') || pm.includes('VISA') || pm.includes('ATM')) {
-          paymentData.card.amount += total;
-          paymentData.card.count++;
+        var posMethod = String(posData[i][posMethodIdx] || '').toUpperCase();
+        if (posMethod.includes('QR') || posMethod.includes('BANK') || posMethod.includes('TRANSFER')) {
+          paymentData.qr.amount += posTotal; paymentData.qr.count++;
+        } else if (posMethod.includes('CARD') || posMethod.includes('VISA') || posMethod.includes('ATM')) {
+          paymentData.card.amount += posTotal; paymentData.card.count++;
         } else {
-          paymentData.cash.amount += total;
-          paymentData.cash.count++;
+          paymentData.cash.amount += posTotal; paymentData.cash.count++;
         }
 
-        var staff = String(invData[i][staffIdx] || 'Thu ngân quầy').trim();
-        if (!cashierMap[staff]) {
-          cashierMap[staff] = { staff: staff, branch: isHcm ? 'TP.HCM' : 'Hà Nội', orders: 0, revenue: 0, cash: 0, qr: 0, card: 0 };
+        var posCashier = String(posData[i][posCashierIdx] || '').trim();
+        if (!posCashier) { posCashier = 'Thu ngân chưa xác định'; }
+        if (!cashierMap[posCashier]) {
+          cashierMap[posCashier] = { staff: posCashier, branch: posRegion === 'HCM' ? 'TP.HCM' : 'Hà Nội', orders: 0, revenue: 0, cash: 0, qr: 0, card: 0 };
         }
-        cashierMap[staff].orders++;
-        cashierMap[staff].revenue += total;
-        if (pm.includes('QR')) cashierMap[staff].qr += total;
-        else if (pm.includes('CARD')) cashierMap[staff].card += total;
-        else cashierMap[staff].cash += total;
+        cashierMap[posCashier].orders++;
+        cashierMap[posCashier].revenue += posTotal;
+        if (posMethod.includes('QR') || posMethod.includes('BANK') || posMethod.includes('TRANSFER')) cashierMap[posCashier].qr += posTotal;
+        else if (posMethod.includes('CARD') || posMethod.includes('VISA') || posMethod.includes('ATM')) cashierMap[posCashier].card += posTotal;
+        else cashierMap[posCashier].cash += posTotal;
+      }
+    } else {
+      // Fallback chỉ khi chưa có RetailPOSSales; không dùng tên chi nhánh để suy đoán.
+      var invSheet = spreadsheet.getSheetByName(typeof INVOICE_SHEET !== 'undefined' ? INVOICE_SHEET : 'InvoiceLog');
+      if (invSheet && invSheet.getLastRow() > 1) {
+        var invData = invSheet.getDataRange().getValues();
+        var invHeaders = invData[0].map(function(h) { return String(h || '').trim(); });
+        var totalIdx = invHeaders.indexOf('Total') !== -1 ? invHeaders.indexOf('Total') : (invHeaders.indexOf('TotalAmount') !== -1 ? invHeaders.indexOf('TotalAmount') : invHeaders.indexOf('GrandTotal'));
+        var bIdx = invHeaders.indexOf('Branch') !== -1 ? invHeaders.indexOf('Branch') : invHeaders.indexOf('Store');
+        var dateIdx = invHeaders.indexOf('Date') !== -1 ? invHeaders.indexOf('Date') : invHeaders.indexOf('Timestamp');
+        var staffIdx = invHeaders.indexOf('Staff') !== -1 ? invHeaders.indexOf('Staff') : invHeaders.indexOf('Cashier');
+        var payMethodIdx = invHeaders.indexOf('PaymentMethod') !== -1 ? invHeaders.indexOf('PaymentMethod') : invHeaders.indexOf('Method');
+        if (totalIdx < 0 || bIdx < 0 || dateIdx < 0 || staffIdx < 0 || payMethodIdx < 0) {
+          throw new Error('REPORT_SCHEMA_UNAVAILABLE: InvoiceLog thiếu tổng tiền, chi nhánh, ngày, thu ngân hoặc phương thức.');
+        }
+        posSourcesUsed.push('InvoiceLog');
+        for (var k = 1; k < invData.length; k++) {
+          var invDate = reportsParseDate_(invData[k][dateIdx]);
+          if (!invDate) { periodInvalidCount++; continue; }
+          if (invDate < bounds.start || invDate > bounds.end) continue;
+          var invRegion = reportsResolveBranchRegion_(invData[k][bIdx], branchMap);
+          if (!invRegion) { branchUnmappedCount++; continue; }
+          if (branch !== 'ALL' && branch !== invRegion) continue;
+          var invTotal = Number(invData[k][totalIdx]);
+          if (invData[k][totalIdx] === '' || !isFinite(invTotal) || invTotal < 0) {
+            throw new Error('REPORT_DATA_INVALID: InvoiceLog có tổng tiền không hợp lệ.');
+          }
+          channelData.pos.orders++;
+          channelData.pos.revenue += invTotal;
+          var invMethod = String(invData[k][payMethodIdx] || 'CASH').toUpperCase();
+          if (invMethod.includes('QR') || invMethod.includes('BANK') || invMethod.includes('TRANSFER')) {
+            paymentData.qr.amount += invTotal; paymentData.qr.count++;
+          } else if (invMethod.includes('CARD') || invMethod.includes('VISA') || invMethod.includes('ATM')) {
+            paymentData.card.amount += invTotal; paymentData.card.count++;
+          } else {
+            paymentData.cash.amount += invTotal; paymentData.cash.count++;
+          }
+          var invStaff = String(invData[k][staffIdx] || 'Thu ngân chưa xác định').trim();
+          if (!cashierMap[invStaff]) {
+            cashierMap[invStaff] = { staff: invStaff, branch: invRegion === 'HCM' ? 'TP.HCM' : 'Hà Nội', orders: 0, revenue: 0, cash: 0, qr: 0, card: 0 };
+          }
+          cashierMap[invStaff].orders++;
+          cashierMap[invStaff].revenue += invTotal;
+          if (invMethod.includes('QR') || invMethod.includes('BANK') || invMethod.includes('TRANSFER')) cashierMap[invStaff].qr += invTotal;
+          else if (invMethod.includes('CARD') || invMethod.includes('VISA') || invMethod.includes('ATM')) cashierMap[invStaff].card += invTotal;
+          else cashierMap[invStaff].cash += invTotal;
+        }
+      } else {
+        dateSourceMissing = true;
       }
     }
 
@@ -579,20 +805,32 @@ function reportsGetOmnichannelRevenue(period, branch, token) {
       var soHeaders = soData[0].map(function(h) { return String(h || '').trim(); });
       var soTotalIdx = soHeaders.indexOf('GrandTotal');
       var soBranchIdx = soHeaders.indexOf('Branch');
+      var soDateIdx = soHeaders.indexOf('OrderDate');
+      var soStatusIdx = soHeaders.indexOf('Status');
       var soSalesmanIdx = soHeaders.indexOf('Salesman') !== -1 ? soHeaders.indexOf('Salesman') : soHeaders.indexOf('CreatedBy');
       var soPayStatusIdx = soHeaders.indexOf('PaymentStatus');
+      if (soTotalIdx < 0 || soBranchIdx < 0 || soDateIdx < 0 || soStatusIdx < 0) {
+        throw new Error('REPORT_SCHEMA_UNAVAILABLE: SalesOrders thiếu tổng tiền, chi nhánh, ngày hoặc trạng thái.');
+      }
 
       for (var j = 1; j < soData.length; j++) {
-        var soBName = String(soData[j][soBranchIdx] || 'Hà Nội');
-        var soIsHcm = soBName.includes('HCM') || soBName.includes('Sài Gòn') || soBName.includes('Thảo Điền');
-        if (branch === 'HN' && soIsHcm) continue;
-        if (branch === 'HCM' && !soIsHcm) continue;
+        var soStatus = String(soData[j][soStatusIdx] || '').trim().toUpperCase();
+        if (soStatus !== 'COMPLETED') continue;
+        var soDate = reportsParseDate_(soData[j][soDateIdx]);
+        if (!soDate) { periodInvalidCount++; continue; }
+        if (soDate < bounds.start || soDate > bounds.end) continue;
+        var soRegion = reportsResolveBranchRegion_(soData[j][soBranchIdx], branchMap);
+        if (!soRegion) { branchUnmappedCount++; continue; }
+        if (branch !== 'ALL' && branch !== soRegion) continue;
 
-        var soTotal = Number(soData[j][soTotalIdx]) || 0;
+        var soTotal = Number(soData[j][soTotalIdx]);
+        if (soData[j][soTotalIdx] === '' || !isFinite(soTotal) || soTotal < 0) {
+          throw new Error('REPORT_DATA_INVALID: SalesOrders có tổng tiền không hợp lệ.');
+        }
         channelData.b2b.orders++;
         channelData.b2b.revenue += soTotal;
 
-        var paySt = String(soData[j][soPayStatusIdx] || '').toUpperCase();
+        var paySt = soPayStatusIdx >= 0 ? String(soData[j][soPayStatusIdx] || '').toUpperCase() : '';
         if (paySt.includes('PAID') || paySt.includes('THÀNH CÔNG')) {
           paymentData.qr.amount += soTotal;
           paymentData.qr.count++;
@@ -603,7 +841,7 @@ function reportsGetOmnichannelRevenue(period, branch, token) {
 
         var salesman = String(soData[j][soSalesmanIdx] || 'Kinh doanh B2B').trim();
         if (!cashierMap[salesman]) {
-          cashierMap[salesman] = { staff: salesman, branch: soIsHcm ? 'TP.HCM' : 'Hà Nội', orders: 0, revenue: 0, cash: 0, qr: 0, card: 0 };
+          cashierMap[salesman] = { staff: salesman, branch: soRegion === 'HCM' ? 'TP.HCM' : 'Hà Nội', orders: 0, revenue: 0, cash: 0, qr: 0, card: 0 };
         }
         cashierMap[salesman].orders++;
         cashierMap[salesman].revenue += soTotal;
@@ -626,11 +864,35 @@ function reportsGetOmnichannelRevenue(period, branch, token) {
     var cashierList = Object.values(cashierMap);
     cashierList.sort(function(a, b) { return b.revenue - a.revenue; });
 
-    return reportsResult_(true, 'OK', 'Tải báo cáo doanh thu đa kênh thành công.', {
+    if (!branchMap.configured) missingPrerequisites.push('RetailPOSBranches chưa cấu hình HN/HCM');
+    if (branchUnmappedCount > 0) missingPrerequisites.push(branchUnmappedCount + ' dòng chi nhánh không ánh xạ được');
+    if (periodInvalidCount > 0) missingPrerequisites.push(periodInvalidCount + ' dòng thiếu hoặc sai ngày kỳ');
+    if (posSourcesUsed.length === 0) missingPrerequisites.push('Không có nguồn POS RetailPOSSales/InvoiceLog');
+    if (!soSheet) missingPrerequisites.push('Không có nguồn B2B SalesOrders');
+
+    var completeness = missingPrerequisites.length === 0 ? 'READY' : 'INCOMPLETE';
+    var resultMessage = completeness === 'READY'
+      ? 'Tải báo cáo doanh thu đa kênh thành công.'
+      : 'Báo cáo doanh thu đa kênh chưa đủ dữ liệu để xác nhận.';
+    var formatPeriodDate = function(date) {
+      var year = date.getFullYear();
+      var month = ('0' + (date.getMonth() + 1)).slice(-2);
+      var day = ('0' + date.getDate()).slice(-2);
+      return year + '-' + month + '-' + day;
+    };
+
+    return reportsResult_(true, completeness === 'READY' ? 'OK' : 'REPORT_INCOMPLETE', resultMessage, {
       grandTotal: grandTotal,
       channels: Object.values(channelData),
       payments: Object.values(paymentData),
-      cashiers: cashierList
+      cashiers: cashierList,
+      completeness: completeness,
+      missingPrerequisites: missingPrerequisites,
+      period: bounds.normalized,
+      periodStart: formatPeriodDate(bounds.start),
+      periodEnd: formatPeriodDate(bounds.end),
+      branch: branch,
+      posSourcesUsed: posSourcesUsed
     });
   } catch (e) {
     return reportsResult_(false, 'ERROR', 'Lỗi tải doanh thu đa kênh: ' + e.message, {});

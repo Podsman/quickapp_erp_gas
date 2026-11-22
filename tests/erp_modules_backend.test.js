@@ -85,6 +85,12 @@ class MockSpreadsheet {
         wh.appendRow(['Store Name', 'Dept', 'Warehouse', 'Site']);
         wh.appendRow(['Hanoi Centre', 'RGSTBP', 'S01_17 Kho Tổng Miền Bắc', 'HAN']);
 
+        // Retail POS branch configuration for report scope mapping
+        const posBranches = this.insertSheet('RetailPOSBranches');
+        posBranches.appendRow(['Branch', 'Warehouse', 'PriceRegion', 'Enabled', 'AllowedRegisters']);
+        posBranches.appendRow(['RGSTBP', 'Hanoi Centre', 'HN', true, 'REG-HN-01']);
+        posBranches.appendRow(['RGSTB', 'Thao Dien', 'HCM', true, 'REG-HCM-01']);
+
         // Partners sheet
         const partners = this.insertSheet('Partners');
         partners.appendRow(['PartnerCode', 'PartnerName', 'PartnerType', 'TaxId', 'Address', 'Phone', 'Email', 'Status']);
@@ -321,6 +327,16 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     assert.equal(lineValues[1][4], 'CB130313', 'Line 2 item code should be persisted');
 
     // 5. Update Status
+    assert.equal(context.setupAccountingBackend(adminToken).success, true);
+    ['156', '632', '131', '511'].forEach(code => {
+        const names = { '156': 'Hàng hóa', '632': 'Giá vốn', '131': 'Phải thu', '511': 'Doanh thu' };
+        assert.equal(context.accountingSaveAccountMapping({
+            accountCode: code,
+            accountName: names[code],
+            normalSide: ['511', '131', '156'].includes(code) ? (code === '511' ? 'CREDIT' : 'DEBIT') : 'DEBIT',
+            active: true
+        }, adminToken).success, true);
+    });
     const updateRes = context.salesUpdateOrderStatus({
         orderId: saveOrderRes.data.id,
         status: 'DELIVERED',
@@ -328,6 +344,9 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     }, adminToken);
     assert.equal(updateRes.success, true);
     assert.equal(updateRes.data.status, 'DELIVERED');
+    const completedRes = context.salesUpdateOrderStatus(saveOrderRes.data.id, 'COMPLETED', adminToken);
+    assert.equal(completedRes.success, true);
+    assert.equal(completedRes.data.status, 'COMPLETED');
 
     // 6. Contracts CRUD
     const contract = {
@@ -448,8 +467,8 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
 
     // 13. Delete Order & Contract
     const delOrderRes = context.salesDeleteOrder(saveOrderRes.data.id, adminToken);
-    assert.equal(delOrderRes.success, true);
-    assert.equal(context.salesGetOrders(adminToken).data.length, 0);
+    assert.equal(delOrderRes.success, false);
+    assert.equal(delOrderRes.code, 'INVALID_STATE');
 
     const delContractRes = context.salesDeleteContract('HD-METROPOLE-01', adminToken);
     assert.equal(delContractRes.success, true);
@@ -614,6 +633,20 @@ test('Reports & BI backend: aggregations from live Sheet data without mocks', ()
     const branchRes = context.reportsGetBranchComparison(adminToken);
     assert.equal(branchRes.success, true);
     assert.ok(Array.isArray(branchRes.data));
+
+    // 5. Omnichannel branch/period filtering uses configured ERP branch mapping
+    const omniRes = context.reportsGetOmnichannelRevenue('MONTH', 'HN', adminToken);
+    assert.equal(omniRes.success, true, omniRes.message);
+    assert.equal(omniRes.data.completeness, 'READY');
+    assert.equal(omniRes.data.grandTotal, 295000);
+    assert.equal(omniRes.data.branch, 'HN');
+    assert.ok(omniRes.data.periodStart);
+
+    const hcmRes = context.reportsGetOmnichannelRevenue('YEAR', 'HCM', adminToken);
+    assert.equal(hcmRes.success, true);
+    assert.equal(hcmRes.data.completeness, 'READY');
+    assert.equal(hcmRes.data.grandTotal, 0);
+    assert.equal(hcmRes.data.branch, 'HCM');
 });
 
 test('Gross margin report refuses estimated costs when a sold item has no master cost', () => {
@@ -653,6 +686,9 @@ test('Client module scripts and Festive contract services validate expected beha
     assert.ok(!acctScript.includes("const RECEIPTS_DATA = ["), 'Mock receipts array must be eliminated');
     assert.ok(!rptScript.includes("const revenueTimeData = ["), 'Mock revenue time array must be eliminated');
     assert.ok(!rptScript.includes("const topProductsData = ["), 'Mock top products array must be eliminated');
+    assert.ok(!rptScript.includes('0102345678'), 'Reports must not embed a demo tax code');
+    assert.ok(rptScript.includes("currentVatDeclarationData.meta.completeness !== 'READY'"), 'VAT XML export must require a complete backend report');
+    assert.ok(rptScript.includes("reportExportReady[reportKey]"), 'Financial report exports must be gated by backend completeness');
 
     // Verify modal_sales.html has all 8 new enterprise modals
     const modalSalesHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_sales.html'), 'utf8');
@@ -1096,6 +1132,59 @@ test('Tax backend: Treasury items catalog, Declarations, Payments, VAT Output ca
     const adminToken = session(context, 'admin');
 
     context.setupTaxBackend(adminToken);
+    const taxDeclarationsSheet = spreadsheet.getSheetByName('TaxDeclarations');
+    const taxPaymentsSheet = spreadsheet.getSheetByName('TaxPayments');
+    taxDeclarationsSheet.values[0] = taxDeclarationsSheet.values[0].slice().reverse();
+    taxPaymentsSheet.values[0] = taxPaymentsSheet.values[0].slice().reverse();
+    const vatInvoices = spreadsheet.insertSheet('VatInvoices');
+    vatInvoices.appendRow([
+        'InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'OrderType', 'BuyerType',
+        'CustomerName', 'CompanyName', 'TaxCode', 'Address', 'Email', 'Phone',
+        'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount', 'Status'
+    ]);
+    vatInvoices.appendRow([
+        'INV-VAT-001', 'AA/26E', '2026-02-10', 'SO-001', 'B2B', 'COMPANY',
+        'Khách hàng ERP', 'Khách hàng ERP', '0100100100', 'Hà Nội', '', '',
+        10000000, '8%', 800000, 10800000, 'COMPLETED'
+    ]);
+    const purchaseOrders = spreadsheet.insertSheet('PurchaseOrders');
+    purchaseOrders.appendRow([
+        'InvoiceNumber', 'InvoiceSeries', 'InvoiceDate', 'VendorName', 'VendorTaxId',
+        'Subtotal', 'TotalVat', 'GrandTotal', 'Status', 'InvoiceProviderStatus'
+    ]);
+    purchaseOrders.appendRow([
+        'PO-VAT-001', 'BB/26E', '2026-02-12', 'Nhà cung cấp ERP', '0300123456',
+        5000000, 400000, 5400000, 'COMPLETED', 'ISSUED'
+    ]);
+
+    // Foundation-only test data: reconcile VAT input classification and carry-forward explicitly
+    const classifyInput = context.taxSaveVatInputClassification({
+        purchaseOrderId: 'PO-VAT-001',
+        invoiceNumber: 'PO-VAT-001',
+        invoiceSeries: 'BB/26E',
+        invoiceDate: '2026-02-12',
+        vendorTaxId: '0300123456',
+        supplierName: 'Nhà cung cấp ERP',
+        subtotal: 5000000,
+        taxRate: '8%',
+        taxAmount: 400000,
+        deductibleTaxAmount: 400000,
+        deductibleStatus: 'DEDUCTIBLE',
+        debitAccount: '156',
+        creditAccount: '331',
+        reconciled: true
+    }, adminToken);
+    assert.equal(classifyInput.success, true);
+    const carryForward = context.taxSaveVatCarryForward({
+        fiscalYear: 2026,
+        period: 'Q1',
+        branch: 'ALL',
+        closingCredit: 100000,
+        closingDebit: 0,
+        reconciled: true,
+        sourceReference: 'Test reconciliation only'
+    }, adminToken);
+    assert.equal(carryForward.success, true);
 
     // 1. Treasury items catalog (Circular 324 & Circular 80)
     const itemsRes = context.taxGetTreasuryItems();
@@ -1116,7 +1205,20 @@ test('Tax backend: Treasury items catalog, Declarations, Payments, VAT Output ca
         notes: 'Tờ khai thuế GTGT Q1/2026 theo TT80'
     });
     assert.equal(saveDecl.success, true);
+    assert.equal(saveDecl.code, 'DRAFT_INCOMPLETE');
     assert.ok(saveDecl.declarationCode);
+    const declarationHeaders = taxDeclarationsSheet.getDataRange().getValues()[0];
+    const savedDeclaration = taxDeclarationsSheet.getDataRange().getValues()[1];
+    const declarationValue = name => savedDeclaration[declarationHeaders.indexOf(name)];
+    assert.equal(declarationValue('Status'), 'DRAFT');
+    assert.equal(declarationValue('Revenue8'), 10000000, 'declaration values must be recalculated from ERP invoices');
+    assert.equal(declarationValue('Tax8'), 800000, 'declaration values must not trust totals sent by the client');
+
+    const vatDeclaration = context.taxGetVatDeclarationData('Q1', 2026, adminToken);
+    assert.equal(vatDeclaration.success, true);
+    assert.equal(vatDeclaration.data.meta.completeness, 'INCOMPLETE');
+    assert.equal(vatDeclaration.data.summary.taxCreditBroughtForward, 100000);
+    assert.equal(vatDeclaration.data.summary.deductibleTaxInput, 400000);
 
     // 3. Get Declarations
     const declsRes = context.taxGetDeclarations(adminToken);
@@ -1125,6 +1227,7 @@ test('Tax backend: Treasury items catalog, Declarations, Payments, VAT Output ca
 
     // 4. Save Tax Payment
     const savePay = context.taxSavePayment(adminToken, {
+        paymentCode: 'GNT-TEST-001',
         treasuryItemCode: '1701',
         period: 'Q1-2026',
         amount: 8000000,
@@ -1132,11 +1235,35 @@ test('Tax backend: Treasury items catalog, Declarations, Payments, VAT Output ca
         notes: 'Nộp thuế GTGT vào KBNN Hoàn Kiếm'
     });
     assert.equal(savePay.success, true);
+    const paymentHeaders = taxPaymentsSheet.getDataRange().getValues()[0];
+    const originalPayment = taxPaymentsSheet.getDataRange().getValues()[1];
+    const originalCreatedBy = originalPayment[paymentHeaders.indexOf('CreatedBy')];
+    const originalCreatedAt = originalPayment[paymentHeaders.indexOf('CreatedAt')];
+    const updatedPay = context.taxSavePayment(adminToken, {
+        paymentCode: 'GNT-TEST-001',
+        treasuryItemCode: '1701',
+        period: 'Q1-2026',
+        amount: 8000000,
+        referenceNo: 'GNT-20260120-01',
+        notes: 'Cập nhật ghi chú'
+    });
+    assert.equal(updatedPay.success, true);
+    const updatedPayment = taxPaymentsSheet.getDataRange().getValues()[1];
+    assert.equal(updatedPayment[paymentHeaders.indexOf('CreatedBy')], originalCreatedBy, 'upsert must preserve original creator');
+    assert.equal(updatedPayment[paymentHeaders.indexOf('CreatedAt')], originalCreatedAt, 'upsert must preserve original creation time');
 
     // 5. Get Payments
     const paysRes = context.taxGetPayments(adminToken);
     assert.equal(paysRes.success, true);
     assert.ok(paysRes.data.some(p => p.treasuryItemCode === '1701' && p.amount === 8000000));
+
+    const outputLedger = context.taxGetVatInvoicesLedger('ALL', 2026, 'OUTPUT', adminToken);
+    assert.equal(outputLedger.success, true);
+    assert.equal(outputLedger.data.meta.completeness, 'READY');
+    assert.equal(outputLedger.data.invoices[0].rate, '8%');
+    const inputLedger = context.taxGetVatInvoicesLedger('ALL', 2026, 'INPUT', adminToken);
+    assert.equal(inputLedger.success, true);
+    assert.equal(inputLedger.data.meta.completeness, 'READY');
 
     // 6. Live Partner MST lookup from Partners sheet
     const taxLookupFound = context.taxLookupCompanyByMst(adminToken, '0100100100');
@@ -1189,6 +1316,13 @@ test('System backend: Dynamic configuration, central audit trail, and snapshot b
     const backupsList = context.systemGetBackups(adminToken);
     assert.equal(backupsList.success, true);
     assert.ok(backupsList.data.some(b => b.backupId === backupRes.backupId));
+
+    const preflight = context.systemRunGoLivePreflight(2026, adminToken);
+    assert.equal(preflight.success, true);
+    assert.equal(preflight.code, 'GO_LIVE_BLOCKED');
+    assert.equal(preflight.data.ready, false);
+    assert.ok(preflight.data.checks.some(check => check.id === 'SCHEMA_HEADERS'));
+    assert.ok(preflight.data.checks.some(check => check.id === 'OPENING_BALANCES'));
 
     // 4. Store Configs
     const storeCfgs = context.systemGetStoreConfigs(adminToken);
@@ -1249,6 +1383,55 @@ test('Retail POS backend additions: transaction query and daily sales reporting'
     const dailyRes = context.getRetailPosDailyReport(adminToken);
     assert.equal(dailyRes.success, true);
     assert.ok(dailyRes.data.paymentBreakdown);
+
+    // Provider-issued VAT is persisted only after a real confirmation, without fabricated invoice data
+    const vatSheet = spreadsheet.insertSheet('VatInvoices');
+    vatSheet.appendRow([
+        'InvoiceNo', 'Serial', 'InvoiceDate', 'OrderId', 'OrderType', 'BuyerType',
+        'CustomerName', 'CompanyName', 'TaxCode', 'Address', 'Email', 'Phone',
+        'Subtotal', 'TaxRate', 'TaxAmount', 'TotalAmount', 'Status', 'ProviderStatus',
+        'SignedDate', 'ProviderReference', 'TaxBreakdownJson', 'CreatedBy', 'CreatedAt'
+    ]);
+    const posSales = spreadsheet.getSheetByName('RetailPOSSales');
+    posSales.appendRow([
+        1, 'POS-HN-TEST', '2026-11-22', new Date(), 'HN', 'Kho HN',
+        'REG-HN-01', 'cashier', 'Khách ERP', 'COMPLETED', 100000, 0, 8000, 108000,
+        'CASH', 'CASH', 'idem-vat-001', 'hash', '', 'PENDING_PROVIDER', ''
+    ]);
+    const vatConfirm = context.confirmRetailPosVatInvoice({
+        saleId: 'POS-HN-TEST',
+        invoiceNo: '0001234',
+        invoiceSeries: 'AA/26E',
+        invoiceDate: '2026-11-22',
+        signedDate: '2026-11-22',
+        providerReference: 'PROVIDER-TEST-001',
+        taxRate: '8%',
+        subtotal: 100000,
+        taxAmount: 8000,
+        totalAmount: 108000,
+        taxBreakdown: [
+            { taxRate: '8%', subtotal: 100000, taxAmount: 8000 }
+        ],
+        buyerType: 'BUSINESS',
+        customerName: 'Khách ERP',
+        companyName: 'Công ty ERP',
+        taxCode: '0100100100',
+        address: 'Hà Nội',
+        email: 'erp@example.com',
+        phone: '0240000000'
+    }, adminToken);
+    assert.equal(vatConfirm.success, true, vatConfirm.message);
+    assert.equal(vatSheet.getLastRow(), 2);
+    assert.equal(vatSheet.getRange(2, 1).getValue(), '0001234');
+
+    const wh = spreadsheet.getSheetByName('WarehouseLog');
+    wh.appendRow([new Date(), 'EXPORT', 'SKU-1', 'Test SKU', 'PCS', 3, 'cashier', 'Kho HN', 'POS-HN-TEST', 'Test', '2026-11-22', 'POSTED', '']);
+    wh.appendRow([new Date(), 'IMPORT', 'SKU-2', 'Pending SKU', 'PCS', 2, 'cashier', 'Kho HN', 'PO-PENDING', 'Test pending', '2026-11-22', 'PREPARING', '']);
+    assert.equal(context.retailPosAvailableStock_('Kho HN', 'SKU-1', wh), -3);
+    const reconciliation = context.warehouseGetReconciliationStatus(adminToken);
+    assert.equal(reconciliation.success, true);
+    assert.equal(reconciliation.data.completeness, 'INCOMPLETE');
+    assert.ok(reconciliation.data.pendingCount >= 1);
 });
 
 test('Master setup orchestration: setupErpMasterSheets initializes all modules cleanly', () => {
@@ -1282,8 +1465,11 @@ test('Client module scripts (Settings, POS, Warehouse) parse cleanly with zero f
     const settingsScript = extractScript(settingsHtml);
     const posScript = extractScript(posHtml);
     const whScript = extractScript(whHtml);
+    const settingsModal = fs.readFileSync(path.join(__dirname, '..', 'modal_settings.html'), 'utf8');
 
     assert.doesNotThrow(() => new Function(settingsScript), 'Settings script should parse cleanly');
+    assert.ok(settingsScript.includes('function runGoLivePreflight'), 'Settings JS must expose go-live preflight');
+    assert.ok(settingsModal.includes('id="goLivePreflightStatus"'), 'Settings modal must expose go-live preflight status');
     assert.doesNotThrow(() => new Function(posScript), 'POS script should parse cleanly');
     assert.doesNotThrow(() => new Function(whScript), 'Warehouse script should parse cleanly');
 
