@@ -68,6 +68,13 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(created.tenantEmail, 'owner.a@example.com');
     assert.equal(created.brandShortName, 'ACME ERP');
     assert.equal(created.brandLogoDataUrl, tinyPngDataUrl);
+    assert.ok(created.companyProfile);
+    assert.equal(created.companyProfile.companyName, 'Cong ty TNHH Cloud Test A');
+    assert.equal(created.companyProfile.brandShortName, 'ACME ERP');
+    assert.equal(created.companyProfile.taxCode, '0312345678');
+    assert.equal(created.companyProfile.address, '123 Nguyen Hue, Q1, HCM');
+    assert.equal(created.companyProfile.accStandard, 'TT200');
+    assert.equal(created.companyProfile.warehouseCode, 'WH-HCM01');
     assert.ok(created.activation && created.activation.activated === true);
 
     // 3. Machine 1 Login via tenantCode + Go-Live Preflight + Add Staff User
@@ -137,6 +144,12 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(joined.tenantId, created.tenantId);
     assert.equal(joined.brandShortName, 'ACME ERP');
     assert.equal(joined.brandLogoDataUrl, tinyPngDataUrl);
+    assert.ok(joined.companyProfile);
+    assert.equal(joined.companyProfile.companyName, 'Cong ty TNHH Cloud Test A');
+    assert.equal(joined.companyProfile.taxCode, '0312345678');
+    assert.equal(joined.companyProfile.address, '123 Nguyen Hue, Q1, HCM');
+    assert.equal(joined.companyProfile.accStandard, 'TT200');
+    assert.equal(joined.companyProfile.warehouseCode, 'WH-HCM01');
     assert.ok(joined.activation && joined.activation.activated === true);
 
     // 5. Machine 2 Logs in as cashier1 & reads shared company config

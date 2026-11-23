@@ -26,6 +26,7 @@ const {
   normalizeCloudConfig,
   readCloudConfigSync,
   sanitizeBrandShortName,
+  sanitizeCompanyProfile,
   validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
@@ -562,8 +563,10 @@ function registerBridgeHandlers() {
       mode: cfg.connectionMode || 'cloud_api',
       apiBaseUrl: cfg.apiBaseUrl,
       backendOwnerEmail: cfg.gasBackendOwnerEmail || '',
+      companyName: cfg.companyName || '',
       brandShortName: cfg.brandShortName || '',
-      brandLogoDataUrl: cfg.brandLogoDataUrl || ''
+      brandLogoDataUrl: cfg.brandLogoDataUrl || '',
+      companyProfile: cfg.companyProfile || {}
     };
   });
 
@@ -609,6 +612,7 @@ function registerBridgeHandlers() {
       companyName: cfg.companyName,
       brandShortName: cfg.brandShortName || '',
       brandLogoDataUrl: cfg.brandLogoDataUrl || '',
+      companyProfile: cfg.companyProfile || {},
       apiBaseUrl: cfg.apiBaseUrl,
       connectionMode: cfg.connectionMode
     };
@@ -832,13 +836,19 @@ function registerBridgeHandlers() {
 
   ipcMain.handle('xpods:onboarding-save-branding', async (event, payload) => {
     assertTrustedSender(event);
+    const current = await ensureCloudConfigLoaded();
     const brandShortName = sanitizeBrandShortName(payload && payload.brandShortName);
     const brandLogoDataUrl = validateBrandLogoDataUrl(payload && payload.brandLogoDataUrl, { strict: true });
+    const nextProfile = sanitizeCompanyProfile({
+      ...(current.companyProfile || {}),
+      brandShortName
+    });
     await saveCloudConfig({
       brandShortName,
-      brandLogoDataUrl
+      brandLogoDataUrl,
+      companyProfile: nextProfile
     });
-    return { success: true, brandShortName, brandLogoDataUrl };
+    return { success: true, brandShortName, brandLogoDataUrl, companyProfile: nextProfile };
   });
 
   ipcMain.handle('xpods:onboarding-lookup-tax', async (event, payload) => {
@@ -852,16 +862,22 @@ function registerBridgeHandlers() {
     });
   });
 
-  ipcMain.handle('xpods:onboarding-create-tenant', async (event, payload) => {
-    assertTrustedSender(event);
-    const current = await ensureCloudConfigLoaded();
-    const target = await resolveOnboardingTarget(payload);
-    const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/create-tenant', {
-      method: 'POST',
-      headers: { ...target.headers, 'X-Client-Id': current.clientId },
-      body: payload,
-      timeoutMs: 60000
+  async function persistOnboardedTenantConfig(target, result, fallbackCompany = {}) {
+    const companyProfile = sanitizeCompanyProfile({
+      ...(result.companyProfile && typeof result.companyProfile === 'object' ? result.companyProfile : fallbackCompany),
+      companyName: result.companyName || fallbackCompany.companyName || '',
+      brandShortName: result.brandShortName || fallbackCompany.brandShortName || '',
+      email: result.tenantEmail || fallbackCompany.email || ''
     });
+    const baseFields = {
+      tenantId: result.tenantId,
+      tenantCode: result.tenantCode,
+      tenantEmail: result.tenantEmail,
+      companyName: result.companyName,
+      brandShortName: result.brandShortName || '',
+      brandLogoDataUrl: result.brandLogoDataUrl || '',
+      companyProfile
+    };
     if (target.mode === 'supabase_direct') {
       const parsed = validatePostgresUrl(target.databaseUrl);
       await getSupabaseManager().writeSupabaseSecret({
@@ -873,12 +889,7 @@ function registerBridgeHandlers() {
         supabaseHasUrl: true,
         supabaseHostLabel: `${parsed.host}:${parsed.port}`,
         apiBaseUrl: '',
-        tenantId: result.tenantId,
-        tenantCode: result.tenantCode,
-        tenantEmail: result.tenantEmail,
-        companyName: result.companyName,
-        brandShortName: result.brandShortName || '',
-        brandLogoDataUrl: result.brandLogoDataUrl || ''
+        ...baseFields
       });
     } else {
       await getSupabaseManager().stopEmbeddedServer();
@@ -887,14 +898,28 @@ function registerBridgeHandlers() {
         apiBaseUrl: target.baseUrl,
         supabaseHasUrl: false,
         supabaseHostLabel: '',
-        tenantId: result.tenantId,
-        tenantCode: result.tenantCode,
-        tenantEmail: result.tenantEmail,
-        companyName: result.companyName,
-        brandShortName: result.brandShortName || '',
-        brandLogoDataUrl: result.brandLogoDataUrl || ''
+        ...baseFields
       });
     }
+  }
+
+  ipcMain.handle('xpods:onboarding-create-tenant', async (event, payload) => {
+    assertTrustedSender(event);
+    const current = await ensureCloudConfigLoaded();
+    const target = await resolveOnboardingTarget(payload);
+    const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/create-tenant', {
+      method: 'POST',
+      headers: { ...target.headers, 'X-Client-Id': current.clientId },
+      body: payload,
+      timeoutMs: 60000
+    });
+    const rawCompany = (payload && payload.company) || {};
+    const rawBranch = (payload && payload.branch) || {};
+    await persistOnboardedTenantConfig(target, result, {
+      ...rawCompany,
+      ...rawBranch,
+      companyName: rawCompany.companyName || rawCompany.name || result.companyName || ''
+    });
     return result;
   });
 
@@ -908,39 +933,7 @@ function registerBridgeHandlers() {
       body: payload,
       timeoutMs: 25000
     });
-    if (target.mode === 'supabase_direct') {
-      const parsed = validatePostgresUrl(target.databaseUrl);
-      await getSupabaseManager().writeSupabaseSecret({
-        databaseUrl: target.databaseUrl,
-        customMasterKey: target.customMasterKey
-      });
-      await saveCloudConfig({
-        connectionMode: 'supabase_direct',
-        supabaseHasUrl: true,
-        supabaseHostLabel: `${parsed.host}:${parsed.port}`,
-        apiBaseUrl: '',
-        tenantId: result.tenantId,
-        tenantCode: result.tenantCode,
-        tenantEmail: result.tenantEmail,
-        companyName: result.companyName,
-        brandShortName: result.brandShortName || '',
-        brandLogoDataUrl: result.brandLogoDataUrl || ''
-      });
-    } else {
-      await getSupabaseManager().stopEmbeddedServer();
-      await saveCloudConfig({
-        connectionMode: 'cloud_api',
-        apiBaseUrl: target.baseUrl,
-        supabaseHasUrl: false,
-        supabaseHostLabel: '',
-        tenantId: result.tenantId,
-        tenantCode: result.tenantCode,
-        tenantEmail: result.tenantEmail,
-        companyName: result.companyName,
-        brandShortName: result.brandShortName || '',
-        brandLogoDataUrl: result.brandLogoDataUrl || ''
-      });
-    }
+    await persistOnboardedTenantConfig(target, result);
     return result;
   });
 

@@ -210,6 +210,11 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'app-icon.png')), 'Missing assets/app-icon.png');
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'login-hero-bg.jpg')), 'Missing assets/login-hero-bg.jpg');
 
+  assert.ok(html.includes('id="agAiHeaderLogo"'));
+  assert.ok(html.includes('id="agAiLauncherLogo"'));
+  assert.ok(html.includes('id="agAiHeaderTitleText"'));
+  assert.equal(html.includes('<span>ANNAM GOURMET AI</span>'), false);
+
   const viewAuthHtml = fs.readFileSync(path.join(__dirname, '..', 'view_auth.html'), 'utf8');
   const layoutMobileHtml = fs.readFileSync(path.join(__dirname, '..', 'layout_mobile.html'), 'utf8');
   for (const loginMarkup of [viewAuthHtml, layoutMobileHtml]) {
@@ -234,7 +239,24 @@ test('branding config defaults to xPods ERP Dynamic and rejects unsafe SVG or ov
   assert.throws(() => validateBrandLogoDataUrl(unsafeSvg, { strict: true }), /SVG không hợp lệ/);
   assert.equal(validateBrandLogoDataUrl(unsafeSvg), '');
 
-  const cfg = normalizeCloudConfig({ brandShortName: '  Acme   Retail ', brandLogoDataUrl: pngDataUrl });
+  const cfg = normalizeCloudConfig({
+    brandShortName: '  Acme   Retail ',
+    brandLogoDataUrl: pngDataUrl,
+    companyName: 'Cong ty Co phan Acme',
+    companyProfile: {
+      companyName: 'Cong ty Co phan Acme',
+      taxCode: '0312345678',
+      address: '123 Le Loi, Q1',
+      accStandard: 'TT200',
+      storeName: 'Chi nhanh Trung Tam',
+      warehouseCode: 'WH-MAIN'
+    }
+  });
   assert.equal(cfg.brandShortName, 'Acme Retail');
   assert.equal(cfg.brandLogoDataUrl, pngDataUrl);
+  assert.equal(cfg.companyProfile.companyName, 'Cong ty Co phan Acme');
+  assert.equal(cfg.companyProfile.taxCode, '0312345678');
+  assert.equal(cfg.companyProfile.address, '123 Le Loi, Q1');
+  assert.equal(cfg.companyProfile.accStandard, 'TT200');
+  assert.equal(cfg.companyProfile.warehouseCode, 'WH-MAIN');
 });

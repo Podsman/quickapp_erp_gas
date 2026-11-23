@@ -296,6 +296,14 @@ class GasHostPool {
     return this._runWorkerMessage({ type: 'bootstrapTenant', args: [payload], context });
   }
 
+  async getTenantCompanyProfile(tenantId) {
+    return this._runWorkerMessage({
+      type: 'getTenantCompanyProfile',
+      args: [tenantId],
+      context: { clientId: 'onboarding', tenantId }
+    });
+  }
+
   async lookupTax(mst) {
     return this._runWorkerMessage({ type: 'lookupTax', args: [mst], context: { clientId: 'onboarding' } });
   }

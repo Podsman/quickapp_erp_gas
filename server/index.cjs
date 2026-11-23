@@ -24,6 +24,121 @@ function sanitizeBrandShortNameServer(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
 }
 
+const COMPANY_PROFILE_FIELD_LIMITS = {
+  companyName: 240,
+  tradeName: 120,
+  brandShortName: 48,
+  taxCode: 32,
+  address: 320,
+  phone: 48,
+  email: 160,
+  legalRep: 120,
+  accStandard: 32,
+  vatRate: 16,
+  fiscalYear: 16,
+  invMethod: 32,
+  storeName: 160,
+  deptCode: 48,
+  warehouseCode: 48,
+  siteCode: 48,
+  priceRegion: 16
+};
+
+function sanitizeCompanyProfileServer(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const profile = {};
+  for (const [key, maxLen] of Object.entries(COMPANY_PROFILE_FIELD_LIMITS)) {
+    const rawVal = src[key];
+    if (rawVal !== undefined && rawVal !== null) {
+      const cleaned = String(rawVal).replace(/\s+/g, ' ').trim().slice(0, maxLen);
+      if (cleaned) profile[key] = cleaned;
+    }
+  }
+  return profile;
+}
+
+function normalizeOnboardingPayload(body = {}) {
+  const rawCompany = body.company || {};
+  const rawBranch = body.branch || {};
+  const rawAdmin = body.admin || {};
+  const rawIntegrations = body.integrations || {};
+
+  const companyName = String(rawCompany.companyName || rawCompany.name || '').trim();
+  const ownerEmail = String(rawCompany.email || '').trim().toLowerCase();
+  const brandShortName = sanitizeBrandShortNameServer(rawCompany.brandShortName);
+  const storeName = String(rawBranch.storeName || companyName || '').trim();
+  const deptCode = String(rawBranch.deptCode || rawBranch.departmentCode || 'MAIN').trim().toUpperCase();
+  const warehouseCode = String(rawBranch.warehouseCode || ('WH-' + deptCode)).trim().toUpperCase();
+  const siteCode = String(rawBranch.siteCode || ('SITE-' + deptCode)).trim().toUpperCase();
+  const priceRegion = String(rawBranch.priceRegion || 'HCM').trim().toUpperCase() === 'HN' ? 'HN' : 'HCM';
+
+  const company = {
+    ...rawCompany,
+    companyName,
+    tradeName: String(rawCompany.tradeName || brandShortName || storeName || '').trim(),
+    taxCode: String(rawCompany.taxCode || '').trim(),
+    address: String(rawCompany.address || '').trim(),
+    phone: String(rawCompany.phone || '').trim(),
+    email: ownerEmail,
+    legalRep: String(rawCompany.legalRep || rawCompany.legalRepresentative || '').trim(),
+    accStandard: String(rawCompany.accStandard || rawCompany.accountingStandard || 'TT200').trim(),
+    vatRate: String(rawCompany.vatRate !== undefined ? rawCompany.vatRate : (rawCompany.defaultVatRate !== undefined ? rawCompany.defaultVatRate : '8')).trim(),
+    fiscalYear: String(rawCompany.fiscalYear || rawCompany.fiscalYearStart || new Date().getFullYear()).trim(),
+    invMethod: String(rawCompany.invMethod || rawCompany.inventoryCostMethod || 'FIFO').trim(),
+    brandShortName
+  };
+
+  const branch = {
+    ...rawBranch,
+    storeName,
+    deptCode,
+    warehouseCode,
+    siteCode,
+    priceRegion
+  };
+
+  const admin = {
+    ...rawAdmin,
+    username: String(rawAdmin.username || '').trim(),
+    password: String(rawAdmin.password || ''),
+    fullName: String(rawAdmin.fullName || rawAdmin.username || '').trim()
+  };
+
+  const integrations = {
+    ...rawIntegrations,
+    vatProvider: String(rawIntegrations.vatProvider || rawIntegrations.einvoiceProvider || '').trim(),
+    vatUsername: String(rawIntegrations.vatUsername || rawIntegrations.einvoiceUsername || '').trim(),
+    vatPassword: String(rawIntegrations.vatPassword || rawIntegrations.einvoicePassword || '').trim(),
+    posPin: String(rawIntegrations.posPin || rawIntegrations.posCashierPin || '').trim(),
+    licenseKey: String(rawIntegrations.licenseKey || rawAdmin.licenseKey || '').trim()
+  };
+
+  const joinCode = String(body.joinCode || rawAdmin.joinCode || '').trim();
+  const openingRaw = String(body.openingMode || rawAdmin.openingBalanceMode || 'zero').trim();
+  const openingMode = openingRaw === 'later' ? 'later' : 'zero';
+  const webId = String(body.webId || '').trim();
+
+  const companyProfile = sanitizeCompanyProfileServer({
+    ...company,
+    storeName,
+    deptCode,
+    warehouseCode,
+    siteCode,
+    priceRegion
+  });
+
+  return {
+    company,
+    branch,
+    admin,
+    integrations,
+    joinCode,
+    openingMode,
+    webId,
+    companyProfile
+  };
+}
+
 function validateBrandLogoDataUrlServer(raw) {
   const input = String(raw || '').trim();
   if (!input) return '';
@@ -239,19 +354,14 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
       if (req.method === 'POST' && pathname === '/api/onboarding/create-tenant') {
         await ensureReady();
         const body = await readJsonBody(req, 1024 * 1024);
-        const company = body.company || {};
-        const branch = body.branch || {};
-        const admin = body.admin || {};
-        const integrations = body.integrations || {};
-        const openingMode = body.openingMode === 'later' ? 'later' : 'zero';
-        const webId = String(body.webId || '').trim();
-        const joinCode = String(body.joinCode || '').trim();
+        const normalized = normalizeOnboardingPayload(body);
+        const { company, branch, admin, integrations, openingMode, webId, joinCode, companyProfile } = normalized;
 
-        const companyName = String(company.companyName || '').trim();
-        const ownerEmail = String(company.email || '').trim().toLowerCase();
-        const adminUsername = String(admin.username || '').trim();
-        const adminPassword = String(admin.password || '');
-        const brandShortName = sanitizeBrandShortNameServer(company.brandShortName);
+        const companyName = company.companyName;
+        const ownerEmail = company.email;
+        const adminUsername = admin.username;
+        const adminPassword = admin.password;
+        const brandShortName = company.brandShortName;
         let brandLogoDataUrl = '';
         try {
           brandLogoDataUrl = validateBrandLogoDataUrlServer(company.brandLogoDataUrl);
@@ -348,6 +458,7 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
             companyName,
             brandShortName,
             brandLogoDataUrl,
+            companyProfile,
             adminUsername: bootstrapped.adminUsername,
             activation: bootstrapped.activation || null
           });
@@ -395,6 +506,20 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           });
         }
 
+        let systemCfg = {};
+        try {
+          systemCfg = await host.getTenantCompanyProfile(tenant.tenantId);
+        } catch {
+          systemCfg = {};
+        }
+
+        const companyProfile = sanitizeCompanyProfileServer({
+          ...(systemCfg && typeof systemCfg === 'object' ? systemCfg : {}),
+          companyName: (systemCfg && systemCfg.companyName) || tenant.companyName,
+          brandShortName: tenant.brandShortName || (systemCfg && systemCfg.brandShortName) || '',
+          email: (systemCfg && systemCfg.email) || tenant.ownerEmail
+        });
+
         sendJson(res, 200, {
           success: true,
           tenantId: tenant.tenantId,
@@ -403,6 +528,7 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           companyName: tenant.companyName,
           brandShortName: tenant.brandShortName || '',
           brandLogoDataUrl: tenant.brandLogoDataUrl || '',
+          companyProfile,
           activation
         });
         return;

@@ -6493,21 +6493,96 @@
         };
     }
 
+    const XPODS_COMPANY_PROFILE_STORAGE_KEY = 'xpods_company_profile';
+    const XPODS_COMPANY_PROFILE_KEYS = [
+        'companyName', 'tradeName', 'brandShortName', 'taxCode', 'address', 'phone',
+        'email', 'legalRep', 'accStandard', 'vatRate', 'fiscalYear', 'invMethod',
+        'storeName', 'deptCode', 'warehouseCode', 'siteCode', 'priceRegion'
+    ];
+
+    function sanitizeClientCompanyProfile(raw = {}) {
+        const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+        const out = {};
+        XPODS_COMPANY_PROFILE_KEYS.forEach(key => {
+            const val = src[key];
+            if (val !== undefined && val !== null) {
+                const str = String(val).replace(/\s+/g, ' ').trim();
+                if (str) out[key] = str;
+            }
+        });
+        return out;
+    }
+
+    function saveAppCompanyProfile(profilePatch = {}) {
+        const cleaned = sanitizeClientCompanyProfile(profilePatch);
+        if (!Object.keys(cleaned).length) return getAppCompanyProfile();
+        let current = {};
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const raw = localStorage.getItem(XPODS_COMPANY_PROFILE_STORAGE_KEY);
+                if (raw) current = sanitizeClientCompanyProfile(JSON.parse(raw));
+                const merged = Object.assign({}, current, cleaned);
+                localStorage.setItem(XPODS_COMPANY_PROFILE_STORAGE_KEY, JSON.stringify(merged));
+                return merged;
+            }
+        } catch (e) { }
+        return Object.assign({}, current, cleaned);
+    }
+
+    function getAppCompanyProfile() {
+        let stored = {};
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const raw = localStorage.getItem(XPODS_COMPANY_PROFILE_STORAGE_KEY);
+                if (raw) stored = sanitizeClientCompanyProfile(JSON.parse(raw));
+            }
+        } catch (e) { }
+        const sys = (typeof window !== 'undefined' && window.systemConfig && typeof window.systemConfig === 'object')
+            ? sanitizeClientCompanyProfile(window.systemConfig)
+            : {};
+        const store = (typeof window !== 'undefined' && window.storeConfig && typeof window.storeConfig === 'object')
+            ? sanitizeClientCompanyProfile({
+                companyName: window.storeConfig.companyName,
+                address: window.storeConfig.address,
+                taxCode: window.storeConfig.taxCode || window.storeConfig.mst,
+                phone: window.storeConfig.phone || window.storeConfig.hotline,
+                storeName: window.storeConfig.branchName
+            })
+            : {};
+        const brand = getAppBrandProfile();
+        return Object.assign({}, stored, store, sys, brand.rawShortName ? { brandShortName: brand.rawShortName } : {});
+    }
+
     function applyAppBranding(options = {}) {
-        const rawName = String((options && options.shortName) || '').replace(/\s+/g, ' ').trim().slice(0, 48);
-        const rawLogo = String((options && options.logoUrl) || '').trim();
+        const hasShortName = options && Object.prototype.hasOwnProperty.call(options, 'shortName') && options.shortName !== undefined;
+        const hasLogoUrl = options && Object.prototype.hasOwnProperty.call(options, 'logoUrl') && options.logoUrl !== undefined;
+        const rawName = hasShortName ? String(options.shortName || '').replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+        const rawLogo = hasLogoUrl ? String(options.logoUrl || '').trim() : '';
         const validLogo = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,/i.test(rawLogo) ? rawLogo : '';
 
         if (options && options.persist !== false && typeof localStorage !== 'undefined') {
             try {
-                if (rawName) localStorage.setItem('xpods_brand_short_name', rawName);
-                else localStorage.removeItem('xpods_brand_short_name');
-                if (validLogo) localStorage.setItem('xpods_brand_logo_url', validLogo);
-                else localStorage.removeItem('xpods_brand_logo_url');
+                if (hasShortName) {
+                    if (rawName) localStorage.setItem('xpods_brand_short_name', rawName);
+                    else localStorage.removeItem('xpods_brand_short_name');
+                }
+                if (hasLogoUrl) {
+                    if (validLogo) localStorage.setItem('xpods_brand_logo_url', validLogo);
+                    else localStorage.removeItem('xpods_brand_logo_url');
+                }
             } catch (e) { }
         }
 
+        if (options && (options.companyProfile || options.companyName)) {
+            saveAppCompanyProfile({
+                ...(options.companyProfile && typeof options.companyProfile === 'object' ? options.companyProfile : {}),
+                ...(options.companyName ? { companyName: options.companyName } : {}),
+                ...(hasShortName && rawName ? { brandShortName: rawName } : {})
+            });
+        }
+
         const profile = getAppBrandProfile();
+        const companyProfile = getAppCompanyProfile();
         if (typeof document !== 'undefined') {
             document.querySelectorAll('.js-app-brand-name').forEach(el => {
                 el.textContent = profile.shortName;
@@ -6526,6 +6601,9 @@
         if (typeof window !== 'undefined' && window.MobileApp && typeof window.MobileApp.applyBrandToHero === 'function') {
             window.MobileApp.applyBrandToHero(profile.shortName);
         }
+        if (typeof window !== 'undefined' && window.AnnamAi && typeof window.AnnamAi.syncBranding === 'function') {
+            window.AnnamAi.syncBranding(profile, companyProfile);
+        }
         return profile;
     }
 
@@ -6543,6 +6621,8 @@
                 applyAppBranding({
                     shortName: info.brandShortName || '',
                     logoUrl: info.brandLogoDataUrl || '',
+                    companyName: info.companyName || '',
+                    companyProfile: info.companyProfile || null,
                     persist: true
                 });
             }).catch(() => { });
@@ -6593,6 +6673,7 @@
     }
 
     window.getAppBrandProfile = getAppBrandProfile;
+    window.getAppCompanyProfile = getAppCompanyProfile;
     window.applyAppBranding = applyAppBranding;
     window.initAppBranding = initAppBranding;
     window.openDesktopLoginDrawer = openDesktopLoginDrawer;
@@ -6716,10 +6797,12 @@
             window.quickappDesktop.getOnboardingInfo().then(info => {
                 const ownerEmail = document.getElementById('tenantBackendOwnerEmail');
                 if (ownerEmail && info && info.backendOwnerEmail) ownerEmail.textContent = info.backendOwnerEmail;
-                if (info && (info.brandShortName !== undefined || info.brandLogoDataUrl !== undefined)) {
+                if (info && (info.brandShortName !== undefined || info.brandLogoDataUrl !== undefined || info.companyName || info.companyProfile)) {
                     applyAppBranding({
                         shortName: info.brandShortName || '',
                         logoUrl: info.brandLogoDataUrl || '',
+                        companyName: info.companyName || '',
+                        companyProfile: info.companyProfile || null,
                         persist: true
                     });
                 }
@@ -6738,10 +6821,12 @@
                             orgStatus.textContent = '';
                         }
                     }
-                    if (profile.brandShortName !== undefined || profile.brandLogoDataUrl !== undefined) {
+                    if (profile.brandShortName !== undefined || profile.brandLogoDataUrl !== undefined || profile.companyName || profile.companyProfile) {
                         applyAppBranding({
                             shortName: profile.brandShortName || '',
                             logoUrl: profile.brandLogoDataUrl || '',
+                            companyName: profile.companyName || '',
+                            companyProfile: profile.companyProfile || null,
                             persist: true
                         });
                     }

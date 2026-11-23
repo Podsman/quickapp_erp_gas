@@ -1278,6 +1278,12 @@ function loadGasCodebase() {
           accStandard: String(company.accStandard || 'TT200').trim(),
           invMethod: String(company.invMethod || 'FIFO').trim(),
           vatRate: String(company.vatRate || '8').trim(),
+          fiscalYear: String(company.fiscalYear || '').trim(),
+          storeName: storeName,
+          deptCode: deptCode,
+          warehouseCode: warehouseCode,
+          siteCode: siteCode,
+          priceRegion: priceRegion,
           functionalCurrency: 'VND',
           reportingCurrency: 'VND',
           timezone: 'GMT+7',
@@ -1367,6 +1373,18 @@ function loadGasCodebase() {
         CacheService.getScriptCache().remove(purchaseSessionCacheKey_(bootstrapToken));
       }
     }
+
+    function __cloudGetTenantCompanyProfile__(tenantId) {
+      var id = String(tenantId || '').trim();
+      if (!id) return {};
+      var ss = SpreadsheetApp.openById(id);
+      QUICKAPP_TENANT_BOOTSTRAP_SPREADSHEET_CONTEXT_ = ss;
+      try {
+        return typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
+      } finally {
+        QUICKAPP_TENANT_BOOTSTRAP_SPREADSHEET_CONTEXT_ = null;
+      }
+    }
   `, vmContext, { filename: 'cloud_bootstrap.internal.js' });
 }
 
@@ -1395,6 +1413,8 @@ function executeInvocation(msg) {
     let result;
     if (type === 'bootstrapTenant') {
       result = vmContext.__cloudBootstrapTenant__(args && args[0]);
+    } else if (type === 'getTenantCompanyProfile') {
+      result = vmContext.__cloudGetTenantCompanyProfile__(args && args[0]);
     } else if (type === 'lookupTax') {
       const fn = vmContext.taxFetchExternalMst_;
       result = typeof fn === 'function' ? fn(String((args && args[0]) || '')) : null;

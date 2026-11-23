@@ -14,6 +14,39 @@ function sanitizeBrandShortName(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
 }
 
+const COMPANY_PROFILE_FIELDS = {
+  companyName: 240,
+  tradeName: 120,
+  brandShortName: 48,
+  taxCode: 32,
+  address: 320,
+  phone: 48,
+  email: 160,
+  legalRep: 120,
+  accStandard: 32,
+  vatRate: 16,
+  fiscalYear: 16,
+  invMethod: 32,
+  storeName: 160,
+  deptCode: 48,
+  warehouseCode: 48,
+  siteCode: 48,
+  priceRegion: 16
+};
+
+function sanitizeCompanyProfile(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const [key, maxLen] of Object.entries(COMPANY_PROFILE_FIELDS)) {
+    const val = src[key];
+    if (val !== undefined && val !== null) {
+      const text = String(val).replace(/\s+/g, ' ').trim().slice(0, maxLen);
+      if (text) out[key] = text;
+    }
+  }
+  return out;
+}
+
 function validateBrandLogoDataUrl(raw, options = {}) {
   const strict = Boolean(options && options.strict);
   const input = String(raw || '').trim();
@@ -155,6 +188,12 @@ function normalizeCloudConfig(raw = {}) {
   const companyName = String(obj.companyName || '').trim();
   const brandShortName = sanitizeBrandShortName(obj.brandShortName);
   const brandLogoDataUrl = validateBrandLogoDataUrl(obj.brandLogoDataUrl);
+  const companyProfile = sanitizeCompanyProfile({
+    ...(obj.companyProfile && typeof obj.companyProfile === 'object' ? obj.companyProfile : {}),
+    companyName: (obj.companyProfile && obj.companyProfile.companyName) || companyName,
+    brandShortName: (obj.companyProfile && obj.companyProfile.brandShortName) || brandShortName,
+    email: (obj.companyProfile && obj.companyProfile.email) || tenantEmail
+  });
 
   const supabaseHasUrl = Boolean(obj.supabaseHasUrl);
   const supabaseHostLabel = String(obj.supabaseHostLabel || '').trim();
@@ -183,6 +222,7 @@ function normalizeCloudConfig(raw = {}) {
     companyName,
     brandShortName,
     brandLogoDataUrl,
+    companyProfile,
     supabaseHasUrl,
     supabaseHostLabel,
     gasWebAppUrl,
@@ -256,6 +296,7 @@ module.exports = {
   normalizeCloudConfig,
   readCloudConfigSync,
   sanitizeBrandShortName,
+  sanitizeCompanyProfile,
   validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
