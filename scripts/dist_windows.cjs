@@ -6,6 +6,9 @@ const { buildDesktop } = require('./build_desktop.cjs');
 
 const projectDir = path.join(__dirname, '..');
 const generatedConfigPath = path.join(projectDir, 'desktop', '.generated-app-config.json');
+const pkg = require(path.join(projectDir, 'package.json'));
+const PRODUCT_NAME = (pkg && pkg.build && pkg.build.productName) || 'xPods ERP Dynamic';
+const PRODUCT_EXE = `${PRODUCT_NAME}.exe`;
 
 /**
  * Fail fast if an existing unpacked binary is still locked by a running app,
@@ -13,23 +16,26 @@ const generatedConfigPath = path.join(projectDir, 'desktop', '.generated-app-con
  */
 async function assertUnpackedNotLocked(effectiveOutputDir) {
   const unpackedDir = path.join(effectiveOutputDir, 'win-unpacked');
-  const exePath = path.join(unpackedDir, 'xPods-miniERP.exe');
+  const candidateExes = [PRODUCT_EXE, 'xPods-miniERP.exe'];
 
-  let handle;
-  try {
-    handle = await fs.open(exePath, 'r+');
-  } catch (error) {
-    if (error && ['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) {
-      throw new Error(
-        'xPods-miniERP.exe đang chạy và khóa thư mục build. Hãy đóng ứng dụng xPods-miniERP trước khi chạy npm run dist:windows.'
-      );
-    }
-    if (!error || error.code !== 'ENOENT') {
-      throw error;
-    }
-  } finally {
-    if (handle) {
-      await handle.close();
+  for (const exeName of candidateExes) {
+    const exePath = path.join(unpackedDir, exeName);
+    let handle;
+    try {
+      handle = await fs.open(exePath, 'r+');
+    } catch (error) {
+      if (error && ['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) {
+        throw new Error(
+          `${exeName} đang chạy và khóa thư mục build. Hãy đóng ứng dụng trước khi chạy npm run dist:windows.`
+        );
+      }
+      if (!error || error.code !== 'ENOENT') {
+        throw error;
+      }
+    } finally {
+      if (handle) {
+        await handle.close();
+      }
     }
   }
 
@@ -43,13 +49,14 @@ async function assertUnpackedNotLocked(effectiveOutputDir) {
 async function verifyUnpackedRuntime(effectiveOutputDir) {
   const unpackedDir = path.join(effectiveOutputDir, 'win-unpacked');
   const requiredFiles = [
-    'xPods-miniERP.exe',
+    PRODUCT_EXE,
     'icudtl.dat',
     'resources.pak',
     'v8_context_snapshot.bin',
     'resources/app.asar',
     'resources/app-config.json',
-    'resources/app.asar.unpacked/server/runtime/gas-worker.cjs'
+    'resources/app.asar.unpacked/server/runtime/gas-worker.cjs',
+    'resources/app.asar.unpacked/desktop/assets/app-icon.ico'
   ];
 
   for (const relPath of requiredFiles) {

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { validateConfiguredAppUrl } = require('./navigation.cjs');
 
 const CONNECTION_MODES = ['supabase_direct', 'google_sheets', 'cloud_api'];
-const DEFAULT_BRAND_SHORT_NAME = 'PODSMAN INTEL TECH';
+const DEFAULT_BRAND_SHORT_NAME = 'xPods ERP Dynamic';
 const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
 const GOOGLE_DESKTOP_CLIENT_ID_PATTERN = /^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

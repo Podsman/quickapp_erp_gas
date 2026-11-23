@@ -43,12 +43,15 @@ test('release config rejects invalid default mode, cloud URL, and GAS URL', () =
 
 test('Windows installer packages dist-desktop renderer and unpacks embedded server and *.gs for worker_threads', () => {
   assert.equal(packageJson.scripts['dist:windows'], 'node scripts/dist_windows.cjs');
-  assert.equal(packageJson.build.productName, 'xPods-miniERP');
-  assert.equal(packageJson.build.artifactName, '${productName}-Setup-${version}.${ext}');
+  assert.equal(packageJson.build.productName, 'xPods ERP Dynamic');
+  assert.equal(packageJson.build.artifactName, 'xPods-ERP-Dynamic-Setup-${version}.${ext}');
+  assert.equal(packageJson.build.win.icon, 'desktop/assets/app-icon.ico');
+  assert.equal(packageJson.build.nsis.shortcutName, 'xPods ERP Dynamic');
   assert.ok(packageJson.build.files.includes('dist-desktop/**/*'));
   assert.ok(packageJson.build.files.includes('server/**/*'));
   assert.ok(packageJson.build.files.includes('*.gs'));
   assert.ok(packageJson.build.files.includes('!desktop/app-config.json'));
   assert.ok(packageJson.build.asarUnpack.includes('server/**/*'));
   assert.ok(packageJson.build.asarUnpack.includes('*.gs'));
+  assert.ok(packageJson.build.asarUnpack.includes('desktop/assets/app-icon.ico'));
 });

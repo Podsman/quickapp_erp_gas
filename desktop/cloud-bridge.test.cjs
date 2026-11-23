@@ -203,9 +203,11 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(onboardingHtml.includes('data-conn="cloud_api"'));
   assert.ok(onboardingHtml.includes('id="cBrandShortName"'));
   assert.ok(onboardingHtml.includes('id="cBrandLogoFile"'));
-  assert.ok(onboardingHtml.includes('PODSMAN INTEL TECH'));
+  assert.ok(onboardingHtml.includes('xPods ERP Dynamic'));
 
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'podsman-logo.svg')), 'Missing assets/podsman-logo.svg');
+  assert.ok(fs.existsSync(path.join(res.assetsDir, 'app-icon.ico')), 'Missing assets/app-icon.ico');
+  assert.ok(fs.existsSync(path.join(res.assetsDir, 'app-icon.png')), 'Missing assets/app-icon.png');
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'login-hero-bg.jpg')), 'Missing assets/login-hero-bg.jpg');
 
   const viewAuthHtml = fs.readFileSync(path.join(__dirname, '..', 'view_auth.html'), 'utf8');
@@ -218,8 +220,8 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   }
 });
 
-test('branding config defaults to PODSMAN INTEL TECH and rejects unsafe SVG or oversized logos', () => {
-  assert.equal(DEFAULT_BRAND_SHORT_NAME, 'PODSMAN INTEL TECH');
+test('branding config defaults to xPods ERP Dynamic and rejects unsafe SVG or oversized logos', () => {
+  assert.equal(DEFAULT_BRAND_SHORT_NAME, 'xPods ERP Dynamic');
   assert.equal(sanitizeBrandShortName('  ABC   Corp  '), 'ABC Corp');
 
   const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

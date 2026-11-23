@@ -35,9 +35,29 @@ const { createSupabaseDirectManager } = require('./supabase-direct.cjs');
 
 const execFileAsync = promisify(execFile);
 const ACTIVATION_CACHE_VERSION = 1;
+const APP_PRODUCT_NAME = 'xPods ERP Dynamic';
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RENDERER_ROOT = path.join(ROOT_DIR, 'dist-desktop', 'renderer');
 const PARTIALS_ROOT = path.join(RENDERER_ROOT, 'partials');
+
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.xpods.quickapp.desktop');
+}
+
+function getAppIconPath() {
+  const candidates = [
+    path.join(__dirname, 'assets', 'app-icon.ico'),
+    path.join(__dirname, 'assets', 'app-icon.png')
+  ];
+  for (const rawPath of candidates) {
+    const resolved = rawPath.includes('app.asar')
+      ? rawPath.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked')
+      : rawPath;
+    if (fsSync.existsSync(resolved)) return resolved;
+    if (fsSync.existsSync(rawPath)) return rawPath;
+  }
+  return undefined;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -1005,7 +1025,8 @@ function createWindow(startUrl) {
     minHeight: 700,
     show: false,
     autoHideMenuBar: true,
-    title: 'xPods-miniERP',
+    title: APP_PRODUCT_NAME,
+    icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -1056,8 +1077,8 @@ function createWindow(startUrl) {
   mainWindow.on('closed', () => { mainWindow = null; });
 
   mainWindow.loadURL(startUrl).catch(error => {
-    console.error('Unable to load xPods-miniERP desktop shell:', error);
-    dialog.showErrorBox('xPods-miniERP', 'Không thể mở ứng dụng xPods-miniERP. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
+    console.error('Unable to load desktop shell:', error);
+    dialog.showErrorBox(APP_PRODUCT_NAME, 'Không thể mở ứng dụng xPods ERP Dynamic. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
     app.quit();
   });
 }
@@ -1073,7 +1094,7 @@ app.whenReady().then(async () => {
     const startUrl = await resolveStartUrl();
     createWindow(startUrl);
   } catch (error) {
-    dialog.showErrorBox('xPods-miniERP lỗi khởi tạo', error.message || String(error));
+    dialog.showErrorBox(`${APP_PRODUCT_NAME} — Lỗi khởi tạo`, error.message || String(error));
     app.quit();
   }
 });
