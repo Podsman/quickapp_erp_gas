@@ -7,7 +7,75 @@ const { buildDesktop } = require('./build_desktop.cjs');
 const projectDir = path.join(__dirname, '..');
 const generatedConfigPath = path.join(projectDir, 'desktop', '.generated-app-config.json');
 
+/**
+ * Fail fast if an existing unpacked binary is still locked by a running app,
+ * and clean up any leftover temporary folder from an aborted electron-builder run.
+ */
+async function assertUnpackedNotLocked(effectiveOutputDir) {
+  const unpackedDir = path.join(effectiveOutputDir, 'win-unpacked');
+  const exePath = path.join(unpackedDir, 'xPods-miniERP.exe');
+
+  let handle;
+  try {
+    handle = await fs.open(exePath, 'r+');
+  } catch (error) {
+    if (error && ['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) {
+      throw new Error(
+        'xPods-miniERP.exe đang chạy và khóa thư mục build. Hãy đóng ứng dụng xPods-miniERP trước khi chạy npm run dist:windows.'
+      );
+    }
+    if (!error || error.code !== 'ENOENT') {
+      throw error;
+    }
+  } finally {
+    if (handle) {
+      await handle.close();
+    }
+  }
+
+  const tmpUnpackedDir = path.join(effectiveOutputDir, 'win-unpacked.tmp');
+  await fs.rm(tmpUnpackedDir, { recursive: true, force: true });
+}
+
+/**
+ * Verify critical Electron/Chromium runtime and unpacked backend files exist and are non-empty.
+ */
+async function verifyUnpackedRuntime(effectiveOutputDir) {
+  const unpackedDir = path.join(effectiveOutputDir, 'win-unpacked');
+  const requiredFiles = [
+    'xPods-miniERP.exe',
+    'icudtl.dat',
+    'resources.pak',
+    'v8_context_snapshot.bin',
+    'resources/app.asar',
+    'resources/app-config.json',
+    'resources/app.asar.unpacked/server/runtime/gas-worker.cjs'
+  ];
+
+  for (const relPath of requiredFiles) {
+    const fullPath = path.join(unpackedDir, ...relPath.split('/'));
+    let stats;
+    try {
+      stats = await fs.stat(fullPath);
+    } catch (error) {
+      throw new Error(`Thiếu tệp runtime bắt buộc sau khi build: ${relPath} (${fullPath})`);
+    }
+    if (!stats.isFile() || stats.size <= 0) {
+      throw new Error(`Tệp runtime không hợp lệ hoặc rỗng (0 byte): ${relPath} (${fullPath})`);
+    }
+  }
+}
+
 async function run() {
+  const useDir = process.argv.includes('--dir');
+  const outArg = process.argv.find(arg => arg.startsWith('--out='));
+  const outputDir = outArg ? outArg.slice('--out='.length) : undefined;
+  const effectiveOutputDir = outputDir
+    ? path.resolve(projectDir, outputDir)
+    : path.join(projectDir, 'release');
+
+  await assertUnpackedNotLocked(effectiveOutputDir);
+
   await buildDesktop();
   const config = createDesktopBuildConfig(process.env);
   await fs.writeFile(generatedConfigPath, JSON.stringify(config, null, 2) + '\n', {
@@ -16,9 +84,6 @@ async function run() {
   });
 
   try {
-    const useDir = process.argv.includes('--dir');
-    const outArg = process.argv.find(arg => arg.startsWith('--out='));
-    const outputDir = outArg ? outArg.slice('--out='.length) : undefined;
     await build({
       projectDir,
       targets: Platform.WINDOWS.createTarget(useDir ? 'dir' : 'nsis'),
@@ -27,6 +92,8 @@ async function run() {
   } finally {
     await fs.rm(generatedConfigPath, { force: true });
   }
+
+  await verifyUnpackedRuntime(effectiveOutputDir);
 }
 
 run().catch(error => {
