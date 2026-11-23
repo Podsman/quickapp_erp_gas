@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const packageJson = require('../package.json');
 const { createDesktopBuildConfig } = require('./build-config.cjs');
@@ -47,6 +49,15 @@ test('Windows installer packages dist-desktop renderer and unpacks embedded serv
   assert.equal(packageJson.build.artifactName, 'xPods-ERP-Dynamic-Setup-${version}.${ext}');
   assert.equal(packageJson.build.win.icon, 'desktop/assets/app-icon.ico');
   assert.equal(packageJson.build.nsis.shortcutName, 'xPods ERP Dynamic');
+  assert.equal(packageJson.build.nsis.include, 'desktop/installer.nsh');
+  assert.equal(packageJson.build.nsis.installerHeader, 'desktop/assets/installer-header.bmp');
+  assert.equal(packageJson.build.nsis.installerSidebar, 'desktop/assets/installer-sidebar.bmp');
+  const nsh = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8');
+  assert.match(nsh, /ManifestDPIAware\s+true/);
+  assert.match(nsh, /SetFont\s+"Segoe UI"\s+9/);
+  assert.match(nsh, /MUI_HEADERIMAGE_BITMAP_STRETCH\s+"FitControl"/);
+  assert.match(nsh, /MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH\s+"FitControl"/);
+  assert.doesNotMatch(nsh, /AspectFitHeight/);
   assert.ok(packageJson.build.files.includes('dist-desktop/**/*'));
   assert.ok(packageJson.build.files.includes('server/**/*'));
   assert.ok(packageJson.build.files.includes('*.gs'));
