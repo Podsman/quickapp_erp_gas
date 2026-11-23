@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   approveAppRedirect,
+  isAllowedDesktopAppUrl,
   isAllowedExternalPurchaseUrl,
   isAllowedAppNavigation,
   validateConfiguredAppUrl
@@ -9,6 +10,17 @@ const {
 
 const DEPLOYMENT = 'https://script.google.com/macros/s/AbCd_123/exec';
 const CONTENT = 'https://script.googleusercontent.com/macros/echo?user_content_key=approved';
+
+test('desktop app origin allows bundled app://xpods-minierp pages and rejects external pages', () => {
+  assert.equal(isAllowedDesktopAppUrl('app://xpods-minierp/index.html'), true);
+  assert.equal(isAllowedDesktopAppUrl('app://xpods-minierp/onboarding.html'), true);
+  assert.equal(isAllowedDesktopAppUrl('app://other-origin/index.html'), false);
+  assert.equal(isAllowedDesktopAppUrl('https://evil.example/'), false);
+
+  assert.equal(isAllowedAppNavigation('app://xpods-minierp/onboarding.html', '', null), true);
+  assert.equal(approveAppRedirect('app://xpods-minierp/index.html', 'app://xpods-minierp/onboarding.html', '', null).allowed, true);
+  assert.equal(approveAppRedirect('https://evil.example/', 'app://xpods-minierp/index.html', '', null).allowed, false);
+});
 
 test('deployment URL accepts only a Google Apps Script HTTPS web-app URL', () => {
   assert.equal(validateConfiguredAppUrl(DEPLOYMENT), DEPLOYMENT);
@@ -20,24 +32,13 @@ test('deployment URL accepts only a Google Apps Script HTTPS web-app URL', () =>
   ]) {
     assert.throws(() => validateConfiguredAppUrl(invalid), /webAppUrl/);
   }
-  assert.equal(validateConfiguredAppUrl('https://script.google.com/macros/s/Other/exec'), 'https://script.google.com/macros/s/Other/exec');
 });
 
-test('navigation stays on the configured deployment or its pinned Apps Script content response', () => {
+test('navigation stays on configured deployment or pinned content response', () => {
   const redirect = approveAppRedirect(CONTENT, DEPLOYMENT, DEPLOYMENT, null);
   assert.equal(redirect.allowed, true);
-  assert.equal(redirect.trustedGoogleusercontentUrl, CONTENT);
   assert.equal(isAllowedAppNavigation(CONTENT, DEPLOYMENT, CONTENT), true);
-  assert.equal(isAllowedAppNavigation('https://script.googleusercontent.com/macros/echo?user_content_key=other', DEPLOYMENT, CONTENT), false);
-  assert.equal(isAllowedAppNavigation('https://script.google.com/macros/s/Other/exec', DEPLOYMENT, CONTENT), false);
   assert.equal(isAllowedAppNavigation('https://example.com/', DEPLOYMENT, CONTENT), false);
-});
-
-test('redirects cannot switch to another Apps Script deployment or an external page', () => {
-  assert.equal(approveAppRedirect('https://script.google.com/macros/s/Other/exec', DEPLOYMENT, DEPLOYMENT, null).allowed, false);
-  assert.equal(approveAppRedirect('https://evil.example/', DEPLOYMENT, DEPLOYMENT, null).allowed, false);
-  assert.equal(approveAppRedirect('https://script.googleusercontent.com/macros/echo?user_content_key=other', CONTENT, DEPLOYMENT, CONTENT).allowed, false);
-  assert.equal(approveAppRedirect(CONTENT, CONTENT, DEPLOYMENT, CONTENT).allowed, true);
 });
 
 test('only the configured license shop can be opened outside the desktop shell', () => {

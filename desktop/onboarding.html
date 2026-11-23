@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>xPods-miniERP — Thiết lập Cloud & Khởi tạo Doanh nghiệp</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --card: #ffffff;
+    --muted: #64748b;
+    --text: #0f172a;
+    --border: #e2e8f0;
+    --primary: #0f766e;
+    --primary-hover: #0d9488;
+    --accent: #0284c7;
+    --danger: #dc2626;
+    --success: #059669;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    background: radial-gradient(circle at top left, #115e59 0%, #0f172a 48%, #020617 100%);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .shell {
+    width: 100%;
+    max-width: 920px;
+    background: var(--card);
+    border-radius: 18px;
+    box-shadow: 0 25px 60px rgba(2, 6, 23, 0.5);
+    overflow: hidden;
+  }
+  .topbar {
+    background: linear-gradient(135deg, #0f172a 0%, #134e4a 100%);
+    color: #fff;
+    padding: 20px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 0.2px; }
+  .brand p { margin: 4px 0 0; font-size: 12.5px; color: #cbd5e1; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+  }
+  .pill.ok { background: rgba(16, 185, 129, 0.22); color: #a7f3d0; }
+  .pill.err { background: rgba(239, 68, 68, 0.22); color: #fecaca; }
+  .body { padding: 26px 28px 28px; }
+  .stepper {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
+  }
+  .step-chip {
+    flex: 1;
+    min-width: 140px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .step-chip.active {
+    border-color: var(--primary);
+    background: #f0fdfa;
+    color: #115e59;
+  }
+  .step-chip.done {
+    border-color: #a7f3d0;
+    background: #ecfdf5;
+    color: #065f46;
+  }
+  .step-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #334155;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .step-chip.active .step-num { background: var(--primary); color: #fff; }
+  .step-chip.done .step-num { background: var(--success); color: #fff; }
+  h2.section-title { margin: 0 0 6px; font-size: 18px; font-weight: 700; color: #0f172a; }
+  p.section-desc { margin: 0 0 18px; font-size: 13px; color: #475569; line-height: 1.45; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .col-2 { grid-column: span 2; }
+  @media (max-width: 720px) {
+    .grid { grid-template-columns: 1fr; }
+    .col-2 { grid-column: span 1; }
+  }
+  label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: #334155; }
+  .req { color: var(--danger); }
+  input, select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font-size: 13.5px;
+    color: #0f172a;
+    background: #fff;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input:focus, select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+  }
+  .inline-row { display: flex; gap: 8px; align-items: stretch; }
+  .inline-row > input { flex: 1; }
+  .mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  @media (max-width: 720px) { .mode-cards { grid-template-columns: 1fr; } }
+  .mode-card {
+    text-align: left;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    background: #f8fafc;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .mode-card:hover { border-color: #99f6e4; background: #f0fdfa; }
+  .mode-card.selected { border-color: var(--primary); background: #f0fdfa; box-shadow: 0 8px 20px rgba(15, 118, 110, 0.12); }
+  .mode-card .title { font-size: 14.5px; font-weight: 700; color: #0f172a; margin-bottom: 6px; }
+  .mode-card .desc { font-size: 12.5px; color: #475569; line-height: 1.4; }
+  .btn {
+    border: none;
+    border-radius: 9px;
+    padding: 10px 16px;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn-secondary { background: #e2e8f0; color: #1e293b; }
+  .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
+  .btn-outline { background: transparent; color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); padding: 7px 12px; font-size: 12px; }
+  .btn-outline:hover { background: rgba(255, 255, 255, 0.12); }
+  .footer {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .status-box {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    display: none;
+  }
+  .status-box.show { display: block; }
+  .status-box.info { background: #f0f9ff; border: 1px solid #bae6fd; color: #0369a1; }
+  .status-box.success { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+  .status-box.error { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+  .code-box {
+    background: #0f172a;
+    color: #5eead4;
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .code-value { font-family: Consolas, monospace; font-size: 22px; font-weight: 800; letter-spacing: 1px; }
+  details.advanced {
+    margin-top: 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    background: #f8fafc;
+  }
+  details.advanced summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #334155;
+    user-select: none;
+  }
+  .hidden { display: none !important; }
+  .helper { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand">
+      <h1>xPods-miniERP Cloud Setup</h1>
+      <p>Thiết lập kết nối Cloud Supabase &amp; CSDL dùng chung cho nhiều máy</p>
+    </div>
+    <div class="topbar-actions">
+      <span id="connPill" class="pill">Chưa kiểm tra kết nối</span>
+      <button type="button" id="btnBackToApp" class="btn btn-outline hidden">Quay lại đăng nhập</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <div id="stepper" class="stepper"></div>
+
+    <!-- STEP 1: CLOUD CONNECTION & MODE -->
+    <section id="panelConnect">
+      <h2 class="section-title">1. Kết nối máy chủ Cloud &amp; Chọn vai trò máy</h2>
+      <p class="section-desc">
+        Nhập địa chỉ Cloud API Server đang kết nối Supabase PostgreSQL của bạn. Dữ liệu toàn bộ chi nhánh sẽ đồng bộ tập trung trên Cloud.
+      </p>
+      <div class="grid">
+        <label class="field col-2">
+          <span>Địa chỉ Cloud API Server <span class="req">*</span></span>
+          <div class="inline-row">
+            <input id="apiBaseUrl" type="url" placeholder="https://erp-api.congty.vn hoặc http://127.0.0.1:8080" autocomplete="url">
+            <button type="button" id="btnTestConn" class="btn btn-secondary">Kiểm tra kết nối</button>
+          </div>
+          <span class="helper">Máy trạm cùng công ty dùng chung 1 địa chỉ Cloud API Server này.</span>
+        </label>
+      </div>
+
+      <div class="mode-cards">
+        <button type="button" id="cardCreateMode" class="mode-card selected" data-mode="create">
+          <div class="title">🏢 Thiết lập doanh nghiệp mới</div>
+          <div class="desc">Dành cho <strong>máy đầu tiên (Admin)</strong>: khai báo công ty, chi nhánh/kho, tài khoản quản trị, bản quyền và khởi tạo toàn bộ CSDL trên Cloud.</div>
+        </button>
+        <button type="button" id="cardJoinMode" class="mode-card" data-mode="join">
+          <div class="title">💻 Tham gia doanh nghiệp đã có</div>
+          <div class="desc">Dành cho <strong>máy thứ 2, 3... (POS, Kho, Kế toán)</strong>: chỉ cần nhập Mã doanh nghiệp hoặc Email công ty để kết nối ngay vào dữ liệu chung.</div>
+        </button>
+      </div>
+    </section>
+
+    <!-- CREATE BRANCH STEP 2: COMPANY -->
+    <section id="panelCreateCompany" class="hidden">
+      <h2 class="section-title">2. Hồ sơ Doanh nghiệp &amp; Chế độ kế toán</h2>
+      <p class="section-desc">Thông tin này dùng chung cho hóa đơn, chứng từ in ấn, báo cáo thuế và là định danh doanh nghiệp trên Cloud.</p>
+      <div class="grid">
+        <label class="field">
+          <span>Mã số thuế (MST)</span>
+          <div class="inline-row">
+            <input id="cTaxCode" type="text" placeholder="0101234567">
+            <button type="button" id="btnLookupMst" class="btn btn-secondary">Tra cứu MST</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Email quản lý doanh nghiệp <span class="req">*</span></span>
+          <input id="cEmail" type="email" placeholder="admin@congty.vn">
+          <span class="helper">Dùng để định danh công ty và đăng nhập từ máy khác.</span>
+        </label>
+        <label class="field col-2">
+          <span>Tên doanh nghiệp đầy đủ <span class="req">*</span></span>
+          <input id="cName" type="text" placeholder="Công ty TNHH Thương mại...">
+        </label>
+        <label class="field col-2">
+          <span>Địa chỉ trụ sở chính</span>
+          <input id="cAddress" type="text" placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/TP">
+        </label>
+        <label class="field">
+          <span>Số điện thoại / Hotline</span>
+          <input id="cPhone" type="text" placeholder="0901234567">
+        </label>
+        <label class="field">
+          <span>Người đại diện pháp luật</span>
+          <input id="cLegalRep" type="text" placeholder="Nguyễn Văn A">
+        </label>
+        <label class="field">
+          <span>Chế độ kế toán</span>
+          <select id="cAccStandard">
+            <option value="TT200" selected>Thông tư 200/2014/TT-BTC</option>
+            <option value="TT133">Thông tư 133/2016/TT-BTC</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Thuế suất GTGT mặc định (%)</span>
+          <select id="cVatRate">
+            <option value="8" selected>8%</option>
+            <option value="10">10%</option>
+            <option value="5">5%</option>
+            <option value="0">0%</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Năm tài chính bắt đầu</span>
+          <input id="cFiscalYear" type="number" min="2020" max="2099">
+        </label>
+        <label class="field">
+          <span>Phương pháp tính giá xuất kho</span>
+          <select id="cInvMethod">
+            <option value="FIFO" selected>Nhập trước xuất trước (FIFO / FEFO)</option>
+            <option value="AVG">Bình quân gia quyền</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- CREATE BRANCH STEP 3: BRANCH & WAREHOUSE -->
+    <section id="panelCreateBranch" class="hidden">
+      <h2 class="section-title">3. Chi nhánh &amp; Kho hàng đầu tiên</h2>
+      <p class="section-desc">Thiết lập điểm bán / kho mặc định để bắt đầu bán hàng POS, nhập mua và xuất kho ngay.</p>
+      <div class="grid">
+        <label class="field col-2">
+          <span>Tên cửa hàng / Chi nhánh <span class="req">*</span></span>
+          <input id="bStoreName" type="text" placeholder="Cửa hàng Trung tâm HCM">
+        </label>
+        <label class="field">
+          <span>Mã chi nhánh (Dept) <span class="req">*</span></span>
+          <input id="bDeptCode" type="text" value="MAIN" placeholder="MAIN hoặc HCM01">
+          <span class="helper">Viết liền không dấu, tự động chuyển chữ hoa.</span>
+        </label>
+        <label class="field">
+          <span>Mã kho mặc định <span class="req">*</span></span>
+          <input id="bWarehouseCode" type="text" value="WH-MAIN" placeholder="WH-MAIN">
+        </label>
+        <label class="field">
+          <span>Mã địa điểm (Site)</span>
+          <input id="bSiteCode" type="text" value="SITE-MAIN" placeholder="SITE-MAIN">
+        </label>
+        <label class="field">
+          <span>Khu vực bảng giá mặc định</span>
+          <select id="bPriceRegion">
+            <option value="HCM" selected>Khu vực Hồ Chí Minh (HCM)</option>
+            <option value="HN">Khu vực Hà Nội (HN)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- CREATE BRANCH STEP 4: ADMIN, SECURITY, LICENSE & GO-LIVE -->
+    <section id="panelCreateAdmin" class="hidden">
+      <h2 class="section-title">4. Tài khoản Quản trị, Bảo mật &amp; Kích hoạt</h2>
+      <p class="section-desc">Tạo tài khoản Admin đầu tiên, tùy chọn mã bảo vệ cho máy trạm và khởi tạo số dư Go-Live.</p>
+      <div class="grid">
+        <label class="field">
+          <span>Tên đăng nhập Quản trị (Admin) <span class="req">*</span></span>
+          <input id="aUsername" type="text" value="admin" placeholder="admin">
+        </label>
+        <label class="field">
+          <span>Họ và tên quản trị viên</span>
+          <input id="aFullName" type="text" placeholder="Quản trị viên hệ thống">
+        </label>
+        <label class="field">
+          <span>Mật khẩu Admin <span class="req">*</span></span>
+          <input id="aPassword" type="password" placeholder="Ít nhất 6 ký tự (không chứa +-=/{}[]())">
+        </label>
+        <label class="field">
+          <span>Nhập lại mật khẩu <span class="req">*</span></span>
+          <input id="aPasswordConfirm" type="password" placeholder="Nhập lại mật khẩu">
+        </label>
+        <label class="field">
+          <span>Mã mời máy trạm (Join Code — Tùy chọn)</span>
+          <input id="aJoinCode" type="text" placeholder="Ví dụ: XPODS2026 (để trống nếu không yêu cầu)">
+          <span class="helper">Máy thứ 2..N cần nhập đúng mã này khi kết nối vào công ty.</span>
+        </label>
+        <label class="field">
+          <span>License Key xpods.vn (Tùy chọn)</span>
+          <input id="aLicenseKey" type="text" placeholder="Bỏ trống để tự kích hoạt Dùng thử 30 ngày">
+        </label>
+        <label class="field col-2">
+          <span>Khởi tạo số dư Go-Live</span>
+          <select id="aOpeningMode">
+            <option value="zero" selected>Mở sổ mới từ 0 (Tự tạo 14 TK TT200, VAT chuyển kỳ &amp; Snapshot ban đầu)</option>
+            <option value="later">Khởi tạo bảng trống, sẽ tự nhập số dư đầu kỳ sau trong Cài đặt</option>
+          </select>
+        </label>
+      </div>
+
+      <details class="advanced">
+        <summary>Cấu hình nâng cao tùy chọn (Hóa đơn điện tử &amp; POS PIN)</summary>
+        <div class="grid" style="margin-top: 12px;">
+          <label class="field">
+            <span>Nhà cung cấp HĐĐT</span>
+            <input id="iVatProvider" type="text" placeholder="VNPT / Viettel / MISA / BKAV">
+          </label>
+          <label class="field">
+            <span>Tài khoản HĐĐT</span>
+            <input id="iVatUsername" type="text" placeholder="Tài khoản phát hành hóa đơn">
+          </label>
+          <label class="field">
+            <span>Mật khẩu HĐĐT</span>
+            <input id="iVatPassword" type="password" placeholder="Được mã hóa AES-256 trên Cloud">
+          </label>
+          <label class="field">
+            <span>Mã PIN quản lý POS</span>
+            <input id="iPosPin" type="password" placeholder="PIN hủy bill / giảm giá POS">
+          </label>
+        </div>
+      </details>
+    </section>
+
+    <!-- CREATE BRANCH STEP 5: DONE -->
+    <section id="panelCreateDone" class="hidden">
+      <h2 class="section-title">🎉 Hệ thống đã sẵn sàng trên Cloud!</h2>
+      <p class="section-desc">
+        Toàn bộ cấu trúc ERP của doanh nghiệp đã được khởi tạo trên Cloud PostgreSQL. Hãy lưu lại <strong>Mã doanh nghiệp</strong> bên dưới để kết nối các máy POS, Kho và Kế toán khác:
+      </p>
+      <div class="code-box">
+        <div>
+          <div style="font-size:11px; color:#94a3b8; text-transform:uppercase;">Mã doanh nghiệp (Tenant Code)</div>
+          <div id="doneTenantCode" class="code-value">XPM-XXXXXX</div>
+          <div id="doneDetails" style="font-size:12px; color:#cbd5e1; margin-top:4px;"></div>
+        </div>
+        <button type="button" id="btnCopyJoinInfo" class="btn btn-primary">Sao chép cho máy khác</button>
+      </div>
+      <div class="status-box success show">
+        Bấm <strong>Vào hệ thống xPods-miniERP</strong> bên dưới và đăng nhập bằng tài khoản quản trị vừa tạo. Sau khi vào Dashboard, bạn có thể tạo thêm tài khoản cho nhân viên trong mục Quản lý nhân sự.
+      </div>
+    </section>
+
+    <!-- JOIN BRANCH STEP 2 -->
+    <section id="panelJoin" class="hidden">
+      <h2 class="section-title">2. Kết nối vào doanh nghiệp đã có</h2>
+      <p class="section-desc">
+        Nhập <strong>Mã doanh nghiệp</strong> (ví dụ: <code>XPM-7K4M9P</code>) hoặc <strong>Email doanh nghiệp</strong> đã tạo ở máy đầu tiên.
+      </p>
+      <div class="grid">
+        <label class="field col-2">
+          <span>Mã doanh nghiệp hoặc Email doanh nghiệp <span class="req">*</span></span>
+          <input id="jIdentifier" type="text" placeholder="XPM-XXXXXX hoặc admin@congty.vn">
+        </label>
+        <label class="field col-2">
+          <span>Mã mời máy trạm (nếu Quản trị viên có thiết lập)</span>
+          <input id="jJoinCode" type="password" placeholder="Để trống nếu doanh nghiệp không đặt mã mời">
+        </label>
+      </div>
+      <div id="joinVerifiedBox" class="status-box success hidden" style="margin-top:16px;"></div>
+    </section>
+
+    <div id="statusBox" class="status-box"></div>
+
+    <div class="footer">
+      <div>
+        <button type="button" id="btnPrev" class="btn btn-secondary hidden">← Quay lại</button>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button type="button" id="btnNext" class="btn btn-primary">Tiếp tục →</button>
+        <button type="button" id="btnSubmitCreate" class="btn btn-primary hidden">Khởi tạo CSDL trên Cloud</button>
+        <button type="button" id="btnSubmitJoin" class="btn btn-primary hidden">Kết nối doanh nghiệp</button>
+        <button type="button" id="btnLaunch" class="btn btn-primary hidden">Vào hệ thống xPods-miniERP →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const api = window.xpodsOnboarding;
+  const state = {
+    mode: 'create', // 'create' | 'join'
+    step: 1,
+    connectedUrl: '',
+    hasExistingConfig: false,
+    createdInfo: null,
+    joinedInfo: null
+  };
+
+  function getOrCreateWebId() {
+    try {
+      const existing = localStorage.getItem('quickapp_web_id') || '';
+      if (/^web-[a-f0-9]{16,64}$/i.test(existing)) return existing.toUpperCase();
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      const webId = 'WEB-' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('quickapp_web_id', webId);
+      return webId;
+    } catch {
+      return '';
+    }
+  }
+
+  function showStatus(msg, kind = 'info') {
+    const box = document.getElementById('statusBox');
+    if (!msg) {
+      box.className = 'status-box';
+      box.textContent = '';
+      return;
+    }
+    box.className = 'status-box show ' + kind;
+    box.textContent = msg;
+  }
+
+  function setConnPill(text, kind) {
+    const pill = document.getElementById('connPill');
+    pill.textContent = text;
+    pill.className = 'pill' + (kind === 'ok' ? ' ok' : kind === 'err' ? ' err' : '');
+  }
+
+  function renderStepper() {
+    const el = document.getElementById('stepper');
+    const labels = state.mode === 'create'
+      ? ['1. Máy chủ Cloud', '2. Doanh nghiệp', '3. Chi nhánh & Kho', '4. Admin & Bảo mật', '5. Hoàn tất']
+      : ['1. Máy chủ Cloud', '2. Kết nối doanh nghiệp'];
+    el.innerHTML = labels.map((label, idx) => {
+      const n = idx + 1;
+      const cls = n === state.step ? 'active' : n < state.step ? 'done' : '';
+      return `<div class="step-chip ${cls}"><span class="step-num">${n < state.step ? '✓' : n}</span><span>${label}</span></div>`;
+    }).join('');
+  }
+
+  function showOnlyPanel(id) {
+    ['panelConnect', 'panelCreateCompany', 'panelCreateBranch', 'panelCreateAdmin', 'panelCreateDone', 'panelJoin']
+      .forEach(pid => document.getElementById(pid).classList.toggle('hidden', pid !== id));
+  }
+
+  function updateView() {
+    renderStepper();
+    showStatus('');
+    const btnPrev = document.getElementById('btnPrev');
+    const btnNext = document.getElementById('btnNext');
+    const btnCreate = document.getElementById('btnSubmitCreate');
+    const btnJoin = document.getElementById('btnSubmitJoin');
+    const btnLaunch = document.getElementById('btnLaunch');
+
+    btnPrev.classList.toggle('hidden', state.step <= 1 || (state.mode === 'create' && state.step === 5));
+    btnNext.classList.add('hidden');
+    btnCreate.classList.add('hidden');
+    btnJoin.classList.add('hidden');
+    btnLaunch.classList.add('hidden');
+
+    if (state.step === 1) {
+      showOnlyPanel('panelConnect');
+      btnNext.classList.remove('hidden');
+      return;
+    }
+
+    if (state.mode === 'join') {
+      showOnlyPanel('panelJoin');
+      if (state.joinedInfo) {
+        btnLaunch.classList.remove('hidden');
+      } else {
+        btnJoin.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (state.step === 2) {
+      showOnlyPanel('panelCreateCompany');
+      btnNext.classList.remove('hidden');
+    } else if (state.step === 3) {
+      showOnlyPanel('panelCreateBranch');
+      btnNext.classList.remove('hidden');
+    } else if (state.step === 4) {
+      showOnlyPanel('panelCreateAdmin');
+      btnCreate.classList.remove('hidden');
+    } else if (state.step === 5) {
+      showOnlyPanel('panelCreateDone');
+      btnLaunch.classList.remove('hidden');
+    }
+  }
+
+  async function verifyConnection() {
+    const urlInput = document.getElementById('apiBaseUrl').value.trim();
+    if (!urlInput) {
+      showStatus('Vui lòng nhập địa chỉ Cloud API Server.', 'error');
+      return false;
+    }
+    const btn = document.getElementById('btnTestConn');
+    btn.disabled = true;
+    setConnPill('Đang kiểm tra...', '');
+    try {
+      const res = await api.testConnection(urlInput);
+      state.connectedUrl = res.apiBaseUrl;
+      document.getElementById('apiBaseUrl').value = res.apiBaseUrl;
+      setConnPill('Đã kết nối Cloud DB', 'ok');
+      showStatus('Kết nối thành công tới Cloud API Server & PostgreSQL.', 'success');
+      return true;
+    } catch (err) {
+      setConnPill('Lỗi kết nối', 'err');
+      showStatus(err && err.message || String(err), 'error');
+      return false;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById('cardCreateMode').addEventListener('click', () => {
+    state.mode = 'create';
+    document.getElementById('cardCreateMode').classList.add('selected');
+    document.getElementById('cardJoinMode').classList.remove('selected');
+    renderStepper();
+  });
+
+  document.getElementById('cardJoinMode').addEventListener('click', () => {
+    state.mode = 'join';
+    document.getElementById('cardJoinMode').classList.add('selected');
+    document.getElementById('cardCreateMode').classList.remove('selected');
+    renderStepper();
+  });
+
+  document.getElementById('btnTestConn').addEventListener('click', verifyConnection);
+
+  document.getElementById('btnLookupMst').addEventListener('click', async () => {
+    const taxCode = document.getElementById('cTaxCode').value.trim();
+    const apiBaseUrl = state.connectedUrl || document.getElementById('apiBaseUrl').value.trim();
+    if (!taxCode) {
+      showStatus('Nhập mã số thuế trước khi tra cứu.', 'error');
+      return;
+    }
+    const btn = document.getElementById('btnLookupMst');
+    btn.disabled = true;
+    showStatus('Đang tra cứu thông tin doanh nghiệp từ cổng thuế...', 'info');
+    try {
+      const res = await api.lookupTaxCode(apiBaseUrl, taxCode);
+      if (res && res.success && res.result) {
+        const r = res.result;
+        if (r.name) document.getElementById('cName').value = r.name;
+        if (r.address) document.getElementById('cAddress').value = r.address;
+        if (r.representative) document.getElementById('cLegalRep').value = r.representative;
+        if (r.phone) document.getElementById('cPhone').value = r.phone;
+        showStatus(`Đã tự động điền thông tin từ ${r.source || 'cổng tra cứu'}.`, 'success');
+      } else {
+        showStatus((res && res.message) || 'Không tìm thấy MST; bạn có thể nhập tay tên và địa chỉ.', 'info');
+      }
+    } catch (err) {
+      showStatus(err && err.message || String(err), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btnPrev').addEventListener('click', () => {
+    if (state.step > 1) {
+      state.step -= 1;
+      updateView();
+    }
+  });
+
+  document.getElementById('btnNext').addEventListener('click', async () => {
+    if (state.step === 1) {
+      const inputUrl = document.getElementById('apiBaseUrl').value.trim();
+      if (!state.connectedUrl || state.connectedUrl !== inputUrl.replace(/\/+$/, '')) {
+        const ok = await verifyConnection();
+        if (!ok) return;
+      }
+      state.step = 2;
+      updateView();
+      return;
+    }
+    if (state.mode === 'create' && state.step === 2) {
+      const name = document.getElementById('cName').value.trim();
+      const email = document.getElementById('cEmail').value.trim();
+      if (!name) { showStatus('Vui lòng nhập tên doanh nghiệp.', 'error'); return; }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showStatus('Vui lòng nhập email quản lý doanh nghiệp hợp lệ.', 'error'); return; }
+      if (!document.getElementById('bStoreName').value.trim()) {
+        document.getElementById('bStoreName').value = name;
+      }
+      state.step = 3;
+      updateView();
+      return;
+    }
+    if (state.mode === 'create' && state.step === 3) {
+      const storeName = document.getElementById('bStoreName').value.trim();
+      const deptCode = document.getElementById('bDeptCode').value.trim();
+      const whCode = document.getElementById('bWarehouseCode').value.trim();
+      if (!storeName || !deptCode || !whCode) {
+        showStatus('Vui lòng nhập Tên cửa hàng, Mã chi nhánh và Mã kho.', 'error');
+        return;
+      }
+      state.step = 4;
+      updateView();
+    }
+  });
+
+  document.getElementById('btnSubmitCreate').addEventListener('click', async () => {
+    const username = document.getElementById('aUsername').value.trim();
+    const password = document.getElementById('aPassword').value;
+    const confirm = document.getElementById('aPasswordConfirm').value;
+    if (username.length < 2) {
+      showStatus('Tên đăng nhập quản trị phải từ 2 ký tự trở lên.', 'error');
+      return;
+    }
+    if (password.length < 6 || /[+\-=/{}\[\]()]/.test(password)) {
+      showStatus('Mật khẩu tối thiểu 6 ký tự và không được chứa + - = / { } [ ] ( ).', 'error');
+      return;
+    }
+    if (password !== confirm) {
+      showStatus('Mật khẩu xác nhận không khớp.', 'error');
+      return;
+    }
+    const btn = document.getElementById('btnSubmitCreate');
+    btn.disabled = true;
+    showStatus('Đang tạo CSDL doanh nghiệp trên Cloud PostgreSQL & khởi tạo các phân hệ ERP...', 'info');
+    try {
+      const webId = getOrCreateWebId();
+      const payload = {
+        apiBaseUrl: state.connectedUrl || document.getElementById('apiBaseUrl').value.trim(),
+        webId,
+        joinCode: document.getElementById('aJoinCode').value.trim(),
+        openingMode: document.getElementById('aOpeningMode').value,
+        company: {
+          companyName: document.getElementById('cName').value.trim(),
+          taxCode: document.getElementById('cTaxCode').value.trim(),
+          email: document.getElementById('cEmail').value.trim(),
+          address: document.getElementById('cAddress').value.trim(),
+          phone: document.getElementById('cPhone').value.trim(),
+          legalRep: document.getElementById('cLegalRep').value.trim(),
+          accStandard: document.getElementById('cAccStandard').value,
+          vatRate: document.getElementById('cVatRate').value,
+          fiscalYear: Number(document.getElementById('cFiscalYear').value) || new Date().getFullYear(),
+          invMethod: document.getElementById('cInvMethod').value
+        },
+        branch: {
+          storeName: document.getElementById('bStoreName').value.trim(),
+          deptCode: document.getElementById('bDeptCode').value.trim().toUpperCase(),
+          warehouseCode: document.getElementById('bWarehouseCode').value.trim().toUpperCase(),
+          siteCode: document.getElementById('bSiteCode').value.trim().toUpperCase(),
+          priceRegion: document.getElementById('bPriceRegion').value
+        },
+        admin: {
+          username,
+          password,
+          fullName: document.getElementById('aFullName').value.trim() || username
+        },
+        integrations: {
+          licenseKey: document.getElementById('aLicenseKey').value.trim().toUpperCase(),
+          vatProvider: document.getElementById('iVatProvider').value.trim(),
+          vatUsername: document.getElementById('iVatUsername').value.trim(),
+          vatPassword: document.getElementById('iVatPassword').value,
+          posPin: document.getElementById('iPosPin').value
+        }
+      };
+      const result = await api.createTenant(payload);
+      state.createdInfo = result;
+      try { localStorage.setItem('quickapp_tenant_email', result.tenantEmail); } catch {}
+      document.getElementById('doneTenantCode').textContent = result.tenantCode || result.tenantId;
+      document.getElementById('doneDetails').textContent =
+        `${result.companyName} • Email: ${result.tenantEmail} • Admin: ${result.adminUsername}`;
+      state.step = 5;
+      updateView();
+    } catch (err) {
+      showStatus(err && err.message || String(err), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btnCopyJoinInfo').addEventListener('click', async () => {
+    if (!state.createdInfo) return;
+    const text = [
+      `Cloud Server URL: ${state.connectedUrl || document.getElementById('apiBaseUrl').value.trim()}`,
+      `Mã doanh nghiệp: ${state.createdInfo.tenantCode}`,
+      `Email doanh nghiệp: ${state.createdInfo.tenantEmail}`
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showStatus('Đã sao chép thông tin kết nối cho các máy khác.', 'success');
+    } catch {
+      showStatus(text, 'info');
+    }
+  });
+
+  document.getElementById('btnSubmitJoin').addEventListener('click', async () => {
+    const identifier = document.getElementById('jIdentifier').value.trim();
+    const joinCode = document.getElementById('jJoinCode').value.trim();
+    if (!identifier) {
+      showStatus('Vui lòng nhập Mã doanh nghiệp hoặc Email doanh nghiệp.', 'error');
+      return;
+    }
+    const btn = document.getElementById('btnSubmitJoin');
+    btn.disabled = true;
+    showStatus('Đang xác minh doanh nghiệp trên Cloud...', 'info');
+    try {
+      const webId = getOrCreateWebId();
+      const result = await api.joinTenant({
+        apiBaseUrl: state.connectedUrl || document.getElementById('apiBaseUrl').value.trim(),
+        tenantIdentifier: identifier,
+        joinCode,
+        webId
+      });
+      state.joinedInfo = result;
+      try { localStorage.setItem('quickapp_tenant_email', result.tenantEmail); } catch {}
+      const box = document.getElementById('joinVerifiedBox');
+      box.textContent = `Đã kết nối doanh nghiệp: ${result.companyName} (${result.tenantCode} • ${result.tenantEmail}).`;
+      box.classList.remove('hidden');
+      box.classList.add('show');
+      updateView();
+    } catch (err) {
+      showStatus(err && err.message || String(err), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function launch() {
+    try {
+      await api.launchApp();
+    } catch (err) {
+      showStatus(err && err.message || String(err), 'error');
+    }
+  }
+
+  document.getElementById('btnLaunch').addEventListener('click', launch);
+  document.getElementById('btnBackToApp').addEventListener('click', launch);
+
+  (async function init() {
+    document.getElementById('cFiscalYear').value = String(new Date().getFullYear());
+    if (!api) return;
+    try {
+      const info = await api.getState();
+      if (info && info.apiBaseUrl) {
+        document.getElementById('apiBaseUrl').value = info.apiBaseUrl;
+      } else if (info && info.defaultApiBaseUrl) {
+        document.getElementById('apiBaseUrl').value = info.defaultApiBaseUrl;
+      }
+      state.hasExistingConfig = Boolean(info && info.isReady);
+      document.getElementById('btnBackToApp').classList.toggle('hidden', !state.hasExistingConfig);
+      if (info && info.apiBaseUrl) {
+        await verifyConnection();
+      }
+    } catch (err) {
+      showStatus(err && err.message || String(err), 'error');
+    }
+    updateView();
+  })();
+})();
+</script>
+</body>
+</html>

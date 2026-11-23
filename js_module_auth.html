@@ -6559,11 +6559,16 @@
         quickappTenantMode = enabled === true;
         const organizationField = document.getElementById('tenantOrganizationField');
         const setupButton = document.getElementById('showTenantSetupButton');
+        const isCloudDesktop = Boolean(window.quickappDesktop && window.quickappDesktop.isCloudMode === true);
         if (organizationField) organizationField.style.display = quickappTenantMode ? 'block' : 'none';
-        if (setupButton) setupButton.style.display = quickappTenantMode ? 'inline-block' : 'none';
+        if (setupButton) {
+            setupButton.style.display = quickappTenantMode ? 'inline-block' : 'none';
+            if (isCloudDesktop) setupButton.textContent = 'Cấu hình Cloud / Đổi doanh nghiệp';
+        }
         if (!quickappTenantMode) return;
 
         const emailInput = document.getElementById('tenantOrganizationEmail');
+        const orgStatus = document.getElementById('tenantOrganizationStatus');
         const savedEmail = localStorage.getItem('quickapp_tenant_email') || '';
         if (emailInput && !emailInput.value && savedEmail) emailInput.value = savedEmail;
         if (window.quickappDesktop && typeof window.quickappDesktop.getOnboardingInfo === 'function') {
@@ -6577,7 +6582,14 @@
                 if (profile && profile.email) {
                     if (emailInput) emailInput.value = profile.email;
                     localStorage.setItem('quickapp_tenant_email', profile.email);
+                    if (orgStatus && isCloudDesktop && (profile.companyName || profile.tenantCode)) {
+                        orgStatus.className = 'mt-1 text-[11px] text-emerald-300 text-center font-medium';
+                        orgStatus.textContent = [profile.companyName, profile.tenantCode].filter(Boolean).join(' • ');
+                    }
                     hideTenantSetup();
+                } else if (isCloudDesktop && typeof window.quickappDesktop.openOnboarding === 'function') {
+                    window.quickappDesktop.openOnboarding();
+                    return;
                 } else {
                     showTenantSetup(true);
                 }
@@ -6586,7 +6598,7 @@
                 console.error('Unable to load xPods-miniERP tenant profile:', error);
                 showTenantSetup(true);
                 setTenantSetupStatus(
-                    'Không đọc được thiết lập đã lưu trên máy này. Hãy kết nối lại Google để kiểm tra và khôi phục CSDL; dữ liệu trên Sheet không bị xóa.',
+                    'Không đọc được thiết lập đã lưu trên máy này. Hãy kiểm tra lại kết nối Onboarding; dữ liệu trên Cloud không bị xóa.',
                     'error'
                 );
             });
@@ -6749,6 +6761,11 @@
     }
 
     function showTenantSetup(preserveStatus) {
+        if (window.quickappDesktop && window.quickappDesktop.isCloudMode === true &&
+            typeof window.quickappDesktop.openOnboarding === 'function') {
+            window.quickappDesktop.openOnboarding();
+            return;
+        }
         const credentials = document.getElementById('loginCredentialsStep');
         const setup = document.getElementById('tenantSetupStep');
         if (credentials) credentials.style.display = 'none';
@@ -6818,7 +6835,7 @@
                 spreadsheetId = created.spreadsheetId;
             }
 
-            if (status) status.textContent = 'Đang khởi tạo cấu trúc ERP...';
+            setTenantSetupStatus('Đang khởi tạo cấu trúc ERP...', 'progress');
             const result = await tenantRpc(
                 'provisionQuickappTenant',
                 auth.idToken,

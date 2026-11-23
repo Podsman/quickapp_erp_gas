@@ -1,4 +1,14 @@
 const LICENSE_SHOP_URL = 'https://xpods.vn/license-shop.html';
+const DESKTOP_APP_ORIGIN = 'app://xpods-minierp';
+
+function isAllowedDesktopAppUrl(rawUrl) {
+  try {
+    const url = new URL(String(rawUrl || ''));
+    return url.protocol === 'app:' && url.hostname === 'xpods-minierp';
+  } catch {
+    return false;
+  }
+}
 
 function validateConfiguredAppUrl(configured) {
   let url;
@@ -28,7 +38,8 @@ function isConfiguredAppPage(rawUrl, configuredAppUrl) {
 }
 
 function isAllowedAppNavigation(rawUrl, configuredAppUrl, trustedGoogleusercontentUrl) {
-  return isConfiguredAppPage(rawUrl, configuredAppUrl) ||
+  return isAllowedDesktopAppUrl(rawUrl) ||
+    isConfiguredAppPage(rawUrl, configuredAppUrl) ||
     (!!trustedGoogleusercontentUrl && rawUrl === trustedGoogleusercontentUrl);
 }
 
@@ -37,6 +48,9 @@ function isAllowedExternalPurchaseUrl(rawUrl) {
 }
 
 function approveAppRedirect(targetUrl, currentUrl, configuredAppUrl, trustedGoogleusercontentUrl) {
+  if (isAllowedDesktopAppUrl(targetUrl)) {
+    return { allowed: true, trustedGoogleusercontentUrl };
+  }
   if (isConfiguredAppPage(targetUrl, configuredAppUrl)) {
     return { allowed: true, trustedGoogleusercontentUrl };
   }
@@ -58,7 +72,9 @@ function approveAppRedirect(targetUrl, currentUrl, configuredAppUrl, trustedGoog
 }
 
 module.exports = {
+  DESKTOP_APP_ORIGIN,
   approveAppRedirect,
+  isAllowedDesktopAppUrl,
   isAllowedExternalPurchaseUrl,
   isAllowedAppNavigation,
   isConfiguredAppPage,
