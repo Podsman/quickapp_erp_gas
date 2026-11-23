@@ -73,10 +73,10 @@ class MockSheet {
 }
 
 class MockSpreadsheet {
-    constructor() {
+    constructor(id = 'erp-test-sheet') {
         this.sheets = new Map();
         this.order = [];
-        this.id = 'erp-test-sheet';
+        this.id = id;
         this.insertSheet('FoodSafetyLog');
         const users = this.insertSheet('Users');
         users.appendRow(Array(37).fill('Column'));
@@ -99,6 +99,7 @@ class MockSpreadsheet {
         this.getSheetByName('Users').appendRow(row);
     }
     getId() { return this.id; }
+    getName() { return this.id; }
     getSheets() { return this.order.map(name => this.sheets.get(name)); }
     getSheetByName(name) { return this.sheets.get(name) || null; }
     insertSheet(name, index) {
@@ -116,6 +117,11 @@ function createHarness() {
     const legacyActivationSpreadsheet = new MockSpreadsheet();
     const cache = new Map();
     const properties = new Map();
+    const spreadsheetsById = new Map([
+        [spreadsheet.getId(), spreadsheet],
+        ['legacy-activation-test-sheet', legacyActivationSpreadsheet]
+    ]);
+    let activeUserKey = 'test-active-user';
     let uuid = 0;
     const context = {
         console,
@@ -194,18 +200,22 @@ function createHarness() {
         SpreadsheetApp: {
             getActiveSpreadsheet() { return spreadsheet; },
             openById(id) {
-                if (id === 'legacy-activation-test-sheet') return legacyActivationSpreadsheet;
+                if (spreadsheetsById.has(id)) return spreadsheetsById.get(id);
                 throw new Error('Spreadsheet not found');
             },
             flush() {}
         },
-        Session: { getScriptTimeZone() { return 'GMT+7'; } }
+        Session: {
+            getScriptTimeZone() { return 'GMT+7'; },
+            getTemporaryActiveUserKey() { return activeUserKey; }
+        }
     };
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'purchase_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'dashboard_backend.gs'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'activation_backend.gs'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'tenant_backend.gs'), 'utf8'), context);
     const deviceId = `WEB-${'a'.repeat(16)}`;
     const issuerCalls = [];
     context.UrlFetchApp = {
@@ -226,22 +236,22 @@ function createHarness() {
     const activation = context.activateQuickapp('TEST-KEY-0001', deviceId);
     if (!activation.success) throw new Error(`Failed to initialize activation test fixture: ${activation.message}`);
     const originalLoginUser = context.loginUser;
-    context.loginUser = function(username, password, requestedDeviceId) {
+    context.loginUser = function(username, password, requestedDeviceId, tenantEmail) {
         const selectedDeviceId = requestedDeviceId || deviceId;
         if (arguments.length < 3 &&
             !context.quickappActivationHasActiveBinding_(selectedDeviceId)) {
             const testKey = `TEST-${String(username || 'USER').toUpperCase().replace(/[^A-Z0-9-]/g, '')}-KEY`;
             context.activateQuickapp(testKey, selectedDeviceId);
         }
-        return originalLoginUser(username, password, selectedDeviceId);
+        return originalLoginUser(username, password, selectedDeviceId, tenantEmail);
     };
     const originalCreatePurchaseSession = context.createPurchaseSession_;
-    context.createPurchaseSession_ = (username, requestedDeviceId = deviceId) => {
-        if (!context.quickappActivationHasActiveBinding_(requestedDeviceId)) {
+    context.createPurchaseSession_ = (username, requestedDeviceId = deviceId, tenantId, bootstrap) => {
+        if (!bootstrap && !context.quickappActivationHasActiveBinding_(requestedDeviceId)) {
             const testKey = `TEST-${String(username || 'USER').toUpperCase().replace(/[^A-Z0-9-]/g, '')}-KEY`;
             context.activateQuickapp(testKey, requestedDeviceId);
         }
-        return originalCreatePurchaseSession(username, requestedDeviceId);
+        return originalCreatePurchaseSession(username, requestedDeviceId, tenantId, bootstrap);
     };
     return {
         context,
@@ -249,9 +259,11 @@ function createHarness() {
         activationSpreadsheet,
         cache,
         properties,
+        spreadsheetsById,
         legacyActivationSpreadsheet,
         deviceId,
-        issuerCalls
+        issuerCalls,
+        setActiveUserKey(value) { activeUserKey = value; }
     };
 }
 
@@ -262,6 +274,96 @@ test('login upgrades a valid legacy password and rejects disabled accounts', () 
     assert.match(spreadsheet.getSheetByName('Users').rows[2][1], /^pbkdf2-sha256\$/);
     spreadsheet.getSheetByName('Users').rows[2][14] = 'Đã khóa';
     assert.equal(context.loginUser('worker', 'legacyPassword').success, false);
+});
+
+test('tenant login isolates identical usernames, binds sessions to one company, and fails closed without context', () => {
+    const { context, properties, spreadsheetsById, deviceId } = createHarness();
+    const tenantA = new MockSpreadsheet('tenant-a-spreadsheet');
+    const tenantB = new MockSpreadsheet('tenant-b-spreadsheet');
+    const registry = new MockSpreadsheet('tenant-registry');
+    const tenants = registry.insertSheet('Tenants');
+    tenants.appendRow(vm.runInContext('QUICKAPP_TENANT_HEADERS_', context));
+    tenants.appendRow([
+        'tenant-a-id-1234567890123456', 'a@example.com', 'google-subject-a',
+        tenantA.getId(), 'ready', '1', new Date(), new Date(), ''
+    ]);
+    tenants.appendRow([
+        'tenant-b-id-1234567890123456', 'b@example.com', 'google-subject-b',
+        tenantB.getId(), 'ready', '1', new Date(), new Date(), ''
+    ]);
+    spreadsheetsById.set(tenantA.getId(), tenantA);
+    spreadsheetsById.set(tenantB.getId(), tenantB);
+    spreadsheetsById.set(registry.getId(), registry);
+    properties.set('QUICKAPP_TENANT_REGISTRY_SPREADSHEET_ID', registry.getId());
+    properties.set('QUICKAPP_TENANT_MODE', 'true');
+    context.quickappActivationHasActiveBinding_ = () => true;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+        context.loginUser('worker', 'wrongPassword', deviceId, 'a@example.com');
+    }
+    const tenantBLogin = context.loginUser('worker', 'legacyPassword', deviceId, 'b@example.com');
+    assert.equal(tenantBLogin.success, true);
+    assert.equal(context.getPurchaseActor_(tenantBLogin.purchaseSession).actor.tenantId, 'tenant-b-id-1234567890123456');
+    assert.equal(context.getPurchaseSpreadsheet_().getId(), tenantB.getId());
+    assert.notEqual(
+        context.userAccessLoginLockoutKey_('worker', 'tenant-a-id-1234567890123456'),
+        context.userAccessLoginLockoutKey_('worker', 'tenant-b-id-1234567890123456')
+    );
+
+    const tenantSwitch = context.loginUser('worker', 'legacyPassword', deviceId, 'a@example.com');
+    assert.equal(tenantSwitch.success, false);
+    assert.equal(tenantSwitch.code, 'TENANT_SESSION_CONFLICT');
+    context.logoutPurchaseSession(tenantBLogin.purchaseSession);
+    assert.throws(() => context.getPurchaseSpreadsheet_(), /TENANT_SESSION_REQUIRED/);
+});
+
+test('new tenant workbooks seed the requested default accounts and require changing both passwords', () => {
+    const { context } = createHarness();
+    const tenantSpreadsheet = new MockSpreadsheet('tenant-default-users');
+    const users = tenantSpreadsheet.getSheetByName('Users');
+    users.rows = [vm.runInContext('EMPLOYEE_COLUMNS', context).slice()];
+    context.setupErpMasterSheets = () => ({ success: true });
+    context.purchaseKnownWarehouses_ = () => ['RGSTBP'];
+
+    context.quickappTenantInitializeWorkbook_(
+        { tenantId: 'tenant-default-users-id', email: 'owner@example.com' },
+        tenantSpreadsheet
+    );
+
+    const rows = users.getDataRange().getValues();
+    const admin = rows.find(row => row[0] === 'admin');
+    const employee = rows.find(row => row[0] === 'users');
+    assert.equal(context.userAccessVerifyPassword_(admin[1], 'admin').valid, true);
+    assert.equal(context.userAccessVerifyPassword_(employee[1], '123456').valid, true);
+    assert.equal(admin[2], 'admin');
+    assert.equal(employee[2], 'staff');
+    assert.equal(employee[4], 'RGSTBP');
+    assert.equal(admin[37], true);
+    assert.equal(employee[37], true);
+});
+
+test('tenant mode issues one 30-day trial key bound to a new WebID without calling the paid license issuer', () => {
+    const { context, properties, activationSpreadsheet, issuerCalls } = createHarness();
+    context.quickappActivationGetSpreadsheet_ = () => activationSpreadsheet;
+    properties.set('QUICKAPP_TENANT_MODE', 'true');
+    const deviceId = `WEB-${'b'.repeat(16)}`;
+    const status = context.getQuickappActivationStatus(deviceId);
+    assert.equal(status.success, true);
+    assert.equal(status.activated, true);
+    assert.equal(status.isTrial, true);
+    assert.match(status.trialKey, /^XPM-TRIAL-[A-F0-9]{32}$/);
+    assert.equal(status.daysRemaining, 30);
+    assert.equal(issuerCalls.length, 1);
+
+    const renewedStatus = context.getQuickappActivationStatus(deviceId);
+    assert.equal(renewedStatus.trialKey, status.trialKey);
+    assert.equal(renewedStatus.isTrial, true);
+    assert.equal(issuerCalls.length, 1);
+    const otherDevice = `WEB-${'c'.repeat(16)}`;
+    assert.equal(context.activateQuickapp(status.trialKey, otherDevice).success, false);
+    const trialRow = activationSpreadsheet.getSheetByName('App_Activations').rows
+        .find(row => row[0] === deviceId);
+    assert.equal(trialRow[6], 'TRIAL');
 });
 
 test('QuickApp activation validates with xpods.vn and stores the key beside FoodSafetyLog', () => {
@@ -681,6 +783,27 @@ test('password changes require the active account password and persist a hash', 
     const updatedLogin = context.loginUser('administrator', 'SecureAdminPass!456');
     assert.equal(updatedLogin.success, true, JSON.stringify(updatedLogin));
     assert.equal(context.changePassword('worker', 'legacyPassword', 'SecureWorkerPass!456', token).success, false);
+});
+
+test('default accounts are blocked from ERP APIs until their required first-login password change', () => {
+    const { context, spreadsheet } = createHarness();
+    const users = spreadsheet.getSheetByName('Users');
+    users.rows[0].push('MustChangePassword');
+    users.rows[1].push(true);
+    const login = context.loginUser('administrator', 'SecureAdminPass!123');
+    assert.equal(login.success, true);
+    assert.equal(login.mustChangePassword, true);
+    assert.equal(context.getPurchaseActor_(login.purchaseSession).error.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    const changed = context.changePassword(
+        'administrator',
+        'SecureAdminPass!123',
+        'NewSecureAdminPass!456',
+        login.purchaseSession
+    );
+    assert.equal(changed.success, true);
+    assert.equal(users.rows[1][37], false);
+    assert.equal(context.getPurchaseActor_(login.purchaseSession).actor.username, 'administrator');
 });
 
 test('new accounts reject passwords that the login form does not accept', () => {

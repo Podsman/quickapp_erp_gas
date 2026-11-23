@@ -14,7 +14,7 @@ function reportsResult_(success, code, message, data) {
 function getReportsSpreadsheet_() {
   var spreadsheet = null;
   if (typeof SpreadsheetApp !== 'undefined') {
-    spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    spreadsheet = getPurchaseSpreadsheet_();
   }
   if (!spreadsheet && typeof getMasterSpreadsheet === 'function') spreadsheet = getMasterSpreadsheet();
   if (!spreadsheet) throw new Error('Không truy cập được bảng tính ERP.');

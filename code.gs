@@ -1,13 +1,6 @@
 /* ==========================================================================
    CONFIG & CONSTANTS
    ========================================================================== */
-const SPREADSHEET_ID = (function() {
-  try {
-    const act = SpreadsheetApp.getActiveSpreadsheet();
-    if (act) return act.getId();
-  } catch(e) {}
-  return "1OPkLYlSsB1KW81DygYxNGq1VhGz9MiMHymvQMcJjkOY";
-})();
 const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
@@ -25,10 +18,12 @@ const VN_TIMEZONE = "GMT+7";
    CORE: SERVE HTML
    ========================================================================== */
 function doGet() {
-  try {
-    initUsersSheet(); 
-  } catch(e) {
-    Logger.log("doGet initUsersSheet warning: " + e.toString());
+  if (!quickappTenantModeEnabled_()) {
+    try {
+      initUsersSheet();
+    } catch(e) {
+      Logger.log("doGet initUsersSheet warning: " + e.toString());
+    }
   }
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
@@ -230,6 +225,9 @@ function isUserAdminOrDev_(token) {
 
 // Lấy Spreadsheet chứa Master Data (Mở file ngoài theo ID nếu có cấu hình, fallback về Active)
 function getMasterSpreadsheet() {
+  if (quickappTenantModeEnabled_()) {
+    return getPurchaseSpreadsheet_();
+  }
   try {
     const props = PropertiesService.getScriptProperties();
     const masterId = props.getProperty('MASTER_DATA_SHEET_ID');
@@ -240,7 +238,7 @@ function getMasterSpreadsheet() {
     console.warn("Không mở được Master Sheet theo ID đã lưu: " + err.message);
   }
   try {
-    const act = SpreadsheetApp.getActiveSpreadsheet();
+    const act = getPurchaseSpreadsheet_();
     if (act) return act;
   } catch (err) {}
   try {
@@ -307,6 +305,12 @@ function saveMasterSheetConfig(urlOrId, token) {
     };
   }
   const username = actor.username;
+  if (quickappTenantModeEnabled_()) {
+    return {
+      success: false,
+      message: "Cấu hình Master Data dùng chung đã bị tắt để bảo vệ dữ liệu từng doanh nghiệp. Hãy nhập dữ liệu trong CSDL riêng của doanh nghiệp."
+    };
+  }
 
   const id = extractSpreadsheetId(urlOrId);
   if (!id) {
@@ -605,17 +609,20 @@ function getMasterSheetConfig(token) {
   }
   try {
     const props = PropertiesService.getScriptProperties();
-    const customId = props.getProperty('MASTER_DATA_SHEET_ID') || '';
-    const customName = props.getProperty('MASTER_DATA_SHEET_NAME') || '';
-    const updatedAt = props.getProperty('MASTER_DATA_UPDATED_AT') || '';
-    const updatedBy = props.getProperty('MASTER_DATA_UPDATED_BY') || '';
+    const tenantMode = quickappTenantModeEnabled_();
+    const customId = tenantMode ? '' : (props.getProperty('MASTER_DATA_SHEET_ID') || '');
+    const customName = tenantMode ? '' : (props.getProperty('MASTER_DATA_SHEET_NAME') || '');
+    const updatedAt = tenantMode ? '' : (props.getProperty('MASTER_DATA_UPDATED_AT') || '');
+    const updatedBy = tenantMode ? '' : (props.getProperty('MASTER_DATA_UPDATED_BY') || '');
     
     const canConfigure = isUserAdminOrDev_(token);
     
     let currentSs = null;
     let isExternal = false;
 
-    if (customId) {
+    if (tenantMode) {
+      currentSs = getPurchaseSpreadsheet_();
+    } else if (customId) {
       try {
         currentSs = SpreadsheetApp.openById(customId);
         isExternal = true;
@@ -624,9 +631,9 @@ function getMasterSheetConfig(token) {
       }
     }
     
-    if (!currentSs) {
+    if (!currentSs && !tenantMode) {
       try {
-        currentSs = SpreadsheetApp.getActiveSpreadsheet();
+        currentSs = getPurchaseSpreadsheet_();
       } catch(e) {}
       if (!currentSs) {
         try {
@@ -684,13 +691,21 @@ function resetMasterSheetToDefault(token) {
     };
   }
 
+  if (quickappTenantModeEnabled_()) {
+    const tenantSpreadsheet = getPurchaseSpreadsheet_();
+    return {
+      success: true,
+      message: `Đã sử dụng CSDL riêng của doanh nghiệp (${tenantSpreadsheet.getName()}).`
+    };
+  }
+
   const props = PropertiesService.getScriptProperties();
   props.deleteProperty('MASTER_DATA_SHEET_ID');
   props.deleteProperty('MASTER_DATA_SHEET_NAME');
   props.deleteProperty('MASTER_DATA_UPDATED_AT');
   props.deleteProperty('MASTER_DATA_UPDATED_BY');
 
-  const activeSs = SpreadsheetApp.getActiveSpreadsheet();
+  const activeSs = getPurchaseSpreadsheet_();
   return {
     success: true,
     message: `Đã khôi phục CSDL Master Data về bảng tính mặc định (${activeSs.getName()})!`
@@ -729,7 +744,7 @@ function getSheetHeadersAndMapping() {
 
 // Lưu cấu hình Mapping người dùng chọn
 function saveColumnMapping(mappingObj) {
-  const ss = getMasterSpreadsheet() || (function() { try { return SpreadsheetApp.getActiveSpreadsheet(); } catch(e) { return null; } })();
+  const ss = getMasterSpreadsheet() || (function() { try { return getPurchaseSpreadsheet_(); } catch(e) { return null; } })();
   if (!ss) return { success: false, message: "Không tìm thấy bảng tính!" };
   let sheet = ss.getSheetByName(MAPPING_SHEET);
   if (!sheet) {
@@ -1083,7 +1098,7 @@ function getAllDataForCacheInternal_() {
    ========================================================================== */
 /* --- LẤY DANH SÁCH BILL (NHẬT KÝ) - PHÂN QUYỀN ĐA KHO ERP --- */
 function getInvoiceJournal(userStore, userRole) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName(INVOICE_SHEET);
   
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -1135,7 +1150,7 @@ function getInvoiceJournal(userStore, userRole) {
    FIXED: GET INVOICE (HỖ TRỢ LINE DISCOUNT)
    ========================================= */
 function getInvoiceDetail(invoiceId) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName(INVOICE_SHEET);
   if (!sheet) return { success: false, message: "Chưa có dữ liệu!" };
 
@@ -1213,7 +1228,7 @@ function saveInvoiceToSheet(payload) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000); // Wait longer for safety
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(INVOICE_SHEET);
     
     if (!sheet) {
@@ -1418,6 +1433,27 @@ function userAccessNewPasswordHash_(password) {
     userAccessPasswordHash_(password, salt, iterations);
 }
 
+function userAccessPasswordChangeColumn_(sheet, createIfMissing) {
+  var lastColumn = Math.max(1, sheet.getLastColumn());
+  var headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+  var index = headers.findIndex(function(header) {
+    return String(header || '').trim().toLowerCase() === 'mustchangepassword';
+  });
+  if (index >= 0 || !createIfMissing) return index;
+  index = headers.length;
+  sheet.getRange(1, index + 1).setValue('MustChangePassword');
+  return index;
+}
+
+function userAccessMustChangePassword_(headers, row) {
+  if (!Array.isArray(headers) || !Array.isArray(row)) return false;
+  var index = headers.findIndex(function(header) {
+    return String(header || '').trim().toLowerCase() === 'mustchangepassword';
+  });
+  var value = index >= 0 ? row[index] : false;
+  return value === true || ['1', 'true', 'yes', 'required'].includes(String(value || '').trim().toLowerCase());
+}
+
 function userAccessVerifyPassword_(stored, password) {
   var value = String(stored || '').trim();
   var supplied = String(password || '');
@@ -1445,8 +1481,11 @@ function userAccessVerifyPassword_(stored, password) {
   return { valid: diff === 0, needsUpgrade: diff === 0 && rounds > USER_ACCESS_PASSWORD_ITERATIONS_ };
 }
 
-function userAccessLoginLockoutKey_(username) {
-  var normalized = String(username || '').trim().toLowerCase();
+function userAccessLoginLockoutKey_(username, tenantId) {
+  var tenantScope = String(tenantId || '');
+  var normalized = tenantScope
+    ? tenantScope + '\u0000' + String(username || '').trim().toLowerCase()
+    : String(username || '').trim().toLowerCase();
   var digest = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256,
     normalized,
@@ -1469,8 +1508,18 @@ function userAccessLoginLockoutMessage_(lockedUntil, now) {
     remainingMinutes + ' phút.';
 }
 
-function userAccessTotpPropertyKey_(prefix, username) {
-  var normalized = String(username || '').trim().toLowerCase();
+function userAccessTotpPropertyKey_(prefix, username, tenantId) {
+  var resolvedTenantId = String(tenantId || '');
+  if (!resolvedTenantId && quickappTenantModeEnabled_()) {
+    try {
+      resolvedTenantId = quickappTenantCurrentSession_().tenantId;
+    } catch (error) {
+      throw new Error('TENANT_SESSION_REQUIRED: Sign in to the company database again.');
+    }
+  }
+  var normalized = resolvedTenantId
+    ? resolvedTenantId + '\u0000' + String(username || '').trim().toLowerCase()
+    : String(username || '').trim().toLowerCase();
   var digest = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256,
     normalized,
@@ -1573,8 +1622,11 @@ function userAccessTotpEnabled_(value) {
   return normalized === 'có' || normalized === 'true' || normalized === '1';
 }
 
-function userAccessFindUserRow_(username) {
-  var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
+function userAccessFindUserRow_(username, tenantId) {
+  var spreadsheet = tenantId && quickappTenantModeEnabled_()
+    ? quickappTenantSpreadsheetById_(tenantId, false)
+    : getPurchaseSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(USERS_SHEET_NAME);
   if (!sheet || sheet.getLastRow() < 2) return null;
   var rows = sheet.getDataRange().getValues();
   var target = String(username || '').trim().toLowerCase();
@@ -1609,7 +1661,7 @@ function userAccessBeginTotpEnrollment(token) {
       userAccessTotpPropertyKey_(USER_ACCESS_TOTP_PENDING_PREFIX_, actor.username),
       JSON.stringify(pending)
     );
-    var issuer = 'QuickApp ERP';
+    var issuer = 'xPods-miniERP';
     var account = encodeURIComponent(issuer + ':' + actor.username);
     var uri = 'otpauth://totp/' + account + '?secret=' + secret +
       '&issuer=' + encodeURIComponent(issuer) + '&algorithm=SHA1&digits=6&period=' +
@@ -1770,11 +1822,12 @@ function userAccessMfaChallengeKey_(challengeId) {
   return USER_ACCESS_MFA_CHALLENGE_PREFIX_ + purchaseHash_(challengeId);
 }
 
-function userAccessCreateMfaChallenge_(username, deviceId) {
+function userAccessCreateMfaChallenge_(username, deviceId, tenantId) {
   var challengeId = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   var challenge = {
     username: String(username),
     deviceId: String(deviceId),
+    tenantId: String(tenantId || ''),
     expiresAt: Date.now() + USER_ACCESS_MFA_CHALLENGE_TTL_SECONDS_ * 1000,
     attempts: 0
   };
@@ -1786,7 +1839,7 @@ function userAccessCreateMfaChallenge_(username, deviceId) {
   return challengeId;
 }
 
-function userAccessCompleteLogin_(rows, rowIndex, deviceId, properties, failureKey) {
+function userAccessCompleteLogin_(rows, rowIndex, deviceId, properties, failureKey, tenantId) {
   var row = rows[rowIndex];
   var username = String(row[0]);
   var role = String(row[2] || '').trim().toLowerCase();
@@ -1798,7 +1851,7 @@ function userAccessCompleteLogin_(rows, rowIndex, deviceId, properties, failureK
   }
   var session;
   try {
-    session = createPurchaseSession_(username, deviceId);
+    session = createPurchaseSession_(username, deviceId, tenantId);
   } catch (error) {
     Logger.log('Unable to create purchase session: ' + String(error && error.message || error));
     return { success: false, message: 'Không tạo được phiên làm việc an toàn. Vui lòng thử lại.' };
@@ -1815,7 +1868,8 @@ function userAccessCompleteLogin_(rows, rowIndex, deviceId, properties, failureK
     role: role,
     store: store,
     storeName: resolveStoreName(store, username),
-    purchaseSession: session
+    purchaseSession: session,
+    mustChangePassword: userAccessMustChangePassword_(rows[0], row)
   };
 }
 
@@ -1836,8 +1890,13 @@ function verifyUserLoginTotp(challengeId, code) {
       throw new Error('MFA_CHALLENGE_EXPIRED: Phiên xác thực đã hết hạn; vui lòng đăng nhập lại.');
     }
     var username = String(challenge.username || '');
+    var tenantId = String(challenge.tenantId || '');
+    if (quickappTenantModeEnabled_() && !tenantId) {
+      cache.remove(challengeKey);
+      throw new Error('TENANT_SESSION_REQUIRED: Sign in to the company database again.');
+    }
     var properties = PropertiesService.getScriptProperties();
-    var failureKey = userAccessLoginLockoutKey_(username);
+    var failureKey = userAccessLoginLockoutKey_(username, tenantId);
     var now = Date.now();
     var failureValue = properties.getProperty(failureKey) || '';
     var failureMatch = failureValue.match(/^(\d+)\|(\d+)$/);
@@ -1849,7 +1908,7 @@ function verifyUserLoginTotp(challengeId, code) {
     }
     if (lockedUntil && lockedUntil <= now) failedAttempts = 0;
 
-    var user = userAccessFindUserRow_(username);
+    var user = userAccessFindUserRow_(username, tenantId);
     if (!user || !userAccessTotpEnabled_(user.row[28])) {
       cache.remove(challengeKey);
       throw new Error('MFA_CHALLENGE_INVALID: Không thể hoàn tất xác thực 2 bước.');
@@ -1862,8 +1921,8 @@ function verifyUserLoginTotp(challengeId, code) {
       cache.remove(challengeKey);
       throw new Error('ACCOUNT_DISABLED: Tài khoản đã bị khóa hoặc ngừng hoạt động.');
     }
-    var secretKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, username);
-    var counterKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, username);
+    var secretKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, username, tenantId);
+    var counterKey = userAccessTotpPropertyKey_(USER_ACCESS_TOTP_COUNTER_PREFIX_, username, tenantId);
     var secret = properties.getProperty(secretKey) || '';
     if (!secret) {
       cache.remove(challengeKey);
@@ -1893,7 +1952,10 @@ function verifyUserLoginTotp(challengeId, code) {
       throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt hoặc key đã hết hạn.');
     }
     properties.setProperty(counterKey, String(counter));
-    var rows = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME).getDataRange().getValues();
+    var loginSpreadsheet = tenantId && quickappTenantModeEnabled_()
+      ? quickappTenantSpreadsheetById_(tenantId, false)
+      : getPurchaseSpreadsheet_();
+    var rows = loginSpreadsheet.getSheetByName(USERS_SHEET_NAME).getDataRange().getValues();
     var rowIndex = -1;
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][0] || '').trim().toLowerCase() === username.toLowerCase()) {
@@ -1905,7 +1967,7 @@ function verifyUserLoginTotp(challengeId, code) {
       cache.remove(challengeKey);
       throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
     }
-    var result = userAccessCompleteLogin_(rows, rowIndex, challenge.deviceId, properties, failureKey);
+    var result = userAccessCompleteLogin_(rows, rowIndex, challenge.deviceId, properties, failureKey, tenantId);
     if (result.success) cache.remove(challengeKey);
     return result;
   } catch (error) {
@@ -2216,8 +2278,10 @@ function getUserStoreDetails(token) {
   return null;
 }
 
-function getLoginUserOptions() {
-  const ss = getPurchaseSpreadsheet_();
+function getLoginUserOptions(tenantEmail) {
+  const ss = quickappTenantModeEnabled_()
+    ? quickappTenantSpreadsheetForEmail_(tenantEmail).spreadsheet
+    : getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName(USERS_SHEET_NAME) || ss.getSheetByName("Users");
   if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
   const data = sheet.getDataRange().getValues();
@@ -2288,7 +2352,7 @@ function getLoginUserOptions() {
   return options;
 }
 
-function loginUser(username, password, deviceId) {
+function loginUser(username, password, deviceId, tenantEmail) {
   const cleanUsername = String(username || '').trim();
   const suppliedPassword = String(password || '');
   if (!cleanUsername || !suppliedPassword) return { success: false, message: "Nhập tài khoản và mật khẩu." };
@@ -2305,7 +2369,17 @@ function loginUser(username, password, deviceId) {
   }
 
   try {
-    const ss = getPurchaseSpreadsheet_();
+    var tenant = null;
+    if (quickappTenantModeEnabled_()) {
+      try {
+        tenant = quickappTenantSpreadsheetForEmail_(tenantEmail);
+        quickappTenantAssertLoginTenant_(tenant.entry.tenantId);
+      } catch (tenantError) {
+        var tenantCode = String(tenantError.message || tenantError).split(':')[0];
+        return { success: false, code: tenantCode, message: String(tenantError.message || tenantError) };
+      }
+    }
+    const ss = tenant ? tenant.spreadsheet : getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName("Users") || ss.getSheetByName(USERS_SHEET_NAME);
     if (!sheet) return { success: false, message: "Không tìm thấy bảng người dùng." };
     const data = sheet.getDataRange().getValues();
@@ -2329,7 +2403,8 @@ function loginUser(username, password, deviceId) {
       }
 
       var loginProperties = PropertiesService.getScriptProperties();
-      var failureKey = userAccessLoginLockoutKey_(cleanUsername);
+      var tenantId = tenant ? tenant.entry.tenantId : '';
+      var failureKey = userAccessLoginLockoutKey_(cleanUsername, tenantId);
       var now = Date.now();
       var stateValue = loginProperties.getProperty(failureKey) || '';
       var stateMatch = stateValue.match(/^(\d+)\|(\d+)$/);
@@ -2371,7 +2446,7 @@ function loginUser(username, password, deviceId) {
       }
       if (userAccessTotpEnabled_(data[i][28])) {
         var activeSecret = loginProperties.getProperty(
-          userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, data[i][0])
+          userAccessTotpPropertyKey_(USER_ACCESS_TOTP_SECRET_PREFIX_, data[i][0], tenantId)
         );
         if (!activeSecret) {
           return {
@@ -2383,11 +2458,11 @@ function loginUser(username, password, deviceId) {
         return {
           success: false,
           requiresTwoFactor: true,
-          challengeId: userAccessCreateMfaChallenge_(data[i][0], activationDeviceId),
+          challengeId: userAccessCreateMfaChallenge_(data[i][0], activationDeviceId, tenantId),
           message: 'Nhập mã 6 số từ ứng dụng Authenticator để hoàn tất đăng nhập.'
         };
       }
-      return userAccessCompleteLogin_(data, i, activationDeviceId, loginProperties, failureKey);
+      return userAccessCompleteLogin_(data, i, activationDeviceId, loginProperties, failureKey, tenantId);
     }
   } finally {
     loginLock.releaseLock();
@@ -2489,7 +2564,8 @@ function addNewUser(reqUser, u, p, r, token, store) {
     if (data.slice(1).some(function(row) { return String(row[0] || '').trim().toLowerCase() === username.toLowerCase(); })) {
       throw new Error('USER_EXISTS: Tài khoản đã tồn tại.');
     }
-    var row = Array(Math.max(sheet.getLastColumn(), 37)).fill('');
+    var passwordChangeColumn = userAccessPasswordChangeColumn_(sheet, true);
+    var row = Array(Math.max(sheet.getLastColumn(), 37, passwordChangeColumn + 1)).fill('');
     row[0] = username;
     row[1] = userAccessNewPasswordHash_(password);
     row[2] = role;
@@ -2500,6 +2576,7 @@ function addNewUser(reqUser, u, p, r, token, store) {
     row[13] = 'Đang làm việc';
     row[14] = 'Đang sử dụng';
     row[36] = branch;
+    row[passwordChangeColumn] = true;
     sheet.appendRow(row);
     return { success: true, message: 'Đã tạo tài khoản.' };
   } catch (error) {
@@ -2517,6 +2594,7 @@ function updateUser(u, p, r, token, store, status) {
     }
     var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
     if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var passwordChangeColumn = userAccessPasswordChangeColumn_(sheet, p !== undefined && p !== null && p !== '');
     var rows = sheet.getDataRange().getValues();
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][0] || '').trim().toLowerCase() !== target.toLowerCase()) continue;
@@ -2543,6 +2621,7 @@ function updateUser(u, p, r, token, store, status) {
         }
         sheet.getRange(i + 1, 2).setNumberFormat('@');
         sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(p)));
+        if (passwordChangeColumn >= 0) sheet.getRange(i + 1, passwordChangeColumn + 1).setValue(true);
       }
       sheet.getRange(i + 1, 3).setValue(nextRole);
       sheet.getRange(i + 1, 5).setValue(nextStore);
@@ -2581,7 +2660,7 @@ function deleteUser(u, token) {
 
 function changePassword(u, oldP, newP, token) {
   try {
-    var resolved = getPurchaseActor_(token);
+    var resolved = getPurchaseActor_(token, null, { allowMustChangePassword: true });
     if (resolved.error) throw resolved.error;
     if (String(u || '').trim().toLowerCase() !== resolved.actor.username.toLowerCase()) {
       throw new Error('FORBIDDEN: Chỉ được đổi mật khẩu của phiên hiện tại.');
@@ -2594,6 +2673,7 @@ function changePassword(u, oldP, newP, token) {
     }
     var sheet = getPurchaseSpreadsheet_().getSheetByName(USERS_SHEET_NAME);
     if (!sheet) throw new Error('SCHEMA_MISMATCH: Không tìm thấy sheet Users.');
+    var passwordChangeColumn = userAccessPasswordChangeColumn_(sheet, true);
     var rows = sheet.getDataRange().getValues();
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][0] || '').trim().toLowerCase() !== resolved.actor.username.toLowerCase()) continue;
@@ -2602,6 +2682,7 @@ function changePassword(u, oldP, newP, token) {
       }
       sheet.getRange(i + 1, 2).setNumberFormat('@');
       sheet.getRange(i + 1, 2).setValue(userAccessNewPasswordHash_(String(newP)));
+      sheet.getRange(i + 1, passwordChangeColumn + 1).setValue(false);
       return { success: true, message: 'Đã đổi mật khẩu.' };
     }
     throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
@@ -2620,8 +2701,9 @@ const EMPLOYEE_COLUMNS = [
   "Manager", "WorkStatus", "AccountStatus", "Address", "StartDate",
   "BirthDate", "IdCard", "Gender", "Ethnicity", "BankAccount",
   "BankName", "TaxCode", "Dependents", "BaseSalary", "Allowance",
-  "ApprovalLimit", "TwoFactor", "OvertimeCalc", "Avatar",
-  "WorkingDays", "SalesCommission", "KpiBonus", "OtSalary", "Penalty", "AllowedStores"
+  "ApprovalLimit", "TwoFactor",   "OvertimeCalc", "Avatar",
+  "WorkingDays", "SalesCommission", "KpiBonus", "OtSalary", "Penalty", "AllowedStores",
+  "MustChangePassword"
 ];
 
 function initOrUpgradeUsersSheet_() {
@@ -3411,7 +3493,7 @@ function initializeEmployeeAttendanceSheets(token) {
           version: 1,
           profiles: [{
             id: 'canonical-csv',
-            name: 'CSV chuẩn QuickApp',
+            name: 'CSV chuẩn xPods-miniERP',
             adapter: 'canonical_csv',
             enabled: true,
             delimiter: ',',
@@ -4615,7 +4697,7 @@ function saveStoreConfig(token, config) {
     return { success: false, message: "Dữ liệu cấu hình không hợp lệ!" };
   }
   const username = actor.username; // Chỉ ghi vào dòng cấu hình của chính người đang đăng nhập
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   let sheet = ss.getSheetByName(CONFIG_SHEET);
   const data = sheet.getDataRange().getValues();
   let rowIndex = -1;
@@ -5013,7 +5095,7 @@ function importDataChunk(data, isFirstChunk) {
 // 1. Get Next Delivery ID (Auto-increment)
 function getNextDeliveryId() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(DELIVERY_SHEET);
     if (!sheet) {
       sheet = ss.insertSheet(DELIVERY_SHEET);
@@ -5061,7 +5143,7 @@ function saveDeliveryNote_(data) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(5000);
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(DELIVERY_SHEET);
     
     if(!sheet) {
@@ -5116,7 +5198,7 @@ function saveDeliveryNote_(data) {
 
 // 3. Get Delivery Note Detail (For Re-printing)
 function getDeliveryNoteDetail(dnId, token) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   const sheet = ss.getSheetByName(DELIVERY_SHEET);
   if (!sheet) return { success: false, message: "Chưa có dữ liệu!" };
 
@@ -5164,7 +5246,7 @@ function getDeliveryNoteDetail(dnId, token) {
 function getFestiveDeliveryList(token, festiveWarehouse) {
   var actor = purchaseRequireActor_(token);
   var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELIVERY_SHEET);
+  const sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const lastRow = sheet.getLastRow();
   const startRow = Math.max(2, lastRow - 199);
@@ -5188,7 +5270,7 @@ function getFestiveDeliveryList(token, festiveWarehouse) {
 
 function getFestiveDeliveryNoteDetail(token, dnId) {
   var actor = purchaseRequireActor_(token);
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELIVERY_SHEET);
+  const sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
   if (!sheet) return { success: false, message: 'Chưa có dữ liệu!' };
   var values = sheet.getDataRange().getValues();
   var target = String(dnId || '').trim().toUpperCase();
@@ -5213,7 +5295,7 @@ function getFestiveDeliveryNoteDetail(token, dnId) {
 // 4. Get Delivery List (Multi-store isolation)
 function getDeliveryList(userStore, userRole) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(DELIVERY_SHEET);
     if (!sheet || sheet.getLastRow() < 2) return [];
 
@@ -5397,7 +5479,7 @@ function normalizeTimeToHHMM_(rawTimeVal, displayTimeVal) {
     if (!isNaN(rawTimeVal.getTime())) {
       try {
         if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
-          const actSs = SpreadsheetApp.getActiveSpreadsheet();
+          const actSs = getPurchaseSpreadsheet_();
           const sheetTz = actSs && typeof actSs.getSpreadsheetTimeZone === 'function' ? actSs.getSpreadsheetTimeZone() : '';
           if (sheetTz) {
             return Utilities.formatDate(rawTimeVal, sheetTz, "HH:mm");
@@ -6139,7 +6221,7 @@ function getFoodSafetyChefContext_(token, requestedStore) {
 function getFoodSafetyChefs(token, requestedStore) {
   try {
     const context = getFoodSafetyChefContext_(token, requestedStore);
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('AutomateConfig');
     if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
     const rows = sheet.getLastRow() > 0 ? sheet.getDataRange().getValues() : [];
     return {
@@ -6172,7 +6254,7 @@ function saveFoodSafetyChef(token, chef) {
       throw new Error('Dòng chef cần cập nhật không hợp lệ.');
     }
 
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('AutomateConfig');
     if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
     lock = LockService.getScriptLock();
     lock.waitLock(10000);
@@ -6215,7 +6297,7 @@ function deleteFoodSafetyChef(token, rowNumber, requestedStore) {
     const context = getFoodSafetyChefContext_(token, requestedStore);
     const targetRow = Number(rowNumber);
     if (!Number.isInteger(targetRow) || targetRow < 2) throw new Error('Dòng chef cần xóa không hợp lệ.');
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AutomateConfig');
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('AutomateConfig');
     if (!sheet) throw new Error('Không tìm thấy sheet AutomateConfig.');
 
     lock = LockService.getScriptLock();
@@ -6243,7 +6325,7 @@ function deleteFoodSafetyChef(token, rowNumber, requestedStore) {
    ========================================= */
 function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
 
     // 0. BÓC TÁCH TOKEN & STORE CODE TỪ CLIENT
@@ -8063,7 +8145,7 @@ function getStoreAccountsForPermissions(token) {
 // --- XỬ LÝ SUSPEND & RECALL BILL ---
 
 function getSuspendedSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   let sheet = ss.getSheetByName("SuspendedBills");
   if (!sheet) {
     sheet = ss.insertSheet("SuspendedBills");
@@ -8121,7 +8203,7 @@ function saveSuspendedBill(data) {
 function getSuspendedList(userStore, userRole) {
   var list = [];
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = getPurchaseSpreadsheet_();
     var sheet = ss.getSheetByName("SuspendedBills");
     
     // Nếu chưa có sheet -> Trả về mảng rỗng ngay
@@ -10862,7 +10944,7 @@ const DISCOUNT_CONFIG_SHEET_NAME = 'discountConfig';
 const DEFAULT_DISCOUNT_CONFIG_ROWS = [];
 
 function getDiscountConfigSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getPurchaseSpreadsheet_();
   let sheet = ss.getSheetByName(DISCOUNT_CONFIG_SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(DISCOUNT_CONFIG_SHEET_NAME);
@@ -11157,7 +11239,7 @@ const ROI_SHEET = 'Promo_ROI';
 
 function getPromotionSubmodulesData(token) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
 
     // 1. Flash Sale Sheet
     let flashSheet = ss.getSheetByName(FLASH_SALE_SHEET);
@@ -11276,7 +11358,7 @@ function getPromotionSubmodulesData(token) {
 
 function saveFlashSaleItem(token, item) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(FLASH_SALE_SHEET);
     if (!sheet) getPromotionSubmodulesData(token);
     sheet = ss.getSheetByName(FLASH_SALE_SHEET);
@@ -11327,7 +11409,7 @@ function saveFlashSaleItem(token, item) {
 
 function deleteFlashSaleItem(token, sku) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(FLASH_SALE_SHEET);
     if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
     const data = sheet.getDataRange().getValues();
@@ -11346,7 +11428,7 @@ function deleteFlashSaleItem(token, sku) {
 
 function saveGiftComboItem(token, item) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
     if (!sheet) getPromotionSubmodulesData(token);
     sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
@@ -11395,7 +11477,7 @@ function saveGiftComboItem(token, item) {
 
 function deleteGiftComboItem(token, name) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
     if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
     const data = sheet.getDataRange().getValues();
@@ -11414,7 +11496,7 @@ function deleteGiftComboItem(token, name) {
 
 function saveVipTierItem(token, item) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(VIP_TIERS_SHEET);
     if (!sheet) getPromotionSubmodulesData(token);
     sheet = ss.getSheetByName(VIP_TIERS_SHEET);
@@ -11464,7 +11546,7 @@ function saveVipTierItem(token, item) {
 
 function deleteVipTierItem(token, tierId) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(VIP_TIERS_SHEET);
     if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
     const data = sheet.getDataRange().getValues();
@@ -11483,7 +11565,7 @@ function deleteVipTierItem(token, tierId) {
 
 function saveRoiCampaignItem(token, item) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     let sheet = ss.getSheetByName(ROI_SHEET);
     if (!sheet) getPromotionSubmodulesData(token);
     sheet = ss.getSheetByName(ROI_SHEET);
@@ -11537,7 +11619,7 @@ function saveRoiCampaignItem(token, item) {
 
 function deleteRoiCampaignItem(token, name) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(ROI_SHEET);
     if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
     const data = sheet.getDataRange().getValues();
@@ -11756,7 +11838,7 @@ function getWarehouseLogHistory(token, filterStore, fromDateStr, toDateStr) {
   var requestedBranch = String(filterStore || 'ALL').trim().toUpperCase();
   if (requestedBranch !== 'ALL') warehouseResolveAuthorizedWarehouse_(actor, requestedBranch);
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = getPurchaseSpreadsheet_();
     var data = warehouseLedgerDataForScope_(ss, requestedBranch);
     
     // Nếu chỉ có header (ít hơn 2 dòng) thì trả về rỗng
@@ -11899,7 +11981,7 @@ function ensureStoreColumn(sheet, preferredAfterHeader) {
  */
 function getWarehouseLogHistoryDiagnostic_() {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = getPurchaseSpreadsheet_();
     var sheet = ss.getSheetByName("WarehouseLog");
 
     var info = { sheetExists: !!sheet, success: true };
@@ -12420,7 +12502,7 @@ function querySheetsMasterDataRag(queryStr, limit) {
     const cleanQ = String(queryStr || '').toLowerCase().trim();
     if (!cleanQ) return [];
 
-    const ss = SpreadsheetApp.getActiveSpreadsheet() || getPurchaseSpreadsheet_();
+    const ss = getPurchaseSpreadsheet_() || getPurchaseSpreadsheet_();
     if (!ss) return [];
 
     const results = [];

@@ -87,7 +87,7 @@ browser ID.
 - Preserve `loginUser`, password validation, lockout behavior, and
   `purchaseSession` semantics. Activation success only advances to login.
 - Bind the activated desktop device to the authenticated session. Any active
-  QuickApp user may sign in on the activated PC.
+  xPods-miniERP user may sign in on the activated PC.
 - Keep `App_Activations` in the private activation spreadsheet created by the
   deployment owner. Do not place license keys in the shared ERP workbook or
   return stored keys to the frontend.
@@ -109,7 +109,7 @@ browser ID.
 ## Scope
 
 - Initial native target is Windows desktop.
-- Activation does not require a QuickApp username; existing password login
+- Activation does not require an xPods-miniERP username; existing password login
   remains mandatory after device activation.
 - This work does not change the xpods.vn key-generation service or implement
   TPM/client-key attestation.

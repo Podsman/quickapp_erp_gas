@@ -13,9 +13,14 @@ function isQuickAppFrame() {
 
 if (isQuickAppFrame()) {
   contextBridge.exposeInMainWorld('quickappDesktop', Object.freeze({
+    getOnboardingInfo: () => ipcRenderer.invoke('quickapp:get-onboarding-info'),
     getDeviceFingerprint: () => ipcRenderer.invoke('quickapp:get-device-fingerprint'),
     readActivationCache: () => ipcRenderer.invoke('quickapp:read-activation-cache'),
     writeActivationCache: cache => ipcRenderer.invoke('quickapp:write-activation-cache', cache),
-    clearActivationCache: () => ipcRenderer.invoke('quickapp:clear-activation-cache')
+    clearActivationCache: () => ipcRenderer.invoke('quickapp:clear-activation-cache'),
+    readTenantProfile: () => ipcRenderer.invoke('quickapp:read-tenant-profile'),
+    authenticateGoogleAccount: () => ipcRenderer.invoke('quickapp:authenticate-google'),
+    createTenantSpreadsheet: () => ipcRenderer.invoke('quickapp:create-tenant-spreadsheet'),
+    saveTenantProfile: profile => ipcRenderer.invoke('quickapp:save-tenant-profile', profile)
   }));
 }

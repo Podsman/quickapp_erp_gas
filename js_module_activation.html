@@ -322,7 +322,10 @@
                 } catch (cacheError) {
                     console.error('Unable to persist activation cache:', cacheError);
                 }
-                renderSettingsStatus('active', 'Key đã được xác minh với Podsman Enterprise.', serverStatus.expiry, serverStatus.serverCheckedAt);
+                const settingsMessage = serverStatus.isTrial
+                    ? `Dùng thử 30 ngày; mã: ${serverStatus.trialKey || 'đã cấp'}.`
+                    : 'Key đã được xác minh với Podsman Enterprise.';
+                renderSettingsStatus('active', settingsMessage, serverStatus.expiry, serverStatus.serverCheckedAt);
                 renderActivationSummary(serverStatus.expiry, serverStatus.keyCount);
                 return true;
             } catch (error) {
@@ -367,9 +370,14 @@
                     } catch (cacheError) {
                         console.error('Unable to persist activation cache:', cacheError);
                     }
-                    renderSettingsStatus('active', 'Key đã được xác minh với Podsman Enterprise.', status.expiry, status.serverCheckedAt);
+                    const activationMessage = status.isTrial
+                        ? `Đã cấp mã dùng thử 30 ngày: ${status.trialKey || 'đã kích hoạt'}.`
+                        : 'Key đã được xác minh với Podsman Enterprise.';
+                    renderSettingsStatus('active', activationMessage, status.expiry, status.serverCheckedAt);
                     renderActivationSummary(status.expiry, status.keyCount);
-                    setStatus(`Key hợp lệ; còn ${getDaysRemainingCount(status.expiry)} ngày sử dụng.`, 'success');
+                    setStatus(status.isTrial
+                        ? `Dùng thử 30 ngày; mã ${status.trialKey || ''}; còn ${getDaysRemainingCount(status.expiry)} ngày.`
+                        : `Key hợp lệ; còn ${getDaysRemainingCount(status.expiry)} ngày sử dụng.`, 'success');
                     if (layer) layer.style.display = 'none';
                     return true;
                 }
@@ -549,7 +557,9 @@
 
             tbody.innerHTML = filtered.map(function (rec) {
                 const isSelf = normalizeWebId(rec.webId) === normalizeWebId(currentWebId);
-                const statusBadge = rec.status === 'ACTIVE'
+                const statusBadge = rec.status === 'TRIAL'
+                    ? '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-700">Dùng thử</span>'
+                    : rec.status === 'ACTIVE'
                     ? '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">Đang hoạt động</span>'
                     : rec.status === 'EXPIRED'
                     ? '<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700">Hết hạn</span>'
@@ -557,7 +567,7 @@
                 const actionBtn = rec.status === 'REVOKED'
                     ? `<button type="button" onclick="toggleLicenseAdminRecordStatus('${escapeHtmlText(rec.webId)}', 'ACTIVE')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px]">Mở lại</button>`
                     : `<button type="button" onclick="toggleLicenseAdminRecordStatus('${escapeHtmlText(rec.webId)}', 'REVOKED')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px]">Thu hồi</button>`;
-                const daysRemaining = rec.status === 'ACTIVE'
+                const daysRemaining = rec.status === 'ACTIVE' || rec.status === 'TRIAL'
                     ? Math.max(0, Number(rec.daysRemaining) || 0)
                     : 0;
                 return `

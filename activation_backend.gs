@@ -60,6 +60,9 @@ function quickappActivationParseExpiry_(value) {
 }
 
 function quickappActivationGetSpreadsheet_() {
+  if (typeof quickappTenantModeEnabled_ === 'function' && quickappTenantModeEnabled_()) {
+    return quickappTenantRegistrySpreadsheet_();
+  }
   if (typeof getPurchaseSpreadsheet_ === 'function') return getPurchaseSpreadsheet_();
   if (typeof getMasterSpreadsheet === 'function') return getMasterSpreadsheet();
   if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet()) {
@@ -82,7 +85,7 @@ function quickappActivationEnsureSheet_() {
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
     if (typeof sheet.protect === 'function') {
       var protection = sheet.protect();
-      protection.setDescription('QuickApp license activation records; contains product keys');
+      protection.setDescription('xPods-miniERP license activation records; contains product keys');
       protection.removeEditors(protection.getEditors());
       if (protection.canDomainEdit()) protection.setDomainEdit(false);
     }
@@ -170,7 +173,7 @@ function initializeQuickappActivationStorage() {
     quickappActivationEnsureSheet_();
     return { success: true, message: 'Sheet lưu key kích hoạt trong workbook ERP đã sẵn sàng.' };
   } catch (error) {
-    Logger.log('Unable to initialize QuickApp activation storage: ' + String(error && error.message || error));
+    Logger.log('Unable to initialize xPods-miniERP activation storage: ' + String(error && error.message || error));
     throw new Error('Không thể khởi tạo sheet key trong workbook ERP: ' +
       String(error && error.message || error || 'Lỗi không xác định.'));
   }
@@ -251,7 +254,7 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
     var rawDetail = String(error && error.message || error || '').replace(/\s+/g, ' ').trim();
     var detail = key ? rawDetail.split(key).join('***') : rawDetail;
     if (detail.length > 180) detail = detail.slice(0, 177) + '...';
-    Logger.log('QuickApp license validation failed: ' + detail);
+    Logger.log('xPods-miniERP license validation failed: ' + detail);
     if (/script\.external_request|UrlFetchApp\.fetch|do not have permission|không có quyền/i.test(rawDetail)) {
       return {
         success: false,
@@ -278,11 +281,32 @@ function quickappActivationHasActiveBinding_(deviceId) {
   var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
   return records.some(function (record) {
     var status = String(record.row[6] || '').trim();
-    if (status !== 'ACTIVE' && status !== 'EXPIRED') return false;
+    if (status !== 'ACTIVE' && status !== 'EXPIRED' && status !== 'TRIAL') return false;
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
     return !!expiry && expiry.getTime() > Date.now();
   });
+}
+
+function quickappActivationGrantTrial_(sheet, deviceId) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var existing = quickappActivationFindAllByDevice_(sheet, deviceId);
+    if (existing.length) return existing[0].row;
+
+    var issuedAt = new Date();
+    var expiry = new Date(issuedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+    var trialKey = 'XPM-TRIAL-' + Utilities.getUuid().replace(/-/g, '').toUpperCase();
+    var row = [
+      deviceId, '', trialKey, issuedAt, expiry, issuedAt, 'TRIAL',
+      '30-day trial granted for this WebID', expiry, 30
+    ];
+    sheet.appendRow(row);
+    return row;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function quickappActivationDaysRemaining_(expiry) {
@@ -309,7 +333,7 @@ function quickappActivationGetCumulativeExpiry_(records) {
   var maximum = null;
   records.forEach(function (record) {
     var status = String(record.row[6] || '').trim();
-    if (status !== 'ACTIVE' && status !== 'EXPIRED') return;
+    if (status !== 'ACTIVE' && status !== 'EXPIRED' && status !== 'TRIAL') return;
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
     if (expiry && (!maximum || expiry.getTime() > maximum.getTime())) maximum = expiry;
@@ -342,19 +366,50 @@ function getQuickappActivationStatus(deviceId) {
     sheet = quickappActivationEnsureSheet_();
     records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
   } catch (error) {
-    Logger.log('Unable to read QuickApp activation sheet: ' + String(error && error.message || error));
+    Logger.log('Unable to read xPods-miniERP activation sheet: ' + String(error && error.message || error));
     return { success: false, temporaryFailure: true, message: 'Không thể đọc dữ liệu kích hoạt. Vui lòng thử lại khi có mạng.' };
   }
   if (!records.length) {
-    return { success: true, activated: false };
+    if (typeof quickappTenantModeEnabled_ !== 'function' || !quickappTenantModeEnabled_()) {
+      return { success: true, activated: false };
+    }
+    try {
+      var trial = quickappActivationGrantTrial_(sheet, normalizedDeviceId);
+      var trialExpiry = quickappActivationParseExpiry_(trial[8]);
+      return {
+        success: true,
+        activated: !!trialExpiry && trialExpiry.getTime() > Date.now(),
+        isTrial: true,
+        trialKey: String(trial[2] || ''),
+        expiry: trialExpiry ? trialExpiry.toISOString() : '',
+        daysRemaining: quickappActivationDaysRemaining_(trialExpiry),
+        keyCount: 1,
+        serverCheckedAt: new Date().toISOString()
+      };
+    } catch (error) {
+      Logger.log('Unable to grant 30-day trial: ' + String(error && error.message || error));
+      return { success: false, temporaryFailure: true, message: 'Không thể cấp thời gian dùng thử. Vui lòng thử lại.' };
+    }
   }
 
   var validCount = 0;
+  var validTrialCount = 0;
   var temporaryFailure = null;
   var now = new Date();
   records.forEach(function (record) {
     var status = String(record.row[6] || '').trim();
     var validatorMessage = String(record.row[7] || '').trim();
+    if (status === 'TRIAL') {
+      var trialExpiry = quickappActivationParseExpiry_(record.row[8]) ||
+        quickappActivationParseExpiry_(record.row[4]);
+      if (trialExpiry && trialExpiry.getTime() > now.getTime()) {
+        validCount += 1;
+        validTrialCount += 1;
+      } else {
+        sheet.getRange(record.rowNumber, 7).setValue('EXPIRED');
+      }
+      return;
+    }
     var adminRevoked = status === 'REVOKED' &&
       /^Thu hồi bởi quản trị viên\b/i.test(validatorMessage);
     if (status !== 'ACTIVE' && (status !== 'REVOKED' || adminRevoked)) return;
@@ -401,7 +456,7 @@ function getQuickappActivationStatus(deviceId) {
     var status = String(record.row[6] || '').trim();
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
-    return (status === 'ACTIVE' || status === 'EXPIRED') &&
+    return (status === 'ACTIVE' || status === 'EXPIRED' || status === 'TRIAL') &&
       expiry && expiry.getTime() > now.getTime();
   }).length;
   if (validCount === 0) {
@@ -432,6 +487,12 @@ function getQuickappActivationStatus(deviceId) {
     expiry: aggregateExpiry.toISOString(),
     daysRemaining: quickappActivationDaysRemaining_(aggregateExpiry),
     keyCount: creditedKeyCount,
+    isTrial: validTrialCount > 0 && validCount === validTrialCount,
+    trialKey: validTrialCount > 0
+      ? String(currentRecords.find(function(record) {
+          return String(record.row[6] || '').trim() === 'TRIAL';
+        }).row[2] || '')
+      : '',
     serverCheckedAt: now.toISOString()
   };
 }
@@ -448,8 +509,30 @@ function activateQuickapp(licenseKey, deviceId) {
   try {
     quickappActivationEnsureSheet_();
   } catch (error) {
-    Logger.log('Unable to initialize QuickApp activation storage: ' + String(error && error.message || error));
+    Logger.log('Unable to initialize xPods-miniERP activation storage: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể khởi tạo sheet key trong workbook ERP.' };
+  }
+  if (cleanKey.indexOf('XPM-TRIAL-') === 0) {
+    var issuedTrial = quickappActivationFindKey_(
+      quickappActivationEnsureSheet_(),
+      normalizedDeviceId,
+      cleanKey
+    );
+    var trialExpiry = issuedTrial && (quickappActivationParseExpiry_(issuedTrial.row[8]) ||
+      quickappActivationParseExpiry_(issuedTrial.row[4]));
+    if (!issuedTrial || String(issuedTrial.row[6] || '').trim() !== 'TRIAL' ||
+        !trialExpiry || trialExpiry.getTime() <= Date.now()) {
+      return { success: false, message: 'Mã dùng thử này không hợp lệ hoặc không thuộc WebID hiện tại.' };
+    }
+    return {
+      success: true,
+      isTrial: true,
+      trialKey: cleanKey,
+      expiry: trialExpiry.toISOString(),
+      daysRemaining: quickappActivationDaysRemaining_(trialExpiry),
+      keyCount: 1,
+      serverCheckedAt: new Date().toISOString()
+    };
   }
 
   var validation = quickappActivationValidateWithIssuer_(cleanKey, normalizedDeviceId);
@@ -466,7 +549,7 @@ function activateQuickapp(licenseKey, deviceId) {
   try {
     lock.waitLock(10000);
   } catch (lockError) {
-    Logger.log('Unable to lock QuickApp activation sheet: ' + String(lockError && lockError.message || lockError));
+    Logger.log('Unable to lock xPods-miniERP activation sheet: ' + String(lockError && lockError.message || lockError));
     return { success: false, message: 'Hệ thống đang bận. Vui lòng thử kích hoạt lại.' };
   }
   try {
@@ -550,7 +633,7 @@ function activateQuickapp(licenseKey, deviceId) {
       serverCheckedAt: now.toISOString()
     };
   } catch (error) {
-    Logger.log('Unable to save QuickApp activation: ' + String(error && error.message || error));
+    Logger.log('Unable to save xPods-miniERP activation: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể lưu thông tin kích hoạt vào sheet. Vui lòng thử lại.' };
   } finally {
     lock.releaseLock();
@@ -581,11 +664,12 @@ function listQuickappActivations(token) {
         var issuerExpiry = quickappActivationParseExpiry_(row[4]);
         var expiresDate = quickappActivationParseExpiry_(row[8]) || issuerExpiry;
         var effectiveStatus = rawStatus;
-        if (rawStatus === 'ACTIVE' && (!expiresDate || expiresDate.getTime() <= Date.now())) {
+        if ((rawStatus === 'ACTIVE' || rawStatus === 'TRIAL') &&
+            (!expiresDate || expiresDate.getTime() <= Date.now())) {
           effectiveStatus = 'EXPIRED';
         }
         summary.total += 1;
-        if (effectiveStatus === 'ACTIVE') summary.active += 1;
+        if (effectiveStatus === 'ACTIVE' || effectiveStatus === 'TRIAL') summary.active += 1;
         else if (effectiveStatus === 'EXPIRED') summary.expired += 1;
         else summary.revoked += 1;
         records.push({
@@ -605,7 +689,7 @@ function listQuickappActivations(token) {
     }
     return { success: true, records: records, summary: summary };
   } catch (error) {
-    Logger.log('Unable to list QuickApp activations: ' + String(error && error.message || error));
+    Logger.log('Unable to list xPods-miniERP activations: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể tải danh sách key kích hoạt.' };
   }
 }
@@ -639,12 +723,15 @@ function updateQuickappActivationStatusAdmin(token, targetWebId, nextStatus) {
       ? ('Thu hồi bởi quản trị viên (' + actorName + ')')
       : ('Kích hoạt lại bởi quản trị viên (' + actorName + ')');
     records.forEach(function (record) {
-      sheet.getRange(record.rowNumber, 7).setValue(cleanStatus);
+      var isTrialKey = String(record.row[2] || '').trim().indexOf('XPM-TRIAL-') === 0;
+      sheet.getRange(record.rowNumber, 7).setValue(
+        cleanStatus === 'ACTIVE' && isTrialKey ? 'TRIAL' : cleanStatus
+      );
       sheet.getRange(record.rowNumber, 8).setValue(note);
     });
     return { success: true, webId: normalizedDeviceId, status: cleanStatus, message: note };
   } catch (error) {
-    Logger.log('Unable to update QuickApp activation status: ' + String(error && error.message || error));
+    Logger.log('Unable to update xPods-miniERP activation status: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể cập nhật trạng thái WebID.' };
   } finally {
     lock.releaseLock();

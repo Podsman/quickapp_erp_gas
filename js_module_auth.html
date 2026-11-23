@@ -6499,6 +6499,13 @@
     }
 
     let loginAccountsForLanguage = null;
+    let quickappTenantMode = null;
+    let quickappTenantModeLoading = false;
+    let resolveTenantModeReady;
+    window.quickappTenantModeReady = new Promise(resolve => {
+        resolveTenantModeReady = resolve;
+    });
+    window.isQuickappTenantMode = () => quickappTenantMode;
     let loginUserOptionsMessage = {
         key: 'dang_tai_danh_sach_tai_khoan',
         fallback: 'Đang tải danh sách tài khoản...'
@@ -6548,7 +6555,82 @@
 
     window.addEventListener('i18n:changed', renderLoginUserOptionsLanguage);
 
+    function setQuickappTenantMode(enabled) {
+        quickappTenantMode = enabled === true;
+        const organizationField = document.getElementById('tenantOrganizationField');
+        const setupButton = document.getElementById('showTenantSetupButton');
+        if (organizationField) organizationField.style.display = quickappTenantMode ? 'block' : 'none';
+        if (setupButton) setupButton.style.display = quickappTenantMode ? 'inline-block' : 'none';
+        if (!quickappTenantMode) return;
+
+        const emailInput = document.getElementById('tenantOrganizationEmail');
+        const savedEmail = localStorage.getItem('quickapp_tenant_email') || '';
+        if (emailInput && !emailInput.value && savedEmail) emailInput.value = savedEmail;
+        if (window.quickappDesktop && typeof window.quickappDesktop.getOnboardingInfo === 'function') {
+            window.quickappDesktop.getOnboardingInfo().then(info => {
+                const ownerEmail = document.getElementById('tenantBackendOwnerEmail');
+                if (ownerEmail && info && info.backendOwnerEmail) ownerEmail.textContent = info.backendOwnerEmail;
+            }).catch(error => console.error('Unable to load xPods-miniERP setup information:', error));
+        }
+        if (window.quickappDesktop && typeof window.quickappDesktop.readTenantProfile === 'function') {
+            window.quickappDesktop.readTenantProfile().then(profile => {
+                if (profile && profile.email) {
+                    if (emailInput) emailInput.value = profile.email;
+                    localStorage.setItem('quickapp_tenant_email', profile.email);
+                    hideTenantSetup();
+                } else {
+                    showTenantSetup(true);
+                }
+                loadLoginUserOptions();
+            }).catch(error => {
+                console.error('Unable to load xPods-miniERP tenant profile:', error);
+                showTenantSetup(true);
+                setTenantSetupStatus(
+                    'Không đọc được thiết lập đã lưu trên máy này. Hãy kết nối lại Google để kiểm tra và khôi phục CSDL; dữ liệu trên Sheet không bị xóa.',
+                    'error'
+                );
+            });
+        }
+    }
+
+    function ensureQuickappTenantMode(callback) {
+        if (quickappTenantMode !== null) {
+            callback();
+            return;
+        }
+        if (quickappTenantModeLoading) return;
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            const message = 'Không thể xác minh chế độ CSDL khi ứng dụng không kết nối Apps Script.';
+            loginUserOptionsMessage = { key: 'tenant_mode_unavailable', fallback: message };
+            renderLoginUserOptionsLanguage();
+            resolveTenantModeReady(null);
+            return;
+        }
+        quickappTenantModeLoading = true;
+        google.script.run
+            .withSuccessHandler(enabled => {
+                quickappTenantModeLoading = false;
+                setQuickappTenantMode(enabled === true);
+                resolveTenantModeReady(quickappTenantMode);
+                callback();
+            })
+            .withFailureHandler(error => {
+                quickappTenantModeLoading = false;
+                quickappTenantMode = null;
+                console.error('Unable to read xPods-miniERP tenant mode:', error);
+                const message = 'Không thể xác minh chế độ CSDL. Hãy tải lại ứng dụng trước khi đăng nhập.';
+                loginUserOptionsMessage = { key: 'tenant_mode_unavailable', fallback: message };
+                renderLoginUserOptionsLanguage();
+                resolveTenantModeReady(null);
+            })
+            .getQuickappTenantModeStatus();
+    }
+
     function loadLoginUserOptions() {
+        if (quickappTenantMode === null) {
+            ensureQuickappTenantMode(loadLoginUserOptions);
+            return;
+        }
         loginAccountsForLanguage = null;
         loginUserOptionsMessage = {
             key: 'dang_tai_danh_sach_tai_khoan',
@@ -6576,6 +6658,17 @@
             loginUserOptionsMessage = {
                 key: 'danh_sach_tai_khoan_chi_dung_trong_apps_script',
                 fallback: 'Danh sách tài khoản chỉ khả dụng khi mở ứng dụng Apps Script.'
+            };
+            renderLoginUserOptionsLanguage();
+            return;
+        }
+
+        const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
+        const tenantEmail = tenantEmailInput ? tenantEmailInput.value.trim() : '';
+        if (quickappTenantMode && !tenantEmail) {
+            loginUserOptionsMessage = {
+                key: 'tenant_email_required',
+                fallback: 'Nhập Gmail doanh nghiệp để tải danh sách tài khoản.'
             };
             renderLoginUserOptionsLanguage();
             return;
@@ -6630,8 +6723,143 @@
                 );
                 console.error(message, error);
             })
-            .getLoginUserOptions();
+            .getLoginUserOptions(tenantEmail);
     }
+
+    function tenantRpc(method, ...args) {
+        return new Promise((resolve, reject) => {
+            if (typeof google === 'undefined' || !google.script || !google.script.run) {
+                reject(new Error('Không thể kết nối máy chủ Apps Script.'));
+                return;
+            }
+            const runner = google.script.run
+                .withSuccessHandler(resolve)
+                .withFailureHandler(reject);
+            runner[method](...args);
+        });
+    }
+
+    function setTenantSetupStatus(message, kind) {
+        const status = document.getElementById('tenantSetupStatus');
+        if (!status) return;
+        status.textContent = message;
+        status.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+        status.className = 'w-full text-xs text-center ' +
+            (kind === 'error' ? 'text-rose-300' : kind === 'success' ? 'text-emerald-300' : 'text-slate-200');
+    }
+
+    function showTenantSetup(preserveStatus) {
+        const credentials = document.getElementById('loginCredentialsStep');
+        const setup = document.getElementById('tenantSetupStep');
+        if (credentials) credentials.style.display = 'none';
+        if (setup) setup.style.display = 'flex';
+        const successDetails = document.getElementById('tenantSetupSuccessDetails');
+        if (successDetails) successDetails.hidden = true;
+        const returnButton = document.getElementById('btnReturnToTenantLogin');
+        if (returnButton) returnButton.textContent = 'Quay lại đăng nhập';
+        const status = document.getElementById('tenantSetupStatus');
+        if (!preserveStatus && status) setTenantSetupStatus('', 'progress');
+        const button = document.getElementById('btnConnectTenantGoogle');
+        if (button) button.style.display = '';
+        if (button) button.focus();
+    }
+
+    function hideTenantSetup() {
+        const credentials = document.getElementById('loginCredentialsStep');
+        const setup = document.getElementById('tenantSetupStep');
+        if (credentials) credentials.style.display = 'flex';
+        if (setup) setup.style.display = 'none';
+        const loginUser = document.getElementById('loginUser');
+        if (loginUser) loginUser.focus();
+    }
+
+    async function beginTenantSetup() {
+        const button = document.getElementById('btnConnectTenantGoogle');
+        if (!window.quickappDesktop ||
+            typeof window.quickappDesktop.authenticateGoogleAccount !== 'function' ||
+            typeof window.quickappDesktop.createTenantSpreadsheet !== 'function' ||
+            typeof window.quickappDesktop.saveTenantProfile !== 'function') {
+            setTenantSetupStatus('Vui lòng mở ứng dụng xPods-miniERP đã cài đặt để tạo CSDL tự động.', 'error');
+            return;
+        }
+
+        if (button) button.disabled = true;
+        const setup = document.getElementById('tenantSetupStep');
+        if (setup) setup.setAttribute('aria-busy', 'true');
+        setTenantSetupStatus('Bước 1/3: Đang mở trang đăng nhập Google an toàn...', 'progress');
+        try {
+            const auth = await window.quickappDesktop.authenticateGoogleAccount();
+            if (!auth || !auth.email || !auth.idToken) throw new Error('Google chưa xác thực được tài khoản.');
+            const emailInput = document.getElementById('tenantOrganizationEmail');
+            if (emailInput) emailInput.value = auth.email;
+            setTenantSetupStatus(`Đã xác minh tài khoản ${auth.email}. Đang kiểm tra CSDL doanh nghiệp...`, 'progress');
+            const preflight = await tenantRpc('preflightQuickappTenant', auth.idToken);
+            if (!preflight || !preflight.success) {
+                throw new Error((preflight && preflight.message) || 'Không thể kiểm tra CSDL doanh nghiệp.');
+            }
+
+            if (preflight.registered && preflight.state === 'ready') {
+                const profile = { email: preflight.email, tenantId: preflight.tenantId };
+                await window.quickappDesktop.saveTenantProfile(profile);
+                localStorage.setItem('quickapp_tenant_email', profile.email);
+                setTenantSetupStatus('Doanh nghiệp đã có CSDL. Hãy đăng nhập bằng tài khoản ERP.', 'success');
+                hideTenantSetup();
+                loadLoginUserOptions();
+                return;
+            }
+
+            let spreadsheetId = '';
+            if (!preflight.registered) {
+                setTenantSetupStatus('Bước 2/3: Đang tạo Sheet riêng trong Google Drive của bạn...', 'progress');
+                const created = await window.quickappDesktop.createTenantSpreadsheet();
+                if (!created || !created.spreadsheetId) {
+                    throw new Error('Không tạo được Google Sheet. Hãy kiểm tra quyền Drive và thử lại.');
+                }
+                spreadsheetId = created.spreadsheetId;
+            }
+
+            if (status) status.textContent = 'Đang khởi tạo cấu trúc ERP...';
+            const result = await tenantRpc(
+                'provisionQuickappTenant',
+                auth.idToken,
+                spreadsheetId
+            );
+            if (!result || !result.success || !result.tenantId) {
+                throw new Error((result && result.message) || 'Khởi tạo CSDL chưa hoàn tất.');
+            }
+            setTenantSetupStatus('Bước 3/3: Đang hoàn tất cấu hình ERP...', 'progress');
+            const profile = { email: result.email, tenantId: result.tenantId };
+            await window.quickappDesktop.saveTenantProfile(profile);
+            localStorage.setItem('quickapp_tenant_email', profile.email);
+            const successDetails = document.getElementById('tenantSetupSuccessDetails');
+            if (successDetails) successDetails.hidden = false;
+            const returnButton = document.getElementById('btnReturnToTenantLogin');
+            if (returnButton) returnButton.textContent = 'Đăng nhập lần đầu';
+            setTenantSetupStatus('Đã sẵn sàng! Hãy đăng nhập ERP và đổi mật khẩu ở lần đầu sử dụng.', 'success');
+            if (button) button.style.display = 'none';
+            loadLoginUserOptions();
+        } catch (error) {
+            setTenantSetupStatus(
+                String(error && error.message || error) + ' Bạn có thể thử lại; ứng dụng sẽ tiếp tục CSDL đang tạo thay vì tạo bản sao.',
+                'error'
+            );
+        } finally {
+            if (button) button.disabled = false;
+            if (setup) setup.setAttribute('aria-busy', 'false');
+        }
+    }
+
+    const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
+    if (tenantEmailInput) {
+        tenantEmailInput.addEventListener('change', () => {
+            const value = tenantEmailInput.value.trim();
+            if (value) localStorage.setItem('quickapp_tenant_email', value);
+            loadLoginUserOptions();
+        });
+    }
+    window.showTenantSetup = showTenantSetup;
+    window.hideTenantSetup = hideTenantSetup;
+    window.beginTenantSetup = beginTenantSetup;
 
     let pendingLoginChallengeId = '';
 
@@ -6730,6 +6958,10 @@
         localStorage.setItem('currentRole', currentRole);
         localStorage.setItem('currentStore', currentStore);
         if (currentStoreName) localStorage.setItem('currentStoreName', currentStoreName);
+        const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
+        if (quickappTenantMode && tenantEmailInput && tenantEmailInput.value.trim()) {
+            localStorage.setItem('quickapp_tenant_email', tenantEmailInput.value.trim());
+        }
         if (res.purchaseSession) {
             sessionStorage.setItem('purchaseSession', res.purchaseSession);
         } else {
@@ -6737,6 +6969,21 @@
         }
         window.currentUserStore = currentStore;
         window.currentUserStoreName = currentStoreName;
+
+        if (res.mustChangePassword) {
+            setLoginButtonState(false);
+            setLoginOtpButtonState(false);
+            const loginLayer = document.getElementById('loginLayer');
+            const passwordLayer = document.getElementById('mandatoryPasswordChange');
+            if (loginLayer) loginLayer.style.display = 'none';
+            if (passwordLayer) {
+                passwordLayer.classList.remove('hidden');
+                passwordLayer.classList.add('flex');
+            }
+            const currentPassword = document.getElementById('initialPasswordCurrent');
+            if (currentPassword) currentPassword.focus();
+            return;
+        }
 
         try {
             sessionStorage.setItem('rpos_fresh_login', '1');
@@ -6764,6 +7011,9 @@
                     : ('Xin chào ' + (currentStoreName || currentUser)),
                 'success'
             );
+            if (quickappTenantMode && typeof loadDataWithCache === 'function') {
+                loadDataWithCache(true);
+            }
             openDashboardHub(res);
             loadPermissionsForUser(currentUser, function (success) {
                 if (success && currentActiveHubModule && currentActiveHubModule !== 'overview') {
@@ -6785,11 +7035,54 @@
         }
     }
 
+    async function submitInitialPasswordChange() {
+        const currentPassword = document.getElementById('initialPasswordCurrent');
+        const newPassword = document.getElementById('initialPasswordNew');
+        const confirmation = document.getElementById('initialPasswordConfirm');
+        const status = document.getElementById('initialPasswordStatus');
+        const button = document.getElementById('initialPasswordSubmit');
+        const oldValue = currentPassword ? currentPassword.value : '';
+        const newValue = newPassword ? newPassword.value : '';
+        if (!oldValue || newValue.length < 6 || newValue !== (confirmation && confirmation.value)) {
+            if (status) status.textContent = newValue.length < 6
+                ? 'Mật khẩu mới phải có ít nhất 6 ký tự.'
+                : 'Mật khẩu xác nhận không khớp.';
+            return;
+        }
+        if (button) button.disabled = true;
+        if (status) status.textContent = 'Đang cập nhật mật khẩu...';
+        try {
+            const token = sessionStorage.getItem('purchaseSession');
+            const result = await tenantRpc('changePassword', currentUser, oldValue, newValue, token);
+            if (!result || result.success !== true) {
+                throw new Error((result && result.message) || 'Không thể cập nhật mật khẩu.');
+            }
+            if (status) status.textContent = 'Đã đổi mật khẩu. Vui lòng đăng nhập lại.';
+            setTimeout(() => window.location.reload(), 700);
+        } catch (error) {
+            if (status) status.textContent = String(error && error.message || error);
+            if (button) button.disabled = false;
+        }
+    }
+
+    window.submitInitialPasswordChange = submitInitialPasswordChange;
+
     function doLogin() {
         const u = document.getElementById('loginUser').value;
         const p = document.getElementById('loginPass').value;
+        const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
+        const tenantEmail = tenantEmailInput ? tenantEmailInput.value.trim() : '';
+        if (quickappTenantMode === null) {
+            showToast('Chưa xác minh được cấu hình CSDL. Hãy tải lại ứng dụng.', 'error');
+            return;
+        }
         if (!u) { showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_chon_tai_khoan') : 'Vui lòng chọn tài khoản!', 'error'); return; }
         if (!p) { showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_mat_khau') : 'Vui lòng nhập mật khẩu!', 'error'); return; }
+        if (quickappTenantMode && !tenantEmail) {
+            showToast('Nhập Gmail doanh nghiệp để đăng nhập.', 'error');
+            if (tenantEmailInput) tenantEmailInput.focus();
+            return;
+        }
 
         setLoginButtonState(true);
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
@@ -6814,7 +7107,7 @@
                 setLoginButtonState(false);
                 showToast(loginText('loi_ket_noi_may_chu', 'Lỗi kết nối máy chủ.') + ': ' + err, 'error');
             })
-            .loginUser(u, p, window.quickappDeviceWebId || '');
+            .loginUser(u, p, window.quickappDeviceWebId || '', tenantEmail);
     }
 
     function doLoginOtp() {
@@ -6869,6 +7162,10 @@
             google.script.run.logoutPurchaseSession(purchaseSession);
         }
         sessionStorage.removeItem('purchaseSession');
+        if (quickappTenantMode && typeof window.clearBrowserProductCache === 'function') {
+            localStorage.removeItem('quickapp_products_cache_tenant_email');
+            window.clearBrowserProductCache();
+        }
 
         // 2. Xóa sạch hoàn toàn dữ liệu giỏ hàng và phiên POS cũ
         try {

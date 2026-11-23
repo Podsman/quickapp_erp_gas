@@ -52,7 +52,7 @@ authenticated ERP tenant/session.
 The Electron app starts a Google OAuth 2.0 authorization-code flow with PKCE in
 the system browser. The requested identity is the tenant owner's verified
 Google account; the user is never asked to provide a Google password to
-QuickApp. Request only the scopes needed to identify the account and create and
+xPods-miniERP. Request only the scopes needed to identify the account and create and
 share the newly created file. Use a public desktop OAuth client ID; do not ship
 a client secret. Keep access and ID tokens only for the provisioning session
 and do not save them in the desktop configuration or activation cache.

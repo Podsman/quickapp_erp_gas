@@ -154,15 +154,24 @@ function purchaseSessionCacheKey_(token) {
   return PURCHASE_SESSION_CACHE_PREFIX_ + purchaseHash_(token);
 }
 
-function createPurchaseSession_(username, deviceId) {
+function createPurchaseSession_(username, deviceId, tenantId, bootstrap) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
-  if (!normalizedDeviceId) throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt.');
+  if (!bootstrap && !normalizedDeviceId) throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt.');
   var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   CacheService.getScriptCache().put(
     purchaseSessionCacheKey_(token),
-    JSON.stringify({ username: String(username), deviceId: normalizedDeviceId, issuedAt: Date.now() }),
+    JSON.stringify({
+      username: String(username),
+      deviceId: normalizedDeviceId || '',
+      issuedAt: Date.now(),
+      tenantId: String(tenantId || ''),
+      bootstrap: bootstrap === true
+    }),
     PURCHASE_SESSION_TTL_SECONDS_
   );
+  if (tenantId && !bootstrap && typeof quickappTenantBindSessionToActiveUser_ === 'function') {
+    quickappTenantBindSessionToActiveUser_(token);
+  }
   return token;
 }
 
@@ -170,11 +179,21 @@ function logoutPurchaseSession(token) {
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
     return purchaseResult_(false, 'INVALID_SESSION', 'Phiên đăng nhập không hợp lệ.');
   }
-  CacheService.getScriptCache().remove(purchaseSessionCacheKey_(token));
+  var cache = CacheService.getScriptCache();
+  if (typeof quickappTenantContextCacheKey_ === 'function') {
+    try {
+      var contextKey = quickappTenantContextCacheKey_();
+      if (cache.get(contextKey) === token) cache.remove(contextKey);
+    } catch (ignored) {}
+  }
+  cache.remove(purchaseSessionCacheKey_(token));
   return purchaseResult_(true, 'OK', 'Đã đăng xuất phiên mua hàng.');
 }
 
 function getPurchaseSpreadsheet_() {
+  if (typeof quickappTenantModeEnabled_ === 'function' && quickappTenantModeEnabled_()) {
+    return quickappTenantSpreadsheetForCurrentSession_();
+  }
   var spreadsheet = null;
   if (typeof SpreadsheetApp !== 'undefined') {
     spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
@@ -184,15 +203,22 @@ function getPurchaseSpreadsheet_() {
   return spreadsheet;
 }
 
-function getPurchaseUserByName_(username) {
+function getPurchaseUserByName_(username, tenantId, allowInitializing) {
   var userSheetName = typeof USERS_SHEET_NAME !== 'undefined' ? USERS_SHEET_NAME : 'Users';
-  var sheet = getPurchaseSpreadsheet_().getSheetByName(userSheetName);
+  var spreadsheet = tenantId && typeof quickappTenantSpreadsheetById_ === 'function'
+    ? quickappTenantSpreadsheetById_(tenantId, allowInitializing === true)
+    : getPurchaseSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(userSheetName);
   if (!sheet || sheet.getLastRow() < 2) return null;
   var rows = sheet.getDataRange().getValues();
   var target = String(username || '').trim().toLowerCase();
   for (var i = 1; i < rows.length; i++) {
     if (String(rows[i][0] || '').trim().toLowerCase() === target) {
-      return { row: rows[i], rowNumber: i + 1 };
+      return {
+        row: rows[i],
+        rowNumber: i + 1,
+        headers: sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+      };
     }
   }
   return null;
@@ -214,13 +240,21 @@ function getPurchaseActor_(token, allowedRoles, options) {
   if (!session || !session.username) {
     return { error: purchaseResult_(false, 'UNAUTHENTICATED', 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.') };
   }
-  if (!quickappActivationNormalizeDeviceId_(session.deviceId)) {
+  if (!session.bootstrap && !quickappActivationNormalizeDeviceId_(session.deviceId)) {
     return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Phiên làm việc chưa được gắn với WebID đã kích hoạt. Vui lòng đăng nhập lại.') };
+  }
+  if (typeof quickappTenantModeEnabled_ === 'function' && quickappTenantModeEnabled_() &&
+      !session.tenantId && !session.bootstrap) {
+    return { error: purchaseResult_(false, 'TENANT_SESSION_REQUIRED', 'Phiên đăng nhập chưa được gắn với doanh nghiệp. Vui lòng đăng nhập lại.') };
   }
   if (!(options && options.allowExpiredActivation === true)) {
     try {
+      if (session.bootstrap) {
+        // The bootstrap session is created only inside the verified tenant setup flow.
+      } else {
       if (!quickappActivationHasActiveBinding_(session.deviceId)) {
         return { error: purchaseResult_(false, 'ACTIVATION_REQUIRED', 'Key kích hoạt của WebID đã hết hạn hoặc bị thu hồi. Vui lòng kích hoạt lại.') };
+      }
       }
     } catch (activationError) {
       Logger.log('Unable to verify purchase-session activation: ' + String(activationError && activationError.message || activationError));
@@ -230,11 +264,16 @@ function getPurchaseActor_(token, allowedRoles, options) {
 
   var user;
   try {
-    user = getPurchaseUserByName_(session.username);
+    user = getPurchaseUserByName_(session.username, session.tenantId, session.bootstrap);
   } catch (error) {
     return { error: purchaseResult_(false, 'USER_LOOKUP_FAILED', 'Không thể xác minh quyền người dùng lúc này.') };
   }
   if (!user) return { error: purchaseResult_(false, 'USER_NOT_FOUND', 'Tài khoản không còn được cấp quyền.') };
+  if (!(options && options.allowMustChangePassword === true) &&
+      typeof userAccessMustChangePassword_ === 'function' &&
+      userAccessMustChangePassword_(user.headers, user.row)) {
+    return { error: purchaseResult_(false, 'PASSWORD_CHANGE_REQUIRED', 'Bạn phải đổi mật khẩu trước khi sử dụng hệ thống.') };
+  }
 
   var row = user.row;
   var status = String(row[14] || '').trim().toLowerCase();
@@ -262,13 +301,19 @@ function getPurchaseActor_(token, allowedRoles, options) {
     return { error: purchaseResult_(false, 'FORBIDDEN', 'Vai trò hiện tại không được phép thực hiện thao tác này.') };
   }
 
+  if (session.tenantId && !session.bootstrap &&
+      typeof quickappTenantBindSessionToActiveUser_ === 'function') {
+    quickappTenantBindSessionToActiveUser_(token);
+  }
+
   return {
     actor: {
       username: String(row[0]),
       role: role,
       store: store,
       allowedStores: allowedStores,
-      isGlobal: ['admin', 'superadmin'].includes(role) && allowedStores.includes('ALL')
+      isGlobal: ['admin', 'superadmin'].includes(role) && allowedStores.includes('ALL'),
+      tenantId: String(session.tenantId || '')
     }
   };
 }

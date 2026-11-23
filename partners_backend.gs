@@ -61,7 +61,7 @@ function partnersGetSpreadsheet_() {
   if (typeof getPurchaseSpreadsheet_ === 'function') {
     return getPurchaseSpreadsheet_();
   }
-  return SpreadsheetApp.getActiveSpreadsheet();
+  return getPurchaseSpreadsheet_();
 }
 
 function partnersEnsureSheet_(createMissing) {

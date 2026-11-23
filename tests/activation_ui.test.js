@@ -176,9 +176,12 @@ test('initial and settings activation screens ask for a key, expose WebID, and r
     assert.match(adminModalMarkup, /id="licenseAdminActivateForm"/);
     assert.match(adminModalMarkup, /id="licenseAdminTableBody"/);
     assert.match(adminModalMarkup, /id="licenseAdminWebId"/);
+    assert.match(adminModalMarkup, /<option value="TRIAL">Dùng thử<\/option>/);
     assert.match(adminModalMarkup, /id="softwareLicenseAdminModal"[^>]*z-index:\s*100040/);
     assert.match(adminModalMarkup, /<th[^>]*>Còn lại<\/th>/);
     assert.match(source, /rec\.daysRemaining/);
+    assert.match(source, /rec\.status === 'TRIAL'[\s\S]*?Dùng thử/);
+    assert.match(source, /rec\.status === 'ACTIVE' \|\| rec\.status === 'TRIAL'/);
     assert.match(source, /colspan="8"/);
 
     const componentStyles = fs.readFileSync(path.join(root, 'css_components.html'), 'utf8');
@@ -186,6 +189,24 @@ test('initial and settings activation screens ask for a key, expose WebID, and r
     assert.match(componentStyles, /height:\s*100dvh/);
     assert.match(componentStyles, /#softwareLicenseAdminModal\.modal-overlay[\s\S]*?z-index:\s*100040/);
     assert.match(source, /modal\.style\.setProperty\('z-index', '100040', 'important'\)/);
+});
+
+test('first-run tenant onboarding is automatic, explains sharing, and keeps setup errors accessible', () => {
+    const root = path.join(__dirname, '..');
+    const authSource = fs.readFileSync(path.join(root, 'js_module_auth.html'), 'utf8');
+    const authMarkup = fs.readFileSync(path.join(root, 'view_auth.html'), 'utf8');
+    const loginStyles = fs.readFileSync(path.join(root, 'css_base.html'), 'utf8');
+    const preload = fs.readFileSync(path.join(root, 'desktop', 'preload.cjs'), 'utf8');
+    const loginContainerStyles = loginStyles.match(/\.login-container\s*\{[^}]*\}/)[0];
+
+    assert.match(authMarkup, /id="tenantSetupTitle"/);
+    assert.match(authMarkup, /id="tenantBackendOwnerEmail"/);
+    assert.match(authMarkup, /id="tenantSetupSuccessDetails"[^>]*hidden/);
+    assert.match(authMarkup, /id="tenantSetupStatus"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.match(authSource, /window\.quickappDesktop\.readTenantProfile\(\)\.then\(profile => \{[\s\S]*?else \{\s*showTenantSetup\(true\);/);
+    assert.match(authSource, /setTenantSetupStatus\([\s\S]*?'error'\)/);
+    assert.match(preload, /getOnboardingInfo: \(\) => ipcRenderer\.invoke\('quickapp:get-onboarding-info'\)/);
+    assert.doesNotMatch(loginContainerStyles, /backdrop-filter:\s*blur/);
 });
 
 test('online server activation is cached and allows startup', async () => {

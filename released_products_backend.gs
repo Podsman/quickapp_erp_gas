@@ -75,7 +75,7 @@ function releasedProductsEnsureConfigSheet_(createMissing) {
     if (typeof getPurchaseSpreadsheet_ === 'function') {
       ss = getPurchaseSpreadsheet_();
     } else {
-      ss = SpreadsheetApp.getActiveSpreadsheet();
+      ss = getPurchaseSpreadsheet_();
     }
   }
   if (!ss) return null;

@@ -15,30 +15,166 @@ const {
   parseMachineGuid,
   parseSystemUuid
 } = require('./device-fingerprint.cjs');
+const {
+  authorizeGoogleAccount,
+  createTenantSpreadsheet
+} = require('./google-oauth.cjs');
 
 const execFileAsync = promisify(execFile);
 const ACTIVATION_CACHE_VERSION = 1;
 let mainWindow;
 let cachedDeviceFingerprint;
 let configuredAppUrl;
+let desktopConfig;
 let trustedGoogleusercontentUrl;
+let googleProvisioningSession;
 
 function getConfiguredAppUrl() {
-  const environmentUrl = String(process.env.QUICKAPP_WEB_APP_URL || '').trim();
-  if (environmentUrl) return validateConfiguredAppUrl(environmentUrl);
-  let config;
   try {
-    config = JSON.parse(require('node:fs').readFileSync(path.join(__dirname, 'app-config.json'), 'utf8'));
-  } catch (error) {
-    throw new Error('desktop/app-config.json is missing or invalid. Configure the deployed /exec URL before building.');
+    return validateConfiguredAppUrl(getDesktopConfig().webAppUrl);
+  } catch {
+    throw new Error('Bản cài xPods-miniERP thiếu URL triển khai hợp lệ. Vui lòng tải lại bộ cài từ nhà cung cấp.');
   }
-  return validateConfiguredAppUrl(config && config.webAppUrl);
+}
+
+function getDesktopConfig() {
+  if (desktopConfig) return desktopConfig;
+  const configPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'app-config.json')
+    : path.join(__dirname, 'app-config.json');
+  let fileConfig;
+  try {
+    fileConfig = JSON.parse(require('node:fs').readFileSync(configPath, 'utf8'));
+  } catch {
+    throw new Error('Bản cài xPods-miniERP thiếu cấu hình triển khai. Vui lòng tải lại bộ cài từ nhà cung cấp.');
+  }
+  if (!fileConfig || typeof fileConfig !== 'object' || Array.isArray(fileConfig)) {
+    throw new Error('Cấu hình xPods-miniERP không hợp lệ. Vui lòng tải lại bộ cài từ nhà cung cấp.');
+  }
+  const developmentOverrides = app.isPackaged ? {} : {
+    webAppUrl: process.env.QUICKAPP_WEB_APP_URL,
+    googleOAuthClientId: process.env.QUICKAPP_GOOGLE_OAUTH_CLIENT_ID,
+    backendOwnerEmail: process.env.QUICKAPP_BACKEND_OWNER_EMAIL
+  };
+  desktopConfig = {
+    webAppUrl: String(developmentOverrides.webAppUrl || fileConfig.webAppUrl || '').trim(),
+    googleOAuthClientId: String(developmentOverrides.googleOAuthClientId || fileConfig.googleOAuthClientId || '').trim(),
+    backendOwnerEmail: String(developmentOverrides.backendOwnerEmail || fileConfig.backendOwnerEmail || '').trim().toLowerCase()
+  };
+  if (!/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(desktopConfig.googleOAuthClientId) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(desktopConfig.backendOwnerEmail)) {
+    throw new Error('Bản cài xPods-miniERP chưa hoàn tất cấu hình. Vui lòng tải lại bộ cài từ nhà cung cấp.');
+  }
+  return desktopConfig;
+}
+
+function getTenantProfilePath() {
+  return path.join(app.getPath('userData'), 'tenant-profile.json');
+}
+
+function getTenantProvisioningPath() {
+  return path.join(app.getPath('userData'), 'tenant-provisioning.json');
+}
+
+async function writeJsonAtomically(destination, value) {
+  const temporary = destination + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+  await fs.writeFile(temporary, JSON.stringify(value), { flag: 'wx' });
+  try {
+    await fs.rename(temporary, destination);
+  } catch (error) {
+    await fs.rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+async function readTenantProfile() {
+  try {
+    const profile = JSON.parse(await fs.readFile(getTenantProfilePath(), 'utf8'));
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email || '') ||
+        !/^[a-f0-9]{32}$/i.test(profile.tenantId || '')) {
+      throw new Error('The saved tenant profile is invalid.');
+    }
+    return { email: profile.email, tenantId: profile.tenantId };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('The saved tenant profile could not be read.');
+  }
+}
+
+async function readPendingTenantProvisioning() {
+  try {
+    const pending = JSON.parse(await fs.readFile(getTenantProvisioningPath(), 'utf8'));
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pending.email || '') ||
+        !/^[a-zA-Z0-9_-]{20,}$/.test(pending.spreadsheetId || '') ||
+        typeof pending.subject !== 'string' || !pending.subject) {
+      throw new Error('The pending tenant state is invalid.');
+    }
+    return pending;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('The pending tenant provisioning state could not be read.');
+  }
+}
+
+async function authenticateGoogleAccount() {
+  const config = getDesktopConfig();
+  if (googleProvisioningSession && googleProvisioningSession.expiresAt > Date.now()) {
+    return { email: googleProvisioningSession.email, idToken: googleProvisioningSession.idToken };
+  }
+  googleProvisioningSession = await authorizeGoogleAccount({
+    clientId: String(config.googleOAuthClientId || '').trim(),
+    openExternal: url => shell.openExternal(url)
+  });
+  return {
+    email: googleProvisioningSession.email,
+    idToken: googleProvisioningSession.idToken
+  };
+}
+
+async function createTenantDriveSpreadsheet() {
+  if (!googleProvisioningSession || googleProvisioningSession.expiresAt <= Date.now()) {
+    throw new Error('Google authorization expired. Connect Google again.');
+  }
+  const config = getDesktopConfig();
+  const pending = await readPendingTenantProvisioning();
+  const matchingPending = pending &&
+    pending.email === googleProvisioningSession.email &&
+    pending.subject === googleProvisioningSession.subject
+    ? pending
+    : null;
+  const created = await createTenantSpreadsheet({
+    accessToken: googleProvisioningSession.accessToken,
+    email: googleProvisioningSession.email,
+    subject: googleProvisioningSession.subject,
+    backendOwnerEmail: config.backendOwnerEmail,
+    pendingFileId: matchingPending && matchingPending.spreadsheetId,
+    onCreated: async spreadsheetId => {
+      await writeJsonAtomically(getTenantProvisioningPath(), {
+        email: googleProvisioningSession.email,
+        subject: googleProvisioningSession.subject,
+        spreadsheetId
+      });
+    }
+  });
+  return created;
+}
+
+async function saveTenantProfile(profile) {
+  const email = String(profile && profile.email || '').trim().toLowerCase();
+  const tenantId = String(profile && profile.tenantId || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[a-f0-9]{32}$/i.test(tenantId)) {
+    throw new Error('The tenant profile returned by Apps Script is invalid.');
+  }
+  await writeJsonAtomically(getTenantProfilePath(), { email, tenantId });
+  await fs.rm(getTenantProvisioningPath(), { force: true });
+  googleProvisioningSession = null;
+  return { email, tenantId };
 }
 
 async function getDeviceFingerprint() {
   if (cachedDeviceFingerprint) return cachedDeviceFingerprint;
   if (process.platform !== 'win32') {
-    throw new Error('QuickApp Desktop hardware activation is currently supported on Windows only.');
+    throw new Error('xPods-miniERP hardware activation is currently supported on Windows only.');
   }
 
   const [systemResult, machineResult] = await Promise.all([
@@ -116,11 +252,16 @@ async function clearActivationCache() {
 function assertTrustedSender(event) {
   if (event.senderFrame !== event.sender.mainFrame ||
       !isAllowedAppNavigation(event.senderFrame.url, configuredAppUrl, trustedGoogleusercontentUrl)) {
-    throw new Error('Activation bridge is only available to the QuickApp web application.');
+    throw new Error('Desktop bridge is only available to the xPods-miniERP web application.');
   }
 }
 
 function registerBridgeHandlers() {
+  ipcMain.handle('quickapp:get-onboarding-info', async event => {
+    assertTrustedSender(event);
+    const config = getDesktopConfig();
+    return { backendOwnerEmail: config.backendOwnerEmail };
+  });
   ipcMain.handle('quickapp:get-device-fingerprint', async event => {
     assertTrustedSender(event);
     return getDeviceFingerprint();
@@ -137,6 +278,22 @@ function registerBridgeHandlers() {
     assertTrustedSender(event);
     return clearActivationCache();
   });
+  ipcMain.handle('quickapp:read-tenant-profile', async event => {
+    assertTrustedSender(event);
+    return readTenantProfile();
+  });
+  ipcMain.handle('quickapp:authenticate-google', async event => {
+    assertTrustedSender(event);
+    return authenticateGoogleAccount();
+  });
+  ipcMain.handle('quickapp:create-tenant-spreadsheet', async event => {
+    assertTrustedSender(event);
+    return createTenantDriveSpreadsheet();
+  });
+  ipcMain.handle('quickapp:save-tenant-profile', async (event, profile) => {
+    assertTrustedSender(event);
+    return saveTenantProfile(profile);
+  });
 }
 
 function createWindow(appUrl) {
@@ -147,7 +304,7 @@ function createWindow(appUrl) {
     minHeight: 700,
     show: false,
     autoHideMenuBar: true,
-    title: 'Mini ERP Desktop',
+    title: 'xPods-miniERP',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -188,24 +345,26 @@ function createWindow(appUrl) {
     trustedGoogleusercontentUrl = approval.trustedGoogleusercontentUrl;
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    console.error('QuickApp renderer stopped:', details.reason);
+    console.error('xPods-miniERP renderer stopped:', details.reason);
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.loadURL(appUrl).catch(error => {
-    console.error('Unable to load QuickApp web app:', error);
-    dialog.showErrorBox('Mini ERP Desktop', 'Không thể mở Mini ERP. Hãy kiểm tra URL triển khai và kết nối mạng.');
+    console.error('Unable to load xPods-miniERP web app:', error);
+    dialog.showErrorBox('xPods-miniERP', 'Không thể mở xPods-miniERP. Hãy kiểm tra URL triển khai và kết nối mạng.');
     app.quit();
   });
 }
 
 app.whenReady().then(() => {
   try {
+    desktopConfig = null;
+    getDesktopConfig();
     configuredAppUrl = getConfiguredAppUrl();
     registerBridgeHandlers();
     createWindow(configuredAppUrl);
   } catch (error) {
-    dialog.showErrorBox('Mini ERP Desktop chưa được cấu hình', error.message);
+    dialog.showErrorBox('xPods-miniERP chưa được cấu hình', error.message);
     app.quit();
   }
 });

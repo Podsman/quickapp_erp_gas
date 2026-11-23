@@ -411,7 +411,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 // --- KHỞI TẠO ỨNG DỤNG ---
                 let quickappBootedAfterActivation = false;
                 window.onload = async () => {
-                    const bootQuickapp = () => {
+                    const bootQuickapp = async () => {
                         if (quickappBootedAfterActivation) return;
                         quickappBootedAfterActivation = true;
                         // 1. Khôi phục phiên làm việc
@@ -420,21 +420,29 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             loadLoginUserOptions();
                         }
 
-                        // 2. Tải dữ liệu hàng hóa
-                        if (typeof loadDataWithCache === 'function') {
-                            loadDataWithCache();
-                        } else if (typeof google !== 'undefined' && google.script && google.script.run) {
-                            google.script.run.withSuccessHandler(d => {
-                                if (d && Array.isArray(d)) {
-                                    productCache = d;
-                                    localProductCache = d;
-                                    window.productCache = d;
-                                    window.localProductCache = d;
-                                }
+                        const tenantMode = window.quickappTenantModeReady
+                            ? await window.quickappTenantModeReady
+                            : false;
+
+                        // 2. Tenant mode must not load a previous company's browser cache before login.
+                        if (tenantMode === null) {
+                            isDataReady = false;
+                        } else if (!tenantMode || sessionStorage.getItem('purchaseSession')) {
+                            if (typeof loadDataWithCache === 'function') {
+                                loadDataWithCache();
+                            } else if (typeof google !== 'undefined' && google.script && google.script.run) {
+                                google.script.run.withSuccessHandler(d => {
+                                    if (d && Array.isArray(d)) {
+                                        productCache = d;
+                                        localProductCache = d;
+                                        window.productCache = d;
+                                        window.localProductCache = d;
+                                    }
+                                    isDataReady = true;
+                                }).getAllDataForCache(window.quickappDeviceWebId || '');
+                            } else {
                                 isDataReady = true;
-                            }).getAllDataForCache(window.quickappDeviceWebId || '');
-                        } else {
-                            isDataReady = true;
+                            }
                         }
 
                         // 3. Khôi phục giao diện
@@ -1248,6 +1256,36 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
                     const barcodeInput = document.getElementById('barcodeInput');
+                    const tenantMode = typeof window.isQuickappTenantMode === 'function'
+                        ? window.isQuickappTenantMode()
+                        : false;
+                    if (tenantMode === null) return;
+                    if (tenantMode) {
+                        if (!sessionStorage.getItem('purchaseSession')) return;
+                        const tenantEmail = String(localStorage.getItem('quickapp_tenant_email') || '').trim().toLowerCase();
+                        if (!tenantEmail) return;
+                        const cachedTenantEmail = localStorage.getItem('quickapp_products_cache_tenant_email') || '';
+                        if (cachedTenantEmail !== tenantEmail) {
+                            localStorage.setItem('quickapp_products_cache_tenant_email', tenantEmail);
+                            if (typeof window.clearBrowserProductCache === 'function') {
+                                window.clearBrowserProductCache(() => loadDataWithCache(forceRefresh, onReloadComplete));
+                            } else {
+                                [
+                                    'localProductCache',
+                                    'rpos_product_cache',
+                                    'quickapp_products_cache',
+                                    'masterDataCache',
+                                    'master_data_cache'
+                                ].forEach(key => localStorage.removeItem(key));
+                                productCache = [];
+                                localProductCache = [];
+                                window.productCache = [];
+                                window.localProductCache = [];
+                                loadDataWithCache(forceRefresh, onReloadComplete);
+                            }
+                            return;
+                        }
+                    }
 
                     // 1. Nạp nhanh từ LocalStorage nếu có
                     let saved = null;

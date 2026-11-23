@@ -1,0 +1,29 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { build, Platform } = require('electron-builder');
+const { createDesktopBuildConfig } = require('../desktop/build-config.cjs');
+
+const projectDir = path.join(__dirname, '..');
+const generatedConfigPath = path.join(projectDir, 'desktop', '.generated-app-config.json');
+
+async function run() {
+  const config = createDesktopBuildConfig(process.env);
+  await fs.writeFile(generatedConfigPath, JSON.stringify(config, null, 2) + '\n', {
+    encoding: 'utf8',
+    flag: 'wx'
+  });
+
+  try {
+    await build({
+      projectDir,
+      targets: Platform.WINDOWS.createTarget('nsis')
+    });
+  } finally {
+    await fs.rm(generatedConfigPath, { force: true });
+  }
+}
+
+run().catch(error => {
+  console.error(error.message || error);
+  process.exitCode = 1;
+});
