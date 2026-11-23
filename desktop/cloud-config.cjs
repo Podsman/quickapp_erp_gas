@@ -5,8 +5,53 @@ const path = require('node:path');
 const { validateConfiguredAppUrl } = require('./navigation.cjs');
 
 const CONNECTION_MODES = ['supabase_direct', 'google_sheets', 'cloud_api'];
+const DEFAULT_BRAND_SHORT_NAME = 'PODSMAN INTEL TECH';
+const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
 const GOOGLE_DESKTOP_CLIENT_ID_PATTERN = /^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function sanitizeBrandShortName(raw) {
+  return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
+function validateBrandLogoDataUrl(raw, options = {}) {
+  const strict = Boolean(options && options.strict);
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  if (input.length > MAX_BRAND_LOGO_DATA_URL_LENGTH) {
+    if (strict) {
+      throw new Error('Dung lượng logo vượt quá giới hạn cho phép (tối đa ~250 KB sau khi nén).');
+    }
+    return '';
+  }
+  const match = input.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) {
+    if (strict) {
+      throw new Error('Logo doanh nghiệp phải là tệp ảnh PNG, JPG, WebP hoặc SVG hợp lệ.');
+    }
+    return '';
+  }
+  const subtype = match[1].toLowerCase();
+  const payload = match[2];
+  const decoded = Buffer.from(payload, 'base64');
+  if (!decoded.length) {
+    if (strict) {
+      throw new Error('Dữ liệu logo bị rỗng hoặc không hợp lệ.');
+    }
+    return '';
+  }
+  if (subtype === 'svg+xml') {
+    const svgText = decoded.toString('utf8');
+    if (!/<svg[\s>]/i.test(svgText) ||
+        /(?:<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|javascript\s*:|vbscript\s*:|\son[a-z]+\s*=)/i.test(svgText)) {
+      if (strict) {
+        throw new Error('Tệp SVG không hợp lệ hoặc chứa nội dung không an toàn.');
+      }
+      return '';
+    }
+  }
+  return `data:image/${subtype};base64,${payload}`;
+}
 
 function validateCloudApiUrl(rawUrl) {
   const input = String(rawUrl || '').trim();
@@ -108,6 +153,8 @@ function normalizeCloudConfig(raw = {}) {
   const tenantEmail = EMAIL_PATTERN.test(tenantEmailRaw) ? tenantEmailRaw : '';
   const tenantCode = String(obj.tenantCode || '').trim().toUpperCase();
   const companyName = String(obj.companyName || '').trim();
+  const brandShortName = sanitizeBrandShortName(obj.brandShortName);
+  const brandLogoDataUrl = validateBrandLogoDataUrl(obj.brandLogoDataUrl);
 
   const supabaseHasUrl = Boolean(obj.supabaseHasUrl);
   const supabaseHostLabel = String(obj.supabaseHostLabel || '').trim();
@@ -134,6 +181,8 @@ function normalizeCloudConfig(raw = {}) {
     tenantCode,
     tenantEmail,
     companyName,
+    brandShortName,
+    brandLogoDataUrl,
     supabaseHasUrl,
     supabaseHostLabel,
     gasWebAppUrl,
@@ -199,11 +248,15 @@ async function writeCloudConfigAtomically(configPath, config) {
 
 module.exports = {
   CONNECTION_MODES,
+  DEFAULT_BRAND_SHORT_NAME,
+  MAX_BRAND_LOGO_DATA_URL_LENGTH,
   deriveSharedSupabaseMasterKey,
   generateClientId,
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
+  sanitizeBrandShortName,
+  validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
   writeCloudConfigAtomically

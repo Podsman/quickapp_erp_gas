@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS erp_tenants (
   tenant_code TEXT UNIQUE NOT NULL,
   owner_email TEXT UNIQUE NOT NULL,
   company_name TEXT NOT NULL DEFAULT '',
+  brand_short_name TEXT NOT NULL DEFAULT '',
+  brand_logo_data_url TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL DEFAULT 'initializing',
   schema_version TEXT NOT NULL DEFAULT '1',
   join_secret_hash TEXT NOT NULL DEFAULT '',
@@ -14,6 +16,9 @@ CREATE TABLE IF NOT EXISTS erp_tenants (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_error TEXT NOT NULL DEFAULT ''
 );
+
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS brand_short_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS brand_logo_data_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS erp_sheets (
   tenant_id TEXT NOT NULL,

@@ -63,6 +63,8 @@ class PostgresStorageDriver {
       tenantCode: row.tenant_code,
       ownerEmail: row.owner_email,
       companyName: row.company_name,
+      brandShortName: row.brand_short_name || '',
+      brandLogoDataUrl: row.brand_logo_data_url || '',
       state: row.state,
       schemaVersion: row.schema_version,
       joinSecretHash: row.join_secret_hash,
@@ -79,15 +81,17 @@ class PostgresStorageDriver {
     const ownerEmail = String(record.ownerEmail).trim().toLowerCase();
     const res = await this.pool.query(
       `INSERT INTO erp_tenants (
-         tenant_id, tenant_code, owner_email, company_name, state,
-         schema_version, join_secret_hash, onboarding_completed, last_error
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         tenant_id, tenant_code, owner_email, company_name, brand_short_name, brand_logo_data_url,
+         state, schema_version, join_secret_hash, onboarding_completed, last_error
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *`,
       [
         tenantId,
         tenantCode,
         ownerEmail,
         String(record.companyName || ''),
+        String(record.brandShortName || ''),
+        String(record.brandLogoDataUrl || ''),
         String(record.state || 'initializing'),
         String(record.schemaVersion || '1'),
         String(record.joinSecretHash || ''),
@@ -117,6 +121,14 @@ class PostgresStorageDriver {
     if (patch.companyName !== undefined) {
       sets.push(`company_name = $${idx++}`);
       params.push(String(patch.companyName));
+    }
+    if (patch.brandShortName !== undefined) {
+      sets.push(`brand_short_name = $${idx++}`);
+      params.push(String(patch.brandShortName || ''));
+    }
+    if (patch.brandLogoDataUrl !== undefined) {
+      sets.push(`brand_logo_data_url = $${idx++}`);
+      params.push(String(patch.brandLogoDataUrl || ''));
     }
     if (patch.state !== undefined) {
       sets.push(`state = $${idx++}`);

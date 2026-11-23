@@ -53,6 +53,7 @@ if (isOnboardingPage()) {
     testSupabase: databaseUrl => ipcRenderer.invoke('xpods:onboarding-test-supabase', { databaseUrl }),
     testGasUrl: webAppUrl => ipcRenderer.invoke('xpods:onboarding-test-gas', { webAppUrl }),
     saveGasConfig: payload => ipcRenderer.invoke('xpods:onboarding-save-gas', payload),
+    saveBranding: payload => ipcRenderer.invoke('xpods:onboarding-save-branding', payload),
     lookupTaxCode: payload => ipcRenderer.invoke('xpods:onboarding-lookup-tax', payload),
     createTenant: payload => ipcRenderer.invoke('xpods:onboarding-create-tenant', payload),
     joinTenant: payload => ipcRenderer.invoke('xpods:onboarding-join-tenant', payload),

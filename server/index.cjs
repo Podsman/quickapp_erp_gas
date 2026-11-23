@@ -17,7 +17,50 @@ const ACTIVATION_HEADERS = [
 ];
 const PURCHASE_SESSION_CACHE_PREFIX = 'purchase_session_';
 const MAX_JSON_BODY_BYTES = 15 * 1024 * 1024;
+const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
 const TENANT_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function sanitizeBrandShortNameServer(raw) {
+  return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
+function validateBrandLogoDataUrlServer(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  if (input.length > MAX_BRAND_LOGO_DATA_URL_LENGTH) {
+    const err = new Error('Dung lượng logo vượt quá giới hạn cho phép (tối đa ~250 KB sau khi nén).');
+    err.statusCode = 400;
+    err.code = 'BRAND_LOGO_TOO_LARGE';
+    throw err;
+  }
+  const match = input.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) {
+    const err = new Error('Logo doanh nghiệp phải là tệp ảnh PNG, JPG, WebP hoặc SVG hợp lệ.');
+    err.statusCode = 400;
+    err.code = 'INVALID_BRAND_LOGO';
+    throw err;
+  }
+  const subtype = match[1].toLowerCase();
+  const payload = match[2];
+  const decoded = Buffer.from(payload, 'base64');
+  if (!decoded.length) {
+    const err = new Error('Dữ liệu logo bị rỗng hoặc không hợp lệ.');
+    err.statusCode = 400;
+    err.code = 'INVALID_BRAND_LOGO';
+    throw err;
+  }
+  if (subtype === 'svg+xml') {
+    const svgText = decoded.toString('utf8');
+    if (!/<svg[\s>]/i.test(svgText) ||
+        /(?:<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|javascript\s*:|vbscript\s*:|\son[a-z]+\s*=)/i.test(svgText)) {
+      const err = new Error('Tệp SVG không hợp lệ hoặc chứa nội dung không an toàn.');
+      err.statusCode = 400;
+      err.code = 'INVALID_BRAND_LOGO_SVG';
+      throw err;
+    }
+  }
+  return `data:image/${subtype};base64,${payload}`;
+}
 
 function purchaseHashServer(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('base64url');
@@ -208,6 +251,23 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         const ownerEmail = String(company.email || '').trim().toLowerCase();
         const adminUsername = String(admin.username || '').trim();
         const adminPassword = String(admin.password || '');
+        const brandShortName = sanitizeBrandShortNameServer(company.brandShortName);
+        let brandLogoDataUrl = '';
+        try {
+          brandLogoDataUrl = validateBrandLogoDataUrlServer(company.brandLogoDataUrl);
+        } catch (logoError) {
+          sendJson(res, logoError.statusCode || 400, {
+            success: false,
+            code: logoError.code || 'INVALID_BRAND_LOGO',
+            message: logoError.message
+          });
+          return;
+        }
+        const enrichedCompany = {
+          ...company,
+          brandShortName,
+          brandLogoDataUrl
+        };
 
         if (!companyName) {
           sendJson(res, 400, { success: false, code: 'COMPANY_NAME_REQUIRED', message: 'Vui lòng nhập tên doanh nghiệp.' });
@@ -247,6 +307,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           tenantCode,
           ownerEmail,
           companyName,
+          brandShortName,
+          brandLogoDataUrl,
           state: 'initializing',
           schemaVersion: '1',
           joinSecretHash: joinCode ? hashJoinSecret(joinCode) : '',
@@ -257,7 +319,7 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           const bootstrapped = await host.bootstrapTenant({
             tenantId,
             ownerEmail,
-            company,
+            company: enrichedCompany,
             branch,
             admin,
             integrations,
@@ -272,6 +334,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           await storage.updateTenantState(tenantId, {
             state: 'ready',
             companyName,
+            brandShortName,
+            brandLogoDataUrl,
             onboardingCompleted: true,
             lastError: ''
           });
@@ -282,6 +346,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
             tenantCode,
             tenantEmail: ownerEmail,
             companyName,
+            brandShortName,
+            brandLogoDataUrl,
             adminUsername: bootstrapped.adminUsername,
             activation: bootstrapped.activation || null
           });
@@ -335,6 +401,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           tenantCode: tenant.tenantCode,
           tenantEmail: tenant.ownerEmail,
           companyName: tenant.companyName,
+          brandShortName: tenant.brandShortName || '',
+          brandLogoDataUrl: tenant.brandLogoDataUrl || '',
           activation
         });
         return;

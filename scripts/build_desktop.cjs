@@ -13,6 +13,8 @@ const { minifyCss, optimizeGiantFlagPngs } = require('./build_gas.cjs');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-desktop', 'renderer');
 const PARTIALS_DIR = path.join(OUT_DIR, 'partials');
+const ASSETS_SRC_DIR = path.join(ROOT_DIR, 'desktop', 'assets');
+const ASSETS_OUT_DIR = path.join(OUT_DIR, 'assets');
 const VENDOR_SRC_DIR = path.join(ROOT_DIR, 'desktop', 'vendor');
 const VENDOR_OUT_DIR = path.join(OUT_DIR, 'vendor');
 
@@ -142,6 +144,9 @@ async function buildDesktop() {
     path.join(ROOT_DIR, 'desktop', 'cloud-bridge.js'),
     path.join(OUT_DIR, 'cloud-bridge.js')
   );
+  if (fs.existsSync(ASSETS_SRC_DIR)) {
+    copyDirectoryRecursive(ASSETS_SRC_DIR, ASSETS_OUT_DIR);
+  }
 
   for (const partialFile of LAZY_PARTIAL_FILES) {
     const srcPath = path.join(ROOT_DIR, partialFile);
@@ -156,7 +161,7 @@ async function buildDesktop() {
     `Built desktop renderer into dist-desktop/renderer/ in ${Date.now() - start}ms ` +
     `(${(Buffer.byteLength(indexHtml, 'utf8') / 1024 / 1024).toFixed(2)} MB index.html + ${LAZY_PARTIAL_FILES.length} partials)`
   );
-  return { outDir: OUT_DIR, partialsDir: PARTIALS_DIR };
+  return { outDir: OUT_DIR, partialsDir: PARTIALS_DIR, assetsDir: ASSETS_OUT_DIR };
 }
 
 if (require.main === module) {

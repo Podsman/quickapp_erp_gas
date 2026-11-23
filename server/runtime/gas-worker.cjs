@@ -1268,6 +1268,8 @@ function loadGasCodebase() {
         var sysPayload = {
           companyName: String(company.companyName || '').trim(),
           tradeName: String(company.tradeName || storeName || '').trim(),
+          brandShortName: String(company.brandShortName || '').trim(),
+          brandLogoDataUrl: String(company.brandLogoDataUrl || '').trim(),
           taxCode: String(company.taxCode || '').trim(),
           address: String(company.address || '').trim(),
           phone: String(company.phone || '').trim(),

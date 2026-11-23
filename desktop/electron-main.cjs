@@ -25,6 +25,8 @@ const {
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
+  sanitizeBrandShortName,
+  validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
   writeCloudConfigAtomically
@@ -48,6 +50,7 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.ttf': 'font/ttf',
@@ -481,6 +484,13 @@ function registerAppProtocol() {
           return new Response('Forbidden', { status: 403 });
         }
         filePath = resolved;
+        if (!fsSync.existsSync(filePath) && (rel.startsWith('assets/') || rel.startsWith(`assets${path.sep}`))) {
+          const desktopAssetsRoot = path.join(__dirname, 'assets');
+          const altPath = path.resolve(__dirname, rel);
+          if (altPath.startsWith(desktopAssetsRoot + path.sep) && fsSync.existsSync(altPath)) {
+            filePath = altPath;
+          }
+        }
       }
       const content = await fs.readFile(filePath);
       const ext = path.extname(filePath).toLowerCase();
@@ -531,7 +541,9 @@ function registerBridgeHandlers() {
     return {
       mode: cfg.connectionMode || 'cloud_api',
       apiBaseUrl: cfg.apiBaseUrl,
-      backendOwnerEmail: cfg.gasBackendOwnerEmail || ''
+      backendOwnerEmail: cfg.gasBackendOwnerEmail || '',
+      brandShortName: cfg.brandShortName || '',
+      brandLogoDataUrl: cfg.brandLogoDataUrl || ''
     };
   });
 
@@ -559,7 +571,13 @@ function registerBridgeHandlers() {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
     if (cfg.connectionMode === 'google_sheets') {
-      return readGasTenantProfile();
+      const gasProfile = await readGasTenantProfile();
+      if (!gasProfile) return null;
+      return {
+        ...gasProfile,
+        brandShortName: cfg.brandShortName || '',
+        brandLogoDataUrl: cfg.brandLogoDataUrl || ''
+      };
     }
     if (!isCloudConfigReady(cfg, { hasSupabaseSecret: getSupabaseManager().hasSupabaseSecret() })) {
       return null;
@@ -569,6 +587,8 @@ function registerBridgeHandlers() {
       tenantId: cfg.tenantId,
       tenantCode: cfg.tenantCode,
       companyName: cfg.companyName,
+      brandShortName: cfg.brandShortName || '',
+      brandLogoDataUrl: cfg.brandLogoDataUrl || '',
       apiBaseUrl: cfg.apiBaseUrl,
       connectionMode: cfg.connectionMode
     };
@@ -775,14 +795,30 @@ function registerBridgeHandlers() {
       throw new Error('Email tài khoản vận hành Apps Script không hợp lệ.');
     }
 
+    const brandShortName = sanitizeBrandShortName(payload && payload.brandShortName);
+    const brandLogoDataUrl = validateBrandLogoDataUrl(payload && payload.brandLogoDataUrl, { strict: true });
+
     await getSupabaseManager().stopEmbeddedServer();
     await saveCloudConfig({
       connectionMode: 'google_sheets',
       gasWebAppUrl,
       gasOAuthClientId,
-      gasBackendOwnerEmail
+      gasBackendOwnerEmail,
+      brandShortName,
+      brandLogoDataUrl
     });
-    return { success: true, gasWebAppUrl };
+    return { success: true, gasWebAppUrl, brandShortName, brandLogoDataUrl };
+  });
+
+  ipcMain.handle('xpods:onboarding-save-branding', async (event, payload) => {
+    assertTrustedSender(event);
+    const brandShortName = sanitizeBrandShortName(payload && payload.brandShortName);
+    const brandLogoDataUrl = validateBrandLogoDataUrl(payload && payload.brandLogoDataUrl, { strict: true });
+    await saveCloudConfig({
+      brandShortName,
+      brandLogoDataUrl
+    });
+    return { success: true, brandShortName, brandLogoDataUrl };
   });
 
   ipcMain.handle('xpods:onboarding-lookup-tax', async (event, payload) => {
@@ -820,7 +856,9 @@ function registerBridgeHandlers() {
         tenantId: result.tenantId,
         tenantCode: result.tenantCode,
         tenantEmail: result.tenantEmail,
-        companyName: result.companyName
+        companyName: result.companyName,
+        brandShortName: result.brandShortName || '',
+        brandLogoDataUrl: result.brandLogoDataUrl || ''
       });
     } else {
       await getSupabaseManager().stopEmbeddedServer();
@@ -832,7 +870,9 @@ function registerBridgeHandlers() {
         tenantId: result.tenantId,
         tenantCode: result.tenantCode,
         tenantEmail: result.tenantEmail,
-        companyName: result.companyName
+        companyName: result.companyName,
+        brandShortName: result.brandShortName || '',
+        brandLogoDataUrl: result.brandLogoDataUrl || ''
       });
     }
     return result;
@@ -862,7 +902,9 @@ function registerBridgeHandlers() {
         tenantId: result.tenantId,
         tenantCode: result.tenantCode,
         tenantEmail: result.tenantEmail,
-        companyName: result.companyName
+        companyName: result.companyName,
+        brandShortName: result.brandShortName || '',
+        brandLogoDataUrl: result.brandLogoDataUrl || ''
       });
     } else {
       await getSupabaseManager().stopEmbeddedServer();
@@ -874,7 +916,9 @@ function registerBridgeHandlers() {
         tenantId: result.tenantId,
         tenantCode: result.tenantCode,
         tenantEmail: result.tenantEmail,
-        companyName: result.companyName
+        companyName: result.companyName,
+        brandShortName: result.brandShortName || '',
+        brandLogoDataUrl: result.brandLogoDataUrl || ''
       });
     }
     return result;
@@ -903,7 +947,9 @@ function registerBridgeHandlers() {
       tenantId: '',
       tenantCode: '',
       tenantEmail: '',
-      companyName: ''
+      companyName: '',
+      brandShortName: '',
+      brandLogoDataUrl: ''
     });
     return true;
   });

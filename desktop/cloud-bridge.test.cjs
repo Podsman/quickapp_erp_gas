@@ -4,10 +4,13 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
+  DEFAULT_BRAND_SHORT_NAME,
   deriveSharedSupabaseMasterKey,
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
+  sanitizeBrandShortName,
+  validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
   writeCloudConfigAtomically
@@ -198,4 +201,38 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(onboardingHtml.includes('data-conn="supabase_direct"'));
   assert.ok(onboardingHtml.includes('data-conn="google_sheets"'));
   assert.ok(onboardingHtml.includes('data-conn="cloud_api"'));
+  assert.ok(onboardingHtml.includes('id="cBrandShortName"'));
+  assert.ok(onboardingHtml.includes('id="cBrandLogoFile"'));
+  assert.ok(onboardingHtml.includes('PODSMAN INTEL TECH'));
+
+  assert.ok(fs.existsSync(path.join(res.assetsDir, 'podsman-logo.svg')), 'Missing assets/podsman-logo.svg');
+  assert.ok(fs.existsSync(path.join(res.assetsDir, 'login-hero-bg.jpg')), 'Missing assets/login-hero-bg.jpg');
+
+  const viewAuthHtml = fs.readFileSync(path.join(__dirname, '..', 'view_auth.html'), 'utf8');
+  const layoutMobileHtml = fs.readFileSync(path.join(__dirname, '..', 'layout_mobile.html'), 'utf8');
+  for (const loginMarkup of [viewAuthHtml, layoutMobileHtml]) {
+    assert.ok(loginMarkup.includes('Start your journey here'));
+    assert.ok(loginMarkup.includes('js-app-brand-logo'));
+    assert.ok(loginMarkup.includes('js-app-brand-name'));
+    assert.equal(/Annam Gourmet/i.test(loginMarkup), false);
+  }
+});
+
+test('branding config defaults to PODSMAN INTEL TECH and rejects unsafe SVG or oversized logos', () => {
+  assert.equal(DEFAULT_BRAND_SHORT_NAME, 'PODSMAN INTEL TECH');
+  assert.equal(sanitizeBrandShortName('  ABC   Corp  '), 'ABC Corp');
+
+  const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  assert.equal(validateBrandLogoDataUrl(pngDataUrl, { strict: true }), pngDataUrl);
+
+  const safeSvg = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', 'utf8').toString('base64');
+  assert.equal(validateBrandLogoDataUrl(safeSvg, { strict: true }), safeSvg);
+
+  const unsafeSvg = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8').toString('base64');
+  assert.throws(() => validateBrandLogoDataUrl(unsafeSvg, { strict: true }), /SVG không hợp lệ/);
+  assert.equal(validateBrandLogoDataUrl(unsafeSvg), '');
+
+  const cfg = normalizeCloudConfig({ brandShortName: '  Acme   Retail ', brandLogoDataUrl: pngDataUrl });
+  assert.equal(cfg.brandShortName, 'Acme Retail');
+  assert.equal(cfg.brandLogoDataUrl, pngDataUrl);
 });

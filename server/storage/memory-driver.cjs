@@ -48,6 +48,8 @@ class MemoryStorageDriver {
       tenantCode,
       ownerEmail,
       companyName: String(record.companyName || ''),
+      brandShortName: String(record.brandShortName || ''),
+      brandLogoDataUrl: String(record.brandLogoDataUrl || ''),
       state: String(record.state || 'initializing'),
       schemaVersion: String(record.schemaVersion || '1'),
       joinSecretHash: String(record.joinSecretHash || ''),
@@ -77,6 +79,8 @@ class MemoryStorageDriver {
     const existing = this.tenants.get(String(tenantId));
     if (!existing) return null;
     if (patch.companyName !== undefined) existing.companyName = String(patch.companyName);
+    if (patch.brandShortName !== undefined) existing.brandShortName = String(patch.brandShortName || '');
+    if (patch.brandLogoDataUrl !== undefined) existing.brandLogoDataUrl = String(patch.brandLogoDataUrl || '');
     if (patch.state !== undefined) existing.state = String(patch.state);
     if (patch.schemaVersion !== undefined) existing.schemaVersion = String(patch.schemaVersion);
     if (patch.joinSecretHash !== undefined) existing.joinSecretHash = String(patch.joinSecretHash);

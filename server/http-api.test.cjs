@@ -18,8 +18,9 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(health.mode, 'cloud');
     assert.equal(health.dbConnected, true);
 
-    // 2. Machine 1 Onboarding: Create Tenant A with zero opening Go-Live
+    // 2. Machine 1 Onboarding: Create Tenant A with zero opening Go-Live and custom branding
     const webId1 = 'WEB-1111222233334444';
+    const tinyPngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     const createRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-machine-0001' },
@@ -29,6 +30,8 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
         openingMode: 'zero',
         company: {
           companyName: 'Cong ty TNHH Cloud Test A',
+          brandShortName: 'ACME ERP',
+          brandLogoDataUrl: tinyPngDataUrl,
           taxCode: '0312345678',
           email: 'owner.a@example.com',
           address: '123 Nguyen Hue, Q1, HCM',
@@ -63,6 +66,8 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(created.success, true);
     assert.match(created.tenantCode, /^XPM-[A-Z0-9]{6}$/);
     assert.equal(created.tenantEmail, 'owner.a@example.com');
+    assert.equal(created.brandShortName, 'ACME ERP');
+    assert.equal(created.brandLogoDataUrl, tinyPngDataUrl);
     assert.ok(created.activation && created.activation.activated === true);
 
     // 3. Machine 1 Login via tenantCode + Go-Live Preflight + Add Staff User
@@ -130,6 +135,8 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     const joined = await joinRes.json();
     assert.equal(joinRes.status, 200, joined.message);
     assert.equal(joined.tenantId, created.tenantId);
+    assert.equal(joined.brandShortName, 'ACME ERP');
+    assert.equal(joined.brandLogoDataUrl, tinyPngDataUrl);
     assert.ok(joined.activation && joined.activation.activated === true);
 
     // 5. Machine 2 Logs in as cashier1 & reads shared company config
@@ -184,6 +191,8 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     });
     const tenantB = await createBRes.json();
     assert.equal(createBRes.status, 201, tenantB.message);
+    assert.equal(tenantB.brandShortName, '');
+    assert.equal(tenantB.brandLogoDataUrl, '');
 
     // Cross-tenant header tampering is rejected
     const crossRes = await fetch(`${baseUrl}/api/rpc/getSystemConfig`, {
