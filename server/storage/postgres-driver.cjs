@@ -41,7 +41,11 @@ class PostgresStorageDriver {
   }
 
   async init() {
-    const migrationPath = path.join(__dirname, '..', 'migrations', '001_init.sql');
+    let migrationPath = path.join(__dirname, '..', 'migrations', '001_init.sql');
+    if (migrationPath.includes('app.asar')) {
+      const unpacked = migrationPath.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+      if (fs.existsSync(unpacked)) migrationPath = unpacked;
+    }
     const sql = fs.readFileSync(migrationPath, 'utf8');
     await this.pool.query(sql);
     return true;

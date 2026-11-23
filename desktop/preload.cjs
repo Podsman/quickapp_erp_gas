@@ -1,21 +1,31 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-function isCloudDesktopFrame() {
+function getCurrentUrl() {
   try {
-    const url = new URL(window.location.href);
-    return url.protocol === 'app:' && url.hostname === 'xpods-minierp';
+    return new URL(window.location.href);
   } catch {
-    return false;
+    return null;
   }
 }
 
+function isCloudDesktopFrame() {
+  const url = getCurrentUrl();
+  return Boolean(url && url.protocol === 'app:' && url.hostname === 'xpods-minierp');
+}
+
 function isOnboardingPage() {
-  try {
-    const url = new URL(window.location.href);
-    return isCloudDesktopFrame() && url.pathname === '/onboarding.html';
-  } catch {
-    return false;
-  }
+  const url = getCurrentUrl();
+  return Boolean(url && url.protocol === 'app:' && url.hostname === 'xpods-minierp' && url.pathname === '/onboarding.html');
+}
+
+function isGasAppFrame() {
+  const url = getCurrentUrl();
+  return Boolean(
+    url &&
+    url.protocol === 'https:' &&
+    (url.hostname === 'script.google.com' || url.hostname === 'script.googleusercontent.com') &&
+    url.pathname.startsWith('/macros/')
+  );
 }
 
 if (isCloudDesktopFrame()) {
@@ -40,10 +50,29 @@ if (isOnboardingPage()) {
   contextBridge.exposeInMainWorld('xpodsOnboarding', Object.freeze({
     getState: () => ipcRenderer.invoke('xpods:onboarding-get-state'),
     testConnection: apiBaseUrl => ipcRenderer.invoke('xpods:onboarding-test-connection', { apiBaseUrl }),
-    lookupTaxCode: (apiBaseUrl, taxCode) => ipcRenderer.invoke('xpods:onboarding-lookup-tax', { apiBaseUrl, taxCode }),
+    testSupabase: databaseUrl => ipcRenderer.invoke('xpods:onboarding-test-supabase', { databaseUrl }),
+    testGasUrl: webAppUrl => ipcRenderer.invoke('xpods:onboarding-test-gas', { webAppUrl }),
+    saveGasConfig: payload => ipcRenderer.invoke('xpods:onboarding-save-gas', payload),
+    lookupTaxCode: payload => ipcRenderer.invoke('xpods:onboarding-lookup-tax', payload),
     createTenant: payload => ipcRenderer.invoke('xpods:onboarding-create-tenant', payload),
     joinTenant: payload => ipcRenderer.invoke('xpods:onboarding-join-tenant', payload),
     launchApp: () => ipcRenderer.invoke('xpods:onboarding-launch-app'),
     resetConfig: () => ipcRenderer.invoke('xpods:onboarding-reset-config')
+  }));
+}
+
+if (isGasAppFrame()) {
+  contextBridge.exposeInMainWorld('quickappDesktop', Object.freeze({
+    isCloudMode: false,
+    openOnboarding: () => ipcRenderer.invoke('xpods:open-onboarding'),
+    getOnboardingInfo: () => ipcRenderer.invoke('quickapp:get-onboarding-info'),
+    getDeviceFingerprint: () => ipcRenderer.invoke('quickapp:get-device-fingerprint'),
+    readActivationCache: () => ipcRenderer.invoke('quickapp:read-activation-cache'),
+    writeActivationCache: cache => ipcRenderer.invoke('quickapp:write-activation-cache', cache),
+    clearActivationCache: () => ipcRenderer.invoke('quickapp:clear-activation-cache'),
+    readTenantProfile: () => ipcRenderer.invoke('quickapp:read-tenant-profile'),
+    authenticateGoogleAccount: () => ipcRenderer.invoke('quickapp:authenticate-google'),
+    createTenantSpreadsheet: () => ipcRenderer.invoke('quickapp:create-tenant-spreadsheet'),
+    saveTenantProfile: profile => ipcRenderer.invoke('quickapp:save-tenant-profile', profile)
   }));
 }

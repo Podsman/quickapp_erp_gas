@@ -252,3 +252,31 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     await srv.stop();
   }
 });
+
+test('Cloud API Server enforces localAuthToken when enabled for embedded desktop mode', async () => {
+  const storage = new MemoryStorageDriver();
+  const srv = await startCloudServer({
+    port: 0,
+    listenHost: '127.0.0.1',
+    storage,
+    localAuthToken: 'test-bridge-secret-123',
+    poolSize: 1
+  });
+  try {
+    const missing = await fetch(`${srv.url}/api/health`);
+    assert.equal(missing.status, 401);
+
+    const wrong = await fetch(`${srv.url}/api/health`, {
+      headers: { 'X-Local-Bridge-Secret': 'wrong-secret' }
+    });
+    assert.equal(wrong.status, 401);
+
+    const ok = await fetch(`${srv.url}/api/health`, {
+      headers: { 'X-Local-Bridge-Secret': 'test-bridge-secret-123' }
+    });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).ok, true);
+  } finally {
+    await srv.stop();
+  }
+});

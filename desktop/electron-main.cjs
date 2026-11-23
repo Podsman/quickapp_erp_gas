@@ -9,7 +9,8 @@ const {
   approveAppRedirect,
   DESKTOP_APP_ORIGIN,
   isAllowedExternalPurchaseUrl,
-  isAllowedAppNavigation
+  isAllowedAppNavigation,
+  validateConfiguredAppUrl
 } = require('./navigation.cjs');
 const {
   createDeviceFingerprint,
@@ -17,12 +18,18 @@ const {
   parseSystemUuid
 } = require('./device-fingerprint.cjs');
 const {
+  authorizeGoogleAccount,
+  createTenantSpreadsheet
+} = require('./google-oauth.cjs');
+const {
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
   validateCloudApiUrl,
+  validatePostgresUrl,
   writeCloudConfigAtomically
 } = require('./cloud-config.cjs');
+const { createSupabaseDirectManager } = require('./supabase-direct.cjs');
 
 const execFileAsync = promisify(execFile);
 const ACTIVATION_CACHE_VERSION = 1;
@@ -69,6 +76,20 @@ let mainWindow;
 let cachedDeviceFingerprint;
 let bundledConfig;
 let cloudConfig;
+let configuredGasUrl = '';
+let trustedGoogleusercontentUrl = null;
+let googleProvisioningSession = null;
+let supabaseManager = null;
+
+function getSupabaseManager() {
+  if (!supabaseManager) {
+    supabaseManager = createSupabaseDirectManager({
+      userDataDir: app.getPath('userData'),
+      rootDir: ROOT_DIR
+    });
+  }
+  return supabaseManager;
+}
 
 function getBundledConfig() {
   if (bundledConfig) return bundledConfig;
@@ -78,16 +99,42 @@ function getBundledConfig() {
   try {
     const parsed = JSON.parse(fsSync.readFileSync(configPath, 'utf8'));
     bundledConfig = {
-      mode: 'cloud',
-      defaultApiBaseUrl: String(parsed && parsed.defaultApiBaseUrl || '').trim()
+      defaultMode: String(parsed && parsed.defaultMode || '').trim(),
+      defaultApiBaseUrl: String(parsed && parsed.defaultApiBaseUrl || '').trim(),
+      defaultGasWebAppUrl: String(parsed && parsed.defaultGasWebAppUrl || '').trim(),
+      defaultGasOAuthClientId: String(parsed && parsed.defaultGasOAuthClientId || '').trim(),
+      defaultGasBackendOwnerEmail: String(parsed && parsed.defaultGasBackendOwnerEmail || '').trim().toLowerCase()
     };
   } catch {
-    bundledConfig = { mode: 'cloud', defaultApiBaseUrl: '' };
+    bundledConfig = {
+      defaultMode: '',
+      defaultApiBaseUrl: '',
+      defaultGasWebAppUrl: '',
+      defaultGasOAuthClientId: '',
+      defaultGasBackendOwnerEmail: ''
+    };
   }
-  if (!app.isPackaged && process.env.XPODS_MINIERP_CLOUD_API_URL) {
-    try {
-      bundledConfig.defaultApiBaseUrl = validateCloudApiUrl(process.env.XPODS_MINIERP_CLOUD_API_URL);
-    } catch {}
+  if (!app.isPackaged) {
+    if (process.env.XPODS_MINIERP_CLOUD_API_URL) {
+      try { bundledConfig.defaultApiBaseUrl = validateCloudApiUrl(process.env.XPODS_MINIERP_CLOUD_API_URL); } catch {}
+    }
+    if (process.env.QUICKAPP_WEB_APP_URL || process.env.XPODS_MINIERP_WEB_APP_URL) {
+      try {
+        bundledConfig.defaultGasWebAppUrl = validateConfiguredAppUrl(
+          process.env.QUICKAPP_WEB_APP_URL || process.env.XPODS_MINIERP_WEB_APP_URL
+        );
+      } catch {}
+    }
+    if (process.env.QUICKAPP_GOOGLE_OAUTH_CLIENT_ID || process.env.XPODS_MINIERP_GOOGLE_OAUTH_CLIENT_ID) {
+      bundledConfig.defaultGasOAuthClientId = String(
+        process.env.QUICKAPP_GOOGLE_OAUTH_CLIENT_ID || process.env.XPODS_MINIERP_GOOGLE_OAUTH_CLIENT_ID
+      ).trim();
+    }
+    if (process.env.QUICKAPP_BACKEND_OWNER_EMAIL || process.env.XPODS_MINIERP_BACKEND_OWNER_EMAIL) {
+      bundledConfig.defaultGasBackendOwnerEmail = String(
+        process.env.QUICKAPP_BACKEND_OWNER_EMAIL || process.env.XPODS_MINIERP_BACKEND_OWNER_EMAIL
+      ).trim().toLowerCase();
+    }
   }
   return bundledConfig;
 }
@@ -96,21 +143,79 @@ function getCloudConfigPath() {
   return path.join(app.getPath('userData'), 'cloud-config.json');
 }
 
+function getTenantProfilePath() {
+  return path.join(app.getPath('userData'), 'tenant-profile.json');
+}
+
+function getTenantProvisioningPath() {
+  return path.join(app.getPath('userData'), 'tenant-provisioning.json');
+}
+
+async function writeJsonAtomically(destination, value) {
+  const temporary = destination + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+  await fs.writeFile(temporary, JSON.stringify(value), { flag: 'wx' });
+  try {
+    await fs.rename(temporary, destination);
+  } catch (error) {
+    await fs.rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+async function readGasTenantProfile() {
+  try {
+    const profile = JSON.parse(await fs.readFile(getTenantProfilePath(), 'utf8'));
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email || '') ||
+        !/^[a-f0-9]{32}$/i.test(profile.tenantId || '')) {
+      throw new Error('The saved tenant profile is invalid.');
+    }
+    return { email: profile.email, tenantId: profile.tenantId };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('The saved tenant profile could not be read.');
+  }
+}
+
+async function readPendingTenantProvisioning() {
+  try {
+    const pending = JSON.parse(await fs.readFile(getTenantProvisioningPath(), 'utf8'));
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pending.email || '') ||
+        !/^[a-zA-Z0-9_-]{20,}$/.test(pending.spreadsheetId || '') ||
+        typeof pending.subject !== 'string' || !pending.subject) {
+      throw new Error('The pending tenant state is invalid.');
+    }
+    return pending;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('The pending tenant provisioning state could not be read.');
+  }
+}
+
 async function ensureCloudConfigLoaded() {
   if (cloudConfig) return cloudConfig;
   const cfgPath = getCloudConfigPath();
   const existed = fsSync.existsSync(cfgPath);
   const loaded = readCloudConfigSync(cfgPath);
-  if (!loaded.apiBaseUrl) {
-    const defUrl = getBundledConfig().defaultApiBaseUrl;
-    if (defUrl) {
-      try { loaded.apiBaseUrl = validateCloudApiUrl(defUrl); } catch {}
-    }
+  const bundled = getBundledConfig();
+  if (!loaded.apiBaseUrl && bundled.defaultApiBaseUrl) {
+    try { loaded.apiBaseUrl = validateCloudApiUrl(bundled.defaultApiBaseUrl); } catch {}
+  }
+  if (!loaded.gasWebAppUrl && bundled.defaultGasWebAppUrl) {
+    try { loaded.gasWebAppUrl = validateConfiguredAppUrl(bundled.defaultGasWebAppUrl); } catch {}
+  }
+  if (!loaded.gasOAuthClientId && bundled.defaultGasOAuthClientId) {
+    loaded.gasOAuthClientId = bundled.defaultGasOAuthClientId;
+  }
+  if (!loaded.gasBackendOwnerEmail && bundled.defaultGasBackendOwnerEmail) {
+    loaded.gasBackendOwnerEmail = bundled.defaultGasBackendOwnerEmail;
+  }
+  if (!loaded.connectionMode && bundled.defaultMode) {
+    loaded.connectionMode = bundled.defaultMode;
   }
   if (!existed) {
     cloudConfig = await writeCloudConfigAtomically(cfgPath, loaded);
   } else {
-    cloudConfig = loaded;
+    cloudConfig = normalizeCloudConfig(loaded);
   }
   return cloudConfig;
 }
@@ -201,7 +306,7 @@ async function clearActivationCache() {
 
 function assertTrustedSender(event) {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
-      !isAllowedAppNavigation(event.senderFrame.url, '', null)) {
+      !isAllowedAppNavigation(event.senderFrame.url, configuredGasUrl, trustedGoogleusercontentUrl)) {
     throw new Error('Desktop bridge is only available to the xPods-miniERP desktop application.');
   }
 }
@@ -251,7 +356,7 @@ async function handleStaticPartialRpc(method, args) {
 }
 
 async function cloudApiRequest(apiBaseUrl, endpoint, options = {}) {
-  const baseUrl = validateCloudApiUrl(apiBaseUrl);
+  const baseUrl = String(apiBaseUrl || '').replace(/\/+$/, '');
   const target = `${baseUrl}${endpoint}`;
   const controller = new AbortController();
   const timeoutMs = Number(options.timeoutMs || 45000);
@@ -271,20 +376,68 @@ async function cloudApiRequest(apiBaseUrl, endpoint, options = {}) {
     try {
       json = text ? JSON.parse(text) : {};
     } catch {
-      throw new Error(`Cloud API trả về dữ liệu không hợp lệ (HTTP ${response.status}).`);
+      throw new Error(`Máy chủ API trả về dữ liệu không hợp lệ (HTTP ${response.status}).`);
     }
     if (!response.ok || json.ok === false || json.success === false) {
-      throw new Error(json.message || `Cloud API lỗi HTTP ${response.status}.`);
+      throw new Error(json.message || `Máy chủ API lỗi HTTP ${response.status}.`);
     }
     return json;
   } catch (error) {
     if (error && error.name === 'AbortError') {
-      throw new Error('Kết nối tới Cloud API quá thời gian chờ. Vui lòng thử lại.');
+      throw new Error('Kết nối quá thời gian chờ. Vui lòng thử lại.');
     }
     throw error;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function resolveRuntimeTarget(cfg) {
+  if (cfg.connectionMode === 'supabase_direct') {
+    const secret = await getSupabaseManager().readSupabaseSecret();
+    if (!secret || !secret.databaseUrl) {
+      throw new Error('Thiếu chuỗi kết nối Supabase đã lưu. Vui lòng mở lại Onboarding (Ctrl+Shift+O).');
+    }
+    const started = await getSupabaseManager().ensureEmbeddedServer(secret.databaseUrl, secret.customMasterKey);
+    return {
+      baseUrl: started.url,
+      headers: { 'X-Local-Bridge-Secret': started.localAuthToken }
+    };
+  }
+  if (cfg.connectionMode === 'cloud_api') {
+    return {
+      baseUrl: validateCloudApiUrl(cfg.apiBaseUrl),
+      headers: {}
+    };
+  }
+  throw new Error('Chế độ hiện tại không sử dụng Cloud RPC.');
+}
+
+async function resolveOnboardingTarget(payload = {}) {
+  const mode = String(payload.connectionMode || 'cloud_api');
+  if (mode === 'supabase_direct') {
+    let databaseUrl = String(payload.databaseUrl || '').trim();
+    let customMasterKey = String(payload.customMasterKey || '').trim();
+    if (!databaseUrl) {
+      const saved = await getSupabaseManager().readSupabaseSecret();
+      if (!saved) throw new Error('Vui lòng nhập chuỗi kết nối Supabase PostgreSQL.');
+      databaseUrl = saved.databaseUrl;
+      if (!customMasterKey) customMasterKey = saved.customMasterKey;
+    }
+    const started = await getSupabaseManager().ensureEmbeddedServer(databaseUrl, customMasterKey);
+    return {
+      mode: 'supabase_direct',
+      databaseUrl,
+      customMasterKey,
+      baseUrl: started.url,
+      headers: { 'X-Local-Bridge-Secret': started.localAuthToken }
+    };
+  }
+  return {
+    mode: 'cloud_api',
+    baseUrl: validateCloudApiUrl(payload.apiBaseUrl),
+    headers: {}
+  };
 }
 
 async function renderHtmlToPdfBuffer(htmlBuffer) {
@@ -341,11 +494,45 @@ function registerAppProtocol() {
   });
 }
 
+async function resolveStartUrl() {
+  const cfg = await ensureCloudConfigLoaded();
+  const hasSecret = getSupabaseManager().hasSupabaseSecret();
+  if (!isCloudConfigReady(cfg, { hasSupabaseSecret: hasSecret })) {
+    configuredGasUrl = '';
+    return `${DESKTOP_APP_ORIGIN}/onboarding.html`;
+  }
+  if (cfg.connectionMode === 'google_sheets') {
+    await getSupabaseManager().stopEmbeddedServer();
+    configuredGasUrl = cfg.gasWebAppUrl;
+    trustedGoogleusercontentUrl = null;
+    return cfg.gasWebAppUrl;
+  }
+  if (cfg.connectionMode === 'supabase_direct') {
+    try {
+      const secret = await getSupabaseManager().readSupabaseSecret();
+      if (!secret) return `${DESKTOP_APP_ORIGIN}/onboarding.html`;
+      await getSupabaseManager().ensureEmbeddedServer(secret.databaseUrl, secret.customMasterKey);
+      configuredGasUrl = '';
+      return `${DESKTOP_APP_ORIGIN}/index.html`;
+    } catch {
+      configuredGasUrl = '';
+      return `${DESKTOP_APP_ORIGIN}/onboarding.html`;
+    }
+  }
+  await getSupabaseManager().stopEmbeddedServer();
+  configuredGasUrl = '';
+  return `${DESKTOP_APP_ORIGIN}/index.html`;
+}
+
 function registerBridgeHandlers() {
   ipcMain.handle('quickapp:get-onboarding-info', async event => {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
-    return { mode: 'cloud', apiBaseUrl: cfg.apiBaseUrl };
+    return {
+      mode: cfg.connectionMode || 'cloud_api',
+      apiBaseUrl: cfg.apiBaseUrl,
+      backendOwnerEmail: cfg.gasBackendOwnerEmail || ''
+    };
   });
 
   ipcMain.handle('quickapp:get-device-fingerprint', async event => {
@@ -371,18 +558,87 @@ function registerBridgeHandlers() {
   ipcMain.handle('quickapp:read-tenant-profile', async event => {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
-    if (!isCloudConfigReady(cfg)) return null;
+    if (cfg.connectionMode === 'google_sheets') {
+      return readGasTenantProfile();
+    }
+    if (!isCloudConfigReady(cfg, { hasSupabaseSecret: getSupabaseManager().hasSupabaseSecret() })) {
+      return null;
+    }
     return {
       email: cfg.tenantEmail,
       tenantId: cfg.tenantId,
       tenantCode: cfg.tenantCode,
       companyName: cfg.companyName,
-      apiBaseUrl: cfg.apiBaseUrl
+      apiBaseUrl: cfg.apiBaseUrl,
+      connectionMode: cfg.connectionMode
     };
+  });
+
+  // Google Sheets OAuth provisioning handlers (for google_sheets mode)
+  ipcMain.handle('quickapp:authenticate-google', async event => {
+    assertTrustedSender(event);
+    const cfg = await ensureCloudConfigLoaded();
+    const clientId = String(cfg.gasOAuthClientId || '').trim();
+    if (!clientId) {
+      throw new Error('Chưa cấu hình Google OAuth Client ID (Desktop) trong màn hình Onboarding.');
+    }
+    if (googleProvisioningSession && googleProvisioningSession.expiresAt > Date.now()) {
+      return { email: googleProvisioningSession.email, idToken: googleProvisioningSession.idToken };
+    }
+    googleProvisioningSession = await authorizeGoogleAccount({
+      clientId,
+      openExternal: url => shell.openExternal(url)
+    });
+    return {
+      email: googleProvisioningSession.email,
+      idToken: googleProvisioningSession.idToken
+    };
+  });
+
+  ipcMain.handle('quickapp:create-tenant-spreadsheet', async event => {
+    assertTrustedSender(event);
+    if (!googleProvisioningSession || googleProvisioningSession.expiresAt <= Date.now()) {
+      throw new Error('Phiên Google OAuth đã hết hạn. Vui lòng kết nối lại Google.');
+    }
+    const cfg = await ensureCloudConfigLoaded();
+    const pending = await readPendingTenantProvisioning();
+    const matchingPending = pending &&
+      pending.email === googleProvisioningSession.email &&
+      pending.subject === googleProvisioningSession.subject
+      ? pending
+      : null;
+    return createTenantSpreadsheet({
+      accessToken: googleProvisioningSession.accessToken,
+      email: googleProvisioningSession.email,
+      subject: googleProvisioningSession.subject,
+      backendOwnerEmail: cfg.gasBackendOwnerEmail,
+      pendingFileId: matchingPending && matchingPending.spreadsheetId,
+      onCreated: async spreadsheetId => {
+        await writeJsonAtomically(getTenantProvisioningPath(), {
+          email: googleProvisioningSession.email,
+          subject: googleProvisioningSession.subject,
+          spreadsheetId
+        });
+      }
+    });
+  });
+
+  ipcMain.handle('quickapp:save-tenant-profile', async (event, profile) => {
+    assertTrustedSender(event);
+    const email = String(profile && profile.email || '').trim().toLowerCase();
+    const tenantId = String(profile && profile.tenantId || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[a-f0-9]{32}$/i.test(tenantId)) {
+      throw new Error('Hồ sơ doanh nghiệp do Apps Script trả về không hợp lệ.');
+    }
+    await writeJsonAtomically(getTenantProfilePath(), { email, tenantId });
+    await fs.rm(getTenantProvisioningPath(), { force: true });
+    googleProvisioningSession = null;
+    return { email, tenantId };
   });
 
   ipcMain.handle('xpods:open-onboarding', async event => {
     assertTrustedSender(event);
+    trustedGoogleusercontentUrl = null;
     if (mainWindow && !mainWindow.isDestroyed()) {
       await mainWindow.loadURL(`${DESKTOP_APP_ORIGIN}/onboarding.html`);
     }
@@ -398,13 +654,12 @@ function registerBridgeHandlers() {
     if (staticResult !== null) return staticResult;
 
     const cfg = await ensureCloudConfigLoaded();
-    if (!cfg.apiBaseUrl) {
-      throw new Error('Ứng dụng chưa cấu hình Cloud API Server. Vui lòng hoàn tất Onboarding.');
-    }
+    const target = await resolveRuntimeTarget(cfg);
 
-    const res = await cloudApiRequest(cfg.apiBaseUrl, `/api/rpc/${encodeURIComponent(cleanMethod)}`, {
+    const res = await cloudApiRequest(target.baseUrl, `/api/rpc/${encodeURIComponent(cleanMethod)}`, {
       method: 'POST',
       headers: {
+        ...target.headers,
         'X-Client-Id': cfg.clientId,
         'X-Tenant-Id': cfg.tenantId || '',
         'X-Tenant-Email': (meta && meta.tenantEmail) || cfg.tenantEmail || '',
@@ -419,13 +674,14 @@ function registerBridgeHandlers() {
   ipcMain.handle('xpods:download-cloud-file', async (event, { url, sessionToken }) => {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
-    if (!cfg.apiBaseUrl) throw new Error('Chưa cấu hình Cloud API Server.');
+    const target = await resolveRuntimeTarget(cfg);
     const cleanPath = String(url || '').trim();
     if (!/^\/api\/(?:files|backups)\//.test(cleanPath)) {
       throw new Error('Đường dẫn tải tệp không hợp lệ.');
     }
-    const response = await fetch(`${cfg.apiBaseUrl}${cleanPath}`, {
+    const response = await fetch(`${target.baseUrl}${cleanPath}`, {
       headers: {
+        ...target.headers,
         Authorization: `Bearer ${String(sessionToken || '')}`
       }
     });
@@ -459,10 +715,17 @@ function registerBridgeHandlers() {
   ipcMain.handle('xpods:onboarding-get-state', async event => {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
+    const bundled = getBundledConfig();
+    const hasSupabaseSecret = getSupabaseManager().hasSupabaseSecret();
     return {
       ...cfg,
-      defaultApiBaseUrl: getBundledConfig().defaultApiBaseUrl,
-      isReady: isCloudConfigReady(cfg)
+      hasSupabaseSecret,
+      defaultMode: bundled.defaultMode,
+      defaultApiBaseUrl: bundled.defaultApiBaseUrl,
+      defaultGasWebAppUrl: bundled.defaultGasWebAppUrl,
+      defaultGasOAuthClientId: bundled.defaultGasOAuthClientId,
+      defaultGasBackendOwnerEmail: bundled.defaultGasBackendOwnerEmail,
+      isReady: isCloudConfigReady(cfg, { hasSupabaseSecret })
     };
   });
 
@@ -473,12 +736,62 @@ function registerBridgeHandlers() {
     return { ...health, apiBaseUrl: normalizedUrl };
   });
 
-  ipcMain.handle('xpods:onboarding-lookup-tax', async (event, { apiBaseUrl, taxCode }) => {
+  ipcMain.handle('xpods:onboarding-test-supabase', async (event, { databaseUrl }) => {
     assertTrustedSender(event);
-    const normalizedUrl = validateCloudApiUrl(apiBaseUrl);
-    return cloudApiRequest(normalizedUrl, '/api/onboarding/lookup-tax', {
+    return getSupabaseManager().testDirectSupabaseConnection(databaseUrl);
+  });
+
+  ipcMain.handle('xpods:onboarding-test-gas', async (event, { webAppUrl }) => {
+    assertTrustedSender(event);
+    const normalized = validateConfiguredAppUrl(webAppUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(normalized, { method: 'GET', redirect: 'follow', signal: controller.signal });
+      if (!response.ok && response.status >= 400) {
+        throw new Error(`Google Apps Script phản hồi HTTP ${response.status}. Hãy kiểm tra quyền truy cập Web App (Anyone).`);
+      }
+      return { ok: true, status: response.status, webAppUrl: normalized };
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Kết nối Google Apps Script quá thời gian chờ.');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  ipcMain.handle('xpods:onboarding-save-gas', async (event, payload) => {
+    assertTrustedSender(event);
+    const gasWebAppUrl = validateConfiguredAppUrl(payload && payload.webAppUrl);
+    const gasOAuthClientId = String(payload && payload.googleOAuthClientId || '').trim();
+    const gasBackendOwnerEmail = String(payload && payload.backendOwnerEmail || '').trim().toLowerCase();
+
+    if (gasOAuthClientId && !/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(gasOAuthClientId)) {
+      throw new Error('Google OAuth Client ID (Desktop) không đúng định dạng.');
+    }
+    if (gasBackendOwnerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(gasBackendOwnerEmail)) {
+      throw new Error('Email tài khoản vận hành Apps Script không hợp lệ.');
+    }
+
+    await getSupabaseManager().stopEmbeddedServer();
+    await saveCloudConfig({
+      connectionMode: 'google_sheets',
+      gasWebAppUrl,
+      gasOAuthClientId,
+      gasBackendOwnerEmail
+    });
+    return { success: true, gasWebAppUrl };
+  });
+
+  ipcMain.handle('xpods:onboarding-lookup-tax', async (event, payload) => {
+    assertTrustedSender(event);
+    const target = await resolveOnboardingTarget(payload);
+    return cloudApiRequest(target.baseUrl, '/api/onboarding/lookup-tax', {
       method: 'POST',
-      body: { taxCode },
+      headers: target.headers,
+      body: { taxCode: payload && payload.taxCode },
       timeoutMs: 15000
     });
   });
@@ -486,58 +799,107 @@ function registerBridgeHandlers() {
   ipcMain.handle('xpods:onboarding-create-tenant', async (event, payload) => {
     assertTrustedSender(event);
     const current = await ensureCloudConfigLoaded();
-    const apiBaseUrl = validateCloudApiUrl(payload && payload.apiBaseUrl);
-    const result = await cloudApiRequest(apiBaseUrl, '/api/onboarding/create-tenant', {
+    const target = await resolveOnboardingTarget(payload);
+    const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/create-tenant', {
       method: 'POST',
-      headers: { 'X-Client-Id': current.clientId },
+      headers: { ...target.headers, 'X-Client-Id': current.clientId },
       body: payload,
       timeoutMs: 60000
     });
-    await saveCloudConfig({
-      apiBaseUrl,
-      tenantId: result.tenantId,
-      tenantCode: result.tenantCode,
-      tenantEmail: result.tenantEmail,
-      companyName: result.companyName
-    });
+    if (target.mode === 'supabase_direct') {
+      const parsed = validatePostgresUrl(target.databaseUrl);
+      await getSupabaseManager().writeSupabaseSecret({
+        databaseUrl: target.databaseUrl,
+        customMasterKey: target.customMasterKey
+      });
+      await saveCloudConfig({
+        connectionMode: 'supabase_direct',
+        supabaseHasUrl: true,
+        supabaseHostLabel: `${parsed.host}:${parsed.port}`,
+        apiBaseUrl: '',
+        tenantId: result.tenantId,
+        tenantCode: result.tenantCode,
+        tenantEmail: result.tenantEmail,
+        companyName: result.companyName
+      });
+    } else {
+      await getSupabaseManager().stopEmbeddedServer();
+      await saveCloudConfig({
+        connectionMode: 'cloud_api',
+        apiBaseUrl: target.baseUrl,
+        supabaseHasUrl: false,
+        supabaseHostLabel: '',
+        tenantId: result.tenantId,
+        tenantCode: result.tenantCode,
+        tenantEmail: result.tenantEmail,
+        companyName: result.companyName
+      });
+    }
     return result;
   });
 
   ipcMain.handle('xpods:onboarding-join-tenant', async (event, payload) => {
     assertTrustedSender(event);
     const current = await ensureCloudConfigLoaded();
-    const apiBaseUrl = validateCloudApiUrl(payload && payload.apiBaseUrl);
-    const result = await cloudApiRequest(apiBaseUrl, '/api/onboarding/join-tenant', {
+    const target = await resolveOnboardingTarget(payload);
+    const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/join-tenant', {
       method: 'POST',
-      headers: { 'X-Client-Id': current.clientId },
+      headers: { ...target.headers, 'X-Client-Id': current.clientId },
       body: payload,
       timeoutMs: 25000
     });
-    await saveCloudConfig({
-      apiBaseUrl,
-      tenantId: result.tenantId,
-      tenantCode: result.tenantCode,
-      tenantEmail: result.tenantEmail,
-      companyName: result.companyName
-    });
+    if (target.mode === 'supabase_direct') {
+      const parsed = validatePostgresUrl(target.databaseUrl);
+      await getSupabaseManager().writeSupabaseSecret({
+        databaseUrl: target.databaseUrl,
+        customMasterKey: target.customMasterKey
+      });
+      await saveCloudConfig({
+        connectionMode: 'supabase_direct',
+        supabaseHasUrl: true,
+        supabaseHostLabel: `${parsed.host}:${parsed.port}`,
+        apiBaseUrl: '',
+        tenantId: result.tenantId,
+        tenantCode: result.tenantCode,
+        tenantEmail: result.tenantEmail,
+        companyName: result.companyName
+      });
+    } else {
+      await getSupabaseManager().stopEmbeddedServer();
+      await saveCloudConfig({
+        connectionMode: 'cloud_api',
+        apiBaseUrl: target.baseUrl,
+        supabaseHasUrl: false,
+        supabaseHostLabel: '',
+        tenantId: result.tenantId,
+        tenantCode: result.tenantCode,
+        tenantEmail: result.tenantEmail,
+        companyName: result.companyName
+      });
+    }
     return result;
   });
 
   ipcMain.handle('xpods:onboarding-launch-app', async event => {
     assertTrustedSender(event);
-    const cfg = await ensureCloudConfigLoaded();
-    if (!isCloudConfigReady(cfg)) {
-      throw new Error('Vui lòng hoàn tất thiết lập kết nối doanh nghiệp trước khi vào ứng dụng.');
+    const startUrl = await resolveStartUrl();
+    if (startUrl === `${DESKTOP_APP_ORIGIN}/onboarding.html`) {
+      throw new Error('Vui lòng hoàn tất cấu hình kết nối trước khi vào ứng dụng.');
     }
     if (mainWindow && !mainWindow.isDestroyed()) {
-      await mainWindow.loadURL(`${DESKTOP_APP_ORIGIN}/index.html`);
+      await mainWindow.loadURL(startUrl);
     }
     return true;
   });
 
   ipcMain.handle('xpods:onboarding-reset-config', async event => {
     assertTrustedSender(event);
+    await getSupabaseManager().stopEmbeddedServer();
+    await getSupabaseManager().clearSupabaseSecret();
     await saveCloudConfig({
+      connectionMode: '',
+      supabaseHasUrl: false,
+      supabaseHostLabel: '',
       tenantId: '',
       tenantCode: '',
       tenantEmail: '',
@@ -553,9 +915,10 @@ function installMenu() {
       label: 'Hệ thống',
       submenu: [
         {
-          label: 'Thiết lập Cloud / Đổi doanh nghiệp',
+          label: 'Thiết lập kết nối / Đổi chế độ (Onboarding)',
           accelerator: 'CmdOrCtrl+Shift+O',
           click: () => {
+            trustedGoogleusercontentUrl = null;
             if (mainWindow && !mainWindow.isDestroyed()) {
               mainWindow.loadURL(`${DESKTOP_APP_ORIGIN}/onboarding.html`);
             }
@@ -616,7 +979,7 @@ function createWindow(startUrl) {
   });
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!isAllowedAppNavigation(targetUrl, '', null)) {
+    if (!isAllowedAppNavigation(targetUrl, configuredGasUrl, trustedGoogleusercontentUrl)) {
       event.preventDefault();
     }
   });
@@ -626,10 +989,17 @@ function createWindow(startUrl) {
       event.preventDefault();
       return;
     }
-    const approval = approveAppRedirect(targetUrl, mainWindow.webContents.getURL(), '', null);
+    const approval = approveAppRedirect(
+      targetUrl,
+      mainWindow.webContents.getURL(),
+      configuredGasUrl,
+      trustedGoogleusercontentUrl
+    );
     if (!approval.allowed) {
       event.preventDefault();
+      return;
     }
+    trustedGoogleusercontentUrl = approval.trustedGoogleusercontentUrl;
   });
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
@@ -641,7 +1011,7 @@ function createWindow(startUrl) {
 
   mainWindow.loadURL(startUrl).catch(error => {
     console.error('Unable to load xPods-miniERP desktop shell:', error);
-    dialog.showErrorBox('xPods-miniERP', 'Không thể khởi chạy giao diện xPods-miniERP. Hãy kiểm tra bản dựng dist-desktop/renderer.');
+    dialog.showErrorBox('xPods-miniERP', 'Không thể mở ứng dụng xPods-miniERP. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
     app.quit();
   });
 }
@@ -654,10 +1024,7 @@ app.whenReady().then(async () => {
     registerAppProtocol();
     installMenu();
     registerBridgeHandlers();
-    const cfg = await ensureCloudConfigLoaded();
-    const startUrl = isCloudConfigReady(cfg)
-      ? `${DESKTOP_APP_ORIGIN}/index.html`
-      : `${DESKTOP_APP_ORIGIN}/onboarding.html`;
+    const startUrl = await resolveStartUrl();
     createWindow(startUrl);
   } catch (error) {
     dialog.showErrorBox('xPods-miniERP lỗi khởi tạo', error.message || String(error));
@@ -667,11 +1034,14 @@ app.whenReady().then(async () => {
 
 app.on('activate', async () => {
   if (!mainWindow) {
-    const cfg = await ensureCloudConfigLoaded();
-    const startUrl = isCloudConfigReady(cfg)
-      ? `${DESKTOP_APP_ORIGIN}/index.html`
-      : `${DESKTOP_APP_ORIGIN}/onboarding.html`;
+    const startUrl = await resolveStartUrl();
     createWindow(startUrl);
+  }
+});
+
+app.on('before-quit', () => {
+  if (supabaseManager) {
+    supabaseManager.stopEmbeddedServer().catch(() => {});
   }
 });
 

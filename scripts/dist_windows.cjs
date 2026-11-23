@@ -17,9 +17,12 @@ async function run() {
 
   try {
     const useDir = process.argv.includes('--dir');
+    const outArg = process.argv.find(arg => arg.startsWith('--out='));
+    const outputDir = outArg ? outArg.slice('--out='.length) : undefined;
     await build({
       projectDir,
-      targets: Platform.WINDOWS.createTarget(useDir ? 'dir' : 'nsis')
+      targets: Platform.WINDOWS.createTarget(useDir ? 'dir' : 'nsis'),
+      ...(outputDir ? { config: { directories: { output: outputDir } } } : {})
     });
   } finally {
     await fs.rm(generatedConfigPath, { force: true });

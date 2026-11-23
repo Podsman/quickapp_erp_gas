@@ -30,14 +30,22 @@ function isAllowedExternalUrl(rawUrl, extraHosts = []) {
   return allowed.includes(host);
 }
 
+function resolveUnpackedPath(targetPath) {
+  const str = String(targetPath || '');
+  if (!str.includes('app.asar')) return str;
+  const unpacked = str.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+  return fs.existsSync(unpacked) ? unpacked : str;
+}
+
 class GasHostPool {
   constructor(options = {}) {
     this.storage = options.storage;
     if (!this.storage) {
       throw new Error('GasHostPool requires a storage driver.');
     }
-    this.rootDir = options.rootDir || path.resolve(__dirname, '..', '..');
-    this.partialsDir = options.partialsDir || this.rootDir;
+    this.rootDir = resolveUnpackedPath(options.rootDir || path.resolve(__dirname, '..', '..'));
+    const defaultPartials = resolveUnpackedPath(path.join(this.rootDir, 'dist-desktop', 'renderer', 'partials'));
+    this.partialsDir = resolveUnpackedPath(options.partialsDir || (fs.existsSync(defaultPartials) ? defaultPartials : this.rootDir));
     this.gsFiles = options.gsFiles || fs.readdirSync(this.rootDir)
       .filter(f => f.endsWith('.gs'))
       .sort()
@@ -68,7 +76,8 @@ class GasHostPool {
       const signal = new Int32Array(signalBuffer);
       const { port1, port2 } = new MessageChannel();
 
-      const worker = new Worker(path.join(__dirname, 'gas-worker.cjs'), {
+      const workerPath = resolveUnpackedPath(path.join(__dirname, 'gas-worker.cjs'));
+      const worker = new Worker(workerPath, {
         workerData: {
           gsFiles: this.gsFiles,
           partialsDir: this.partialsDir,

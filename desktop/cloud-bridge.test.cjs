@@ -4,19 +4,60 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
+  deriveSharedSupabaseMasterKey,
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
   validateCloudApiUrl,
+  validatePostgresUrl,
   writeCloudConfigAtomically
 } = require('./cloud-config.cjs');
+const { createSupabaseDirectManager } = require('./supabase-direct.cjs');
 const { createRunProxy } = require('./cloud-bridge.js');
 const { buildDesktop, LAZY_PARTIAL_FILES } = require('../scripts/build_desktop.cjs');
+const { MemoryStorageDriver } = require('../server/storage/memory-driver.cjs');
 
-test('cloud-config validates API URLs and persists tenant config atomically', async () => {
+test('cloud-config validates all 3 modes (supabase_direct, google_sheets, cloud_api) and Postgres URLs', async () => {
   assert.equal(validateCloudApiUrl('https://erp.example.com/'), 'https://erp.example.com');
   assert.equal(validateCloudApiUrl('http://127.0.0.1:8080/'), 'http://127.0.0.1:8080');
   assert.throws(() => validateCloudApiUrl('ftp://erp.example.com'), /https:\/\/ hoặc http:\/\//);
+
+  const sessionPooler = validatePostgresUrl('postgresql://postgres.abc:pass123@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres');
+  assert.equal(sessionPooler.port, '5432');
+  assert.equal(sessionPooler.isSupabaseTransactionPooler, false);
+  assert.equal(sessionPooler.isSupabaseDirectIpv6, false);
+
+  const txPooler = validatePostgresUrl('postgresql://postgres.abc:pass123@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres');
+  assert.equal(txPooler.isSupabaseTransactionPooler, true);
+
+  const directIpv6 = validatePostgresUrl('postgresql://postgres:pass123@db.abcdef.supabase.co:5432/postgres');
+  assert.equal(directIpv6.isSupabaseDirectIpv6, true);
+
+  assert.throws(() => validatePostgresUrl('https://not-postgres.example.com'), /postgresql:\/\/ hoặc postgres:\/\//);
+
+  // Key derivation is deterministic across machines for the same DB
+  const k1 = deriveSharedSupabaseMasterKey('postgresql://postgres.abc:passA@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres');
+  const k2 = deriveSharedSupabaseMasterKey('postgresql://postgres.abc:passB@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres');
+  assert.equal(k1, k2);
+
+  // Check readiness for all 3 modes
+  assert.equal(isCloudConfigReady(normalizeCloudConfig({
+    connectionMode: 'supabase_direct',
+    supabaseHasUrl: true,
+    tenantId: '0123456789abcdef0123456789abcdef',
+    tenantEmail: 'boss@example.com'
+  }), { hasSupabaseSecret: true }), true);
+  assert.equal(isCloudConfigReady(normalizeCloudConfig({
+    connectionMode: 'supabase_direct',
+    supabaseHasUrl: true,
+    tenantId: '0123456789abcdef0123456789abcdef',
+    tenantEmail: 'boss@example.com'
+  }), { hasSupabaseSecret: false }), false);
+
+  assert.equal(isCloudConfigReady(normalizeCloudConfig({
+    connectionMode: 'google_sheets',
+    gasWebAppUrl: 'https://script.google.com/macros/s/Deploy123/exec'
+  })), true);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xpods-cfg-'));
   const cfgPath = path.join(tmpDir, 'cloud-config.json');
@@ -26,6 +67,7 @@ test('cloud-config validates API URLs and persists tenant config atomically', as
     assert.match(empty.clientId, /^CLT-[a-f0-9]{32}$/);
 
     const saved = await writeCloudConfigAtomically(cfgPath, {
+      connectionMode: 'cloud_api',
       apiBaseUrl: 'https://cloud.xpods.test/',
       tenantId: '0123456789abcdef0123456789abcdef',
       tenantCode: 'xpm-ab12cd',
@@ -40,6 +82,59 @@ test('cloud-config validates API URLs and persists tenant config atomically', as
     const reloaded = readCloudConfigSync(cfgPath);
     assert.deepEqual(reloaded, saved);
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('supabase-direct manager encrypts credentials and protects embedded loopback server with local bridge secret', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xpods-sb-'));
+  const mockCrypto = {
+    isAvailable: () => true,
+    encrypt: str => Buffer.from('ENC:' + Buffer.from(str, 'utf8').toString('base64'), 'utf8'),
+    decrypt: buf => {
+      const s = buf.toString('utf8');
+      assert.ok(s.startsWith('ENC:'));
+      return Buffer.from(s.slice(4), 'base64').toString('utf8');
+    }
+  };
+
+  const sharedMemory = new MemoryStorageDriver();
+  const manager = createSupabaseDirectManager({
+    userDataDir: tmpDir,
+    cryptoBackend: mockCrypto,
+    storageFactory: () => sharedMemory
+  });
+
+  try {
+    const dbUrl6543 = 'postgresql://postgres.demo:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres';
+    await manager.writeSupabaseSecret({ databaseUrl: dbUrl6543, customMasterKey: '' });
+    assert.equal(manager.hasSupabaseSecret(), true);
+    const rawDisk = fs.readFileSync(path.join(tmpDir, 'supabase-secret.enc'), 'utf8');
+    assert.equal(rawDisk.includes('secret'), false);
+
+    const readBack = await manager.readSupabaseSecret();
+    assert.equal(readBack.databaseUrl, dbUrl6543);
+
+    const testConn = await manager.testDirectSupabaseConnection(dbUrl6543);
+    assert.equal(testConn.ok, true);
+    assert.match(testConn.warning, /6543/);
+
+    const embedded = await manager.ensureEmbeddedServer(dbUrl6543, '');
+    assert.match(embedded.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+    // Reject missing local bridge secret
+    const unauth = await fetch(`${embedded.url}/api/health`);
+    assert.equal(unauth.status, 401);
+
+    // Accept valid local bridge secret
+    const authed = await fetch(`${embedded.url}/api/health`, {
+      headers: { 'X-Local-Bridge-Secret': embedded.localAuthToken }
+    });
+    assert.equal(authed.status, 200);
+    assert.equal((await authed.json()).ok, true);
+  } finally {
+    await manager.stopEmbeddedServer();
+    await sharedMemory.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -82,7 +177,7 @@ test('cloud-bridge createRunProxy forwards chained GAS calls and avoids thenable
   }
 });
 
-test('buildDesktop emits index.html with cloud-bridge.js and all lazy partials', async () => {
+test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-option onboarding UI', async () => {
   const res = await buildDesktop();
   const indexPath = path.join(res.outDir, 'index.html');
   assert.ok(fs.existsSync(indexPath));
@@ -98,4 +193,9 @@ test('buildDesktop emits index.html with cloud-bridge.js and all lazy partials',
   for (const partial of LAZY_PARTIAL_FILES) {
     assert.ok(fs.existsSync(path.join(res.partialsDir, partial)), `Missing partial ${partial}`);
   }
+
+  const onboardingHtml = fs.readFileSync(path.join(__dirname, 'onboarding.html'), 'utf8');
+  assert.ok(onboardingHtml.includes('data-conn="supabase_direct"'));
+  assert.ok(onboardingHtml.includes('data-conn="google_sheets"'));
+  assert.ok(onboardingHtml.includes('data-conn="cloud_api"'));
 });

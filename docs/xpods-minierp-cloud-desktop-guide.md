@@ -1,91 +1,71 @@
-# Hướng dẫn triển khai xPods-miniERP Desktop Cloud (Supabase PostgreSQL, không Google Sheets)
+# Hướng dẫn cài đặt & sử dụng xPods-miniERP Desktop (3 chế độ kết nối)
 
-Tài liệu này hướng dẫn cài đặt **Cloud API Server** kết nối **Supabase PostgreSQL**, đóng gói **1 bộ cài đặt Desktop Windows (`.exe`)**, và thiết lập lần đầu trên nhiều máy tính thông qua **Onboarding Wizard**.
+Ứng dụng **xPods-miniERP** được đóng gói thành bộ cài Windows duy nhất (`xPods-miniERP-Setup-<version>.exe`). Ở lần mở đầu tiên, màn hình **Onboarding Wizard** cho phép bạn chọn **1 trong 3 phương thức lưu trữ dữ liệu** tùy theo nhu cầu và ngân sách:
 
----
+| Tùy chọn | Chi phí hạ tầng | Phù hợp với | Yêu cầu điền khi Onboarding |
+| --- | --- | --- | --- |
+| **1. ⚡ Trực tiếp Supabase** | **0đ server** | Cửa hàng / công ty muốn nhiều máy dùng chung DB PostgreSQL nhanh, không thuê Render/VPS | Chuỗi kết nối **Session pooler (cổng 5432)** của Supabase |
+| **2. 📊 Google Sheets** | **0đ hạ tầng** | Doanh nghiệp đang quen Google Sheets / Google Apps Script | URL Web App Apps Script (`/exec`) *(+ OAuth nếu dùng multi-tenant)* |
+| **3. ☁️ Cloud API Server** | Phí server (VPS / Cloud Run / Render) | Bán thương mại SaaS nhiều khách hàng, phân quyền RBAC chặt chẽ | Địa chỉ URL Cloud API Server (`https://...`) |
 
-## 1. Kiến trúc tổng quan
-
-- **App Desktop (`xPods-miniERP-Setup-<version>.exe`)**: Đóng gói toàn bộ giao diện ERP (`dist-desktop/renderer/`) và trình hướng dẫn **Onboarding Wizard** (`desktop/onboarding.html`). Không phụ thuộc Google Sheets hay Google Apps Script.
-- **Cloud API Server (`server/index.cjs`)**: Chạy toàn bộ nghiệp vụ ERP (`*.gs`) trên Node.js Worker Thread với phân quyền RBAC tập trung, khóa đồng thời (`pg_advisory_lock`), mã hóa AES-256-GCM cho bí mật cấu hình (mật khẩu HĐĐT, POS PIN, 2FA TOTP) và xuất hợp đồng/sao lưu.
-- **Supabase PostgreSQL**: Lưu dữ liệu toàn bộ doanh nghiệp (`erp_tenants`, `erp_sheets`, `erp_properties`, `erp_cache`, `erp_files`, `erp_backups`) để nhiều máy POS, Kho, Kế toán truy cập chung theo thời gian thực.
-
----
-
-## 2. Chuẩn bị cơ sở dữ liệu Supabase
-
-1. Tạo một project mới trên [Supabase](https://supabase.com/).
-2. Vào **Project Settings → Database → Connection string** và lấy chuỗi **Session Pooler** hoặc **Transaction Pooler** (`postgresql://postgres.<ref>:<password>@...pooler.supabase.com:6543/postgres`).
-3. *(Tùy chọn)* Bạn có thể chạy trước file SQL [server/migrations/001_init.sql](file:///c:/Users/Admin/Documents/xPods-mini-erp/server/migrations/001_init.sql) trong Supabase **SQL Editor**, hoặc để Cloud API Server tự động khởi tạo bảng khi khởi động lần đầu.
+> Có thể bấm `Ctrl+Shift+O` bất kỳ lúc nào (hoặc vào menu **Hệ thống → Thiết lập kết nối / Đổi chế độ**) để mở lại màn hình Onboarding.
 
 ---
 
-## 3. Chạy hoặc Deploy Cloud API Server
+## Tùy chọn 1: Trực tiếp Supabase PostgreSQL (Khuyên dùng 0đ server)
 
-### Chạy thử cục bộ (Local / VPS)
+1. Tạo project tại [Supabase](https://supabase.com/) (nên chọn region **Singapore**).
+2. Bấm **Connect** → chọn tab **Direct** → chọn Method là **Session pooler** (cổng **5432**) → copy chuỗi URI và thay `[YOUR-PASSWORD]` bằng mật khẩu database.
+3. Mở app `xPods-miniERP`, chọn **⚡ Trực tiếp Supabase**, dán chuỗi URI rồi bấm **Kiểm tra Supabase** (app tự động khởi tạo schema [001_init.sql](file:///c:/Users/Admin/Documents/xPods-mini-erp/server/migrations/001_init.sql)).
+4. **Máy đầu tiên**: chọn **Tạo doanh nghiệp mới**, điền thông tin công ty (có nút **Tra cứu MST**), chi nhánh/kho đầu tiên, tài khoản Admin, mã mời máy trạm (tùy chọn), rồi lưu lại **Mã doanh nghiệp (`XPM-XXXXXX`)**.
+5. **Máy thứ 2..N (POS / Kho / Kế toán)**: mở app, chọn **⚡ Trực tiếp Supabase**, dán cùng chuỗi Session pooler 5432, chọn **Tham gia doanh nghiệp đã có**, nhập **Mã doanh nghiệp** hoặc **Email công ty** (+ mã mời nếu có) → dùng chung dữ liệu ngay.
+
+*(Chuỗi kết nối Supabase được mã hóa bằng Windows DPAPI tại `%APPDATA%\xPods-miniERP\supabase-secret.enc`, không lưu dạng chữ rõ).*
+
+---
+
+## Tùy chọn 2: Google Sheets / Apps Script
+
+1. Triển khai dự án Apps Script dưới dạng Web App (`Execute as: Me`) để lấy link `/exec`.
+2. Trên app `xPods-miniERP`, chọn **📊 Google Sheets**, dán URL `/exec`, bấm **Kiểm tra URL** → **Lưu & Mở Google Sheets ERP**.
+3. Nếu dùng chế độ **Multi-Tenant Google Drive** (mỗi doanh nghiệp tự tạo 1 Google Sheet riêng trong Drive), mở phần **Cấu hình Multi-Tenant Google Drive (tùy chọn)** để điền thêm **Google OAuth Client ID (Desktop app)** và **Email tài khoản vận hành Apps Script**.
+
+---
+
+## Tùy chọn 3: Cloud API Server + Supabase PostgreSQL
+
+Phù hợp khi bạn muốn tách hoàn toàn chuỗi kết nối Database khỏi máy trạm của nhân viên.
+
+### Triển khai Cloud API Server
+- Chạy cục bộ / VPS / Docker bằng [server/Dockerfile](file:///c:/Users/Admin/Documents/xPods-mini-erp/server/Dockerfile) hoặc deploy lên Render / Railway / Google Cloud Run.
+- Cấu hình các biến môi trường theo [server/.env.example](file:///c:/Users/Admin/Documents/xPods-mini-erp/server/.env.example):
+  - `DATABASE_URL`: Chuỗi **Session pooler (cổng 5432)** của Supabase.
+  - `CLOUD_MASTER_KEY`: Chuỗi ngẫu nhiên ít nhất 32 ký tự.
+  - `GAS_WORKER_POOL_SIZE`: Nên đặt `1` nếu chạy trên gói 512 MB RAM (như Render Starter/Free), hoặc `2`–`4` trên VPS >= 2 GB RAM.
+- Mở `<URL-Server>/api/health` thấy `{"ok":true,"mode":"cloud","dbConnected":true}` là hoàn tất.
+
+### Kết nối từ App Desktop
+- Trên app `xPods-miniERP`, chọn **☁️ Cloud API Server**, nhập địa chỉ server (`https://...`), rồi thực hiện **Tạo doanh nghiệp mới** (máy 1) hoặc **Tham gia doanh nghiệp đã có** (máy 2..N).
+
+---
+
+## Đóng gói bộ cài đặt Windows (`.exe`)
+
+Từ thư mục gốc dự án:
 
 ```powershell
 npm install
-copy server\.env.example .env
-# Mở .env điền DATABASE_URL (Supabase) và CLOUD_MASTER_KEY (chuỗi bí mật >= 32 ký tự)
-npm run server
-```
 
-Kiểm tra server hoạt động bằng cách mở trình duyệt hoặc gọi `GET http://127.0.0.1:8080/api/health` → trả về `{"ok":true,"mode":"cloud","dbConnected":true}`.
-
-### Deploy bằng Docker (Cloud Run / Railway / Render / VPS)
-
-Dự án đã có sẵn [server/Dockerfile](file:///c:/Users/Admin/Documents/xPods-mini-erp/server/Dockerfile):
-
-```bash
-docker build -f server/Dockerfile -t xpods-minierp-cloud .
-docker run -d -p 8080:8080 \
-  -e DATABASE_URL="postgresql://postgres.<ref>:<password>@...pooler.supabase.com:6543/postgres" \
-  -e CLOUD_MASTER_KEY="chuoi-bi-mat-it-nhat-32-ky-tu" \
-  --name xpods-cloud xpods-minierp-cloud
-```
-
----
-
-## 4. Đóng gói App Desktop thành 1 file `.exe`
-
-Trên máy Windows build:
-
-```powershell
-npm install
-
-# (Tùy chọn) Tải sẵn các thư viện JS/CSS CDN về nội bộ app:
+# (Tùy chọn) Tải sẵn các thư viện JS/CSS CDN vào app để chạy ổn định không phụ thuộc CDN
 npm run fetch:vendor
 
-# (Tùy chọn) Điền sẵn địa chỉ Cloud API Server mặc định cho người dùng cuối,
-# hoặc bỏ qua bước này để người dùng tự nhập địa chỉ Cloud trong màn hình Onboarding:
-$env:XPODS_MINIERP_CLOUD_API_URL = "https://erp-api.congty.vn"
-
-# Biên dịch giao diện và đóng gói file cài đặt NSIS Windows:
+# Đóng gói thành 1 file cài đặt Windows duy nhất trong thư mục release/
 npm run dist:windows
 ```
 
-Bộ cài đầu ra nằm tại `release/xPods-miniERP-Setup-<version>.exe`.
-
----
-
-## 5. Hướng dẫn Onboarding nhiều máy dùng chung
-
-### Máy đầu tiên (Quản trị viên — Tạo doanh nghiệp mới)
-
-1. Cài đặt và mở `xPods-miniERP`. Ứng dụng tự mở màn hình **Onboarding Wizard**.
-2. **Bước 1**: Nhập **Địa chỉ Cloud API Server** (nếu chưa điền sẵn lúc build) → bấm **Kiểm tra kết nối** → chọn **Thiết lập doanh nghiệp mới**.
-3. **Bước 2**: Nhập **Mã số thuế** (có nút **Tra cứu MST** tự điền Tên & Địa chỉ), **Email quản lý doanh nghiệp**, chế độ kế toán (`TT200`/`TT133`), thuế suất GTGT và năm tài chính.
-4. **Bước 3**: Khai báo **Chi nhánh & Kho hàng đầu tiên** (`Dept`, `Warehouse`, `Site`, khu vực giá `HN`/`HCM`).
-5. **Bước 4**: Tạo **Tài khoản Admin & Mật khẩu**, đặt **Mã mời máy trạm (Join Code)** (tùy chọn), nhập **License Key `xpods.vn`** (hoặc bỏ trống để tự kích hoạt dùng thử 30 ngày), chọn **Mở sổ mới từ 0** (tự khởi tạo 14 TK TT200, VAT chuyển kỳ và Snapshot đầu tiên).
-6. **Bước 5**: Lưu lại **Mã doanh nghiệp (`XPM-XXXXXX`)** và **Email doanh nghiệp** hiển thị trên màn hình hoàn tất → bấm **Vào hệ thống xPods-miniERP** để đăng nhập.
-7. Vào mục **Quản lý nhân sự** tạo tài khoản cho thu ngân, thủ kho, kế toán.
-
-### Máy thứ 2, 3, ... (POS / Kho / Kế toán — Tham gia doanh nghiệp đã có)
-
-1. Cài đặt và mở `xPods-miniERP` trên máy trạm.
-2. **Bước 1**: Nhập **Địa chỉ Cloud API Server** → chọn **Tham gia doanh nghiệp đã có**.
-3. **Bước 2**: Nhập **Mã doanh nghiệp (`XPM-...`)** hoặc **Email doanh nghiệp** + **Mã mời máy trạm** (nếu có) → bấm **Kết nối doanh nghiệp** → bấm **Vào hệ thống xPods-miniERP**.
-4. Đăng nhập bằng tài khoản nhân viên do Quản trị viên đã cấp; mọi dữ liệu tồn kho, đơn hàng, hóa đơn, báo cáo đều dùng chung trực tiếp trên Cloud PostgreSQL.
-
-> **Mẹo:** Bất cứ lúc nào cần đổi máy chủ Cloud hoặc chuyển sang doanh nghiệp khác, có thể bấm **"Cấu hình Cloud / Đổi doanh nghiệp"** ngay ở màn hình đăng nhập hoặc nhấn tổ hợp phím `Ctrl+Shift+O`.
+Nếu muốn đóng gói sẵn giá trị mặc định (tùy chọn, người dùng vẫn đổi được trong Onboarding):
+```powershell
+$env:XPODS_MINIERP_DEFAULT_MODE = "supabase_direct" # hoặc google_sheets / cloud_api
+$env:XPODS_MINIERP_CLOUD_API_URL = "https://api.congty.vn"
+npm run dist:windows
+```

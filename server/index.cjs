@@ -133,7 +133,7 @@ function extractBearerToken(req) {
   return String(req.headers['x-session-token'] || '').trim();
 }
 
-function createCloudServer({ storage, host, version = '1.0.0' }) {
+function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = '' }) {
   let globalReadyPromise = null;
   const ensureReady = () => {
     if (!globalReadyPromise) {
@@ -147,6 +147,20 @@ function createCloudServer({ storage, host, version = '1.0.0' }) {
 
   const server = http.createServer(async (req, res) => {
     try {
+      if (localAuthToken) {
+        const provided = String(req.headers['x-local-bridge-secret'] || '');
+        const expectedBuf = Buffer.from(String(localAuthToken), 'utf8');
+        const providedBuf = Buffer.from(provided, 'utf8');
+        if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+          sendJson(res, 401, {
+            ok: false,
+            success: false,
+            code: 'UNAUTHORIZED_LOCAL_BRIDGE',
+            message: 'Missing or invalid local bridge secret.'
+          });
+          return;
+        }
+      }
       const reqUrl = new URL(req.url, 'http://127.0.0.1');
       const pathname = reqUrl.pathname;
 
@@ -481,12 +495,18 @@ async function startCloudServer(options = {}) {
   const host = options.host || new GasHostPool({
     storage,
     rootDir,
-    extraAllowedHosts: extraHosts
+    extraAllowedHosts: extraHosts,
+    poolSize: options.poolSize
   });
   await host.start();
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  const server = createCloudServer({ storage, host, version: pkg.version || '1.0.0' });
+  const server = createCloudServer({
+    storage,
+    host,
+    version: pkg.version || '1.0.0',
+    localAuthToken: options.localAuthToken || ''
+  });
   const port = options.port !== undefined ? Number(options.port) : Number(process.env.PORT || 8080);
   const listenHost = options.listenHost || process.env.HOST || '0.0.0.0';
 
