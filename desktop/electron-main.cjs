@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fsSync = require('node:fs');
@@ -38,6 +38,7 @@ const { createSupabaseDirectManager } = require('./supabase-direct.cjs');
 const {
   CLOCK_ROLLBACK_TOLERANCE_MS,
   createTrialGuard,
+  enforceFreshInstallResetIfNeeded,
   formatHardwareWebId
 } = require('./trial-guard.cjs');
 
@@ -1205,6 +1206,16 @@ app.whenReady().then(async () => {
       throw new Error('Thiếu giao diện đã biên dịch (dist-desktop/renderer/index.html). Vui lòng chạy `npm run build:desktop` trước.');
     }
     registerAppProtocol();
+    const installReset = await enforceFreshInstallResetIfNeeded({
+      userDataDir: app.getPath('userData'),
+      resourcesPath: process.resourcesPath || '',
+      clearSessionStorage: () => session.defaultSession.clearStorageData({
+        storages: ['localstorage', 'indexdb', 'cookies', 'cachestorage']
+      })
+    });
+    if (installReset && installReset.reset) {
+      cloudConfig = null;
+    }
     installMenu();
     registerBridgeHandlers();
     const startUrl = await resolveStartUrl();

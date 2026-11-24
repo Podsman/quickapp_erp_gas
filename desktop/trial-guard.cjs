@@ -1,5 +1,7 @@
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
 const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
@@ -423,11 +425,65 @@ function createTrialGuard(options = {}) {
   };
 }
 
+async function enforceFreshInstallResetIfNeeded({ userDataDir, resourcesPath, clearSessionStorage } = {}) {
+  if (!userDataDir || !resourcesPath) {
+    return { reset: false, reason: 'missing_paths' };
+  }
+  const markerPath = path.join(resourcesPath, 'install-marker.txt');
+  let markerStat;
+  let markerContent = '';
+  try {
+    markerStat = await fsp.stat(markerPath);
+    markerContent = await fsp.readFile(markerPath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { reset: false, reason: 'no_marker' };
+    }
+    throw err;
+  }
+
+  const installSignature = crypto
+    .createHash('sha256')
+    .update(`${String(markerContent || '').trim()}:${Math.round(markerStat.mtimeMs)}`, 'utf8')
+    .digest('hex');
+
+  const statePath = path.join(userDataDir, 'install-state.json');
+  try {
+    const existingRaw = await fsp.readFile(statePath, 'utf8');
+    const existing = JSON.parse(existingRaw);
+    if (existing && existing.installSignature === installSignature) {
+      return { reset: false, installSignature };
+    }
+  } catch (_) {}
+
+  const filesToDelete = [
+    'cloud-config.json',
+    'supabase-secret.enc',
+    'tenant-profile.json',
+    'tenant-provisioning.json',
+    'activation-cache.enc'
+  ];
+  await fsp.mkdir(userDataDir, { recursive: true });
+  await Promise.all(filesToDelete.map(name => fsp.rm(path.join(userDataDir, name), { force: true })));
+
+  if (typeof clearSessionStorage === 'function') {
+    await clearSessionStorage();
+  }
+
+  await fsp.writeFile(
+    statePath,
+    JSON.stringify({ installSignature, appliedAt: new Date().toISOString() }),
+    'utf8'
+  );
+  return { reset: true, installSignature };
+}
+
 module.exports = {
   TRIAL_AUTHORITY_URL,
   TRIAL_DURATION_MS,
   CLOCK_ROLLBACK_TOLERANCE_MS,
   TRIAL_OFFLINE_GRACE_MS,
   createTrialGuard,
+  enforceFreshInstallResetIfNeeded,
   formatHardwareWebId
 };

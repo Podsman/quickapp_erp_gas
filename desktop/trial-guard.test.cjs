@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -8,6 +9,7 @@ const {
   TRIAL_DURATION_MS,
   TRIAL_OFFLINE_GRACE_MS,
   createTrialGuard,
+  enforceFreshInstallResetIfNeeded,
   formatHardwareWebId
 } = require('./trial-guard.cjs');
 
@@ -340,13 +342,67 @@ test('paid activation is persisted in Registry ledger across reinstalls', async 
   assert.equal(restored.daysRemaining, 365);
 });
 
-test('NSIS installer removes local DB bindings on install/uninstall while preserving HKCU trial registry', () => {
+test('NSIS installer switches to current-user AppData, clears local DB bindings, writes install-marker, and preserves HKCU trial registry', () => {
   const nsh = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8');
   assert.match(nsh, /!macro customInstall/);
   assert.match(nsh, /!macro customUnInstall/);
+  assert.match(nsh, /SetShellVarContext current/);
+  assert.match(nsh, /\$\{if\} \$installMode == "all"/);
+  assert.match(nsh, /SetShellVarContext all/);
+  assert.match(nsh, /install-marker\.txt/);
   assert.match(nsh, /cloud-config\.json/);
   assert.match(nsh, /supabase-secret\.enc/);
   assert.match(nsh, /tenant-profile\.json/);
   assert.match(nsh, /activation-cache\.enc/);
   assert.doesNotMatch(nsh, /DeleteRegKey.*xPods ERP Dynamic/i);
+});
+
+test('enforceFreshInstallResetIfNeeded wipes old DB bindings once per reinstall marker and preserves normal restarts', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xpods-install-reset-'));
+  const userDataDir = path.join(tmpDir, 'userData');
+  const resourcesPath = path.join(tmpDir, 'resources');
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(resourcesPath, { recursive: true });
+
+  const oldFiles = ['cloud-config.json', 'supabase-secret.enc', 'tenant-profile.json', 'activation-cache.enc'];
+  for (const file of oldFiles) {
+    fs.writeFileSync(path.join(userDataDir, file), 'old-data');
+  }
+  fs.writeFileSync(path.join(resourcesPath, 'install-marker.txt'), 'install-v1-tick-100');
+
+  let storageClearedCount = 0;
+  const firstBoot = await enforceFreshInstallResetIfNeeded({
+    userDataDir,
+    resourcesPath,
+    clearSessionStorage: async () => { storageClearedCount += 1; }
+  });
+  assert.equal(firstBoot.reset, true);
+  assert.equal(storageClearedCount, 1);
+  for (const file of oldFiles) {
+    assert.equal(fs.existsSync(path.join(userDataDir, file)), false, `${file} should be deleted on fresh install`);
+  }
+
+  // Người dùng cấu hình DB mới và khởi động lại bình thường -> KHÔNG xóa DB
+  fs.writeFileSync(path.join(userDataDir, 'cloud-config.json'), '{"connectionMode":"supabase_direct"}');
+  const secondBoot = await enforceFreshInstallResetIfNeeded({
+    userDataDir,
+    resourcesPath,
+    clearSessionStorage: async () => { storageClearedCount += 1; }
+  });
+  assert.equal(secondBoot.reset, false);
+  assert.equal(storageClearedCount, 1);
+  assert.equal(fs.existsSync(path.join(userDataDir, 'cloud-config.json')), true);
+
+  // Khi cài đặt lại bản Setup mới (install-marker.txt thay đổi) -> xóa sạch cấu hình DB cũ để vào Onboarding
+  fs.writeFileSync(path.join(resourcesPath, 'install-marker.txt'), 'install-v2-tick-200');
+  const thirdBoot = await enforceFreshInstallResetIfNeeded({
+    userDataDir,
+    resourcesPath,
+    clearSessionStorage: async () => { storageClearedCount += 1; }
+  });
+  assert.equal(thirdBoot.reset, true);
+  assert.equal(storageClearedCount, 2);
+  assert.equal(fs.existsSync(path.join(userDataDir, 'cloud-config.json')), false);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
