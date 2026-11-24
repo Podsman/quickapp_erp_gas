@@ -403,7 +403,7 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
     const giftCombos = context.loadGiftCombos();
     assert.equal(giftCombos.length, 3, 'Should have 3 default gift combos');
     context.renderPromoGiftCombosTable();
-    assert.ok(mockElement('promoGiftCombosTableBody').innerHTML.includes('Tặng Túi Vải Canvas Annam Gourmet'));
+    assert.ok(mockElement('promoGiftCombosTableBody').innerHTML.includes('Tặng Túi Vải Canvas Thương Hiệu'));
 
     // Test add new Gift Combo
     mockElement('editGiftComboIndex').value = '-1';

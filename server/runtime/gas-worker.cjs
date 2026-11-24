@@ -240,6 +240,7 @@ function createEmptyRequestState(meta = {}) {
     tenantId: String(meta.tenantId || ''),
     sessionToken: String(meta.sessionToken || ''),
     webId: String(meta.webId || ''),
+    timeZone: resolveTimeZone(meta.timeZone || ''),
     spreadsheets: new Map(),
     activeLocks: new Set(),
     virtualDocs: new Map()
@@ -320,16 +321,44 @@ function parseA1Notation(a1, sheet) {
   throw new Error(`Invalid A1 range notation: ${a1}`);
 }
 
+function getDefaultRuntimeTimeZone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) {
+      new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date(0));
+      return tz;
+    }
+  } catch {}
+  return 'UTC';
+}
+
+function getActiveRequestTimeZone() {
+  if (activeRequest && activeRequest.timeZone) return activeRequest.timeZone;
+  return getDefaultRuntimeTimeZone();
+}
+
 function resolveTimeZone(tz) {
-  const raw = String(tz || 'Asia/Bangkok').trim();
-  if (!raw || /^GMT\+7(?::00)?$/i.test(raw) || raw === '+07:00') return 'Asia/Bangkok';
+  const raw = String(tz || '').trim();
+  if (!raw || raw.toUpperCase() === 'AUTO') {
+    return (activeRequest && activeRequest.timeZone) ? activeRequest.timeZone : getDefaultRuntimeTimeZone();
+  }
+  if (/^GMT\+7(?::00)?$/i.test(raw) || raw === '+07:00') return 'Asia/Ho_Chi_Minh';
   if (/^UTC$/i.test(raw) || /^GMT$/i.test(raw)) return 'UTC';
   const gmtOffset = raw.match(/^GMT([+-])(\d{1,2})(?::00)?$/i);
   if (gmtOffset) {
     const sign = gmtOffset[1] === '+' ? '-' : '+';
-    return `Etc/GMT${sign}${Number(gmtOffset[2])}`;
+    const etcZone = `Etc/GMT${sign}${Number(gmtOffset[2])}`;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: etcZone }).format(new Date(0));
+      return etcZone;
+    } catch {}
   }
-  return raw;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: raw }).format(new Date(0));
+    return raw;
+  } catch {
+    return 'UTC';
+  }
 }
 
 function formatGasDate(dateInput, timeZone, pattern) {
@@ -424,9 +453,10 @@ class CloudRange {
   }
 
   getDisplayValues() {
+    const activeTz = getActiveRequestTimeZone();
     return this.getValues().map(row =>
       row.map(val => {
-        if (isDateLike(val)) return formatGasDate(val, 'Asia/Bangkok', 'dd/MM/yyyy');
+        if (isDateLike(val)) return formatGasDate(val, activeTz, 'dd/MM/yyyy');
         return String(val == null ? '' : val);
       })
     );
@@ -629,7 +659,7 @@ class CloudSpreadsheet {
 
   getId() { return this._id; }
   getName() { return this._name; }
-  getSpreadsheetTimeZone() { return 'Asia/Bangkok'; }
+  getSpreadsheetTimeZone() { return getActiveRequestTimeZone(); }
   getUrl() { return `/cloud-workbook/${this._id}`; }
 
   getSheetByName(name) {
@@ -900,7 +930,7 @@ function createGasSandbox() {
 
     Session: {
       getScriptTimeZone() {
-        return 'Asia/Bangkok';
+        return getActiveRequestTimeZone();
       },
       getTemporaryActiveUserKey() {
         return activeRequest ? activeRequest.clientId : 'cloud-client';
@@ -1218,7 +1248,14 @@ function loadGasCodebase() {
       var storeName = String(branch.storeName || company.companyName || deptCode).trim();
       var warehouseCode = String(branch.warehouseCode || ('WH-' + deptCode)).trim().toUpperCase();
       var siteCode = String(branch.siteCode || ('SITE-' + deptCode)).trim().toUpperCase();
-      var priceRegion = String(branch.priceRegion || 'HCM').trim().toUpperCase() === 'HN' ? 'HN' : 'HCM';
+      var rawPriceRegion = String(branch.priceRegion || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').slice(0, 24);
+      var priceRegion = /^[A-Z0-9_-]{1,24}$/.test(rawPriceRegion) ? rawPriceRegion : 'HCM';
+      var priceRegionsList = Array.isArray(company.priceRegions) && company.priceRegions.length
+        ? company.priceRegions
+        : [
+            { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)', description: 'Bảng giá khu vực 1 (nhiều kho dùng chung)' },
+            { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)', description: 'Bảng giá khu vực 2 (nhiều kho dùng chung)' }
+          ];
 
       var festiveWarehouseCode = String(branch.festiveWarehouse || (siteCode + '_FESTIVE')).trim().toUpperCase();
       var whSheet = ss.getSheetByName('Config_Warehouse') || ss.insertSheet('Config_Warehouse');
@@ -1287,29 +1324,43 @@ function loadGasCodebase() {
           posBranchSheet.appendRow([deptCode, warehouseCode, priceRegion, true, 'POS-01,POS-02']);
         }
 
+        var rawCountry = String(company.country || 'VN').trim().toUpperCase();
+        var country = (rawCountry === 'VIETNAM' || !rawCountry) ? 'VN' : rawCountry;
+        var isVietnam = (country === 'VN');
+        var resolvedAccStandard = isVietnam
+          ? String(company.accStandard || 'TT200').trim()
+          : String(company.accStandard || '').trim();
+        var resolvedVatRate = isVietnam
+          ? (company.vatRate !== undefined && company.vatRate !== null && String(company.vatRate).trim() !== '' ? String(company.vatRate).trim() : '8')
+          : String(company.vatRate !== undefined && company.vatRate !== null ? company.vatRate : '').trim();
+
         var sysPayload = {
+          country: country,
           companyName: String(company.companyName || '').trim(),
           tradeName: String(company.tradeName || storeName || '').trim(),
           brandShortName: String(company.brandShortName || '').trim(),
           brandLogoDataUrl: String(company.brandLogoDataUrl || '').trim(),
+          businessIndustry: String(company.businessIndustry || 'all_erp_dynamic').trim(),
           taxCode: String(company.taxCode || '').trim(),
           address: String(company.address || '').trim(),
           phone: String(company.phone || '').trim(),
           email: ownerEmail,
           legalRep: String(company.legalRep || '').trim(),
-          accStandard: String(company.accStandard || 'TT200').trim(),
+          accStandard: resolvedAccStandard,
           invMethod: String(company.invMethod || 'FIFO').trim(),
-          vatRate: String(company.vatRate || '8').trim(),
+          vatRate: resolvedVatRate,
           fiscalYear: String(company.fiscalYear || '').trim(),
           storeName: storeName,
           deptCode: deptCode,
           warehouseCode: warehouseCode,
           siteCode: siteCode,
           priceRegion: priceRegion,
-          functionalCurrency: 'VND',
-          reportingCurrency: 'VND',
-          timezone: 'GMT+7',
-          dateFormat: 'dd/MM/yyyy',
+          priceRegions: JSON.stringify(priceRegionsList),
+          functionalCurrency: isVietnam ? String(company.functionalCurrency || 'VND').trim() : String(company.functionalCurrency || '').trim(),
+          reportingCurrency: isVietnam ? String(company.reportingCurrency || 'USD').trim() : String(company.reportingCurrency || '').trim(),
+          fxSource: isVietnam ? String(company.fxSource || 'VIETCOMBANK').trim() : String(company.fxSource || '').trim(),
+          timezone: String(company.timezone || 'AUTO').trim() || 'AUTO',
+          dateFormat: isVietnam ? String(company.dateFormat || 'DD/MM/YYYY').trim() : String(company.dateFormat || 'YYYY-MM-DD').trim(),
           vatProvider: String(integrations.vatProvider || '').trim(),
           vatUsername: String(integrations.vatUsername || '').trim(),
           vatPassword: String(integrations.vatPassword || '').trim(),
@@ -1318,6 +1369,14 @@ function loadGasCodebase() {
           cloudMode: 'true'
         };
         saveSystemConfig(sysPayload, bootstrapToken);
+
+        if (typeof taxApplyLocationPreset === 'function') {
+          taxApplyLocationPreset({
+            country: country,
+            accStandard: resolvedAccStandard || (isVietnam ? 'TT99' : ''),
+            overwriteExisting: true
+          }, bootstrapToken);
+        }
 
         var activationResult = null;
         if (webId) {
@@ -1330,51 +1389,53 @@ function loadGasCodebase() {
         }
 
         if (openingMode === 'zero') {
-          var fiscalYear = Number(company.fiscalYear) || new Date().getFullYear();
-          var defaultAccounts = [
-            { accountCode: '111', accountName: 'Tiền mặt', normalSide: 'DEBIT' },
-            { accountCode: '112', accountName: 'Tiền gửi ngân hàng', normalSide: 'DEBIT' },
-            { accountCode: '131', accountName: 'Phải thu của khách hàng', normalSide: 'DEBIT' },
-            { accountCode: '133', accountName: 'Thuế GTGT được khấu trừ', normalSide: 'DEBIT' },
-            { accountCode: '156', accountName: 'Hàng hóa', normalSide: 'DEBIT' },
-            { accountCode: '211', accountName: 'Tài sản cố định hữu hình', normalSide: 'DEBIT' },
-            { accountCode: '331', accountName: 'Phải trả cho người bán', normalSide: 'CREDIT' },
-            { accountCode: '3331', accountName: 'Thuế GTGT phải nộp', normalSide: 'CREDIT' },
-            { accountCode: '411', accountName: 'Vốn đầu tư của chủ sở hữu', normalSide: 'CREDIT' },
-            { accountCode: '421', accountName: 'Lợi nhuận sau thuế chưa phân phối', normalSide: 'CREDIT' },
-            { accountCode: '511', accountName: 'Doanh thu bán hàng và cung cấp dịch vụ', normalSide: 'CREDIT' },
-            { accountCode: '632', accountName: 'Giá vốn hàng bán', normalSide: 'DEBIT' },
-            { accountCode: '641', accountName: 'Chi phí bán hàng', normalSide: 'DEBIT' },
-            { accountCode: '642', accountName: 'Chi phí quản lý doanh nghiệp', normalSide: 'DEBIT' }
-          ];
-          accountingSaveAccountMappingsBatch(defaultAccounts.map(function(a) {
-            return {
-              accountCode: a.accountCode,
-              accountName: a.accountName,
-              normalSide: a.normalSide,
-              openingBalanceRequired: true,
-              active: true
-            };
-          }), bootstrapToken);
-          accountingSaveOpeningBalancesBatch({
-            fiscalYear: fiscalYear,
-            branch: 'ALL',
-            sourceReference: 'Khởi tạo mở sổ Onboarding',
-            reconciled: true,
-            rows: defaultAccounts.map(function(a) {
-              return { accountCode: a.accountCode, openingDebit: 0, openingCredit: 0 };
-            })
-          }, bootstrapToken);
-          if (typeof taxSaveVatCarryForward === 'function') {
-            taxSaveVatCarryForward({
+          if (isVietnam) {
+            var fiscalYear = Number(company.fiscalYear) || new Date().getFullYear();
+            var defaultAccounts = [
+              { accountCode: '111', accountName: 'Tiền mặt', normalSide: 'DEBIT' },
+              { accountCode: '112', accountName: 'Tiền gửi ngân hàng', normalSide: 'DEBIT' },
+              { accountCode: '131', accountName: 'Phải thu của khách hàng', normalSide: 'DEBIT' },
+              { accountCode: '133', accountName: 'Thuế GTGT được khấu trừ', normalSide: 'DEBIT' },
+              { accountCode: '156', accountName: 'Hàng hóa', normalSide: 'DEBIT' },
+              { accountCode: '211', accountName: 'Tài sản cố định hữu hình', normalSide: 'DEBIT' },
+              { accountCode: '331', accountName: 'Phải trả cho người bán', normalSide: 'CREDIT' },
+              { accountCode: '3331', accountName: 'Thuế GTGT phải nộp', normalSide: 'CREDIT' },
+              { accountCode: '411', accountName: 'Vốn đầu tư của chủ sở hữu', normalSide: 'CREDIT' },
+              { accountCode: '421', accountName: 'Lợi nhuận sau thuế chưa phân phối', normalSide: 'CREDIT' },
+              { accountCode: '511', accountName: 'Doanh thu bán hàng và cung cấp dịch vụ', normalSide: 'CREDIT' },
+              { accountCode: '632', accountName: 'Giá vốn hàng bán', normalSide: 'DEBIT' },
+              { accountCode: '641', accountName: 'Chi phí bán hàng', normalSide: 'DEBIT' },
+              { accountCode: '642', accountName: 'Chi phí quản lý doanh nghiệp', normalSide: 'DEBIT' }
+            ];
+            accountingSaveAccountMappingsBatch(defaultAccounts.map(function(a) {
+              return {
+                accountCode: a.accountCode,
+                accountName: a.accountName,
+                normalSide: a.normalSide,
+                openingBalanceRequired: true,
+                active: true
+              };
+            }), bootstrapToken);
+            accountingSaveOpeningBalancesBatch({
               fiscalYear: fiscalYear,
-              period: 'Q1',
               branch: 'ALL',
-              closingCredit: 0,
-              closingDebit: 0,
+              sourceReference: 'Khởi tạo mở sổ Onboarding',
               reconciled: true,
-              sourceReference: 'Khởi tạo mở sổ Onboarding'
+              rows: defaultAccounts.map(function(a) {
+                return { accountCode: a.accountCode, openingDebit: 0, openingCredit: 0 };
+              })
             }, bootstrapToken);
+            if (typeof taxSaveVatCarryForward === 'function') {
+              taxSaveVatCarryForward({
+                fiscalYear: fiscalYear,
+                period: 'Q1',
+                branch: 'ALL',
+                closingCredit: 0,
+                closingDebit: 0,
+                reconciled: true,
+                sourceReference: 'Khởi tạo mở sổ Onboarding'
+              }, bootstrapToken);
+            }
           }
           if (typeof systemCreateBackup === 'function') {
             systemCreateBackup(bootstrapToken, 'Snapshot khởi tạo Onboarding');

@@ -32,6 +32,7 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
           companyName: 'Cong ty TNHH Cloud Test A',
           brandShortName: 'ACME ERP',
           brandLogoDataUrl: tinyPngDataUrl,
+          businessIndustry: 'apparel_fashion',
           taxCode: '0312345678',
           email: 'owner.a@example.com',
           address: '123 Nguyen Hue, Q1, HCM',
@@ -68,7 +69,9 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(created.tenantEmail, 'owner.a@example.com');
     assert.equal(created.brandShortName, 'ACME ERP');
     assert.equal(created.brandLogoDataUrl, tinyPngDataUrl);
+    assert.equal(created.businessIndustry, 'apparel_fashion');
     assert.ok(created.companyProfile);
+    assert.equal(created.companyProfile.businessIndustry, 'apparel_fashion');
     assert.equal(created.companyProfile.companyName, 'Cong ty TNHH Cloud Test A');
     assert.equal(created.companyProfile.brandShortName, 'ACME ERP');
     assert.equal(created.companyProfile.taxCode, '0312345678');
@@ -144,7 +147,9 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     assert.equal(joined.tenantId, created.tenantId);
     assert.equal(joined.brandShortName, 'ACME ERP');
     assert.equal(joined.brandLogoDataUrl, tinyPngDataUrl);
+    assert.equal(joined.businessIndustry, 'apparel_fashion');
     assert.ok(joined.companyProfile);
+    assert.equal(joined.companyProfile.businessIndustry, 'apparel_fashion');
     assert.equal(joined.companyProfile.companyName, 'Cong ty TNHH Cloud Test A');
     assert.equal(joined.companyProfile.taxCode, '0312345678');
     assert.equal(joined.companyProfile.address, '123 Nguyen Hue, Q1, HCM');

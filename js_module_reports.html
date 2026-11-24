@@ -1423,12 +1423,29 @@
     function renderTreasuryLedgerTable(data) {
         const tbody = document.getElementById('taxTreasuryLedgerTableBody');
         if (!tbody) return;
-        reportExportReady.treasury = data?.meta?.completeness === 'READY';
-        const missingNotice = data?.meta?.completeness === 'INCOMPLETE'
-            ? `<tr><td colspan="8" class="p-3 text-center font-semibold text-amber-800 bg-amber-50">${(data.meta.missingRequirements || ['Sổ còn dữ liệu chưa đối soát.']).join(' ')}</td></tr>`
+        const meta = data?.meta || {};
+        const isVn = meta.isVietnam !== false;
+        const lawBadge = document.getElementById('taxTreasuryLawBadge');
+        const subtitle = document.getElementById('taxTreasurySubtitle');
+        if (lawBadge) {
+            lawBadge.textContent = isVn
+                ? 'TK 333 • Kho Bạc TT 324/2016'
+                : `Global ERP • ${meta.country || 'OTHER'} (Chờ cấu hình thuế quốc gia)`;
+        }
+        if (subtitle) {
+            subtitle.textContent = isVn
+                ? 'Theo dõi số thuế phải nộp, số đã nộp theo Giấy nộp tiền Kho bạc (TaxPayments) và số còn nợ NSNN'
+                : `Doanh nghiệp đang sử dụng địa điểm ${meta.country || 'OTHER'} — bảng tiểu mục thuế đang để trống chờ cấu hình theo quốc gia.`;
+        }
+        reportExportReady.treasury = meta.completeness === 'READY';
+        const missingNotice = meta.completeness === 'INCOMPLETE'
+            ? `<tr><td colspan="8" class="p-3 text-center font-semibold text-amber-800 bg-amber-50">${(meta.missingRequirements || ['Sổ còn dữ liệu chưa đối soát.']).join(' ')}</td></tr>`
             : '';
         if (!data || !Array.isArray(data.items) || data.items.length === 0) {
-            tbody.innerHTML = missingNotice + '<tr><td colspan="8" class="text-center py-8 text-slate-400">Chưa có dữ liệu nghĩa vụ nộp ngân sách nhà nước.</td></tr>';
+            const emptyMsg = isVn
+                ? 'Chưa có dữ liệu nghĩa vụ nộp ngân sách nhà nước.'
+                : `Doanh nghiệp đang cấu hình quốc gia ${meta.country || 'OTHER'} — bảng tiểu mục thuế/ngân sách đang để trống chờ cấu hình theo quy định quốc gia trong mục Cài đặt > Tham số kế toán & Bảng thuế.`;
+            tbody.innerHTML = missingNotice + `<tr><td colspan="8" class="text-center py-8 text-slate-500">${emptyMsg}</td></tr>`;
             return;
         }
 

@@ -7,8 +7,76 @@ const { validateConfiguredAppUrl } = require('./navigation.cjs');
 const CONNECTION_MODES = ['supabase_direct', 'google_sheets', 'cloud_api'];
 const DEFAULT_BRAND_SHORT_NAME = 'xPods ERP Dynamic';
 const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
+const BUSINESS_INDUSTRY_CODES = [
+  'all_erp_dynamic',
+  'retail_fmcg',
+  'fnb_bakery',
+  'apparel_fashion',
+  'construction_materials',
+  'manufacturing',
+  'furniture_interior',
+  'pharma_cosmetics'
+];
+const DEFAULT_BUSINESS_INDUSTRY = 'all_erp_dynamic';
+const DEFAULT_PRICE_REGIONS = [
+  { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)', description: 'Bảng giá khu vực 1 (nhiều kho dùng chung)' },
+  { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)', description: 'Bảng giá khu vực 2 (nhiều kho dùng chung)' }
+];
 const GOOGLE_DESKTOP_CLIENT_ID_PATTERN = /^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function sanitizePriceRegions(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        list = JSON.parse(trimmed);
+      } catch {
+        list = null;
+      }
+    } else {
+      list = null;
+    }
+  }
+  if (!Array.isArray(list) || !list.length) {
+    return DEFAULT_PRICE_REGIONS.map(item => ({ ...item }));
+  }
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 12; i++) {
+    const entry = list[i] && typeof list[i] === 'object' ? list[i] : {};
+    const idx = out.length + 1;
+    let code = String(entry.code || entry.id || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
+    if (!code) code = `ZONE_${idx}`;
+    if (seen.has(code)) {
+      let suffix = 2;
+      while (seen.has(`${code.slice(0, 20)}_${suffix}`)) suffix++;
+      code = `${code.slice(0, 20)}_${suffix}`;
+    }
+    seen.add(code);
+    const name = String(entry.name || entry.label || `Vùng giá ${idx}`)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64) || `Vùng giá ${idx}`;
+    const description = String(entry.description || entry.desc || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    out.push({ code, name, description });
+  }
+  return out.length ? out : DEFAULT_PRICE_REGIONS.map(item => ({ ...item }));
+}
+
+function sanitizeBusinessIndustry(raw) {
+  const code = String(raw || '').trim().toLowerCase();
+  return BUSINESS_INDUSTRY_CODES.includes(code) ? code : DEFAULT_BUSINESS_INDUSTRY;
+}
 
 function sanitizeBrandShortName(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
@@ -18,6 +86,7 @@ const COMPANY_PROFILE_FIELDS = {
   companyName: 240,
   tradeName: 120,
   brandShortName: 48,
+  businessIndustry: 48,
   taxCode: 32,
   address: 320,
   phone: 48,
@@ -31,7 +100,8 @@ const COMPANY_PROFILE_FIELDS = {
   deptCode: 48,
   warehouseCode: 48,
   siteCode: 48,
-  priceRegion: 16
+  priceRegion: 24,
+  timezone: 64
 };
 
 function sanitizeCompanyProfile(raw) {
@@ -43,6 +113,9 @@ function sanitizeCompanyProfile(raw) {
       const text = String(val).replace(/\s+/g, ' ').trim().slice(0, maxLen);
       if (text) out[key] = text;
     }
+  }
+  if (src.priceRegions !== undefined) {
+    out.priceRegions = sanitizePriceRegions(src.priceRegions);
   }
   return out;
 }
@@ -188,10 +261,20 @@ function normalizeCloudConfig(raw = {}) {
   const companyName = String(obj.companyName || '').trim();
   const brandShortName = sanitizeBrandShortName(obj.brandShortName);
   const brandLogoDataUrl = validateBrandLogoDataUrl(obj.brandLogoDataUrl);
+  const businessIndustry = sanitizeBusinessIndustry(
+    obj.businessIndustry || (obj.companyProfile && obj.companyProfile.businessIndustry)
+  );
+  const priceRegions = sanitizePriceRegions(
+    obj.priceRegions !== undefined
+      ? obj.priceRegions
+      : (obj.companyProfile && obj.companyProfile.priceRegions)
+  );
   const companyProfile = sanitizeCompanyProfile({
     ...(obj.companyProfile && typeof obj.companyProfile === 'object' ? obj.companyProfile : {}),
     companyName: (obj.companyProfile && obj.companyProfile.companyName) || companyName,
     brandShortName: (obj.companyProfile && obj.companyProfile.brandShortName) || brandShortName,
+    businessIndustry,
+    priceRegions,
     email: (obj.companyProfile && obj.companyProfile.email) || tenantEmail
   });
 
@@ -222,6 +305,8 @@ function normalizeCloudConfig(raw = {}) {
     companyName,
     brandShortName,
     brandLogoDataUrl,
+    businessIndustry,
+    priceRegions,
     companyProfile,
     supabaseHasUrl,
     supabaseHostLabel,
@@ -287,8 +372,11 @@ async function writeCloudConfigAtomically(configPath, config) {
 }
 
 module.exports = {
+  BUSINESS_INDUSTRY_CODES,
   CONNECTION_MODES,
   DEFAULT_BRAND_SHORT_NAME,
+  DEFAULT_BUSINESS_INDUSTRY,
+  DEFAULT_PRICE_REGIONS,
   MAX_BRAND_LOGO_DATA_URL_LENGTH,
   deriveSharedSupabaseMasterKey,
   generateClientId,
@@ -296,7 +384,9 @@ module.exports = {
   normalizeCloudConfig,
   readCloudConfigSync,
   sanitizeBrandShortName,
+  sanitizeBusinessIndustry,
   sanitizeCompanyProfile,
+  sanitizePriceRegions,
   validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,

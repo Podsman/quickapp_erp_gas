@@ -344,7 +344,7 @@ function partnersSaveMasterData(token, payload) {
       code = prefix + ('000' + (maxNum + 1)).slice(-3);
     }
 
-    var nowStr = Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd HH:mm:ss');
+    var nowStr = new Date().toISOString();
     var actor = 'Admin';
     if (token) {
       try {
@@ -443,7 +443,7 @@ function partnersDeleteMasterData(token, code) {
       throw new Error('Không tìm thấy đối tác có mã: ' + code);
     }
 
-    var nowStr = Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd HH:mm:ss');
+    var nowStr = new Date().toISOString();
     if (statusIdx !== -1) {
       sheet.getRange(targetRow, statusIdx + 1).setValue('INACTIVE');
     }

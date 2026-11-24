@@ -334,6 +334,14 @@ function accountingRequireFoundationRole_(actor) {
   }
 }
 
+function accountingNormalizeNormalSide_(rawSide) {
+  var raw = String(rawSide || '').trim().toUpperCase();
+  if (raw === 'DEBIT' || raw === 'DƯ NỢ' || raw === 'DU NO') return 'DEBIT';
+  if (raw === 'CREDIT' || raw === 'DƯ CÓ' || raw === 'DU CO') return 'CREDIT';
+  if (raw === 'BOTH' || raw === 'LƯỠNG TÍNH' || raw === 'LUONG TINH') return 'BOTH';
+  return raw;
+}
+
 function accountingSaveAccountMapping(payload, token) {
   var lock;
   try {
@@ -345,8 +353,8 @@ function accountingSaveAccountMapping(payload, token) {
     }
     var accountCode = String(payload && payload.accountCode || '').trim();
     var accountName = String(payload && payload.accountName || '').trim();
-    var normalSide = String(payload && payload.normalSide || '').trim().toUpperCase();
-    if (!/^\d{3,4}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT'].includes(normalSide)) {
+    var normalSide = accountingNormalizeNormalSide_(payload && payload.normalSide);
+    if (!/^[A-Za-z0-9._-]{3,16}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT', 'BOTH'].includes(normalSide)) {
       throw new Error('INVALID_ACCOUNT_MAPPING: Tài khoản, tên tài khoản và NormalSide bắt buộc.');
     }
     var sheets = accountingEnsureSheets_(false);
@@ -382,7 +390,7 @@ function accountingSaveOpeningBalance(payload, token) {
     var accountCode = String(payload && payload.accountCode || '').trim();
     var openingDebit = accountingSafeNumber_(payload && payload.openingDebit);
     var openingCredit = accountingSafeNumber_(payload && payload.openingCredit);
-    if (!fiscalYear || !branch || !/^\d{3,4}$/.test(accountCode) ||
+    if (!fiscalYear || !branch || !/^[A-Za-z0-9._-]{3,16}$/.test(accountCode) ||
         openingDebit < 0 || openingCredit < 0 || (openingDebit > 0 && openingCredit > 0)) {
       throw new Error('INVALID_OPENING_BALANCE: Năm, chi nhánh, tài khoản hoặc số dư đầu kỳ không hợp lệ.');
     }
@@ -509,8 +517,8 @@ function accountingSaveAccountMappingsBatch(rows, token) {
     var normalized = rows.map(function(item) {
       var accountCode = String(item && item.accountCode || '').trim();
       var accountName = String(item && item.accountName || '').trim();
-      var normalSide = String(item && item.normalSide || '').trim().toUpperCase();
-      if (!/^\d{3,4}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT'].includes(normalSide)) {
+      var normalSide = accountingNormalizeNormalSide_(item && item.normalSide);
+      if (!/^[A-Za-z0-9._-]{3,16}$/.test(accountCode) || !accountName || !['DEBIT', 'CREDIT', 'BOTH'].includes(normalSide)) {
         throw new Error('INVALID_ACCOUNT_MAPPING: Tài khoản, tên tài khoản và NormalSide bắt buộc (' + (accountCode || 'TRỐNG') + ').');
       }
       if (seen[accountCode]) {
@@ -582,7 +590,7 @@ function accountingSaveOpeningBalancesBatch(payload, token) {
       var accountCode = String(item && item.accountCode || '').trim();
       var openingDebit = accountingSafeNumber_(item && item.openingDebit);
       var openingCredit = accountingSafeNumber_(item && item.openingCredit);
-      if (!/^\d{3,4}$/.test(accountCode) || openingDebit < 0 || openingCredit < 0 || (openingDebit > 0 && openingCredit > 0)) {
+      if (!/^[A-Za-z0-9._-]{3,16}$/.test(accountCode) || openingDebit < 0 || openingCredit < 0 || (openingDebit > 0 && openingCredit > 0)) {
         throw new Error('INVALID_OPENING_BALANCE: Số dư đầu kỳ không hợp lệ cho tài khoản ' + (accountCode || 'TRỐNG') + '.');
       }
       if (seen[accountCode]) {
@@ -765,7 +773,15 @@ function accountingSaveJournal(payload, token) {
           var normal = mappings[accountCode] && mappings[accountCode].normalSide;
           var closeDebit = item.openDebit + item.deltaDebit;
           var closeCredit = item.openCredit + item.deltaCredit;
-          if (normal === 'CREDIT') {
+          if (normal === 'BOTH') {
+            if (closeDebit >= closeCredit) {
+              closeDebit = closeDebit - closeCredit;
+              closeCredit = 0;
+            } else {
+              closeCredit = closeCredit - closeDebit;
+              closeDebit = 0;
+            }
+          } else if (normal === 'CREDIT') {
             var creditClose = closeCredit - closeDebit;
             closeDebit = 0;
             closeCredit = creditClose > 0 ? creditClose : 0;
@@ -906,7 +922,15 @@ function accountingSaveJournal(payload, token) {
           var closeDebit = item.openDebit + item.deltaDebit;
           var closeCredit = item.openCredit + item.deltaCredit;
           var normal = mappings[code] && mappings[code].normalSide;
-          if (normal === 'CREDIT') {
+          if (normal === 'BOTH') {
+            if (closeDebit >= closeCredit) {
+              closeDebit = closeDebit - closeCredit;
+              closeCredit = 0;
+            } else {
+              closeCredit = closeCredit - closeDebit;
+              closeDebit = 0;
+            }
+          } else if (normal === 'CREDIT') {
             var creditClose = closeCredit - closeDebit;
             closeDebit = 0;
             closeCredit = creditClose > 0 ? creditClose : 0;

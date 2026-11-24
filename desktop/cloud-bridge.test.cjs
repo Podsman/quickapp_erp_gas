@@ -4,12 +4,17 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
+  BUSINESS_INDUSTRY_CODES,
   DEFAULT_BRAND_SHORT_NAME,
+  DEFAULT_BUSINESS_INDUSTRY,
+  DEFAULT_PRICE_REGIONS,
   deriveSharedSupabaseMasterKey,
   isCloudConfigReady,
   normalizeCloudConfig,
   readCloudConfigSync,
   sanitizeBrandShortName,
+  sanitizeBusinessIndustry,
+  sanitizePriceRegions,
   validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
@@ -203,6 +208,12 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(onboardingHtml.includes('data-conn="cloud_api"'));
   assert.ok(onboardingHtml.includes('id="cBrandShortName"'));
   assert.ok(onboardingHtml.includes('id="cBrandLogoFile"'));
+  assert.ok(onboardingHtml.includes('id="cBusinessIndustry"'));
+  assert.ok(onboardingHtml.includes('id="gasBusinessIndustry"'));
+  assert.ok(onboardingHtml.includes('id="existingBusinessIndustry"'));
+  assert.ok(onboardingHtml.includes('id="gasPriceZonesList"'));
+  assert.ok(onboardingHtml.includes('id="branchPriceZonesList"'));
+  assert.ok(onboardingHtml.includes('id="bPriceRegion"'));
   assert.ok(onboardingHtml.includes('xPods ERP Dynamic'));
 
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'podsman-logo.svg')), 'Missing assets/podsman-logo.svg');
@@ -213,7 +224,15 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(html.includes('id="agAiHeaderLogo"'));
   assert.ok(html.includes('id="agAiLauncherLogo"'));
   assert.ok(html.includes('id="agAiHeaderTitleText"'));
+  assert.ok(html.includes('id="rposTopbarBrandLogo"'));
   assert.equal(html.includes('<span>ANNAM GOURMET AI</span>'), false);
+
+  const retailPosHtml = fs.readFileSync(path.join(__dirname, '..', 'view_retail_pos.html'), 'utf8');
+  assert.ok(retailPosHtml.includes('id="rposTopbarBrandLogo"'));
+  assert.ok(retailPosHtml.includes('js-app-brand-logo'));
+  assert.ok(retailPosHtml.includes('toggleRposRibbonRail'));
+  assert.equal(retailPosHtml.includes('viewBox="0 0 160 161"'), false);
+  assert.equal(retailPosHtml.includes('#DDC89B'), false);
 
   const viewAuthHtml = fs.readFileSync(path.join(__dirname, '..', 'view_auth.html'), 'utf8');
   const layoutMobileHtml = fs.readFileSync(path.join(__dirname, '..', 'layout_mobile.html'), 'utf8');
@@ -243,6 +262,7 @@ test('branding config defaults to xPods ERP Dynamic and rejects unsafe SVG or ov
     brandShortName: '  Acme   Retail ',
     brandLogoDataUrl: pngDataUrl,
     companyName: 'Cong ty Co phan Acme',
+    businessIndustry: 'apparel_fashion',
     companyProfile: {
       companyName: 'Cong ty Co phan Acme',
       taxCode: '0312345678',
@@ -254,9 +274,47 @@ test('branding config defaults to xPods ERP Dynamic and rejects unsafe SVG or ov
   });
   assert.equal(cfg.brandShortName, 'Acme Retail');
   assert.equal(cfg.brandLogoDataUrl, pngDataUrl);
+  assert.equal(cfg.businessIndustry, 'apparel_fashion');
+  assert.equal(cfg.companyProfile.businessIndustry, 'apparel_fashion');
   assert.equal(cfg.companyProfile.companyName, 'Cong ty Co phan Acme');
   assert.equal(cfg.companyProfile.taxCode, '0312345678');
   assert.equal(cfg.companyProfile.address, '123 Le Loi, Q1');
   assert.equal(cfg.companyProfile.accStandard, 'TT200');
   assert.equal(cfg.companyProfile.warehouseCode, 'WH-MAIN');
+});
+
+test('business industry config defaults to all_erp_dynamic and validates supported industry codes', () => {
+  assert.equal(DEFAULT_BUSINESS_INDUSTRY, 'all_erp_dynamic');
+  assert.ok(BUSINESS_INDUSTRY_CODES.includes('apparel_fashion'));
+  assert.ok(BUSINESS_INDUSTRY_CODES.includes('construction_materials'));
+  assert.equal(sanitizeBusinessIndustry('construction_materials'), 'construction_materials');
+  assert.equal(sanitizeBusinessIndustry('UNKNOWN_INDUSTRY'), 'all_erp_dynamic');
+  assert.equal(normalizeCloudConfig({}).businessIndustry, 'all_erp_dynamic');
+  assert.equal(normalizeCloudConfig({ companyProfile: { businessIndustry: 'fnb_bakery' } }).businessIndustry, 'fnb_bakery');
+});
+
+test('global priceRegions config defaults to 2 commercial zones and sanitizes custom regions', () => {
+  assert.equal(DEFAULT_PRICE_REGIONS.length, 2);
+  assert.equal(DEFAULT_PRICE_REGIONS[0].code, 'ZONE_1');
+  assert.equal(DEFAULT_PRICE_REGIONS[1].code, 'ZONE_2');
+
+  const defaults = normalizeCloudConfig({}).priceRegions;
+  assert.deepEqual(defaults.map(z => z.code), ['ZONE_1', 'ZONE_2']);
+
+  const sanitized = sanitizePriceRegions([
+    { code: 'us-east 1', name: '  US East & Canada  ', description: 'Warehouses 1, 2' },
+    { code: 'us-east 1', name: 'EU Central', description: 'Warehouses 3, 4' },
+    { code: 'apac', name: 'APAC Hub' }
+  ]);
+  assert.equal(sanitized.length, 3);
+  assert.equal(sanitized[0].code, 'US-EAST_1');
+  assert.equal(sanitized[0].name, 'US East & Canada');
+  assert.equal(sanitized[1].code, 'US-EAST_1_2');
+  assert.equal(sanitized[2].code, 'APAC');
+
+  const cfg = normalizeCloudConfig({
+    priceRegions: [{ code: 'EU_WEST', name: 'Europe West' }]
+  });
+  assert.equal(cfg.priceRegions[0].code, 'EU_WEST');
+  assert.equal(cfg.companyProfile.priceRegions[0].code, 'EU_WEST');
 });

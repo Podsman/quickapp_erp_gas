@@ -557,7 +557,7 @@
 
             if (noEl) noEl.value = contractNo;
             if (badgeEl) badgeEl.innerText = contractNo;
-            if (signEl) signEl.value = new Date().toISOString().split('T')[0];
+            if (signEl) signEl.value = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
             if (validEl) validEl.value = `${year}-12-31`;
             if (valEl) valEl.value = 500000000;
             if (paidEl) paidEl.value = 0;
@@ -797,15 +797,7 @@
             renderSalesOrdersTable(filtered);
         }
 
-        const SO_BUILTIN_FALLBACK_PRODUCTS = [
-            { code: 'F132080', barcode: 'F132080', name: 'Bơ Lạt Tươi Nhập Khẩu Président 250g', unit: 'Hộp', price: 145000, vat: 8 },
-            { code: 'CB130313', barcode: 'CB130313', name: 'Trà Bá Tước Hữu Cơ Anh Quốc ETS', unit: 'Hộp', price: 150000, vat: 8 },
-            { code: 'CB130314', barcode: 'CB130314', name: 'Trà Bạch Trà Hữu Cơ English Tea Shop', unit: 'Hộp', price: 150000, vat: 8 },
-            { code: 'CF100331', barcode: 'CF100331', name: 'Xoài Sấy Dẻo Thượng Hạng Annam Gourmet', unit: 'Gói', price: 120000, vat: 8 },
-            { code: 'CF100351', barcode: 'CF100351', name: 'Tiêu Đen Phú Quốc Annam Gourmet', unit: 'Hũ', price: 58000, vat: 8 },
-            { code: 'LAC-BRIE-200', barcode: 'LAC-BRIE-200', name: 'Phô mai Camembert / Brie President 200g', unit: 'Hộp', price: 95000, vat: 8 },
-            { code: 'LAC-MOZZ-125', barcode: 'LAC-MOZZ-125', name: 'Phô mai tươi Mozzarella Galbani 125g', unit: 'Gói', price: 85000, vat: 8 }
-        ];
+        const SO_BUILTIN_FALLBACK_PRODUCTS = [];
 
         function populateSoProductDatalist() {
             const dl = document.getElementById('soProductCodeDatalist');
@@ -813,8 +805,7 @@
             const pools = [
                 window.allProducts,
                 window.posProducts,
-                window.productCache,
-                SO_BUILTIN_FALLBACK_PRODUCTS
+                window.productCache
             ];
             const seen = new Set();
             let optionsHtml = '';
@@ -891,8 +882,8 @@
 
             const nextIdx = salesOrdersData.length + 1;
             const newSo = 'SO-2026-' + ('0000' + nextIdx).slice(-4);
-            const today = new Date().toISOString().split('T')[0];
-            const next3Days = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString().split('T')[0];
+            const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
+            const next3Days = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey(new Date(Date.now() + 3 * 24 * 3600 * 1000)) : new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString().split('T')[0];
 
             const noEl = document.getElementById('soFormNo');
             const badgeEl = document.getElementById('soModalCodeBadge');
@@ -1530,7 +1521,7 @@
             populateSalesCustomerSelects();
             const nextIdx = salesReturnsData.length + 1;
             const retNo = 'THB-2026-' + ('0000' + nextIdx).slice(-4);
-            const today = new Date().toISOString().split('T')[0];
+            const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
 
             const noEl = document.getElementById('retFormNo');
             const badgeEl = document.getElementById('retModalCodeBadge');
@@ -1780,16 +1771,19 @@
         function printSalesReturnC41() {
             const no = (document.getElementById('retFormNo')?.value || '').trim();
             const customer = (document.getElementById('retFormCustomer')?.value || '').trim();
-            const date = document.getElementById('retFormDate')?.value || new Date().toISOString().split('T')[0];
+            const date = document.getElementById('retFormDate')?.value || ((window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0]);
             const inv = (document.getElementById('retFormInvoiceRef')?.value || '').trim();
             const total = parseFloat(document.getElementById('retFormAmount')?.value) || 0;
+            const compDef = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+            const compTitle = compDef.companyName || compDef.brandShortName || 'DOANH NGHIỆP';
+            const compBrand = compDef.tradeName || compDef.brandShortName || 'Hệ thống Quản trị Doanh nghiệp';
 
             const printHtml = `
                 <div style="font-family: Arial, sans-serif; padding: 24px; color: #1e293b;">
                     <div style="display: flex; justify-content: space-between; align-items: start; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 20px;">
                         <div>
-                            <h2 style="margin: 0; font-size: 18px; color: #0f172a;">CÔNG TY CP THỰC PHẨM & BÁN LẺ ANNAM</h2>
-                            <p style="margin: 4px 0; font-size: 12px; color: #64748b;">Hệ thống Siêu thị & Nhà hàng Annam Gourmet</p>
+                            <h2 style="margin: 0; font-size: 18px; color: #0f172a;">${compTitle}</h2>
+                            <p style="margin: 4px 0; font-size: 12px; color: #64748b;">${compBrand}</p>
                         </div>
                         <div style="text-align: right; font-size: 12px;">
                             <p style="margin: 0; font-weight: bold;">Mẫu số C41 - HD</p>
@@ -2834,12 +2828,13 @@
             const sys = (typeof window !== 'undefined' && window.systemConfig) ? window.systemConfig : {};
             const store = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {};
 
-            const companyName = sys.companyName || store.companyName || "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI";
-            const englishName = sys.englishName || "PREMIUM FOOD DISTRIBUTION COMPANY LIMITED";
-            const tradeName = sys.tradeName || "ANNAM GOURMET HANOI CENTRE";
-            const taxCode = sys.taxCode || sys.mst || "0311187079";
-            const address = sys.address || store.address || "Tầng B1 tòa nhà Hanoi Centre số 175 Nguyễn Thái Học, Phường Ô Chợ Dừa, TP. Hà Nội";
-            const phone = sys.phone || sys.hotline || store.hotline || "0914 728 855";
+            const compDefaults = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+            const companyName = sys.companyName || store.companyName || compDefaults.companyName || "DOANH NGHIỆP";
+            const englishName = sys.englishName || compDefaults.englishName || companyName;
+            const tradeName = sys.tradeName || compDefaults.tradeName || compDefaults.brandShortName || companyName;
+            const taxCode = sys.taxCode || sys.mst || compDefaults.taxCode || "";
+            const address = sys.address || store.address || compDefaults.address || "";
+            const phone = sys.phone || sys.hotline || store.hotline || compDefaults.phone || "";
 
             const win = window.open('', '_blank', 'width=1100,height=900');
             if (!win) {

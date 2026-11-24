@@ -31,7 +31,21 @@
                     if (el && el.value) return el.value;
                     const genEl = document.getElementById('genLocationSelect');
                     if (genEl && genEl.value) return genEl.value;
-                    return localStorage.getItem('currentLocation') || 'HN';
+                    try {
+                        const stored = localStorage.getItem('currentLocation');
+                        if (stored) return stored;
+                    } catch (e) {}
+                    if (typeof window !== 'undefined' && window.storeConfig && window.storeConfig.priceRegion) {
+                        return String(window.storeConfig.priceRegion).trim().toUpperCase();
+                    }
+                    if (typeof window !== 'undefined' && window.systemConfig && window.systemConfig.priceRegion) {
+                        return String(window.systemConfig.priceRegion).trim().toUpperCase();
+                    }
+                    if (typeof getAppPriceRegions === 'function') {
+                        const zones = getAppPriceRegions();
+                        if (zones && zones[0] && zones[0].code) return zones[0].code;
+                    }
+                    return 'ZONE_1';
                 }
                 window.getSelectedLocation = getSelectedLocation;
 
@@ -42,6 +56,9 @@
                         m.classList.remove('hidden');
                         m.classList.add('flex');
                         m.style.display = 'flex';
+                        if (typeof syncQuotationPriceRegionSelects === 'function') {
+                            syncQuotationPriceRegionSelects();
+                        }
                         const cName = (document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : '') || '';
                         const cCard = (document.getElementById('customerCardInput') ? document.getElementById('customerCardInput').value : '') || '';
                         const loc = getSelectedLocation();
@@ -275,19 +292,25 @@
                     const suffixEl = document.getElementById('weightModalUnitSuffix');
                     if (suffixEl) suffixEl.innerText = unit.toLowerCase();
 
-                    // Tính đơn giá theo kho hiện tại
+                    // Tính đơn giá theo vùng giá đang chọn (động theo cấu hình)
                     const loc = getSelectedLocation();
                     const rawData = {
                         pHN: cleanParse(product.pHN), wHN: cleanParse(product.wHN),
-                        pHCM: cleanParse(product.pHCM), wHCM: cleanParse(product.wHCM)
+                        pHCM: cleanParse(product.pHCM), wHCM: cleanParse(product.wHCM),
+                        prices: (product.prices && typeof product.prices === 'object') ? product.prices : null,
+                        price: cleanParse(product.price || product.priceWithVat || product.retailPrice)
                     };
                     let vRate = String(product.t || "").includes('8') ? 0.08 : (String(product.t || "").includes('10') ? 0.10 : 0);
-                    let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
-                    let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
                     let priceWithVat = 0;
-                    if (val1 > 0 && val2 > 0) priceWithVat = Math.max(val1, val2);
-                    else if (val2 > 0) priceWithVat = val2;
-                    else if (val1 > 0) priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                    if (typeof resolveProductPriceForZone === 'function') {
+                        priceWithVat = resolveProductPriceForZone(rawData, loc, vRate).priceWithVat;
+                    } else {
+                        let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
+                        let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
+                        if (val1 > 0 && val2 > 0) priceWithVat = Math.max(val1, val2);
+                        else if (val2 > 0) priceWithVat = val2;
+                        else if (val1 > 0) priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                    }
 
                     const priceEl = document.getElementById('weightModalUnitPrice');
                     if (priceEl) priceEl.innerText = `${formatCurrency(priceWithVat)} / ${unit}`;
@@ -362,20 +385,25 @@
                     const loc = getSelectedLocation();
                     const rawData = {
                         pHN: cleanParse(activeWeightProduct.pHN), wHN: cleanParse(activeWeightProduct.wHN),
-                        pHCM: cleanParse(activeWeightProduct.pHCM), wHCM: cleanParse(activeWeightProduct.wHCM)
+                        pHCM: cleanParse(activeWeightProduct.pHCM), wHCM: cleanParse(activeWeightProduct.wHCM),
+                        prices: (activeWeightProduct.prices && typeof activeWeightProduct.prices === 'object') ? activeWeightProduct.prices : null,
+                        price: cleanParse(activeWeightProduct.price || activeWeightProduct.priceWithVat || activeWeightProduct.retailPrice)
                     };
                     let vRate = String(activeWeightProduct.t || "").includes('8') ? 0.08 : (String(activeWeightProduct.t || "").includes('10') ? 0.10 : 0);
 
-                    let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
-                    let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
-
                     let priceWithVat = 0;
-                    if (val1 > 0 && val2 > 0) {
-                        priceWithVat = Math.max(val1, val2);
-                    } else if (val2 > 0) {
-                        priceWithVat = val2;
-                    } else if (val1 > 0) {
-                        priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                    if (typeof resolveProductPriceForZone === 'function') {
+                        priceWithVat = resolveProductPriceForZone(rawData, loc, vRate).priceWithVat;
+                    } else {
+                        let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
+                        let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
+                        if (val1 > 0 && val2 > 0) {
+                            priceWithVat = Math.max(val1, val2);
+                        } else if (val2 > 0) {
+                            priceWithVat = val2;
+                        } else if (val1 > 0) {
+                            priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                        }
                     }
 
                     const lineTotal = priceWithVat * qty;
@@ -568,34 +596,30 @@
                     const loc = getSelectedLocation();
                     const rawData = {
                         pHN: cleanParse(i.pHN), wHN: cleanParse(i.wHN),
-                        pHCM: cleanParse(i.pHCM), wHCM: cleanParse(i.wHCM)
+                        pHCM: cleanParse(i.pHCM), wHCM: cleanParse(i.wHCM),
+                        prices: (i.prices && typeof i.prices === 'object') ? i.prices : null,
+                        price: cleanParse(i.price || i.priceWithVat || i.retailPrice)
                     };
                     let vRate = String(i.t || "").includes('8') ? 0.08 : (String(i.t || "").includes('10') ? 0.10 : 0);
 
-                    // Mặc định kho Hà Nội lấy giá cột Hà Nội, Kho HCM lấy giá cột HCM
-                    let val1 = 0, val2 = 0;
-                    if (loc === 'HCM') {
-                        val1 = rawData.wHCM; // Cột U: Hcm Sales Price Exclude Vat
-                        val2 = rawData.pHCM; // Cột T: Hcm Sales Price (có VAT)
-                    } else {
-                        val1 = rawData.wHN;  // Cột P: Hanoi Sales Price Exclude Vat
-                        val2 = rawData.pHN;  // Cột O: Hanoi Sales Price (có VAT)
-                    }
-
                     let priceNoVat = 0, priceWithVat = 0;
-                    if (val1 > 0 && val2 > 0) {
-                        priceWithVat = Math.max(val1, val2);
-                        priceNoVat = Math.min(val1, val2);
-                    } else if (val2 > 0) {
-                        priceWithVat = val2;
-                        priceNoVat = vRate > 0 ? (val2 / (1 + vRate)) : val2;
-                    } else if (val1 > 0) {
-                        priceNoVat = val1;
-                        priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                    if (typeof resolveProductPriceForZone === 'function') {
+                        const resolved = resolveProductPriceForZone(rawData, loc, vRate);
+                        priceNoVat = resolved.priceNoVat;
+                        priceWithVat = resolved.priceWithVat;
                     } else {
-                        // Nếu kho hiện tại chưa cấu hình giá, giữ 0
-                        priceWithVat = 0;
-                        priceNoVat = 0;
+                        let val1 = (loc === 'HCM') ? rawData.wHCM : rawData.wHN;
+                        let val2 = (loc === 'HCM') ? rawData.pHCM : rawData.pHN;
+                        if (val1 > 0 && val2 > 0) {
+                            priceWithVat = Math.max(val1, val2);
+                            priceNoVat = Math.min(val1, val2);
+                        } else if (val2 > 0) {
+                            priceWithVat = val2;
+                            priceNoVat = vRate > 0 ? (val2 / (1 + vRate)) : val2;
+                        } else if (val1 > 0) {
+                            priceNoVat = val1;
+                            priceWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                        }
                     }
 
                     // unshift chèn dòng mới lên trên cùng thay vì push xuống dòng cuối
@@ -638,7 +662,7 @@
                         showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_them_item_pos', { name: i.i || i.v || '' }) : `Đã thêm: ${i.i || i.v || ''}`, 'success');
                     }
                 }
-                // --- HÀM CẬP NHẬT GIÁ KHI ĐỔI VÙNG (HÀ NỘI / TP.HCM) ---
+                // --- HÀM CẬP NHẬT GIÁ KHI ĐỔI VÙNG BẢNG GIÁ ---
                 function updatePricesByLocation() {
                     const loc = getSelectedLocation();
                     try { localStorage.setItem('currentLocation', loc); } catch(e) {}
@@ -649,41 +673,47 @@
                     const gLoc = document.getElementById('genLocationSelect');
                     if (gLoc && gLoc.value !== loc) gLoc.value = loc;
 
+                    const locLabel = (typeof getAppPriceRegionLabel === 'function')
+                        ? getAppPriceRegionLabel(loc)
+                        : ((hLoc && hLoc.options && hLoc.selectedIndex >= 0 && hLoc.options[hLoc.selectedIndex]) ? hLoc.options[hLoc.selectedIndex].text : loc);
+                    const branchSummaryEl = document.getElementById('exportModalBranchSummary');
+                    if (branchSummaryEl) branchSummaryEl.innerText = locLabel;
+
                     if (!tableData || tableData.length === 0) return;
 
                     tableData.forEach(row => {
                         if (row.rawPrices) {
-                            // Kho Hà Nội lấy theo cột Hà Nội (pHN, wHN), HCM lấy theo cột HCM (pHCM, wHCM)
-                            let val1 = (loc === 'HCM') ? row.rawPrices.wHCM : row.rawPrices.wHN;
-                            let val2 = (loc === 'HCM') ? row.rawPrices.pHCM : row.rawPrices.pHN;
-
-                            let pNoVat = 0;
-                            let pWithVat = 0;
                             const vRate = row.vatRate || 0;
-
-                            if (val1 > 0 && val2 > 0) {
-                                pWithVat = Math.max(val1, val2);
-                                pNoVat = Math.min(val1, val2);
-                            } else if (val2 > 0) {
-                                pWithVat = val2;
-                                pNoVat = vRate > 0 ? (val2 / (1 + vRate)) : val2;
-                            } else if (val1 > 0) {
-                                pNoVat = val1;
-                                pWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                            if (typeof resolveProductPriceForZone === 'function') {
+                                const resolved = resolveProductPriceForZone(row.rawPrices, loc, vRate);
+                                row.priceNoVat = resolved.priceNoVat;
+                                row.priceWithVat = resolved.priceWithVat;
                             } else {
-                                pWithVat = 0;
-                                pNoVat = 0;
+                                let val1 = (loc === 'HCM') ? row.rawPrices.wHCM : row.rawPrices.wHN;
+                                let val2 = (loc === 'HCM') ? row.rawPrices.pHCM : row.rawPrices.pHN;
+                                let pNoVat = 0;
+                                let pWithVat = 0;
+                                if (val1 > 0 && val2 > 0) {
+                                    pWithVat = Math.max(val1, val2);
+                                    pNoVat = Math.min(val1, val2);
+                                } else if (val2 > 0) {
+                                    pWithVat = val2;
+                                    pNoVat = vRate > 0 ? (val2 / (1 + vRate)) : val2;
+                                } else if (val1 > 0) {
+                                    pNoVat = val1;
+                                    pWithVat = vRate > 0 ? (val1 * (1 + vRate)) : val1;
+                                }
+                                row.priceNoVat = pNoVat;
+                                row.priceWithVat = pWithVat;
                             }
-
-                            // Gán lại
-                            row.priceNoVat = pNoVat;
-                            row.priceWithVat = pWithVat;
                         }
                     });
 
                     renderTable();
                     calculateTotal();
-                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_bang_gia_kho', { loc: loc }) : `Đã cập nhật bảng giá: Kho ${loc}`, 'success');
+                    if (typeof showToast === 'function') {
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_bang_gia_kho', { loc: locLabel }) : `Đã cập nhật bảng giá: ${locLabel}`, 'success');
+                    }
                 }
                 // ==================================================================
                 // ==================================================================
@@ -1770,15 +1800,18 @@
                     }).join('');
 
                     // Lấy thông tin khách và ngày giờ
-                    const dateStr = new Date().toLocaleString('vi-VN');
+                    const dateStr = (window.ERPDateTime && window.ERPDateTime.formatDateTime) ? window.ERPDateTime.formatDateTime(new Date()) : new Date().toLocaleString('vi-VN');
                     const custName = document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : 'Khách lẻ';
                     const billId = "HD" + Math.floor(Date.now() / 1000).toString().slice(-6);
+                    const posComp = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+                    const posBrandTitle = String(posComp.brandShortName || posComp.companyName || 'xPods ERP Dynamic').toUpperCase();
+                    const posStoreAddr = (typeof window.getCurrentUserStoreAddress === 'function' && window.getCurrentUserStoreAddress()) || posComp.address || '';
 
                     // RENDER HTML CHUẨN K80 VÀO DIV
                     preview.innerHTML = `
           <div id="invoice-node" class="k80-receipt-box">
-              <div class="k80-title">ANNAM GOURMET</div>
-              <div style="text-align:center; font-size:10px; margin-bottom:5px;">51 Xuan Dieu, Tay Ho, HN</div>
+              <div class="k80-title">${posBrandTitle}</div>
+              ${posStoreAddr ? `<div style="text-align:center; font-size:10px; margin-bottom:5px;">${posStoreAddr}</div>` : ''}
               
               <div class="k80-line"></div>
               
@@ -2621,6 +2654,9 @@
                 function openGeneralInfoModal() {
                     const m = document.getElementById('generalInfoModal');
                     if (m) {
+                        if (typeof syncQuotationPriceRegionSelects === 'function') {
+                            syncQuotationPriceRegionSelects();
+                        }
                         const loc = getSelectedLocation();
                         const gLoc = document.getElementById('genLocationSelect');
                         if (gLoc) gLoc.value = loc;
@@ -2648,15 +2684,16 @@
 
                 function saveGeneralInfo() {
                     const name = (document.getElementById('genPartnerName') ? document.getElementById('genPartnerName').value.trim() : '') || 'Khách lẻ vãng lai';
-                    const loc = (document.getElementById('genLocationSelect') ? document.getElementById('genLocationSelect').value : 'HN');
+                    const loc = (document.getElementById('genLocationSelect') ? document.getElementById('genLocationSelect').value : getSelectedLocation());
                     const taxOrPhone = document.getElementById('genPartnerTaxOrPhone') ? document.getElementById('genPartnerTaxOrPhone').value.trim() : '';
+                    const locLabel = (typeof getAppPriceRegionLabel === 'function') ? getAppPriceRegionLabel(loc) : loc;
 
                     if (document.getElementById('customerNameInput')) document.getElementById('customerNameInput').value = name;
                     if (document.getElementById('customerCardInput')) document.getElementById('customerCardInput').value = taxOrPhone;
 
                     const sub = document.getElementById('navDivGeneralInfoSub');
                     if (sub) {
-                        sub.innerText = `${name} | Kho ${loc}`;
+                        sub.innerText = `${name} | ${locLabel}`;
                     }
 
                     const hLoc = document.getElementById('locationSelect');
@@ -2666,7 +2703,7 @@
                     }
 
                     closeGeneralInfoModal();
-                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_thong_tin_san_pham_kho', { name: name, loc: loc }) : `Đã lưu thông tin: ${name} (${loc})`, 'success');
+                    showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_luu_thong_tin_san_pham_kho', { name: name, loc: locLabel }) : `Đã lưu thông tin: ${name} (${locLabel})`, 'success');
                 }
 
                 // 2. Div 2: Chi tiết Mặt hàng & Báo giá (Chuyển sang tab chính & focus ô quét)
@@ -2756,6 +2793,14 @@
                 window.weightNumpadClick = weightNumpadClick;
                 window.clearTable = clearTable;
                 window.quickClearTable = quickClearTable;
+
+                if (typeof syncQuotationPriceRegionSelects === 'function') {
+                    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+                        document.addEventListener('DOMContentLoaded', () => syncQuotationPriceRegionSelects());
+                    } else {
+                        syncQuotationPriceRegionSelects();
+                    }
+                }
 
                 //# sourceURL=js_module_pos.js
 </script>

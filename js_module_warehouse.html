@@ -742,7 +742,12 @@
                 let partnerSelectTargetField = 'name';
 
                 function formatWarehouseDateToYMD(val) {
-                    if (!val) return new Date().toISOString().slice(0, 10);
+                    const todayKey = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().slice(0, 10);
+                    if (!val) return todayKey;
+                    if (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) {
+                        const resolved = window.ERPDateTime.getLocalDateKey(val);
+                        if (resolved) return resolved;
+                    }
                     val = String(val).trim();
                     if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
                     const parts = val.split(/[/-]/);
@@ -770,7 +775,7 @@
                         const d = ('0' + dt.getDate()).slice(-2);
                         return `${y}-${m}-${d}`;
                     }
-                    return new Date().toISOString().slice(0, 10);
+                    return todayKey;
                 }
 
                 function isLegacySimulatedPartner(code, name) {
@@ -2541,9 +2546,11 @@
                     if (!printWindow) return;
 
                     printWindow.document.write('<!DOCTYPE html><html><head><title>' + warehouseEscapeHtml(vNum) + '</title><style>body{font-family:Arial,sans-serif;margin:20px;font-size:12px;}table{width:100%;border-collapse:collapse;margin-top:15px;}th{background:#f3f4f6;border:1px solid #000;padding:8px;text-align:left;font-size:11px;}td{border:1px solid #000;padding:6px;}@media print{button{display:none;}}</style></head><body>');
-                    const orgUnit = (document.getElementById('voucherOrgUnit') ? document.getElementById('voucherOrgUnit').value : 'Công Ty TNHH Phân Phối Sành Điệu - Annam Gourmet');
-                    const taxId = (document.getElementById('voucherPartnerTaxId') && document.getElementById('voucherPartnerTaxId').value ? document.getElementById('voucherPartnerTaxId').value : '0309998888');
-                    printWindow.document.write('<div style="display:flex;justify-content:space-between;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:15px;"><div><h2 style="margin:0;font-size:14px;">' + warehouseEscapeHtml(orgUnit) + '</h2><p style="margin:2px 0;font-size:11px;">Hệ Thống Chuỗi Siêu Thị Annam Gourmet • MST: ' + warehouseEscapeHtml(taxId) + '</p></div><div style="text-align:right;"><div style="font-weight:bold;font-size:14px;color:#15803d;">' + warehouseEscapeHtml(vNum) + '</div><div style="font-size:11px;">Mẫu chuẩn VAS TT200/TT133</div></div></div>');
+                    const compDef = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+                    const orgUnit = (document.getElementById('voucherOrgUnit') && document.getElementById('voucherOrgUnit').value) ? document.getElementById('voucherOrgUnit').value : (compDef.companyName || compDef.brandShortName || 'DOANH NGHIỆP');
+                    const brandLabel = compDef.brandShortName || 'xPods ERP Dynamic';
+                    const taxId = (document.getElementById('voucherPartnerTaxId') && document.getElementById('voucherPartnerTaxId').value ? document.getElementById('voucherPartnerTaxId').value : (compDef.taxCode || ''));
+                    printWindow.document.write('<div style="display:flex;justify-content:space-between;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:15px;"><div><h2 style="margin:0;font-size:14px;">' + warehouseEscapeHtml(orgUnit) + '</h2><p style="margin:2px 0;font-size:11px;">' + warehouseEscapeHtml(brandLabel) + (taxId ? (' • MST: ' + warehouseEscapeHtml(taxId)) : '') + '</p></div><div style="text-align:right;"><div style="font-weight:bold;font-size:14px;color:#15803d;">' + warehouseEscapeHtml(vNum) + '</div><div style="font-size:11px;">Mẫu chuẩn chứng từ kho</div></div></div>');
                     printWindow.document.write('<div style="text-align:center;margin:15px 0;"><h1 style="margin:0;font-size:18px;text-transform:uppercase;">' + warehouseEscapeHtml(title) + '</h1><p style="margin:5px 0;font-style:italic;">Ngày lập: ' + warehouseEscapeHtml(vDate) + ' • Kho hàng: ' + warehouseEscapeHtml(warehouse) + '</p></div>');
                     printWindow.document.write('<div style="margin-bottom:15px;line-height:1.6;"><div><b>Đơn vị giao/nhận:</b> ' + warehouseEscapeHtml(partner) + '</div><div><b>Lý do nghiệp vụ:</b> ' + warehouseEscapeHtml(reason) + '</div></div>');
                     printWindow.document.write('<table><thead><tr><th style="width:30px;text-align:center;">STT</th><th>MÃ HÀNG</th><th>TÊN HÀNG HÓA / VẬT TƯ</th><th style="width:50px;text-align:center;">ĐVT</th><th style="width:60px;text-align:right;">SL</th><th style="width:90px;text-align:right;">ĐƠN GIÁ</th><th style="width:110px;text-align:right;">THÀNH TIỀN</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>');
@@ -5178,7 +5185,7 @@
                         button.style.opacity = '0.6';
                     }
                     renderStockTakeTable();
-                    const date = new Date().toISOString().slice(0, 10);
+                    const date = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().slice(0, 10);
                     const scope = 'stocktake-start:' + branch + ':' + date;
                     const request = {
                         branch: branch,
@@ -5559,7 +5566,7 @@
                         return;
                     }
                     const dateInput = document.getElementById('fsCheckDate');
-                    const today = new Date().toISOString().split('T')[0];
+                    const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
                     if (dateInput && !dateInput.value) {
                         dateInput.value = today;
                     }
@@ -5690,7 +5697,7 @@
                         if (field) field.value = '';
                     });
 
-                    const targetDate = dateStr || (document.getElementById('fsCheckDate') ? document.getElementById('fsCheckDate').value : '') || new Date().toISOString().split('T')[0];
+                    const targetDate = dateStr || (document.getElementById('fsCheckDate') ? document.getElementById('fsCheckDate').value : '') || ((window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0]);
                     const token = (typeof getPurchaseSessionToken === 'function') ? getPurchaseSessionToken() : (sessionStorage.getItem('purchaseSession') || '');
                     const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || '';
 

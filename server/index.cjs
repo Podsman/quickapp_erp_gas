@@ -19,15 +19,106 @@ const PURCHASE_SESSION_CACHE_PREFIX = 'purchase_session_';
 const MAX_JSON_BODY_BYTES = 15 * 1024 * 1024;
 const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
 const TENANT_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const BUSINESS_INDUSTRY_CODES_SERVER = [
+  'all_erp_dynamic',
+  'retail_fmcg',
+  'fnb_bakery',
+  'apparel_fashion',
+  'construction_materials',
+  'manufacturing',
+  'furniture_interior',
+  'pharma_cosmetics'
+];
+
+const DEFAULT_PRICE_REGIONS_SERVER = [
+  { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)', description: 'Bảng giá khu vực 1 (nhiều kho dùng chung)' },
+  { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)', description: 'Bảng giá khu vực 2 (nhiều kho dùng chung)' }
+];
+
+function sanitizePriceRegionsServer(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        list = JSON.parse(trimmed);
+      } catch {
+        list = null;
+      }
+    } else {
+      list = null;
+    }
+  }
+  if (!Array.isArray(list) || !list.length) {
+    return DEFAULT_PRICE_REGIONS_SERVER.map(item => ({ ...item }));
+  }
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 12; i++) {
+    const entry = list[i] && typeof list[i] === 'object' ? list[i] : {};
+    const idx = out.length + 1;
+    let code = String(entry.code || entry.id || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
+    if (!code) code = `ZONE_${idx}`;
+    if (seen.has(code)) {
+      let suffix = 2;
+      while (seen.has(`${code.slice(0, 20)}_${suffix}`)) suffix++;
+      code = `${code.slice(0, 20)}_${suffix}`;
+    }
+    seen.add(code);
+    const name = String(entry.name || entry.label || `Vùng giá ${idx}`)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64) || `Vùng giá ${idx}`;
+    const description = String(entry.description || entry.desc || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    out.push({ code, name, description });
+  }
+  return out.length ? out : DEFAULT_PRICE_REGIONS_SERVER.map(item => ({ ...item }));
+}
+
+function sanitizeBusinessIndustryServer(raw) {
+  const code = String(raw || '').trim().toLowerCase();
+  return BUSINESS_INDUSTRY_CODES_SERVER.includes(code) ? code : 'all_erp_dynamic';
+}
+
+function sanitizeTimeZoneServer(raw) {
+  const val = String(raw || '').trim();
+  if (!val || val.toUpperCase() === 'AUTO') return 'AUTO';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: val }).format(new Date(0));
+    return val.slice(0, 64);
+  } catch {
+    return 'AUTO';
+  }
+}
 
 function sanitizeBrandShortNameServer(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
+function sanitizeCountryCodeServer(raw) {
+  if (raw === undefined || raw === null) return 'VN';
+  const trimmed = String(raw).trim().toUpperCase();
+  if (!trimmed) return 'VN';
+  if (trimmed === 'VIETNAM' || trimmed === 'VIỆT NAM' || trimmed === 'VN') return 'VN';
+  return trimmed.replace(/[^A-Z0-9_-]+/g, '_').slice(0, 12) || 'OTHER';
 }
 
 const COMPANY_PROFILE_FIELD_LIMITS = {
   companyName: 240,
   tradeName: 120,
   brandShortName: 48,
+  businessIndustry: 48,
+  country: 16,
+  functionalCurrency: 16,
+  reportingCurrency: 16,
   taxCode: 32,
   address: 320,
   phone: 48,
@@ -41,7 +132,8 @@ const COMPANY_PROFILE_FIELD_LIMITS = {
   deptCode: 48,
   warehouseCode: 48,
   siteCode: 48,
-  priceRegion: 16
+  priceRegion: 24,
+  timezone: 64
 };
 
 function sanitizeCompanyProfileServer(raw) {
@@ -53,6 +145,9 @@ function sanitizeCompanyProfileServer(raw) {
       const cleaned = String(rawVal).replace(/\s+/g, ' ').trim().slice(0, maxLen);
       if (cleaned) profile[key] = cleaned;
     }
+  }
+  if (src.priceRegions !== undefined) {
+    profile.priceRegions = sanitizePriceRegionsServer(src.priceRegions);
   }
   return profile;
 }
@@ -66,14 +161,29 @@ function normalizeOnboardingPayload(body = {}) {
   const companyName = String(rawCompany.companyName || rawCompany.name || '').trim();
   const ownerEmail = String(rawCompany.email || '').trim().toLowerCase();
   const brandShortName = sanitizeBrandShortNameServer(rawCompany.brandShortName);
+  const businessIndustry = sanitizeBusinessIndustryServer(rawCompany.businessIndustry || body.businessIndustry);
   const storeName = String(rawBranch.storeName || companyName || '').trim();
   const deptCode = String(rawBranch.deptCode || rawBranch.departmentCode || 'MAIN').trim().toUpperCase();
   const warehouseCode = String(rawBranch.warehouseCode || ('WH-' + deptCode)).trim().toUpperCase();
   const siteCode = String(rawBranch.siteCode || ('SITE-' + deptCode)).trim().toUpperCase();
-  const priceRegion = String(rawBranch.priceRegion || 'HCM').trim().toUpperCase() === 'HN' ? 'HN' : 'HCM';
+  const rawPriceRegions = rawCompany.priceRegions !== undefined
+    ? rawCompany.priceRegions
+    : (body.priceRegions !== undefined ? body.priceRegions : rawBranch.priceRegions);
+  const hasExplicitPriceRegions = rawPriceRegions !== undefined;
+  const priceRegions = sanitizePriceRegionsServer(rawPriceRegions);
+  const rawPriceRegion = String(rawBranch.priceRegion || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').slice(0, 24);
+  const priceRegion = /^[A-Z0-9_-]{1,24}$/.test(rawPriceRegion)
+    ? rawPriceRegion
+    : (hasExplicitPriceRegions ? priceRegions[0].code : 'HCM');
+
+  const country = sanitizeCountryCodeServer(rawCompany.country !== undefined ? rawCompany.country : body.country);
+  const isVietnam = country === 'VN';
+  const rawAccStandard = rawCompany.accStandard !== undefined ? rawCompany.accStandard : rawCompany.accountingStandard;
+  const rawVatRate = rawCompany.vatRate !== undefined ? rawCompany.vatRate : rawCompany.defaultVatRate;
 
   const company = {
     ...rawCompany,
+    country,
     companyName,
     tradeName: String(rawCompany.tradeName || brandShortName || storeName || '').trim(),
     taxCode: String(rawCompany.taxCode || '').trim(),
@@ -81,11 +191,30 @@ function normalizeOnboardingPayload(body = {}) {
     phone: String(rawCompany.phone || '').trim(),
     email: ownerEmail,
     legalRep: String(rawCompany.legalRep || rawCompany.legalRepresentative || '').trim(),
-    accStandard: String(rawCompany.accStandard || rawCompany.accountingStandard || 'TT200').trim(),
-    vatRate: String(rawCompany.vatRate !== undefined ? rawCompany.vatRate : (rawCompany.defaultVatRate !== undefined ? rawCompany.defaultVatRate : '8')).trim(),
+    accStandard: rawAccStandard !== undefined && rawAccStandard !== null
+      ? String(rawAccStandard).trim()
+      : (isVietnam ? 'TT200' : ''),
+    vatRate: rawVatRate !== undefined && rawVatRate !== null
+      ? String(rawVatRate).trim()
+      : (isVietnam ? '8' : ''),
+    functionalCurrency: rawCompany.functionalCurrency !== undefined && rawCompany.functionalCurrency !== null
+      ? String(rawCompany.functionalCurrency).trim().toUpperCase()
+      : (isVietnam ? 'VND' : ''),
+    reportingCurrency: rawCompany.reportingCurrency !== undefined && rawCompany.reportingCurrency !== null
+      ? String(rawCompany.reportingCurrency).trim().toUpperCase()
+      : (isVietnam ? 'USD' : ''),
+    fxSource: rawCompany.fxSource !== undefined && rawCompany.fxSource !== null
+      ? String(rawCompany.fxSource).trim()
+      : (isVietnam ? 'VIETCOMBANK' : ''),
+    dateFormat: rawCompany.dateFormat !== undefined && rawCompany.dateFormat !== null
+      ? String(rawCompany.dateFormat).trim()
+      : (isVietnam ? 'DD/MM/YYYY' : 'YYYY-MM-DD'),
     fiscalYear: String(rawCompany.fiscalYear || rawCompany.fiscalYearStart || new Date().getFullYear()).trim(),
     invMethod: String(rawCompany.invMethod || rawCompany.inventoryCostMethod || 'FIFO').trim(),
-    brandShortName
+    brandShortName,
+    businessIndustry,
+    priceRegions,
+    timezone: sanitizeTimeZoneServer(rawCompany.timezone || body.timezone || 'AUTO')
   };
 
   const branch = {
@@ -458,6 +587,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
             companyName,
             brandShortName,
             brandLogoDataUrl,
+            businessIndustry: company.businessIndustry,
+            priceRegions: company.priceRegions,
             companyProfile,
             adminUsername: bootstrapped.adminUsername,
             activation: bootstrapped.activation || null
@@ -517,6 +648,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           ...(systemCfg && typeof systemCfg === 'object' ? systemCfg : {}),
           companyName: (systemCfg && systemCfg.companyName) || tenant.companyName,
           brandShortName: tenant.brandShortName || (systemCfg && systemCfg.brandShortName) || '',
+          businessIndustry: sanitizeBusinessIndustryServer(systemCfg && systemCfg.businessIndustry),
+          priceRegions: systemCfg && systemCfg.priceRegions,
           email: (systemCfg && systemCfg.email) || tenant.ownerEmail
         });
 
@@ -528,6 +661,8 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           companyName: tenant.companyName,
           brandShortName: tenant.brandShortName || '',
           brandLogoDataUrl: tenant.brandLogoDataUrl || '',
+          businessIndustry: companyProfile.businessIndustry || 'all_erp_dynamic',
+          priceRegions: companyProfile.priceRegions || sanitizePriceRegionsServer(),
           companyProfile,
           activation
         });
@@ -554,12 +689,15 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         const headerTenantId = String(req.headers['x-tenant-id'] || '').trim();
         const headerTenantEmail = String(req.headers['x-tenant-email'] || '').trim();
         const webId = String(req.headers['x-web-id'] || '').trim();
+        const rawClientTz = String(req.headers['x-client-timezone'] || '').trim();
+        const clientTimeZone = sanitizeTimeZoneServer(rawClientTz);
 
         const context = {
           clientId,
           sessionToken,
           tenantId: '',
-          webId
+          webId,
+          timeZone: clientTimeZone === 'AUTO' ? '' : clientTimeZone
         };
 
         if (sessionToken) {

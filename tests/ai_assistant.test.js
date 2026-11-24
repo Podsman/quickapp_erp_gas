@@ -27,7 +27,7 @@ test('AI Assistant files exist and contain required components', () => {
   const modal = fs.readFileSync(modalPath, 'utf8');
   assert.ok(modal.includes('id="agAiLauncher"'), 'Modal must have launcher button');
   assert.ok(modal.includes('id="agAiPanel"'), 'Modal must have panel');
-  assert.ok(modal.includes('ANNAM GOURMET AI'), 'Modal must include Annam Gourmet brand');
+  assert.ok(modal.includes('xPods ERP Dynamic AI'), 'Modal must include xPods ERP Dynamic AI header');
   assert.ok(modal.includes('agAiInput'), 'Modal must include input textarea');
   assert.ok(modal.includes('data-i18n-placeholder="hoi_ve_san_pham_gia_ban_kho_date_workflow"'), 'Chat input placeholder must use a translation key');
   assert.ok(modal.includes('agAiMicBtn'), 'Modal must include mic button');
@@ -50,12 +50,14 @@ test('AI Assistant files exist and contain required components', () => {
   assert.ok(settingsModal.includes('cfgAiAgentName'), 'Settings modal must have AI agent name setting');
   assert.ok(settingsModal.includes('cfgAiEngineMode'), 'Settings modal must have AI engine mode setting');
 
-  // Retail POS sidebar button sharp vector SVG validation
+  // Retail POS topbar brand logo button validation (synced with company branding)
   const posViewPath = path.join(baseDir, 'view_retail_pos.html');
   const posView = fs.readFileSync(posViewPath, 'utf8');
   assert.ok(posView.includes('toggleRposRibbonRail'), 'Retail POS must have toggleRposRibbonRail');
-  assert.ok(posView.includes('viewBox="0 0 160 161"'), 'Retail POS toggle button must have full 160 161 SVG');
-  assert.ok(posView.includes('M51.1377 74.576H53.0539'), 'Retail POS toggle button SVG must contain ANNAM letters path');
+  assert.ok(posView.includes('id="rposTopbarBrandLogo"'), 'Retail POS toggle button must render synced brand logo image');
+  assert.ok(posView.includes('js-app-brand-logo'), 'Retail POS brand logo must subscribe to js-app-brand-logo updates');
+  assert.equal(posView.includes('viewBox="0 0 160 161"'), false, 'Retail POS must not keep hardcoded legacy Annam SVG');
+  assert.equal(posView.includes('M51.1377 74.576H53.0539'), false, 'Retail POS must not keep hardcoded ANNAM letters path');
 });
 
 test('AI Assistant JS module executes and initializes correctly in VM', async () => {
@@ -239,7 +241,7 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   assert.equal(windowMock._openedMovement, true, 'Action dispatcher should trigger openMovementWorkspace');
 
   // Test Enterprise Cloud & Gemini 3 / 4 & Master Data Sheets RAG configuration
-  assert.equal(windowMock.AnnamAi.state.settings.agentName, 'ANNAM GOURMET', 'Default agentName must be ANNAM GOURMET');
+  assert.equal(windowMock.AnnamAi.state.settings.agentName, '', 'Default agentName must start clean without legacy Annam Gourmet fallback');
   assert.equal(windowMock.AnnamAi.state.settings.engine, 'enterprise_cloud', 'Default engine must be enterprise_cloud');
   assert.equal(windowMock.AnnamAi.state.settings.modelVersion, 'gemini-3.0-flash', 'Default model must be gemini-3.0-flash');
   assert.equal(domElements.agAiHeaderEngineBadge.innerText, 'Doanh nghiệp');
@@ -260,8 +262,8 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   assert.equal(domElements.agAiExpandBtn.attributes['aria-label'], domElements.agAiExpandBtn.title);
 
   // Test syncSettings from Admin Configuration
-  windowMock.AnnamAi.syncSettings({ agentName: 'ANNAM GOURMET PREMIUM' });
-  assert.equal(windowMock.AnnamAi.state.settings.agentName, 'ANNAM GOURMET PREMIUM', 'syncSettings should update agentName');
+  windowMock.AnnamAi.syncSettings({ agentName: 'xPods ERP Assistant' });
+  assert.equal(windowMock.AnnamAi.state.settings.agentName, 'xPods ERP Assistant', 'syncSettings should update agentName');
   windowMock.AnnamAi.syncSettings({ engine: 'gemini_direct' });
   assert.equal(domElements.agAiHeaderEngineBadge.innerText, 'AI trực tiếp');
   assert.equal(domElements.agAiHeaderEngineBadge.innerText.includes('gemini-3.0-flash'), false);

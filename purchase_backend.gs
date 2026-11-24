@@ -966,7 +966,7 @@ function purchasePostReceipt(request, token) {
       };
     });
 
-    var timezone = typeof VN_TIMEZONE !== 'undefined' ? VN_TIMEZONE : 'GMT+7';
+    var timezone = typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC');
     var receiptId = 'PNK-MH-' + Utilities.formatDate(new Date(), timezone, 'yyMMdd-HHmmss') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
     var createdAt = new Date();
     sheets.receipts.appendRow([
@@ -1336,7 +1336,8 @@ function purchaseSaveVendorQuote(quotePayload, token) {
 
     var existing = quoteId ? rows.find(function(r) { return String(r.QuoteId) === quoteId; }) : null;
     if (!quoteId || !existing) {
-      quoteId = 'VQ-' + Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000);
+      var quoteTz = typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC');
+      quoteId = 'VQ-' + Utilities.formatDate(now, quoteTz, 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000);
     }
 
     var rowData = [
@@ -1437,7 +1438,8 @@ function purchaseSaveVendorQuotesBatch(quotesList, token) {
       var quoteId = String(quotePayload.quoteId || '').trim();
       var existing = quoteId ? rows.find(function(r) { return String(r.QuoteId) === quoteId; }) : null;
       if (!quoteId || !existing) {
-        quoteId = 'VQ-' + Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000) + (quotesList.length > 1 ? ('-' + (idx + 1)) : '');
+        var batchQuoteTz = typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC');
+        quoteId = 'VQ-' + Utilities.formatDate(now, batchQuoteTz, 'yyMMdd') + '-' + Math.floor(1000 + Math.random() * 9000) + (quotesList.length > 1 ? ('-' + (idx + 1)) : '');
       }
 
       var rowData = [

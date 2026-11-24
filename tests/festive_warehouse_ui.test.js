@@ -850,7 +850,12 @@ test('Hamper contracts support manual creation and orders show contract value so
     assert.equal(element('contractWarehouse').value, 'SITE-1_FESTIVE');
     assert.match(element('festiveContractTermsContainer').innerHTML, /ĐIỀU 6: BẢO MẬT THÔNG TIN VÀ DỮ LIỆU CÁ NHÂN/);
     assert.match(element('festiveContractTermsContainer').innerHTML, /ARTICLE 9: GENERAL TERMS/);
-    assert.equal(element('partyABankAccountNumber').value, '10522427 (VND)');
+    assert.equal(element('partyABankAccountNumber').value, '');
+    context.systemConfig = { companyName: 'Sydney Pty Ltd', bankName: 'CBA', bankAccount: 'AU-889900' };
+    context.openNewFestiveContractModal();
+    assert.equal(element('partyABankAccountNumber').value, 'AU-889900');
+    assert.equal(element('partyAName').value, 'Sydney Pty Ltd');
+    context.systemConfig = {};
 
     context.closeFestiveContractEditor();
     context.openOrderReservationModal('SITE-1_FESTIVE');

@@ -37,15 +37,19 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
     const branchCode = text(branchInfo && branchInfo.code);
     const branchLabel = text(branchInfo && branchInfo.name);
 
+    const coDefaults = (typeof window.getActiveCompanyDefaults === 'function' ? window.getActiveCompanyDefaults() : null) || {};
+    const activeBrand = coDefaults.brandShortName || (typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic');
     return {
         customerName: text(customerName) || 'Khách lẻ',
         phone: text(phone),
         email: text(email),
-        date: date.toLocaleDateString('vi-VN'),
-        companyName: text(config && config.companyName) || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU',
+        date: (window.ERPDateTime && typeof window.ERPDateTime.formatDate === 'function')
+            ? window.ERPDateTime.formatDate(date)
+            : date.toLocaleDateString('vi-VN'),
+        companyName: text(config && config.companyName) || coDefaults.companyName || activeBrand,
         branchName: branchCode && branchLabel
             ? `${branchCode} - ${branchLabel}`
-            : branchCode || branchLabel || text(config && config.branchName) || 'ANNAM GOURMET',
+            : branchCode || branchLabel || text(config && config.branchName) || activeBrand,
         address: text(accountAddress),
         hotline: text(branchInfo && branchInfo.hotline) || text(config && config.hotline),
         mst: text(config && config.mst),
@@ -66,11 +70,13 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_tao_file_excel_tong_hop') : 'Đang tạo file Excel tổng hợp...', 'info');
 
                     // 2. Lấy thông tin chung
+                    const coDefaultsExcel = (typeof window.getActiveCompanyDefaults === 'function' ? window.getActiveCompanyDefaults() : null) || {};
+                    const brandExcel = coDefaultsExcel.brandShortName || (typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic');
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU",
-                        branchName: "ANNAM GOURMET",
-                        hotline: "",
-                        mst: ""
+                        companyName: coDefaultsExcel.companyName || brandExcel,
+                        branchName: coDefaultsExcel.branchShortName || brandExcel,
+                        hotline: coDefaultsExcel.phone || "",
+                        mst: coDefaultsExcel.taxCode || ""
                     };
 
                     // Lấy thông tin khách từ form
@@ -486,10 +492,11 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     // ========================================================================
 
                     // a. Cấu hình chung (Tên công ty, Website...)
+                    const compDefaults = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                     let generalCfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        companyName: "CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU",
-                        footerText: "www.annam-gourmet.com",
-                        mst: ""
+                        companyName: compDefaults.companyName || compDefaults.brandShortName || "xPods ERP Dynamic",
+                        footerText: compDefaults.footerText || "",
+                        mst: compDefaults.taxCode || ""
                     };
                     const quotationHeader = buildQuotationHeader(
                         cust,
@@ -883,8 +890,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const w = window.open('', '_blank', 'width=450,height=600,top=50,left=50');
                     if (!w) { return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up để in!', 'error'); }
 
+                    const compDefPrint = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        branchName: "ANNAM GOURMET", address: "Hanoi", hotline: "..."
+                        branchName: compDefPrint.brandShortName || "xPods ERP Dynamic", address: compDefPrint.address || "", hotline: compDefPrint.phone || ""
                     };
 
                     const cleanNum = (val) => {
@@ -1069,9 +1077,11 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     }
 
                     // --- RENDER FULL HTML ---
+                    const k80Comp = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+                    const k80BrandTitle = escapeHtml(k80Comp.brandShortName || k80Comp.companyName || 'xPods ERP Dynamic');
                     preview.innerHTML = `
         <div id="invoice-node" class="k80-receipt-box" style="font-family: monospace; color: #000; padding: 10px; background: #fff;">
-             <div class="k80-title" style="font-weight:bold; font-size:16px; text-align:center;">ANNAM GOURMET</div>
+             <div class="k80-title" style="font-weight:bold; font-size:16px; text-align:center;">${k80BrandTitle}</div>
              <div style="text-align:center; font-size:10px; margin-bottom:5px;">${accountAddress}</div>
              
              <div style="border-bottom: 1px solid #000; margin: 5px 0;"></div>
@@ -1422,8 +1432,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     if (typeof closeExportModal === 'function') closeExportModal();
 
                     // Lấy cấu hình cửa hàng
+                    const compDefLog = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        branchName: "ANNAM GOURMET", address: ""
+                        branchName: compDefLog.brandShortName || "xPods ERP Dynamic", address: compDefLog.address || ""
                     };
 
                     // Nếu giỏ hàng có hàng -> Lưu trước rồi in
@@ -1459,10 +1470,11 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                 // 2. HÀM LẤY DỮ LIỆU TỪ SHEET VÀ IN SỔ 3 BƯỚC (THEO ĐÚNG LOGIC CŨ)
                 function fetchAndPrintDailyLog(cfg, targetDate) {
-                    const todayStr = new Date().toISOString().split('T')[0];
+                    const todayStr = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
                     const dateVal = targetDate || todayStr;
+                    const compDefDaily = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                     const activeCfg = cfg || (typeof storeConfig !== 'undefined' && storeConfig ? storeConfig : {
-                        branchName: "ANNAM GOURMET", address: ""
+                        branchName: compDefDaily.brandShortName || "xPods ERP Dynamic", address: compDefDaily.address || ""
                     });
 
                     if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_lay_du_lieu_so_3_buoc') : 'Đang lấy dữ liệu Sổ 3 Bước từ Sheet...', 'info');
@@ -1500,7 +1512,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                 function handlePrintLogAction(type) {
                     let dateVal;
                     if (type === 'today') {
-                        dateVal = new Date().toISOString().split('T')[0];
+                        dateVal = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
                     } else {
                         const picker = document.getElementById('logPickerDate');
                         dateVal = picker ? picker.value : '';
@@ -1514,8 +1526,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const modal = document.getElementById('printLogModal');
                     if (modal) modal.style.display = 'none';
 
+                    const compDefLog2 = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                     const cfg = (typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                        branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET", address: ""
+                        branchName: localStorage.getItem('currentStoreName') || compDefLog2.brandShortName || "xPods ERP Dynamic", address: compDefLog2.address || ""
                     };
                     fetchAndPrintDailyLog(cfg, dateVal);
                 }
@@ -1561,7 +1574,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accAddr = (typeof window.getCurrentUserStoreAddress === 'function')
                         ? window.getCurrentUserStoreAddress()
                         : String(window.currentUserAddress || localStorage.getItem('currentUserAddress') || '').trim();
-                    const nextName = cfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || activeCode || 'ANNAM GOURMET';
+                    const nextName = cfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || activeCode || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic');
                     const nextAddr = cfg.address || accAddr || 'Quầy chế biến - Khu vực pha chế & bếp';
                     const nextChecker = cfg.checker || 'Bếp Trưởng/Quản Lý';
                     if (branchEl) { branchEl.textContent = nextName; branchEl.title = nextName; }
@@ -1582,12 +1595,12 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accAddress = (typeof window.getCurrentUserStoreAddress === 'function')
                         ? window.getCurrentUserStoreAddress()
                         : String(window.currentUserAddress || localStorage.getItem('currentUserAddress') || '').trim();
-                    const curStoreName = activeCfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || curStoreCode || 'ANNAM GOURMET';
+                    const curStoreName = activeCfg.branchName || localStorage.getItem('currentStoreName') || window.currentUserStoreName || curStoreCode || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic');
                     const curAddress = activeCfg.address || accAddress || 'Quầy chế biến - Khu vực pha chế & bếp';
                     const curChecker = activeCfg.checker || 'Bếp Trưởng/Quản Lý';
 
                     // Xác định ngày mặc định
-                    const today = new Date().toISOString().split('T')[0];
+                    const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
 
                     // Tạo popup chọn ngày & tùy chọn in nâng cao
                     const overlay = document.createElement('div');
@@ -2066,9 +2079,10 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                             }
 
                             const staffList = res.staffList || [];
+                            const compDefAct = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
                             const activeCfg = (res && res.storeConfig) ? res.storeConfig : ((typeof storeConfig !== 'undefined' && storeConfig) ? storeConfig : {
-                                branchName: localStorage.getItem('currentStoreName') || "ANNAM GOURMET",
-                                address: "Quầy chế biến"
+                                branchName: localStorage.getItem('currentStoreName') || compDefAct.brandShortName || "xPods ERP Dynamic",
+                                address: compDefAct.address || "Quầy chế biến"
                             });
 
                             // Nếu là in khoảng ngày có res.days, truyền toàn bộ mảng ngày
@@ -2243,7 +2257,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                 // --- HELPER: TẠO KHUNG TRANG HTML ---
                 function createPageHtml(cfg, d, m, y, formName, sectionTitle, tableHtml) {
-                    const cName = (cfg && cfg.branchName) ? cfg.branchName : (localStorage.getItem('currentStoreName') || window.currentUserStoreName || "ANNAM GOURMET");
+                    const compDefPage = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+                    const cName = (cfg && cfg.branchName) ? cfg.branchName : (localStorage.getItem('currentStoreName') || window.currentUserStoreName || compDefPage.brandShortName || "xPods ERP Dynamic");
                     const rawAddr = (cfg && cfg.address) ? cfg.address : ((typeof window.getCurrentUserStoreAddress === 'function' ? window.getCurrentUserStoreAddress() : '') || "Quầy chế biến");
                     const displayAddr = rawAddr.includes("Quầy chế biến") ? rawAddr : `Quầy chế biến - ${rawAddr}`;
                     const checker = (cfg && cfg.checker) ? cfg.checker : "Bếp Trưởng/Quản Lý";
@@ -2626,6 +2641,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     let region = '';
                     let storeCode = '';
                     let storeName = '';
+                    const zones = typeof getAppPriceRegions === 'function' ? getAppPriceRegions() : [];
 
                     try {
                         if (window.storeConfig && typeof window.storeConfig === 'object') {
@@ -2634,8 +2650,17 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         }
                     } catch (e) {}
 
+                    if (!region && typeof document !== 'undefined') {
+                        const locSel = document.getElementById('locationSelect');
+                        if (locSel && locSel.value) region = String(locSel.value).trim().toUpperCase();
+                    }
+
                     if (!region && window.currentPriceRegion) {
                         region = String(window.currentPriceRegion).trim().toUpperCase();
+                    }
+
+                    if (!region && window.systemConfig && window.systemConfig.priceRegion) {
+                        region = String(window.systemConfig.priceRegion).trim().toUpperCase();
                     }
 
                     if (!storeCode) {
@@ -2660,17 +2685,22 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     }
 
                     if (!region) {
-                        const hanoiCodes = ['RGSTBP', 'RGSHN', 'RGSVLB', 'RGSHBT', 'HN', 'HANOI'];
-                        if (hanoiCodes.some(c => storeCode.includes(c))) {
-                            region = 'HN';
+                        if (zones.length && zones[0] && zones[0].code) {
+                            region = zones[0].code;
                         } else {
-                            region = 'HCM';
+                            const hanoiCodes = ['RGSTBP', 'RGSHN', 'RGSVLB', 'RGSHBT', 'HN', 'HANOI'];
+                            region = hanoiCodes.some(c => storeCode.includes(c)) ? 'HN' : 'HCM';
                         }
                     }
 
+                    const regionLabel = typeof getAppPriceRegionLabel === 'function'
+                        ? getAppPriceRegionLabel(region)
+                        : region;
+
                     return {
-                        region: region === 'HN' ? 'HN' : 'HCM',
-                        storeCode: storeCode || 'RGSTBP',
+                        region: region,
+                        regionLabel: regionLabel,
+                        storeCode: storeCode || 'DEFAULT',
                         storeName: storeName
                     };
                 }
@@ -2678,6 +2708,9 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                 function resolveProductPriceByAccount(p) {
                     if (!p) return 0;
                     const cfg = getActiveAccountPriceConfig();
+                    if (typeof resolveProductPriceForZone === 'function') {
+                        return resolveProductPriceForZone(p, cfg.region, 0).priceWithVat;
+                    }
                     let price = 0;
 
                     if (cfg.region === 'HN') {
@@ -2756,21 +2789,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         list = list.concat(window.tableData);
                     }
 
-                    // 8. Standard ERP demo and fallback items
-                    list.push(
-                        { id: 'F132065', code: 'F132065', sku: 'F132065', barcode: 'F132065', nameEn: 'Food Ingredient 132065', nameVn: 'Nguyên liệu F132065', price: 220000, pHN: 220000, pHCM: 220000, unit: 'KG' },
-                        { id: 'B102885', code: 'B102885', sku: 'B102885', barcode: '3092719700330', nameEn: 'Mathieu Teisseire\nSyrup Grenadine\n700Ml', nameVn: 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl', price: 196000, pHN: 196000, pHCM: 196000, unit: 'pcs' },
-                        { id: 'CB130313', code: 'CB130313', sku: 'CB130313', barcode: 'CB130313', nameEn: 'ETS Organic English Tea Shop', nameVn: 'Trà Bá Tước Hữu Cơ', price: 150000, pHN: 150000, pHCM: 150000, unit: 'PCS' },
-                        { id: 'CB130314', code: 'CB130314', sku: 'CB130314', barcode: 'CB130314', nameEn: 'ETS Organic White Tea', nameVn: 'Trà Bạch Trà Hữu Cơ', price: 150000, pHN: 150000, pHCM: 150000, unit: 'PCS' },
-                        { id: 'CF100331', code: 'CF100331', sku: 'CF100331', barcode: 'CF100331', nameEn: 'AG Dried Mango', nameVn: 'Xoài Sấy Dẻo Annam Gourmet', price: 120000, pHN: 120000, pHCM: 120000, unit: 'G' },
-                        { id: 'CF100351', code: 'CF100351', sku: 'CF100351', barcode: 'CF100351', nameEn: 'AG Black Pepper', nameVn: 'Tiêu Đen Hạt Annam Gourmet', price: 58000, pHN: 58000, pHCM: 58000, unit: 'PCS' },
-                        { id: 'CF105244', code: 'CF105244', sku: 'CF105244', barcode: 'CF105244', nameEn: 'AG Jasmine Tea', nameVn: 'Trà Lài Phúc Long', price: 85000, pHN: 85000, pHCM: 85000, unit: 'G' },
-                        { id: 'CF106469', code: 'CF106469', sku: 'CF106469', barcode: 'CF106469', nameEn: 'Cooking Book', nameVn: 'Sách Nấu Ăn Annam', price: 490000, pHN: 490000, pHCM: 490000, unit: 'PCS' },
-                        { id: 'SP01', code: 'SP01', sku: 'SP01', barcode: 'SP01', nameEn: 'Sample Product 01', nameVn: 'Sản phẩm mẫu 01', price: 99000, pHN: 99000, pHCM: 99000, unit: 'PCS' },
-                        { id: 'AG-CHE-01', code: 'AG-CHE-01', sku: 'AG-CHE-01', barcode: '3254550012011', nameEn: 'Brie De Meaux AOP 200g', nameVn: 'Phô Mai Pháp Brie De Meaux AOP', price: 185000, pHN: 185000, pHCM: 190000, unit: 'Hộp' },
-                        { id: 'AG-OIL-01', code: 'AG-OIL-01', sku: 'AG-OIL-01', barcode: '8001234567890', nameEn: 'Pietro Coricelli Extra Virgin 1L', nameVn: 'Dầu Oliu Nguyên Chất Extra Virgin', price: 295000, pHN: 295000, pHCM: 310000, unit: 'Chai' },
-                        { id: 'AG-WIN-01', code: 'AG-WIN-01', sku: 'AG-WIN-01', barcode: '3345678901234', nameEn: 'Chateau Margaux Bordeaux 750ml', nameVn: 'Rượu Vang Đỏ Chateau Margaux', price: 1250000, pHN: 1250000, pHCM: 1300000, unit: 'Chai' }
-                    );
+                    // 8. Standard ERP fallback items (empty when clean)
                     return list;
                 }
 
@@ -3121,8 +3140,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                     const cfg = getActiveAccountPriceConfig();
                     if (priceInfo) {
-                        const regionLabel = cfg.region === 'HN' ? 'Hà Nội (pHN)' : 'TP.HCM (pHCM)';
-                        priceInfo.innerHTML = `<i class="fa-solid fa-store text-emerald-600"></i><span>Cấu hình giá: <strong>${regionLabel}</strong> • Kho: <strong>${cfg.storeCode}</strong></span>`;
+                        const regionLabel = cfg.regionLabel || cfg.region;
+                        priceInfo.innerHTML = `<i class="fa-solid fa-store text-emerald-600"></i><span>Cấu hình giá: <strong>${regionLabel} (${cfg.region})</strong> • Kho: <strong>${cfg.storeCode}</strong></span>`;
                     }
 
                     if (!printLabelBatchItems || printLabelBatchItems.length === 0) {
@@ -3692,7 +3711,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         card.innerHTML = `
                         <div style="width: 340px; height: 204px; background: #ffffff; border: 2px solid #000000; padding: 8px 12px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: Arial, sans-serif; color: #000000;">
                             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #000; padding-bottom: 3px;">
-                                <span style="font-size: 9.5px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase;">ANNAM GOURMET</span>
+                                <span style="font-size: 9.5px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase;">${escapeHtml((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic')}</span>
                                 <span style="font-size: 9.5px; font-weight: bold;">ĐVT: ${escapeHtml(unit)}</span>
                             </div>
                             <div style="font-weight: 800; font-size: 12px; line-height: 1.2; text-align: center; margin: 2px 0;">
@@ -3786,7 +3805,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                             </div>
                         </div>`;
                     } else if (type === 'qr') {
-                        const qrSvg = generateLabelQrSvg(barcode || sku || 'ANNAM');
+                        const qrSvg = generateLabelQrSvg(barcode || sku || 'ERP');
                         return `
                         <div class="print-label-item label-qr">
                             <div class="pl-qr-title">${nameEnHtml}</div>
@@ -3810,7 +3829,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         return `
                         <div class="print-label-item label-barcode">
                             <div class="pl-bar-top">
-                                <span>ANNAM GOURMET</span>
+                                <span>${escapeHtml(((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic').toUpperCase())}</span>
                                 <span>ĐVT: ${escapeHtml(unit)}</span>
                             </div>
                             <div class="pl-bar-name">${nameEnHtml}</div>

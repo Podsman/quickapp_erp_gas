@@ -26,7 +26,9 @@ const {
   normalizeCloudConfig,
   readCloudConfigSync,
   sanitizeBrandShortName,
+  sanitizeBusinessIndustry,
   sanitizeCompanyProfile,
+  sanitizePriceRegions,
   validateBrandLogoDataUrl,
   validateCloudApiUrl,
   validatePostgresUrl,
@@ -566,6 +568,8 @@ function registerBridgeHandlers() {
       companyName: cfg.companyName || '',
       brandShortName: cfg.brandShortName || '',
       brandLogoDataUrl: cfg.brandLogoDataUrl || '',
+      businessIndustry: cfg.businessIndustry || 'all_erp_dynamic',
+      priceRegions: sanitizePriceRegions(cfg.priceRegions || (cfg.companyProfile && cfg.companyProfile.priceRegions)),
       companyProfile: cfg.companyProfile || {}
     };
   });
@@ -593,13 +597,16 @@ function registerBridgeHandlers() {
   ipcMain.handle('quickapp:read-tenant-profile', async event => {
     assertTrustedSender(event);
     const cfg = await ensureCloudConfigLoaded();
+    const priceRegions = sanitizePriceRegions(cfg.priceRegions || (cfg.companyProfile && cfg.companyProfile.priceRegions));
     if (cfg.connectionMode === 'google_sheets') {
       const gasProfile = await readGasTenantProfile();
       if (!gasProfile) return null;
       return {
         ...gasProfile,
         brandShortName: cfg.brandShortName || '',
-        brandLogoDataUrl: cfg.brandLogoDataUrl || ''
+        brandLogoDataUrl: cfg.brandLogoDataUrl || '',
+        businessIndustry: cfg.businessIndustry || 'all_erp_dynamic',
+        priceRegions
       };
     }
     if (!isCloudConfigReady(cfg, { hasSupabaseSecret: getSupabaseManager().hasSupabaseSecret() })) {
@@ -612,6 +619,8 @@ function registerBridgeHandlers() {
       companyName: cfg.companyName,
       brandShortName: cfg.brandShortName || '',
       brandLogoDataUrl: cfg.brandLogoDataUrl || '',
+      businessIndustry: cfg.businessIndustry || 'all_erp_dynamic',
+      priceRegions,
       companyProfile: cfg.companyProfile || {},
       apiBaseUrl: cfg.apiBaseUrl,
       connectionMode: cfg.connectionMode
@@ -708,7 +717,8 @@ function registerBridgeHandlers() {
         'X-Tenant-Id': cfg.tenantId || '',
         'X-Tenant-Email': (meta && meta.tenantEmail) || cfg.tenantEmail || '',
         'X-Session-Token': (meta && meta.sessionToken) || '',
-        'X-Web-Id': (meta && meta.webId) || ''
+        'X-Web-Id': (meta && meta.webId) || '',
+        'X-Client-Timezone': String((meta && meta.timeZone) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
       },
       body: { args: Array.isArray(args) ? args : [] }
     });
@@ -821,6 +831,19 @@ function registerBridgeHandlers() {
 
     const brandShortName = sanitizeBrandShortName(payload && payload.brandShortName);
     const brandLogoDataUrl = validateBrandLogoDataUrl(payload && payload.brandLogoDataUrl, { strict: true });
+    const current = await ensureCloudConfigLoaded();
+    const businessIndustry = payload && payload.businessIndustry !== undefined
+      ? sanitizeBusinessIndustry(payload.businessIndustry)
+      : sanitizeBusinessIndustry(current.businessIndustry);
+    const priceRegions = payload && payload.priceRegions !== undefined
+      ? sanitizePriceRegions(payload.priceRegions)
+      : sanitizePriceRegions(current.priceRegions || (current.companyProfile && current.companyProfile.priceRegions));
+    const nextProfile = sanitizeCompanyProfile({
+      ...(current.companyProfile || {}),
+      brandShortName,
+      businessIndustry,
+      priceRegions
+    });
 
     await getSupabaseManager().stopEmbeddedServer();
     await saveCloudConfig({
@@ -829,9 +852,12 @@ function registerBridgeHandlers() {
       gasOAuthClientId,
       gasBackendOwnerEmail,
       brandShortName,
-      brandLogoDataUrl
+      brandLogoDataUrl,
+      businessIndustry,
+      priceRegions,
+      companyProfile: nextProfile
     });
-    return { success: true, gasWebAppUrl, brandShortName, brandLogoDataUrl };
+    return { success: true, gasWebAppUrl, brandShortName, brandLogoDataUrl, businessIndustry, priceRegions };
   });
 
   ipcMain.handle('xpods:onboarding-save-branding', async (event, payload) => {
@@ -839,16 +865,26 @@ function registerBridgeHandlers() {
     const current = await ensureCloudConfigLoaded();
     const brandShortName = sanitizeBrandShortName(payload && payload.brandShortName);
     const brandLogoDataUrl = validateBrandLogoDataUrl(payload && payload.brandLogoDataUrl, { strict: true });
+    const businessIndustry = payload && payload.businessIndustry !== undefined
+      ? sanitizeBusinessIndustry(payload.businessIndustry)
+      : sanitizeBusinessIndustry(current.businessIndustry);
+    const priceRegions = payload && payload.priceRegions !== undefined
+      ? sanitizePriceRegions(payload.priceRegions)
+      : sanitizePriceRegions(current.priceRegions || (current.companyProfile && current.companyProfile.priceRegions));
     const nextProfile = sanitizeCompanyProfile({
       ...(current.companyProfile || {}),
-      brandShortName
+      brandShortName,
+      businessIndustry,
+      priceRegions
     });
     await saveCloudConfig({
       brandShortName,
       brandLogoDataUrl,
+      businessIndustry,
+      priceRegions,
       companyProfile: nextProfile
     });
-    return { success: true, brandShortName, brandLogoDataUrl, companyProfile: nextProfile };
+    return { success: true, brandShortName, brandLogoDataUrl, businessIndustry, priceRegions, companyProfile: nextProfile };
   });
 
   ipcMain.handle('xpods:onboarding-lookup-tax', async (event, payload) => {
@@ -863,10 +899,22 @@ function registerBridgeHandlers() {
   });
 
   async function persistOnboardedTenantConfig(target, result, fallbackCompany = {}) {
+    const businessIndustry = sanitizeBusinessIndustry(
+      result.businessIndustry ||
+      (result.companyProfile && result.companyProfile.businessIndustry) ||
+      fallbackCompany.businessIndustry
+    );
+    const priceRegions = sanitizePriceRegions(
+      result.priceRegions ||
+      (result.companyProfile && result.companyProfile.priceRegions) ||
+      fallbackCompany.priceRegions
+    );
     const companyProfile = sanitizeCompanyProfile({
       ...(result.companyProfile && typeof result.companyProfile === 'object' ? result.companyProfile : fallbackCompany),
       companyName: result.companyName || fallbackCompany.companyName || '',
       brandShortName: result.brandShortName || fallbackCompany.brandShortName || '',
+      businessIndustry,
+      priceRegions,
       email: result.tenantEmail || fallbackCompany.email || ''
     });
     const baseFields = {
@@ -876,6 +924,8 @@ function registerBridgeHandlers() {
       companyName: result.companyName,
       brandShortName: result.brandShortName || '',
       brandLogoDataUrl: result.brandLogoDataUrl || '',
+      businessIndustry,
+      priceRegions,
       companyProfile
     };
     if (target.mode === 'supabase_direct') {
@@ -962,7 +1012,8 @@ function registerBridgeHandlers() {
       tenantEmail: '',
       companyName: '',
       brandShortName: '',
-      brandLogoDataUrl: ''
+      brandLogoDataUrl: '',
+      businessIndustry: 'all_erp_dynamic'
     });
     return true;
   });

@@ -109,84 +109,85 @@ test('branch network module in js_module_settings.html references Google Sheets 
     assert.equal(typeof context.onBranchPresetSelected, 'function');
     assert.ok(Array.isArray(context.DEFAULT_ERP_BRANCHES));
 
-    // Verify DEFAULT_ERP_BRANCHES references actual sheet data
+    // Verify DEFAULT_ERP_BRANCHES has no hardcoded Annam Gourmet legacy seeds
     const branches = context.DEFAULT_ERP_BRANCHES;
-    assert.ok(branches.length >= 20, 'Should contain at least 20 branches referencing Config_Warehouse & StoreConfigs');
-    
-    const syrena = branches.find(b => b.code === 'RGSHN');
-    assert.ok(syrena, 'Should contain Store Syrena with Dept RGSHN');
-    assert.equal(syrena.detailsStore, 'Store Syrena');
-    assert.equal(syrena.warehouseCode, 'S01_17');
-    assert.equal(syrena.site, 'HANAHNO');
-    assert.equal(syrena.warehouseMJ, 'S02_13');
-    assert.equal(syrena.name, 'ANNAM GOURMET SYRENA');
+    assert.equal(branches.length, 0, 'DEFAULT_ERP_BRANCHES should be empty (no legacy company seed data)');
 
-    const hanoiCentre = branches.find(b => b.code === 'RGSTBP');
-    assert.ok(hanoiCentre, 'Should contain Store Hanoi Centre with Dept RGSTBP');
-    assert.equal(hanoiCentre.detailsStore, 'Store Hanoi Centre');
-    assert.equal(hanoiCentre.site, 'HANATBP');
-
-    const haiBaTrung = branches.find(b => b.code === 'RGSHBT');
-    assert.ok(haiBaTrung, 'Should contain Store Hai Bà Trưng with Dept RGSHBT');
-    assert.equal(haiBaTrung.detailsStore, 'Store Hai Bà Trưng');
-    assert.equal(haiBaTrung.site, 'SGNAHBT');
-
-    // Test renderBranchesTable
-    context.renderBranchesTable();
-    assert.ok(context.document.getElementById('kpiTotalBranches').innerText.includes('Chi Nhánh'));
-    assert.ok(context.document.getElementById('branchesTableBody').children.length >= 20);
-
-    // Test add new branch via handleSaveBranchForm
+    // Create first branch CN-TEST-01 via handleSaveBranchForm
     mockElement('editBranchIndex').value = '-1';
     mockElement('editBranchCode').value = 'CN-TEST-01';
+    mockElement('editDetailsStore').value = 'Chi Nhánh Trung Tâm 01';
+    mockElement('editBranchName').value = 'XPODS STORE TRUNG TÂM';
+    mockElement('editBranchWarehouse').value = 'KHO-TT-01';
+    mockElement('editBranchSite').value = 'SITE-01';
+    mockElement('editWarehouseMJ').value = 'KHO-LC-01';
+    mockElement('editFestiveWarehouse').value = 'SITE-01_FESTIVE';
+    mockElement('editBranchType').value = 'POS_RETAIL';
+    mockElement('editBranchAddress').value = '100 Nguyễn Huệ, Quận 1';
+    mockElement('editBranchCity').value = 'TP. Hồ Chí Minh';
+    mockElement('editBranchTaxCode').value = '0109998888';
+    mockElement('editBranchPhone').value = '0901000111';
+    context.handleSaveBranchForm({ preventDefault() {} });
+
+    // Create second branch CN-TEST-02 via handleSaveBranchForm
+    mockElement('editBranchIndex').value = '-1';
+    mockElement('editBranchCode').value = 'CN-TEST-02';
     mockElement('editDetailsStore').value = 'Store Test HCM';
-    mockElement('editBranchName').value = 'ANNAM GOURMET TEST';
-    mockElement('editBranchWarehouse').value = 'S02_14';
-    mockElement('editBranchSite').value = 'SGNATEST';
-    mockElement('editWarehouseMJ').value = 'S02_99';
-    mockElement('editFestiveWarehouse').value = 'SGNATEST_FESTIVE';
+    mockElement('editBranchName').value = 'XPODS STORE TEST 02';
+    mockElement('editBranchWarehouse').value = 'KHO-HCM-02';
+    mockElement('editBranchSite').value = 'SITE-TEST';
+    mockElement('editWarehouseMJ').value = 'KHO-LC-02';
+    mockElement('editFestiveWarehouse').value = 'SITE-TEST_FESTIVE';
     mockElement('editBranchType').value = 'POS_RETAIL';
     mockElement('editBranchAddress').value = '123 Đường Test, Quận 1';
     mockElement('editBranchCity').value = 'TP. Hồ Chí Minh';
-    mockElement('editBranchTaxCode').value = '0311187079-999';
+    mockElement('editBranchTaxCode').value = '0109998888-001';
     mockElement('editBranchPhone').value = '0901234567';
 
     context.handleSaveBranchForm({ preventDefault() {} });
     let savedBranches = context.loadBranches();
-    const added = savedBranches.find(b => b.code === 'CN-TEST-01');
+    assert.equal(savedBranches.length, 2);
+
+    // Test renderBranchesTable
+    mockElement('branchesTableBody').children = [];
+    context.renderBranchesTable();
+    assert.ok(context.document.getElementById('kpiTotalBranches').innerText.includes('Chi Nhánh'));
+    assert.equal(context.document.getElementById('branchesTableBody').children.length, 2);
+
+    const added = savedBranches.find(b => b.code === 'CN-TEST-02');
     assert.ok(added, 'New branch should be saved to branches list');
     assert.equal(added.detailsStore, 'Store Test HCM');
-    assert.equal(added.festiveWarehouse, 'SGNATEST_FESTIVE');
+    assert.equal(added.festiveWarehouse, 'SITE-TEST_FESTIVE');
 
     // Test edit branch
-    const addedIdx = savedBranches.findIndex(b => b.code === 'CN-TEST-01');
+    const addedIdx = savedBranches.findIndex(b => b.code === 'CN-TEST-02');
     mockElement('editBranchIndex').value = String(addedIdx);
-    mockElement('editBranchCode').value = 'CN-TEST-01';
+    mockElement('editBranchCode').value = 'CN-TEST-02';
     mockElement('editDetailsStore').value = 'Store Test HCM Updated';
-    mockElement('editBranchName').value = 'ANNAM GOURMET TEST UPDATED';
+    mockElement('editBranchName').value = 'XPODS STORE TEST UPDATED';
     context.handleSaveBranchForm({ preventDefault() {} });
 
     savedBranches = context.loadBranches();
-    assert.equal(savedBranches[addedIdx].name, 'ANNAM GOURMET TEST UPDATED');
+    assert.equal(savedBranches[addedIdx].name, 'XPODS STORE TEST UPDATED');
 
     // Test setActiveBranch
     context.setActiveBranch(addedIdx);
     savedBranches = context.loadBranches();
     assert.equal(savedBranches[addedIdx].isActive, true);
-    assert.equal(storage.get('currentStoreName'), 'ANNAM GOURMET TEST UPDATED');
+    assert.equal(storage.get('currentStoreName'), 'XPODS STORE TEST UPDATED');
 
     // Test delete branch (active branch should NOT be deleted)
     context.deleteBranch(addedIdx);
     savedBranches = context.loadBranches();
-    assert.ok(savedBranches.some(b => b.code === 'CN-TEST-01'), 'Active branch must not be deleted');
+    assert.ok(savedBranches.some(b => b.code === 'CN-TEST-02'), 'Active branch must not be deleted');
 
     // Deactivate by setting another active, then delete
     context.setActiveBranch(0);
-    const updatedAddedIdx = context.loadBranches().findIndex(b => b.code === 'CN-TEST-01');
+    const updatedAddedIdx = context.loadBranches().findIndex(b => b.code === 'CN-TEST-02');
     context.confirm = () => true;
     context.deleteBranch(updatedAddedIdx);
     savedBranches = context.loadBranches();
-    assert.ok(!savedBranches.some(b => b.code === 'CN-TEST-01'), 'Branch should be successfully deleted after confirmation');
+    assert.ok(!savedBranches.some(b => b.code === 'CN-TEST-02'), 'Branch should be successfully deleted after confirmation');
 });
 
 test('modal_settings.html contains 10 aligned table columns and preset dropdown referencing Google Sheets', () => {

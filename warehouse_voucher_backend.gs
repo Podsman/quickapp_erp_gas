@@ -1479,7 +1479,8 @@ function createFestiveHamperAssemblyVoucher(token, festiveWarehouse, parentCode,
       };
     }).filter(function(item) { return Number(item.delta) !== 0; });
     if (!items.length) throw new Error('VALIDATION: Định mức không tạo phát sinh tồn kho.');
-    var date = Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+    var whTz = typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC');
+    var date = Utilities.formatDate(new Date(), whTz, 'yyyy-MM-dd');
     var saved = warehouseSaveVoucher(token, {
       voucher: {
         action: 'ADJUSTMENT',
@@ -2210,7 +2211,7 @@ function warehouseVoucherCreateReversal(token, request) {
       type: String(original.Type) === 'STOCKTAKE' ? 'ADJUSTMENT' : String(original.Type),
       sourceBranch: String(original.Type) === 'TRANSFER' ? String(original.DestinationBranch) : String(original.SourceBranch),
       destinationBranch: String(original.Type) === 'TRANSFER' ? String(original.SourceBranch) : '',
-      voucherDate: Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'),
+      voucherDate: Utilities.formatDate(new Date(), (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC')), 'yyyy-MM-dd'),
       partner: String(original.Partner || ''),
       reason: 'Đảo chứng từ ' + String(original.VoucherNumber),
       lines: reversalLines

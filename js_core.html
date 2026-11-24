@@ -76,6 +76,236 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.escapeHtml = escapeHtml;
 
+                // Global active brand/company helpers (never fall back to hardcoded legacy tenant brands)
+                function getActiveCompanyDefaults() {
+                    const prof = (typeof window.getAppCompanyProfile === 'function' ? window.getAppCompanyProfile() : null) || {};
+                    const brand = (typeof window.getAppBrandProfile === 'function' ? window.getAppBrandProfile() : null) || {};
+                    const sys = (typeof window.systemConfig === 'object' && window.systemConfig) ? window.systemConfig : {};
+                    const st = (typeof window.storeConfig === 'object' && window.storeConfig) ? window.storeConfig : {};
+                    const companyName = String(prof.companyName || sys.companyName || st.companyName || '').trim();
+                    const brandShortName = String(
+                        brand.rawShortName || prof.brandShortName || sys.brandShortName || st.branchName || companyName || 'xPods ERP Dynamic'
+                    ).trim();
+                    return {
+                        companyName,
+                        brandShortName,
+                        tradeName: String(prof.tradeName || sys.tradeName || brandShortName || '').trim(),
+                        taxCode: String(prof.taxCode || sys.taxCode || sys.mst || st.taxCode || st.mst || '').trim(),
+                        address: String(prof.address || sys.address || st.address || '').trim(),
+                        phone: String(prof.phone || sys.phone || sys.hotline || st.phone || st.hotline || '').trim(),
+                        email: String(prof.email || sys.email || '').trim(),
+                        bankName: String(sys.bankName || st.bankName || '').trim(),
+                        bankAccount: String(sys.bankAccount || st.bankAccount || '').trim(),
+                        bankBin: String(sys.bankBin || st.bankBin || '').trim(),
+                        accountHolder: String(sys.accountHolder || st.accountHolder || companyName || brandShortName || '').trim(),
+                        footerText: String(sys.printFooter || sys.footerText || st.footerText || '').trim(),
+                        storeName: String(prof.storeName || sys.storeName || st.branchName || '').trim(),
+                        deptCode: String(prof.deptCode || sys.deptCode || st.storeCode || '').trim(),
+                        warehouseCode: String(prof.warehouseCode || sys.warehouseCode || '').trim(),
+                        siteCode: String(prof.siteCode || sys.siteCode || '').trim(),
+                        timezone: String(sys.timezone || prof.timezone || 'AUTO').trim() || 'AUTO'
+                    };
+                }
+                function getActiveBrandDisplayName() {
+                    return getActiveCompanyDefaults().brandShortName || 'xPods ERP Dynamic';
+                }
+                window.getActiveCompanyDefaults = getActiveCompanyDefaults;
+                window.getActiveBrandDisplayName = getActiveBrandDisplayName;
+
+                // Global Timezone-Safe Datetime Engine (stores canonical UTC ISO, renders in user's local/selected IANA timezone)
+                const ERPDateTime = (function () {
+                    const STORAGE_KEY_TZ = 'erp_user_timezone';
+
+                    function getDeviceTimeZone() {
+                        try {
+                            const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                            if (detected && isValidTimeZone(detected)) return detected;
+                        } catch (e) {}
+                        return 'UTC';
+                    }
+
+                    function isValidTimeZone(tz) {
+                        const raw = String(tz || '').trim();
+                        if (!raw || raw.toUpperCase() === 'AUTO') return false;
+                        try {
+                            new Intl.DateTimeFormat('en-US', { timeZone: raw }).format(new Date(0));
+                            return true;
+                        } catch (e) {
+                            return false;
+                        }
+                    }
+
+                    function normalizeTimeZoneValue(raw) {
+                        const v = String(raw || '').trim();
+                        if (!v || v.toUpperCase() === 'AUTO') return getDeviceTimeZone();
+                        if (/^GMT\+7(?::00)?$/i.test(v) || v === '+07:00') return 'Asia/Ho_Chi_Minh';
+                        if (/^GMT([+-])(\d{1,2})(?::00)?$/i.test(v)) {
+                            const m = v.match(/^GMT([+-])(\d{1,2})(?::00)?$/i);
+                            const sign = m[1] === '+' ? '-' : '+';
+                            const candidate = `Etc/GMT${sign}${Number(m[2])}`;
+                            if (isValidTimeZone(candidate)) return candidate;
+                        }
+                        if (isValidTimeZone(v)) return v;
+                        return getDeviceTimeZone();
+                    }
+
+                    function getConfiguredTimeZone() {
+                        const sysTz = (typeof window !== 'undefined' && window.systemConfig && window.systemConfig.timezone)
+                            ? String(window.systemConfig.timezone).trim()
+                            : '';
+                        if (sysTz) return sysTz;
+                        try {
+                            if (typeof localStorage !== 'undefined') {
+                                const stored = String(localStorage.getItem(STORAGE_KEY_TZ) || '').trim();
+                                if (stored) return stored;
+                            }
+                        } catch (e) {}
+                        return 'AUTO';
+                    }
+
+                    function getActiveTimeZone() {
+                        return normalizeTimeZoneValue(getConfiguredTimeZone());
+                    }
+
+                    function setActiveTimeZone(tz) {
+                        const raw = String(tz || 'AUTO').trim() || 'AUTO';
+                        const toStore = raw.toUpperCase() === 'AUTO'
+                            ? 'AUTO'
+                            : (isValidTimeZone(raw) ? raw : normalizeTimeZoneValue(raw));
+                        try {
+                            if (typeof localStorage !== 'undefined') {
+                                localStorage.setItem(STORAGE_KEY_TZ, toStore);
+                            }
+                        } catch (e) {}
+                        if (typeof window !== 'undefined' && window.systemConfig && typeof window.systemConfig === 'object') {
+                            window.systemConfig.timezone = toStore;
+                        }
+                        return getActiveTimeZone();
+                    }
+
+                    function getActiveLocale() {
+                        const lang = (typeof localStorage !== 'undefined' && localStorage.getItem('app_lang')) ||
+                            (typeof navigator !== 'undefined' && navigator.language) ||
+                            'vi-VN';
+                        if (lang === 'en') return 'en-GB';
+                        if (lang === 'fr') return 'fr-FR';
+                        if (lang === 'vi') return 'vi-VN';
+                        return lang;
+                    }
+
+                    function isDateOnlyString(input) {
+                        return typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.trim());
+                    }
+
+                    function parseDateTime(input) {
+                        if (input === null || input === undefined || input === '') return null;
+                        if (input instanceof Date) {
+                            return Number.isFinite(input.getTime()) ? input : null;
+                        }
+                        if (typeof input === 'number') {
+                            const d = new Date(input);
+                            return Number.isFinite(d.getTime()) ? d : null;
+                        }
+                        const str = String(input).trim();
+                        if (!str) return null;
+                        if (isDateOnlyString(str)) {
+                            const [y, m, d] = str.split('-').map(Number);
+                            return new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+                        }
+                        const vnMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+                        if (vnMatch) {
+                            const dd = Number(vnMatch[1]);
+                            const mm = Number(vnMatch[2]);
+                            const yyyy = Number(vnMatch[3]);
+                            const hh = Number(vnMatch[4] || 0);
+                            const mi = Number(vnMatch[5] || 0);
+                            const ss = Number(vnMatch[6] || 0);
+                            return new Date(yyyy, mm - 1, dd, hh, mi, ss);
+                        }
+                        const parsed = new Date(str);
+                        return Number.isFinite(parsed.getTime()) ? parsed : null;
+                    }
+
+                    function getParts(input = new Date(), timeZone) {
+                        const dateOnly = isDateOnlyString(input);
+                        const d = parseDateTime(input);
+                        if (!d) return null;
+                        const tz = dateOnly ? 'UTC' : normalizeTimeZoneValue(timeZone || getActiveTimeZone());
+                        const parts = new Intl.DateTimeFormat('en-GB', {
+                            timeZone: tz,
+                            year: 'numeric',
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                            hourCycle: 'h23'
+                        }).formatToParts(d);
+                        const map = {};
+                        for (const p of parts) map[p.type] = p.value;
+                        if (map.hour === '24') map.hour = '00';
+                        return map;
+                    }
+
+                    function toUtcIso(input = new Date()) {
+                        const d = parseDateTime(input) || new Date();
+                        return d.toISOString();
+                    }
+
+                    function getLocalDateKey(input = new Date(), timeZone) {
+                        if (isDateOnlyString(input)) return String(input).trim();
+                        const p = getParts(input, timeZone);
+                        if (!p) return '';
+                        return `${p.year}-${p.month}-${p.day}`;
+                    }
+
+                    function getDateFormatPattern() {
+                        const cfgFmt = (typeof window !== 'undefined' && window.systemConfig && window.systemConfig.dateFormat)
+                            ? String(window.systemConfig.dateFormat).trim().toUpperCase()
+                            : '';
+                        return cfgFmt || 'DD/MM/YYYY';
+                    }
+
+                    function formatDate(input = new Date(), opts = {}) {
+                        const p = getParts(input, opts.timeZone);
+                        if (!p) return typeof input === 'string' ? input : '';
+                        const fmt = String(opts.format || getDateFormatPattern()).toUpperCase();
+                        if (fmt === 'YYYY-MM-DD') return `${p.year}-${p.month}-${p.day}`;
+                        if (fmt === 'MM/DD/YYYY') return `${p.month}/${p.day}/${p.year}`;
+                        return `${p.day}/${p.month}/${p.year}`;
+                    }
+
+                    function formatTime(input = new Date(), opts = {}) {
+                        const p = getParts(input, opts.timeZone);
+                        if (!p) return '';
+                        return opts.withSeconds ? `${p.hour}:${p.minute}:${p.second}` : `${p.hour}:${p.minute}`;
+                    }
+
+                    function formatDateTime(input = new Date(), opts = {}) {
+                        const p = getParts(input, opts.timeZone);
+                        if (!p) return typeof input === 'string' ? input : '';
+                        const dateStr = formatDate(input, opts);
+                        const timeStr = formatTime(input, opts);
+                        return `${dateStr} ${timeStr}`;
+                    }
+
+                    return {
+                        getDeviceTimeZone,
+                        getConfiguredTimeZone,
+                        getActiveTimeZone,
+                        setActiveTimeZone,
+                        getActiveLocale,
+                        isValidTimeZone,
+                        parseDateTime,
+                        toUtcIso,
+                        getLocalDateKey,
+                        formatDate,
+                        formatTime,
+                        formatDateTime
+                    };
+                })();
+                window.ERPDateTime = ERPDateTime;
+
                 // Ngăn <base target="_top"> của Google Apps Script điều hướng sang trang trắng userCodeAppPanel khi bấm link neo nội bộ (#...)
                 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
                     document.addEventListener('click', function(event) {
@@ -612,7 +842,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         };
                         if (cfg.brandShortName) brandingPatch.shortName = cfg.brandShortName;
                         if (cfg.brandLogoDataUrl) brandingPatch.logoUrl = cfg.brandLogoDataUrl;
+                        if (cfg.priceRegions) brandingPatch.priceRegions = cfg.priceRegions;
                         window.applyAppBranding(brandingPatch);
+                    }
+                    if (cfg.priceRegions && typeof window.setAppPriceRegions === 'function') {
+                        window.setAppPriceRegions(cfg.priceRegions, { persist: true });
+                    } else if (typeof window.syncQuotationPriceRegionSelects === 'function') {
+                        window.syncQuotationPriceRegionSelects(cfg.priceRegion || undefined);
                     }
                     if (window.AnnamAi && typeof window.AnnamAi.syncCompanyProfile === 'function') {
                         window.AnnamAi.syncCompanyProfile(cfg, window.storeConfig || null);
@@ -659,10 +895,10 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             if (normalizedCfg.bankAccount) {
                                 try {
                                     localStorage.setItem('rpos_bank_config', JSON.stringify({
-                                        bankBin: normalizedCfg.bankBin || '970422',
-                                        bankName: normalizedCfg.bankName || 'MBBank',
+                                        bankBin: normalizedCfg.bankBin || '',
+                                        bankName: normalizedCfg.bankName || '',
                                         bankAccount: normalizedCfg.bankAccount,
-                                        accountHolder: normalizedCfg.accountHolder || normalizedCfg.branchName || normalizedCfg.companyName || 'ANNAM GOURMET'
+                                        accountHolder: normalizedCfg.accountHolder || normalizedCfg.branchName || normalizedCfg.companyName || getActiveBrandDisplayName()
                                     }));
                                 } catch(e) {}
                             }
@@ -679,6 +915,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             }
                             if (typeof window.updatePrintLogSelectorStoreUI === 'function') {
                                 window.updatePrintLogSelectorStoreUI(normalizedCfg, effectiveStoreCode);
+                            }
+                            if (typeof window.syncQuotationPriceRegionSelects === 'function') {
+                                window.syncQuotationPriceRegionSelects(normalizedCfg.priceRegion || undefined);
                             }
                             if (window.AnnamAi && typeof window.AnnamAi.syncCompanyProfile === 'function') {
                                 window.AnnamAi.syncCompanyProfile(window.systemConfig || null, normalizedCfg);
@@ -1412,18 +1651,13 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 .getAllDataForCache(window.quickappDeviceWebId || '');
                         } else {
                             window._isFetchingProductCache = false;
-                            // Môi trường Offline / Local Preview: Nạp dữ liệu mẫu đối ứng thực tế từ sheet Query result (Cột AC: Level 2)
-                            applyLoadedProductCache([
-                                { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 365, or: 'United Kingdom' },
-                                { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 365, or: 'United Kingdom' },
-                                { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 180, or: 'Vietnam' },
-                                { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 720, or: 'Vietnam' },
-                                { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long', vid: 'NCC002', vname: 'Công ty Fonterra Brands Việt Nam', st: 'Active', sl: 365, or: 'Vietnam' },
-                                { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9', vid: 'AFF 01', vname: 'Cty TNHH Thực Phẩm Ân Nam', st: 'Active', sl: 0, or: 'France' },
-                                { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet', vid: 'NCC003', vname: 'Công ty TNHH Phân Phối Sành Điệu', st: 'Active', sl: 90, or: 'Italy' },
-                                { i: 'SP01', b: 'SP01', rawId: 'SP01', e: 'Sample Product 01', v: 'Sản phẩm mẫu 01', u: 'PCS', t: 'VATIT8', pHN: 99000, wHN: 75000, pHCM: 99000, wHCM: 75000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Sample', vid: 'NCC001', vname: 'Công ty TNHH Thực Phẩm Tân Nam', st: 'Active', sl: 180, or: 'Vietnam' }
-                            ]);
-                            updateLoginCacheStatusDisplay(productCache.length, false);
+                            // Không tự nạp dữ liệu sản phẩm mẫu cố định của thương hiệu cũ khi chưa có dữ liệu máy chủ
+                            if (Array.isArray(productCache) && productCache.length > 0) {
+                                updateLoginCacheStatusDisplay(productCache.length, false);
+                            } else {
+                                applyLoadedProductCache([]);
+                                updateLoginCacheStatusDisplay(0, false);
+                            }
                             if (progressBar) progressBar.style.width = "100%";
                             if (dataStatusLayer) {
                                 setTimeout(() => {
@@ -1492,8 +1726,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     if (bInput && !bInput.disabled) { bInput.focus(); bInput.select(); }
                 };
                 window.updatePricesByLocation = window.updatePricesByLocation || function() {
+                    const fallbackZone = (typeof getAppPriceRegions === 'function' && getAppPriceRegions()[0] && getAppPriceRegions()[0].code) || 'ZONE_1';
                     const loc = (document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : null) ||
-                                (document.getElementById('genLocationSelect') ? document.getElementById('genLocationSelect').value : null) || 'HCM';
+                                (document.getElementById('genLocationSelect') ? document.getElementById('genLocationSelect').value : null) || fallbackZone;
                     try { localStorage.setItem('currentLocation', loc); } catch(e) {}
                 };
 

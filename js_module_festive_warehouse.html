@@ -6254,7 +6254,7 @@
             const customer = document.getElementById('contractCustomer')?.value || 'Khách hàng';
             const buyerName = document.getElementById('contractBuyerName')?.value || '';
             const val = document.getElementById('contractAmount')?.value || 0;
-            const date = document.getElementById('contractDate')?.value || new Date().toISOString().slice(0, 10);
+            const date = document.getElementById('contractDate')?.value || ((window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().slice(0, 10));
             const w = window.open('', '_blank');
             if (!w) {
                 if (typeof showToast === 'function') showToast('Trình duyệt đã chặn popup, vui lòng cho phép popup để in.', 'warning');
@@ -6323,9 +6323,10 @@
             if (!modal) return;
             modal.style.display = 'flex';
             const now = new Date();
-            const date = now.toISOString().slice(0, 10);
-            const validUntil = new Date(now.getFullYear(), 11, 31).toISOString().slice(0, 10);
-            const number = 'HD-HAMPER-' + now.getFullYear() + '-' + String(Date.now()).slice(-6);
+            const date = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey(now) : now.toISOString().slice(0, 10);
+            const activeYear = parseInt(String(date).slice(0, 4), 10) || now.getFullYear();
+            const validUntil = `${activeYear}-12-31`;
+            const number = 'HD-HAMPER-' + activeYear + '-' + String(Date.now()).slice(-6);
             const field = function(id) { return document.getElementById(id); };
             const set = function(id, value) { if (field(id)) field(id).value = value === undefined || value === null ? '' : value; };
             set('contractNumber', number);
@@ -6366,15 +6367,16 @@
             set('contractTermDays', 30);
             set('contractNotes', '');
             const sys = (typeof window !== 'undefined' && window.systemConfig) ? window.systemConfig : {};
-            set('partyAName', sys.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI / GOURMET DISTRIBUTION CO., LTD - HA NOI BRANCH');
-            set('partyARepresentative', sys.legalRep || 'NGUYỄN SƠN BÌNH');
+            const coDef = (typeof window !== 'undefined' && typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+            set('partyAName', sys.companyName || coDef.companyName || '');
+            set('partyARepresentative', sys.legalRep || coDef.legalRep || '');
             set('partyAPosition', sys.repTitle || 'Quản lý vận hành / Operation Manager');
-            set('partyAAddress', sys.address || 'B14, B15, B22, B23, B24, B25, B26 Tòa nhà Syrena, Số 51 phố Xuân Diệu, Phường Tây Hồ, TP. Hà Nội, Việt Nam');
-            set('partyATaxCode', sys.taxCode || sys.mst || '0311.187.079-004');
-            set('partyAAuthorization', sys.authorizationText || 'Theo giấy ủy quyền số 2806/AGM-UQ ngày 28/06/2025 / Following Authorization Letter no 2806/AGM-UQ dated 28/06/2025');
-            set('partyABankAccountHolder', sys.accountHolder || sys.companyName || 'CONG TY TNHH PHAN PHOI SANH DIEU-CN HA NOI / GOURMET DISTRIBUTION CO., LTD - HA NOI BRANCH');
-            set('partyABankName', sys.bankName || 'Ngân hàng ACB - Chi nhánh Tân Thuận / ACB Bank – Tan Thuan Branch');
-            set('partyABankAccountNumber', sys.bankAccount || '10522427 (VND)');
+            set('partyAAddress', sys.address || coDef.address || '');
+            set('partyATaxCode', sys.taxCode || sys.mst || coDef.taxCode || '');
+            set('partyAAuthorization', sys.authorizationText || '');
+            set('partyABankAccountHolder', sys.accountHolder || sys.companyName || coDef.accountHolder || coDef.companyName || '');
+            set('partyABankName', sys.bankName || coDef.bankName || '');
+            set('partyABankAccountNumber', sys.bankAccount || coDef.bankAccount || '');
             set('partyBName', order ? order.customer : '');
             set('partyBRepresentative', '');
             set('partyBPosition', 'Đại diện theo pháp luật / Legal Representative');
@@ -6640,9 +6642,9 @@
                     const cfgTax = String(window.systemConfig.taxCode || window.systemConfig.mst || '').replace(/\D/g, '');
                     if (cfgTax && (cfgTax === cleanMst || cleanMst.startsWith(cfgTax))) {
                         const obj = {
-                            name: window.systemConfig.companyName || 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - CHI NHÁNH HÀ NỘI',
+                            name: window.systemConfig.companyName || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'DOANH NGHIỆP'),
                             address: window.systemConfig.address || '',
-                            representative: window.systemConfig.legalRep || window.systemConfig.legalRepresentative || 'NGUYỄN SƠN BÌNH',
+                            representative: window.systemConfig.legalRep || window.systemConfig.legalRepresentative || '',
                             position: window.systemConfig.repTitle || 'Quản lý vận hành / Operation Manager'
                         };
                         persistTaxRecord(cleanMst, obj);

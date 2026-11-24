@@ -34,9 +34,13 @@ function dashboardReadSource_(spreadsheet, sourceCache, name, requiredHeaders) {
   return source;
 }
 
+function dashboardTimeZone_() {
+  return (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || (typeof VN_TIMEZONE !== 'undefined' ? VN_TIMEZONE : 'UTC')));
+}
+
 function dashboardDateKey_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
-    return Utilities.formatDate(value, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+    return Utilities.formatDate(value, dashboardTimeZone_(), 'yyyy-MM-dd');
   }
   var text = String(value == null ? '' : value).trim().replace(/^'/, '');
   var iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
@@ -44,7 +48,7 @@ function dashboardDateKey_(value) {
   var dmy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (dmy) return dmy[3] + '-' + ('0' + dmy[2]).slice(-2) + '-' + ('0' + dmy[1]).slice(-2);
   var parsed = new Date(text);
-  return isNaN(parsed.getTime()) ? '' : Utilities.formatDate(parsed, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+  return isNaN(parsed.getTime()) ? '' : Utilities.formatDate(parsed, dashboardTimeZone_(), 'yyyy-MM-dd');
 }
 
 function dashboardAddDays_(dateKey, offset) {
@@ -82,7 +86,7 @@ function dashboardColumnIndex_(source, candidates) {
 }
 
 function getDashboardKpis(token, storeCode) {
-  var calculatedAt = Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', "yyyy-MM-dd'T'HH:mm:ss");
+  var calculatedAt = new Date().toISOString();
   try {
     var actor = purchaseRequireActor_(token);
     var configuredStores = getStoreListFromConfig_();
@@ -109,13 +113,14 @@ function getDashboardKpis(token, storeCode) {
 
     var spreadsheet = getPurchaseSpreadsheet_();
     var sourceCache = {};
-    var today = Utilities.formatDate(new Date(), VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+    var activeTz = dashboardTimeZone_();
+    var today = Utilities.formatDate(new Date(), activeTz, 'yyyy-MM-dd');
     var yesterday = dashboardPreviousBusinessDay_(today);
     var period = {
       today: today,
       previousBusinessDay: yesterday,
       trailingSevenStart: dashboardAddDays_(today, -6),
-      timeZone: VN_TIMEZONE || 'GMT+7'
+      timeZone: activeTz
     };
     var scopeMap = {};
     scope.forEach(function(code) { scopeMap[code] = true; });

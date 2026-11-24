@@ -164,6 +164,81 @@ const ERP_SCHEMAS_REGISTRY_ = {
       'SignedDate', 'ProviderReference', 'TaxBreakdownJson', 'CreatedBy', 'CreatedAt'
     ]
   },
+  TaxSchedule: {
+    sheetName: 'TaxSchedule',
+    primaryKey: 'TaxCode',
+    headers: [
+      'Country', 'TaxCode', 'TaxGroup', 'TaxName', 'EnglishName',
+      'AccountCode', 'AccountNature', 'TreasuryItemCode', 'ChapterCode',
+      'DefaultRate', 'LegalBasis', 'Description', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  ChartOfAccounts: {
+    sheetName: 'ChartOfAccounts',
+    primaryKey: 'AccountCode',
+    headers: [
+      'Country', 'AccountingStandard', 'AccountCode', 'AccountName',
+      'AccountNature', 'EnglishName', 'Description', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  CurrencyCatalog: {
+    sheetName: 'CurrencyCatalog',
+    primaryKey: 'CurrencyCode',
+    headers: [
+      'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
+      'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  IncomeTaxBrackets: {
+    sheetName: 'IncomeTaxBrackets',
+    primaryKey: 'BracketNo',
+    headers: [
+      'Country', 'BracketNo', 'MonthlyFrom', 'MonthlyTo', 'YearlyFrom', 'YearlyTo',
+      'TaxRatePercent', 'Note', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  ExciseTaxSchedule: {
+    sheetName: 'ExciseTaxSchedule',
+    primaryKey: 'ItemCode',
+    headers: [
+      'Country', 'ItemCode', 'GroupName', 'ItemName', 'Unit',
+      'TaxRatePercent', 'LegalBasis', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  UnitsOfMeasure: {
+    sheetName: 'UnitsOfMeasure',
+    primaryKey: 'UnitCode',
+    headers: ['Country', 'UnitCode', 'Description', 'Status', 'UpdatedBy', 'UpdatedAt']
+  },
+  VoucherTypes: {
+    sheetName: 'VoucherTypes',
+    primaryKey: 'VoucherCode',
+    headers: ['Country', 'VoucherCode', 'VoucherName', 'Status', 'UpdatedBy', 'UpdatedAt']
+  },
+  CostItems: {
+    sheetName: 'CostItems',
+    primaryKey: 'CostItemCode',
+    headers: [
+      'Country', 'CostItemCode', 'CostItemName', 'ParentCode',
+      'Description', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  FixedAssetTypes: {
+    sheetName: 'FixedAssetTypes',
+    primaryKey: 'AssetTypeCode',
+    headers: [
+      'Country', 'AssetTypeCode', 'AssetTypeName', 'ParentCode',
+      'OriginalCostAccount', 'DepreciationAccount', 'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  CashFlowCategories: {
+    sheetName: 'CashFlowCategories',
+    primaryKey: 'ItemCode',
+    headers: [
+      'Country', 'ItemCode', 'ItemName', 'ItemType', 'IsRecurring',
+      'Status', 'UpdatedBy', 'UpdatedAt'
+    ]
+  },
 
   // --- 4. SYSTEM & CONFIGURATION ---
   Config_System: {

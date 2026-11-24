@@ -15,6 +15,18 @@
     }
   }
 
+  function getClientTimeZone() {
+    try {
+      if (typeof window !== 'undefined' && window.ERPDateTime && typeof window.ERPDateTime.getActiveTimeZone === 'function') {
+        const tz = window.ERPDateTime.getActiveTimeZone();
+        if (tz) return String(tz);
+      }
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  }
+
   const NON_RPC_PROPS = new Set([
     'then',
     'catch',
@@ -67,7 +79,8 @@
           const meta = {
             sessionToken: safeSessionGet('purchaseSession'),
             tenantEmail: safeLocalGet('quickapp_tenant_email'),
-            webId: (typeof window !== 'undefined' && window.quickappDeviceWebId) || safeLocalGet('quickapp_web_id')
+            webId: (typeof window !== 'undefined' && window.quickappDeviceWebId) || safeLocalGet('quickapp_web_id'),
+            timeZone: getClientTimeZone()
           };
           Promise.resolve()
             .then(() => bridge.invoke(String(prop), args, meta))

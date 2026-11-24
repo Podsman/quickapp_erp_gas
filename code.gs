@@ -14,6 +14,45 @@ const PARTNER_SHEET = 'Partners';             // Sheet CSDL nguồn Đối tác 
 
 const VN_TIMEZONE = "GMT+7"; 
 
+function isValidTimeZone_(tz) {
+  var raw = String(tz || '').trim();
+  if (!raw || raw.toUpperCase() === 'AUTO') return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: raw }).format(new Date(0));
+    return true;
+  } catch (e) {
+    return /^GMT(?:[+-]\d{1,2}(?::00)?)?$|^UTC$/i.test(raw);
+  }
+}
+
+function getSystemTimeZone_(preferredTz) {
+  var pref = String(preferredTz || '').trim();
+  if (pref && pref.toUpperCase() !== 'AUTO' && isValidTimeZone_(pref)) {
+    return pref;
+  }
+  try {
+    if (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function') {
+      var scriptTz = String(Session.getScriptTimeZone() || '').trim();
+      if (scriptTz && scriptTz.toUpperCase() !== 'AUTO') return scriptTz;
+    }
+  } catch (e) {}
+  try {
+    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof SpreadsheetApp.getActiveSpreadsheet === 'function') {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (ss && typeof ss.getSpreadsheetTimeZone === 'function') {
+        var sheetTz = String(ss.getSpreadsheetTimeZone() || '').trim();
+        if (sheetTz && sheetTz.toUpperCase() !== 'AUTO') return sheetTz;
+      }
+    }
+  } catch (e) {}
+  return 'UTC';
+}
+
+function formatIsoUtc_(value) {
+  var d = value instanceof Date ? value : new Date(value || Date.now());
+  return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
 /* ==========================================================================
    CORE: SERVE HTML
    ========================================================================== */
@@ -27,7 +66,7 @@ function doGet() {
   }
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
-      .setTitle('Annam Gourmet Distribution System')
+      .setTitle('xPods ERP Dynamic')
       .setFaviconUrl('https://iili.io/nSmjCOP.png')
       // DEFAULT => X-Frame-Options: SAMEORIGIN (chống Clickjacking). Desktop shell tải trực tiếp, không nhúng iframe.
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT)
@@ -723,33 +762,47 @@ function resetMasterSheetToDefault(token) {
    1. DATA LOADING & MAPPING (SỬA LỖI GIÁ & MAP CỘT)
    ========================================================================== */
 
-// Lấy danh sách cột để hiển thị trên Modal Mapping
+// Lấy danh sách cột (kèm mẫu dòng 2) và schema mapping để hiển thị trên Modal Mapping
 function getSheetHeadersAndMapping() {
   const sheet = getMasterDataSheet_();
   
-  if (!sheet) return { headers: [], mapping: {} };
+  if (!sheet) return { headers: [], samples: [], mapping: {}, schema: null };
   
-  const lastCol = sheet.getLastColumn();
-  // Lấy dòng 1 làm Header
-  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  const lastCol = Math.max(1, sheet.getLastColumn());
+  const lastRow = sheet.getLastRow();
+  // Lấy dòng 1 làm Header & dòng 2 làm dữ liệu mẫu
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
+  const samples = lastRow >= 2
+    ? sheet.getRange(2, 1, 1, lastCol).getValues()[0].map(v => String(v === undefined || v === null ? '' : v).trim().slice(0, 60))
+    : [];
   
   // Lấy mapping đã lưu trước đó từ Spreadsheet vận hành của ứng dụng
   let savedMapping = {};
+  let parsedSchema = null;
   const ss = getMasterSpreadsheet() || (sheet ? sheet.getParent() : null);
   if (ss) {
     const mapSheet = ss.getSheetByName(MAPPING_SHEET);
     if (mapSheet) {
       const data = mapSheet.getDataRange().getValues();
       data.forEach(r => {
-        if(r[0] && r[1]) savedMapping[r[0]] = r[1];
+        if (r[0] && r[1] !== undefined && r[1] !== '') {
+          savedMapping[String(r[0]).trim()] = String(r[1]);
+        }
       });
     }
   }
+  if (savedMapping['_SCHEMA_V2']) {
+    try {
+      parsedSchema = JSON.parse(savedMapping['_SCHEMA_V2']);
+    } catch (e) {
+      parsedSchema = null;
+    }
+  }
   
-  return { headers: headers, mapping: savedMapping };
+  return { headers: headers, samples: samples, mapping: savedMapping, schema: parsedSchema };
 }
 
-// Lưu cấu hình Mapping người dùng chọn
+// Lưu cấu hình Mapping người dùng chọn (hỗ trợ cả flat mapping và _SCHEMA_V2)
 function saveColumnMapping(mappingObj) {
   const ss = getMasterSpreadsheet() || (function() { try { return getPurchaseSpreadsheet_(); } catch(e) { return null; } })();
   if (!ss) return { success: false, message: "Không tìm thấy bảng tính!" };
@@ -761,9 +814,19 @@ function saveColumnMapping(mappingObj) {
     sheet.clearContents();
     sheet.appendRow(["Key", "Header Name (Do not edit)"]);
   }
-  
-  const rows = Object.entries(mappingObj).map(([key, value]) => [key, value]);
-  if(rows.length > 0) {
+
+  let flatObj = mappingObj;
+  if (mappingObj && typeof mappingObj === 'object' && mappingObj.mapping && typeof mappingObj.mapping === 'object') {
+    flatObj = { ...mappingObj.mapping };
+    if (mappingObj.schema && typeof mappingObj.schema === 'object') {
+      flatObj._SCHEMA_V2 = JSON.stringify(mappingObj.schema);
+    }
+  }
+
+  const rows = Object.entries(flatObj || {})
+    .filter(([, value]) => value !== undefined && value !== null && String(value) !== '')
+    .map(([key, value]) => [String(key), String(value)]);
+  if (rows.length > 0) {
     sheet.getRange(2, 1, rows.length, 2).setValues(rows);
   }
   return { success: true };
@@ -828,13 +891,34 @@ function getAllDataForCacheInternal_() {
     const headersLow = headers.map(h => h.toLowerCase());
     const rows = data.slice(1);
 
-    // 3. Lấy Mapping thủ công (nếu có sheet Config)
+    // 3. Lấy Mapping thủ công (nếu có sheet Config) & Schema V2 đa vùng giá / cột tùy chỉnh
     let mapping = {};
     const mapSheet = ss ? ss.getSheetByName("Config_ColumnMapping") : null; 
     if (mapSheet) {
       const mapData = mapSheet.getDataRange().getValues();
-      mapData.forEach(r => { if(r[0]) mapping[r[0]] = r[1]; });
+      mapData.forEach(r => { if(r[0]) mapping[String(r[0]).trim()] = String(r[1] || ''); });
     }
+    let schemaV2 = null;
+    if (mapping['_SCHEMA_V2']) {
+      try {
+        schemaV2 = JSON.parse(mapping['_SCHEMA_V2']);
+      } catch (e) {
+        schemaV2 = null;
+      }
+    }
+
+    const resolveMappedHeaderIdx = function(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (let k = 0; k < list.length; k++) {
+        const headerName = mapping[list[k]];
+        if (!headerName) continue;
+        const exactIdx = headers.indexOf(headerName);
+        if (exactIdx > -1) return exactIdx;
+        const lowIdx = headersLow.indexOf(String(headerName).trim().toLowerCase());
+        if (lowIdx > -1) return lowIdx;
+      }
+      return -1;
+    };
 
     // 4. XÁC ĐỊNH CHÍNH XÁC CỘT ID (Cột B trong Query result: 'Product ID')
     let idIdx = -1;
@@ -869,29 +953,119 @@ function getAllDataForCacheInternal_() {
         prodNameCols.push(i);
       }
     });
-    let nameEnIdx = prodNameCols.length > 0 ? prodNameCols[0] : -1;
-    let nameVnIdx = prodNameCols.length > 2 ? prodNameCols[2] : (prodNameCols.length > 1 ? prodNameCols[1] : nameEnIdx);
+    let nameEnIdx = resolveMappedHeaderIdx(['nameEn', 'nameSecondary']);
+    if (nameEnIdx === -1) nameEnIdx = prodNameCols.length > 0 ? prodNameCols[0] : -1;
+    let nameVnIdx = resolveMappedHeaderIdx(['nameVn', 'namePrimary']);
+    if (nameVnIdx === -1) nameVnIdx = prodNameCols.length > 2 ? prodNameCols[2] : (prodNameCols.length > 1 ? prodNameCols[1] : nameEnIdx);
 
     // 7. CỘT ĐƠN VỊ TÍNH (Inventory Unit)
-    let unitIdx = headersLow.findIndex(h => h.includes('inventory unit') || h === 'unit' || h.includes('unit id') || h.includes('đvt'));
+    let unitIdx = resolveMappedHeaderIdx(['unit', 'uom']);
+    if (unitIdx === -1) {
+      unitIdx = headersLow.findIndex(h => h.includes('inventory unit') || h === 'unit' || h.includes('unit id') || h.includes('đvt'));
+    }
 
     // 8. CỘT THUẾ VAT (Sales Tax Group)
-    let vatIdx = headersLow.findIndex(h => h.includes('sales tax') || h.includes('tax group') || h === 'vat' || h.includes('thuế'));
+    let vatIdx = resolveMappedHeaderIdx(['vat', 'taxCode']);
+    if (vatIdx === -1) {
+      vatIdx = headersLow.findIndex(h => h.includes('sales tax') || h.includes('tax group') || h === 'vat' || h.includes('thuế'));
+    }
 
-    // 9. CỘT GIÁ BÁN HÀ NỘI & HCM
-    let pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+    // 9. CỘT GIÁ BÁN & GIÁ VỐN ĐA VÙNG GIÁ (Global Price Zones + tương thích ngược pHN/pHCM)
+    let dynamicZoneDefs = [];
+    if (schemaV2 && Array.isArray(schemaV2.zones) && schemaV2.zones.length) {
+      dynamicZoneDefs = schemaV2.zones.map((z, idx) => {
+        const code = String(z.code || ('ZONE_' + (idx + 1))).trim().toUpperCase();
+        return {
+          code: code,
+          label: String(z.name || code).trim(),
+          salesHeader: String(mapping['price_' + code] || z.salesHeader || '').trim(),
+          costHeader: String(mapping['cost_' + code] || z.costHeader || '').trim()
+        };
+      });
+    } else {
+      const zoneCodesSeen = {};
+      Object.keys(mapping).forEach(k => {
+        if (k.indexOf('price_') === 0 || k.indexOf('cost_') === 0) {
+          const code = k.replace(/^(price_|cost_)/, '').trim().toUpperCase();
+          if (code && !zoneCodesSeen[code]) {
+            zoneCodesSeen[code] = true;
+            dynamicZoneDefs.push({
+              code: code,
+              label: code,
+              salesHeader: String(mapping['price_' + code] || '').trim(),
+              costHeader: String(mapping['cost_' + code] || '').trim()
+            });
+          }
+        }
+      });
+    }
+
+    const dynamicZoneIndices = dynamicZoneDefs.map(z => {
+      const findIdx = headerName => {
+        if (!headerName) return -1;
+        const exact = headers.indexOf(headerName);
+        if (exact > -1) return exact;
+        return headersLow.indexOf(String(headerName).trim().toLowerCase());
+      };
+      return {
+        code: z.code,
+        label: z.label,
+        salesIdx: findIdx(z.salesHeader),
+        costIdx: findIdx(z.costHeader)
+      };
+    });
+
+    const dynamicCustomFields = (schemaV2 && Array.isArray(schemaV2.customFields) ? schemaV2.customFields : []).map(cf => {
+      const key = String(cf.key || '').trim();
+      const headerName = String(mapping[key] || cf.header || '').trim();
+      let idx = headerName ? headers.indexOf(headerName) : -1;
+      if (idx === -1 && headerName) idx = headersLow.indexOf(headerName.toLowerCase());
+      return {
+        key: key,
+        type: String(cf.type || 'text'),
+        idx: idx
+      };
+    }).filter(cf => cf.key && cf.idx > -1);
+
+    let pHNIdx = resolveMappedHeaderIdx(['pHN']);
+    if (pHNIdx === -1 && dynamicZoneIndices[0] && dynamicZoneIndices[0].salesIdx > -1) {
+      pHNIdx = dynamicZoneIndices[0].salesIdx;
+    }
+    if (pHNIdx === -1) {
+      pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+    }
     if (pHNIdx === -1) {
       pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude'));
     }
 
-    let wHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('exclude'));
+    let wHNIdx = resolveMappedHeaderIdx(['wHN']);
+    if (wHNIdx === -1 && dynamicZoneIndices[0] && dynamicZoneIndices[0].costIdx > -1) {
+      wHNIdx = dynamicZoneIndices[0].costIdx;
+    }
+    if (wHNIdx === -1) {
+      wHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('exclude'));
+    }
 
-    let pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon') || h.includes('hồ chí minh')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+    let pHCMIdx = resolveMappedHeaderIdx(['pHCM']);
+    if (pHCMIdx === -1) {
+      const z2 = dynamicZoneIndices[1] || dynamicZoneIndices[0];
+      if (z2 && z2.salesIdx > -1) pHCMIdx = z2.salesIdx;
+    }
+    if (pHCMIdx === -1) {
+      pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon') || h.includes('hồ chí minh')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+    }
     if (pHCMIdx === -1) {
       pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('price') && !h.includes('exclude'));
     }
 
-    let wHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('exclude'));
+    let wHCMIdx = resolveMappedHeaderIdx(['wHCM']);
+    if (wHCMIdx === -1) {
+      const z2 = dynamicZoneIndices[1] || dynamicZoneIndices[0];
+      if (z2 && z2.costIdx > -1) wHCMIdx = z2.costIdx;
+    }
+    if (wHCMIdx === -1) {
+      wHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('exclude'));
+    }
 
     // 10. THƯƠNG HIỆU & XUẤT XỨ & PHÂN LOẠI
     let brandIdx = -1;
@@ -1058,6 +1232,23 @@ function getAllDataForCacheInternal_() {
       const netWeightVal = num(netWeightIdx);
       const purchaseUnitStr = String(val(purchaseUnitIdx)).trim();
 
+      const priceZonesMap = {};
+      dynamicZoneIndices.forEach(z => {
+        priceZonesMap[z.code] = {
+          label: z.label,
+          sales: num(z.salesIdx),
+          cost: num(z.costIdx)
+        };
+      });
+      const customValuesMap = {};
+      dynamicCustomFields.forEach(cf => {
+        if (cf.type === 'number' || cf.type === 'currency' || cf.type === 'percent') {
+          customValuesMap[cf.key] = num(cf.idx);
+        } else {
+          customValuesMap[cf.key] = String(val(cf.idx) || '').trim();
+        }
+      });
+
       results.push({
         i: cleanId,                       // Mã sản phẩm (Cột B: Product ID)
         b: cleanBarcode,                  // Mã Barcode (fallback là cleanId)
@@ -1066,10 +1257,12 @@ function getAllDataForCacheInternal_() {
         v: nameVn,                        // Tên Tiếng Việt (Cột E)
         u: unit,                          // ĐVT (Cột J: Inventory Unit)
         t: vat,                           // Thuế (Cột N: Sales Tax Group)
-        pHN: priceHN,                     // Giá HN
+        pHN: priceHN,                     // Giá vùng 1 (tương thích ngược)
         wHN: num(wHNIdx),
-        pHCM: priceHCM,                   // Giá HCM
-        wHCM: num(wHCMIdx),               // Giá HCM Chưa VAT
+        pHCM: priceHCM,                   // Giá vùng 2 (tương thích ngược)
+        wHCM: num(wHCMIdx),               // Giá vốn vùng 2 (tương thích ngược)
+        prices: priceZonesMap,            // Bảng giá động theo Vùng giá toàn cầu
+        custom: customValuesMap,          // Các cột mở rộng tùy chỉnh
         c1: categoryValues[0],
         c2: categoryValues[1],             // Danh mục Level 2 (Cột AC)
         c3: categoryValues[2],
@@ -1134,7 +1327,7 @@ function getInvoiceJournal(userStore, userRole) {
     let dateStr = "";
     try {
         if (r[1] instanceof Date) {
-            dateStr = Utilities.formatDate(r[1], VN_TIMEZONE, "dd/MM/yyyy");
+            dateStr = Utilities.formatDate(r[1], getSystemTimeZone_(), "dd/MM/yyyy");
         } else {
             dateStr = String(r[1]).replace(/'/g, "").split("-").reverse().join("/");
         }
@@ -1207,7 +1400,7 @@ function getInvoiceDetail(invoiceId) {
       } catch (e) { items = []; }
 
       let d = row[1];
-      if (d instanceof Date) d = Utilities.formatDate(d, VN_TIMEZONE, "dd/MM/yyyy");
+      if (d instanceof Date) d = Utilities.formatDate(d, getSystemTimeZone_(), "dd/MM/yyyy");
       else d = String(d).replace(/'/g,"");
 
       return {
@@ -1255,8 +1448,9 @@ function saveInvoiceToSheet(payload) {
     }
 
     const now = new Date();
-    const dateStr = Utilities.formatDate(now, VN_TIMEZONE, "yyyy-MM-dd");
-    const timeStr = Utilities.formatDate(now, VN_TIMEZONE, "HH:mm");
+    const tz = getSystemTimeZone_();
+    const dateStr = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+    const timeStr = Utilities.formatDate(now, tz, "HH:mm");
 
     // Determine store for this user (ưu tiên store gán cho user từ phiên đăng nhập)
     var storeCode = (payload && payload.store) ? String(payload.store).trim().toUpperCase() : (getStoreForActiveUser() || "ALL");
@@ -3084,7 +3278,7 @@ function employeeEnsureRosterSheet_() {
 function employeeShiftDateKey_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
     if (typeof Utilities !== 'undefined' && Utilities.formatDate) {
-      return Utilities.formatDate(value, VN_TIMEZONE, 'yyyy-MM-dd');
+      return Utilities.formatDate(value, getSystemTimeZone_(), 'yyyy-MM-dd');
     }
     return [
       value.getFullYear(),
@@ -3567,8 +3761,9 @@ function saveEmployeeAttendanceConfig(token, input) {
       if (new Set(mappedColumns).size !== mappedColumns.length) {
         throw new Error('VALIDATION_ERROR: Mỗi trường phải ánh xạ sang một cột CSV riêng.');
       }
-      var timezone = String(profile.timezone || 'Asia/Ho_Chi_Minh').trim();
-      if (!['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'UTC'].includes(timezone)) {
+      var timezone = String(profile.timezone || getSystemTimeZone_()).trim();
+      if (timezone.toUpperCase() === 'AUTO') timezone = getSystemTimeZone_();
+      if (!isValidTimeZone_(timezone)) {
         throw new Error('VALIDATION_ERROR: Múi giờ hồ sơ không được hỗ trợ.');
       }
       var deviceLabel = String(profile.deviceLabel || '').trim();
@@ -4395,6 +4590,7 @@ function getSystemConfig() {
         branchName: "",
         functionalCurrency: "",
         reportingCurrency: "",
+        country: "",
         accStandard: "",
         printSlogan: "",
         printFooter: "",
@@ -4447,6 +4643,19 @@ function getSystemConfig() {
       }
     });
 
+    // Deserialize JSON array for global priceRegions
+    if (typeof config.priceRegions === 'string') {
+      const trimmedRegions = config.priceRegions.trim();
+      if (trimmedRegions.startsWith('[')) {
+        try {
+          const parsedRegions = JSON.parse(trimmedRegions);
+          if (Array.isArray(parsedRegions)) {
+            config.priceRegions = parsedRegions;
+          }
+        } catch (parseErr) {}
+      }
+    }
+
     return config;
   } catch (e) {
     Logger.log("getSystemConfig error: " + e.toString());
@@ -4475,6 +4684,7 @@ function getSystemConfig() {
       branchName: "",
       functionalCurrency: "",
       reportingCurrency: "",
+      country: "",
       accStandard: "",
       printSlogan: "",
       printFooter: "",
@@ -4510,6 +4720,16 @@ function saveSystemConfig(config, token) {
       companyName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên doanh nghiệp đầy đủ tiếng Việt trên ĐKKD" },
       englishName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên bằng tiếng nước ngoài (English Name)" },
       tradeName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên viết tắt (Trade Name / Brand)" },
+      brandShortName: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Tên viết tắt thương hiệu ứng dụng" },
+      brandLogoDataUrl: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Logo thương hiệu doanh nghiệp" },
+      businessIndustry: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Ngành nghề vận hành ERP" },
+      priceRegions: { cat: "CHI_NHANH_KHO", desc: "Danh sách vùng bảng giá toàn cầu" },
+      fiscalYear: { cat: "KE_TOAN_VAN_HANH", desc: "Năm tài chính bắt đầu" },
+      storeName: { cat: "CHI_NHANH_KHO", desc: "Tên chi nhánh / cửa hàng chính" },
+      deptCode: { cat: "CHI_NHANH_KHO", desc: "Mã phòng ban mặc định" },
+      warehouseCode: { cat: "CHI_NHANH_KHO", desc: "Mã kho chính" },
+      siteCode: { cat: "CHI_NHANH_KHO", desc: "Mã điểm bán / Site Code" },
+      priceRegion: { cat: "CHI_NHANH_KHO", desc: "Vùng giá mặc định" },
       taxCode: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Mã số doanh nghiệp, Mã số thuế, Mã định danh điện tử" },
       mst: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Mã số thuế (alias)" },
       entityType: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Loại hình pháp lý - Hình thức doanh nghiệp" },
@@ -4581,7 +4801,10 @@ function saveSystemConfig(config, token) {
     Object.keys(config).forEach(function(k) {
       if (k === 'ALL_CONFIG_JSON' || typeof config[k] === 'function') return;
       if (/Configured$/.test(k)) return; // cờ hiển thị phía client, không lưu
-      let valStr = String(config[k] !== undefined && config[k] !== null ? config[k] : "");
+      const rawVal = config[k];
+      let valStr = (rawVal !== undefined && rawVal !== null && typeof rawVal === 'object' && !(rawVal instanceof Date))
+        ? JSON.stringify(rawVal)
+        : String(rawVal !== undefined && rawVal !== null ? rawVal : "");
       if (k === 'overtimeMultiplier' && !['1', '1.5', '2', '3'].includes(valStr)) {
         throw new Error('VALIDATION_ERROR: Hệ số OT phải là 1, 1.5, 2 hoặc 3.');
       }
@@ -5162,7 +5385,7 @@ function saveDeliveryNote_(data) {
 
     const newId = getNextDeliveryId();
     const now = new Date();
-    const dateStr = Utilities.formatDate(now, VN_TIMEZONE, "yyyy-MM-dd HH:mm");
+    const dateStr = Utilities.formatDate(now, getSystemTimeZone_(), "yyyy-MM-dd HH:mm");
 
     // --- CRITICAL CHANGE: SAVE AS JSON ---
     let itemsJSON = "[]";
@@ -5412,7 +5635,7 @@ function buildMasterDataLookupMap_() {
 // Helper: Chuẩn hóa ngày về dạng YYYYMMDD
 function normalizeDateToYMD_(val, tz) {
   if (!val) return "";
-  const timeZone = tz || (typeof VN_TIMEZONE !== 'undefined' && VN_TIMEZONE) || (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' ? Session.getScriptTimeZone() : "GMT+7");
+  const timeZone = tz || getSystemTimeZone_();
   if (val instanceof Date || (val && typeof val.getTime === 'function')) {
     if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
       return Utilities.formatDate(val, timeZone, "yyyyMMdd");
@@ -5449,7 +5672,7 @@ function normalizeDateToYMD_(val, tz) {
 // Helper: So khớp ngày linh hoạt (hỗ trợ cả trường hợp Google Sheet US-locale đổi dd/MM/yyyy thành Date(yyyy, dd-1, MM))
 function doesRowDateMatch_(rawDateVal, targetComp, tz, displayDateVal) {
   if (!targetComp) return false;
-  const timeZone = tz || (typeof VN_TIMEZONE !== 'undefined' && VN_TIMEZONE) || (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' ? Session.getScriptTimeZone() : "GMT+7");
+  const timeZone = tz || getSystemTimeZone_();
   if (displayDateVal !== undefined && displayDateVal !== null && String(displayDateVal).trim() !== '') {
     const dispComp = normalizeDateToYMD_(displayDateVal, timeZone);
     if (dispComp === targetComp) return true;
@@ -5567,7 +5790,7 @@ function saveItemsToFoodSafetyLog(token, items, logOptions) {
     if (!sheetLog || sheetLog.getLastColumn() < 12) throw new Error('SCHEMA_MISMATCH: FoodSafetyLog chưa được cấu hình đủ cột.');
 
     const now = new Date();
-    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+    const tz = getSystemTimeZone_();
     const defaultTimeStr = Utilities.formatDate(now, tz, "HH:mm");
 
     const opts = logOptions || {};
@@ -5718,14 +5941,14 @@ function loungeFoodSafetyInventoryMatches_(row, displayRow, startKey, endKey, st
   const rowStore = String(row[11] || '').trim().toUpperCase();
   if (store !== 'ALL' && rowStore !== store) return false;
   const shownDate = displayRow && displayRow[0] ? displayRow[0] : row[0];
-  const dateKey = loungeFoodSafetyInventoryDateKey_(shownDate, VN_TIMEZONE || Session.getScriptTimeZone());
+  const dateKey = loungeFoodSafetyInventoryDateKey_(shownDate, getSystemTimeZone_());
   return !!dateKey && dateKey >= startKey && dateKey <= endKey;
 }
 
 function getLoungeFoodSafetyInventoryPage(token, options) {
   try {
     const opts = options || {};
-    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7';
+    const tz = getSystemTimeZone_();
     const startKey = loungeFoodSafetyInventoryDateKey_(opts.startDate, tz);
     const endKey = loungeFoodSafetyInventoryDateKey_(opts.endDate, tz);
     if (!startKey || !endKey) throw new Error('VALIDATION: Khoảng ngày không hợp lệ.');
@@ -5828,10 +6051,11 @@ function mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, 
     }
 
     const payload = update || {};
-    const dateKey = loungeFoodSafetyInventoryDateKey_(payload.date, VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7');
+    const activeTz = getSystemTimeZone_();
+    const dateKey = loungeFoodSafetyInventoryDateKey_(payload.date, activeTz);
     if (!dateKey) throw new Error('VALIDATION: Ngày không hợp lệ.');
     const parsedDate = new Date(Number(dateKey.slice(0, 4)), Number(dateKey.slice(4, 6)) - 1, Number(dateKey.slice(6, 8)));
-    const dateText = Utilities.formatDate(parsedDate, VN_TIMEZONE || Session.getScriptTimeZone() || 'GMT+7', 'dd/MM/yyyy');
+    const dateText = Utilities.formatDate(parsedDate, activeTz, 'dd/MM/yyyy');
     const code = String(payload.code || '').trim().toUpperCase();
     const time = String(payload.time || '').trim();
     const quantity = Number(payload.quantity);
@@ -6333,7 +6557,7 @@ function deleteFoodSafetyChef(token, rowNumber, requestedStore) {
 function getDailyFoodSafetyData(dateStr, tokenOrOptions, optionalStoreCode) {
   try {
     const ss = getPurchaseSpreadsheet_();
-    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+    const tz = getSystemTimeZone_();
 
     // 0. BÓC TÁCH TOKEN & STORE CODE TỪ CLIENT
     let token = '';
@@ -6921,7 +7145,7 @@ function formatDateVN(date) { return Utilities.formatDate(date, Session.getScrip
 function getYesterdayStatsByCat5(ss, today) {
     const sheetLog = ss.getSheetByName("FoodSafetyLog");
     if (!sheetLog) return {};
-    const tz = VN_TIMEZONE || Session.getScriptTimeZone() || "GMT+7";
+    const tz = getSystemTimeZone_();
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
     const yComp = Utilities.formatDate(yesterday, tz, "yyyyMMdd");
@@ -7333,7 +7557,7 @@ function processWarehouseAction_Dyn(token, payload) {
 
     var timestamp = new Date();
     var partner = String(payload.partner || payload.buyer || '').trim();
-    var date = String(payload.date || payload.deliveryDate || Utilities.formatDate(timestamp, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'));
+    var date = String(payload.date || payload.deliveryDate || Utilities.formatDate(timestamp, getSystemTimeZone_(), 'yyyy-MM-dd'));
     var note = String(payload.reason || payload.note || '');
     var status = String(payload.status || 'COMPLETED');
     var lock = LockService.getScriptLock();
@@ -7847,7 +8071,7 @@ function warehouseApplyStockTake_(token, payload) {
         timestamp, variance > 0 ? 'IMPORT' : 'EXPORT', current.code,
         current.name || '', current.unit || '', Math.abs(variance), actor.username,
         branch.code, 'KIỂM KÊ KHO', note,
-        Utilities.formatDate(timestamp, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd'),
+        Utilities.formatDate(timestamp, getSystemTimeZone_(), 'yyyy-MM-dd'),
         'DONE', ''
       ]);
     });
@@ -8847,14 +9071,15 @@ function getInventoryOnlyLog(token, requestUserStore, forStockTake) {
                   var deliveryTimestamp = 9999999999999; // Ngày xa trong tương lai cho đơn ko có ngày
                   
                   try {
+                    var activeTz = getSystemTimeZone_();
                     if (dDate instanceof Date) {
                        deliveryTimestamp = dDate.getTime();
-                       deliveryDateStr = Utilities.formatDate(dDate, VN_TIMEZONE, "yyyy-MM-dd");
+                       deliveryDateStr = Utilities.formatDate(dDate, activeTz, "yyyy-MM-dd");
                     } else if (dDate) {
                        var parsed = new Date(dDate);
                        if(!isNaN(parsed)) {
                          deliveryTimestamp = parsed.getTime();
-                         deliveryDateStr = Utilities.formatDate(parsed, VN_TIMEZONE, "yyyy-MM-dd");
+                         deliveryDateStr = Utilities.formatDate(parsed, activeTz, "yyyy-MM-dd");
                        }
                     }
                   } catch(e) { /* Bỏ qua nếu ngày không hợp lệ */ }
@@ -9451,7 +9676,7 @@ function getFestiveWarehouseAnalytics(token, festiveWarehouse, startDate, endDat
     var needsStock = ['ALL', 'INVENTORY', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX'].indexOf(type) !== -1;
     var needsBom = ['ALL', 'SHORTAGES', 'REPLENISHMENT', 'MIN_MAX'].indexOf(type) !== -1;
 
-    var timezone = Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh';
+    var timezone = getSystemTimeZone_();
     var today = Utilities.formatDate(new Date(), timezone, 'yyyy-MM-dd');
     var reportEnd = String(endDate || today).trim();
     var endDay = new Date(reportEnd + 'T00:00:00Z');
@@ -10002,8 +10227,8 @@ function saveFestiveHamperOrder(token, orderData) {
       }
     }
     warehouseCode = warehouseResolveAuthorizedFestiveWarehouse_(actor, warehouseCode).code;
-    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
-    var dateStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+    var nowStr = formatIsoUtc_(new Date());
+    var dateStr = Utilities.formatDate(new Date(), getSystemTimeZone_(), 'yyyy-MM-dd');
 
     lock.waitLock(10000);
     lockAcquired = true;
@@ -10478,11 +10703,11 @@ function saveFestiveContract(token, payload) {
     }
     var contractNumber = String(payload.contractNumber || payload.contractNo || '').trim();
     if (!contractNumber) {
-      contractNumber = 'HD-HAMPER-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyyMMdd-HHmmss');
+      contractNumber = 'HD-HAMPER-' + Utilities.formatDate(new Date(), getSystemTimeZone_(), 'yyyyMMdd-HHmmss');
     }
     var contractDate = String(payload.contractDate || payload.signDate || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(contractDate) || isNaN(new Date(contractDate + 'T00:00:00').getTime())) {
-      contractDate = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+      contractDate = Utilities.formatDate(new Date(), getSystemTimeZone_(), 'yyyy-MM-dd');
     }
     var warehouse;
     var orderRef = null;
@@ -10592,7 +10817,7 @@ function saveFestiveContract(token, payload) {
       orderRef.sheet.getRange(orderRef.rowNumber, 16, 1, 2).setValues([pendingOrderAmountUpdate]);
     }
     var contractId = Utilities.getUuid();
-    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var now = formatIsoUtc_(new Date());
     var newRow = [
       contractId, contractNumber, contractDate, warehouse.code, sourceOrderNumber,
       customer, String(payload.phone || (orderRef && orderRef.row[3]) || '').trim(),
@@ -10662,7 +10887,7 @@ function saveFestiveContractAppendix(token, payload) {
         throw new Error('DUPLICATE: Số phụ lục đã tồn tại trong kho.');
       }
     }
-    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var now = formatIsoUtc_(new Date());
     var row = [
       Utilities.getUuid(), String(payload.appendixNumber).trim(), contract.contractId, contract.festiveWarehouse,
       appendixDate, revisedAmount, JSON.stringify(terms), String(actor.username || ''), now, now, '', ''
@@ -10929,7 +11154,7 @@ function updateFestiveOrderStatus(token, payload) {
     }
     var action = String(payload.action).toUpperCase();
     var orderNumber = String(payload.orderNumber).trim();
-    var nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var nowStr = formatIsoUtc_(new Date());
 
     lock.waitLock(10000);
     lockAcquired = true;
@@ -12193,7 +12418,7 @@ function getHamperSchedule(token, requestUserStore) {
 
   function toDateValue(value) {
     if (value instanceof Date && !isNaN(value.getTime())) {
-      return Utilities.formatDate(value, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+      return Utilities.formatDate(value, getSystemTimeZone_(), 'yyyy-MM-dd');
     }
     var text = String(value || '').trim();
     var iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -12201,7 +12426,7 @@ function getHamperSchedule(token, requestUserStore) {
     var vn = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (vn) return vn[3] + '-' + ('0' + vn[2]).slice(-2) + '-' + ('0' + vn[1]).slice(-2);
     var parsed = new Date(text);
-    return isNaN(parsed.getTime()) ? '' : Utilities.formatDate(parsed, VN_TIMEZONE || 'GMT+7', 'yyyy-MM-dd');
+    return isNaN(parsed.getTime()) ? '' : Utilities.formatDate(parsed, getSystemTimeZone_(), 'yyyy-MM-dd');
   }
 
   var result = response.orders.map(function(order) {
@@ -12286,7 +12511,7 @@ function updateFestiveOrderDelivery(token, payload) {
       warehouseResolveAuthorizedFestiveWarehouse_(actor, orderWarehouse || 'ALL');
     }
 
-    var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd HH:mm:ss');
+    var now = formatIsoUtc_(new Date());
     if (action === 'COMPLETE') {
       sheet.getRange(rowNumber, 9).setValue('COMPLETED');
     } else {
@@ -12351,14 +12576,15 @@ function getDashboardStats(token, storeCode) {
     // Thống kê hóa đơn hôm nay (chỉ đọc tối đa 500 dòng cuối để tránh chậm)
     let todayInvoices = 0;
     const invSheet = ss.getSheetByName(INVOICE_SHEET);
-    const todayStr = Utilities.formatDate(new Date(), VN_TIMEZONE, "yyyy-MM-dd");
+    const activeTz = getSystemTimeZone_();
+    const todayStr = Utilities.formatDate(new Date(), activeTz, "yyyy-MM-dd");
     if (invSheet && invSheet.getLastRow() > 1) {
       const lastRow = invSheet.getLastRow();
       const startRow = Math.max(2, lastRow - 499);
       const invoices = invSheet.getRange(startRow, 1, lastRow - startRow + 1, Math.min(6, invSheet.getLastColumn())).getValues();
       for (let i = 0; i < invoices.length; i++) {
         if (invoices[i][1] && branchAllowed(invoices[i][5])) {
-          const dStr = Utilities.formatDate(new Date(invoices[i][1]), VN_TIMEZONE, "yyyy-MM-dd");
+          const dStr = Utilities.formatDate(new Date(invoices[i][1]), activeTz, "yyyy-MM-dd");
           if (dStr === todayStr) todayInvoices++;
         }
       }
@@ -12373,7 +12599,7 @@ function getDashboardStats(token, storeCode) {
       const moves = whSheet.getRange(startRow, 1, lastRow - startRow + 1, Math.min(8, whSheet.getLastColumn())).getValues();
       for (let i = 0; i < moves.length; i++) {
         if (moves[i][0] && branchAllowed(moves[i][7])) {
-          const dStr = Utilities.formatDate(new Date(moves[i][0]), VN_TIMEZONE, "yyyy-MM-dd");
+          const dStr = Utilities.formatDate(new Date(moves[i][0]), activeTz, "yyyy-MM-dd");
           if (dStr === todayStr) todayWarehouseMoves++;
         }
       }
@@ -12393,7 +12619,7 @@ function getDashboardStats(token, storeCode) {
 }
 
 /* ==========================================================================
-   PHÂN HỆ TRỢ LÝ AI (ANNAM GOURMET AI ASSISTANT BACKEND)
+   PHÂN HỆ TRỢ LÝ AI (ENTERPRISE AI ASSISTANT BACKEND)
    Hỗ trợ tra cứu Sheet "Query result", xử lý ngữ cảnh & Workflow Automation
    ========================================================================== */
 

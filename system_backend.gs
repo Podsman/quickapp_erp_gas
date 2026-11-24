@@ -148,6 +148,21 @@ function systemHasRecentBackup_(ss, maxAgeMs) {
   return (Date.now() - latest.getTime()) <= ageLimit;
 }
 
+function systemReadActiveCountry_(ss) {
+  if (!ss) return 'VN';
+  const cfgSheet = ss.getSheetByName('Config_System');
+  if (!cfgSheet || cfgSheet.getLastRow() < 2) return 'VN';
+  const rows = cfgSheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    const key = String(rows[i][1] || '').trim();
+    if (key === 'country') {
+      const val = String(rows[i][2] || '').trim().toUpperCase();
+      return val === 'VIETNAM' ? 'VN' : (val || 'VN');
+    }
+  }
+  return 'VN';
+}
+
 function systemRunGoLivePreflight(year, token) {
   try {
     const actor = purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
@@ -202,11 +217,19 @@ function systemRunGoLivePreflight(year, token) {
         mismatches: schemaMismatchDetails.slice(0, 50)
       });
 
+    const activeCountry = systemReadActiveCountry_(ss);
+    const isVietnamCountry = activeCountry === 'VN';
     const mappingSheet = ss.getSheetByName('AccountMappings');
-    const requiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    const vnRequiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    const activeMappedCodes = [];
     var mappingMissing = [];
+    var pendingCountryConfig = false;
     if (!mappingSheet || mappingSheet.getLastRow() < 2) {
-      mappingMissing = requiredAccounts.slice();
+      if (isVietnamCountry) {
+        mappingMissing = vnRequiredAccounts.slice();
+      } else {
+        pendingCountryConfig = true;
+      }
     } else {
       const rows = mappingSheet.getDataRange().getValues();
       const mappingHeaders = systemGoLiveHeaderMap_(rows[0]);
@@ -216,22 +239,41 @@ function systemRunGoLivePreflight(year, token) {
       for (let i = 1; i < rows.length; i++) {
         if (codeIdx === undefined || activeIdx === undefined) break;
         const code = String(rows[i][codeIdx] || '').trim();
-        if (code && systemGoLiveIsActive_(rows[i][activeIdx])) mapped[code] = true;
+        if (code && systemGoLiveIsActive_(rows[i][activeIdx])) {
+          mapped[code] = true;
+          activeMappedCodes.push(code);
+        }
       }
-      mappingMissing = requiredAccounts.filter(function(code) { return !mapped[code]; });
+      if (isVietnamCountry) {
+        mappingMissing = vnRequiredAccounts.filter(function(code) { return !mapped[code]; });
+      } else if (activeMappedCodes.length === 0) {
+        pendingCountryConfig = true;
+      }
     }
+    const mappingReady = isVietnamCountry ? mappingMissing.length === 0 : (!pendingCountryConfig && activeMappedCodes.length > 0);
     addCheck('ACCOUNT_MAPPINGS',
-      mappingMissing.length === 0 ? 'READY' : 'BLOCKED',
-      mappingMissing.length === 0 ? 'Mapping tài khoản bắt buộc đã đủ.' : 'Thiếu hoặc inactive account mappings.',
-      { missingAccounts: mappingMissing });
+      mappingReady ? 'READY' : 'BLOCKED',
+      mappingReady
+        ? 'Mapping tài khoản bắt buộc đã đủ.'
+        : (pendingCountryConfig
+            ? ('Chưa cấu hình hệ thống tài khoản cho quốc gia ' + activeCountry + '.')
+            : 'Thiếu hoặc inactive account mappings.'),
+      {
+        country: activeCountry,
+        pendingCountryConfig: pendingCountryConfig,
+        missingAccounts: mappingMissing
+      });
 
+    const requiredAccounts = isVietnamCountry ? vnRequiredAccounts : activeMappedCodes;
     const openingSheet = ss.getSheetByName('AccountOpeningBalances');
     var openingMissing = [];
     var openingUnreconciled = [];
     var openingDebitTotal = 0;
     var openingCreditTotal = 0;
     var openingTotalDifference = 0;
-    if (!openingSheet || openingSheet.getLastRow() < 2) {
+    if (!isVietnamCountry && requiredAccounts.length === 0) {
+      openingMissing = [];
+    } else if (!openingSheet || openingSheet.getLastRow() < 2) {
       openingMissing = requiredAccounts.slice();
     } else {
       const rows = openingSheet.getDataRange().getValues();
@@ -263,12 +305,18 @@ function systemRunGoLivePreflight(year, token) {
       openingTotalDifference = Math.round((openingDebitTotal - openingCreditTotal) * 100) / 100;
     }
     const openingBalanced = Math.abs(openingTotalDifference) < 0.005;
+    const openingReady = (isVietnamCountry || requiredAccounts.length > 0) &&
+      openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced;
     addCheck('OPENING_BALANCES',
-      openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced ? 'READY' : 'BLOCKED',
-      openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced
+      openingReady ? 'READY' : 'BLOCKED',
+      openingReady
         ? 'Số dư đầu kỳ đã reconciled cho năm ' + year + '.'
-        : 'Số dư đầu kỳ thiếu, chưa reconciled hoặc không cân đối Nợ = Có.',
+        : (!isVietnamCountry && requiredAccounts.length === 0
+            ? ('Chưa thể nhập số dư đầu kỳ do chưa cấu hình tài khoản cho quốc gia ' + activeCountry + '.')
+            : 'Số dư đầu kỳ thiếu, chưa reconciled hoặc không cân đối Nợ = Có.'),
       {
+        country: activeCountry,
+        pendingCountryConfig: !isVietnamCountry && requiredAccounts.length === 0,
         missingAccounts: openingMissing,
         unreconciledAccounts: openingUnreconciled,
         openingDebitTotal: openingDebitTotal,
@@ -468,7 +516,7 @@ function systemGetConfigs(token) {
     let v = data[i][2];
     if (v instanceof Date && !isNaN(v.getTime())) {
       if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
-        const tz = (typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'Asia/Ho_Chi_Minh';
+        const tz = (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session && typeof Session.getScriptTimeZone === 'function' && Session.getScriptTimeZone()) || 'UTC'));
         const formatted = String(Utilities.formatDate(v, tz, 'yyyy-MM-dd') || '');
         v = /^\d{4}-\d{2}-\d{2}$/.test(formatted)
           ? formatted
@@ -850,7 +898,7 @@ function systemMigrateLegacyVatInvoices(token) {
     }
 
     const now = new Date();
-    const tz = (typeof Session !== 'undefined' && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : 'Asia/Ho_Chi_Minh';
+    const tz = (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : 'UTC'));
     const stamp = Utilities.formatDate(now, tz, 'yyyyMMddHHmm');
     let legacySheetName = 'VatInvoices_Legacy_' + stamp;
     let suffix = 1;

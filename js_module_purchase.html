@@ -328,7 +328,7 @@
                 deptCode: deptCode,
                 code: deptCode || whCode,
                 dept: deptCode,
-                warehouseCode: whCode || deptCode || 'S01_17',
+                warehouseCode: whCode || deptCode || 'WH-01',
                 site: siteCode,
                 city: city,
                 label: detailsStore ? (deptCode ? `${detailsStore} (${deptCode})` : detailsStore) : deptCode
@@ -968,13 +968,13 @@
             selectedWh = formatWarehouseOptionText(defaultWhObj);
             if (whSelect) whSelect.value = selectedWh;
         }
-        if (!selectedWh) selectedWh = 'Store Hanoi Centre (RGSTBP)';
+        if (!selectedWh) selectedWh = ((window.getActiveCompanyDefaults && window.getActiveCompanyDefaults().storeName) || 'Kho trung tâm');
 
         const newPoNumber = generateNextPoNumber(selectedWh);
 
-        // Khởi tạo form trống với ngày hiện tại
-        const today = new Date().toISOString().split('T')[0];
-        const nextWeek = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString().split('T')[0];
+        // Khởi tạo form trống với ngày hiện tại theo múi giờ người dùng
+        const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
+        const nextWeek = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey(new Date(Date.now() + 5 * 24 * 3600 * 1000)) : new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString().split('T')[0];
 
         document.getElementById('poModalTitle').innerText = 'LẬP ĐƠN ĐẶT HÀNG MUA MỚI (PO)';
         document.getElementById('poModalCodeBadge').innerText = newPoNumber;
@@ -1178,18 +1178,10 @@
         }
     }
 
-    const PO_BUILTIN_FALLBACK_PRODUCTS = [
-        { i: 'CB130313', b: 'CB130313', rawId: 'MS D365 FO CB130313', e: 'ETS Organic English Tea Shop', v: 'Trà Bá Tước Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-        { i: 'CB130314', b: 'CB130314', rawId: 'MS D365 FO CB130314', e: 'ETS Organic White Tea', v: 'Trà Bạch Trà Hữu Cơ', u: 'PCS', t: 'VATIT8', pHN: 150000, wHN: 120000, pHCM: 150000, wHCM: 120000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'English Tea Shop' },
-        { i: 'CF100331', b: 'CF100331', rawId: 'MS D365 FO CF100331', e: 'AG Dried Mango', v: 'Xoài Sấy Dẻo Annam Gourmet', u: 'G', t: 'VATIT8', pHN: 120000, wHN: 95000, pHCM: 120000, wHCM: 95000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Fridala' },
-        { i: 'CF100351', b: 'CF100351', rawId: 'MS D365 FO CF100351', e: 'AG Black Pepper', v: 'Tiêu Đen Hạt Annam Gourmet', u: 'PCS', t: 'VATIT8', pHN: 58000, wHN: 45000, pHCM: 58000, wHCM: 45000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Annam Gourmet' },
-        { i: 'CF105244', b: 'CF105244', rawId: 'MS D365 FO CF105244', e: 'AG Jasmine Tea', v: 'Trà Lài Phúc Long', u: 'G', t: 'VATIT8', pHN: 85000, wHN: 68000, pHCM: 85000, wHCM: 68000, c2: '101 - DRY FOOD', cat2: '101 - DRY FOOD', br: 'Phuc Long' },
-        { i: 'CF106469', b: 'CF106469', rawId: 'MS D365 FO CF106469', e: 'Cooking Book', v: 'Sách Nấu Ăn Annam', u: 'PCS', t: 'VATIT8', pHN: 490000, wHN: 380000, pHCM: 490000, wHCM: 380000, c2: '201 - NON-FOOD', cat2: '201 - NON-FOOD', br: 'Bistro 9' },
-        { i: 'F132065', b: 'F132065', rawId: 'MS D365 FO F132065', e: 'Food Ingredient 132065', v: 'Nguyên liệu F132065', u: 'KG', t: 'VATIT8', pHN: 220000, wHN: 180000, pHCM: 220000, wHCM: 180000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Annam Gourmet' },
-        { i: 'F132080', b: 'F132080', rawId: 'MS D365 FO F132080', e: 'Fresh Butter 132080', v: 'Bơ Lạt Tươi Nhập Khẩu F132080', u: 'Hộp', t: 'VATIT8', pHN: 145000, wHN: 118000, pHCM: 145000, wHCM: 118000, c2: '102 - FRESH FOOD', cat2: '102 - FRESH FOOD', br: 'Lactalis' }
-    ];
+    const PO_BUILTIN_FALLBACK_PRODUCTS = [];
 
     function getPoProductPools() {
+        const defaultBrand = (typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'Thương hiệu';
         const pools = [
             window.productCache,
             typeof productCache !== 'undefined' ? productCache : null,
@@ -1197,7 +1189,7 @@
             typeof localProductCache !== 'undefined' ? localProductCache : null,
             window.tableData
         ];
-        if (typeof RPOS_FALLBACK_PRODUCTS !== 'undefined' && Array.isArray(RPOS_FALLBACK_PRODUCTS)) {
+        if (typeof RPOS_FALLBACK_PRODUCTS !== 'undefined' && Array.isArray(RPOS_FALLBACK_PRODUCTS) && RPOS_FALLBACK_PRODUCTS.length > 0) {
             pools.push(RPOS_FALLBACK_PRODUCTS.map(p => ({
                 i: p.id || p.i,
                 b: p.barcode || p.b || p.id,
@@ -1206,11 +1198,10 @@
                 u: p.unit || p.u || 'Cái',
                 pHN: p.priceHN || p.pHN || 0,
                 pHCM: p.priceHCM || p.pHCM || 0,
-                c2: p.category || p.c2 || 'Hàng Tiêu Dùng',
-                br: p.brand || p.br || 'Annam Gourmet'
+                c2: p.category || p.c2 || 'Hàng hóa',
+                br: p.brand || p.br || defaultBrand
             })));
         }
-        pools.push(PO_BUILTIN_FALLBACK_PRODUCTS);
         return pools;
     }
 
@@ -3813,7 +3804,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        const dateStr = new Date().toISOString().split('T')[0];
+        const dateStr = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
         a.download = `Bang_Bao_Gia_NCC_So_Sanh_${dateStr}.csv`;
         document.body.appendChild(a);
         a.click();
@@ -3836,7 +3827,7 @@
             return;
         }
 
-        const todayStr = new Date().toLocaleDateString('vi-VN');
+        const todayStr = (window.ERPDateTime && window.ERPDateTime.formatDate) ? window.ERPDateTime.formatDate(new Date()) : new Date().toLocaleDateString('vi-VN');
         const tableRows = activeQuotes.map((q, idx) => {
             const evalInfo = evalMap.get(q) || {};
             const discountVal = Number(q.discountPercent !== undefined ? q.discountPercent : q.discount) || 0;
@@ -3956,7 +3947,7 @@
                 availableOrders.map(p => `<option value="${p.id}" ${p.id === sourcePoId ? 'selected' : ''}>${p.orderNumber} - ${p.vendorName} (${formatVND(p.grandTotal)})</option>`).join('');
         }
 
-        const today = new Date().toISOString().split('T')[0];
+        const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
         document.getElementById('receiptDateInput').value = today;
         if (isPurchaseBackendMode()) {
             document.getElementById('receiptNumberInput').value = 'Tự sinh khi ghi sổ';
@@ -4465,14 +4456,19 @@
 
         const inWords = numberToWordsVietnamese(po.grandTotal);
 
+        const printComp = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+        const printCompName = printComp.companyName || printComp.brandShortName || 'DOANH NGHIỆP';
+        const printCompAddr = printComp.address || '';
+        const printCompMeta = [printComp.taxCode ? ('Mã số thuế: ' + printComp.taxCode) : '', printComp.phone ? ('Hotline: ' + printComp.phone) : ''].filter(Boolean).join(' | ');
+
         printArea.innerHTML = `
             <div style="font-family: 'Times New Roman', serif; color: #000; line-height: 1.4; padding: 20px;">
                 <!-- Header Đơn Vị -->
                 <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 15px;">
                     <div>
-                        <div style="font-weight: bold; font-size: 14px; text-transform: uppercase;">CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - ANNAM GOURMET</div>
-                        <div style="font-size: 12px;">Trụ sở: 16-18 Hai Bà Trưng, P. Bến Nghé, Quận 1, TP. Hồ Chí Minh</div>
-                        <div style="font-size: 12px;">Mã số thuế: 0303822188 | Hotline: 1900 636 449</div>
+                        <div style="font-weight: bold; font-size: 14px; text-transform: uppercase;">${purchaseEscapeHtml(printCompName)}</div>
+                        ${printCompAddr ? `<div style="font-size: 12px;">Trụ sở: ${purchaseEscapeHtml(printCompAddr)}</div>` : ''}
+                        ${printCompMeta ? `<div style="font-size: 12px;">${purchaseEscapeHtml(printCompMeta)}</div>` : ''}
                     </div>
                     <div style="text-align: right; font-size: 12px;">
                         <div style="font-weight: bold; font-size: 13px;">Số Đơn PO: ${purchaseEscapeHtml(po.orderNumber)}</div>
@@ -4590,10 +4586,12 @@
 
     function printPurchaseReceiptA4() {
         const receiptNumber = document.getElementById('receiptNumberInput')?.value || 'PNK-MH-260001';
-        const receiptDate = document.getElementById('receiptDateInput')?.value || new Date().toISOString().split('T')[0];
+        const todayKey = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
+        const receiptDate = document.getElementById('receiptDateInput')?.value || todayKey;
         const vendorName = document.getElementById('receiptVendorName')?.value || 'Nhà Cung Cấp';
         const deliverer = document.getElementById('receiptDeliverer')?.value || 'Đại diện giao hàng';
-        const warehouse = document.getElementById('receiptWarehouseSelect')?.value || 'S02_14 Kho Tổng Miền Nam';
+        const compDefaults = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
+        const warehouse = document.getElementById('receiptWarehouseSelect')?.value || compDefaults.warehouseCode || 'Kho trung tâm';
         const poId = document.getElementById('receiptPoSelect')?.value || '';
 
         const rows = document.querySelectorAll('#receiptItemsTableBody tr');
@@ -4632,8 +4630,8 @@
                 <!-- Header Thông Tư 200/2014/TT-BTC Mẫu 01-VT -->
                 <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
                     <div>
-                        <div style="font-weight: bold; font-size: 13px;">CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU - ANNAM GOURMET</div>
-                        <div style="font-size: 11px;">Địa chỉ: 16-18 Hai Bà Trưng, P. Bến Nghé, Quận 1, TP. HCM</div>
+                        <div style="font-weight: bold; font-size: 13px; text-transform: uppercase;">${purchaseEscapeHtml(compDefaults.companyName || compDefaults.brandShortName || 'DOANH NGHIỆP')}</div>
+                        ${compDefaults.address ? `<div style="font-size: 11px;">Địa chỉ: ${purchaseEscapeHtml(compDefaults.address)}</div>` : ''}
                         <div style="font-size: 11px;">Bộ phận: Phòng Thu Mua &amp; Quản Lý Kho Vận</div>
                     </div>
                     <div style="text-align: center;">
