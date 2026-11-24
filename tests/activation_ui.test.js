@@ -398,3 +398,41 @@ test('clicking WebID Browser Auth prevents _top navigation and scrolls/focuses #
         ['focus']
     ]);
 });
+
+test('desktop mode binds WebID to hardware fingerprint, uses DPAPI cache, and blocks CLOCK_TAMPERED', async () => {
+    const hwFingerprint = 'd'.repeat(64);
+    const expectedWebId = `WEB-${hwFingerprint}`;
+    let dpapiCache = null;
+    let clearedDpapi = false;
+
+    const { window, elements, options, storage } = createHarness({
+        initialWebId: `WEB-${'f'.repeat(16)}`,
+        serverResult: {
+            success: false,
+            activated: false,
+            code: 'CLOCK_TAMPERED',
+            message: 'Phát hiện đồng hồ máy tính bị chỉnh lùi ngày.'
+        }
+    });
+    window.quickappDesktop = {
+        async getDeviceFingerprint() { return hwFingerprint; },
+        async readActivationCache() { return dpapiCache; },
+        async writeActivationCache(c) { dpapiCache = c; },
+        async clearActivationCache() { dpapiCache = null; clearedDpapi = true; }
+    };
+    dpapiCache = {
+        version: 1,
+        deviceId: hwFingerprint,
+        expiry: '2099-12-31T16:59:59.000Z',
+        serverCheckedAt: '2026-11-12T00:00:00.000Z'
+    };
+
+    const ok = await window.initializeQuickappActivation();
+    assert.equal(ok, false);
+    assert.equal(window.quickappDeviceWebId, expectedWebId);
+    assert.deepEqual(options.statusArguments, [expectedWebId]);
+    assert.equal(clearedDpapi, true);
+    assert.equal(dpapiCache, null);
+    assert.equal(storage.get('quickapp_web_id'), expectedWebId);
+    assert.match(elements.activationStatus.textContent, /đồng hồ máy tính bị chỉnh lùi ngày/);
+});

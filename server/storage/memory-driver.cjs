@@ -30,6 +30,10 @@ class MemoryStorageDriver {
     return true;
   }
 
+  async getServerNowMs() {
+    return Date.now();
+  }
+
   async createTenantRecord(record) {
     const now = new Date();
     const tenantId = String(record.tenantId);

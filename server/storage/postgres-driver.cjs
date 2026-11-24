@@ -56,6 +56,12 @@ class PostgresStorageDriver {
     return true;
   }
 
+  async getServerNowMs() {
+    const res = await this.pool.query('SELECT (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint AS now_ms');
+    const raw = res && res.rows && res.rows[0] ? Number(res.rows[0].now_ms) : 0;
+    return Number.isFinite(raw) && raw > 0 ? raw : Date.now();
+  }
+
   _mapTenantRow(row) {
     if (!row) return null;
     return {

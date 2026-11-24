@@ -29,6 +29,16 @@ function authorizeQuickappExternalRequest() {
   return response.getResponseCode();
 }
 
+function quickappActivationNowMs_() {
+  try {
+    if (typeof __xpodsGetTrustedNowMs === 'function') {
+      var trusted = Number(__xpodsGetTrustedNowMs());
+      if (isFinite(trusted) && trusted > 0) return trusted;
+    }
+  } catch (e) {}
+  return Date.now();
+}
+
 function quickappActivationNormalizeDeviceId_(deviceId) {
   var match = String(deviceId || '').trim().match(/^web-([a-f0-9]{16,64})$/i);
   return match ? ('WEB-' + match[1].toLowerCase()) : '';
@@ -279,12 +289,13 @@ function quickappActivationHasActiveBinding_(deviceId) {
   if (!normalizedDeviceId) return false;
   var sheet = quickappActivationEnsureSheet_();
   var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
+  var nowMs = quickappActivationNowMs_();
   return records.some(function (record) {
     var status = String(record.row[6] || '').trim();
     if (status !== 'ACTIVE' && status !== 'EXPIRED' && status !== 'TRIAL') return false;
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
-    return !!expiry && expiry.getTime() > Date.now();
+    return !!expiry && expiry.getTime() > nowMs;
   });
 }
 
@@ -295,7 +306,7 @@ function quickappActivationGrantTrial_(sheet, deviceId) {
     var existing = quickappActivationFindAllByDevice_(sheet, deviceId);
     if (existing.length) return existing[0].row;
 
-    var issuedAt = new Date();
+    var issuedAt = new Date(quickappActivationNowMs_());
     var expiry = new Date(issuedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
     var trialKey = 'XPM-TRIAL-' + Utilities.getUuid().replace(/-/g, '').toUpperCase();
     var row = [
@@ -311,7 +322,8 @@ function quickappActivationGrantTrial_(sheet, deviceId) {
 
 function quickappActivationDaysRemaining_(expiry) {
   var parsed = quickappActivationParseExpiry_(expiry);
-  return parsed ? Math.max(0, Math.ceil((parsed.getTime() - Date.now()) / 86400000)) : 0;
+  var nowMs = quickappActivationNowMs_();
+  return parsed ? Math.max(0, Math.ceil((parsed.getTime() - nowMs) / 86400000)) : 0;
 }
 
 function quickappActivationFindKey_(sheet, deviceId, key) {
@@ -374,17 +386,19 @@ function getQuickappActivationStatus(deviceId) {
       return { success: true, activated: false };
     }
     try {
+      var nowMs = quickappActivationNowMs_();
       var trial = quickappActivationGrantTrial_(sheet, normalizedDeviceId);
       var trialExpiry = quickappActivationParseExpiry_(trial[8]);
       return {
         success: true,
-        activated: !!trialExpiry && trialExpiry.getTime() > Date.now(),
+        activated: !!trialExpiry && trialExpiry.getTime() > nowMs,
         isTrial: true,
         trialKey: String(trial[2] || ''),
         expiry: trialExpiry ? trialExpiry.toISOString() : '',
         daysRemaining: quickappActivationDaysRemaining_(trialExpiry),
         keyCount: 1,
-        serverCheckedAt: new Date().toISOString()
+        serverCheckedAt: new Date(nowMs).toISOString(),
+        serverNowMs: nowMs
       };
     } catch (error) {
       Logger.log('Unable to grant 30-day trial: ' + String(error && error.message || error));
@@ -395,7 +409,8 @@ function getQuickappActivationStatus(deviceId) {
   var validCount = 0;
   var validTrialCount = 0;
   var temporaryFailure = null;
-  var now = new Date();
+  var trustedNowMs = quickappActivationNowMs_();
+  var now = new Date(trustedNowMs);
   records.forEach(function (record) {
     var status = String(record.row[6] || '').trim();
     var validatorMessage = String(record.row[7] || '').trim();
@@ -493,7 +508,8 @@ function getQuickappActivationStatus(deviceId) {
           return String(record.row[6] || '').trim() === 'TRIAL';
         }).row[2] || '')
       : '',
-    serverCheckedAt: now.toISOString()
+    serverCheckedAt: now.toISOString(),
+    serverNowMs: trustedNowMs
   };
 }
 
@@ -520,8 +536,9 @@ function activateQuickapp(licenseKey, deviceId) {
     );
     var trialExpiry = issuedTrial && (quickappActivationParseExpiry_(issuedTrial.row[8]) ||
       quickappActivationParseExpiry_(issuedTrial.row[4]));
+    var trialNowMs = quickappActivationNowMs_();
     if (!issuedTrial || String(issuedTrial.row[6] || '').trim() !== 'TRIAL' ||
-        !trialExpiry || trialExpiry.getTime() <= Date.now()) {
+        !trialExpiry || trialExpiry.getTime() <= trialNowMs) {
       return { success: false, message: 'Mã dùng thử này không hợp lệ hoặc không thuộc WebID hiện tại.' };
     }
     return {
@@ -531,7 +548,8 @@ function activateQuickapp(licenseKey, deviceId) {
       expiry: trialExpiry.toISOString(),
       daysRemaining: quickappActivationDaysRemaining_(trialExpiry),
       keyCount: 1,
-      serverCheckedAt: new Date().toISOString()
+      serverCheckedAt: new Date(trialNowMs).toISOString(),
+      serverNowMs: trialNowMs
     };
   }
 
@@ -558,6 +576,7 @@ function activateQuickapp(licenseKey, deviceId) {
     var sameDeviceRecords = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
     var existingKeyRecord = quickappActivationFindKey_(sheet, normalizedDeviceId, cleanKey);
     if (lastRow >= 2) {
+      var checkNowMs = quickappActivationNowMs_();
       var existingRows = sheet.getRange(2, 1, lastRow - 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues();
       for (var i = 0; i < existingRows.length; i++) {
         var existingDevice = quickappActivationNormalizeDeviceId_(existingRows[i][0]);
@@ -566,13 +585,14 @@ function activateQuickapp(licenseKey, deviceId) {
         var existingExpiry = quickappActivationParseExpiry_(existingRows[i][8]) ||
           quickappActivationParseExpiry_(existingRows[i][4]);
         if (existingKey === cleanKey && existingDevice !== normalizedDeviceId &&
-            existingStatus === 'ACTIVE' && existingExpiry && existingExpiry.getTime() > Date.now()) {
+            existingStatus === 'ACTIVE' && existingExpiry && existingExpiry.getTime() > checkNowMs) {
           return { success: false, message: 'Key đang được gắn với một WebID khác. Vui lòng liên hệ Podsman Enterprise để reset kích hoạt cũ.' };
         }
       }
     }
 
-    var now = new Date();
+    var trustedActNowMs = quickappActivationNowMs_();
+    var now = new Date(trustedActNowMs);
     var aggregateExpiry = quickappActivationGetCumulativeExpiry_(sameDeviceRecords);
     var existingVendorExpiry = existingKeyRecord
       ? quickappActivationParseExpiry_(existingKeyRecord.row[4])
@@ -627,10 +647,12 @@ function activateQuickapp(licenseKey, deviceId) {
     }).length;
     return {
       success: true,
+      isTrial: false,
       expiry: aggregateExpiry.toISOString(),
       daysRemaining: quickappActivationDaysRemaining_(aggregateExpiry),
       keyCount: activeKeyCount,
-      serverCheckedAt: now.toISOString()
+      serverCheckedAt: now.toISOString(),
+      serverNowMs: trustedActNowMs
     };
   } catch (error) {
     Logger.log('Unable to save xPods-miniERP activation: ' + String(error && error.message || error));

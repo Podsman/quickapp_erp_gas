@@ -97,7 +97,35 @@
             if (nodeWebId) nodeWebId.textContent = webId;
         }
 
+        let highestSeenNowMs = 0;
+
+        function hasDesktopHardwareBridge() {
+            return typeof window !== 'undefined' &&
+                window.quickappDesktop &&
+                typeof window.quickappDesktop.getDeviceFingerprint === 'function';
+        }
+
+        function updateHighestSeenNow(candidateMs) {
+            const parsed = typeof candidateMs === 'number'
+                ? candidateMs
+                : Date.parse(String(candidateMs || ''));
+            if (Number.isFinite(parsed) && parsed > highestSeenNowMs) {
+                highestSeenNowMs = parsed;
+            }
+            return Math.max(Date.now(), highestSeenNowMs);
+        }
+
         async function getWebId() {
+            if (hasDesktopHardwareBridge()) {
+                const fp = await window.quickappDesktop.getDeviceFingerprint();
+                const hwWebId = normalizeWebId('WEB-' + String(fp || '').trim());
+                if (!hwWebId) {
+                    throw new Error('Không lấy được mã phần cứng hợp lệ từ máy tính.');
+                }
+                safeStorageSet(WEB_ID_STORAGE_KEY, hwWebId);
+                setWebId(hwWebId);
+                return hwWebId;
+            }
             let webId = normalizeWebId(currentWebId) || normalizeWebId(safeStorageGet(WEB_ID_STORAGE_KEY));
             if (!webId) {
                 webId = generateWebId();
@@ -116,10 +144,11 @@
                 : 'Không xác định';
         }
 
-        function getDaysRemainingCount(expiry) {
+        function getDaysRemainingCount(expiry, referenceNowMs) {
             const dt = new Date(expiry);
             if (!Number.isFinite(dt.getTime())) return 0;
-            return Math.max(0, Math.ceil((dt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
+            const ref = updateHighestSeenNow(referenceNowMs);
+            return Math.max(0, Math.ceil((dt.getTime() - ref) / (1000 * 60 * 60 * 24)));
         }
 
         function renderAdminSummary(state, message, expiry, checkedAt) {
@@ -255,15 +284,32 @@
         }
 
         function isCacheValid(cache, webId) {
-            return !!cache &&
-                cache.version === CACHE_VERSION &&
-                normalizeWebId(cache.webId) === webId &&
-                Number.isFinite(Date.parse(cache.expiry)) &&
-                Date.parse(cache.expiry) > Date.now();
+            if (!cache || cache.version !== CACHE_VERSION) return false;
+            const cacheWebId = normalizeWebId(cache.webId || (cache.deviceId ? ('WEB-' + cache.deviceId) : ''));
+            if (cacheWebId !== webId) return false;
+            const expiryMs = Date.parse(cache.expiry);
+            if (!Number.isFinite(expiryMs)) return false;
+            const maxSeen = Number(cache.maxSeenUtcMs) || Date.parse(cache.serverCheckedAt) || 0;
+            if (maxSeen > 0 && Date.now() < maxSeen - 5 * 60 * 1000) {
+                return false;
+            }
+            const refNow = updateHighestSeenNow(maxSeen);
+            return expiryMs > refNow;
         }
 
         async function readCache() {
             try {
+                if (typeof window !== 'undefined' && window.quickappDesktop &&
+                    typeof window.quickappDesktop.readActivationCache === 'function') {
+                    const desktopCache = await window.quickappDesktop.readActivationCache();
+                    if (desktopCache && desktopCache.deviceId) {
+                        return {
+                            ...desktopCache,
+                            webId: normalizeWebId('WEB-' + desktopCache.deviceId)
+                        };
+                    }
+                    return desktopCache || null;
+                }
                 const raw = safeStorageGet(ACTIVATION_CACHE_STORAGE_KEY);
                 return raw ? JSON.parse(raw) : null;
             } catch (error) {
@@ -273,16 +319,35 @@
         }
 
         async function saveCache(status) {
+            const effectiveRefMs = updateHighestSeenNow(status.maxSeenUtcMs || status.serverNowMs || status.serverCheckedAt);
+            const checkedAtIso = status.serverCheckedAt || new Date(effectiveRefMs).toISOString();
+            if (typeof window !== 'undefined' && window.quickappDesktop &&
+                typeof window.quickappDesktop.writeActivationCache === 'function') {
+                const deviceHex = String(currentWebId || '').replace(/^WEB-/i, '').toLowerCase();
+                await window.quickappDesktop.writeActivationCache({
+                    version: CACHE_VERSION,
+                    deviceId: deviceHex,
+                    expiry: status.expiry,
+                    serverCheckedAt: checkedAtIso,
+                    maxSeenUtcMs: effectiveRefMs
+                });
+                return;
+            }
             const cache = {
                 version: CACHE_VERSION,
                 webId: currentWebId,
                 expiry: status.expiry,
-                serverCheckedAt: status.serverCheckedAt
+                serverCheckedAt: checkedAtIso,
+                maxSeenUtcMs: effectiveRefMs
             };
             safeStorageSet(ACTIVATION_CACHE_STORAGE_KEY, JSON.stringify(cache));
         }
 
         async function clearCache() {
+            if (typeof window !== 'undefined' && window.quickappDesktop &&
+                typeof window.quickappDesktop.clearActivationCache === 'function') {
+                try { await window.quickappDesktop.clearActivationCache(); } catch (e) {}
+            }
             safeStorageRemove(ACTIVATION_CACHE_STORAGE_KEY);
         }
 
@@ -306,6 +371,11 @@
                 await getWebId();
                 const serverStatus = await serverCall('getQuickappActivationStatus', currentWebId);
                 if (!serverStatus || serverStatus.success !== true) {
+                    if (serverStatus && serverStatus.code === 'CLOCK_TAMPERED') {
+                        await clearCache();
+                        renderSettingsStatus('error', serverStatus.message || 'Phát hiện đồng hồ máy tính bị chỉnh lùi ngày.');
+                        return false;
+                    }
                     if (serverStatus && serverStatus.temporaryFailure === true) {
                         throw new Error(serverStatus.message || 'Máy chủ kích hoạt tạm thời không khả dụng.');
                     }
@@ -317,13 +387,17 @@
                     renderSettingsStatus('inactive', serverStatus.message || 'WebID này chưa được kích hoạt.');
                     return true;
                 }
+                updateHighestSeenNow(serverStatus.maxSeenUtcMs || serverStatus.serverNowMs || serverStatus.serverCheckedAt);
                 try {
                     await saveCache(serverStatus);
                 } catch (cacheError) {
                     console.error('Unable to persist activation cache:', cacheError);
                 }
+                const remDays = Number.isFinite(Number(serverStatus.daysRemaining))
+                    ? Math.max(0, Number(serverStatus.daysRemaining))
+                    : getDaysRemainingCount(serverStatus.expiry, serverStatus.serverCheckedAt);
                 const settingsMessage = serverStatus.isTrial
-                    ? `Dùng thử 30 ngày; mã: ${serverStatus.trialKey || 'đã cấp'}.`
+                    ? `Dùng thử 30 ngày (${remDays} ngày còn lại); mã: ${serverStatus.trialKey || 'đã cấp'}.`
                     : 'Key đã được xác minh với Podsman Enterprise.';
                 renderSettingsStatus('active', settingsMessage, serverStatus.expiry, serverStatus.serverCheckedAt);
                 renderActivationSummary(serverStatus.expiry, serverStatus.keyCount);
@@ -357,6 +431,13 @@
                 const statusTimeoutMs = hasValidCache ? 10000 : 30000;
                 const status = await serverCallWithTimeout('getQuickappActivationStatus', statusTimeoutMs, currentWebId);
                 if (!status || status.success !== true) {
+                    if (status && status.code === 'CLOCK_TAMPERED') {
+                        await clearCache();
+                        const message = status.message || 'Phát hiện đồng hồ máy tính bị chỉnh lùi ngày.';
+                        renderSettingsStatus('error', message);
+                        showActivation(message, true);
+                        return false;
+                    }
                     if (!status || status.temporaryFailure !== true) {
                         const message = status && status.message || 'Không thể xác minh kích hoạt.';
                         showActivation(message, true);
@@ -365,19 +446,23 @@
                     throw new Error(status.message || 'Máy chủ kích hoạt tạm thời không khả dụng.');
                 }
                 if (status.activated) {
+                    updateHighestSeenNow(status.maxSeenUtcMs || status.serverNowMs || status.serverCheckedAt);
                     try {
                         await saveCache(status);
                     } catch (cacheError) {
                         console.error('Unable to persist activation cache:', cacheError);
                     }
+                    const remainingDays = Number.isFinite(Number(status.daysRemaining))
+                        ? Math.max(0, Number(status.daysRemaining))
+                        : getDaysRemainingCount(status.expiry, status.serverCheckedAt);
                     const activationMessage = status.isTrial
                         ? `Đã cấp mã dùng thử 30 ngày: ${status.trialKey || 'đã kích hoạt'}.`
                         : 'Key đã được xác minh với Podsman Enterprise.';
                     renderSettingsStatus('active', activationMessage, status.expiry, status.serverCheckedAt);
                     renderActivationSummary(status.expiry, status.keyCount);
                     setStatus(status.isTrial
-                        ? `Dùng thử 30 ngày; mã ${status.trialKey || ''}; còn ${getDaysRemainingCount(status.expiry)} ngày.`
-                        : `Key hợp lệ; còn ${getDaysRemainingCount(status.expiry)} ngày sử dụng.`, 'success');
+                        ? `Dùng thử 30 ngày; mã ${status.trialKey || ''}; còn ${remainingDays} ngày.`
+                        : `Key hợp lệ; còn ${remainingDays} ngày sử dụng.`, 'success');
                     if (layer) layer.style.display = 'none';
                     return true;
                 }

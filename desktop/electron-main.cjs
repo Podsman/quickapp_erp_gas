@@ -35,9 +35,22 @@ const {
   writeCloudConfigAtomically
 } = require('./cloud-config.cjs');
 const { createSupabaseDirectManager } = require('./supabase-direct.cjs');
+const {
+  CLOCK_ROLLBACK_TOLERANCE_MS,
+  createTrialGuard,
+  formatHardwareWebId
+} = require('./trial-guard.cjs');
 
 const execFileAsync = promisify(execFile);
 const ACTIVATION_CACHE_VERSION = 1;
+let trialGuardInstance = null;
+
+function getTrialGuard() {
+  if (!trialGuardInstance) {
+    trialGuardInstance = createTrialGuard();
+  }
+  return trialGuardInstance;
+}
 const APP_PRODUCT_NAME = 'xPods ERP Dynamic';
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RENDERER_ROOT = path.join(ROOT_DIR, 'dist-desktop', 'renderer');
@@ -279,6 +292,14 @@ async function getDeviceFingerprint() {
   return cachedDeviceFingerprint;
 }
 
+async function getHardwareDeviceBinding() {
+  const fingerprint = await getDeviceFingerprint();
+  return {
+    fingerprint,
+    webId: formatHardwareWebId(fingerprint)
+  };
+}
+
 function activationCachePath() {
   return path.join(app.getPath('userData'), 'activation-cache.enc');
 }
@@ -298,7 +319,12 @@ async function readActivationCache() {
   try {
     const encrypted = await fs.readFile(activationCachePath());
     const cache = JSON.parse(safeStorage.decryptString(encrypted));
-    return validateActivationCache(cache) ? cache : null;
+    if (!validateActivationCache(cache)) return null;
+    const maxSeen = Number(cache.maxSeenUtcMs) || Date.parse(cache.serverCheckedAt) || 0;
+    if (maxSeen > 0 && Date.now() < maxSeen - CLOCK_ROLLBACK_TOLERANCE_MS) {
+      return null;
+    }
+    return cache;
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw new Error('The encrypted activation cache could not be read.');
@@ -307,16 +333,25 @@ async function readActivationCache() {
 
 async function writeActivationCache(cache) {
   const deviceId = await getDeviceFingerprint();
+  const maxSeen = Number(cache && cache.maxSeenUtcMs) || Date.parse((cache && cache.serverCheckedAt) || '') || 0;
+  const effectiveNow = Math.max(Date.now(), maxSeen);
+  if (maxSeen > 0 && Date.now() < maxSeen - CLOCK_ROLLBACK_TOLERANCE_MS) {
+    throw new Error('Phát hiện đồng hồ máy tính bị chỉnh lùi ngày. Không thể ghi cache kích hoạt.');
+  }
   if (!validateActivationCache(cache) || cache.deviceId !== deviceId ||
-      Date.parse(cache.expiry) <= Date.now()) {
+      Date.parse(cache.expiry) <= effectiveNow) {
     throw new Error('The activation cache data is invalid or belongs to another device.');
   }
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('Windows encrypted storage is unavailable.');
   }
+  const normalizedCache = {
+    ...cache,
+    maxSeenUtcMs: effectiveNow
+  };
   const destination = activationCachePath();
   const temporary = destination + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
-  const encrypted = safeStorage.encryptString(JSON.stringify(cache));
+  const encrypted = safeStorage.encryptString(JSON.stringify(normalizedCache));
   await fs.writeFile(temporary, encrypted, { flag: 'wx' });
   try {
     await fs.rename(temporary, destination);
@@ -708,6 +743,17 @@ function registerBridgeHandlers() {
 
     const cfg = await ensureCloudConfigLoaded();
     const target = await resolveRuntimeTarget(cfg);
+    const hw = await getHardwareDeviceBinding();
+    const rpcArgs = Array.isArray(args) ? [...args] : [];
+    if (cleanMethod === 'getQuickappActivationStatus') {
+      rpcArgs[0] = hw.webId;
+    } else if (cleanMethod === 'activateQuickapp') {
+      rpcArgs[1] = hw.webId;
+    } else if (cleanMethod === 'loginUser') {
+      rpcArgs[2] = hw.webId;
+    } else if (cleanMethod === 'getAllDataForCache') {
+      rpcArgs[0] = hw.webId;
+    }
 
     const res = await cloudApiRequest(target.baseUrl, `/api/rpc/${encodeURIComponent(cleanMethod)}`, {
       method: 'POST',
@@ -717,11 +763,24 @@ function registerBridgeHandlers() {
         'X-Tenant-Id': cfg.tenantId || '',
         'X-Tenant-Email': (meta && meta.tenantEmail) || cfg.tenantEmail || '',
         'X-Session-Token': (meta && meta.sessionToken) || '',
-        'X-Web-Id': (meta && meta.webId) || '',
+        'X-Web-Id': hw.webId,
         'X-Client-Timezone': String((meta && meta.timeZone) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
       },
-      body: { args: Array.isArray(args) ? args : [] }
+      body: { args: rpcArgs }
     });
+    if (cleanMethod === 'getQuickappActivationStatus') {
+      return getTrialGuard().reconcileActivationStatus({
+        fingerprint: hw.fingerprint,
+        dbStatus: res.data,
+        dbServerNowMs: (res.data && Number(res.data.serverNowMs)) || 0
+      });
+    }
+    if (cleanMethod === 'activateQuickapp' && res.data && res.data.success === true) {
+      await getTrialGuard().recordPaidActivation({
+        fingerprint: hw.fingerprint,
+        result: res.data
+      }).catch(() => {});
+    }
     return res.data;
   });
 
@@ -957,10 +1016,11 @@ function registerBridgeHandlers() {
     assertTrustedSender(event);
     const current = await ensureCloudConfigLoaded();
     const target = await resolveOnboardingTarget(payload);
+    const hw = await getHardwareDeviceBinding();
     const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/create-tenant', {
       method: 'POST',
-      headers: { ...target.headers, 'X-Client-Id': current.clientId },
-      body: payload,
+      headers: { ...target.headers, 'X-Client-Id': current.clientId, 'X-Web-Id': hw.webId },
+      body: { ...(payload && typeof payload === 'object' ? payload : {}), webId: hw.webId },
       timeoutMs: 60000
     });
     const rawCompany = (payload && payload.company) || {};
@@ -970,6 +1030,12 @@ function registerBridgeHandlers() {
       ...rawBranch,
       companyName: rawCompany.companyName || rawCompany.name || result.companyName || ''
     });
+    await getTrialGuard().reconcileActivationStatus({
+      fingerprint: hw.fingerprint,
+      dbStatus: result && result.activation ? result.activation : null,
+      dbServerNowMs: (result && result.activation && Number(result.activation.serverNowMs)) || 0,
+      isFreshInstall: true
+    }).catch(() => {});
     return result;
   });
 
@@ -977,13 +1043,19 @@ function registerBridgeHandlers() {
     assertTrustedSender(event);
     const current = await ensureCloudConfigLoaded();
     const target = await resolveOnboardingTarget(payload);
+    const hw = await getHardwareDeviceBinding();
     const result = await cloudApiRequest(target.baseUrl, '/api/onboarding/join-tenant', {
       method: 'POST',
-      headers: { ...target.headers, 'X-Client-Id': current.clientId },
-      body: payload,
+      headers: { ...target.headers, 'X-Client-Id': current.clientId, 'X-Web-Id': hw.webId },
+      body: { ...(payload && typeof payload === 'object' ? payload : {}), webId: hw.webId },
       timeoutMs: 25000
     });
     await persistOnboardedTenantConfig(target, result);
+    await getTrialGuard().reconcileActivationStatus({
+      fingerprint: hw.fingerprint,
+      dbStatus: null,
+      isFreshInstall: true
+    }).catch(() => {});
     return result;
   });
 

@@ -205,6 +205,8 @@ class GasHostPool {
         return this.storage.createBackupSnapshot(payload);
       case 'http.fetch':
         return this._executeHttpFetch(payload.url, payload.options || {});
+      case 'db.nowMs':
+        return typeof this.storage.getServerNowMs === 'function' ? this.storage.getServerNowMs() : Date.now();
       default:
         throw new Error(`Unsupported bridge op: ${op}`);
     }

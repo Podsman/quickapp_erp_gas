@@ -1153,6 +1153,10 @@ function createGasSandbox() {
           getContent: () => String(text || '')
         };
       }
+    },
+
+    __xpodsGetTrustedNowMs() {
+      return hostCallSync('db.nowMs', {});
     }
   };
 
