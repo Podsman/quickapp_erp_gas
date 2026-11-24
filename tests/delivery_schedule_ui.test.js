@@ -37,6 +37,7 @@ function createScheduleContext() {
             createElement(tag) { return { tagName: String(tag).toUpperCase(), innerHTML: '', className: '' }; },
             body: {
                 insertAdjacentHTML(_position, html) {
+                    calls.insertCount = (calls.insertCount || 0) + 1;
                     calls.modalHtml = html;
                     element('hamperScheduleModal');
                 }
@@ -69,15 +70,24 @@ function createScheduleContext() {
     return { context, element, calls, appendedRows };
 }
 
-test('delivery schedule shows a loading screen before the server responds', () => {
+test('delivery schedule shows a loading screen and updates KPIs in-place without modal flicker', () => {
     const { context, element, calls } = createScheduleContext();
 
     context.openHamperScheduleModal('HAN_FESTIVE');
 
+    assert.equal(calls.insertCount, 1);
+    assert.doesNotMatch(calls.modalHtml, /animate-\[fadeIn/);
     assert.match(calls.modalHtml, /Lịch Điều Phối Vận Chuyển/);
     assert.match(element('hamperTableBody').innerHTML, /Đang tải danh sách đơn giao giỏ quà/);
     assert.equal(calls.token, 'session-token');
     assert.equal(calls.warehouse, 'HAN_FESTIVE');
+
+    calls.runner.success([
+        { orderNumber: 'SO-1', partner: 'Khách 1', phone: '0901', date: '2026-12-20', shift: 'MORNING', status: 'PENDING', qty: 3, items: [] }
+    ]);
+    assert.equal(calls.insertCount, 1, 'Resolving schedule data must update existing modal in-place without re-mounting');
+    assert.equal(element('hamperKpiTotal').textContent, '1');
+    assert.equal(element('hamperTotalCountBadge').textContent, '1 Đơn Giao Vận');
 });
 
 test('delivery schedule sorts nearest first and filters orders by customer information', () => {
@@ -234,7 +244,7 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
     const jsSettings = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
 
     // Verify Timeline open/close preserves Dashboard Hub & never reveals posMainWorkspace
-    const whOpenMatch = jsWh.match(/function openTimelineDashboard\(\) \{[\s\S]*?\n                \}/);
+    const whOpenMatch = jsWh.match(/function openTimelineDashboard\([^)]*\) \{[\s\S]*?\n                \}/);
     const whCloseMatch = jsWh.match(/function closeNewTimeline\(\) \{[\s\S]*?\n                \}/);
     assert.ok(whOpenMatch && whCloseMatch, 'Timeline open and close functions should exist');
     assert.doesNotMatch(whOpenMatch[0], /closeDashboardHub/);
@@ -287,6 +297,8 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
         let currentTimelineDatePreset = 'ALL';
         let timelineEscListener = null;
         let timelineOpenedFromDashboardHub = false;
+        let timelineOpenedFromFestive = false;
+        let timelineFestiveWarehouseScope = '';
         ${whOpenMatch[0]}
         ${whCloseMatch[0]}
     `, tlCtx);
@@ -362,4 +374,28 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
     assert.equal(dnHubCloseCalls, 1);
     dnCtx.closeDeliveryModal();
     assert.equal(dnHubOpenCalls, 1);
+});
+
+test('4 Festive cards live exclusively in Festive Warehouse and Timeline CSS avoids legacy low z-index overrides', () => {
+    const cssWh = fs.readFileSync(path.join(__dirname, '..', 'css_warehouse.html'), 'utf8');
+    const jsAuth = fs.readFileSync(path.join(__dirname, '..', 'js_module_auth.html'), 'utf8');
+    const viewFestive = fs.readFileSync(path.join(__dirname, '..', 'view_festive_warehouse.html'), 'utf8');
+    const jsFestive = fs.readFileSync(path.join(__dirname, '..', 'js_module_festive_warehouse.html'), 'utf8');
+
+    assert.doesNotMatch(cssWh, /#timeline-overlay\s*\{\s*z-index:\s*20000/);
+    assert.doesNotMatch(cssWh, /#detail-modal-new\s*\{\s*z-index:\s*21050/);
+
+    const invBlockMatch = jsAuth.match(/inventory:\s*\{[\s\S]*?cards:\s*\[([\s\S]*?)\]\s*\n\s*\}/);
+    assert.ok(invBlockMatch, 'inventory module config should exist');
+    for (const removedId of ['stock_timeline', 'stock_schedule', 'stock_bom', 'hamper']) {
+        assert.doesNotMatch(invBlockMatch[1], new RegExp(`id:\\s*'${removedId}'`), `${removedId} should be removed from general inventory cards`);
+    }
+
+    assert.match(viewFestive, /16\s*\/\s*16\s*chức năng/);
+    for (const cardId of ['hubCard-festive-timeline', 'hubCard-festive-schedule', 'hubCard-festive-bom', 'hubCard-festive-hamper']) {
+        assert.ok(viewFestive.includes(`id="${cardId}"`), `${cardId} must be present in view_festive_warehouse.html`);
+    }
+
+    assert.match(jsFestive, /\['ANALYTICS',\s*'MOVEMENT_JOURNAL',\s*'HAMPER_REVENUE_STATUS',\s*'TIMELINE',\s*'SCHEDULE'\]\.includes\(action\)/);
+    assert.match(jsFestive, /case 'TIMELINE':[\s\S]*?openTimelineDashboard/);
 });

@@ -2682,6 +2682,8 @@
                 let currentTimelineDatePreset = 'ALL';
                 let timelineEscListener = null;
                 let timelineOpenedFromDashboardHub = false;
+                let timelineOpenedFromFestive = false;
+                let timelineFestiveWarehouseScope = '';
 
                 function tlFormatDateIso(raw) {
                     if (!raw) return '';
@@ -2737,10 +2739,16 @@
                     return order || null;
                 }
 
-                function openTimelineDashboard() {
+                function openTimelineDashboard(festiveWarehouseCode) {
+                    timelineFestiveWarehouseScope = String(festiveWarehouseCode || '').trim().toUpperCase();
+                    const festiveWs = document.getElementById('festiveWarehouseWorkspace');
+                    timelineOpenedFromFestive = Boolean(
+                        (festiveWs && !festiveWs.classList.contains('hidden')) ||
+                        (timelineFestiveWarehouseScope && timelineFestiveWarehouseScope !== '')
+                    );
                     const hub = document.getElementById('dashboardHubLayer');
-                    timelineOpenedFromDashboardHub = Boolean(hub && hub.style.display !== 'none');
-                    if (timelineOpenedFromDashboardHub) {
+                    timelineOpenedFromDashboardHub = Boolean(!timelineOpenedFromFestive && hub && hub.style.display !== 'none');
+                    if (timelineOpenedFromDashboardHub || timelineOpenedFromFestive) {
                         const quotationWorkspace = document.getElementById('posMainWorkspace');
                         if (quotationWorkspace) quotationWorkspace.style.display = 'none';
                     }
@@ -3172,9 +3180,13 @@
                             [fnName](...args);
                     });
 
+                    const tlFestiveScope = (timelineFestiveWarehouseScope && timelineFestiveWarehouseScope !== 'ALL')
+                        ? timelineFestiveWarehouseScope
+                        : 'ALL';
+
                     Promise.all([
                         callRpc('getOrderTimelineData', [token]),
-                        callRpc('getFestiveOrders', [token, 'ALL'])
+                        callRpc('getFestiveOrders', [token, tlFestiveScope])
                     ]).then(([ledgerRes, festiveRes]) => {
                         if (refreshIcon) refreshIcon.classList.remove('fa-spin');
 
@@ -3843,7 +3855,10 @@
 
                 function closeNewTimeline() {
                     const restoreHub = timelineOpenedFromDashboardHub;
+                    const restoreFestive = timelineOpenedFromFestive;
                     timelineOpenedFromDashboardHub = false;
+                    timelineOpenedFromFestive = false;
+                    timelineFestiveWarehouseScope = '';
                     removeElementById('detail-modal-new');
                     removeElementById('timeline-overlay');
                     if (timelineEscListener && typeof document.removeEventListener === 'function') {
@@ -3851,7 +3866,13 @@
                         timelineEscListener = null;
                     }
                     if (document.body) document.body.classList.remove('in-fullscreen-erp-modal');
-                    if (restoreHub) {
+                    if (restoreFestive) {
+                        const quotationWorkspace = document.getElementById('posMainWorkspace');
+                        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+                        if (typeof window.returnToFestiveWarehouseWorkspace === 'function') {
+                            window.returnToFestiveWarehouseWorkspace();
+                        }
+                    } else if (restoreHub) {
                         const quotationWorkspace = document.getElementById('posMainWorkspace');
                         if (quotationWorkspace) quotationWorkspace.style.display = 'none';
                         const hub = document.getElementById('dashboardHubLayer');
@@ -7016,6 +7037,8 @@
                 window.warehouseCreateReversalFromList = warehouseCreateReversalFromList;
                 window.openStockTakeModal = openStockTakeModal;
                 window.closeStockTakeModal = closeStockTakeModal;
+                window.openTimelineDashboard = openTimelineDashboard;
+                window.closeNewTimeline = closeNewTimeline;
 
                 // Partners Master Data exports
                 window.loadPartnersMasterData = loadPartnersMasterData;

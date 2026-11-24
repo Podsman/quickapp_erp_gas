@@ -2313,7 +2313,7 @@ function getFestiveWarehouseDashboard(token) {
     var warehouseColumn = headers.indexOf('WAREHOUSE');
     var siteColumn = headers.indexOf('SITE');
     var warehouseMJColumn = headers.indexOf('WAREHOUSEMJ');
-    var mappings = warehouseFestiveMappings_().filter(function(item) {
+    var mappings = warehouseFestiveMappings_(true).filter(function(item) {
       return purchaseBranchAllowed_(actor, item.branch);
     });
     var stores = mappings.map(function(item) {

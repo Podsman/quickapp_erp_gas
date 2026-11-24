@@ -1054,3 +1054,506 @@ function toggleReleasedProductStatus(token, productId, newStatus) {
     return { success: false, message: 'Lỗi đổi trạng thái: ' + err.message };
   }
 }
+
+/* ==========================================================================
+   MASTER DATA TEMPLATE (64 CỘT D365 FO + 20 CỘT MỞ RỘNG ĐA NGÀNH ERP DYNAMIC)
+   Hỗ trợ tải template chuẩn & import hàng loạt Excel/CSV vào Query result
+   ========================================================================== */
+
+const MASTER_DATA_TEMPLATE_BASE_HEADERS_ = [
+  'Data System Name', 'Product ID', 'Product Name', 'Product Name Price Tag',
+  'Product Name Vi E Invoice', 'Product Name Vi Price Tag', 'Product Group ID',
+  'Brand ID', 'Brand Name', 'Inventory Unit Id', 'Purchase Currency Id',
+  'Purchase Unit Id', 'Purchase Tax Group Id', 'Sales Tax Group Id',
+  'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat', 'Hanoi Sales Currency Id',
+  'Hanoi Sales Price Quantity', 'Hanoi Sales Unit Id',
+  'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Hcm Sales Currency Id',
+  'Hcm Sales Price Quantity', 'Hcm Sales Unit ID',
+  'Category ID', 'Product Tracking Dimension Group ID', 'Category Name',
+  'Category Name Level 1', 'Category Name Level 2', 'Category Name Level 3',
+  'Category Name Level 4', 'Category Name Level 5', 'Category Name Level 6',
+  'Category Name Level 7', 'Category Name Level 8', 'Category Name Level 9',
+  'Net Weight', 'Vendor ID', 'Vendor Name', 'Vendor Group ID', 'Vendor Group Name',
+  'Approved Vendor Check Method', 'Shelf Life', 'Guarantee Shelf Life',
+  'Origin Country Region ID', 'Product Barcode', 'Purchasing Status',
+  'Upc Supplier', 'Upc Cat Lai', 'Charges Import Tax', 'Local Or Foreign',
+  'Is Consignment Product', 'Is Wholesales', 'Regional', 'National',
+  'Is On Hold For Purchase Transaction', 'Is On Hold For Sales Transaction',
+  'Is On Hold For Inventory', 'Is Scale Product', 'Is Blocked On Pos',
+  'AGM Product Type', 'Created Date', 'Harmonized Tariff Schedule Code',
+  'Is On Ecommerce'
+];
+
+const MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS_ = [
+  'Industry Sector', 'Cost Price', 'Purchase Conversion Factor',
+  'Min Stock Level', 'Max Stock Level', 'Bin Location',
+  'Storage Condition', 'Track Batch Expiry', 'Lead Time Days', 'MOQ',
+  'Size / Dimension', 'Color / Variant', 'Serial / IMEI Tracking',
+  'Warranty Months', 'Lot / Registration Number', 'BOM / Recipe Code',
+  'VAS Account Stock', 'VAS Account COGS', 'VAS Account Revenue', 'Notes'
+];
+
+const MASTER_DATA_TEMPLATE_ALL_HEADERS_ = MASTER_DATA_TEMPLATE_BASE_HEADERS_
+  .concat(MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS_);
+
+function masterDataTemplateNormHeader_(value) {
+  return String(value == null ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_/-]+/g, ' ');
+}
+
+function masterDataTemplateCanonicalKey_(value) {
+  return String(value == null ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function masterDataTemplateResolveVatRate_(taxGroup) {
+  var tax = String(taxGroup || '').trim().toUpperCase();
+  if (!tax) return 0;
+  if (tax.indexOf('10') > -1) return 0.10;
+  if (tax.indexOf('8') > -1) return 0.08;
+  if (tax.indexOf('5') > -1) return 0.05;
+  return 0;
+}
+
+function masterDataTemplateParseNum_(value) {
+  if (value === '' || value === null || value === undefined) return NaN;
+  if (typeof value === 'number') return isFinite(value) ? value : NaN;
+  var cleaned = String(value).replace(/,/g, '').trim();
+  if (!cleaned) return NaN;
+  var num = Number(cleaned);
+  return isFinite(num) ? num : NaN;
+}
+
+function masterDataTemplateBoolText_(value, fallbackBool) {
+  if (value === true || value === false) return value ? 'TRUE' : 'FALSE';
+  var s = String(value == null ? '' : value).trim().toLowerCase();
+  if (!s) return fallbackBool ? 'TRUE' : 'FALSE';
+  if (['true', '1', 'yes', 'y', 'co', 'có'].indexOf(s) > -1) return 'TRUE';
+  if (['false', '0', 'no', 'n', 'khong', 'không'].indexOf(s) > -1) return 'FALSE';
+  return fallbackBool ? 'TRUE' : 'FALSE';
+}
+
+function releasedProductsResolveMasterSheetForImport_(createMissing) {
+  var ss = typeof getMasterSpreadsheet === 'function' ? getMasterSpreadsheet() : null;
+  if (!ss && typeof getPurchaseSpreadsheet_ === 'function') {
+    ss = getPurchaseSpreadsheet_();
+  }
+  if (!ss && typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getActiveSpreadsheet === 'function') {
+    ss = SpreadsheetApp.getActiveSpreadsheet();
+  }
+  if (!ss) return null;
+
+  var sheet = ss.getSheetByName('Query result') || ss.getSheetByName('Export');
+  if (!sheet && typeof getMasterDataSheet_ === 'function') {
+    var fallback = getMasterDataSheet_();
+    if (fallback) {
+      var fname = String(fallback.getName() || '').trim().toLowerCase();
+      var blockedNames = [
+        'users', 'storeconfigs', 'foodsafetylog', 'invoicelog', 'deliverylogs',
+        'config_warehouse', 'config_columnmapping', 'retailposbranches', 'partners',
+        'releasedproducts_config', 'releasedproducts_categories', 'releasedproducts_units',
+        'warehouselog', 'festivewarehouselog'
+      ];
+      if (blockedNames.indexOf(fname) === -1) {
+        sheet = fallback;
+      }
+    }
+  }
+  if (!sheet && createMissing) {
+    sheet = ss.insertSheet('Query result');
+  }
+  if (!sheet) return null;
+
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.getRange(1, 1, 1, MASTER_DATA_TEMPLATE_ALL_HEADERS_.length).setValues([MASTER_DATA_TEMPLATE_ALL_HEADERS_]);
+    if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getMasterDataTemplateSchema(token) {
+  return {
+    success: true,
+    baseHeaders: MASTER_DATA_TEMPLATE_BASE_HEADERS_.slice(),
+    extensionHeaders: MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS_.slice(),
+    headers: MASTER_DATA_TEMPLATE_ALL_HEADERS_.slice()
+  };
+}
+
+function importMasterDataTemplateRows(token, payload) {
+  var allowed = false;
+  if (typeof isUserAdminOrDev_ === 'function') {
+    allowed = Boolean(isUserAdminOrDev_(token));
+  } else if (typeof purchaseRequireActor_ === 'function') {
+    try {
+      var resolvedActor = purchaseRequireActor_(token);
+      allowed = Boolean(resolvedActor && (resolvedActor.isAdmin || String(resolvedActor.role || '').toLowerCase() === 'developer'));
+    } catch (authErr) {
+      allowed = false;
+    }
+  }
+  if (!allowed) {
+    return {
+      success: false,
+      message: 'Chỉ tài khoản Admin hoặc Developer mới có quyền import Master Data.'
+    };
+  }
+
+  var lock = (typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function')
+    ? LockService.getScriptLock()
+    : null;
+  if (lock && !lock.tryLock(30000)) {
+    return {
+      success: false,
+      message: 'Đang có tiến trình cập nhật Master Data khác. Vui lòng thử lại sau.'
+    };
+  }
+
+  try {
+    if (!payload || !Array.isArray(payload.headers) || !Array.isArray(payload.rows)) {
+      throw new Error('Dữ liệu import không đúng định dạng (thiếu headers hoặc rows).');
+    }
+
+    var incomingHeaders = payload.headers.map(function(h) { return String(h == null ? '' : h).trim(); });
+    var incomingColByNorm = Object.create(null);
+    incomingHeaders.forEach(function(header, idx) {
+      var key = masterDataTemplateNormHeader_(header);
+      if (!key) return;
+      if (Object.prototype.hasOwnProperty.call(incomingColByNorm, key)) {
+        throw new Error('Header bị trùng trong file import: ' + header);
+      }
+      incomingColByNorm[key] = idx;
+    });
+
+    var sourceIdIdx = Object.prototype.hasOwnProperty.call(incomingColByNorm, 'product id')
+      ? incomingColByNorm['product id']
+      : -1;
+    if (sourceIdIdx < 0) {
+      throw new Error('File import thiếu cột bắt buộc "Product ID".');
+    }
+
+    var nonBlankRows = payload.rows.filter(function(row) {
+      return Array.isArray(row) && row.some(function(cell) { return cell !== '' && cell !== null && cell !== undefined; });
+    });
+    if (!nonBlankRows.length) {
+      throw new Error('Không có dòng dữ liệu sản phẩm nào để import.');
+    }
+
+    var seenBatchIds = Object.create(null);
+    nonBlankRows.forEach(function(row, idx) {
+      var pid = String(row[sourceIdIdx] == null ? '' : row[sourceIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      if (!pid) {
+        throw new Error('Dòng số ' + (idx + 2) + ' bị trống "Product ID".');
+      }
+      var pidKey = pid.toLowerCase();
+      if (seenBatchIds[pidKey]) {
+        throw new Error('Product ID bị trùng lặp trong file import: ' + pid);
+      }
+      seenBatchIds[pidKey] = true;
+    });
+
+    var sheet = releasedProductsResolveMasterSheetForImport_(true);
+    if (!sheet) {
+      throw new Error('Không thể khởi tạo hoặc truy cập sheet Master Data (Query result).');
+    }
+
+    var lastCol = Math.max(1, sheet.getLastColumn());
+    var targetHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) {
+      return String(h == null ? '' : h).trim();
+    });
+    var targetColByNorm = Object.create(null);
+    targetHeaders.forEach(function(header, idx) {
+      var key = masterDataTemplateNormHeader_(header);
+      if (key && !Object.prototype.hasOwnProperty.call(targetColByNorm, key)) {
+        targetColByNorm[key] = idx;
+      }
+    });
+
+    // Mở rộng tiêu đề sheet nếu file import có các cột chuẩn/mở rộng mới chưa tồn tại
+    var addedColumns = [];
+    incomingHeaders.forEach(function(header) {
+      var key = masterDataTemplateNormHeader_(header);
+      if (!key) return;
+      if (!Object.prototype.hasOwnProperty.call(targetColByNorm, key)) {
+        targetColByNorm[key] = targetHeaders.length;
+        targetHeaders.push(header);
+        addedColumns.push(header);
+      }
+    });
+    if (addedColumns.length) {
+      sheet.getRange(1, 1, 1, targetHeaders.length).setValues([targetHeaders]);
+      lastCol = targetHeaders.length;
+    }
+
+    var targetIdIdx = targetColByNorm['product id'];
+    var targetBarcodeIdx = Object.prototype.hasOwnProperty.call(targetColByNorm, 'product barcode')
+      ? targetColByNorm['product barcode']
+      : -1;
+
+    var lastRow = sheet.getLastRow();
+    var existingRowMatrix = lastRow > 1
+      ? sheet.getRange(2, 1, lastRow - 1, lastCol).getValues()
+      : [];
+
+    var existingRowNumById = Object.create(null);
+    var existingBarcodeOwner = Object.create(null);
+    existingRowMatrix.forEach(function(row, offset) {
+      var rawId = String(row[targetIdIdx] == null ? '' : row[targetIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      if (!rawId) return;
+      var idKey = rawId.toLowerCase();
+      existingRowNumById[idKey] = { rowNum: offset + 2, arrayIdx: offset, rawId: rawId };
+      if (targetBarcodeIdx > -1) {
+        var bc = String(row[targetBarcodeIdx] == null ? '' : row[targetBarcodeIdx]).trim();
+        if (bc) existingBarcodeOwner[bc.toLowerCase()] = rawId;
+      }
+    });
+
+    var mode = String(payload.mode || 'upsert').trim().toLowerCase() === 'insert_only' ? 'insert_only' : 'upsert';
+    var idxPriceHN = incomingColByNorm['hanoi sales price'];
+    var idxPriceHNEx = incomingColByNorm['hanoi sales price exclude vat'];
+    var idxPriceHCM = incomingColByNorm['hcm sales price'];
+    var idxPriceHCMEx = incomingColByNorm['hcm sales price exclude vat'];
+    var idxSalesTax = incomingColByNorm['sales tax group id'];
+
+    var addedRows = [];
+    var updatedProducts = 0;
+    var unchangedProducts = 0;
+    var skippedProducts = 0;
+    var updatedFields = 0;
+    var warnings = [];
+    var extSyncPayloads = [];
+
+    nonBlankRows.forEach(function(srcRow) {
+      var pid = String(srcRow[sourceIdIdx] == null ? '' : srcRow[sourceIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      var pidKey = pid.toLowerCase();
+
+      // Chuẩn hóa dòng bản sao để tự tính giá Exclude VAT khi cần
+      var workingSrc = srcRow.slice();
+      while (workingSrc.length < incomingHeaders.length) workingSrc.push('');
+      var vatRate = masterDataTemplateResolveVatRate_(idxSalesTax >= 0 ? workingSrc[idxSalesTax] : '');
+      if (idxPriceHN >= 0 && idxPriceHNEx >= 0) {
+        var hnNum = masterDataTemplateParseNum_(workingSrc[idxPriceHN]);
+        var hnExRaw = String(workingSrc[idxPriceHNEx] == null ? '' : workingSrc[idxPriceHNEx]).trim();
+        if (isFinite(hnNum) && !hnExRaw) {
+          workingSrc[idxPriceHNEx] = Math.round(hnNum / (1 + vatRate));
+        }
+      }
+      if (idxPriceHCM >= 0 && idxPriceHCMEx >= 0) {
+        var hcmNum = masterDataTemplateParseNum_(workingSrc[idxPriceHCM]);
+        var hcmExRaw = String(workingSrc[idxPriceHCMEx] == null ? '' : workingSrc[idxPriceHCMEx]).trim();
+        if (isFinite(hcmNum) && !hcmExRaw) {
+          workingSrc[idxPriceHCMEx] = Math.round(hcmNum / (1 + vatRate));
+        }
+      }
+
+      // Kiểm tra cảnh báo trùng barcode với sản phẩm khác
+      var idxBarcodeSrc = incomingColByNorm['product barcode'];
+      if (idxBarcodeSrc >= 0) {
+        var bcIn = String(workingSrc[idxBarcodeSrc] == null ? '' : workingSrc[idxBarcodeSrc]).trim();
+        if (bcIn) {
+          var owner = existingBarcodeOwner[bcIn.toLowerCase()];
+          if (owner && owner.toLowerCase() !== pidKey) {
+            warnings.push('Barcode "' + bcIn + '" của "' + pid + '" đang trùng với "' + owner + '".');
+          }
+          existingBarcodeOwner[bcIn.toLowerCase()] = owner || pid;
+        }
+      }
+
+      var existingMeta = existingRowNumById[pidKey];
+      var recordObj = Object.create(null);
+      incomingHeaders.forEach(function(h, cIdx) {
+        var canon = masterDataTemplateCanonicalKey_(h);
+        if (canon) recordObj[canon] = workingSrc[cIdx] == null ? '' : workingSrc[cIdx];
+      });
+      recordObj._productIdClean = pid;
+
+      if (!existingMeta) {
+        var outRow = new Array(lastCol).fill('');
+        incomingHeaders.forEach(function(h, cIdx) {
+          var tIdx = targetColByNorm[masterDataTemplateNormHeader_(h)];
+          if (tIdx !== undefined && tIdx > -1) {
+            outRow[tIdx] = workingSrc[cIdx] == null ? '' : workingSrc[cIdx];
+          }
+        });
+        outRow[targetIdIdx] = pid;
+        addedRows.push(outRow);
+        extSyncPayloads.push(recordObj);
+        return;
+      }
+
+      if (mode === 'insert_only') {
+        skippedProducts++;
+        return;
+      }
+
+      var currentRow = existingRowMatrix[existingMeta.arrayIdx] ? existingRowMatrix[existingMeta.arrayIdx].slice() : new Array(lastCol).fill('');
+      while (currentRow.length < lastCol) currentRow.push('');
+      var changedCount = 0;
+
+      incomingHeaders.forEach(function(h, cIdx) {
+        var tIdx = targetColByNorm[masterDataTemplateNormHeader_(h)];
+        if (tIdx === undefined || tIdx < 0 || tIdx === targetIdIdx) return;
+        var nextVal = workingSrc[cIdx] == null ? '' : workingSrc[cIdx];
+        if (String(nextVal).trim() === '') return;
+        var curVal = currentRow[tIdx] == null ? '' : currentRow[tIdx];
+        if (String(curVal).trim() !== String(nextVal).trim()) {
+          currentRow[tIdx] = nextVal;
+          changedCount++;
+        }
+      });
+
+      if (changedCount > 0) {
+        sheet.getRange(existingMeta.rowNum, 1, 1, lastCol).setValues([currentRow]);
+        existingRowMatrix[existingMeta.arrayIdx] = currentRow;
+        updatedProducts++;
+        updatedFields += changedCount;
+        extSyncPayloads.push(recordObj);
+      } else {
+        unchangedProducts++;
+      }
+    });
+
+    if (addedRows.length) {
+      var insertStart = Math.max(2, sheet.getLastRow() + 1);
+      sheet.getRange(insertStart, 1, addedRows.length, lastCol).setValues(addedRows);
+    }
+
+    // Đồng bộ các trường cấu hình ERP Dynamic mở rộng vào ReleasedProducts_Config
+    if (payload.syncExtendedConfig !== false && extSyncPayloads.length) {
+      try {
+        var cfgSheet = releasedProductsEnsureConfigSheet_(true);
+        if (cfgSheet) {
+          var cfgHeaders = cfgSheet.getRange(1, 1, 1, Math.max(1, cfgSheet.getLastColumn())).getValues()[0].map(function(v) {
+            return String(v || '').trim();
+          });
+          var cfgIdxMap = Object.create(null);
+          cfgHeaders.forEach(function(h, idx) {
+            cfgIdxMap[masterDataTemplateCanonicalKey_(h)] = idx;
+          });
+          var cfgIdIdx = cfgIdxMap.productid;
+          var cfgLastRow = cfgSheet.getLastRow();
+          var cfgRows = cfgLastRow > 1
+            ? cfgSheet.getRange(2, 1, cfgLastRow - 1, cfgHeaders.length).getValues()
+            : [];
+          var cfgRowByPid = Object.create(null);
+          cfgRows.forEach(function(row, idx) {
+            var k = String(row[cfgIdIdx] || '').trim().toLowerCase();
+            if (k) cfgRowByPid[k] = { rowNum: idx + 2, data: row.slice() };
+          });
+
+          var cfgNewRows = [];
+          var nowIso = new Date().toISOString();
+          extSyncPayloads.forEach(function(rec) {
+            var pidClean = rec._productIdClean;
+            var k = pidClean.toLowerCase();
+            var existingCfg = cfgRowByPid[k];
+            var hasExtendedValues = Boolean(
+              String(rec.costprice || '').trim() ||
+              String(rec.purchaseconversionfactor || '').trim() ||
+              String(rec.minstocklevel || '').trim() ||
+              String(rec.maxstocklevel || '').trim() ||
+              String(rec.binlocation || '').trim() ||
+              String(rec.storagecondition || '').trim() ||
+              String(rec.trackbatchexpiry || '').trim() ||
+              String(rec.leadtimedays || '').trim() ||
+              String(rec.moq || '').trim() ||
+              String(rec.vasaccountstock || '').trim() ||
+              String(rec.vasaccountcogs || '').trim() ||
+              String(rec.vasaccountrevenue || '').trim() ||
+              String(rec.industrysector || '').trim() ||
+              String(rec.bomrecipecode || '').trim() ||
+              String(rec.notes || '').trim()
+            );
+            if (!existingCfg && !hasExtendedValues) return;
+
+            var rowBuf = existingCfg ? existingCfg.data.slice() : new Array(cfgHeaders.length).fill('');
+            while (rowBuf.length < cfgHeaders.length) rowBuf.push('');
+            var setIfPresent = function(cfgKey, val, skipBlank) {
+              var cPos = cfgIdxMap[cfgKey];
+              if (cPos === undefined) return;
+              if (skipBlank && String(val == null ? '' : val).trim() === '') return;
+              rowBuf[cPos] = val;
+            };
+            setIfPresent('productid', pidClean, false);
+            setIfPresent('barcode', rec.productbarcode, true);
+            setIfPresent('vendorid', rec.vendorid, true);
+            setIfPresent('vendorname', rec.vendorname, true);
+            setIfPresent('minstock', rec.minstocklevel, true);
+            setIfPresent('maxstock', rec.maxstocklevel, true);
+            setIfPresent('binlocation', rec.binlocation, true);
+            setIfPresent('storagecondition', rec.storagecondition, true);
+            if (String(rec.trackbatchexpiry || '').trim() !== '') {
+              setIfPresent('trackbatchexpiry', masterDataTemplateBoolText_(rec.trackbatchexpiry, false), false);
+            }
+            setIfPresent('shelflifedays', rec.shelflife, true);
+            setIfPresent('guaranteeshelflife', rec.guaranteeshelflife, true);
+            setIfPresent('leadtimedays', rec.leadtimedays, true);
+            setIfPresent('moq', rec.moq, true);
+            setIfPresent('costprice', rec.costprice, true);
+            setIfPresent('purchasecurrency', rec.purchasecurrencyid, true);
+            setIfPresent('purchaseunit', rec.purchaseunitid, true);
+            setIfPresent('conversionfactor', rec.purchaseconversionfactor, true);
+            setIfPresent('vasaccountstock', rec.vasaccountstock, true);
+            setIfPresent('vasaccountcogs', rec.vasaccountcogs, true);
+            setIfPresent('vasaccountrevenue', rec.vasaccountrevenue, true);
+            setIfPresent('status', rec.purchasingstatus, true);
+            setIfPresent('notes', rec.notes, true);
+            for (var lvl = 1; lvl <= 8; lvl++) {
+              setIfPresent('categorylevel' + lvl, rec['categorynamelevel' + lvl], true);
+            }
+            if (!existingCfg) {
+              setIfPresent('createdby', 'Import', false);
+              setIfPresent('createdat', nowIso, false);
+            }
+            setIfPresent('updatedby', 'Import', false);
+            setIfPresent('updatedat', nowIso, false);
+
+            if (existingCfg) {
+              cfgSheet.getRange(existingCfg.rowNum, 1, 1, cfgHeaders.length).setValues([rowBuf]);
+            } else {
+              cfgNewRows.push(rowBuf);
+            }
+          });
+          if (cfgNewRows.length) {
+            cfgSheet.getRange(Math.max(2, cfgSheet.getLastRow() + 1), 1, cfgNewRows.length, cfgHeaders.length).setValues(cfgNewRows);
+          }
+        }
+      } catch (extErr) {
+        warnings.push('Không thể đồng bộ cấu hình mở rộng ReleasedProducts_Config: ' + extErr.message);
+      }
+    }
+
+    try {
+      if (typeof CacheService !== 'undefined' && CacheService && typeof CacheService.getScriptCache === 'function') {
+        var sc = CacheService.getScriptCache();
+        if (sc) sc.remove('DASHBOARD_PRODUCT_COUNT');
+      }
+    } catch (cacheErr) {}
+
+    return {
+      success: true,
+      sheetName: sheet.getName(),
+      addedProducts: addedRows.length,
+      updatedProducts: updatedProducts,
+      updatedFields: updatedFields,
+      unchangedProducts: unchangedProducts,
+      skippedProducts: skippedProducts,
+      totalProcessed: nonBlankRows.length,
+      addedColumnsCount: addedColumns.length,
+      warnings: warnings
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: (err && err.message) ? err.message : String(err)
+    };
+  } finally {
+    if (lock && typeof lock.releaseLock === 'function') {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  }
+}

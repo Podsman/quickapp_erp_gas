@@ -456,6 +456,7 @@ var hamperScheduleRequestId = 0;
 var hamperScheduleWarehouseScope = '';
 var hamperScheduleLoadStatus = 'ready';
 var hamperRescheduleOrderIndex = -1;
+var hamperScheduleModalMounted = false;
 
 function openHamperScheduleModal(festiveWarehouseCode) {
     if (document.getElementById('dynamic_wh_modal')) document.getElementById('dynamic_wh_modal').remove();
@@ -489,6 +490,7 @@ function openHamperScheduleModal(festiveWarehouseCode) {
 
 function closeHamperScheduleModal() {
     hamperScheduleRequestId++;
+    hamperScheduleModalMounted = false;
     var modal = document.getElementById('hamperScheduleModal');
     if (modal) modal.remove();
     closeHamperRescheduleModal();
@@ -498,7 +500,7 @@ function closeHamperScheduleModal() {
 }
 
 function renderHamperSchedule(data) {
-    if (document.getElementById('hamperScheduleModal')) document.getElementById('hamperScheduleModal').remove();
+    const existingModal = hamperScheduleModalMounted ? document.getElementById('hamperScheduleModal') : null;
 
     hamper_GlobalData = (Array.isArray(data) ? data : []).slice().sort(function(a, b) {
         return String(a.date || '9999-12-31').localeCompare(String(b.date || '9999-12-31')) ||
@@ -524,8 +526,26 @@ function renderHamperSchedule(data) {
         totalItems += (Number(item.qty) || 0);
     });
 
+    const countBadgeText = hamperScheduleLoadStatus === 'loading' ? 'Đang tải danh sách...' : `${hamper_GlobalData.length} Đơn Giao Vận`;
+    if (existingModal) {
+        const badgeEl = document.getElementById('hamperTotalCountBadge');
+        const totalEl = document.getElementById('hamperKpiTotal');
+        const pendingEl = document.getElementById('hamperKpiPending');
+        const transitEl = document.getElementById('hamperKpiTransit');
+        const doneEl = document.getElementById('hamperKpiDone');
+        const itemsEl = document.getElementById('hamperKpiItems');
+        if (badgeEl) badgeEl.textContent = countBadgeText;
+        if (totalEl) totalEl.textContent = String(hamper_GlobalData.length);
+        if (pendingEl) pendingEl.textContent = String(totalPending);
+        if (transitEl) transitEl.textContent = String(totalTransit);
+        if (doneEl) doneEl.textContent = String(totalDone);
+        if (itemsEl) itemsEl.textContent = `${totalItems} giỏ`;
+        renderHamperTablePage();
+        return;
+    }
+
     const html = `
-    <div id="hamperScheduleModal" class="modal-overlay erp-fullscreen-modal warehouse-erp-modal fixed inset-0 z-[100150] w-screen h-screen overflow-hidden flex flex-col bg-slate-900/60 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]">
+    <div id="hamperScheduleModal" class="modal-overlay erp-fullscreen-modal warehouse-erp-modal fixed inset-0 z-[100150] w-screen h-screen overflow-hidden flex flex-col bg-slate-100">
         <div class="bg-slate-100 flex flex-col w-full max-w-full h-full max-h-full overflow-hidden min-w-0 rounded-none border-0 shadow-none">
             
             <!-- ERP Fullscreen Header -->
@@ -540,8 +560,8 @@ function renderHamperSchedule(data) {
                                 Lịch Điều Phối Vận Chuyển &amp; Giao Giỏ Quà Festive
                             </h2>
                             <span class="rounded-full bg-pink-100 text-pink-800 px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0">Toàn Màn Hình</span>
-                            <span class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-mono font-bold border border-slate-200 shrink-0">
-                                ${hamperScheduleLoadStatus === 'loading' ? 'Đang tải danh sách...' : `${hamper_GlobalData.length} Đơn Giao Vận`}
+                            <span id="hamperTotalCountBadge" class="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-mono font-bold border border-slate-200 shrink-0">
+                                ${countBadgeText}
                             </span>
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5 truncate">Theo dõi lộ trình giao quà, điều phối xe/shipper theo ca và liên kết lập chứng từ Delivery Note tức thời</p>
@@ -564,7 +584,7 @@ function renderHamperSchedule(data) {
                 <div onclick="setHamperStatusFilter('ALL')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'ALL' ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'}">
                     <div>
                         <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'ALL' ? 'text-slate-300' : 'text-slate-500'}">Tổng số đơn</div>
-                        <div class="text-lg font-black mt-0.5">${hamper_GlobalData.length}</div>
+                        <div id="hamperKpiTotal" class="text-lg font-black mt-0.5">${hamper_GlobalData.length}</div>
                     </div>
                     <i class="fa-solid fa-box ${hamper_CurrentStatusFilter === 'ALL' ? 'text-slate-400' : 'text-slate-400'} text-lg"></i>
                 </div>
@@ -572,7 +592,7 @@ function renderHamperSchedule(data) {
                 <div onclick="setHamperStatusFilter('PENDING')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'PENDING' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-amber-50 hover:bg-amber-100/80 text-amber-900 border-amber-200'}">
                     <div>
                         <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'PENDING' ? 'text-amber-100' : 'text-amber-700'}">Chờ xuất giao</div>
-                        <div class="text-lg font-black mt-0.5">${totalPending}</div>
+                        <div id="hamperKpiPending" class="text-lg font-black mt-0.5">${totalPending}</div>
                     </div>
                     <i class="fa-solid fa-clock ${hamper_CurrentStatusFilter === 'PENDING' ? 'text-amber-200' : 'text-amber-500'} text-lg"></i>
                 </div>
@@ -580,7 +600,7 @@ function renderHamperSchedule(data) {
                 <div onclick="setHamperStatusFilter('IN_TRANSIT')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'bg-sky-600 text-white border-sky-600 shadow-sm' : 'bg-sky-50 hover:bg-sky-100/80 text-sky-900 border-sky-200'}">
                     <div>
                         <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'text-sky-100' : 'text-sky-700'}">Đang vận chuyển</div>
-                        <div class="text-lg font-black mt-0.5">${totalTransit}</div>
+                        <div id="hamperKpiTransit" class="text-lg font-black mt-0.5">${totalTransit}</div>
                     </div>
                     <i class="fa-solid fa-truck-fast ${hamper_CurrentStatusFilter === 'IN_TRANSIT' ? 'text-sky-200' : 'text-sky-500'} text-lg"></i>
                 </div>
@@ -588,7 +608,7 @@ function renderHamperSchedule(data) {
                 <div onclick="setHamperStatusFilter('COMPLETED')" class="p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-900 border-emerald-200'}">
                     <div>
                         <div class="text-[10px] font-bold uppercase tracking-wider ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'text-emerald-100' : 'text-emerald-700'}">Đã giao thành công</div>
-                        <div class="text-lg font-black mt-0.5">${totalDone}</div>
+                        <div id="hamperKpiDone" class="text-lg font-black mt-0.5">${totalDone}</div>
                     </div>
                     <i class="fa-solid fa-circle-check ${hamper_CurrentStatusFilter === 'COMPLETED' ? 'text-emerald-200' : 'text-emerald-500'} text-lg"></i>
                 </div>
@@ -596,7 +616,7 @@ function renderHamperSchedule(data) {
                 <div class="p-3 rounded-2xl border border-pink-200 bg-pink-50/60 flex items-center justify-between text-pink-900 col-span-2 sm:col-span-1">
                     <div>
                         <div class="text-[10px] font-bold text-pink-700 uppercase tracking-wider">Tổng giỏ cần giao</div>
-                        <div class="text-lg font-black mt-0.5">${totalItems} giỏ</div>
+                        <div id="hamperKpiItems" class="text-lg font-black mt-0.5">${totalItems} giỏ</div>
                     </div>
                     <i class="fa-solid fa-gift text-pink-500 text-lg"></i>
                 </div>
@@ -687,6 +707,7 @@ function renderHamperSchedule(data) {
     </div>`;
 
     document.body.insertAdjacentHTML('beforeend', html);
+    hamperScheduleModalMounted = true;
     renderHamperTablePage();
 }
 

@@ -2371,6 +2371,737 @@
     }
 
     /**
+     * ==========================================================================
+     * MASTER DATA TEMPLATE (84 CỘT) & BATCH IMPORT EXCEL/CSV
+     * ==========================================================================
+     */
+    const MASTER_DATA_TEMPLATE_BASE_HEADERS = [
+        'Data System Name', 'Product ID', 'Product Name', 'Product Name Price Tag',
+        'Product Name Vi E Invoice', 'Product Name Vi Price Tag', 'Product Group ID',
+        'Brand ID', 'Brand Name', 'Inventory Unit Id', 'Purchase Currency Id',
+        'Purchase Unit Id', 'Purchase Tax Group Id', 'Sales Tax Group Id',
+        'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat', 'Hanoi Sales Currency Id',
+        'Hanoi Sales Price Quantity', 'Hanoi Sales Unit Id',
+        'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Hcm Sales Currency Id',
+        'Hcm Sales Price Quantity', 'Hcm Sales Unit ID',
+        'Category ID', 'Product Tracking Dimension Group ID', 'Category Name',
+        'Category Name Level 1', 'Category Name Level 2', 'Category Name Level 3',
+        'Category Name Level 4', 'Category Name Level 5', 'Category Name Level 6',
+        'Category Name Level 7', 'Category Name Level 8', 'Category Name Level 9',
+        'Net Weight', 'Vendor ID', 'Vendor Name', 'Vendor Group ID', 'Vendor Group Name',
+        'Approved Vendor Check Method', 'Shelf Life', 'Guarantee Shelf Life',
+        'Origin Country Region ID', 'Product Barcode', 'Purchasing Status',
+        'Upc Supplier', 'Upc Cat Lai', 'Charges Import Tax', 'Local Or Foreign',
+        'Is Consignment Product', 'Is Wholesales', 'Regional', 'National',
+        'Is On Hold For Purchase Transaction', 'Is On Hold For Sales Transaction',
+        'Is On Hold For Inventory', 'Is Scale Product', 'Is Blocked On Pos',
+        'AGM Product Type', 'Created Date', 'Harmonized Tariff Schedule Code',
+        'Is On Ecommerce'
+    ];
+
+    const MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS = [
+        'Industry Sector', 'Cost Price', 'Purchase Conversion Factor',
+        'Min Stock Level', 'Max Stock Level', 'Bin Location',
+        'Storage Condition', 'Track Batch Expiry', 'Lead Time Days', 'MOQ',
+        'Size / Dimension', 'Color / Variant', 'Serial / IMEI Tracking',
+        'Warranty Months', 'Lot / Registration Number', 'BOM / Recipe Code',
+        'VAS Account Stock', 'VAS Account COGS', 'VAS Account Revenue', 'Notes'
+    ];
+
+    const MASTER_DATA_TEMPLATE_HEADERS = MASTER_DATA_TEMPLATE_BASE_HEADERS
+        .concat(MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS);
+
+    const MASTER_DATA_EXTENSION_META = {
+        'Industry Sector': { group: 'ERP Dynamic', industry: 'Tất cả ngành', example: 'FMCG / F&B / Fashion / Electronics / Pharma', note: 'Phân loại ngành hàng ERP áp dụng' },
+        'Cost Price': { group: 'Mua hàng & Giá vốn', industry: 'Tất cả ngành', example: '85000', note: 'Giá mua dự kiến từ NCC (chưa VAT)' },
+        'Purchase Conversion Factor': { group: 'ĐVT & Quy đổi', industry: 'Tất cả ngành', example: '12', note: '1 ĐVT mua = N ĐVT tồn kho (vd: 1 Thùng = 12 Hộp)' },
+        'Min Stock Level': { group: 'Kho & Tồn an toàn', industry: 'Tất cả ngành', example: '10', note: 'Ngưỡng tồn tối thiểu kích hoạt cảnh báo đặt hàng' },
+        'Max Stock Level': { group: 'Kho & Tồn an toàn', industry: 'Tất cả ngành', example: '200', note: 'Mức tồn kho tối đa khuyến nghị' },
+        'Bin Location': { group: 'Kho & Vị trí kệ', industry: 'Tất cả ngành', example: 'K-A01-02', note: 'Mã kệ / vị trí lưu kho mặc định' },
+        'Storage Condition': { group: 'Kho & Bảo quản', industry: 'Thực phẩm, F&B, Dược', example: 'Mát (2-8°C)', note: 'Điều kiện bảo quản (Thường / Mát / Đông)' },
+        'Track Batch Expiry': { group: 'FEFO & Lô HSD', industry: 'Thực phẩm, F&B, Dược, Mỹ phẩm', example: 'TRUE', note: 'TRUE = bắt buộc theo dõi Số Lô & Hạn sử dụng (FEFO)' },
+        'Lead Time Days': { group: 'Mua hàng & NCC', industry: 'Tất cả ngành', example: '7', note: 'Số ngày giao hàng trung bình từ NCC' },
+        'MOQ': { group: 'Mua hàng & NCC', industry: 'Tất cả ngành', example: '12', note: 'Số lượng đặt hàng tối thiểu (Minimum Order Quantity)' },
+        'Size / Dimension': { group: 'Biến thể Đa ngành', industry: 'Thời trang, Nội thất, VLXD', example: 'M / 60x40cm', note: 'Kích cỡ / Kích thước quy cách' },
+        'Color / Variant': { group: 'Biến thể Đa ngành', industry: 'Thời trang, Điện máy, F&B', example: 'Midnight Black', note: 'Màu sắc / Hương vị / Biến thể SKU' },
+        'Serial / IMEI Tracking': { group: 'Truy xuất Điện máy', industry: 'Điện máy, Công nghệ, Thiết bị', example: 'TRUE', note: 'TRUE = quản lý từng số Serial / IMEI khi nhập xuất' },
+        'Warranty Months': { group: 'Hậu mãi & Bảo hành', industry: 'Điện máy, Gia dụng, Nội thất', example: '12', note: 'Số tháng bảo hành chính hãng' },
+        'Lot / Registration Number': { group: 'Pháp lý & ATTP', industry: 'Dược, Mỹ phẩm, Nhập khẩu', example: 'DKSP-2026-8891', note: 'Số công bố sản phẩm / Số đăng ký lưu hành' },
+        'BOM / Recipe Code': { group: 'Sản xuất & Hamper', industry: 'Sản xuất, F&B, Giỏ quà', example: 'BOM-HAMP-01', note: 'Mã định mức BOM / Công thức pha chế / Combo' },
+        'VAS Account Stock': { group: 'Kế toán VAS TT200', industry: 'Tất cả ngành', example: '1561', note: 'Tài khoản kho (1561 Hàng hóa / 152 NVL / 155 TP)' },
+        'VAS Account COGS': { group: 'Kế toán VAS TT200', industry: 'Tất cả ngành', example: '632', note: 'Tài khoản giá vốn hàng bán (mặc định 632)' },
+        'VAS Account Revenue': { group: 'Kế toán VAS TT200', industry: 'Tất cả ngành', example: '5111', note: 'Tài khoản doanh thu bán hàng (mặc định 5111)' },
+        'Notes': { group: 'Chung', industry: 'Tất cả ngành', example: 'Hàng ưu tiên bán Tết / Online', note: 'Ghi chú nghiệp vụ bổ sung' }
+    };
+
+    const MASTER_DATA_TEMPLATE_SPEC = MASTER_DATA_TEMPLATE_HEADERS.map(function (header) {
+        const ext = MASTER_DATA_EXTENSION_META[header];
+        if (ext) {
+            return {
+                header: header,
+                group: ext.group,
+                required: 'Tùy chọn',
+                industry: ext.industry,
+                example: ext.example,
+                note: ext.note
+            };
+        }
+        const required = (header === 'Product ID' || header === 'Product Name' || header === 'Inventory Unit Id')
+            ? 'Bắt buộc'
+            : ((header === 'Product Barcode' || header === 'Hanoi Sales Price' || header === 'Hcm Sales Price' || header === 'Purchasing Status')
+                ? 'Khuyến nghị'
+                : 'Tùy chọn');
+        return {
+            header: header,
+            group: 'Chuẩn D365 FO (Query result)',
+            required: required,
+            industry: 'Tất cả ngành',
+            example: header === 'Product ID' ? 'SP-SAMPLE-001' : (header === 'Purchasing Status' ? 'Active' : ''),
+            note: 'Cột chuẩn D365 FO / Query result: ' + header
+        };
+    });
+
+    let pendingMasterTemplateImport = null;
+
+    function buildMasterDataTemplateSampleRows() {
+        const makeRow = function (overrides) {
+            return MASTER_DATA_TEMPLATE_HEADERS.map(function (h) {
+                return Object.prototype.hasOwnProperty.call(overrides, h) ? overrides[h] : '';
+            });
+        };
+        const today = new Date().toISOString().slice(0, 10);
+        return [
+            makeRow({
+                'Data System Name': 'MS D365 FO',
+                'Product ID': 'FMCG-0001',
+                'Product Name': 'Socola Bỉ Hộp Quà 250g',
+                'Product Name Price Tag': 'SOCOLA BI 250G',
+                'Product Name Vi E Invoice': 'Sô cô la Bỉ cao cấp hộp 250g',
+                'Product Name Vi Price Tag': 'SOCOLA BI 250G',
+                'Product Group ID': 'CONF',
+                'Brand ID': 'BELG',
+                'Brand Name': 'Belgian Select',
+                'Inventory Unit Id': 'Hộp',
+                'Purchase Currency Id': 'VND',
+                'Purchase Unit Id': 'Thùng',
+                'Purchase Tax Group Id': 'VATIT8',
+                'Sales Tax Group Id': 'VATIT8',
+                'Hanoi Sales Price': 270000,
+                'Hanoi Sales Price Exclude Vat': 250000,
+                'Hanoi Sales Currency Id': 'VND',
+                'Hanoi Sales Price Quantity': 1,
+                'Hanoi Sales Unit Id': 'Hộp',
+                'Hcm Sales Price': 270000,
+                'Hcm Sales Price Exclude Vat': 250000,
+                'Hcm Sales Currency Id': 'VND',
+                'Hcm Sales Price Quantity': 1,
+                'Hcm Sales Unit ID': 'Hộp',
+                'Category ID': 'CAT-CONF',
+                'Product Tracking Dimension Group ID': 'Batch-Exp',
+                'Category Name': 'Bánh kẹo nhập khẩu',
+                'Category Name Level 1': 'L1 - FOOD',
+                'Category Name Level 2': 'L2 - CONFECTIONERY',
+                'Category Name Level 3': 'L3 - CHOCOLATE',
+                'Net Weight': 250,
+                'Vendor ID': 'NCC-BELG01',
+                'Vendor Name': 'Công ty TNHH Nhập Khẩu Châu Âu',
+                'Vendor Group ID': 'VG-IMP',
+                'Vendor Group Name': 'NCC Nhập khẩu',
+                'Approved Vendor Check Method': 'WarningOnly',
+                'Shelf Life': 365,
+                'Guarantee Shelf Life': 60,
+                'Origin Country Region ID': 'BE',
+                'Product Barcode': '5410000112233',
+                'Purchasing Status': 'Active',
+                'Local Or Foreign': 'Foreign',
+                'Is Wholesales': 'TRUE',
+                'National': 'TRUE',
+                'AGM Product Type': 'Retail',
+                'Created Date': today,
+                'Harmonized Tariff Schedule Code': '1806.90.90',
+                'Is On Ecommerce': 'TRUE',
+                'Industry Sector': 'FMCG',
+                'Cost Price': 165000,
+                'Purchase Conversion Factor': 12,
+                'Min Stock Level': 24,
+                'Max Stock Level': 300,
+                'Bin Location': 'K-A01-01',
+                'Storage Condition': 'Mát (18-22°C)',
+                'Track Batch Expiry': 'TRUE',
+                'Lead Time Days': 14,
+                'MOQ': 12,
+                'Lot / Registration Number': 'CB-ATTP-2026-01',
+                'VAS Account Stock': '1561',
+                'VAS Account COGS': '632',
+                'VAS Account Revenue': '5111',
+                'Notes': 'Mẫu hàng FMCG / Siêu thị có quản lý HSD & Barcode'
+            }),
+            makeRow({
+                'Data System Name': 'MS D365 FO',
+                'Product ID': 'HAMP-2026-01',
+                'Product Name': 'Giỏ Quà Tết Phú Quý (BOM)',
+                'Product Name Price Tag': 'GIO QUA PHU QUY',
+                'Product Name Vi E Invoice': 'Giỏ quà Tết Phú Quý cao cấp',
+                'Product Name Vi Price Tag': 'GIO QUA PHU QUY',
+                'Product Group ID': 'HAMPER',
+                'Brand ID': 'XPODS',
+                'Brand Name': 'Annam Festive',
+                'Inventory Unit Id': 'Giỏ',
+                'Purchase Currency Id': 'VND',
+                'Purchase Unit Id': 'Giỏ',
+                'Purchase Tax Group Id': 'VATIT8',
+                'Sales Tax Group Id': 'VATIT8',
+                'Hanoi Sales Price': 1620000,
+                'Hanoi Sales Price Exclude Vat': 1500000,
+                'Hanoi Sales Currency Id': 'VND',
+                'Hanoi Sales Price Quantity': 1,
+                'Hanoi Sales Unit Id': 'Giỏ',
+                'Hcm Sales Price': 1620000,
+                'Hcm Sales Price Exclude Vat': 1500000,
+                'Hcm Sales Currency Id': 'VND',
+                'Hcm Sales Price Quantity': 1,
+                'Hcm Sales Unit ID': 'Giỏ',
+                'Category ID': 'CAT-HAMP',
+                'Product Tracking Dimension Group ID': 'Batch-Exp',
+                'Category Name': 'Giỏ quà & F&B Combo',
+                'Category Name Level 1': 'L1 - FESTIVE',
+                'Category Name Level 2': 'L2 - HAMPER',
+                'Net Weight': 3200,
+                'Vendor ID': 'NCC-LOCAL01',
+                'Vendor Name': 'Xưởng Đóng Gói Trung Tâm',
+                'Vendor Group ID': 'VG-DOM',
+                'Vendor Group Name': 'NCC Nội địa',
+                'Shelf Life': 180,
+                'Guarantee Shelf Life': 45,
+                'Origin Country Region ID': 'VN',
+                'Product Barcode': '8938500012345',
+                'Purchasing Status': 'Active',
+                'Local Or Foreign': 'Local',
+                'Is Wholesales': 'TRUE',
+                'National': 'TRUE',
+                'AGM Product Type': 'BOM / Hamper',
+                'Created Date': today,
+                'Is On Ecommerce': 'TRUE',
+                'Industry Sector': 'F&B / Hamper',
+                'Cost Price': 980000,
+                'Purchase Conversion Factor': 1,
+                'Min Stock Level': 5,
+                'Max Stock Level': 100,
+                'Bin Location': 'HAMP-Z01',
+                'Storage Condition': 'Thường (Khô ráo)',
+                'Track Batch Expiry': 'TRUE',
+                'Lead Time Days': 3,
+                'MOQ': 5,
+                'BOM / Recipe Code': 'BOM-PHUQUY-01',
+                'VAS Account Stock': '155',
+                'VAS Account COGS': '632',
+                'VAS Account Revenue': '5111',
+                'Notes': 'Mẫu sản phẩm sản xuất / đóng gói theo BOM'
+            }),
+            makeRow({
+                'Data System Name': 'MS D365 FO',
+                'Product ID': 'TECH-APP-01',
+                'Product Name': 'Máy Pha Cà Phê Espresso Mini',
+                'Product Name Price Tag': 'MAY PHA CA PHE MINI',
+                'Product Name Vi E Invoice': 'Máy pha cà phê Espresso Mini 15Bar',
+                'Product Name Vi Price Tag': 'MAY PHA CA PHE MINI',
+                'Product Group ID': 'ELEC',
+                'Brand ID': 'BREW',
+                'Brand Name': 'BrewMaster',
+                'Inventory Unit Id': 'Cái',
+                'Purchase Currency Id': 'USD',
+                'Purchase Unit Id': 'Cái',
+                'Purchase Tax Group Id': 'VAT10',
+                'Sales Tax Group Id': 'VAT10',
+                'Hanoi Sales Price': 3300000,
+                'Hanoi Sales Price Exclude Vat': 3000000,
+                'Hanoi Sales Currency Id': 'VND',
+                'Hanoi Sales Price Quantity': 1,
+                'Hanoi Sales Unit Id': 'Cái',
+                'Hcm Sales Price': 3300000,
+                'Hcm Sales Price Exclude Vat': 3000000,
+                'Hcm Sales Currency Id': 'VND',
+                'Hcm Sales Price Quantity': 1,
+                'Hcm Sales Unit ID': 'Cái',
+                'Category ID': 'CAT-ELEC',
+                'Product Tracking Dimension Group ID': 'Serial-IMEI',
+                'Category Name': 'Thiết bị Gia dụng & Công nghệ',
+                'Category Name Level 1': 'L1 - NON-FOOD',
+                'Category Name Level 2': 'L2 - APPLIANCE',
+                'Net Weight': 4100,
+                'Vendor ID': 'NCC-TECH02',
+                'Vendor Name': 'Công ty Thiết Bị Gia Dụng Á Âu',
+                'Vendor Group ID': 'VG-IMP',
+                'Vendor Group Name': 'NCC Thiết bị',
+                'Shelf Life': 0,
+                'Guarantee Shelf Life': 0,
+                'Origin Country Region ID': 'IT',
+                'Product Barcode': '8001234567890',
+                'Purchasing Status': 'Active',
+                'Local Or Foreign': 'Foreign',
+                'Is Wholesales': 'TRUE',
+                'Regional': 'TRUE',
+                'AGM Product Type': 'Equipment',
+                'Created Date': today,
+                'Harmonized Tariff Schedule Code': '8516.71.00',
+                'Is On Ecommerce': 'TRUE',
+                'Industry Sector': 'Electronics / Retail',
+                'Cost Price': 2100000,
+                'Purchase Conversion Factor': 1,
+                'Min Stock Level': 3,
+                'Max Stock Level': 40,
+                'Bin Location': 'E-B02-01',
+                'Storage Condition': 'Thường (Khô ráo)',
+                'Track Batch Expiry': 'FALSE',
+                'Lead Time Days': 10,
+                'MOQ': 2,
+                'Size / Dimension': '32x24x30cm',
+                'Color / Variant': 'Matte Black',
+                'Serial / IMEI Tracking': 'TRUE',
+                'Warranty Months': 24,
+                'VAS Account Stock': '1561',
+                'VAS Account COGS': '632',
+                'VAS Account Revenue': '5111',
+                'Notes': 'Mẫu hàng Điện máy / Thiết bị quản lý Serial & Bảo hành 24T'
+            })
+        ];
+    }
+
+    function buildMasterDataTemplateWorkbook(includeSamples) {
+        if (typeof XLSX === 'undefined' || !XLSX.utils) {
+            throw new Error('Thư viện SheetJS (XLSX) chưa sẵn sàng.');
+        }
+        const aoaMain = [MASTER_DATA_TEMPLATE_HEADERS.slice()];
+        if (includeSamples !== false) {
+            buildMasterDataTemplateSampleRows().forEach(function (row) {
+                aoaMain.push(row);
+            });
+        }
+        const wsMain = XLSX.utils.aoa_to_sheet(aoaMain);
+        wsMain['!cols'] = MASTER_DATA_TEMPLATE_HEADERS.map(function (h) {
+            return { wch: Math.max(16, Math.min(34, String(h).length + 4)) };
+        });
+
+        const aoaGuide = [
+            ['STT', 'Tên Cột (Header)', 'Nhóm', 'Bắt Buộc', 'Ngành Áp Dụng', 'Giá Trị Mẫu', 'Mô Tả Nghiệp Vụ']
+        ];
+        MASTER_DATA_TEMPLATE_SPEC.forEach(function (col, idx) {
+            aoaGuide.push([
+                idx + 1,
+                col.header,
+                col.group,
+                col.required,
+                col.industry,
+                col.example,
+                col.note
+            ]);
+        });
+        const wsGuide = XLSX.utils.aoa_to_sheet(aoaGuide);
+        wsGuide['!cols'] = [
+            { wch: 6 }, { wch: 36 }, { wch: 24 }, { wch: 13 }, { wch: 28 }, { wch: 28 }, { wch: 54 }
+        ];
+
+        const aoaRef = [
+            ['Purchasing Status', 'Sales Tax Group Id', 'Inventory / Purchase Unit', 'Storage Condition', 'VAS Account Stock', 'Industry Sector'],
+            ['Active', 'VATIT8', 'Cái', 'Thường (Khô ráo)', '1561 (Hàng hóa)', 'FMCG'],
+            ['Inactive', 'VAT10', 'Hộp', 'Mát (2-8°C)', '152 (Nguyên vật liệu)', 'F&B / Hamper'],
+            ['Hold', 'VAT5', 'Chai', 'Mát (18-22°C)', '155 (Thành phẩm)', 'Fashion'],
+            ['Discontinued', 'KCT', 'Gói', 'Đông (-18°C)', '153 (Công cụ dụng cụ)', 'Electronics'],
+            ['Cancel', 'VAT0', 'Thùng', 'Nhiệt độ kiểm soát', '', 'Pharma / Cosmetics'],
+            ['Draft', '', 'Kg', '', '', 'Manufacturing / BOM']
+        ];
+        const wsRef = XLSX.utils.aoa_to_sheet(aoaRef);
+        wsRef['!cols'] = [
+            { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 24 }
+        ];
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, wsMain, 'Export');
+        XLSX.utils.book_append_sheet(wb, wsGuide, 'Huong_Dan_Cot');
+        XLSX.utils.book_append_sheet(wb, wsRef, 'Danh_Muc_Gia_Tri');
+        return wb;
+    }
+
+    function downloadMasterDataExcelTemplate(includeSamplesOverride) {
+        const cb = document.getElementById('rpTplIncludeSamples');
+        const includeSamples = typeof includeSamplesOverride === 'boolean'
+            ? includeSamplesOverride
+            : (cb ? Boolean(cb.checked) : true);
+
+        if (typeof XLSX === 'undefined' || !XLSX.writeFile) {
+            downloadMasterDataCsvTemplate(includeSamples);
+            return false;
+        }
+        try {
+            const wb = buildMasterDataTemplateWorkbook(includeSamples);
+            const filename = `xPods_ERP_MasterData_Template_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            XLSX.writeFile(wb, filename);
+            if (typeof showToast === 'function') {
+                showToast('Đã tải file Template Master Data 84 cột (.xlsx). Hãy điền sản phẩm vào sheet "Export" và import lại.', 'success');
+            }
+            return true;
+        } catch (err) {
+            if (typeof showToast === 'function') {
+                showToast('Lỗi tạo file Excel template: ' + err.message, 'error');
+            }
+            return false;
+        }
+    }
+
+    function downloadMasterDataCsvTemplate(includeSamplesOverride) {
+        const cb = document.getElementById('rpTplIncludeSamples');
+        const includeSamples = typeof includeSamplesOverride === 'boolean'
+            ? includeSamplesOverride
+            : (cb ? Boolean(cb.checked) : true);
+        const csvEscape = function (v) {
+            const s = v === null || v === undefined ? '' : String(v);
+            return '"' + s.replace(/"/g, '""') + '"';
+        };
+        const rows = [MASTER_DATA_TEMPLATE_HEADERS];
+        if (includeSamples) {
+            buildMasterDataTemplateSampleRows().forEach(function (r) { rows.push(r); });
+        }
+        const csv = '\uFEFF' + rows.map(function (r) { return r.map(csvEscape).join(','); }).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.setAttribute('href', url);
+        a.setAttribute('download', `xPods_ERP_MasterData_Template_${new Date().toISOString().slice(0, 10)}.csv`);
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        if (typeof showToast === 'function') {
+            showToast('Đã tải Template Master Data 84 cột (.csv).', 'success');
+        }
+        return true;
+    }
+
+    function openMasterDataTemplateModal(initialTab) {
+        const ensureLoaded = (!document.getElementById('rpMasterDataImportModal') && typeof window.ensureModalLoaded === 'function')
+            ? window.ensureModalLoaded('modal_released_products')
+            : Promise.resolve(true);
+
+        return Promise.resolve(ensureLoaded).then(function () {
+            const modal = document.getElementById('rpMasterDataImportModal');
+            if (!modal) {
+                if (typeof showToast === 'function') showToast('Không tìm thấy giao diện Template/Import Master Data.', 'error');
+                return false;
+            }
+            modal.style.display = 'flex';
+            modal.style.setProperty('z-index', '100180', 'important');
+            switchMasterDataTemplateTab(initialTab === 'import' ? 'import' : 'template');
+            return true;
+        });
+    }
+
+    function closeMasterDataTemplateModal() {
+        const modal = document.getElementById('rpMasterDataImportModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function switchMasterDataTemplateTab(tab) {
+        const active = tab === 'import' ? 'import' : 'template';
+        ['template', 'import'].forEach(function (key) {
+            const panel = document.getElementById('rpMasterTabPanel-' + key);
+            const btn = document.getElementById('rpMasterTabBtn-' + key);
+            const isSel = key === active;
+            if (panel) panel.classList.toggle('hidden', !isSel);
+            if (btn) {
+                btn.className = isSel
+                    ? 'px-4 py-2 rounded-t-xl text-xs font-extrabold border border-b-0 border-slate-200 bg-white text-indigo-700 cursor-pointer flex items-center gap-1.5'
+                    : 'px-4 py-2 rounded-t-xl text-xs font-bold border border-b-0 border-transparent text-slate-600 hover:text-slate-900 cursor-pointer flex items-center gap-1.5';
+            }
+        });
+    }
+
+    function normMasterImportHeader(value) {
+        return String(value == null ? '' : value)
+            .trim()
+            .toLowerCase()
+            .replace(/[\s_/-]+/g, ' ');
+    }
+
+    function resetMasterImportPreview(message) {
+        pendingMasterTemplateImport = null;
+        const setText = function (id, txt) {
+            const el = document.getElementById(id);
+            if (el) el.innerText = txt;
+        };
+        setText('rpImportStatTotal', '0');
+        setText('rpImportStatValid', '0');
+        setText('rpImportStatErrors', '0');
+        setText('rpImportStatCols', '0');
+        setText('rpImportFileStatusText', message || 'Chưa chọn file.');
+        const btn = document.getElementById('rpBtnExecuteMasterImport');
+        if (btn) btn.disabled = true;
+        const tbody = document.getElementById('rpImportPreviewBody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-400">${escapeRpHtml(message || 'Vui lòng chọn file .xlsx / .xls / .csv để xem trước.')}</td></tr>`;
+        }
+    }
+
+    function handleMasterDataTemplateFileSelect(input) {
+        const file = input && input.files && input.files[0];
+        const resBox = document.getElementById('rpImportResultBox');
+        if (resBox) resBox.classList.add('hidden');
+        if (!file) {
+            resetMasterImportPreview('Chưa chọn file.');
+            return;
+        }
+        if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+            resetMasterImportPreview('Định dạng không hỗ trợ. Vui lòng chọn .xlsx, .xls hoặc .csv.');
+            if (typeof showToast === 'function') showToast('Vui lòng chọn file .xlsx, .xls hoặc .csv.', 'error');
+            return;
+        }
+        if (typeof XLSX === 'undefined') {
+            resetMasterImportPreview('Chưa tải được thư viện SheetJS (XLSX).');
+            if (typeof showToast === 'function') showToast('Thư viện đọc Excel chưa sẵn sàng.', 'error');
+            return;
+        }
+
+        const statusEl = document.getElementById('rpImportFileStatusText');
+        if (statusEl) statusEl.innerText = 'Đang đọc file ' + file.name + '...';
+
+        const reader = new FileReader();
+        reader.onerror = function () {
+            resetMasterImportPreview('Không thể đọc file đã chọn.');
+        };
+        reader.onload = function (evt) {
+            try {
+                const isCsv = /\.csv$/i.test(file.name);
+                const wb = isCsv
+                    ? XLSX.read(new TextDecoder('utf-8').decode(new Uint8Array(evt.target.result)), { type: 'string', raw: true })
+                    : XLSX.read(new Uint8Array(evt.target.result), { type: 'array', cellDates: false, raw: true });
+
+                const targetSheetName = wb.SheetNames.find(function (n) {
+                    const low = String(n).trim().toLowerCase();
+                    return low === 'export' || low === 'query result';
+                }) || wb.SheetNames.find(function (n) {
+                    const low = String(n).trim().toLowerCase();
+                    return low !== 'huong_dan_cot' && low !== 'danh_muc_gia_tri';
+                }) || wb.SheetNames[0];
+
+                const ws = targetSheetName ? wb.Sheets[targetSheetName] : null;
+                if (!ws) throw new Error('Không tìm thấy sheet dữ liệu trong file.');
+
+                const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+                if (!aoa.length) throw new Error('File rỗng, không có dòng tiêu đề.');
+
+                const headers = aoa[0].map(function (h) { return String(h == null ? '' : h).trim(); });
+                const colMap = Object.create(null);
+                headers.forEach(function (h, idx) {
+                    const k = normMasterImportHeader(h);
+                    if (!k) return;
+                    if (Object.prototype.hasOwnProperty.call(colMap, k)) {
+                        throw new Error('Cột tiêu đề bị trùng trong file: ' + h);
+                    }
+                    colMap[k] = idx;
+                });
+
+                const idIdx = Object.prototype.hasOwnProperty.call(colMap, 'product id') ? colMap['product id'] : -1;
+                if (idIdx < 0) throw new Error('Thiếu cột bắt buộc "Product ID" ở dòng tiêu đề.');
+
+                const dataRows = aoa.slice(1).filter(function (row) {
+                    return Array.isArray(row) && row.some(function (cell) { return cell !== '' && cell !== null && cell !== undefined; });
+                });
+                if (!dataRows.length) throw new Error('File chưa có dòng dữ liệu sản phẩm nào.');
+
+                const seenIds = new Set();
+                let errorCount = 0;
+                const validRows = [];
+                const previewItems = [];
+
+                dataRows.forEach(function (row, idx) {
+                    const rowNum = idx + 2;
+                    const pid = String(row[idIdx] == null ? '' : row[idIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+                    const pName = String((colMap['product name vi e invoice'] >= 0 ? row[colMap['product name vi e invoice']] : '') ||
+                        (colMap['product name'] >= 0 ? row[colMap['product name']] : '') || '').trim();
+                    const bc = String(colMap['product barcode'] >= 0 ? row[colMap['product barcode']] : '').trim();
+                    const pHN = colMap['hanoi sales price'] >= 0 ? row[colMap['hanoi sales price']] : '';
+                    const pHCM = colMap['hcm sales price'] >= 0 ? row[colMap['hcm sales price']] : '';
+                    const sector = String((colMap['industry sector'] >= 0 ? row[colMap['industry sector']] : '') ||
+                        (colMap['category name level 2'] >= 0 ? row[colMap['category name level 2']] : '') || '').trim();
+                    const st = String(colMap['purchasing status'] >= 0 ? row[colMap['purchasing status']] : 'Active').trim() || 'Active';
+
+                    let rowErr = '';
+                    if (!pid) rowErr = 'Thiếu Product ID';
+                    else if (seenIds.has(pid.toLowerCase())) rowErr = 'Trùng Product ID trong file';
+                    if (pid) seenIds.add(pid.toLowerCase());
+
+                    if (rowErr) {
+                        errorCount++;
+                    } else {
+                        const cleanRow = headers.map(function (_h, cIdx) {
+                            return row[cIdx] == null ? '' : row[cIdx];
+                        });
+                        validRows.push(cleanRow);
+                    }
+
+                    if (previewItems.length < 20) {
+                        previewItems.push({ rowNum: rowNum, pid: pid, pName: pName, bc: bc, pHN: pHN, pHCM: pHCM, sector: sector, st: st, err: rowErr });
+                    }
+                });
+
+                document.getElementById('rpImportStatTotal').innerText = String(dataRows.length);
+                document.getElementById('rpImportStatValid').innerText = String(validRows.length);
+                document.getElementById('rpImportStatErrors').innerText = String(errorCount);
+                document.getElementById('rpImportStatCols').innerText = String(Object.keys(colMap).length);
+                if (statusEl) {
+                    statusEl.innerText = `Sheet "${targetSheetName}" • ${dataRows.length} dòng (${validRows.length} hợp lệ)`;
+                }
+
+                const tbody = document.getElementById('rpImportPreviewBody');
+                if (tbody) {
+                    tbody.innerHTML = previewItems.map(function (it) {
+                        const statusCell = it.err
+                            ? `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">${escapeRpHtml(it.err)}</span>`
+                            : `<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">${escapeRpHtml(it.st)}</span>`;
+                        return `<tr class="${it.err ? 'bg-rose-50/60' : 'hover:bg-slate-50'}">
+                            <td class="p-2 text-center font-mono text-slate-400">${it.rowNum}</td>
+                            <td class="p-2 font-mono font-bold text-slate-900">${escapeRpHtml(it.pid || '—')}</td>
+                            <td class="p-2 text-slate-800 max-w-[220px] truncate">${escapeRpHtml(it.pName || '—')}</td>
+                            <td class="p-2 font-mono text-slate-600">${escapeRpHtml(it.bc || '—')}</td>
+                            <td class="p-2 text-right font-mono">${escapeRpHtml(String(it.pHN === '' ? '—' : it.pHN))}</td>
+                            <td class="p-2 text-right font-mono">${escapeRpHtml(String(it.pHCM === '' ? '—' : it.pHCM))}</td>
+                            <td class="p-2 text-slate-600">${escapeRpHtml(it.sector || '—')}</td>
+                            <td class="p-2">${statusCell}</td>
+                        </tr>`;
+                    }).join('');
+                }
+
+                if (errorCount > 0 || !validRows.length) {
+                    pendingMasterTemplateImport = null;
+                    const btn = document.getElementById('rpBtnExecuteMasterImport');
+                    if (btn) btn.disabled = true;
+                    if (typeof showToast === 'function') {
+                        showToast(`File có ${errorCount} dòng lỗi / trùng Product ID. Vui lòng sửa trước khi import.`, 'warning');
+                    }
+                    return;
+                }
+
+                pendingMasterTemplateImport = {
+                    headers: headers,
+                    rows: validRows,
+                    sheetName: targetSheetName
+                };
+                const btn = document.getElementById('rpBtnExecuteMasterImport');
+                if (btn) btn.disabled = false;
+            } catch (err) {
+                resetMasterImportPreview('Lỗi đọc file: ' + err.message);
+                if (typeof showToast === 'function') showToast('Lỗi đọc file Master Data: ' + err.message, 'error');
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function executeMasterDataTemplateImport() {
+        if (!pendingMasterTemplateImport || !pendingMasterTemplateImport.rows.length) {
+            if (typeof showToast === 'function') showToast('Vui lòng chọn file Master Data hợp lệ trước.', 'warning');
+            return;
+        }
+        if (typeof google === 'undefined' || !google.script || !google.script.run ||
+            typeof google.script.run.importMasterDataTemplateRows !== 'function') {
+            if (typeof showToast === 'function') showToast('Chức năng Import cần kết nối backend ứng dụng.', 'error');
+            return;
+        }
+
+        const token = sessionStorage.getItem('purchaseSession') || '';
+        const modeEl = document.getElementById('rpMasterImportMode');
+        const mode = modeEl ? modeEl.value : 'upsert';
+        const { headers, rows } = pendingMasterTemplateImport;
+
+        const chunkSize = 200;
+        const chunks = [];
+        for (let i = 0; i < rows.length; i += chunkSize) {
+            chunks.push(rows.slice(i, i + chunkSize));
+        }
+
+        const btn = document.getElementById('rpBtnExecuteMasterImport');
+        const progWrap = document.getElementById('rpImportProgressWrap');
+        const progBar = document.getElementById('rpImportProgressBar');
+        const progText = document.getElementById('rpImportProgressText');
+        const progPct = document.getElementById('rpImportProgressPct');
+        const resBox = document.getElementById('rpImportResultBox');
+
+        if (btn) btn.disabled = true;
+        if (progWrap) progWrap.classList.remove('hidden');
+        if (resBox) resBox.classList.add('hidden');
+
+        const totals = { added: 0, updated: 0, unchanged: 0, skipped: 0, addedCols: 0, warnings: [] };
+        let chunkIndex = 0;
+
+        const runNextChunk = function () {
+            if (chunkIndex >= chunks.length) {
+                if (progBar) progBar.style.width = '100%';
+                if (progPct) progPct.innerText = '100%';
+                if (progText) progText.innerText = 'Import hoàn tất!';
+                const msg = `Hoàn tất import ${rows.length} dòng: thêm mới ${totals.added} SP, cập nhật ${totals.updated} SP, bỏ qua ${totals.skipped + totals.unchanged} SP` +
+                    (totals.addedCols ? ` (đã mở rộng ${totals.addedCols} cột mới)` : '') + '.';
+                if (resBox) {
+                    resBox.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold';
+                    resBox.innerText = msg + (totals.warnings.length ? ('\nCảnh báo: ' + totals.warnings.slice(0, 5).join('; ')) : '');
+                    resBox.classList.remove('hidden');
+                }
+                if (typeof showToast === 'function') showToast(msg, 'success');
+                pendingMasterTemplateImport = null;
+                const fInput = document.getElementById('rpMasterImportFile');
+                if (fInput) fInput.value = '';
+                refreshReleasedProductsData(true);
+                if (typeof forceReloadData === 'function') forceReloadData();
+                return;
+            }
+
+            const pct = Math.round((chunkIndex / chunks.length) * 100);
+            if (progBar) progBar.style.width = `${pct}%`;
+            if (progPct) progPct.innerText = `${pct}%`;
+            if (progText) progText.innerText = `Đang ghi lô ${chunkIndex + 1}/${chunks.length}...`;
+
+            google.script.run
+                .withSuccessHandler(function (res) {
+                    if (!res || !res.success) {
+                        const errMsg = (res && res.message) || 'Import thất bại.';
+                        if (resBox) {
+                            resBox.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold';
+                            resBox.innerText = errMsg;
+                            resBox.classList.remove('hidden');
+                        }
+                        if (btn) btn.disabled = false;
+                        if (typeof showToast === 'function') showToast(errMsg, 'error');
+                        return;
+                    }
+                    totals.added += Number(res.addedProducts || 0);
+                    totals.updated += Number(res.updatedProducts || 0);
+                    totals.unchanged += Number(res.unchangedProducts || 0);
+                    totals.skipped += Number(res.skippedProducts || 0);
+                    totals.addedCols += Number(res.addedColumnsCount || 0);
+                    if (Array.isArray(res.warnings)) {
+                        res.warnings.forEach(function (w) { totals.warnings.push(w); });
+                    }
+                    chunkIndex++;
+                    runNextChunk();
+                })
+                .withFailureHandler(function (err) {
+                    const errMsg = 'Lỗi kết nối khi import: ' + ((err && err.message) || err);
+                    if (resBox) {
+                        resBox.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold';
+                        resBox.innerText = errMsg;
+                        resBox.classList.remove('hidden');
+                    }
+                    if (btn) btn.disabled = false;
+                    if (typeof showToast === 'function') showToast(errMsg, 'error');
+                })
+                .importMasterDataTemplateRows(token, {
+                    headers: headers,
+                    rows: chunks[chunkIndex],
+                    mode: mode,
+                    syncExtendedConfig: true
+                });
+        };
+
+        runNextChunk();
+    }
+
+    /**
      * Escape HTML an toàn
      */
     function escapeRpHtml(str) {
@@ -2426,6 +3157,17 @@
     window.printCurrentProductDetailBarcode = printCurrentProductDetailBarcode;
     window.normalizeReleasedProductStatus = normalizeReleasedProductStatus;
     window.isJunkProductRecord = isJunkProductRecord;
+    window.MASTER_DATA_TEMPLATE_BASE_HEADERS = MASTER_DATA_TEMPLATE_BASE_HEADERS;
+    window.MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS = MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS;
+    window.MASTER_DATA_TEMPLATE_HEADERS = MASTER_DATA_TEMPLATE_HEADERS;
+    window.buildMasterDataTemplateWorkbook = buildMasterDataTemplateWorkbook;
+    window.downloadMasterDataExcelTemplate = downloadMasterDataExcelTemplate;
+    window.downloadMasterDataCsvTemplate = downloadMasterDataCsvTemplate;
+    window.openMasterDataTemplateModal = openMasterDataTemplateModal;
+    window.closeMasterDataTemplateModal = closeMasterDataTemplateModal;
+    window.switchMasterDataTemplateTab = switchMasterDataTemplateTab;
+    window.handleMasterDataTemplateFileSelect = handleMasterDataTemplateFileSelect;
+    window.executeMasterDataTemplateImport = executeMasterDataTemplateImport;
 
     // Tự động khởi tạo khi DOM sẵn sàng
     if (document.readyState === 'loading') {

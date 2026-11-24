@@ -305,6 +305,33 @@ test('Festive dashboard reads mapped stores and only returns vouchers in the act
     assert.equal(result.summary.exports, 0);
 });
 
+test('Festive dashboard auto-provisions missing Festive Warehouse column for 4-column Config_Warehouse', () => {
+    const { context, spreadsheet } = createHarness();
+    const config = spreadsheet.insertSheet('Config_Warehouse');
+    config.appendRow(['Details Store', 'Dept', 'Warehouse', 'Site']);
+    config.appendRow(['Store One', 'S01', 'W1', 'SITE-SHARED']);
+    config.appendRow(['Store Two', 'S02', 'W2', 'SITE-SHARED']);
+
+    const adminToken = session(context, 'admin');
+    const result = context.getFestiveWarehouseDashboard(adminToken);
+    assert.equal(result.success, true);
+    assert.equal(result.stores.length, 2);
+    assert.deepEqual(
+        Array.from(result.stores, s => [s.code, s.festiveWarehouse]),
+        [['S01', 'SITE-SHARED_FESTIVE'], ['S02', 'S02_FESTIVE']]
+    );
+
+    const updatedHeaders = config.getRange(1, 1, 1, config.getLastColumn()).getValues()[0];
+    assert.equal(updatedHeaders[7], 'Festive Warehouse');
+    assert.ok(spreadsheet.getSheetByName('FestiveWarehouseLog'));
+
+    // Empty Config_Warehouse without data rows still returns FESTIVE_CONFIG_MISSING error response
+    const emptyCtx = createHarness();
+    const emptyRes = emptyCtx.context.getFestiveWarehouseDashboard(session(emptyCtx.context, 'admin'));
+    assert.equal(emptyRes.success, false);
+    assert.match(String(emptyRes.message || ''), /FESTIVE_CONFIG_MISSING|Chưa có dữ liệu chi nhánh/);
+});
+
 test('Festive dashboard preserves authorized stores when voucher listing fails', () => {
     const { context, spreadsheet } = createHarness();
     const config = spreadsheet.insertSheet('Config_Warehouse');

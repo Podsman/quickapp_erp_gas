@@ -1220,12 +1220,28 @@ function loadGasCodebase() {
       var siteCode = String(branch.siteCode || ('SITE-' + deptCode)).trim().toUpperCase();
       var priceRegion = String(branch.priceRegion || 'HCM').trim().toUpperCase() === 'HN' ? 'HN' : 'HCM';
 
+      var festiveWarehouseCode = String(branch.festiveWarehouse || (siteCode + '_FESTIVE')).trim().toUpperCase();
       var whSheet = ss.getSheetByName('Config_Warehouse') || ss.insertSheet('Config_Warehouse');
       if (whSheet.getLastRow() === 0) {
-        whSheet.getRange(1, 1, 1, 4).setValues([['Details Store', 'Dept', 'Warehouse', 'Site']]);
+        whSheet.getRange(1, 1, 1, 8).setValues([['Details Store', 'Dept', 'Warehouse', 'Site', 'Details', 'Reason Code', 'Warehouse_MJ', 'Festive Warehouse']]);
         whSheet.setFrozenRows(1);
+        whSheet.appendRow([storeName, deptCode, warehouseCode, siteCode, '', '', '', festiveWarehouseCode]);
+      } else {
+        var whHeaders = whSheet.getRange(1, 1, 1, Math.max(1, whSheet.getLastColumn())).getValues()[0]
+          .map(function(v) { return String(v || '').trim(); });
+        var festColIdx = whHeaders.findIndex(function(v) { return v.toUpperCase().replace(/[\s_]+/g, '') === 'FESTIVEWAREHOUSE'; });
+        if (festColIdx < 0) {
+          festColIdx = whSheet.getLastColumn() < 8 ? 7 : whSheet.getLastColumn();
+          whSheet.getRange(1, festColIdx + 1).setValue('Festive Warehouse');
+        }
+        var newWhRow = new Array(Math.max(4, festColIdx + 1)).fill('');
+        newWhRow[0] = storeName;
+        newWhRow[1] = deptCode;
+        newWhRow[2] = warehouseCode;
+        newWhRow[3] = siteCode;
+        newWhRow[festColIdx] = festiveWarehouseCode;
+        whSheet.appendRow(newWhRow);
       }
-      whSheet.appendRow([storeName, deptCode, warehouseCode, siteCode]);
 
       var bootstrapToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
       CacheService.getScriptCache().put(
@@ -1245,6 +1261,12 @@ function loadGasCodebase() {
         var setupRes = setupErpMasterSheets(bootstrapToken);
         if (!setupRes || setupRes.success !== true) {
           throw new Error((setupRes && setupRes.message) || 'ERP_SCHEMA_SETUP_FAILED');
+        }
+        if (!ss.getSheetByName('FestiveWarehouseLog')) {
+          var festLogSheet = ss.insertSheet('FestiveWarehouseLog');
+          if (typeof warehouseVoucherEnsureLedgerMetadataForSheet_ === 'function') {
+            warehouseVoucherEnsureLedgerMetadataForSheet_(festLogSheet, 'FestiveWarehouseLog', true);
+          }
         }
 
         var scSheet = ss.getSheetByName('StoreConfigs');
