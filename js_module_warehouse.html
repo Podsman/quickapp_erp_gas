@@ -2671,211 +2671,361 @@
                     }).handleWarehouseTransaction(token, payload);
                 }
                 // =========================================================
-                // FIX LỖI TIMELINE: TỰ TẠO ID & XỬ LÝ CLICK - ERP DYNAMIC
+                // GIAO DIỆN TIMELINE GIAO HÀNG (LƯỢC ĐỒ TUYẾN GIAO + LỌC KHOẢNG NGÀY)
                 // =========================================================
 
-                // Biến toàn cục lưu dữ liệu Timeline
                 let newTimelineData = [];
+                let processedTimelineData = [];
                 let currentOrderDetailId = null;
                 let currentTimelineStatusFilter = 'ALL';
+                let currentTimelineViewMode = 'road';
+                let currentTimelineDatePreset = 'ALL';
+                let timelineEscListener = null;
+                let timelineOpenedFromDashboardHub = false;
 
-                // 1. HÀM MỞ GIAO DIỆN TIMELINE (CHUẨN ERP DYNAMIC COCKPIT)
+                function tlFormatDateIso(raw) {
+                    if (!raw) return '';
+                    if (raw instanceof Date && !isNaN(raw.getTime())) {
+                        const yyyy = raw.getFullYear();
+                        const mm = String(raw.getMonth() + 1).padStart(2, '0');
+                        const dd = String(raw.getDate()).padStart(2, '0');
+                        return `${yyyy}-${mm}-${dd}`;
+                    }
+                    const s = String(raw).trim();
+                    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+                    const vn = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                    if (vn) return `${vn[3]}-${vn[2].padStart(2, '0')}-${vn[1].padStart(2, '0')}`;
+                    const parsed = new Date(s);
+                    if (isNaN(parsed.getTime())) return '';
+                    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+                }
+
+                function tlFormatDateVn(raw) {
+                    const iso = tlFormatDateIso(raw);
+                    if (!iso) return 'Chưa hẹn ngày';
+                    const [y, m, d] = iso.split('-');
+                    return `${d}/${m}/${y}`;
+                }
+
+                function tlNormalizeText(str) {
+                    return String(str || '')
+                        .toLowerCase()
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .replace(/đ/g, 'd')
+                        .trim();
+                }
+
+                function tlFormatCurrency(num) {
+                    const n = Number(num) || 0;
+                    return n.toLocaleString('vi-VN') + ' ₫';
+                }
+
+                function tlFindOrderById(orderId) {
+                    const sourceData = (Array.isArray(processedTimelineData) && processedTimelineData.length)
+                        ? processedTimelineData
+                        : newTimelineData;
+                    let order = sourceData.find(o => o.id == orderId || (o.orderNumber && o.orderNumber == orderId));
+                    if (!order) {
+                        const parts = String(orderId || '').split('-');
+                        if (parts.length >= 3) {
+                            const possibleIdx = parseInt(parts[1], 10);
+                            if (sourceData[possibleIdx]) order = sourceData[possibleIdx];
+                        }
+                    }
+                    return order || null;
+                }
+
                 function openTimelineDashboard() {
+                    const hub = document.getElementById('dashboardHubLayer');
+                    timelineOpenedFromDashboardHub = Boolean(hub && hub.style.display !== 'none');
+                    if (timelineOpenedFromDashboardHub) {
+                        const quotationWorkspace = document.getElementById('posMainWorkspace');
+                        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+                    }
                     removeElementById('dynamic_wh_modal');
                     removeElementById('timeline-overlay');
                     removeElementById('detail-modal-new');
 
                     const menu = document.getElementById('assistiveMenu');
                     if (menu) menu.classList.add('hidden');
+                    if (document.body) document.body.classList.add('in-fullscreen-erp-modal');
 
-                    const isLightMode = document.body.classList.contains('light-mode');
-                    const bgOverlay = isLightMode ? '#f8fafc' : '#0f172a';
-                    const bgHeader = isLightMode ? '#ffffff' : '#1e293b';
-                    const borderColor = isLightMode ? '#e2e8f0' : '#334155';
+                    currentTimelineStatusFilter = 'ALL';
+                    currentTimelineDatePreset = 'ALL';
 
                     const html = `
-    <div id="timeline-overlay" class="fixed inset-0 overflow-y-auto transition-opacity duration-300 custom-scrollbar" style="display:block; z-index: 20000; background-color: ${bgOverlay};">
-        
-        <!-- ERP Header Cockpit -->
-        <div class="sticky top-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xs z-30 px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 transition-colors">
-            <div class="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center text-lg shrink-0 shadow-sm shadow-orange-500/30">
-                        <i class="fa-solid fa-route"></i>
-                    </div>
-                    <div>
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h2 class="text-base sm:text-lg font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">
-                                ĐIỀU PHỐI GIAO VẬN &amp; TIẾN ĐỘ ĐƠN HÀNG
-                            </h2>
-                            <span class="rounded-full bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-400 border border-orange-200/80 dark:border-orange-900/50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase">
-                                ERP Timeline FIFO
-                            </span>
+    <div id="timeline-overlay" class="fixed inset-0 overflow-y-auto transition-opacity duration-200 custom-scrollbar" style="display:block; z-index: 100260;">
+
+        <!-- ERP Header Cockpit & Filter Bar -->
+        <header class="sticky top-0 tl-cockpit-header z-30 px-4 sm:px-6 py-3">
+            <div class="max-w-[1400px] mx-auto flex flex-col gap-3">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-600 to-red-700 text-white flex items-center justify-center text-lg shrink-0 shadow-sm shadow-red-600/25">
+                            <i class="fa-solid fa-route"></i>
                         </div>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Theo dõi đơn giao giỏ quà Festive, cân đối tồn kho cuốn chiếu &amp; cảnh báo thiếu hụt giao vận
-                        </p>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2 class="text-base sm:text-lg font-black text-slate-900 uppercase tracking-tight">
+                                    LƯỢC ĐỒ TIMELINE GIAO HÀNG &amp; ĐIỀU PHỐI ĐƠN
+                                </h2>
+                                <span class="rounded-full bg-red-50 text-red-700 border border-red-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase">
+                                    ERP Timeline FIFO
+                                </span>
+                            </div>
+                            <p class="text-xs text-slate-500 mt-0.5 truncate">
+                                Sắp xếp tuyến giao theo thời gian • Bấm vào icon từng đơn để xem số lượng chi tiết và In phiếu giao hàng
+                            </p>
+                        </div>
                     </div>
-                </div>
 
-                <!-- Controls & Filters Bar -->
-                <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                    <!-- Quick Date Presets -->
-                    <div class="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold shrink-0">
-                        <button type="button" onclick="setTimelineDate('ALL')" class="px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 font-extrabold text-[11px] transition">Tất cả</button>
-                        <button type="button" onclick="setTimelineDate('TODAY')" class="px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 font-extrabold text-[11px] transition">Hôm nay</button>
-                        <button type="button" onclick="setTimelineDate('TOMORROW')" class="px-2.5 py-1 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 font-extrabold text-[11px] transition">Ngày mai</button>
-                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <!-- View Mode Toggle -->
+                        <div class="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-bold shrink-0">
+                            <button type="button" id="btnTlViewRoad" onclick="switchTimelineViewMode('road')" class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer bg-white text-slate-900 shadow-2xs flex items-center gap-1.5">
+                                <i class="fa-solid fa-timeline text-red-600"></i>
+                                <span>Lược đồ tuyến</span>
+                            </button>
+                            <button type="button" id="btnTlViewList" onclick="switchTimelineViewMode('list')" class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+                                <i class="fa-solid fa-list-check"></i>
+                                <span>Danh sách</span>
+                            </button>
+                        </div>
 
-                    <!-- Date input -->
-                    <input type="date" id="timelineDateInput" 
-                           class="w-36 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-bold outline-none focus:ring-2 focus:ring-orange-500 shadow-2xs"
-                           onchange="applyTimelineFilters()">
+                        <button type="button" onclick="loadTimelineDataNew()" title="Làm mới dữ liệu" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1.5">
+                            <i class="fa-solid fa-rotate text-xs" id="btnTlRefreshIcon"></i>
+                            <span class="hidden sm:inline">Làm mới</span>
+                        </button>
 
-                    <!-- Search Input -->
-                    <div class="relative w-44 sm:w-60 group">
-                        <input type="text" id="timelineSearchInput" placeholder="Tìm khách, mã đơn..." 
-                               class="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:bg-white text-xs outline-none focus:ring-2 focus:ring-orange-500 transition shadow-2xs"
-                               onkeyup="applyTimelineFilters()">
-                        <i class="fa-solid fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <button onclick="clearTimelineSearch()" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 transition hidden" id="btnClearSearch">
-                            <i class="fa-solid fa-circle-xmark text-xs"></i>
+                        <button type="button" onclick="closeNewTimeline()" title="Đóng Timeline (Esc)" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 text-xs font-bold transition shadow-2xs cursor-pointer flex items-center gap-1.5">
+                            <i class="fa-solid fa-xmark text-sm"></i>
+                            <span>Đóng</span>
                         </button>
                     </div>
+                </div>
 
-                    <!-- Refresh Button -->
-                    <button onclick="loadTimelineDataNew()" title="Làm mới dữ liệu" class="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-600 dark:text-slate-300 transition shadow-2xs cursor-pointer">
-                        <i class="fa-solid fa-rotate text-xs" id="btnTlRefreshIcon"></i>
-                    </button>
+                <!-- Filters Row: Quick Presets + Single/Range Date + Order Name Search -->
+                <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pt-2 border-t border-slate-200/80">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <div class="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-bold shrink-0">
+                            <button type="button" data-tl-preset="ALL" onclick="setTimelineDate('ALL')" class="tl-preset-btn active px-2.5 py-1.5 rounded-lg font-extrabold text-[11px] transition cursor-pointer">Tất cả</button>
+                            <button type="button" data-tl-preset="TODAY" onclick="setTimelineDate('TODAY')" class="tl-preset-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-extrabold text-[11px] transition cursor-pointer">Hôm nay</button>
+                            <button type="button" data-tl-preset="TOMORROW" onclick="setTimelineDate('TOMORROW')" class="tl-preset-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-extrabold text-[11px] transition cursor-pointer">Ngày mai</button>
+                            <button type="button" data-tl-preset="WEEK7" onclick="setTimelineDate('WEEK7')" class="tl-preset-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-extrabold text-[11px] transition cursor-pointer">7 ngày tới</button>
+                        </div>
 
-                    <!-- Close Button -->
-                    <button onclick="closeNewTimeline()" class="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-600 text-slate-400 transition shadow-2xs cursor-pointer">
-                        <i class="fa-solid fa-xmark text-sm"></i>
-                    </button>
+                        <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1 shadow-2xs" title="Chọn 1 ngày bên trái để lọc đúng ngày giao, hoặc chọn cả Từ ngày – Đến ngày để lọc khoảng ngày giao">
+                            <span class="text-[11px] font-bold text-slate-500 whitespace-nowrap">Từ ngày:</span>
+                            <input type="date" id="timelineDateFrom" aria-label="Từ ngày giao"
+                                   class="px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-800 text-xs font-bold outline-none focus:ring-2 focus:ring-red-500"
+                                   onchange="onTimelineCustomDateChange()">
+                            <span class="text-[11px] font-bold text-slate-400">→</span>
+                            <span class="text-[11px] font-bold text-slate-500 whitespace-nowrap">Đến ngày:</span>
+                            <input type="date" id="timelineDateTo" aria-label="Đến ngày giao"
+                                   class="px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-800 text-xs font-bold outline-none focus:ring-2 focus:ring-red-500"
+                                   onchange="onTimelineCustomDateChange()">
+                            <button type="button" id="btnClearTimelineDates" onclick="setTimelineDate('ALL')" class="hidden text-slate-400 hover:text-rose-600 px-1 cursor-pointer" title="Xóa lọc ngày">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap flex-1 xl:max-w-md justify-end">
+                        <div class="relative w-full">
+                            <input type="text" id="timelineSearchInput" placeholder="Tìm tên đơn hàng, mã đơn, khách, SĐT, mặt hàng..."
+                                   class="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-medium outline-none focus:ring-2 focus:ring-red-500 focus:border-red-400 transition shadow-2xs"
+                                   oninput="applyTimelineFilters()">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                            <button type="button" onclick="clearTimelineSearch()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 transition hidden cursor-pointer" id="btnClearSearch" title="Xóa tìm kiếm">
+                                <i class="fa-solid fa-circle-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KPI Strip + Status Filter Pills -->
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div class="tl-kpi-card">
+                        <div class="text-[10px] font-extrabold uppercase text-slate-400">Tổng đơn lọc</div>
+                        <div class="text-sm sm:text-base font-black text-slate-900 mt-0.5" id="tlKpiTotal">0 đơn</div>
+                    </div>
+                    <div class="tl-kpi-card">
+                        <div class="text-[10px] font-extrabold uppercase text-emerald-700 flex items-center gap-1">
+                            <i class="fa-solid fa-circle-check text-xs"></i> Sẵn sàng giao
+                        </div>
+                        <div class="text-sm sm:text-base font-black text-emerald-700 mt-0.5" id="tlKpiReady">0 đơn</div>
+                    </div>
+                    <div class="tl-kpi-card">
+                        <div class="text-[10px] font-extrabold uppercase text-rose-700 flex items-center gap-1">
+                            <i class="fa-solid fa-triangle-exclamation text-xs"></i> Thiếu hàng
+                        </div>
+                        <div class="text-sm sm:text-base font-black text-rose-700 mt-0.5" id="tlKpiMissing">0 đơn</div>
+                    </div>
+                    <div class="tl-kpi-card">
+                        <div class="text-[10px] font-extrabold uppercase text-slate-500 flex items-center gap-1">
+                            <i class="fa-solid fa-check-double text-xs"></i> Đã hoàn tất
+                        </div>
+                        <div class="text-sm sm:text-base font-black text-slate-700 mt-0.5" id="tlKpiDone">0 đơn</div>
+                    </div>
+                    <div class="tl-kpi-card col-span-2 sm:col-span-1">
+                        <div class="text-[10px] font-extrabold uppercase text-red-700 flex items-center gap-1">
+                            <i class="fa-solid fa-cubes text-xs"></i> Tổng SL cần giao
+                        </div>
+                        <div class="text-sm sm:text-base font-black text-red-700 mt-0.5" id="tlKpiRate">0 SP</div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
+                        <button type="button" onclick="filterTimelineByStatus('ALL')" class="tl-status-btn active px-3 py-1 rounded-lg text-xs font-bold border border-slate-200 transition flex items-center gap-1.5 shrink-0 cursor-pointer" data-status="ALL">
+                            <span>Tất cả</span>
+                            <span id="badgeTlAll" class="text-[10px] bg-white/20 px-1.5 py-0.2 rounded-full font-mono">0</span>
+                        </button>
+                        <button type="button" onclick="filterTimelineByStatus('ENOUGH')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition flex items-center gap-1.5 shrink-0 cursor-pointer" data-status="ENOUGH">
+                            <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+                            <span>Đủ hàng (Sẵn sàng)</span>
+                        </button>
+                        <button type="button" onclick="filterTimelineByStatus('MISSING')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 transition flex items-center gap-1.5 shrink-0 cursor-pointer" data-status="MISSING">
+                            <span class="w-2 h-2 rounded-full bg-rose-600"></span>
+                            <span>Thiếu hàng (Cảnh báo)</span>
+                        </button>
+                        <button type="button" onclick="filterTimelineByStatus('DONE')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5 shrink-0 cursor-pointer" data-status="DONE">
+                            <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                            <span>Đã giao xong</span>
+                        </button>
+                        <button type="button" onclick="filterTimelineByStatus('IMPORT')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 transition flex items-center gap-1.5 shrink-0 cursor-pointer" data-status="IMPORT">
+                            <span class="w-2 h-2 rounded-full bg-sky-600"></span>
+                            <span>Đơn nhập kho</span>
+                        </button>
+                    </div>
+                    <div class="text-[11px] text-slate-500 font-medium hidden md:flex items-center gap-2">
+                        <span id="tlFilterSummaryText">Hiển thị theo thứ tự ngày giao gần nhất</span>
+                        <button type="button" onclick="scrollTimelineRoad(-420)" class="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center justify-center cursor-pointer" title="Cuộn trái">
+                            <i class="fa-solid fa-chevron-left text-xs"></i>
+                        </button>
+                        <button type="button" onclick="scrollTimelineRoad(420)" class="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center justify-center cursor-pointer" title="Cuộn phải">
+                            <i class="fa-solid fa-chevron-right text-xs"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
+        </header>
 
-            <!-- KPI Metric Ribbon -->
-            <div class="max-w-7xl mx-auto mt-3 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                <div class="bg-slate-50 dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
-                    <div class="text-[10px] font-black uppercase text-slate-400">Tổng Đơn Theo Dõi</div>
-                    <div class="text-base font-black text-slate-800 dark:text-slate-100 mt-0.5" id="tlKpiTotal">0 đơn</div>
-                </div>
-                <div class="bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/40">
-                    <div class="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                        <i class="fa-solid fa-circle-check text-xs"></i> Sẵn Sàng Giao
-                    </div>
-                    <div class="text-base font-black text-emerald-700 dark:text-emerald-400 mt-0.5" id="tlKpiReady">0 đơn</div>
-                </div>
-                <div class="bg-rose-50/60 dark:bg-rose-950/20 p-2.5 rounded-xl border border-rose-200/80 dark:border-rose-900/40">
-                    <div class="text-[10px] font-black uppercase text-rose-700 dark:text-rose-400 flex items-center gap-1">
-                        <i class="fa-solid fa-triangle-exclamation text-xs"></i> Thiếu Hàng / Cảnh Báo
-                    </div>
-                    <div class="text-base font-black text-rose-700 dark:text-rose-400 mt-0.5" id="tlKpiMissing">0 đơn</div>
-                </div>
-                <div class="bg-slate-100 dark:bg-slate-800/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                    <div class="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                        <i class="fa-solid fa-check-double text-xs"></i> Đã Giao Hoàn Tất
-                    </div>
-                    <div class="text-base font-black text-slate-700 dark:text-slate-300 mt-0.5" id="tlKpiDone">0 đơn</div>
-                </div>
-                <div class="bg-cyan-50/60 dark:bg-cyan-950/20 p-2.5 rounded-xl border border-cyan-200/80 dark:border-cyan-900/40 col-span-2 sm:col-span-1">
-                    <div class="text-[10px] font-black uppercase text-cyan-700 dark:text-cyan-400 flex items-center gap-1">
-                        <i class="fa-solid fa-chart-pie text-xs"></i> Tỷ Lệ Đáp Ứng
-                    </div>
-                    <div class="text-base font-black text-cyan-800 dark:text-cyan-300 mt-0.5" id="tlKpiRate">100%</div>
+        <!-- Timeline Canvas Container (Winding Road Diagram or List) -->
+        <main class="max-w-[1400px] mx-auto px-4 sm:px-6 py-5 pb-20">
+            <div id="timeline-container-new">
+                <div class="text-center py-20 bg-white rounded-2xl border border-slate-200 shadow-xs max-w-md mx-auto">
+                    <i class="fa-solid fa-spinner fa-spin text-3xl text-red-600"></i>
+                    <p class="mt-3 font-bold text-slate-800 text-sm">Đang tải lược đồ giao hàng...</p>
+                    <p class="text-xs text-slate-500 mt-1">Hệ thống đang tổng hợp đơn giao vận và kiểm tra tồn kho FIFO</p>
                 </div>
             </div>
-
-            <!-- Status Filter Tabs -->
-            <div class="max-w-7xl mx-auto mt-2.5 flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
-                <button type="button" onclick="filterTimelineByStatus('ALL')" class="tl-status-btn active px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900" data-status="ALL">
-                    <span>Tất cả</span>
-                    <span id="badgeTlAll" class="text-[10px] bg-white/20 dark:bg-slate-800/20 px-1.5 py-0.2 rounded-full font-mono">0</span>
-                </button>
-                <button type="button" onclick="filterTimelineByStatus('ENOUGH')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 bg-slate-100 dark:bg-slate-800 text-emerald-700 hover:bg-emerald-50" data-status="ENOUGH">
-                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                    <span>Đủ hàng (Sẵn sàng)</span>
-                </button>
-                <button type="button" onclick="filterTimelineByStatus('MISSING')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 bg-slate-100 dark:bg-slate-800 text-rose-700 hover:bg-rose-50" data-status="MISSING">
-                    <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
-                    <span>Thiếu hàng (Cảnh báo)</span>
-                </button>
-                <button type="button" onclick="filterTimelineByStatus('DONE')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200" data-status="DONE">
-                    <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-                    <span>Đã giao xong</span>
-                </button>
-                <button type="button" onclick="filterTimelineByStatus('IMPORT')" class="tl-status-btn px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 bg-slate-100 dark:bg-slate-800 text-blue-700 hover:bg-blue-50" data-status="IMPORT">
-                    <span class="w-2 h-2 rounded-full bg-blue-500"></span>
-                    <span>Đơn nhập kho</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- Timeline Canvas Container -->
-        <div class="max-w-5xl mx-auto p-4 sm:p-6 relative min-h-[calc(100vh-220px)] pb-24">
-            <div class="timeline-spine" style="position: absolute; left: 50%; transform: translateX(-50%); width: 3px; height: calc(100% - 40px); background: linear-gradient(180deg, #cbd5e1 0%, #94a3b8 50%, #cbd5e1 100%); top: 30px; border-radius: 99px;"></div>
-            
-            <div id="timeline-container-new" class="space-y-8 pt-4">
-                <div class="text-center py-20 bg-white/70 dark:bg-slate-800/70 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-xs max-w-md mx-auto">
-                    <i class="fa-solid fa-spinner fa-spin text-3xl text-orange-500"></i>
-                    <p class="mt-3 font-bold text-slate-700 dark:text-slate-200 text-sm">Đang tải lịch trình giao hàng Festive...</p>
-                    <p class="text-xs text-slate-400 mt-1">Hệ thống đang đối soát tồn kho FIFO cho từng đơn hàng</p>
-                </div>
-            </div>
-        </div>
+        </main>
     </div>
 
-    <!-- ERP Order Detail Modal -->
-    <div id="detail-modal-new" class="fixed inset-0 hidden" style="z-index: 20050;" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-        <div class="fixed inset-0 bg-slate-900/70 transition-opacity backdrop-blur-xs" onclick="closeNewDetailModal()"></div>
-        <div class="flex min-h-full items-center justify-center p-3 sm:p-4 text-center pointer-events-none">
-            <div class="pointer-events-auto relative transform overflow-hidden rounded-2xl bg-white dark:bg-slate-900 text-left shadow-2xl transition-all w-full max-w-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90vh]">
-                <div class="bg-white dark:bg-slate-900 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-start shrink-0">
-                    <div class="flex-1">
-                        <div class="flex items-center gap-2">
-                            <span class="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-                            <h3 class="text-base font-black text-slate-900 dark:text-slate-100 uppercase tracking-tight">CHI TIẾT ĐƠN HÀNG &amp; TỒN KHO</h3>
+    <!-- ERP Order Quantity & Details Modal -->
+    <div id="detail-modal-new" class="fixed inset-0 hidden" style="z-index: 100280;" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+        <div class="fixed inset-0 bg-slate-900/65 transition-opacity backdrop-blur-xs" onclick="closeNewDetailModal()"></div>
+        <div class="flex min-h-full items-center justify-center p-3 sm:p-5 pointer-events-none relative">
+            <div class="pointer-events-auto relative transform overflow-hidden rounded-2xl bg-white text-left shadow-2xl transition-all w-full max-w-3xl border border-slate-200 flex flex-col max-h-[90vh]">
+                <div class="bg-white px-5 py-4 border-b border-slate-200 flex justify-between items-start gap-4 shrink-0">
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[11px] font-mono font-extrabold" id="modal-order-code">#ORD</span>
+                            <h3 id="modal-title" class="text-base font-black text-slate-900 uppercase tracking-tight">
+                                CHI TIẾT SỐ LƯỢNG ĐƠN HÀNG &amp; GIAO VẬN
+                            </h3>
                         </div>
-                        <div class="flex flex-col mt-1">
-                            <span class="text-sm font-bold text-slate-700 dark:text-slate-200" id="modal-customer-name">Đang tải...</span>
-                            
-                            <div class="flex items-center gap-2 mt-1" id="date-display-area">
-                                <span class="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                                    <i class="fa-regular fa-clock"></i>
+                        <div class="mt-1.5 space-y-1">
+                            <div class="text-sm sm:text-base font-extrabold text-slate-800" id="modal-customer-name">Đang tải...</div>
+                            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                                <span><i class="fa-solid fa-phone text-slate-400 mr-1"></i><b id="modal-phone-text">—</b></span>
+                                <span><i class="fa-solid fa-warehouse text-slate-400 mr-1"></i>Kho: <b id="modal-branch-text">—</b></span>
+                            </div>
+                            <div class="text-xs text-slate-600">
+                                <i class="fa-solid fa-location-dot text-rose-500 mr-1"></i>
+                                <span>Địa chỉ giao:</span>
+                                <span id="modal-address-text" class="font-medium text-slate-800">—</span>
+                            </div>
+                            <div class="text-xs text-amber-700 hidden" id="modal-notes-row">
+                                <i class="fa-regular fa-note-sticky mr-1"></i>
+                                <span id="modal-notes-text"></span>
+                            </div>
+
+                            <div class="flex items-center gap-2 pt-1" id="date-display-area">
+                                <span class="text-xs text-slate-500 flex items-center gap-1.5">
+                                    <i class="fa-regular fa-clock text-red-600"></i>
                                     <span>Ngày hẹn giao:</span>
-                                    <b id="modal-date-text" class="text-slate-800 dark:text-slate-200 font-mono">...</b>
+                                    <b id="modal-date-text" class="text-slate-900 font-mono">...</b>
                                 </span>
-                                <button onclick="toggleDateEdit()" class="text-cyan-600 hover:text-cyan-800 text-xs px-2 py-0.5 rounded-md hover:bg-cyan-50 dark:hover:bg-cyan-950/40 transition cursor-pointer" title="Sửa ngày giao">
+                                <button type="button" onclick="toggleDateEdit()" class="text-cyan-700 hover:text-cyan-900 text-xs font-bold px-2 py-0.5 rounded-md hover:bg-cyan-50 transition cursor-pointer" title="Sửa ngày giao">
                                     <i class="fa-solid fa-pen-to-square"></i> Đổi ngày
                                 </button>
                             </div>
 
-                            <div id="date-edit-area" class="hidden mt-2 flex items-center gap-2 animate-[fadeIn_0.2s_ease-out]">
-                                <input type="date" id="modal-edit-date-input" class="border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 outline-none focus:ring-2 focus:ring-cyan-500">
-                                <button onclick="saveOrderDateChange()" class="bg-cyan-600 text-white px-3 py-1 rounded-lg text-xs font-bold hover:bg-cyan-700 shadow-xs cursor-pointer">Lưu</button>
-                                <button onclick="toggleDateEdit()" class="text-slate-500 text-xs hover:text-slate-700 px-2 cursor-pointer">Hủy</button>
+                            <div id="date-edit-area" class="hidden mt-1.5 flex items-center gap-2">
+                                <input type="date" id="modal-edit-date-input" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 bg-white outline-none focus:ring-2 focus:ring-cyan-500">
+                                <button type="button" onclick="saveOrderDateChange()" class="bg-cyan-600 text-white px-3 py-1 rounded-lg text-xs font-bold hover:bg-cyan-700 shadow-xs cursor-pointer">Lưu ngày</button>
+                                <button type="button" onclick="toggleDateEdit()" class="text-slate-500 text-xs hover:text-slate-700 px-2 cursor-pointer">Hủy</button>
                             </div>
                         </div>
                     </div>
-                    <button onclick="closeNewDetailModal()" class="text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 p-2 rounded-xl transition cursor-pointer">
+                    <button type="button" onclick="closeNewDetailModal()" class="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-2 rounded-xl transition cursor-pointer">
                         <i class="fa-solid fa-xmark text-lg"></i>
                     </button>
                 </div>
-                <div class="bg-white dark:bg-slate-900 px-5 py-2 overflow-y-auto custom-scrollbar flex-1">
-                    <div class="grid grid-cols-12 text-[11px] font-black text-slate-400 uppercase mb-2 tracking-wider border-b border-slate-100 dark:border-slate-800 pb-2 mt-2">
-                        <div class="col-span-7">Sản phẩm / Mặt hàng</div>
-                        <div class="col-span-2 text-center">SL Đặt</div>
-                        <div class="col-span-3 text-right">Tồn Thực / Trạng Thái</div>
+
+                <!-- 4-Box Quantity & Summary Ribbon -->
+                <div class="bg-slate-50/90 px-5 py-3 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+                    <div class="bg-white rounded-xl border border-slate-200 px-3 py-2">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Số mặt hàng</div>
+                        <div class="text-sm font-black text-slate-800 mt-0.5" id="modal-item-count">0 món</div>
                     </div>
-                    <div id="modal-items-list-new" class="space-y-3 pt-2 pb-4"></div>
+                    <div class="bg-white rounded-xl border border-slate-200 px-3 py-2">
+                        <div class="text-[10px] font-bold uppercase text-red-600">Tổng SL cần giao</div>
+                        <div class="text-sm font-black text-red-700 mt-0.5" id="modal-total-qty">0</div>
+                    </div>
+                    <div class="bg-white rounded-xl border border-slate-200 px-3 py-2">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Trạng thái tồn kho</div>
+                        <div class="text-sm font-black text-emerald-700 mt-0.5" id="modal-stock-summary">Đủ hàng</div>
+                    </div>
+                    <div class="bg-white rounded-xl border border-slate-200 px-3 py-2">
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Tổng giá trị đơn</div>
+                        <div class="text-sm font-black text-cyan-700 font-mono mt-0.5" id="modal-total-amount">0 ₫</div>
+                    </div>
                 </div>
-                <div class="bg-slate-50 dark:bg-slate-800/80 px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex gap-3 shrink-0">
-                    <button onclick="handlePrintDelivery()" class="flex-1 bg-white dark:bg-slate-800 border border-orange-200 dark:border-orange-800 text-orange-600 dark:text-orange-400 hover:bg-orange-50 font-bold py-2.5 px-4 rounded-xl shadow-xs flex items-center justify-center gap-2 text-xs transition cursor-pointer">
-                        <i class="fa-solid fa-print"></i> In Phiếu Delivery Note
+
+                <!-- Detailed Quantity Table -->
+                <div class="bg-white px-5 py-3 overflow-y-auto custom-scrollbar flex-1">
+                    <table class="w-full text-xs text-left border-collapse">
+                        <thead class="bg-slate-50 text-[10px] font-black text-slate-500 uppercase border-b border-slate-200">
+                            <tr>
+                                <th class="py-2 px-2 text-center w-8">#</th>
+                                <th class="py-2 px-2">Sản phẩm / Mặt hàng</th>
+                                <th class="py-2 px-2 text-center w-14">ĐVT</th>
+                                <th class="py-2 px-2 text-center w-20">SL Đặt</th>
+                                <th class="py-2 px-2 text-right w-24">Đơn giá</th>
+                                <th class="py-2 px-2 text-right w-28">Thành tiền</th>
+                                <th class="py-2 px-2 text-right w-24">Tồn / Kho</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modal-items-list-new" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+
+                <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex flex-wrap gap-2.5 shrink-0">
+                    <button type="button" onclick="handlePrintDelivery()" class="flex-1 min-w-[200px] bg-gradient-to-r from-cyan-600 via-teal-600 to-emerald-600 hover:from-cyan-700 hover:to-emerald-700 text-white font-black py-2.5 px-4 rounded-xl shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm transition cursor-pointer">
+                        <i class="fa-solid fa-print"></i>
+                        <span>In Phiếu Giao Hàng (Fill Đầy Đủ)</span>
                     </button>
-                    <button onclick="handleCompleteOrderNew()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl shadow-xs flex items-center justify-center gap-2 text-xs transition cursor-pointer">
-                        <i class="fa-solid fa-check"></i> Xác Nhận Hoàn Thành
+                    <button type="button" id="btnTlCompleteOrder" onclick="handleCompleteOrderNew()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 text-xs transition cursor-pointer">
+                        <i class="fa-solid fa-check"></i>
+                        <span>Xác Nhận Hoàn Tất</span>
+                    </button>
+                    <button type="button" onclick="closeNewDetailModal()" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer">
+                        Đóng
                     </button>
                 </div>
             </div>
@@ -2884,22 +3034,111 @@
     `;
 
                     document.body.insertAdjacentHTML('beforeend', html);
+
+                    if (timelineEscListener && typeof document.removeEventListener === 'function') {
+                        document.removeEventListener('keydown', timelineEscListener);
+                    }
+                    timelineEscListener = function (evt) {
+                        if (evt.key !== 'Escape') return;
+                        const dnModal = document.getElementById('deliveryModal');
+                        if (dnModal && dnModal.style.display === 'flex') return;
+                        const detailEl = document.getElementById('detail-modal-new');
+                        if (detailEl && !detailEl.classList.contains('hidden')) {
+                            closeNewDetailModal();
+                            return;
+                        }
+                        if (document.getElementById('timeline-overlay')) {
+                            closeNewTimeline();
+                        }
+                    };
+                    if (typeof document.addEventListener === 'function') {
+                        document.addEventListener('keydown', timelineEscListener);
+                    }
+
                     loadTimelineDataNew();
                 }
 
-                // Preset ngày nhanh
-                function setTimelineDate(type) {
-                    const dateInput = document.getElementById('timelineDateInput');
-                    if (!dateInput) return;
-                    if (type === 'ALL') {
-                        dateInput.value = '';
-                    } else if (type === 'TODAY') {
-                        dateInput.value = new Date().toISOString().slice(0, 10);
-                    } else if (type === 'TOMORROW') {
-                        const d = new Date();
-                        d.setDate(d.getDate() + 1);
-                        dateInput.value = d.toISOString().slice(0, 10);
+                function scrollTimelineRoad(deltaX) {
+                    const vp = document.getElementById('tlRoadViewport');
+                    if (vp && typeof vp.scrollBy === 'function') {
+                        vp.scrollBy({ left: deltaX, behavior: 'smooth' });
+                    } else if (vp) {
+                        vp.scrollLeft += deltaX;
                     }
+                }
+
+                function switchTimelineViewMode(mode) {
+                    currentTimelineViewMode = (mode === 'list') ? 'list' : 'road';
+                    const roadBtn = document.getElementById('btnTlViewRoad');
+                    const listBtn = document.getElementById('btnTlViewList');
+                    if (roadBtn && listBtn) {
+                        if (currentTimelineViewMode === 'road') {
+                            roadBtn.classList.add('bg-white', 'text-slate-900', 'shadow-2xs');
+                            roadBtn.classList.remove('text-slate-600');
+                            listBtn.classList.remove('bg-white', 'text-slate-900', 'shadow-2xs');
+                            listBtn.classList.add('text-slate-600');
+                        } else {
+                            listBtn.classList.add('bg-white', 'text-slate-900', 'shadow-2xs');
+                            listBtn.classList.remove('text-slate-600');
+                            roadBtn.classList.remove('bg-white', 'text-slate-900', 'shadow-2xs');
+                            roadBtn.classList.add('text-slate-600');
+                        }
+                    }
+                    applyTimelineFilters();
+                }
+
+                function syncTimelinePresetButtons(activeType) {
+                    currentTimelineDatePreset = activeType || '';
+                    document.querySelectorAll('.tl-preset-btn').forEach(btn => {
+                        const preset = btn.getAttribute('data-tl-preset');
+                        if (preset === currentTimelineDatePreset) {
+                            btn.classList.add('active');
+                            btn.classList.remove('text-slate-600');
+                        } else {
+                            btn.classList.remove('active');
+                            btn.classList.add('text-slate-600');
+                        }
+                    });
+                    const fromEl = document.getElementById('timelineDateFrom');
+                    const toEl = document.getElementById('timelineDateTo');
+                    const clearBtn = document.getElementById('btnClearTimelineDates');
+                    if (clearBtn) {
+                        clearBtn.classList.toggle('hidden', !(fromEl && fromEl.value) && !(toEl && toEl.value));
+                    }
+                }
+
+                function onTimelineCustomDateChange() {
+                    syncTimelinePresetButtons('');
+                    applyTimelineFilters();
+                }
+
+                // Preset ngày nhanh (Hỗ trợ cả 1 ngày & khoảng ngày)
+                function setTimelineDate(type) {
+                    const fromEl = document.getElementById('timelineDateFrom') || document.getElementById('timelineDateInput');
+                    const toEl = document.getElementById('timelineDateTo');
+                    if (!fromEl) return;
+
+                    const base = new Date();
+                    if (type === 'ALL') {
+                        fromEl.value = '';
+                        if (toEl) toEl.value = '';
+                    } else if (type === 'TODAY') {
+                        const iso = tlFormatDateIso(base);
+                        fromEl.value = iso;
+                        if (toEl) toEl.value = iso;
+                    } else if (type === 'TOMORROW') {
+                        base.setDate(base.getDate() + 1);
+                        const iso = tlFormatDateIso(base);
+                        fromEl.value = iso;
+                        if (toEl) toEl.value = iso;
+                    } else if (type === 'WEEK7') {
+                        const startIso = tlFormatDateIso(base);
+                        base.setDate(base.getDate() + 7);
+                        const endIso = tlFormatDateIso(base);
+                        fromEl.value = startIso;
+                        if (toEl) toEl.value = endIso;
+                    }
+                    syncTimelinePresetButtons(type);
                     applyTimelineFilters();
                 }
 
@@ -2909,94 +3148,169 @@
                     document.querySelectorAll('.tl-status-btn').forEach(btn => {
                         const s = btn.getAttribute('data-status');
                         if (s === status) {
-                            btn.classList.add('bg-slate-800', 'text-white');
-                            btn.classList.remove('bg-slate-100', 'text-slate-600');
+                            btn.classList.add('active');
                         } else {
-                            btn.classList.remove('bg-slate-800', 'text-white');
-                            btn.classList.add('bg-slate-100', 'text-slate-600');
+                            btn.classList.remove('active');
                         }
                     });
                     applyTimelineFilters();
                 }
 
-                // 2. TẢI DỮ LIỆU TỪ SERVER
+                // 2. TẢI DỮ LIỆU KÉP TỪ SERVER (KHO + ĐƠN GIAO HÀNG FESTIVE)
                 function loadTimelineDataNew() {
                     const refreshIcon = document.getElementById('btnTlRefreshIcon');
                     if (refreshIcon) refreshIcon.classList.add('fa-spin');
 
-                    google.script.run
-                        .withSuccessHandler(data => {
-                            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                            processAndRenderTimeline(data);
-                        })
-                        .withFailureHandler(err => {
-                            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
-                            const container = document.getElementById('timeline-container-new');
-                            if (container) container.innerHTML = `<div class="text-center text-rose-500 py-10 font-bold">Lỗi tải dữ liệu: ${err.message}</div>`;
-                        })
-                        .getOrderTimelineData(sessionStorage.getItem('purchaseSession'));
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const callRpc = (fnName, args) => new Promise(resolve => {
+                        if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run[fnName] !== 'function') {
+                            return resolve(null);
+                        }
+                        google.script.run
+                            .withSuccessHandler(res => resolve(res || null))
+                            .withFailureHandler(() => resolve(null))
+                            [fnName](...args);
+                    });
+
+                    Promise.all([
+                        callRpc('getOrderTimelineData', [token]),
+                        callRpc('getFestiveOrders', [token, 'ALL'])
+                    ]).then(([ledgerRes, festiveRes]) => {
+                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+
+                        const stock = (ledgerRes && ledgerRes.stock) ? ledgerRes.stock : {};
+                        const ledgerOrders = (ledgerRes && Array.isArray(ledgerRes.orders)) ? ledgerRes.orders.map(o => ({
+                            ...o,
+                            source: 'ledger',
+                            orderNumber: o.orderNumber || o.id || '',
+                            deliveryDate: o.deliveryDate || o.date || ''
+                        })) : [];
+
+                        const festiveOrders = (festiveRes && festiveRes.success && Array.isArray(festiveRes.orders))
+                            ? festiveRes.orders.map(f => ({
+                                id: f.orderNumber || f.id || `FST-${Date.now()}`,
+                                orderNumber: f.orderNumber || f.id || '',
+                                customer: f.customer || 'Khách hàng',
+                                partner: f.customer || 'Khách hàng',
+                                phone: f.phone || '',
+                                address: f.address || '',
+                                branch: f.festiveWarehouse || 'ALL',
+                                festiveWarehouse: f.festiveWarehouse || '',
+                                date: f.date || f.deliveryDate || '',
+                                deliveryDate: f.deliveryDate || f.date || '',
+                                deliveryShift: f.deliveryShift || '',
+                                deliverer: f.deliverer || '',
+                                deposit: Number(f.deposit) || 0,
+                                grossAmount: f.grossAmount,
+                                discountAmount: f.discountAmount,
+                                netAmount: f.netAmount,
+                                taxCode: f.taxCode || '',
+                                notes: f.notes || '',
+                                status: f.status || 'PENDING',
+                                items: Array.isArray(f.items) ? f.items : [],
+                                source: 'festive'
+                            }))
+                            : [];
+
+                        const mergedMap = new Map();
+                        festiveOrders.forEach(o => {
+                            const key = String(o.orderNumber || `${o.customer}_${tlFormatDateIso(o.deliveryDate)}`).toUpperCase();
+                            mergedMap.set(key, o);
+                        });
+                        ledgerOrders.forEach(o => {
+                            const orderNoKey = String(o.orderNumber || '').toUpperCase();
+                            const fallbackKey = `${String(o.customer || '').toUpperCase()}_${tlFormatDateIso(o.deliveryDate)}`;
+                            if (!mergedMap.has(orderNoKey) && !mergedMap.has(fallbackKey)) {
+                                mergedMap.set(orderNoKey || fallbackKey || String(o.id), o);
+                            }
+                        });
+
+                        processAndRenderTimeline({
+                            stock,
+                            orders: Array.from(mergedMap.values())
+                        });
+                    }).catch(err => {
+                        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+                        const container = document.getElementById('timeline-container-new');
+                        if (container) container.innerHTML = `<div class="text-center text-rose-600 py-12 bg-white rounded-2xl border border-rose-200 font-bold">Lỗi tải dữ liệu Timeline: ${warehouseEscapeHtml((err && err.message) || err)}</div>`;
+                    });
                 }
 
-                // --- BIẾN TOÀN CỤC MỚI ---
-                let processedTimelineData = []; // Lưu trữ dữ liệu ĐÃ TÍNH TOÁN (đủ/thiếu)
-
-                // --- 1. XỬ LÝ DỮ LIỆU TIMELINE (LOGIC TỒN THỰC FIFO & RUNNING BALANCE) ---
+                // --- 3. XỬ LÝ DỮ LIỆU TIMELINE (SẮP XẾP THỜI GIAN + TỒN THỰC FIFO) ---
                 function processAndRenderTimeline(serverData) {
                     const container = document.getElementById('timeline-container-new');
                     if (!container) return;
-                    container.innerHTML = '';
 
-                    // 1. Kiểm tra dữ liệu đầu vào
                     if (!serverData || !serverData.orders || serverData.orders.length === 0) {
                         processedTimelineData = [];
                         newTimelineData = [];
-                        updateTimelineKpis();
-                        container.innerHTML = `
-                        <div class="text-center py-20 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs max-w-md mx-auto">
-                            <i class="fa-solid fa-box-open text-4xl text-slate-300 dark:text-slate-600 mb-3"></i>
-                            <div class="font-bold text-slate-700 dark:text-slate-200 text-sm">Không có đơn hàng nào</div>
-                            <div class="text-xs text-slate-400 mt-1">Hiện không có đơn giao hàng Festive trong kỳ này</div>
-                        </div>`;
+                        updateTimelineKpis([]);
+                        renderTimelineUI([]);
                         return;
                     }
 
-                    // 2. SẮP XẾP ĐƠN HÀNG (Ưu tiên Delivery Date -> Date)
-                    let sortedOrders = [...serverData.orders].sort((a, b) => {
-                        const dateA = new Date(a.deliveryDate || a.date);
-                        const dateB = new Date(b.deliveryDate || b.date);
-                        return dateA - dateB;
+                    const shiftRank = shift => {
+                        const s = String(shift || '').toUpperCase();
+                        if (s === 'MORNING' || s === 'SANG') return 1;
+                        if (s === 'AFTERNOON' || s === 'CHIEU') return 2;
+                        if (s === 'EVENING' || s === 'TOI') return 3;
+                        return 4;
+                    };
+
+                    const sortedOrders = [...serverData.orders].sort((a, b) => {
+                        const dateA = tlFormatDateIso(a.deliveryDate || a.date) || '9999-12-31';
+                        const dateB = tlFormatDateIso(b.deliveryDate || b.date) || '9999-12-31';
+                        if (dateA !== dateB) return dateA.localeCompare(dateB);
+                        const sA = shiftRank(a.deliveryShift);
+                        const sB = shiftRank(b.deliveryShift);
+                        if (sA !== sB) return sA - sB;
+                        return String(a.orderNumber || a.id || '').localeCompare(String(b.orderNumber || b.id || ''));
                     });
 
-                    // 3. KHỞI TẠO TỒN KHO CHẠY (RUNNING STOCK)
-                    let runningStock = {};
+                    const runningStock = {};
                     if (serverData.stock) {
                         if (Array.isArray(serverData.stock)) {
                             serverData.stock.forEach(item => {
                                 runningStock[item.code] = { ...item, qty: parseFloat(item.qty) || 0 };
                             });
                         } else {
-                            for (let [code, info] of Object.entries(serverData.stock)) {
+                            for (const [code, info] of Object.entries(serverData.stock)) {
                                 runningStock[code] = { ...info, qty: parseFloat(info.qty) || 0 };
                             }
                         }
                     }
 
-                    // 4. CHẠY LOOP TÍNH TOÁN TRẠNG THÁI TỪNG ĐƠN (FIFO)
                     processedTimelineData = sortedOrders.map((order, index) => {
-                        const safeId = order.id || `ORD-${index}-${new Date().getTime()}`;
+                        const safeId = order.id || order.orderNumber || `ORD-${index}-${Date.now()}`;
                         const statusUpper = String(order.status || '').toUpperCase();
                         const isOrderDone = ['DONE', 'COMPLETED', 'DELIVERED'].includes(statusUpper);
                         const isImport = (order.action === 'IMPORT');
 
                         let missingCount = 0;
                         const missingItems = [];
+                        let totalQty = 0;
+                        let estimatedTotal = 0;
 
                         const itemsWithStatus = (order.items || []).map(item => {
-                            let currentStockObj = runningStock[item.code] || { qty: 0, name: item.name };
-                            let stockAtMoment = currentStockObj.qty;
+                            if (!runningStock[item.code]) {
+                                runningStock[item.code] = { qty: 0, name: item.name || item.code };
+                            }
+                            const currentStockObj = runningStock[item.code];
+                            const stockAtMoment = currentStockObj.qty;
 
                             let isEnough = true;
-                            let qtyNeeded = parseFloat(item.qty) || 0;
+                            const qtyNeeded = parseFloat(item.qty || item.quantity) || 0;
+                            totalQty += qtyNeeded;
+
+                            let unitPrice = Number(item.unitPrice || item.price) || 0;
+                            if (unitPrice <= 0 && typeof localProductCache !== 'undefined' && Array.isArray(localProductCache)) {
+                                const pInfo = localProductCache.find(p => p.i == item.code || p.b == item.code);
+                                if (pInfo) {
+                                    unitPrice = parseFloat(String(pInfo.pHN || pInfo.pHCM || '0').replace(/,/g, '')) || 0;
+                                }
+                            }
+                            const lineTotal = Number(item.totalAmount) || (unitPrice * qtyNeeded);
+                            estimatedTotal += lineTotal;
 
                             if (!isOrderDone) {
                                 if (isImport) {
@@ -3014,36 +3328,49 @@
 
                             return {
                                 ...item,
-                                stockAtMoment: stockAtMoment,
-                                isEnough: isEnough,
-                                qty: qtyNeeded
+                                code: item.code || item.itemNumber || '',
+                                name: item.name || item.nameVn || item.code || 'Sản phẩm',
+                                unit: item.unit || 'Pcs',
+                                stockAtMoment,
+                                isEnough,
+                                qty: qtyNeeded,
+                                unitPrice,
+                                totalAmount: lineTotal
                             };
                         });
 
                         let orderStatus = isOrderDone ? 'DONE' : (missingCount > 0 ? 'missing' : 'enough');
                         if (isImport && !isOrderDone) orderStatus = 'enough';
 
-                        const displayDateRaw = order.deliveryDate || order.date;
+                        const displayDateIso = tlFormatDateIso(order.deliveryDate || order.date);
+                        const firstItemName = itemsWithStatus[0] ? itemsWithStatus[0].name : '';
+                        const orderName = order.orderName || `${order.customer || 'Đơn giao'}${firstItemName ? ' — ' + firstItemName : ''}`;
+                        const resolvedTotalAmount = Number(order.netAmount) || Number(order.grossAmount) || estimatedTotal;
 
                         return {
                             ...order,
                             id: safeId,
+                            orderNumber: order.orderNumber || safeId,
+                            orderName,
                             items: itemsWithStatus,
+                            totalQty,
+                            estimatedTotal: resolvedTotalAmount,
                             status: orderStatus,
-                            missingCount: missingCount,
-                            missingItems: missingItems,
-                            displayDateObj: new Date(displayDateRaw),
-                            displayDateStr: displayDateRaw
+                            missingCount,
+                            missingItems,
+                            displayDateIso,
+                            displayDateStr: tlFormatDateVn(displayDateIso),
+                            displayDateObj: displayDateIso ? new Date(`${displayDateIso}T00:00:00`) : new Date(order.deliveryDate || order.date || Date.now())
                         };
                     });
 
                     newTimelineData = processedTimelineData;
-                    updateTimelineKpis();
                     applyTimelineFilters();
                 }
 
-                // Cập nhật thẻ chỉ số KPI
-                function updateTimelineKpis() {
+                // Cập nhật thẻ chỉ số KPI theo tập đơn hiện tại
+                function updateTimelineKpis(list) {
+                    const source = Array.isArray(list) ? list : processedTimelineData;
                     const elTotal = document.getElementById('tlKpiTotal');
                     const elReady = document.getElementById('tlKpiReady');
                     const elMissing = document.getElementById('tlKpiMissing');
@@ -3051,40 +3378,62 @@
                     const elRate = document.getElementById('tlKpiRate');
                     const badgeAll = document.getElementById('badgeTlAll');
 
-                    const total = processedTimelineData.length;
-                    const ready = processedTimelineData.filter(o => o.status === 'enough').length;
-                    const missing = processedTimelineData.filter(o => o.status === 'missing').length;
-                    const done = processedTimelineData.filter(o => o.status === 'DONE').length;
-                    const rate = total > 0 ? Math.round(((ready + done) / total) * 100) : 100;
+                    const total = source.length;
+                    const ready = source.filter(o => o.status === 'enough' && o.action !== 'IMPORT').length;
+                    const missing = source.filter(o => o.status === 'missing').length;
+                    const done = source.filter(o => o.status === 'DONE').length;
+                    const sumQty = source.reduce((acc, o) => acc + (Number(o.totalQty) || 0), 0);
 
-                    if (elTotal) elTotal.innerText = total + " đơn";
-                    if (elReady) elReady.innerText = ready + " đơn";
-                    if (elMissing) elMissing.innerText = missing + " đơn";
-                    if (elDone) elDone.innerText = done + " đơn";
-                    if (elRate) elRate.innerText = rate + "%";
-                    if (badgeAll) badgeAll.innerText = String(total);
+                    if (elTotal) elTotal.innerText = `${total} đơn`;
+                    if (elReady) elReady.innerText = `${ready} đơn`;
+                    if (elMissing) elMissing.innerText = `${missing} đơn`;
+                    if (elDone) elDone.innerText = `${done} đơn`;
+                    if (elRate) elRate.innerText = `${sumQty} SP`;
+                    if (badgeAll) badgeAll.innerText = String(processedTimelineData.length);
                 }
 
-                // 4. HÀM LỌC DỮ LIỆU (SEARCH + DATE + STATUS TAB)
+                // 4. HÀM LỌC DỮ LIỆU (TÊN ĐƠN + NGÀY GIAO / KHOẢNG NGÀY + TRẠNG THÁI)
                 function applyTimelineFilters() {
                     const searchInput = document.getElementById('timelineSearchInput');
-                    const dateInput = document.getElementById('timelineDateInput');
+                    const fromInput = document.getElementById('timelineDateFrom') || document.getElementById('timelineDateInput');
+                    const toInput = document.getElementById('timelineDateTo');
                     const btnClear = document.getElementById('btnClearSearch');
+                    const summaryEl = document.getElementById('tlFilterSummaryText');
 
-                    const term = searchInput ? searchInput.value.toLowerCase().trim() : "";
-                    const dateVal = dateInput ? dateInput.value : "";
+                    const termRaw = searchInput ? searchInput.value.trim() : '';
+                    const term = tlNormalizeText(termRaw);
+                    let dateFrom = fromInput ? fromInput.value : '';
+                    let dateTo = toInput ? toInput.value : '';
+                    if (dateFrom && dateTo && dateFrom > dateTo) {
+                        const tmp = dateFrom;
+                        dateFrom = dateTo;
+                        dateTo = tmp;
+                    }
 
-                    if (btnClear) btnClear.style.display = term ? 'block' : 'none';
+                    if (btnClear) btnClear.style.display = termRaw ? 'block' : 'none';
 
                     const filteredData = processedTimelineData.filter(order => {
-                        const matchName = !term || 
-                            (order.customer && order.customer.toLowerCase().includes(term)) ||
-                            (order.id && String(order.id).toLowerCase().includes(term));
+                        const itemMatchText = (order.items || []).map(it => `${it.name || ''} ${it.code || ''}`).join(' ');
+                        const haystack = tlNormalizeText([
+                            order.orderName,
+                            order.orderNumber,
+                            order.id,
+                            order.customer,
+                            order.phone,
+                            order.address,
+                            order.branch,
+                            itemMatchText
+                        ].join(' '));
+                        const matchName = !term || haystack.includes(term);
 
                         let matchDate = true;
-                        if (dateVal) {
-                            const orderDateStr = order.displayDateObj.toLocaleDateString('en-CA');
-                            matchDate = (orderDateStr === dateVal);
+                        const orderDate = order.displayDateIso || tlFormatDateIso(order.displayDateStr);
+                        if (dateFrom && dateTo) {
+                            matchDate = Boolean(orderDate && orderDate >= dateFrom && orderDate <= dateTo);
+                        } else if (dateFrom) {
+                            matchDate = Boolean(orderDate && orderDate === dateFrom);
+                        } else if (dateTo) {
+                            matchDate = Boolean(orderDate && orderDate <= dateTo);
                         }
 
                         let matchStatus = true;
@@ -3101,218 +3450,290 @@
                         return matchName && matchDate && matchStatus;
                     });
 
+                    if (summaryEl) {
+                        if (dateFrom && dateTo && dateFrom === dateTo) {
+                            summaryEl.innerText = `Lọc ngày giao: ${tlFormatDateVn(dateFrom)} (${filteredData.length} đơn)`;
+                        } else if (dateFrom && dateTo) {
+                            summaryEl.innerText = `Khoảng ngày giao: ${tlFormatDateVn(dateFrom)} → ${tlFormatDateVn(dateTo)} (${filteredData.length} đơn)`;
+                        } else if (dateFrom) {
+                            summaryEl.innerText = `Lọc đúng ngày giao: ${tlFormatDateVn(dateFrom)} (${filteredData.length} đơn)`;
+                        } else {
+                            summaryEl.innerText = `Sắp xếp theo thứ tự thời gian (${filteredData.length} đơn)`;
+                        }
+                    }
+
+                    updateTimelineKpis(filteredData);
                     renderTimelineUI(filteredData);
                 }
 
-                // Hàm hỗ trợ xóa tìm kiếm
                 function clearTimelineSearch() {
                     const searchInput = document.getElementById('timelineSearchInput');
                     if (searchInput) searchInput.value = '';
                     applyTimelineFilters();
                 }
 
-                // 5. HÀM RENDER UI (CHUẨN ERP DYNAMIC TIMELINE)
+                function tlOrderVisualMeta(order) {
+                    if (order.status === 'missing') {
+                        return {
+                            statusKey: 'status-missing',
+                            badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+                            iconClass: 'fa-triangle-exclamation',
+                            statusLabel: `Thiếu ${order.missingCount} món`,
+                            accentHex: '#DC2626'
+                        };
+                    }
+                    if (order.status === 'DONE') {
+                        return {
+                            statusKey: 'status-done',
+                            badgeClass: 'bg-slate-100 text-slate-600 border-slate-300',
+                            iconClass: 'fa-check-double',
+                            statusLabel: 'Đã hoàn tất',
+                            accentHex: '#475569'
+                        };
+                    }
+                    if (order.action === 'IMPORT') {
+                        return {
+                            statusKey: 'status-import',
+                            badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+                            iconClass: 'fa-warehouse',
+                            statusLabel: 'Đơn nhập kho',
+                            accentHex: '#0284C7'
+                        };
+                    }
+                    return {
+                        statusKey: 'status-ready',
+                        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                        iconClass: 'fa-truck-fast',
+                        statusLabel: 'Sẵn sàng giao',
+                        accentHex: '#059669'
+                    };
+                }
+
+                // 5. RENDER LƯỢC ĐỒ TUYẾN GIAO ĐƯỜNG CONG ĐỎ / DANH SÁCH THỨ TỰ THỜI GIAN
                 function renderTimelineUI(ordersToRender) {
                     const container = document.getElementById('timeline-container-new');
                     if (!container) return;
-                    container.innerHTML = '';
 
                     if (!ordersToRender || ordersToRender.length === 0) {
                         container.innerHTML = `
-            <div class="text-center py-16 bg-white/80 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs max-w-md mx-auto">
-                <i class="fa-solid fa-boxes-packing text-4xl text-slate-300 dark:text-slate-600 mb-3"></i>
-                <div class="font-bold text-slate-700 dark:text-slate-200 text-sm">Không tìm thấy đơn hàng nào phù hợp</div>
-                <p class="text-xs text-slate-400 mt-1">Vui lòng thay đổi ngày giao hoặc chuyển bộ lọc trạng thái</p>
-                <button type="button" onclick="setTimelineDate('ALL'); filterTimelineByStatus('ALL');" class="mt-4 px-3.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs transition cursor-pointer">
+            <div class="text-center py-16 px-6 bg-white rounded-2xl border border-slate-200 shadow-xs max-w-lg mx-auto my-6">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center text-2xl mb-3">
+                    <i class="fa-solid fa-boxes-packing"></i>
+                </div>
+                <div class="font-extrabold text-slate-800 text-base">Không có đơn hàng nào phù hợp</div>
+                <p class="text-xs text-slate-500 mt-1">Vui lòng đổi bộ lọc ngày giao, khoảng ngày hoặc từ khóa tên đơn hàng</p>
+                <button type="button" onclick="setTimelineDate('ALL'); clearTimelineSearch(); filterTimelineByStatus('ALL');" class="mt-4 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition cursor-pointer shadow-xs">
                     <i class="fa-solid fa-arrows-rotate mr-1"></i> Xem toàn bộ lịch trình
                 </button>
             </div>`;
                         return;
                     }
 
-                    // NHÓM DỮ LIỆU THEO KHÁCH + NGÀY GIAO
-                    const groupedData = [];
-                    ordersToRender.forEach(order => {
-                        const dateKey = order.displayDateObj.toLocaleDateString('en-CA');
-                        const groupKey = `${order.customer}_${dateKey}`;
-
-                        let group = groupedData.find(g => g.key === groupKey);
-                        if (!group) {
-                            group = {
-                                key: groupKey,
-                                customer: order.customer || 'Khách Vãng Lai',
-                                date: order.displayDateObj,
-                                orders: []
-                            };
-                            groupedData.push(group);
-                        }
-                        group.orders.push(order);
-                    });
-
-                    // RENDER CÁC NHÓM
-                    groupedData.forEach(group => {
-                        const leftOrders = [], rightOrders = [];
-                        group.orders.forEach(order => {
-                            if (order.status === 'missing') rightOrders.push(order);
-                            else leftOrders.push(order);
-                        });
-
-                        const generateCardHtml = (order) => {
-                            let badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
-                            let icon = 'fa-check';
-                            let statusText = 'Sẵn sàng xuất';
-                            let borderLeftColor = '#10b981';
-
-                            if (order.status === 'missing') {
-                                badgeClass = 'bg-rose-50 text-rose-700 border-rose-200 animate-pulse';
-                                icon = 'fa-triangle-exclamation';
-                                statusText = `Thiếu ${order.missingCount} món`;
-                                borderLeftColor = '#ef4444';
-                            } else if (order.status === 'DONE') {
-                                badgeClass = 'bg-slate-100 text-slate-600 border-slate-200';
-                                icon = 'fa-check-double';
-                                statusText = 'Đã hoàn tất';
-                                borderLeftColor = '#64748b';
-                            } else if (order.action === 'IMPORT') {
-                                badgeClass = 'bg-blue-50 text-blue-700 border-blue-200';
-                                icon = 'fa-download';
-                                statusText = 'Nhập kho';
-                                borderLeftColor = '#3b82f6';
-                            }
-
-                            const itemsCount = (order.items || []).length;
-                            const itemsSnippet = (order.items || []).map(i => i.name).slice(0, 2).join(', ');
-                            const deliveryDateFormatted = new Date(order.deliveryDate || order.date).toLocaleDateString('vi-VN');
-
-                            let missingWarningHtml = '';
-                            if (order.missingItems && order.missingItems.length > 0) {
-                                missingWarningHtml = `
-                                <div class="mt-2 p-1.5 bg-rose-50/80 rounded-lg border border-rose-200/80 text-[10px] text-rose-700 flex items-start gap-1">
-                                    <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5"></i>
-                                    <span class="truncate">Thiếu: ${order.missingItems.slice(0, 2).join(', ')}${order.missingItems.length > 2 ? '...' : ''}</span>
-                                </div>`;
-                            }
-
+                    if (currentTimelineViewMode === 'list') {
+                        const rowsHtml = ordersToRender.map((order, idx) => {
+                            const meta = tlOrderVisualMeta(order);
+                            const safeIdAttr = warehouseEscapeHtml(String(order.id));
+                            const itemsSummary = (order.items || []).map(i => `${i.name} (x${i.qty})`).slice(0, 2).join(', ');
                             return `
-                <div class="t-capsule bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200/90 dark:border-slate-700 shadow-xs hover:shadow-md transition-all cursor-pointer relative" style="border-left: 4px solid ${borderLeftColor};" onclick="openNewDetailModal('${order.id}')">
-                    <div class="flex items-start justify-between gap-2">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs hover:border-red-400 hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer" onclick="openNewDetailModal('${safeIdAttr}')">
+                    <div class="flex items-start gap-3.5 min-w-0">
+                        <button type="button" onclick="event.stopPropagation(); openNewDetailModal('${safeIdAttr}')" class="w-12 h-12 rounded-full border-2 flex items-center justify-center shrink-0 font-black text-sm bg-white shadow-xs cursor-pointer" style="border-color: ${meta.accentHex}; color: ${meta.accentHex};" title="Mở số lượng & In phiếu giao hàng">
+                            <i class="fa-solid ${meta.iconClass}"></i>
+                        </button>
                         <div class="min-w-0">
-                            <span class="text-[10px] font-mono text-slate-400 font-bold">#${order.id}</span>
-                            <div class="font-extrabold text-slate-800 dark:text-slate-100 text-xs sm:text-sm leading-tight truncate mt-0.5">
-                                ${order.customer || 'Khách Vãng Lai'}
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-[11px] font-black text-red-700 uppercase">Chặng ${idx + 1}</span>
+                                <span class="text-[11px] font-mono text-slate-500 font-bold">#${warehouseEscapeHtml(order.orderNumber)}</span>
+                                <span class="text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md"><i class="fa-regular fa-calendar mr-1"></i>${warehouseEscapeHtml(order.displayDateStr)}</span>
+                                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${meta.badgeClass}">${warehouseEscapeHtml(meta.statusLabel)}</span>
                             </div>
-                        </div>
-                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${badgeClass} shrink-0 flex items-center gap-1">
-                            <i class="fa-solid ${icon} text-[9px]"></i> ${statusText}
-                        </span>
-                    </div>
-
-                    <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-2 flex items-center justify-between">
-                        <span class="truncate max-w-[200px]"><i class="fa-solid fa-boxes-stacked text-slate-400 mr-1"></i>${itemsCount} mặt hàng: ${itemsSnippet || 'Combo quà'}</span>
-                        <span class="font-mono text-[10px] text-slate-400 shrink-0"><i class="fa-regular fa-calendar text-[10px] mr-1"></i>${deliveryDateFormatted}</span>
-                    </div>
-
-                    ${missingWarningHtml}
-
-                    <div class="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs">
-                        <span class="text-[10px] text-cyan-600 font-bold hover:underline">Xem chi tiết tồn kho &rarr;</span>
-                        <div class="flex gap-1.5" onclick="event.stopPropagation()">
-                            <button type="button" onclick="openNewDetailModal('${order.id}'); handlePrintDelivery();" class="p-1 rounded-md text-slate-400 hover:text-orange-600 hover:bg-orange-50 transition" title="In phiếu giao hàng">
-                                <i class="fa-solid fa-print text-xs"></i>
-                            </button>
+                            <div class="font-extrabold text-sm text-slate-900 mt-1 truncate">${warehouseEscapeHtml(order.customer || 'Khách hàng')}</div>
+                            <div class="text-xs text-slate-500 mt-0.5 truncate">${warehouseEscapeHtml(itemsSummary || 'Giỏ quà / Hàng hóa')}</div>
                         </div>
                     </div>
-                </div>
-                            `;
-                        };
-
-                        const leftHtml = leftOrders.map(o => generateCardHtml(o)).join('');
-                        const rightHtml = rightOrders.map(o => generateCardHtml(o)).join('');
-                        const avatarChar = (group.customer || 'K').charAt(0).toUpperCase();
-
-                        if (!leftHtml && !rightHtml) return;
-
-                        const rowHtml = `
-            <div class="timeline-row-split transition-all duration-300" data-search-key="${group.customer.toLowerCase()}">
-                <div class="t-col-left space-y-3">${leftHtml}</div>
-                <div class="t-col-center">
-                    <div class="center-dot-user bg-white shadow-xs font-black text-slate-700">${avatarChar}</div>
-                    <div class="center-label bg-white/90 dark:bg-slate-800/90 shadow-2xs rounded-lg px-2 py-1 border border-slate-200 dark:border-slate-700">
-                        <div class="font-bold text-xs text-slate-800 dark:text-slate-200 truncate max-w-[120px]">${group.customer}</div>
-                        <div style="font-weight:bold; color:#f97316; font-size:10px;">${group.date.toLocaleDateString('vi-VN')}</div>
+                    <div class="flex items-center gap-3 shrink-0 justify-end" onclick="event.stopPropagation()">
+                        <div class="text-right">
+                            <div class="text-xs font-black text-slate-900">${order.totalQty} sản phẩm</div>
+                            <div class="text-[11px] font-mono font-bold text-cyan-700">${tlFormatCurrency(order.estimatedTotal)}</div>
+                        </div>
+                        <button type="button" onclick="openNewDetailModal('${safeIdAttr}')" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">
+                            Chi tiết
+                        </button>
+                        <button type="button" onclick="handleQuickPrintTimelineOrder('${safeIdAttr}')" class="px-3 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-700 hover:to-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs">
+                            <i class="fa-solid fa-print"></i> In phiếu
+                        </button>
                     </div>
-                </div>
-                <div class="t-col-right space-y-3">${rightHtml}</div>
-            </div>
-                        `;
-                        container.insertAdjacentHTML('beforeend', rowHtml);
-                    });
-                }
-                // --- 4. MỞ MODAL CHI TIẾT (LOGIC TỒN THỰC & FIFO) ---
+                </div>`;
+                        }).join('');
 
-                function openNewDetailModal(orderId) {
-                    // Sử dụng processedTimelineData (Dữ liệu đã tính toán FIFO ở bước trước)
-                    // Nếu chưa có processedTimelineData thì dùng newTimelineData làm fallback
-                    const sourceData = (typeof processedTimelineData !== 'undefined') ? processedTimelineData : newTimelineData;
-
-                    // 1. Tìm đơn hàng bằng ID chính xác
-                    let order = sourceData.find(o => o.id == orderId);
-
-                    // 2. Fallback: Nếu không tìm thấy, thử tìm bằng Index (nếu ID dạng ORD-timestamp-index)
-                    if (!order) {
-                        const parts = String(orderId).split('-');
-                        if (parts.length >= 3) {
-                            // Giả sử index là phần tử thứ 2 (ORD-index-timestamp) hoặc thứ 1 tùy cách bạn đặt ID
-                            // Thử tìm theo index trong mảng
-                            const possibleIdx = parseInt(parts[1]);
-                            if (sourceData[possibleIdx]) {
-                                order = sourceData[possibleIdx];
-                            }
-                        }
-                    }
-
-                    if (!order) {
-                        ui.alert("Lỗi: Không tìm thấy dữ liệu đơn hàng!\nVui lòng tải lại trang.");
+                        container.innerHTML = `<div class="space-y-3">${rowsHtml}</div>`;
                         return;
                     }
 
+                    // CHẾ ĐỘ LƯỢC ĐỒ TUYẾN GIAO ĐƯỜNG CONG ĐỎ (WINDING ROAD INFOGRAPHIC)
+                    const count = ordersToRender.length;
+                    const spacing = 270;
+                    const padX = 155;
+                    const stageWidth = Math.max(960, padX * 2 + Math.max(0, count - 1) * spacing);
+                    const stageHeight = 545;
+                    const roadCenterY = 272;
+                    const waveOffset = 44;
+
+                    const points = ordersToRender.map((order, idx) => {
+                        const x = count === 1 ? Math.round(stageWidth / 2) : (padX + idx * spacing);
+                        const isTop = idx % 2 === 0;
+                        const roadY = isTop ? (roadCenterY - waveOffset) : (roadCenterY + waveOffset);
+                        return { x, roadY, isTop, order, idx };
+                    });
+
+                    // Tạo đường dẫn SVG mượt đi qua từng mốc
+                    const roadCoords = [
+                        { x: 0, y: roadCenterY + 26 },
+                        ...points.map(p => ({ x: p.x, y: p.roadY })),
+                        { x: stageWidth, y: points[points.length - 1].isTop ? roadCenterY + 20 : roadCenterY - 20 }
+                    ];
+                    let roadPathD = `M ${roadCoords[0].x} ${roadCoords[0].y}`;
+                    for (let i = 1; i < roadCoords.length; i++) {
+                        const prev = roadCoords[i - 1];
+                        const curr = roadCoords[i];
+                        const midX = (prev.x + curr.x) / 2;
+                        roadPathD += ` C ${midX} ${prev.y}, ${midX} ${curr.y}, ${curr.x} ${curr.y}`;
+                    }
+
+                    const stemsSvg = points.map(p => {
+                        const stemTop = p.isTop ? 198 : p.roadY;
+                        const stemBottom = p.isTop ? p.roadY : 344;
+                        return `
+                <line x1="${p.x}" y1="${stemTop}" x2="${p.x}" y2="${stemBottom}" stroke="#C91E26" stroke-width="2" stroke-dasharray="5 4" />
+                <circle cx="${p.x}" cy="${p.roadY}" r="6" fill="#FFFFFF" stroke="#C91E26" stroke-width="3" />`;
+                    }).join('');
+
+                    const nodesHtml = points.map(p => {
+                        const order = p.order;
+                        const meta = tlOrderVisualMeta(order);
+                        const safeIdAttr = warehouseEscapeHtml(String(order.id));
+                        const medallionY = p.isTop ? 42 : 376;
+                        const cardTop = p.isTop ? 84 : 418;
+                        const itemsSnippet = (order.items || []).map(i => `${i.name} (${i.qty})`).slice(0, 2).join(', ');
+
+                        return `
+                <button type="button"
+                        class="tl-medallion-btn ${meta.statusKey}"
+                        style="left: ${p.x}px; top: ${medallionY}px;"
+                        onclick="openNewDetailModal('${safeIdAttr}')"
+                        title="Bấm xem số lượng &amp; in phiếu giao hàng đơn #${warehouseEscapeHtml(order.orderNumber)}">
+                    <i class="fa-solid ${meta.iconClass} text-xl"></i>
+                    <span class="tl-medallion-qty">${order.totalQty} SP</span>
+                </button>
+                <div class="tl-node-group" style="left: ${p.x}px; top: ${cardTop}px;">
+                    <div class="tl-node-card" onclick="openNewDetailModal('${safeIdAttr}')">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <span class="tl-step-badge">Đơn ${p.idx + 1} • ${warehouseEscapeHtml(order.displayDateStr)}</span>
+                            <button type="button"
+                                    onclick="event.stopPropagation(); handleQuickPrintTimelineOrder('${safeIdAttr}')"
+                                    class="w-6 h-6 rounded-md bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700 flex items-center justify-center transition cursor-pointer shrink-0"
+                                    title="In ngay phiếu giao hàng">
+                                <i class="fa-solid fa-print text-[11px]"></i>
+                            </button>
+                        </div>
+                        <div class="font-extrabold text-xs text-slate-900 truncate mt-1" title="${warehouseEscapeHtml(order.customer)}">
+                            ${warehouseEscapeHtml(order.customer || 'Khách hàng')}
+                        </div>
+                        <div class="flex items-center justify-between gap-1 mt-0.5 text-[10px] text-slate-500 font-mono">
+                            <span class="truncate">#${warehouseEscapeHtml(order.orderNumber)}</span>
+                            <span class="font-bold text-slate-700 shrink-0">${(order.items || []).length} món</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 truncate mt-1">${warehouseEscapeHtml(itemsSnippet || 'Hàng hóa / Combo')}</div>
+                        <div class="mt-1.5 flex items-center justify-between gap-1">
+                            <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${meta.badgeClass}">${warehouseEscapeHtml(meta.statusLabel)}</span>
+                            <span class="text-[10px] font-bold text-cyan-700">Xem SL &rarr;</span>
+                        </div>
+                    </div>
+                </div>`;
+                    }).join('');
+
+                    container.innerHTML = `
+        <div class="tl-road-viewport custom-scrollbar" id="tlRoadViewport">
+            <div class="tl-road-stage" style="width: ${stageWidth}px; height: ${stageHeight}px;">
+                <svg class="tl-road-svg" viewBox="0 0 ${stageWidth} ${stageHeight}" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="${roadPathD}" fill="none" stroke="rgba(15, 23, 42, 0.14)" stroke-width="38" stroke-linecap="round" transform="translate(0, 6)" />
+                    <path d="${roadPathD}" fill="none" stroke="#C91E26" stroke-width="32" stroke-linecap="round" />
+                    <path d="${roadPathD}" fill="none" stroke="rgba(255, 255, 255, 0.9)" stroke-width="2.5" stroke-dasharray="16 14" stroke-linecap="round" />
+                    ${stemsSvg}
+                </svg>
+                ${nodesHtml}
+            </div>
+        </div>`;
+                }
+
+                // --- 6. MODAL CHI TIẾT SỐ LƯỢNG ĐƠN HÀNG & TỒN THỰC ---
+                function openNewDetailModal(orderId) {
+                    const order = tlFindOrderById(orderId);
+                    if (!order) {
+                        if (typeof showToast === 'function') showToast('Không tìm thấy dữ liệu đơn hàng!', 'error');
+                        return;
+                    }
                     openNewDetailModal_Render(order);
                 }
 
-                // Hàm render nội dung modal (Hiển thị Tồn Thực & Trạng Thái)
                 function openNewDetailModal_Render(order) {
-                    // Lưu ID hiện tại để dùng cho các nút in/hoàn thành
-                    if (typeof currentOrderDetailId !== 'undefined') currentOrderDetailId = order.id;
+                    currentOrderDetailId = order.id;
 
-                    // Cập nhật Tiêu đề & Ngày tháng (Logic Mới)
-                    const custNameEl = document.getElementById('modal-customer-name');
-                    const dateTextEl = document.getElementById('modal-date-text');
-                    const dateInputEl = document.getElementById('modal-edit-date-input');
+                    const setText = (id, value) => {
+                        const el = document.getElementById(id);
+                        if (el) el.innerText = value;
+                    };
+
+                    setText('modal-order-code', `#${order.orderNumber || order.id}`);
+                    setText('modal-customer-name', order.customer || 'Khách hàng');
+                    setText('modal-phone-text', order.phone || 'Chưa cập nhật');
+                    setText('modal-branch-text', order.branch || order.festiveWarehouse || 'Mặc định');
+                    setText('modal-address-text', order.address || 'Chưa cập nhật địa chỉ giao');
+
+                    const notesRow = document.getElementById('modal-notes-row');
+                    const notesText = document.getElementById('modal-notes-text');
+                    if (notesRow && notesText) {
+                        if (order.notes) {
+                            notesText.innerText = order.notes;
+                            notesRow.classList.remove('hidden');
+                        } else {
+                            notesRow.classList.add('hidden');
+                        }
+                    }
+
                     const dateDisplayArea = document.getElementById('date-display-area');
                     const dateEditArea = document.getElementById('date-edit-area');
-
-                    // Reset trạng thái hiển thị (ẩn edit, hiện display)
                     if (dateDisplayArea) dateDisplayArea.classList.remove('hidden');
                     if (dateEditArea) dateEditArea.classList.add('hidden');
 
-                    // Điền dữ liệu
-                    if (custNameEl) custNameEl.innerText = order.customer;
+                    const shiftSuffix = order.deliveryShift ? ` (${order.deliveryShift})` : '';
+                    setText('modal-date-text', (order.displayDateStr || tlFormatDateVn(order.deliveryDate || order.date)) + shiftSuffix);
 
-                    // Xử lý ngày hiển thị
-                    const dObj = new Date(order.deliveryDate || order.date);
-                    const dStr = dObj.toLocaleDateString('vi-VN');
-                    if (dateTextEl) dateTextEl.innerText = dStr;
-
-                    // Xử lý input ngày (Format YYYY-MM-DD cho input type=date)
+                    const dateInputEl = document.getElementById('modal-edit-date-input');
                     if (dateInputEl) {
-                        const yyyy = dObj.getFullYear();
-                        const mm = String(dObj.getMonth() + 1).padStart(2, '0');
-                        const dd = String(dObj.getDate()).padStart(2, '0');
-                        dateInputEl.value = `${yyyy}-${mm}-${dd}`;
+                        dateInputEl.value = order.displayDateIso || tlFormatDateIso(order.deliveryDate || order.date);
                     }
 
-                    // Cập nhật Nút Hoàn Thành (Ẩn nếu đã xong)
-                    const btnComplete = document.querySelector('#detail-modal-new button[onclick="handleCompleteOrderNew()"]');
+                    const items = Array.isArray(order.items) ? order.items : [];
+                    setText('modal-item-count', `${items.length} món`);
+                    setText('modal-total-qty', `${order.totalQty || 0} sản phẩm`);
+                    setText('modal-total-amount', tlFormatCurrency(order.estimatedTotal || 0));
+
+                    const stockSummaryEl = document.getElementById('modal-stock-summary');
+                    if (stockSummaryEl) {
+                        if (order.status === 'DONE') {
+                            stockSummaryEl.innerText = 'Đã giao xong';
+                            stockSummaryEl.className = 'text-sm font-black text-slate-600 mt-0.5';
+                        } else if (order.status === 'missing') {
+                            stockSummaryEl.innerText = `Thiếu ${order.missingCount} món`;
+                            stockSummaryEl.className = 'text-sm font-black text-rose-700 mt-0.5';
+                        } else {
+                            stockSummaryEl.innerText = 'Đủ hàng giao';
+                            stockSummaryEl.className = 'text-sm font-black text-emerald-700 mt-0.5';
+                        }
+                    }
+
+                    const btnComplete = document.getElementById('btnTlCompleteOrder');
                     if (btnComplete) {
                         if (order.status === 'DONE') {
                             btnComplete.classList.add('hidden');
@@ -3322,179 +3743,202 @@
                         }
                     }
 
-                    // Cập nhật Nút In
-                    const btnPrint = document.querySelector('#detail-modal-new button[onclick="handlePrintDelivery()"]');
-                    if (btnPrint) btnPrint.setAttribute('data-order-id', order.id);
-
-                    // --- VẼ DANH SÁCH HÀNG HÓA ---
                     const listContainer = document.getElementById('modal-items-list-new');
-                    listContainer.innerHTML = '';
-
-                    order.items.forEach(item => {
-                        // Lấy số liệu đã tính toán từ processAndRenderTimeline
-                        // stockAtMoment: Tồn thực tế tại thời điểm đơn hàng này được xử lý
-                        let stockDisplay = item.stockAtMoment;
-
-                        // Tinh chỉnh hiển thị
-                        if (typeof stockDisplay === 'undefined') stockDisplay = 0;
-                        if (stockDisplay < 0) stockDisplay = 0; // Không hiện số âm
-
-                        let statusHtml = '';
-                        let stockColorClass = 'text-blue-600'; // Màu mặc định (Đủ hàng)
-
-                        // Logic trạng thái
-                        if (order.status === 'DONE') {
-                            statusHtml = `<span class="text-green-600 font-bold text-[10px]"><i class="fa-solid fa-check"></i> Đã xong</span>`;
-                            stockColorClass = 'text-gray-400';
-                            stockDisplay = '-';
+                    if (listContainer) {
+                        if (items.length === 0) {
+                            listContainer.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-400 italic">Đơn hàng chưa có chi tiết sản phẩm.</td></tr>';
+                        } else {
+                            listContainer.innerHTML = items.map((item, idx) => {
+                                let stockDisplay = typeof item.stockAtMoment === 'number' ? Math.max(0, item.stockAtMoment) : 0;
+                                let statusBadge = `<span class="text-emerald-700 font-bold text-[10px]">Đủ hàng (Tồn ${stockDisplay})</span>`;
+                                if (order.status === 'DONE') {
+                                    statusBadge = `<span class="text-slate-500 font-bold text-[10px]">Đã hoàn tất</span>`;
+                                } else if (!item.isEnough) {
+                                    const missing = (item.stockAtMoment > 0) ? (item.qty - item.stockAtMoment) : item.qty;
+                                    statusBadge = `<span class="text-rose-600 font-bold text-[10px]">Thiếu ${missing} (Tồn ${stockDisplay})</span>`;
+                                }
+                                return `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-2.5 px-2 text-center text-slate-400 font-mono">${idx + 1}</td>
+                    <td class="py-2.5 px-2">
+                        <div class="font-bold text-slate-800">${warehouseEscapeHtml(item.name || 'Sản phẩm')}</div>
+                        <div class="text-[10px] text-slate-400 font-mono">${warehouseEscapeHtml(item.code || '')}</div>
+                    </td>
+                    <td class="py-2.5 px-2 text-center text-slate-600">${warehouseEscapeHtml(item.unit || 'Pcs')}</td>
+                    <td class="py-2.5 px-2 text-center">
+                        <span class="inline-block font-black text-red-700 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-lg">${item.qty || 0}</span>
+                    </td>
+                    <td class="py-2.5 px-2 text-right font-mono text-slate-700">${tlFormatCurrency(item.unitPrice || 0)}</td>
+                    <td class="py-2.5 px-2 text-right font-mono font-bold text-slate-900">${tlFormatCurrency(item.totalAmount || 0)}</td>
+                    <td class="py-2.5 px-2 text-right">${statusBadge}</td>
+                </tr>`;
+                            }).join('');
                         }
-                        else if (item.isEnough) {
-                            statusHtml = `<span class="text-green-600 font-bold text-[10px]">Đủ hàng</span>`;
-                            stockColorClass = 'text-blue-600 font-bold';
-                        }
-                        else {
-                            // Tính số lượng thiếu
-                            // Nếu Tồn tại thời điểm đó <= 0 thì thiếu toàn bộ số lượng đặt
-                            let missing = (item.stockAtMoment > 0) ? (item.qty - item.stockAtMoment) : item.qty;
+                    }
 
-                            statusHtml = `<span class="text-red-500 font-bold text-[10px]">Thiếu ${missing}</span>`;
-                            stockColorClass = 'text-red-500 font-bold';
-                        }
-
-                        const html = `
-        <div class="grid grid-cols-12 gap-2 border-b border-gray-50 pb-2 last:border-0 items-center">
-            <div class="col-span-7">
-                <div class="text-xs font-bold text-gray-800 line-clamp-2">${item.name}</div>
-                <div class="text-[10px] text-gray-400 font-mono mt-0.5">${item.code || ''}</div>
-            </div>
-
-            <div class="col-span-2 text-center">
-                <span class="font-bold text-gray-800 text-sm bg-gray-100 px-2 py-1 rounded border border-gray-200">${item.qty}</span>
-            </div>
-
-            <div class="col-span-3 text-right flex flex-col items-end justify-center">
-                <div class="${stockColorClass} text-sm">${stockDisplay}</div>
-                <div>${statusHtml}</div>
-            </div>
-        </div>
-        `;
-                        listContainer.insertAdjacentHTML('beforeend', html);
-                    });
-
-                    document.getElementById('detail-modal-new').classList.remove('hidden');
+                    const modalEl = document.getElementById('detail-modal-new');
+                    if (modalEl) {
+                        modalEl.style.zIndex = '100280';
+                        modalEl.classList.remove('hidden');
+                    }
                 }
 
                 function toggleDateEdit() {
                     const display = document.getElementById('date-display-area');
                     const edit = document.getElementById('date-edit-area');
                     if (display && edit) {
-                        if (edit.classList.contains('hidden')) {
-                            edit.classList.remove('hidden');
-                            display.classList.add('hidden');
-                        } else {
-                            edit.classList.add('hidden');
-                            display.classList.remove('hidden');
-                        }
+                        const isHidden = edit.classList.contains('hidden');
+                        edit.classList.toggle('hidden', !isHidden);
+                        display.classList.toggle('hidden', isHidden);
                     }
                 }
 
                 function saveOrderDateChange() {
                     const newDate = document.getElementById('modal-edit-date-input').value;
-                    if (!newDate) return showToast("Vui lòng chọn ngày mới!", "warning");
+                    if (!newDate) return showToast('Vui lòng chọn ngày giao mới!', 'warning');
 
-                    const order = newTimelineData.find(o => o.id == currentOrderDetailId);
-                    if (!order) return showToast("Không tìm thấy thông tin đơn hàng!", "error");
-
-                    if (!confirm(`Đổi ngày giao hàng sang ${new Date(newDate).toLocaleDateString('vi-VN')}?`)) return;
-
-                    const btn = event.target;
-                    const oldText = btn.innerText;
-                    btn.innerText = '...';
-                    btn.disabled = true;
+                    const order = tlFindOrderById(currentOrderDetailId);
+                    if (!order) return showToast('Không tìm thấy thông tin đơn hàng!', 'error');
+                    if (!confirm(`Đổi ngày giao hàng đơn #${order.orderNumber} sang ${tlFormatDateVn(newDate)}?`)) return;
 
                     const token = sessionStorage.getItem('purchaseSession');
-                    const storeCode = order.store || order.branch || window.currentSelectedBranch || '';
+                    const storeCode = order.festiveWarehouse || order.store || order.branch || window.currentSelectedBranch || '';
                     if (!token || !storeCode) {
-                        btn.innerText = oldText;
-                        btn.disabled = false;
                         return showToast('Cần phiên đăng nhập và chi nhánh hợp lệ; ngày giao chưa được cập nhật.', 'error');
                     }
-                    const payload = { id: order.id, customer: order.customer, oldDate: order.date, newDate: newDate, storeCode: storeCode };
 
-                    google.script.run.withSuccessHandler(res => {
-                        btn.innerText = oldText;
-                        btn.disabled = false;
+                    const onSuccess = res => {
                         if (res && res.success) {
-                            showToast("✅ Đã cập nhật ngày giao hàng!", "success");
-                            toggleDateEdit();
-                            loadTimelineDataNew();
+                            showToast('Đã cập nhật ngày giao hàng thành công!', 'success');
                             closeNewDetailModal();
+                            loadTimelineDataNew();
                         } else {
-                            showToast("❌ Lỗi: " + (res ? res.error : "Unknown"), "error");
+                            showToast('Lỗi cập nhật ngày giao: ' + (res && (res.message || res.error) || 'Không rõ'), 'error');
                         }
-                    }).withFailureHandler(err => {
-                        btn.innerText = oldText;
-                        btn.disabled = false;
-                        showToast("❌ Lỗi kết nối: " + err.message, "error");
-                    }).updateOrderDeliveryDate(token, payload);
+                    };
+                    const onFailure = err => showToast('Lỗi kết nối: ' + (err && err.message || err), 'error');
+
+                    if (order.source === 'festive') {
+                        google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).updateFestiveOrderDelivery(token, {
+                            orderNumber: order.orderNumber,
+                            action: 'RESCHEDULE',
+                            deliveryDate: newDate,
+                            festiveWarehouse: order.festiveWarehouse || storeCode
+                        });
+                    } else {
+                        google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).updateOrderDeliveryDate(token, {
+                            id: order.id,
+                            customer: order.customer,
+                            oldDate: order.date,
+                            newDate,
+                            storeCode
+                        });
+                    }
                 }
 
                 function closeNewDetailModal() {
-                    document.getElementById('detail-modal-new').classList.add('hidden');
+                    const el = document.getElementById('detail-modal-new');
+                    if (el) el.classList.add('hidden');
                 }
 
                 function closeNewTimeline() {
+                    const restoreHub = timelineOpenedFromDashboardHub;
+                    timelineOpenedFromDashboardHub = false;
+                    removeElementById('detail-modal-new');
                     removeElementById('timeline-overlay');
+                    if (timelineEscListener && typeof document.removeEventListener === 'function') {
+                        document.removeEventListener('keydown', timelineEscListener);
+                        timelineEscListener = null;
+                    }
+                    if (document.body) document.body.classList.remove('in-fullscreen-erp-modal');
+                    if (restoreHub) {
+                        const quotationWorkspace = document.getElementById('posMainWorkspace');
+                        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+                        const hub = document.getElementById('dashboardHubLayer');
+                        if (hub && hub.style.display === 'none') {
+                            if (typeof window.openDashboardHub === 'function') {
+                                window.openDashboardHub();
+                            } else {
+                                hub.style.display = 'flex';
+                            }
+                        }
+                    }
                 }
 
-                // 5. CÁC HÀM XỬ LÝ (IN ẤN, HOÀN THÀNH)
-                function handlePrintDelivery() {
-                    // Tìm index thật trong mảng để dùng lại hàm cũ (createAutoDeliveryNote)
-                    // Lưu ý: createAutoDeliveryNote trong code cũ của bạn dùng biến globalTimelineData
-                    // Ta cần giả lập biến đó
-                    globalTimelineData = { orders: newTimelineData, stock: {} };
+                // 7. MỞ & FILL ĐẦY ĐỦ PHIẾU GIAO HÀNG SẴN SÀNG IN
+                function handleQuickPrintTimelineOrder(orderId) {
+                    const order = tlFindOrderById(orderId);
+                    if (!order) {
+                        return showToast('Không tìm thấy thông tin đơn hàng để lập phiếu giao!', 'error');
+                    }
+                    currentOrderDetailId = order.id;
+                    if (typeof createAutoDeliveryNote === 'function') {
+                        createAutoDeliveryNote(order);
+                    } else if (typeof ui !== 'undefined' && ui.alert) {
+                        ui.alert('Lỗi: Không tìm thấy hàm tạo phiếu giao hàng.');
+                    }
+                }
 
-                    const idx = newTimelineData.findIndex(o => o.id == currentOrderDetailId);
-                    if (idx !== -1) {
-                        if (typeof createAutoDeliveryNote === 'function') {
-                            createAutoDeliveryNote(idx);
-                            closeNewDetailModal();
-                        } else {
-                            ui.alert("Lỗi: Không tìm thấy hàm tạo phiếu giao hàng cũ.");
-                        }
+                function handlePrintDelivery() {
+                    const order = tlFindOrderById(currentOrderDetailId);
+                    if (!order) {
+                        return showToast('Không tìm thấy thông tin đơn hàng để lập phiếu giao!', 'error');
+                    }
+                    if (typeof createAutoDeliveryNote === 'function') {
+                        createAutoDeliveryNote(order);
+                    } else if (typeof ui !== 'undefined' && ui.alert) {
+                        ui.alert('Lỗi: Không tìm thấy hàm tạo phiếu giao hàng.');
                     }
                 }
 
                 function handleCompleteOrderNew() {
-                    if (!confirm("Xác nhận hoàn thành đơn hàng này?")) return;
-
-                    const order = newTimelineData.find(o => o.id == currentOrderDetailId);
+                    const order = tlFindOrderById(currentOrderDetailId);
                     if (!order) return;
+                    if (!confirm(`Xác nhận hoàn tất giao đơn hàng #${order.orderNumber}?`)) return;
 
-                    // UI Feedback
-                    const btn = event.target;
-                    const oldText = btn.innerText;
-                    btn.innerText = '...';
-                    btn.disabled = true;
+                    const btn = document.getElementById('btnTlCompleteOrder');
+                    const oldHtml = btn ? btn.innerHTML : '';
+                    if (btn) {
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang lưu...';
+                        btn.disabled = true;
+                    }
 
-                    const payload = {
-                        customer: order.customer,
-                        date: order.date,
-                        branch: order.branch,
-                        status: 'DONE'
-                    };
-
-                    google.script.run.withSuccessHandler(res => {
-                        if (res.success) {
-                            showToast("Đã hoàn thành đơn hàng!", "success");
+                    const token = sessionStorage.getItem('purchaseSession');
+                    const onDone = res => {
+                        if (btn) {
+                            btn.innerHTML = oldHtml;
+                            btn.disabled = false;
+                        }
+                        if (res && res.success) {
+                            showToast('Đã xác nhận hoàn tất đơn hàng!', 'success');
                             closeNewDetailModal();
                             loadTimelineDataNew();
                         } else {
-                            ui.alert("Lỗi: " + res.error);
-                            btn.innerText = oldText;
+                            showToast('Lỗi: ' + (res && (res.message || res.error) || 'Không thể hoàn tất'), 'error');
+                        }
+                    };
+                    const onFail = err => {
+                        if (btn) {
+                            btn.innerHTML = oldHtml;
                             btn.disabled = false;
                         }
-                    }).updateOrderStatus(sessionStorage.getItem('purchaseSession'), payload);
+                        showToast('Lỗi kết nối: ' + (err && err.message || err), 'error');
+                    };
+
+                    if (order.source === 'festive') {
+                        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).updateFestiveOrderDelivery(token, {
+                            orderNumber: order.orderNumber,
+                            action: 'COMPLETE',
+                            festiveWarehouse: order.festiveWarehouse || order.branch
+                        });
+                    } else {
+                        google.script.run.withSuccessHandler(onDone).withFailureHandler(onFail).updateOrderStatus(token, {
+                            customer: order.customer,
+                            date: order.date,
+                            branch: order.branch,
+                            status: 'DONE'
+                        });
+                    }
                 }
 
 

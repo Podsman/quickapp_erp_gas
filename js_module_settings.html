@@ -1062,14 +1062,23 @@
                 const LOGO_URL = ['https:', '', 'res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png'].join('/');
                 let dnItems = [];
                 let festiveDeliveryWarehouseScope = '';
+                let deliveryOpenedFromDashboardHub = false;
 
                 window.closeDeliveryModal = function() {
                     const restoreFestiveWorkspace = Boolean(festiveDeliveryWarehouseScope);
+                    const restoreDashboardHub = deliveryOpenedFromDashboardHub;
                     const modal = document.getElementById('deliveryModal');
                     if (modal) modal.style.display = 'none';
                     festiveDeliveryWarehouseScope = '';
+                    deliveryOpenedFromDashboardHub = false;
                     if (restoreFestiveWorkspace && typeof window.returnToFestiveWarehouseWorkspace === 'function') {
                         window.returnToFestiveWarehouseWorkspace();
+                    } else if (restoreDashboardHub) {
+                        const quotationWorkspace = document.getElementById('posMainWorkspace');
+                        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+                        if (typeof window.openDashboardHub === 'function') {
+                            window.openDashboardHub();
+                        }
                     }
                     if (window.SequentialModalManager) {
                         window.SequentialModalManager.notifyClosed('deliveryModal');
@@ -1080,11 +1089,20 @@
                 // 1. Open Delivery Modal
                 function openDeliveryModal(festiveWarehouseCode) {
                     festiveDeliveryWarehouseScope = String(festiveWarehouseCode || '').trim().toUpperCase();
-                    if (typeof window.closeDashboardHub === 'function') window.closeDashboardHub();
+                    const tlOverlay = document.getElementById('timeline-overlay');
+                    const isTimelineOpen = Boolean(tlOverlay && tlOverlay.style && tlOverlay.style.display && tlOverlay.style.display !== 'none');
+                    const hub = document.getElementById('dashboardHubLayer');
+                    deliveryOpenedFromDashboardHub = Boolean(!festiveDeliveryWarehouseScope && !isTimelineOpen && hub && hub.style.display !== 'none');
+                    if (!isTimelineOpen && typeof window.closeDashboardHub === 'function') window.closeDashboardHub();
+                    if (deliveryOpenedFromDashboardHub || festiveDeliveryWarehouseScope) {
+                        const quotationWorkspace = document.getElementById('posMainWorkspace');
+                        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+                    }
                     closeExportModal();
                     const modal = document.getElementById('deliveryModal');
                     if (!modal) return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_html_modal') : 'Lỗi HTML Modal!', 'error');
 
+                    modal.style.zIndex = '100300';
                     modal.style.display = 'flex';
 
                     // Auto-fill Customer Info
@@ -1437,16 +1455,21 @@
                         tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400 italic">Chưa có dòng hàng nào. Bấm "+ Thêm Dòng Hàng" để nhập.</td></tr>';
                         return;
                     }
+                    const escAttr = val => String(val == null ? '' : val)
+                        .replace(/&/g, '&amp;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;');
                     dnItems.forEach((item, index) => {
                         const tr = document.createElement('tr');
                         tr.className = "hover:bg-slate-50/80 border-b border-slate-100 transition-colors";
                         tr.innerHTML = `
               <td class="p-2 text-center text-slate-400 font-mono text-xs">${index + 1}</td>
-              <td class="p-1.5"><input type="text" value="${item.code || ''}" placeholder="SKU/Mã" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="onDnItemCodeChange(${index}, this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onDnItemCodeChange(${index}, this.value);}"></td>
-              <td class="p-1.5"><input type="text" value="${item.name || ''}" placeholder="Tên sản phẩm / Giỏ quà" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-bold text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'name', this.value)"></td>
-              <td class="p-1.5"><input type="text" value="${item.unit || ''}" placeholder="ĐVT" class="w-full px-1.5 py-1 bg-slate-50 border border-slate-200 rounded text-center text-slate-700 text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'unit', this.value)"></td>
-              <td class="p-1.5"><input type="number" min="1" value="${item.qty}" class="w-full px-1.5 py-1 bg-cyan-50/60 border border-cyan-200 rounded text-center text-cyan-900 font-black text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'qty', this.value)"></td>
-              <td class="p-1.5"><input type="text" value="${formatCurrency(item.price)}" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-right text-slate-700 font-mono font-semibold text-xs focus:bg-white focus:border-cyan-500 outline-none" onkeyup="handleTableMoneyInput(this, ${index}, 'price')"></td>
+              <td class="p-1.5"><input type="text" value="${escAttr(item.code || '')}" placeholder="SKU/Mã" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="onDnItemCodeChange(${index}, this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onDnItemCodeChange(${index}, this.value);}"></td>
+              <td class="p-1.5"><input type="text" value="${escAttr(item.name || '')}" placeholder="Tên sản phẩm / Giỏ quà" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 font-bold text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'name', this.value)"></td>
+              <td class="p-1.5"><input type="text" value="${escAttr(item.unit || '')}" placeholder="ĐVT" class="w-full px-1.5 py-1 bg-slate-50 border border-slate-200 rounded text-center text-slate-700 text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'unit', this.value)"></td>
+              <td class="p-1.5"><input type="number" min="1" value="${escAttr(item.qty)}" class="w-full px-1.5 py-1 bg-cyan-50/60 border border-cyan-200 rounded text-center text-cyan-900 font-black text-xs focus:bg-white focus:border-cyan-500 outline-none" onchange="updateDnItem(${index}, 'qty', this.value)"></td>
+              <td class="p-1.5"><input type="text" value="${escAttr(formatCurrency(item.price))}" class="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-right text-slate-700 font-mono font-semibold text-xs focus:bg-white focus:border-cyan-500 outline-none" onkeyup="handleTableMoneyInput(this, ${index}, 'price')"></td>
               <td class="p-2 text-right font-black text-cyan-700 font-mono text-xs">${formatCurrency(item.total)}</td>
               <td class="p-1.5 text-center"><button type="button" onclick="removeDnRow(${index})" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center mx-auto transition cursor-pointer" title="Xóa dòng này"><i class="fa-solid fa-trash-can text-xs"></i></button></td>
           `;

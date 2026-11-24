@@ -143,3 +143,223 @@ test('delivery note inherits the selected order basket without substituting samp
     assert.equal(rendered.table, 1);
     assert.equal(rendered.totals, 1);
 });
+
+test('delivery timeline UI renders winding road diagram, date range filter, order detail modal, and ready-to-print delivery note pre-fill', () => {
+    const cssWh = fs.readFileSync(path.join(__dirname, '..', 'css_warehouse.html'), 'utf8');
+    const jsWh = fs.readFileSync(path.join(__dirname, '..', 'js_module_warehouse.html'), 'utf8');
+    const jsDelivery = fs.readFileSync(path.join(__dirname, '..', 'js_module_delivery.html'), 'utf8');
+    const modalDelivery = fs.readFileSync(path.join(__dirname, '..', 'modal_delivery.html'), 'utf8');
+
+    assert.match(cssWh, /#timeline-overlay\s*\{[\s\S]*z-index:\s*100260/);
+    assert.match(cssWh, /#detail-modal-new\s*\{[\s\S]*z-index:\s*100280/);
+    assert.match(modalDelivery, /id="deliveryModal"[^>]*z-index:\s*100300/);
+
+    assert.ok(jsWh.includes('id="timelineDateFrom"'));
+    assert.ok(jsWh.includes('id="timelineDateTo"'));
+    assert.ok(jsWh.includes('id="timelineSearchInput"'));
+    assert.ok(jsWh.includes('tl-road-svg'));
+    assert.ok(jsWh.includes('tl-medallion-btn'));
+    assert.ok(jsWh.includes('getFestiveOrders'));
+
+    // Verify createAutoDeliveryNote fills customer, contact, address, order ref, items, and reveals btnSavePrintDelivery
+    const elements = new Map();
+    const el = id => {
+        if (!elements.has(id)) {
+            elements.set(id, { id, value: '', innerText: '', checked: false, style: {} });
+        }
+        return elements.get(id);
+    };
+    const deliveryCtx = {
+        console,
+        Date,
+        Math,
+        Number,
+        String,
+        Array,
+        JSON,
+        tableData: [],
+        dnItems: [],
+        newTimelineData: [{
+            id: 'DH-TL-1',
+            orderNumber: 'DH-TL-1',
+            customer: 'Cong ty ABC',
+            phone: '0912345678',
+            address: '100 Nguyen Hue, Q1',
+            deliverer: 'Nguyen Van Xe',
+            deliveryDate: '2026-12-20',
+            deposit: 500000,
+            taxCode: '0312345678',
+            festiveWarehouse: 'HAN_FESTIVE',
+            items: [
+                { code: 'SKU-A', name: 'Hop qua Tet 1', unit: 'Hop', qty: 3, unitPrice: 200000, totalAmount: 600000 }
+            ]
+        }],
+        processedTimelineData: [],
+        document: { getElementById: el },
+        toggleDnCompany() {},
+        renderDnTable() { el('_rendered').value = '1'; },
+        updateDnTotals() { el('_totals').value = '1'; },
+        openDeliveryModal(wh) { el('_openedWh').value = wh; },
+        closeNewDetailModal() {},
+        removeElementById() {},
+        showToast() {}
+    };
+    deliveryCtx.window = deliveryCtx;
+    vm.createContext(deliveryCtx);
+    const script = jsDelivery.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
+    assert.ok(script);
+    vm.runInContext(script[1], deliveryCtx);
+
+    deliveryCtx.createAutoDeliveryNote(0);
+    assert.equal(el('_openedWh').value, 'HAN_FESTIVE');
+    assert.equal(el('dnCustName').value, 'Cong ty ABC');
+    assert.equal(el('dnContact').value, '0912345678');
+    assert.equal(el('dnAddress').value, '100 Nguyen Hue, Q1');
+    assert.equal(el('dnDeliverer').value, 'Nguyen Van Xe');
+    assert.equal(el('dnPoRef').value, 'DH-TL-1');
+    assert.equal(el('dnPayDate').value, '2026-12-20');
+    assert.equal(el('chkCompany').checked, true);
+    assert.equal(el('dnTax').value, '0312345678');
+    assert.equal(el('btnSavePrintDelivery').style.display, 'inline-flex');
+    assert.equal(deliveryCtx.dnItems.length, 1);
+    assert.equal(deliveryCtx.dnItems[0].qty, 3);
+    assert.equal(deliveryCtx.dnItems[0].total, 600000);
+});
+
+test('quotation workspace stays hidden when opening or closing Timeline and Delivery Note', () => {
+    const viewPosHtml = fs.readFileSync(path.join(__dirname, '..', 'view_pos.html'), 'utf8');
+    assert.match(viewPosHtml, /<div id="posMainWorkspace"[^>]*style="display:\s*none;"/);
+
+    const jsWh = fs.readFileSync(path.join(__dirname, '..', 'js_module_warehouse.html'), 'utf8');
+    const jsSettings = fs.readFileSync(path.join(__dirname, '..', 'js_module_settings.html'), 'utf8');
+
+    // Verify Timeline open/close preserves Dashboard Hub & never reveals posMainWorkspace
+    const whOpenMatch = jsWh.match(/function openTimelineDashboard\(\) \{[\s\S]*?\n                \}/);
+    const whCloseMatch = jsWh.match(/function closeNewTimeline\(\) \{[\s\S]*?\n                \}/);
+    assert.ok(whOpenMatch && whCloseMatch, 'Timeline open and close functions should exist');
+    assert.doesNotMatch(whOpenMatch[0], /closeDashboardHub/);
+
+    const tlBodyClasses = new Set();
+    const tlEls = {
+        dashboardHubLayer: { style: { display: 'flex' } },
+        posMainWorkspace: { style: { display: 'none' } },
+        assistiveMenu: { classList: { add() {} } }
+    };
+    let hubCloseCalls = 0;
+    let hubOpenCalls = 0;
+    const tlCtx = {
+        console,
+        document: {
+            body: {
+                classList: {
+                    add: c => tlBodyClasses.add(c),
+                    remove: c => tlBodyClasses.delete(c)
+                },
+                insertAdjacentHTML(_pos, html) {
+                    if (html.includes('id="timeline-overlay"')) {
+                        tlEls['timeline-overlay'] = { style: { display: 'block' }, remove() { delete tlEls['timeline-overlay']; } };
+                    }
+                    if (html.includes('id="detail-modal-new"')) {
+                        tlEls['detail-modal-new'] = { classList: { add() {}, remove() {} }, remove() { delete tlEls['detail-modal-new']; } };
+                    }
+                }
+            },
+            getElementById: id => tlEls[id] || null,
+            addEventListener() {},
+            removeEventListener() {}
+        },
+        window: null,
+        closeDashboardHub() {
+            hubCloseCalls += 1;
+            tlEls.dashboardHubLayer.style.display = 'none';
+        },
+        openDashboardHub() {
+            hubOpenCalls += 1;
+            tlEls.dashboardHubLayer.style.display = 'flex';
+        },
+        removeElementById(id) { delete tlEls[id]; },
+        loadTimelineDataNew() {}
+    };
+    tlCtx.window = tlCtx;
+    vm.createContext(tlCtx);
+    vm.runInContext(`
+        let currentTimelineStatusFilter = 'ALL';
+        let currentTimelineDatePreset = 'ALL';
+        let timelineEscListener = null;
+        let timelineOpenedFromDashboardHub = false;
+        ${whOpenMatch[0]}
+        ${whCloseMatch[0]}
+    `, tlCtx);
+
+    tlCtx.openTimelineDashboard();
+    assert.equal(hubCloseCalls, 0);
+    assert.equal(tlEls.posMainWorkspace.style.display, 'none');
+    assert.ok(tlEls['timeline-overlay']);
+    assert.equal(tlBodyClasses.has('in-fullscreen-erp-modal'), true);
+
+    // Simulate Hub accidentally hidden before Timeline closes -> closeNewTimeline restores Hub and keeps posMainWorkspace hidden
+    tlEls.dashboardHubLayer.style.display = 'none';
+    tlCtx.closeNewTimeline();
+    assert.equal(hubOpenCalls, 1);
+    assert.equal(tlEls.dashboardHubLayer.style.display, 'flex');
+    assert.equal(tlEls.posMainWorkspace.style.display, 'none');
+    assert.equal(tlBodyClasses.has('in-fullscreen-erp-modal'), false);
+
+    // Verify Delivery Note open/close behavior from Dashboard Hub vs from Timeline
+    const dnMatch = jsSettings.match(/let dnItems = \[\];[\s\S]*?closeExportModal\(\);/);
+    assert.ok(dnMatch, 'Delivery modal open/close section should exist');
+    const dnEls = {
+        dashboardHubLayer: { style: { display: 'flex' } },
+        posMainWorkspace: { style: { display: 'none' } },
+        deliveryModal: { style: { display: 'none', zIndex: '' } },
+        dnCustName: { value: '' },
+        dnContact: { value: '' },
+        dnPayDate: { valueAsDate: null },
+        dnShipping: { value: '' },
+        dnDeposit: { value: '' },
+        dnDiscountPercent: { value: '' },
+        dnManAmount: { value: '' },
+        chkCompany: { checked: false },
+        btnSavePrintDelivery: { style: {}, disabled: false, innerHTML: '', classList: { remove() {} } },
+        btnSaveDelivery: { disabled: false, innerHTML: '', classList: { remove() {} } }
+    };
+    let dnHubCloseCalls = 0;
+    let dnHubOpenCalls = 0;
+    const dnCtx = {
+        console,
+        Date,
+        String,
+        Boolean,
+        document: { getElementById: id => dnEls[id] || null },
+        window: null,
+        closeDashboardHub() {
+            dnHubCloseCalls += 1;
+            dnEls.dashboardHubLayer.style.display = 'none';
+        },
+        openDashboardHub() {
+            dnHubOpenCalls += 1;
+            dnEls.dashboardHubLayer.style.display = 'flex';
+        },
+        closeExportModal() {},
+        toggleDnCompany() {},
+        SequentialModalManager: { notifyClosed() {} }
+    };
+    dnCtx.window = dnCtx;
+    vm.createContext(dnCtx);
+    vm.runInContext(`${dnMatch[0]}\n}`, dnCtx);
+
+    // Case 1: Opened directly from Dashboard Hub -> closes Hub, keeps posMainWorkspace hidden, restores Hub on close
+    dnCtx.openDeliveryModal();
+    assert.equal(dnHubCloseCalls, 1);
+    assert.equal(dnEls.posMainWorkspace.style.display, 'none');
+    dnCtx.closeDeliveryModal();
+    assert.equal(dnHubOpenCalls, 1);
+    assert.equal(dnEls.posMainWorkspace.style.display, 'none');
+
+    // Case 2: Opened while Timeline overlay is open -> does NOT call closeDashboardHub()
+    dnEls['timeline-overlay'] = { style: { display: 'block' } };
+    dnCtx.openDeliveryModal();
+    assert.equal(dnHubCloseCalls, 1);
+    dnCtx.closeDeliveryModal();
+    assert.equal(dnHubOpenCalls, 1);
+});

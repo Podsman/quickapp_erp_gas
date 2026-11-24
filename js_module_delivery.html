@@ -197,74 +197,164 @@
 
 
 // --- PHẦN 2: DELIVERY NOTE TỪ TIMELINE & XỬ LÝ GIAO HÀNG ---
-                // --- 4. TỰ ĐỘNG TẠO DELIVERY NOTE TỪ TIMELINE (FIX LỖI GIÁ 0đ) ---
-                function createAutoDeliveryNote(index) {
-                    // Lưu ý: Hàm này dùng index của mảng newTimelineData
-                    if (!newTimelineData || !newTimelineData[index]) return;
-                    const order = newTimelineData[index];
+                function normalizeDeliveryIsoDate(raw) {
+                    if (!raw) return '';
+                    if (raw instanceof Date && !isNaN(raw.getTime())) {
+                        return raw.toISOString().slice(0, 10);
+                    }
+                    const s = String(raw).trim();
+                    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+                    const vn = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                    if (vn) return `${vn[3]}-${vn[2].padStart(2, '0')}-${vn[1].padStart(2, '0')}`;
+                    const d = new Date(s);
+                    return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+                }
 
-                    // Lấy khu vực hiện tại (HN/HCM) để lấy giá đúng
-                    const currentLocation = document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : 'HN';
+                // --- 4. TỰ ĐỘNG TẠO & FILL ĐẦY ĐỦ DELIVERY NOTE TỪ TIMELINE ---
+                function createAutoDeliveryNote(orderOrIndex) {
+                    let order = null;
+                    if (orderOrIndex && typeof orderOrIndex === 'object') {
+                        order = orderOrIndex;
+                    } else if (typeof orderOrIndex === 'number' || /^\d+$/.test(String(orderOrIndex || ''))) {
+                        const idx = Number(orderOrIndex);
+                        const src = (typeof processedTimelineData !== 'undefined' && Array.isArray(processedTimelineData) && processedTimelineData[idx])
+                            ? processedTimelineData
+                            : (typeof newTimelineData !== 'undefined' ? newTimelineData : []);
+                        order = src && src[idx] ? src[idx] : null;
+                    } else if (orderOrIndex) {
+                        const src = (typeof processedTimelineData !== 'undefined' && Array.isArray(processedTimelineData) && processedTimelineData.length)
+                            ? processedTimelineData
+                            : (typeof newTimelineData !== 'undefined' ? newTimelineData : []);
+                        order = src.find(o => o.id == orderOrIndex || o.orderNumber == orderOrIndex) || null;
+                    }
+                    if (!order) {
+                        if (typeof showToast === 'function') showToast('Không tìm thấy thông tin đơn hàng để lập phiếu giao hàng.', 'error');
+                        return;
+                    }
 
-                    // 1. Chuyển đổi dữ liệu order thành items của bảng POS
-                    // KẾT HỢP DỮ LIỆU TỪ `localProductCache` ĐỂ LẤY GIÁ
-                    tableData = order.items.map(i => {
-                        // Tìm thông tin sản phẩm trong Cache (đã tải lúc mở web)
-                        // localProductCache là biến toàn cục chứa danh sách hàng hóa đầy đủ
-                        const productInfo = (typeof localProductCache !== 'undefined')
-                            ? localProductCache.find(p => p.i == i.code || p.b == i.code)
+                    const currentLocation = (order.priceRegion && String(order.priceRegion).toUpperCase() === 'HCM')
+                        ? 'HCM'
+                        : (document.getElementById('locationSelect') ? document.getElementById('locationSelect').value : 'HN');
+
+                    const rawItems = Array.isArray(order.items) ? order.items : [];
+                    const mappedCartItems = rawItems.map(i => {
+                        const itemCode = String(i.code || i.itemNumber || '').trim();
+                        const productInfo = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache))
+                            ? localProductCache.find(p => p.i == itemCode || p.b == itemCode)
                             : null;
 
-                        let price = 0;
-                        let unit = "Pcs";
-                        let nameVn = i.name;
-                        let nameEn = i.name;
+                        let price = Number(i.unitPrice || i.price || i.priceWithVat) || 0;
+                        let unit = i.unit || 'Pcs';
+                        let nameVn = i.name || i.nameVn || 'Hàng hóa';
+                        let nameEn = i.nameEn || i.name || '';
 
                         if (productInfo) {
-                            // Lấy giá theo vùng
-                            // Cấu trúc productInfo: { pHN: ..., pHCM: ..., u: unit, v: nameVN, e: nameEN ... }
-                            // Cần xử lý parse số an toàn (bỏ dấu phẩy nếu có)
-                            const pHN = (typeof productInfo.pHN === 'number') ? productInfo.pHN : parseFloat(String(productInfo.pHN).replace(/,/g, '')) || 0;
-                            const pHCM = (typeof productInfo.pHCM === 'number') ? productInfo.pHCM : parseFloat(String(productInfo.pHCM).replace(/,/g, '')) || 0;
-
-                            price = (currentLocation === 'HCM') ? pHCM : pHN;
-                            unit = productInfo.u || "Pcs";
-                            nameVn = productInfo.v || i.name;
-                            nameEn = productInfo.e || i.name;
+                            const pHN = (typeof productInfo.pHN === 'number') ? productInfo.pHN : parseFloat(String(productInfo.pHN || '0').replace(/,/g, '')) || 0;
+                            const pHCM = (typeof productInfo.pHCM === 'number') ? productInfo.pHCM : parseFloat(String(productInfo.pHCM || '0').replace(/,/g, '')) || 0;
+                            if (price <= 0) {
+                                price = (currentLocation === 'HCM') ? (pHCM || pHN) : (pHN || pHCM);
+                            }
+                            if (!i.unit && productInfo.u) unit = productInfo.u;
+                            if (!i.name && productInfo.v) nameVn = productInfo.v;
+                            if (!i.nameEn && productInfo.e) nameEn = productInfo.e;
                         }
 
+                        const qty = Number(i.qty || i.quantity) || 1;
+                        const total = Number(i.totalAmount) || (price * qty);
+
                         return {
-                            itemNumber: i.code,
-                            barcode: productInfo ? productInfo.b : "",
-                            nameEn: nameEn,
+                            itemNumber: itemCode,
+                            barcode: productInfo ? (productInfo.b || '') : (i.barcode || ''),
+                            nameEn: nameEn || nameVn,
                             nameVn: nameVn,
-                            quantity: i.qty,
+                            quantity: qty,
                             unit: unit,
-                            priceWithVat: price, // Đã lấy được giá!
-                            priceNoVat: Math.round(price / 1.08), // Giả định VAT 8% hoặc tính sau
-                            total: price * i.qty
+                            priceWithVat: price,
+                            priceNoVat: Math.round(price / 1.08),
+                            total: total
                         };
                     });
 
-                    // 2. Mở Modal Delivery Note
-                    removeElementById('orderDetailModal'); // Đóng bảng chi tiết
-                    removeElementById('timelineModal');    // Đóng timeline nếu muốn (hoặc giữ lại)
-                    closeNewDetailModal();                 // Đóng modal chi tiết mới
+                    // Đồng bộ trước sang tableData trước khi mở modal
+                    tableData = mappedCartItems;
 
-                    // Auto fill thông tin
-                    setTimeout(() => {
-                        openDeliveryModal(); // Hàm này sẽ render lại bảng Delivery Note dựa trên tableData vừa gán
+                    if (typeof removeElementById === 'function') {
+                        removeElementById('orderDetailModal');
+                        removeElementById('timelineModal');
+                    }
+                    if (typeof closeNewDetailModal === 'function') closeNewDetailModal();
 
-                        // Điền tên khách
-                        const custInput = document.getElementById('dnCustName');
-                        if (custInput) custInput.value = order.customer;
+                    if (typeof openDeliveryModal === 'function') {
+                        openDeliveryModal(order.festiveWarehouse || '');
+                    }
 
-                        // Tính toán lại tổng tiền hiển thị
-                        if (typeof updateDnTotals === 'function') updateDnTotals();
+                    // Đảm bảo Modal Phiếu Giao Hàng luôn hiển thị trên cùng, không bị che khuất
+                    const dnModal = document.getElementById('deliveryModal');
+                    if (dnModal) {
+                        dnModal.style.zIndex = '100300';
+                        dnModal.style.display = 'flex';
+                    }
 
-                        showToast((typeof i18n !== "undefined" && i18n.t) ? i18n.t("da_chuyen_du_lieu_sang_phieu_giao_hang") : "Đã chuyển dữ liệu sang phiếu giao hàng!", "success");
-                    }, 300);
+                    // Fill toàn bộ thông tin số lượng, đơn giá & khách hàng vào phiếu giao hàng
+                    if (typeof dnItems !== 'undefined') {
+                        dnItems = mappedCartItems.map(item => ({
+                            code: item.itemNumber,
+                            name: (item.nameEn && item.nameVn && item.nameEn !== item.nameVn)
+                                ? `${item.nameEn} / ${item.nameVn}`
+                                : (item.nameVn || item.nameEn || 'Hàng hóa'),
+                            unit: item.unit || 'Pcs',
+                            qty: item.quantity,
+                            price: item.priceWithVat,
+                            total: item.total
+                        }));
+                    }
+
+                    const setField = (id, val) => {
+                        const el = document.getElementById(id);
+                        if (el && val !== undefined && val !== null) el.value = String(val);
+                    };
+
+                    setField('dnCustName', order.customer || order.partner || '');
+                    setField('dnContact', order.phone || '');
+                    setField('dnAddress', order.address || '');
+                    setField('dnDeliverer', order.deliverer || '');
+                    setField('dnPoRef', order.orderNumber || order.id || '');
+
+                    const payDateIso = normalizeDeliveryIsoDate(order.deliveryDate || order.date);
+                    if (payDateIso) setField('dnPayDate', payDateIso);
+
+                    const depositNum = Number(order.deposit) || 0;
+                    if (depositNum > 0) setField('dnDeposit', depositNum.toLocaleString('vi-VN'));
+
+                    const grossNum = Number(order.grossAmount) || 0;
+                    const discNum = Number(order.discountAmount) || 0;
+                    if (grossNum > 0 && discNum > 0) {
+                        const pct = Math.min(100, Math.round((discNum / grossNum) * 10000) / 100);
+                        setField('dnDiscountPercent', pct);
+                    }
+
+                    const chkCompany = document.getElementById('chkCompany');
+                    if (chkCompany && order.taxCode) {
+                        chkCompany.checked = true;
+                        if (typeof toggleDnCompany === 'function') toggleDnCompany();
+                        setField('dnTax', order.taxCode);
+                        setField('dnCompName', order.customer || order.partner || '');
+                        setField('dnCompAddr', order.address || '');
+                    }
+
+                    if (typeof renderDnTable === 'function') renderDnTable();
+                    if (typeof updateDnTotals === 'function') updateDnTotals();
+
+                    // Đã fill đầy đủ thông tin từ Timeline -> hiển thị sẵn nút In Phiếu Giao Hàng
+                    const printBtn = document.getElementById('btnSavePrintDelivery');
+                    if (printBtn) printBtn.style.display = 'inline-flex';
+
+                    if (typeof showToast === 'function') {
+                        showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_chuyen_du_lieu_sang_phieu_giao_hang') : 'Đã fill đầy đủ số lượng và thông tin đơn hàng vào Phiếu giao hàng!', 'success');
+                    }
                 }
+                window.createAutoDeliveryNote = createAutoDeliveryNote;
 
                 // --- 5. CẬP NHẬT TRẠNG THÁI (DONE/DELIVERED) ---
                 function updateStatusAction(index, status) {
