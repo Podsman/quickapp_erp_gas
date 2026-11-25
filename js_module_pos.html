@@ -2141,6 +2141,21 @@
 
 // --- PHẦN 3: GỌI LẠI ĐƠN & TẠM HOÃN (RECALL & SUSPEND BILL) ---
                 // --- LOGIC RECALL BILL (GỌI ĐƠN) - ERP DYNAMIC STANDARD ---
+                function posRecallTr_(key, fallback, params) {
+                    try {
+                        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                            const translated = i18n.t(key, params || {});
+                            if (translated && translated !== key) return translated;
+                        }
+                    } catch (e) { }
+                    if (params && typeof fallback === 'string') {
+                        return fallback.replace(/\{([^}]+)\}/g, (_, name) =>
+                            params[name] !== undefined ? String(params[name]) : `{${name}}`
+                        );
+                    }
+                    return fallback;
+                }
+
                 window._recallOrdersCache = window._recallOrdersCache || [];
                 window._recallEscHandler = window._recallEscHandler || null;
 
@@ -2194,8 +2209,8 @@
                     const curStore = (window.currentUserStore || localStorage.getItem('currentStore') || '').trim();
                     const curRole = (window.currentUserRole || localStorage.getItem('currentRole') || '').trim().toLowerCase();
                     const scopeLabel = (curRole === 'admin' || !curStore || curStore.toUpperCase() === 'ALL')
-                        ? 'Tất cả chi nhánh'
-                        : `Kho: ${curStore.toUpperCase()}`;
+                        ? posRecallTr_('pos_ui_recall_all_branches', 'Tất cả chi nhánh')
+                        : `${posRecallTr_('kho_label', 'Kho')}: ${curStore.toUpperCase()}`;
 
                     const html = `
     <div id="recallModal" role="dialog" aria-modal="true" aria-labelledby="recallModalTitle"
@@ -2211,24 +2226,24 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-2 flex-wrap">
                             <h3 id="recallModalTitle" class="text-[15px] font-extrabold text-slate-900 tracking-tight truncate">
-                                Danh sách đơn tạm
+                                ${escapeRecallHtml(posRecallTr_('pos.recall.title', 'Danh sách đơn tạm'))}
                             </h3>
                             <span id="recallOrderCountBadge"
                                 class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums whitespace-nowrap">
-                                Đang tải...
+                                ${escapeRecallHtml(posRecallTr_('pos.recall.loading', 'Đang tải...'))}
                             </span>
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5 truncate">
-                            Chọn hoặc kích đúp vào chứng từ để phục hồi về giỏ báo giá hiện tại
+                            ${escapeRecallHtml(posRecallTr_('pos.recall.subtitle', 'Chọn hoặc kích đúp vào chứng từ để phục hồi về giỏ báo giá hiện tại'))}
                         </p>
                     </div>
                 </div>
                 <div class="recall-modal-header-actions flex items-center gap-1.5 shrink-0">
-                    <button type="button" aria-label="Làm mới danh sách đơn tạm" title="Làm mới danh sách" onclick="loadSuspendedList()"
+                    <button type="button" aria-label="${escapeRecallHtml(posRecallTr_('pos_ui_recall_refresh_aria', 'Làm mới danh sách đơn tạm'))}" title="${escapeRecallHtml(posRecallTr_('pos_ui_recall_refresh_title', 'Làm mới danh sách'))}" onclick="loadSuspendedList()"
                         class="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-emerald-700 transition cursor-pointer">
                         <i class="fa-solid fa-rotate text-xs"></i>
                     </button>
-                    <button type="button" aria-label="Đóng danh sách đơn tạm" title="Đóng (Esc)" onclick="closeRecallModal()"
+                    <button type="button" aria-label="${escapeRecallHtml(posRecallTr_('pos_ui_recall_close_aria', 'Đóng danh sách đơn tạm'))}" title="${escapeRecallHtml(posRecallTr_('pos_ui_suspend_close_title', 'Đóng (Esc)'))}" onclick="closeRecallModal()"
                         class="w-8 h-8 flex items-center justify-center rounded-lg border border-transparent hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition cursor-pointer">
                         <i class="fa-solid fa-xmark text-base"></i>
                     </button>
@@ -2239,11 +2254,11 @@
                 <div class="relative flex-1 min-w-[220px]">
                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
                     <input type="text" id="recallSearchInput" oninput="filterRecallTable()"
-                        placeholder="Tìm theo tên khách hàng, mã đơn, cửa hàng hoặc người tạo..."
+                        placeholder="${escapeRecallHtml(posRecallTr_('pos_ui_recall_search_ph', 'Tìm theo tên khách hàng, mã đơn, cửa hàng hoặc người tạo...'))}"
                         autocomplete="off"
                         class="w-full h-9 pl-9 pr-8 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 transition">
                     <button type="button" id="recallSearchClearBtn" onclick="const i=document.getElementById('recallSearchInput'); if(i){i.value=''; i.focus();} filterRecallTable();"
-                        aria-label="Xóa từ khóa tìm kiếm"
+                        aria-label="${escapeRecallHtml(posRecallTr_('pos_ui_recall_clear_aria', 'Xóa từ khóa tìm kiếm'))}"
                         class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center text-[11px] cursor-pointer">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
@@ -2259,18 +2274,18 @@
                 <table class="recall-orders-table w-full text-xs text-left border-collapse">
                     <thead class="text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
                         <tr>
-                            <th class="w-[132px] py-2.5 pl-5 pr-3 whitespace-nowrap">Thời gian</th>
-                            <th class="w-[250px] py-2.5 px-3 whitespace-nowrap">Cửa hàng</th>
-                            <th class="py-2.5 px-3">Khách hàng / Ghi chú</th>
-                            <th class="w-[148px] py-2.5 px-3 text-right whitespace-nowrap">Tổng tiền</th>
-                            <th class="w-[128px] py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Thao tác</th>
+                            <th class="w-[132px] py-2.5 pl-5 pr-3 whitespace-nowrap">${escapeRecallHtml(posRecallTr_('pos.recall.time', 'Thời gian'))}</th>
+                            <th class="w-[250px] py-2.5 px-3 whitespace-nowrap">${escapeRecallHtml(posRecallTr_('pos_ui_store_col', 'Cửa hàng'))}</th>
+                            <th class="py-2.5 px-3">${escapeRecallHtml(posRecallTr_('pos.recall.customer', 'Khách hàng / Ghi chú'))}</th>
+                            <th class="w-[148px] py-2.5 px-3 text-right whitespace-nowrap">${escapeRecallHtml(posRecallTr_('pos.recall.total', 'Tổng tiền'))}</th>
+                            <th class="w-[128px] py-2.5 pl-3 pr-5 text-right whitespace-nowrap">${escapeRecallHtml(posRecallTr_('pos.recall.actions', 'Thao tác'))}</th>
                         </tr>
                     </thead>
                     <tbody id="recallTableBody" class="divide-y divide-slate-100 text-slate-700">
                         <tr>
                             <td colspan="5" class="text-center py-12 px-4 text-slate-400">
                                 <i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2 text-emerald-600"></i>
-                                <div class="text-xs font-semibold text-slate-500 mt-1">Đang tải danh sách đơn tạm...</div>
+                                <div class="text-xs font-semibold text-slate-500 mt-1">${escapeRecallHtml(posRecallTr_('pos.recall.loading', 'Đang tải danh sách đơn tạm...'))}</div>
                             </td>
                         </tr>
                     </tbody>
@@ -2280,12 +2295,12 @@
             <div class="recall-modal-footer px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
                 <div class="text-[11px] text-slate-500 flex items-center gap-1.5 min-w-0">
                     <i class="fa-regular fa-lightbulb text-amber-500 shrink-0 recall-desktop-note"></i>
-                    <span class="recall-desktop-note truncate">Kích đúp vào dòng để gọi đơn nhanh • Nhấn Esc để đóng</span>
-                    <span class="recall-mobile-note" hidden>Chạm “Gọi đơn” để tiếp tục đơn tạm.</span>
+                    <span class="recall-desktop-note truncate">${escapeRecallHtml(posRecallTr_('pos.recall.note', 'Kích đúp vào dòng để gọi đơn nhanh • Nhấn Esc để đóng'))}</span>
+                    <span class="recall-mobile-note" hidden>${escapeRecallHtml(posRecallTr_('pos_ui_mobile_recall_hint', 'Chạm “Gọi đơn” để tiếp tục đơn tạm.'))}</span>
                 </div>
                 <button type="button" onclick="closeRecallModal()"
                     class="px-4 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition whitespace-nowrap shrink-0 cursor-pointer">
-                    Đóng
+                    ${escapeRecallHtml(posRecallTr_('pos_ui_close_btn', 'Đóng'))}
                 </button>
             </div>
         </div>
@@ -2313,7 +2328,7 @@
                             <tr>
                                 <td colspan="5" class="text-center py-12 px-4 text-slate-400">
                                     <i class="fa-solid fa-circle-notch fa-spin text-2xl mb-2 text-emerald-600"></i>
-                                    <div class="text-xs font-semibold text-slate-500 mt-1">Đang tải danh sách đơn tạm...</div>
+                                    <div class="text-xs font-semibold text-slate-500 mt-1">${escapeRecallHtml(posRecallTr_('pos.recall.loading', 'Đang tải danh sách đơn tạm...'))}</div>
                                 </td>
                             </tr>`;
                     }
@@ -2371,18 +2386,20 @@
                     const badge = document.getElementById('recallOrderCountBadge');
                     if (badge) {
                         const totalCount = Array.isArray(window._recallOrdersCache) ? window._recallOrdersCache.length : rows.length;
-                        badge.textContent = isFiltered ? `${rows.length} / ${totalCount} đơn` : `${rows.length} đơn`;
+                        badge.textContent = isFiltered
+                            ? posRecallTr_('pos_ui_recall_count_filtered', '{shown} / {total} đơn', { shown: rows.length, total: totalCount })
+                            : posRecallTr_('pos_ui_recall_count_badge', '{count} đơn', { count: rows.length });
                     }
 
                     tbody.innerHTML = '';
 
                     if (rows.length === 0) {
                         const emptyTitle = isFiltered
-                            ? 'Không tìm thấy đơn tạm phù hợp từ khóa.'
-                            : 'Không có đơn hàng nào đang treo trong kho này.';
+                            ? posRecallTr_('pos_ui_recall_empty_filter', 'Không tìm thấy đơn tạm phù hợp từ khóa.')
+                            : posRecallTr_('pos_ui_recall_empty_store', 'Không có đơn hàng nào đang treo trong kho này.');
                         const emptySub = isFiltered
-                            ? 'Thử xóa từ khóa lọc để xem toàn bộ danh sách.'
-                            : 'Các đơn tạm hoãn sẽ xuất hiện tại đây.';
+                            ? posRecallTr_('pos_ui_recall_empty_filter_hint', 'Thử xóa từ khóa lọc để xem toàn bộ danh sách.')
+                            : posRecallTr_('pos_ui_recall_empty_store_hint', 'Các đơn tạm hoãn sẽ xuất hiện tại đây.');
                         tbody.innerHTML = `<tr class="recall-empty-row"><td colspan="5" class="py-12 px-4 text-center"><div class="recall-empty-state inline-flex flex-col items-center gap-2"><div class="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center text-lg"><i class="fa-regular fa-folder-open"></i></div><strong class="text-xs font-bold text-slate-700">${escapeRecallHtml(emptyTitle)}</strong><span class="text-[11px] text-slate-400">${escapeRecallHtml(emptySub)}</span></div></td></tr>`;
                         return;
                     }
@@ -2406,22 +2423,30 @@
                         const customerRaw = item.customer ? String(item.customer).trim() : '';
                         const customerDisplay = customerRaw
                             ? `<div class="text-[13px] font-bold text-slate-900 leading-snug">${escapeRecallHtml(customerRaw)}</div>`
-                            : `<div class="text-[13px] font-medium text-slate-400 italic leading-snug">Khách lẻ</div>`;
+                            : `<div class="text-[13px] font-medium text-slate-400 italic leading-snug">${escapeRecallHtml(posRecallTr_('pos_ui_recall_walkin', 'Khách lẻ'))}</div>`;
                         const rawTotal = String(item.total == null ? '0' : item.total).trim();
                         const totalDisplay = /[đ₫]$/i.test(rawTotal) ? rawTotal : `${rawTotal} đ`;
+
+                        const lblTime = escapeRecallHtml(posRecallTr_('pos.recall.time', 'Thời gian'));
+                        const lblStore = escapeRecallHtml(posRecallTr_('pos_ui_store_col', 'Cửa hàng'));
+                        const lblCust = escapeRecallHtml(posRecallTr_('pos.recall.customer', 'Khách hàng'));
+                        const lblTotal = escapeRecallHtml(posRecallTr_('pos.recall.total', 'Tổng tiền'));
+                        const lblActions = escapeRecallHtml(posRecallTr_('pos.recall.actions', 'Thao tác'));
+                        const callAria = escapeRecallHtml(posRecallTr_('pos_ui_recall_call_aria', 'Gọi đơn {id}', { id: item.id || '' }));
+                        const btnCall = escapeRecallHtml(posRecallTr_('pos_ui_recall_btn', 'Gọi đơn'));
 
                         const tr = document.createElement('tr');
                         tr.className = "recall-order-row hover:bg-emerald-50/50 transition-colors cursor-pointer group";
                         tr.setAttribute('ondblclick', `executeRecall('${safeIdJs}')`);
 
                         tr.innerHTML = `
-            <td data-label="Thời gian" class="py-3 pl-5 pr-3 whitespace-nowrap align-middle">
+            <td data-label="${lblTime}" class="py-3 pl-5 pr-3 whitespace-nowrap align-middle">
                 <div class="inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap">
                     <span class="font-mono font-bold text-slate-800 text-xs group-hover:text-emerald-700">${escapeRecallHtml(timeClock)}</span>
                     ${timeDate ? `<span class="text-[11px] font-mono text-slate-400">${escapeRecallHtml(timeDate)}</span>` : ''}
                 </div>
             </td>
-            <td data-label="Cửa hàng" class="py-3 px-3 align-middle">
+            <td data-label="${lblStore}" class="py-3 px-3 align-middle">
                 <div class="flex flex-col items-start gap-0.5 min-w-0">
                     <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
                         ${storeCode}
@@ -2429,18 +2454,18 @@
                     ${staffName ? `<span class="text-[11px] text-slate-500 truncate max-w-[230px]" title="${staffName}">${staffName}</span>` : ''}
                 </div>
             </td>
-            <td data-label="Khách hàng" class="py-3 px-3 align-middle">
+            <td data-label="${lblCust}" class="py-3 px-3 align-middle">
                 ${customerDisplay}
                 ${safeId ? `<div class="text-[11px] font-mono text-slate-400 mt-0.5">${safeId}</div>` : ''}
             </td>
-            <td data-label="Tổng tiền" class="py-3 px-3 text-right whitespace-nowrap align-middle">
+            <td data-label="${lblTotal}" class="py-3 px-3 text-right whitespace-nowrap align-middle">
                 <span class="font-extrabold text-[#14532d] text-sm tabular-nums">${escapeRecallHtml(totalDisplay)}</span>
             </td>
-            <td data-label="Thao tác" class="py-3 pl-3 pr-5 text-right whitespace-nowrap align-middle">
-                <button type="button" aria-label="Gọi đơn ${safeId}" onclick="event.stopPropagation(); executeRecall('${safeIdJs}')"
+            <td data-label="${lblActions}" class="py-3 pl-3 pr-5 text-right whitespace-nowrap align-middle">
+                <button type="button" aria-label="${callAria}" onclick="event.stopPropagation(); executeRecall('${safeIdJs}')"
                     class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#14532d] hover:bg-[#052e16] text-white rounded-lg text-xs font-bold shadow-2xs transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer">
                     <i class="fa-solid fa-arrow-rotate-left text-[11px]"></i>
-                    <span>Gọi đơn</span>
+                    <span>${btnCall}</span>
                 </button>
             </td>
         `;
@@ -2504,7 +2529,13 @@
                     if (typeof tableData !== 'undefined' && tableData.length > 0) {
                         const confirmOverwrite = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('xac_nhan_ghi_de_don_cu') : 'Giỏ hàng đang có đồ. Ghi đè đơn cũ?';
                         if (typeof confirmAction === 'function') {
-                            confirmAction(confirmOverwrite, doExecuteRecall, 'Ghi đè giỏ hàng', 'Ghi đè', true);
+                            confirmAction(
+                                confirmOverwrite,
+                                doExecuteRecall,
+                                posRecallTr_('pos_ui_overwrite_title', 'Ghi đè giỏ hàng'),
+                                posRecallTr_('pos_ui_overwrite_btn', 'Ghi đè'),
+                                true
+                            );
                             return;
                         } else if (!confirm(confirmOverwrite)) {
                             return;

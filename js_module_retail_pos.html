@@ -35,6 +35,21 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     let cachedRposStoreKey = '';
     let cachedCatCounts = null;
 
+    function rposT(key, fallback, params) {
+        try {
+            if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                const translated = i18n.t(key, params || {});
+                if (translated && translated !== key) return translated;
+            }
+        } catch (e) { }
+        if (params && typeof fallback === 'string') {
+            return fallback.replace(/\{([^}]+)\}/g, (_, name) =>
+                params[name] !== undefined ? String(params[name]) : `{${name}}`
+            );
+        }
+        return fallback;
+    }
+
     function rposIsAppsScriptMode() {
         return typeof google !== 'undefined' && google.script && google.script.run;
     }
@@ -745,7 +760,7 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
             tableBody.innerHTML = `
                 <div class="rpos-empty-cart-state">
                     <i class="fa-solid fa-basket-shopping"></i>
-                    <span>Giỏ hàng trống</span>
+                    <span>${rposT('rpos_ui_cart_empty_title', 'Giỏ hàng đang trống')}</span>
                 </div>
             `;
             rposSelectedLineIndex = -1;
@@ -3270,15 +3285,18 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
                     </div>
                     ${hasDisc ? `
                     <div style="text-align: right; font-size: 9.5px; color: #b91c1c;">
-                        Chiết khấu: -${formatRposCurrency(discAmt)}
+                        ${rposT('pos_ui_discount_label', 'Chiết khấu')}: -${formatRposCurrency(discAmt)}
                     </div>` : ''}
                 </div>
             `;
         });
 
-        const wordsStr = (typeof convertNumberToVietnameseWords === 'function')
-            ? convertNumberToVietnameseWords(orderData.total)
-            : (typeof window.convertNumberToVietnameseWords === 'function' ? window.convertNumberToVietnameseWords(orderData.total) : '');
+        const curRposLang = (typeof i18n !== 'undefined' && i18n && i18n.currentLang) ? String(i18n.currentLang).toLowerCase() : 'vi';
+        const wordsStr = (curRposLang !== 'vi' && typeof window.salesDocSoTienBangChu === 'function')
+            ? window.salesDocSoTienBangChu(orderData.total)
+            : ((typeof convertNumberToVietnameseWords === 'function')
+                ? convertNumberToVietnameseWords(orderData.total)
+                : (typeof window.convertNumberToVietnameseWords === 'function' ? window.convertNumberToVietnameseWords(orderData.total) : ''));
 
         const coDefPrint = (typeof window.getActiveCompanyDefaults === 'function' ? window.getActiveCompanyDefaults() : null) || {};
         const fallbackBrandPrint = coDefPrint.brandShortName || (typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic');
@@ -6686,6 +6704,18 @@ window.syncRposUserDropdownUI = window.syncRposUserDropdownUI || function() {};
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function() {
             syncRposUserDropdownUI();
+        });
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('i18n:changed', function () {
+            try {
+                if (document.getElementById('rposTableBody')) renderRposLines();
+                const ws = document.getElementById('retailPosWorkspace');
+                if (ws && typeof i18n !== 'undefined' && i18n && typeof i18n.translateDynamicContent === 'function') {
+                    i18n.translateDynamicContent(ws);
+                }
+            } catch (e) { }
         });
     }
 })();

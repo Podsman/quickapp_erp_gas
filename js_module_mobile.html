@@ -3364,32 +3364,45 @@
                 }
             },
 
-            cycleLoginIntro: function () {
+            renderLoginIntroSlide: function (slideIndex) {
+                const mobTr = (key, fallback, params) => {
+                    try {
+                        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                            const t = i18n.t(key, params || {});
+                            if (t && t !== key) return t;
+                        }
+                    } catch (e) { }
+                    if (params && typeof fallback === 'string') {
+                        return fallback.replace(/\{([^}]+)\}/g, (_, k) => params[k] !== undefined ? String(params[k]) : `{${k}}`);
+                    }
+                    return fallback;
+                };
                 const brandName = (typeof window.getAppBrandProfile === 'function')
                     ? window.getAppBrandProfile().shortName
                     : 'xPods ERP Dynamic';
                 const slides = [
                     {
-                        l1: 'Quản Trị Tinh Gọn.',
-                        l2: 'Vận Hành Nhanh.',
-                        l3: 'Bứt Phá<br>Mọi Lúc.',
-                        desc: `Hệ thống ERP ${brandName} — đồng bộ tồn kho, bán hàng & kiểm soát hạn sử dụng theo thời gian thực.`
+                        l1: mobTr('mob_hero_s1_l1', 'Quản Trị Tinh Gọn.'),
+                        l2: mobTr('mob_hero_s1_l2', 'Vận Hành Nhanh.'),
+                        l3: mobTr('mob_hero_s1_l3_html', 'Bứt Phá<br>Mọi Lúc.'),
+                        desc: mobTr('mob_hero_s1_desc', 'Hệ thống ERP {brand} — đồng bộ tồn kho, bán hàng & kiểm soát hạn sử dụng theo thời gian thực.', { brand: brandName })
                     },
                     {
-                        l1: 'Quét Mã Vạch.',
-                        l2: 'Xuất K80 Nhanh.',
-                        l3: 'Chính Xác<br>Từng Đơn.',
-                        desc: 'Tìm kiếm sản phẩm, quét barcode trực tiếp bằng camera điện thoại và lưu nhật ký Sổ 3 Bước tức thì.'
+                        l1: mobTr('mob_hero_s2_l1', 'Quét Mã Vạch.'),
+                        l2: mobTr('mob_hero_s2_l2', 'Xuất K80 Nhanh.'),
+                        l3: mobTr('mob_hero_s2_l3_html', 'Chính Xác<br>Từng Đơn.'),
+                        desc: mobTr('mob_hero_s2_desc', 'Tìm kiếm sản phẩm, quét barcode trực tiếp bằng camera điện thoại và lưu nhật ký Sổ 3 Bước tức thì.')
                     },
                     {
-                        l1: 'Kho Hamper.',
-                        l2: 'Chuẩn FEFO.',
-                        l3: 'Bảo Mật<br>Đa Lớp.',
-                        desc: 'Kế thừa đầy đủ phân quyền RBAC theo tài khoản nhân viên và chi nhánh đang làm việc.'
+                        l1: mobTr('mob_hero_s3_l1', 'Kho Hamper.'),
+                        l2: mobTr('mob_hero_s3_l2', 'Chuẩn FEFO.'),
+                        l3: mobTr('mob_hero_s3_l3_html', 'Bảo Mật<br>Đa Lớp.'),
+                        desc: mobTr('mob_hero_s3_desc', 'Kế thừa đầy đủ phân quyền RBAC theo tài khoản nhân viên và chi nhánh đang làm việc.')
                     }
                 ];
-                this.loginIntroIndex = (this.loginIntroIndex + 1) % slides.length;
-                const s = slides[this.loginIntroIndex];
+                const idx = ((Number(slideIndex) || 0) % slides.length + slides.length) % slides.length;
+                this.loginIntroIndex = idx;
+                const s = slides[idx];
                 const el1 = document.getElementById('mobHeroLine1');
                 const el2 = document.getElementById('mobHeroLine2');
                 const el3 = document.getElementById('mobHeroLine3');
@@ -3399,9 +3412,13 @@
                 if (el3) el3.innerHTML = s.l3;
                 if (elDesc) elDesc.textContent = s.desc;
 
-                document.querySelectorAll('#mobileLoginLayer .mob-login-dot').forEach(function (dot, idx) {
-                    dot.classList.toggle('active', idx === window.MobileApp.loginIntroIndex);
+                document.querySelectorAll('#mobileLoginLayer .mob-login-dot').forEach(function (dot, dotIdx) {
+                    dot.classList.toggle('active', dotIdx === window.MobileApp.loginIntroIndex);
                 });
+            },
+
+            cycleLoginIntro: function () {
+                this.renderLoginIntroSlide((Number(this.loginIntroIndex) || 0) + 1);
             },
 
             syncUserToCore: function (val) {
@@ -3621,10 +3638,18 @@
 
         window.addEventListener('resize', handleViewportChange);
         window.addEventListener('orientationchange', handleViewportChange);
-        document.addEventListener('i18n:changed', function () {
+        function syncMobileI18nOnLangChange() {
+            if (window.MobileApp && typeof window.MobileApp.renderLoginIntroSlide === 'function') {
+                const loginLayer = document.getElementById('mobileLoginLayer');
+                if (loginLayer && loginLayer.style.display !== 'none') {
+                    window.MobileApp.renderLoginIntroSlide(window.MobileApp.loginIntroIndex || 0);
+                }
+            }
             if (window.MobileApp && typeof window.MobileApp.refreshMobileAccountingIfOpen === 'function') {
                 window.MobileApp.refreshMobileAccountingIfOpen();
             }
-        });
+        }
+        document.addEventListener('i18n:changed', syncMobileI18nOnLangChange);
+        window.addEventListener('i18n:changed', syncMobileI18nOnLangChange);
     })();
 </script>

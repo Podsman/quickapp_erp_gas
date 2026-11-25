@@ -164,13 +164,13 @@
             const limit = parseFloat(document.getElementById('custFormCreditLimit')?.value) || 0;
             const term = parseInt(document.getElementById('custFormPaymentTerm')?.value, 10) || 0;
             const tier = document.getElementById('custFormTier')?.value || 'GOLD';
-            const branch = document.getElementById('custFormBranch')?.value || 'Kho RGSTBP - Hà Nội';
+            const branch = document.getElementById('custFormBranch')?.value || salesT('sales_ui_wh_center', 'Kho Tổng Trung Tâm (Chi nhánh chính)');
 
             const tierNames = {
-                'GOLD': '🥇 Vàng (Gold)',
-                'DIAMOND': '💎 Kim Cương (Platinum)',
-                'SILVER': '🥈 Bạc (Silver)',
-                'MEMBER': '👤 Khách hàng thành viên'
+                'GOLD': salesT('sales_ui_tier_gold', '🥇 Vàng (Gold)'),
+                'DIAMOND': salesT('sales_ui_tier_diamond', '💎 Kim Cương (Platinum)'),
+                'SILVER': salesT('sales_ui_tier_silver', '🥈 Bạc (Silver)'),
+                'MEMBER': salesT('sales_ui_tier_member', '👤 Khách hàng thành viên')
             };
 
             const limitEl = document.getElementById('custSummaryCreditLimit');
@@ -179,12 +179,112 @@
             const branchEl = document.getElementById('custSummaryBranch');
 
             if (limitEl) limitEl.innerText = fmtVND(limit);
-            if (termEl) termEl.innerText = `${term} ngày`;
+            if (termEl) termEl.innerText = salesT('sales_ui_days_count', '{days} ngày', { days: term });
             if (tierEl) tierEl.innerText = tierNames[tier] || tier;
             if (branchEl) branchEl.innerText = branch;
         }
 
+        function numberToEnglishWords_(num) {
+            const n = Math.round(Number(num) || 0);
+            if (n <= 0) return 'Zero dongs.';
+            const ones = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+                'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+            const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+            const scales = ['', 'thousand', 'million', 'billion', 'trillion'];
+            const readBelowThousand = (x) => {
+                const parts = [];
+                const h = Math.floor(x / 100);
+                const rem = x % 100;
+                if (h > 0) parts.push(`${ones[h]} hundred`);
+                if (rem >= 20) {
+                    const t = Math.floor(rem / 10);
+                    const u = rem % 10;
+                    parts.push(u > 0 ? `${tens[t]}-${ones[u]}` : tens[t]);
+                } else if (rem > 0) {
+                    parts.push(ones[rem]);
+                }
+                return parts.join(' ');
+            };
+            const groups = [];
+            let cur = n;
+            let idx = 0;
+            while (cur > 0 && idx < scales.length) {
+                const chunk = cur % 1000;
+                if (chunk > 0) {
+                    const w = readBelowThousand(chunk);
+                    groups.unshift(scales[idx] ? `${w} ${scales[idx]}` : w);
+                }
+                cur = Math.floor(cur / 1000);
+                idx++;
+            }
+            const joined = groups.join(' ').trim();
+            return joined.charAt(0).toUpperCase() + joined.slice(1) + ' dongs.';
+        }
+
+        function numberToFrenchWords_(num) {
+            const n = Math.round(Number(num) || 0);
+            if (n <= 0) return 'Zéro dong.';
+            const units = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix',
+                'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize'];
+            const tens = ['', 'dix', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'];
+            const readBelowHundred = (x) => {
+                if (x < 17) return units[x];
+                if (x < 20) return `dix-${units[x - 10]}`;
+                const d = Math.floor(x / 10);
+                const u = x % 10;
+                if (d === 7 || d === 9) {
+                    const base = d === 7 ? 'soixante' : 'quatre-vingt';
+                    if (u === 1 && d === 7) return 'soixante-et-onze';
+                    return `${base}-${readBelowHundred(10 + u)}`;
+                }
+                if (d === 8 && u === 0) return 'quatre-vingts';
+                if (u === 1 && d <= 6) return `${tens[d]}-et-un`;
+                return u > 0 ? `${tens[d]}-${units[u]}` : tens[d];
+            };
+            const readBelowThousand = (x, pluralEnd) => {
+                const h = Math.floor(x / 100);
+                const rem = x % 100;
+                const parts = [];
+                if (h === 1) parts.push('cent');
+                else if (h > 1) parts.push(rem === 0 && pluralEnd ? `${units[h]} cents` : `${units[h]} cent`);
+                if (rem > 0) parts.push(readBelowHundred(rem));
+                return parts.join(' ');
+            };
+            const scales = [
+                { val: 1e12, sg: 'billion', pl: 'billions' },
+                { val: 1e9, sg: 'milliard', pl: 'milliards' },
+                { val: 1e6, sg: 'million', pl: 'millions' },
+                { val: 1e3, sg: 'mille', pl: 'mille' }
+            ];
+            let rem = n;
+            const parts = [];
+            let endsWithLargeScale = false;
+            for (const s of scales) {
+                const q = Math.floor(rem / s.val);
+                if (q > 0) {
+                    rem = rem % s.val;
+                    if (s.val === 1e3) {
+                        parts.push(q === 1 ? 'mille' : `${readBelowThousand(q, false)} mille`);
+                    } else {
+                        const w = readBelowThousand(q, true);
+                        parts.push(`${w} ${q > 1 ? s.pl : s.sg}`);
+                        if (rem === 0) endsWithLargeScale = true;
+                    }
+                }
+            }
+            if (rem > 0) {
+                parts.push(readBelowThousand(rem, true));
+                endsWithLargeScale = false;
+            }
+            const joined = parts.join(' ').trim();
+            const suffix = endsWithLargeScale ? ' de dongs.' : ' dongs.';
+            return joined.charAt(0).toUpperCase() + joined.slice(1) + suffix;
+        }
+
         function salesDocSoTienBangChu(so) {
+            const lang = (typeof i18n !== 'undefined' && i18n && i18n.currentLang) ? String(i18n.currentLang).toLowerCase() : 'vi';
+            if (lang === 'fr') return numberToFrenchWords_(so);
+            if (lang === 'en') return numberToEnglishWords_(so);
             if (typeof window.docSoTienBangChu === 'function') {
                 return window.docSoTienBangChu(so);
             }
@@ -214,7 +314,7 @@
                 s = Math.floor(s / 1000);
                 i++;
             }
-            chuoi = chuoi.trim();
+            chuoi = chuoi.replace(/\s+/g, ' ').trim();
             if (chuoi.indexOf('không trăm') === 0) chuoi = chuoi.substring(10).trim();
             if (chuoi.indexOf('linh') === 0) chuoi = chuoi.substring(4).trim();
             return chuoi ? (chuoi.charAt(0).toUpperCase() + chuoi.slice(1) + ' đồng chẵn.') : 'Không đồng.';
@@ -233,7 +333,7 @@
             if (totalEl) totalEl.innerText = fmtVND(val);
             if (paidEl) paidEl.innerText = fmtVND(paid);
             if (remainEl) remainEl.innerText = fmtVND(remaining);
-            if (inWordsEl) inWordsEl.innerText = `Bằng chữ: ${salesDocSoTienBangChu(val)}`;
+            if (inWordsEl) inWordsEl.innerText = `${salesT('sales_ui_in_words_prefix', 'Bằng chữ:')} ${salesDocSoTienBangChu(val)}`;
         }
 
         // 1. KHÁCH HÀNG B2B & ĐẠI LÝ (CRM & LOYALTY)
@@ -548,6 +648,7 @@
             const contractNo = `HĐ-${year}/${nextNum}-METROPOLE`;
 
             const noEl = document.getElementById('contractFormNo');
+            const titleEl = document.getElementById('contractFormTitle');
             const badgeEl = document.getElementById('contractModalCodeBadge');
             const signEl = document.getElementById('contractFormSignDate');
             const validEl = document.getElementById('contractFormValidUntil');
@@ -556,12 +657,13 @@
             const notesEl = document.getElementById('contractFormNotes');
 
             if (noEl) noEl.value = contractNo;
+            if (titleEl) titleEl.value = salesT('sales_ui_default_contract_title', 'HỢP ĐỒNG MUA BÁN HÀNG HÓA KINH TẾ');
             if (badgeEl) badgeEl.innerText = contractNo;
             if (signEl) signEl.value = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
             if (validEl) validEl.value = `${year}-12-31`;
             if (valEl) valEl.value = 500000000;
             if (paidEl) paidEl.value = 0;
-            if (notesEl) notesEl.value = 'Thanh toán chuyển khoản 100% trong vòng 15 ngày kể từ ngày giao hàng và xuất hóa đơn GTGT.';
+            if (notesEl) notesEl.value = salesT('sales_ui_default_contract_notes', 'Thanh toán chuyển khoản 100% trong vòng 15 ngày kể từ ngày giao hàng và xuất hóa đơn GTGT.');
 
             switchContractTab(1);
             onContractCustomerChange();
@@ -899,7 +1001,7 @@
             if (staffEl) staffEl.value =
                 (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
                 window.currentUser || '';
-            if (noteEl) noteEl.value = 'Đơn đặt hàng bán buôn B2B theo thỏa thuận cung ứng';
+            if (noteEl) noteEl.value = salesT('sales_ui_default_so_title', 'Đơn đặt hàng bán buôn B2B theo thỏa thuận cung ứng');
 
             currentSalesOrderLines = [
                 { code: 'F132080', name: 'Bơ Lạt Tươi Nhập Khẩu Président 250g', unit: 'Hộp', quantity: 20, unitPrice: 145000, discountPercent: 0, discountAmount: 0, vatPercent: 8, vatAmount: 232000, totalAmount: 3132000, debitAcc: '131', creditAcc: '5111' },
@@ -1102,7 +1204,7 @@
             if (discEl) discEl.innerText = `-${fmtVND(discount)}`;
             if (vatEl) vatEl.innerText = `+${fmtVND(vat)}`;
             if (grandEl) grandEl.innerText = fmtVND(grandTotal);
-            if (inWordsEl) inWordsEl.innerText = `Bằng chữ: ${salesDocSoTienBangChu(grandTotal)}`;
+            if (inWordsEl) inWordsEl.innerText = `${salesT('sales_ui_in_words_prefix', 'Bằng chữ:')} ${salesDocSoTienBangChu(grandTotal)}`;
             if (vasEl) {
                 vasEl.innerText = `Nợ 131: ${fmtVND(grandTotal)} | Có 5111: ${fmtVND(subtotal - discount)} | Có 33311: ${fmtVND(vat)}`;
             }
@@ -1338,7 +1440,7 @@
                     <div class="summary-row" style="border-top: 1px solid #333; font-size: 13px; font-weight: bold; margin-top: 4px; padding-top: 4px;">
                         <span>${salesT('sales_total_payable', "Tổng cộng thanh toán:")}</span><span style="color: #0369a1;">${fmtVND(totals.grandTotal)}</span>
                     </div>
-                    <div style="margin-top: 6px; font-style: italic; font-size: 11px;">Bằng chữ: ${salesDocSoTienBangChu(totals.grandTotal)}</div>
+                    <div style="margin-top: 6px; font-style: italic; font-size: 11px;">${salesT('sales_ui_in_words_prefix', 'Bằng chữ:')} ${salesDocSoTienBangChu(totals.grandTotal)}</div>
                 </div>
                 <div class="signatures">
                     <div><strong>${salesT('sales_prepared_by', "NGƯỜI LẬP BIỂU")}</strong><br><br><br><br><i>${salesT('sales_signature_name', "(Ký, họ tên)")}</i></div>
@@ -1759,7 +1861,7 @@
             if (discEl) discEl.innerText = `-${fmtVND(discount)}`;
             if (vatEl) vatEl.innerText = `+${fmtVND(vat)}`;
             if (grandEl) grandEl.innerText = fmtVND(grandTotal);
-            if (inWordsEl) inWordsEl.innerText = `Bằng chữ: ${salesDocSoTienBangChu(grandTotal)}`;
+            if (inWordsEl) inWordsEl.innerText = `${salesT('sales_ui_in_words_prefix', 'Bằng chữ:')} ${salesDocSoTienBangChu(grandTotal)}`;
             if (vasEl) vasEl.innerText = `Nợ 5212: ${fmtVND(subtotal - discount)} | Nợ 33311: ${fmtVND(vat)} | Có 131: ${fmtVND(grandTotal)}`;
             if (amtEl) amtEl.value = grandTotal;
 
@@ -2547,11 +2649,11 @@
                 const orderAmt = o.totalAmount || 0;
                 const isOverLimit = (debt + orderAmt) > creditLimit;
                 const statusBadge = isOverLimit
-                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">⚠️ Vượt hạn mức</span>'
-                    : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✅ Trong hạn mức</span>';
+                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">${salesT('sales_ui_credit_blocked', 'CHẶN VƯỢT HẠN MỨC')}</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${salesT('sales_ui_credit_ok', 'CẤP TÍN DỤNG OK')}</span>`;
                 const btnAction = isOverLimit
-                    ? `<button onclick="approveCreditException('${o.soNo}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] border border-rose-200 transition">Duyệt ngoại lệ</button>`
-                    : '<span class="text-emerald-700 text-[11px] font-semibold"><i class="fa-solid fa-check mr-1"></i>Hợp lệ</span>';
+                    ? `<button onclick="approveCreditException('${o.soNo}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] border border-rose-200 transition">${salesT('sales_ui_credit_approve_btn', 'Duyệt ngoại lệ')}</button>`
+                    : `<span class="text-emerald-700 text-[11px] font-semibold"><i class="fa-solid fa-check mr-1"></i>${salesT('pos_ui_disc_valid', 'Hiệu lực')}</span>`;
                 return `
                     <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                         <td class="p-3 text-center text-slate-400 font-mono">${idx + 1}</td>
@@ -2576,21 +2678,23 @@
             if (!container) return;
             const orders = salesOrdersData || [];
             if (orders.length === 0) {
-                container.innerHTML = '<div class="text-center py-8 text-slate-400">Chưa có đơn hàng nào cần điều phối định tuyến phân tán (DOM).</div>';
+                container.innerHTML = `<div class="text-center py-8 text-slate-400">${salesT('sales_ui_dom_empty', 'Chưa có đơn hàng nào cần điều phối định tuyến phân tán (DOM).')}</div>`;
                 return;
             }
             container.innerHTML = orders.map(o => {
-                const branch = o.branch || 'Kho RGSTBP - Hà Nội';
-                const status = o.status === 'DELIVERED' ? 'Đã hoàn tất giao' : (o.status === 'CONFIRMED' ? 'Đã định tuyến xuất kho' : 'Đang điều phối tự động');
+                const branch = o.branch || salesT('sales_ui_wh_center', 'Kho Tổng Trung Tâm (Chi nhánh chính)');
+                const status = o.status === 'DELIVERED'
+                    ? salesT('sales_status_delivered', 'Đã giao hàng')
+                    : (o.status === 'CONFIRMED' ? salesT('sales_status_confirmed', 'Đã xác nhận') : salesT('sales_status_draft', 'Đang xử lý'));
                 const statusClass = o.status === 'DELIVERED' ? 'bg-emerald-600' : 'bg-sky-600';
                 return `
                     <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 hover:border-sky-300 transition">
                         <div class="flex justify-between items-center mb-1">
-                            <span class="font-bold text-slate-800">Đơn ${o.soNo || 'SO'} • Khách: ${o.customer || 'B2B'}</span>
+                            <span class="font-bold text-slate-800">${o.soNo || 'SO'} • ${o.customer || 'B2B'}</span>
                             <span class="px-2 py-0.5 rounded-full ${statusClass} text-white font-bold text-[10px]">${status}</span>
                         </div>
                         <div class="text-slate-600 text-[11px]">
-                            📍 Điều phối xuất từ: <b>${branch}</b> • Giá trị: <b>${fmtVND(o.totalAmount || 0)}</b> • Ngày giao: <b>${o.deliveryDate || o.date || 'Theo thỏa thuận'}</b>
+                            📍 <b>${branch}</b> • <b>${fmtVND(o.totalAmount || 0)}</b> • <b>${o.deliveryDate || o.date || ''}</b>
                         </div>
                     </div>
                 `;
@@ -2606,7 +2710,7 @@
 
             if (catContainer) {
                 if (orders.length === 0) {
-                    catContainer.innerHTML = '<div class="text-center py-8 text-slate-400">Chưa có dữ liệu giao dịch bán hàng từ CSDL.</div>';
+                    catContainer.innerHTML = `<div class="text-center py-8 text-slate-400">${salesT('sales_empty_orders', 'Chưa có đơn bán hàng nào trên Sheet SalesOrders.')}</div>`;
                 } else {
                     const catMap = {};
                     orders.forEach(o => {
@@ -2643,7 +2747,7 @@
 
             if (chanContainer) {
                 if (orders.length === 0) {
-                    chanContainer.innerHTML = '<div class="text-center py-8 text-slate-400">Chưa có dữ liệu kênh bán hàng từ CSDL.</div>';
+                    chanContainer.innerHTML = `<div class="text-center py-8 text-slate-400">${salesT('sales_empty_orders', 'Chưa có đơn bán hàng nào trên Sheet SalesOrders.')}</div>`;
                 } else {
                     chanContainer.innerHTML = `
                         <div class="p-3 bg-white rounded-xl border border-slate-100 flex items-center justify-between">
@@ -2672,16 +2776,16 @@
 
             if (timeContainer) {
                 if (orders.length === 0) {
-                    timeContainer.innerHTML = '<div class="text-center py-8 text-slate-400">Chưa có dữ liệu khung giờ giao dịch.</div>';
+                    timeContainer.innerHTML = `<div class="text-center py-8 text-slate-400">${salesT('sales_empty_orders', 'Chưa có đơn bán hàng nào trên Sheet SalesOrders.')}</div>`;
                 } else {
                     timeContainer.innerHTML = `
                         <div class="flex items-center justify-between p-2 rounded-lg bg-amber-50/70 border border-amber-200 text-amber-900">
-                            <span class="font-bold">⏰ Giờ hành chính (08:30 - 17:30)</span>
-                            <span class="font-mono font-bold">${orders.length} đơn • ${fmtVND(totalRev)}</span>
+                            <span class="font-bold">${salesT('sales_ui_lunch_period', '⏰ 11:30 - 13:30 (Giờ trưa)')}</span>
+                            <span class="font-mono font-bold">${salesT('sales_ui_order_sales_total', '{orders} đơn • {amount}', { orders: orders.length, amount: fmtVND(totalRev) })}</span>
                         </div>
                         <div class="flex items-center justify-between p-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700">
-                            <span>⏰ Ngoài giờ / Cuối tuần</span>
-                            <span class="font-mono font-semibold">0 đơn • 0 ₫</span>
+                            <span>${salesT('sales_ui_other_periods', '⏰ Các khung giờ khác')}</span>
+                            <span class="font-mono font-semibold">${salesT('sales_ui_order_sales_total', '{orders} đơn • {amount}', { orders: 0, amount: fmtVND(0) })}</span>
                         </div>
                     `;
                 }
@@ -3026,5 +3130,42 @@
         window.approveCreditException = approveCreditException;
         window.exportSalesCustomersExcel = exportSalesCustomersExcel;
         window.exportSalesOrdersExcel = exportSalesOrdersExcel;
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('i18n:changed', function () {
+                try {
+                    const contractModal = document.getElementById('salesCreateContractModal');
+                    if (contractModal && contractModal.style.display !== 'none') {
+                        const notesEl = document.getElementById('contractFormNotes');
+                        const defaultNotesVariants = [
+                            'Thanh toán chuyển khoản 100% trong vòng 15 ngày kể từ ngày giao hàng và xuất hóa đơn GTGT.',
+                            '100% bank transfer payment within 15 days of delivery and VAT invoice issuance.',
+                            'Paiement par virement bancaire à 100 % sous 15 jours à compter de la livraison et de l’émission de la facture TVA.'
+                        ];
+                        if (notesEl && defaultNotesVariants.includes(String(notesEl.value || '').trim())) {
+                            notesEl.value = salesT('sales_ui_default_contract_notes', notesEl.value);
+                        }
+                        const titleEl = document.getElementById('contractFormTitle');
+                        const defaultTitleVariants = [
+                            'HỢP ĐỒNG MUA BÁN HÀNG HÓA KINH TẾ',
+                            'COMMERCIAL GOODS PURCHASE & SALE CONTRACT',
+                            'CONTRAT COMMERCIAL D’ACHAT ET DE VENTE DE MARCHANDISES'
+                        ];
+                        if (titleEl && defaultTitleVariants.includes(String(titleEl.value || '').trim())) {
+                            titleEl.value = salesT('sales_ui_default_contract_title', titleEl.value);
+                        }
+                        recalcContractTotals();
+                    }
+                    recalcCustSummary();
+                    recalcSalesOrderTotals();
+                    recalcSalesReturnTotals();
+                    if (typeof i18n !== 'undefined' && i18n && typeof i18n.translateDynamicContent === 'function') {
+                        document.querySelectorAll('.sales-erp-modal').forEach(modal => {
+                            if (modal.style.display !== 'none') i18n.translateDynamicContent(modal);
+                        });
+                    }
+                } catch (e) { }
+            });
+        }
     })();
 </script>

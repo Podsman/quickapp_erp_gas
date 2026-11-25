@@ -6794,6 +6794,25 @@
         return sanitized;
     }
 
+    function localizeDefaultPriceRegionName(name) {
+        const raw = String(name || '').trim();
+        if (!raw) return '';
+        try {
+            if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                const tr = (k, fb, p) => {
+                    const out = i18n.t(k, p || {});
+                    return (out && out !== k) ? out : fb;
+                };
+                if (raw === 'Vùng giá 1 (Zone 1)') return tr('pos_ui_zone1_default', raw);
+                if (raw === 'Vùng giá 2 (Zone 2)') return tr('pos_ui_zone2_default', raw);
+                if (raw === 'Bảng giá mặc định') return tr('pos_ui_default_pricelist', raw);
+                const m = /^Vùng giá\s+(\d+)$/i.exec(raw);
+                if (m) return tr('pos_ui_zone_n', raw, { n: m[1] });
+            }
+        } catch (e) { }
+        return raw;
+    }
+
     function getAppPriceRegionLabel(regionCode) {
         const zones = getAppPriceRegions();
         const code = String(regionCode || '').trim().toUpperCase();
@@ -6803,7 +6822,8 @@
             else if (code === 'HCM') matched = zones[1] || zones[0];
             else matched = zones[0];
         }
-        return (matched && (matched.name || matched.code)) || code || 'Bảng giá mặc định';
+        const rawLabel = (matched && (matched.name || matched.code)) || code || 'Bảng giá mặc định';
+        return localizeDefaultPriceRegionName(rawLabel);
     }
 
     function resolveProductPriceForZone(productOrRaw, zoneCode, vatRate) {
@@ -6919,9 +6939,10 @@
             if (typeof document.createElement === 'function' && typeof sel.appendChild === 'function') {
                 zones.forEach(z => {
                     const opt = document.createElement('option');
+                    const label = localizeDefaultPriceRegionName(z.name || z.code);
                     opt.value = z.code;
-                    opt.textContent = z.name;
-                    opt.text = z.name;
+                    opt.textContent = label;
+                    opt.text = label;
                     if (z.code === activeCode) opt.selected = true;
                     sel.appendChild(opt);
                 });
@@ -6956,6 +6977,11 @@
     window.getAppPriceRegionLabel = getAppPriceRegionLabel;
     window.resolveProductPriceForZone = resolveProductPriceForZone;
     window.syncQuotationPriceRegionSelects = syncQuotationPriceRegionSelects;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('i18n:changed', function () {
+            try { syncQuotationPriceRegionSelects(); } catch (e) { }
+        });
+    }
 
     const ERP_INDUSTRY_PROFILES = {
         all_erp_dynamic: {

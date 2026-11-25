@@ -4416,6 +4416,21 @@
                 // ============================================================
                 // 🛠️ LOGIC SUSPEND BILL - ERP DYNAMIC STANDARD
                 // ============================================================
+                function suspendBillTr_(key, fallback, params) {
+                    try {
+                        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                            const translated = i18n.t(key, params || {});
+                            if (translated && translated !== key) return translated;
+                        }
+                    } catch (e) { }
+                    if (params && typeof fallback === 'string') {
+                        return fallback.replace(/\{([^}]+)\}/g, (_, name) =>
+                            params[name] !== undefined ? String(params[name]) : `{${name}}`
+                        );
+                    }
+                    return fallback;
+                }
+
                 window._suspendEscHandler = window._suspendEscHandler || null;
 
                 function escapeSuspendHtml(value) {
@@ -4450,8 +4465,9 @@
 
                 window.actionSuspendBill = function () {
                     if (!tableData || tableData.length === 0) {
-                        if (typeof showToast === 'function') showToast("Giỏ hàng trống!", "warning");
-                        else alert("Giỏ hàng trống!");
+                        const emptyWarn = suspendBillTr_('pos_ui_suspend_cart_empty', 'Giỏ hàng trống!');
+                        if (typeof showToast === 'function') showToast(emptyWarn, "warning");
+                        else alert(emptyWarn);
                         return;
                     }
 
@@ -4470,7 +4486,7 @@
                     const now = new Date();
                     const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
                     const dateStr = now.getDate().toString().padStart(2, '0') + '/' + (now.getMonth() + 1).toString().padStart(2, '0');
-                    const autoNamePreview = `Đơn ${timeStr} (${dateStr})`;
+                    const autoNamePreview = suspendBillTr_('pos_ui_suspend_auto_preview', 'Đơn {time} ({date})', { time: timeStr, date: dateStr });
 
                     const modalDiv = document.createElement('div');
                     modalDiv.id = 'suspendNameModal';
@@ -4479,6 +4495,8 @@
                     modalDiv.setAttribute('aria-labelledby', 'suspendModalTitle');
                     modalDiv.className = 'erp-dynamic-modal fixed inset-0 z-[2147483647] flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-3 sm:p-4 animate-[fadeIn_0.15s_ease-out]';
                     modalDiv.style.display = 'flex';
+
+                    const itemsSummary = suspendBillTr_('pos_ui_suspend_items_val', '{lines} dòng · {qty} SL', { lines: itemCount, qty: qtyStr });
 
                     modalDiv.innerHTML = `
         <div class="erp-modal-panel bg-white w-full max-w-[460px] rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
@@ -4490,18 +4508,18 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-2 flex-wrap">
                             <h3 id="suspendModalTitle" class="text-[15px] font-extrabold text-slate-900 tracking-tight truncate">
-                                Tạm hoãn đơn hàng
+                                ${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_title', 'Tạm hoãn đơn hàng'))}
                             </h3>
                             <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
-                                Đơn tạm POS
+                                ${escapeSuspendHtml(suspendBillTr_('pos_ui_suspended_badge', 'Đơn tạm POS'))}
                             </span>
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5 truncate">
-                            Lưu tạm giỏ hàng hiện tại vào danh sách chờ xử lý
+                            ${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_subtitle', 'Lưu tạm giỏ hàng hiện tại vào danh sách chờ xử lý'))}
                         </p>
                     </div>
                 </div>
-                <button type="button" id="btnCloseSuspend" aria-label="Đóng hộp thoại tạm hoãn" title="Đóng (Esc)"
+                <button type="button" id="btnCloseSuspend" aria-label="${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_close_aria', 'Đóng hộp thoại tạm hoãn'))}" title="${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_close_title', 'Đóng (Esc)'))}"
                     class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition shrink-0 cursor-pointer">
                     <i class="fa-solid fa-xmark text-base"></i>
                 </button>
@@ -4510,15 +4528,15 @@
             <div class="p-5 space-y-4 bg-white">
                 <div class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90">
                     <div class="min-w-0">
-                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Số mặt hàng</div>
-                        <div class="text-xs font-bold text-slate-800 mt-0.5 tabular-nums truncate">${itemCount} dòng · ${escapeSuspendHtml(qtyStr)} SL</div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_items_lbl', 'Số mặt hàng'))}</div>
+                        <div class="text-xs font-bold text-slate-800 mt-0.5 tabular-nums truncate">${escapeSuspendHtml(itemsSummary)}</div>
                     </div>
                     <div class="min-w-0">
-                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Chi nhánh</div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_branch_lbl', 'Chi nhánh'))}</div>
                         <div class="text-xs font-mono font-bold text-slate-800 mt-0.5 truncate">${escapeSuspendHtml(curStore)}</div>
                     </div>
                     <div class="min-w-0 text-right">
-                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Tổng tạm tính</div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_total_lbl', 'Tổng tạm tính'))}</div>
                         <div class="text-xs font-extrabold text-[#14532d] mt-0.5 tabular-nums truncate">${escapeSuspendHtml(grandTotalText)}</div>
                     </div>
                 </div>
@@ -4526,34 +4544,34 @@
                 <div>
                     <div class="flex items-center justify-between mb-1.5 gap-2">
                         <label for="suspendNoteInput" class="block text-xs font-bold text-slate-700">
-                            Ghi chú / Tên khách hàng
+                            ${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_note_lbl', 'Ghi chú / Tên khách hàng'))}
                         </label>
-                        <span class="text-[11px] text-slate-400 whitespace-nowrap">Không bắt buộc</span>
+                        <span class="text-[11px] text-slate-400 whitespace-nowrap">${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_optional', 'Không bắt buộc'))}</span>
                     </div>
                     <div class="relative">
                         <i class="fa-regular fa-note-sticky absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
                         <input type="text" id="suspendNoteInput" autocomplete="off"
-                            placeholder="VD: Khách bàn 5, Công ty ABC..."
+                            placeholder="${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_note_ph', 'VD: Khách bàn 5, Công ty ABC...'))}"
                             class="w-full h-10 pl-9 pr-3.5 bg-white border border-slate-300 rounded-lg text-[13px] font-medium text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 transition">
                     </div>
                     <p class="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
                         <i class="fa-regular fa-clock text-slate-400"></i>
-                        <span>Để trống hệ thống sẽ tự đặt tên: <strong class="font-semibold text-slate-700">${escapeSuspendHtml(autoNamePreview)}</strong></span>
+                        <span>${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_auto_hint', 'Để trống hệ thống sẽ tự đặt tên:'))} <strong class="font-semibold text-slate-700">${escapeSuspendHtml(autoNamePreview)}</strong></span>
                     </p>
                 </div>
             </div>
 
             <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                <span class="hidden sm:inline text-[11px] text-slate-400">Enter để lưu • Esc để hủy</span>
+                <span class="hidden sm:inline text-[11px] text-slate-400">${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_kbd_hint', 'Enter để lưu • Esc để hủy'))}</span>
                 <div class="flex items-center gap-2 ml-auto">
                     <button type="button" id="btnCancelSuspend"
                         class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition whitespace-nowrap shrink-0 cursor-pointer">
-                        Hủy bỏ
+                        ${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_cancel', 'Hủy bỏ'))}
                     </button>
                     <button type="button" id="btnConfirmSuspend"
                         class="px-4 py-2 rounded-lg bg-[#14532d] hover:bg-[#052e16] text-white text-xs font-bold shadow-xs transition active:scale-95 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
                         <i class="fa-regular fa-floppy-disk"></i>
-                        <span>Lưu đơn tạm</span>
+                        <span>${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_save', 'Lưu đơn tạm'))}</span>
                     </button>
                 </div>
             </div>
@@ -4599,7 +4617,7 @@
                     const btn = document.getElementById('btnConfirmSuspend');
                     const oldText = btn ? btn.innerHTML : '';
                     if (btn) {
-                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Đang lưu...</span>';
+                        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>${escapeSuspendHtml(suspendBillTr_('pos_ui_suspend_saving', 'Đang lưu...'))}</span>`;
                         btn.disabled = true;
                     }
 
@@ -4610,7 +4628,7 @@
                         const now = new Date();
                         const timeStr = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
                         const dateStr = now.getDate().toString().padStart(2, '0') + "/" + (now.getMonth() + 1).toString().padStart(2, '0');
-                        noteName = `Đơn ${timeStr} (${dateStr})`;
+                        noteName = suspendBillTr_('pos_ui_suspend_auto_preview', 'Đơn {time} ({date})', { time: timeStr, date: dateStr });
                     }
 
                     const discountInput = document.getElementById('discountInput');
@@ -4642,8 +4660,8 @@
                             .withSuccessHandler(res => {
                                 window.closeSuspendModal();
                                 if (res.success) {
-                                    if (typeof showToast === 'function') showToast("✅ Đã lưu: " + noteName, "success");
-                                    else alert("Đã lưu đơn hàng!");
+                                    if (typeof showToast === 'function') showToast(suspendBillTr_('pos_ui_suspend_saved_toast', '✅ Đã lưu: {name}', { name: noteName }), "success");
+                                    else alert(suspendBillTr_('pos_ui_suspend_saved_toast', '✅ Đã lưu: {name}', { name: noteName }));
 
                                     if (typeof clearTable === 'function') clearTable();
 
@@ -4663,7 +4681,7 @@
                             btn.innerHTML = oldText;
                         }
                         if (typeof showToast === 'function') {
-                            showToast('Không có backend lưu đơn tạm; dữ liệu chưa được lưu.', 'error');
+                            showToast(suspendBillTr_('pos_ui_suspend_no_backend', 'Không có backend lưu đơn tạm; dữ liệu chưa được lưu.'), 'error');
                         }
                     }
                 }
