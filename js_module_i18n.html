@@ -489,13 +489,23 @@ const i18n = {
 
         const names = [...value.matchAll(/\{([^{}]+)\}/g)].map(match => match[1]);
         if (names.length) {
-          const parts = value.split(/\{[^{}]+\}/g);
-          const pattern = parts.map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)');
+          const parts = value.split(/\{([^{}]+)\}/g);
+          let patternStr = '';
+          for (let i = 0; i < parts.length; i++) {
+            if (i % 2 === 0) {
+              patternStr += parts[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            } else {
+              const varName = parts[i].trim().toLowerCase();
+              const isNumericVar = /^(count|num|total|n|days|qty|index|pct|percent|page|size|m|y|h|min|sec|amount|price|qty_?.*)$/.test(varName);
+              patternStr += isNumericVar ? '([0-9.,+-]+)' : '([\\s\\S]*?)';
+            }
+          }
+          const literalLength = parts.filter((_, idx) => idx % 2 === 0).join('').length;
           templates[lang].push({
             key,
             names,
-            pattern: new RegExp(`^${pattern}$`, 'i'),
-            literalLength: parts.join('').length
+            pattern: new RegExp(`^${patternStr}$`, 'i'),
+            literalLength
           });
         }
       });
@@ -519,7 +529,7 @@ const i18n = {
 
   findTranslationKey(value) {
     const normalized = this.normalizeTranslationValue(value);
-    if (!normalized) return null;
+    if (!normalized || !/[a-z]/.test(normalized)) return null;
     const exactKey = this.findExactTranslationKey(value);
     if (exactKey) return exactKey;
     for (const lang of [this.currentLang, 'vi', 'en', 'fr']) {
@@ -684,6 +694,9 @@ const i18n = {
             element.setAttribute(targetAttribute, translated);
           }
         });
+
+        // Nếu phần tử tự quản lý toàn bộ nội dung qua data-i18n hoặc data-i18n-html, không dịch đè text node con lần 2
+        if (textKey || htmlKey) return;
       }
 
       Array.from(element.childNodes || []).forEach(visit);

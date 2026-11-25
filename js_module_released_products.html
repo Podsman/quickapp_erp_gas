@@ -2380,10 +2380,10 @@
         'Product Name Vi E Invoice', 'Product Name Vi Price Tag', 'Product Group ID',
         'Brand ID', 'Brand Name', 'Inventory Unit Id', 'Purchase Currency Id',
         'Purchase Unit Id', 'Purchase Tax Group Id', 'Sales Tax Group Id',
-        'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat', 'Hanoi Sales Currency Id',
-        'Hanoi Sales Price Quantity', 'Hanoi Sales Unit Id',
-        'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Hcm Sales Currency Id',
-        'Hcm Sales Price Quantity', 'Hcm Sales Unit ID',
+        'Zone 1 Sales Price', 'Zone 1 Sales Price Exclude Vat', 'Zone 1 Sales Currency Id',
+        'Zone 1 Sales Price Quantity', 'Zone 1 Sales Unit Id',
+        'Zone 2 Sales Price', 'Zone 2 Sales Price Exclude Vat', 'Zone 2 Sales Currency Id',
+        'Zone 2 Sales Price Quantity', 'Zone 2 Sales Unit Id',
         'Category ID', 'Product Tracking Dimension Group ID', 'Category Name',
         'Category Name Level 1', 'Category Name Level 2', 'Category Name Level 3',
         'Category Name Level 4', 'Category Name Level 5', 'Category Name Level 6',
@@ -2391,7 +2391,7 @@
         'Net Weight', 'Vendor ID', 'Vendor Name', 'Vendor Group ID', 'Vendor Group Name',
         'Approved Vendor Check Method', 'Shelf Life', 'Guarantee Shelf Life',
         'Origin Country Region ID', 'Product Barcode', 'Purchasing Status',
-        'Upc Supplier', 'Upc Cat Lai', 'Charges Import Tax', 'Local Or Foreign',
+        'Upc Supplier', 'UPC Kho Trung Tam', 'Charges Import Tax', 'Local Or Foreign',
         'Is Consignment Product', 'Is Wholesales', 'Regional', 'National',
         'Is On Hold For Purchase Transaction', 'Is On Hold For Sales Transaction',
         'Is On Hold For Inventory', 'Is Scale Product', 'Is Blocked On Pos',
@@ -2410,6 +2410,85 @@
 
     const MASTER_DATA_TEMPLATE_HEADERS = MASTER_DATA_TEMPLATE_BASE_HEADERS
         .concat(MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS);
+
+    function sanitizeMasterDataExcelHeader(raw) {
+        return String(raw == null ? '' : raw)
+            .replace(/^[=+\-@\t\r\n]+/, '')
+            .replace(/^[A-Z]{1,3}\d+:[A-Z]{1,3}\d+\s+/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function formatMasterDataZonePrefix(zone, idx) {
+        const z = zone && typeof zone === 'object' ? zone : {};
+        const rawCode = sanitizeMasterDataExcelHeader(z.code || '');
+        const zoneCodeMatch = rawCode.match(/^ZONE[_\-\s]*(\d+)$/i);
+        if (zoneCodeMatch) {
+            return 'Zone ' + zoneCodeMatch[1];
+        }
+        const rawName = sanitizeMasterDataExcelHeader(z.name || '');
+        const nameParenZoneMatch = rawName.match(/\((Zone\s+\d+)\)/i);
+        if (nameParenZoneMatch) {
+            return 'Zone ' + nameParenZoneMatch[1].replace(/\D+/g, '');
+        }
+        const candidate = sanitizeMasterDataExcelHeader((rawCode || rawName).replace(/[_-]+/g, ' '));
+        return candidate || ('Zone ' + (idx + 1));
+    }
+
+    function getActiveMasterDataPriceZones() {
+        let regions = [];
+        if (typeof window.getAppPriceRegions === 'function') {
+            try {
+                const res = window.getAppPriceRegions();
+                if (Array.isArray(res) && res.length) {
+                    regions = res;
+                }
+            } catch (e) {}
+        }
+        if (!regions.length) {
+            regions = [
+                { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)' },
+                { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)' }
+            ];
+        }
+        const usedPrefixes = new Set();
+        return regions.map(function (r, idx) {
+            let prefix = formatMasterDataZonePrefix(r, idx);
+            let suffix = 2;
+            const basePrefix = prefix;
+            while (usedPrefixes.has(prefix.toLowerCase())) {
+                prefix = basePrefix + ' ' + suffix++;
+            }
+            usedPrefixes.add(prefix.toLowerCase());
+            return {
+                code: String((r && r.code) || ('ZONE_' + (idx + 1))).trim(),
+                name: String((r && r.name) || prefix).trim(),
+                prefix: prefix
+            };
+        });
+    }
+
+    function getActiveMasterDataTemplateHeaders() {
+        const zones = getActiveMasterDataPriceZones();
+        const prefixHead = MASTER_DATA_TEMPLATE_BASE_HEADERS.slice(0, 14);
+        const tailBase = MASTER_DATA_TEMPLATE_BASE_HEADERS.slice(24);
+        const zoneHeaders = [];
+        zones.forEach(function (z) {
+            const p = sanitizeMasterDataExcelHeader(z.prefix);
+            zoneHeaders.push(
+                p + ' Sales Price',
+                p + ' Sales Price Exclude Vat',
+                p + ' Sales Currency Id',
+                p + ' Sales Price Quantity',
+                p + ' Sales Unit Id'
+            );
+        });
+        return prefixHead
+            .concat(zoneHeaders)
+            .concat(tailBase)
+            .concat(MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS)
+            .map(sanitizeMasterDataExcelHeader);
+    }
 
     const MASTER_DATA_EXTENSION_META = {
         'Industry Sector': { group: 'ERP Dynamic', industry: 'Tất cả ngành', example: 'FMCG / F&B / Fashion / Electronics / Pharma', note: 'Phân loại ngành hàng ERP áp dụng' },
@@ -2434,45 +2513,75 @@
         'Notes': { group: 'Chung', industry: 'Tất cả ngành', example: 'Hàng ưu tiên bán Tết / Online', note: 'Ghi chú nghiệp vụ bổ sung' }
     };
 
-    const MASTER_DATA_TEMPLATE_SPEC = MASTER_DATA_TEMPLATE_HEADERS.map(function (header) {
-        const ext = MASTER_DATA_EXTENSION_META[header];
-        if (ext) {
+    function buildMasterDataTemplateSpec(headersList) {
+        const sourceHeaders = Array.isArray(headersList) && headersList.length
+            ? headersList
+            : MASTER_DATA_TEMPLATE_HEADERS;
+        return sourceHeaders.map(function (header) {
+            const ext = MASTER_DATA_EXTENSION_META[header];
+            if (ext) {
+                return {
+                    header: header,
+                    group: ext.group,
+                    required: 'Tùy chọn',
+                    industry: ext.industry,
+                    example: ext.example,
+                    note: ext.note
+                };
+            }
+            const lower = String(header || '').toLowerCase();
+            const isZonePriceCol = lower.endsWith(' sales price');
+            const required = (header === 'Product ID' || header === 'Product Name' || header === 'Inventory Unit Id')
+                ? 'Bắt buộc'
+                : ((header === 'Product Barcode' || isZonePriceCol || header === 'Purchasing Status')
+                    ? 'Khuyến nghị'
+                    : 'Tùy chọn');
+            const example = header === 'Data System Name'
+                ? 'XP FO'
+                : (header === 'Product ID' ? 'SP-SAMPLE-001' : (header === 'Purchasing Status' ? 'Active' : ''));
             return {
                 header: header,
-                group: ext.group,
-                required: 'Tùy chọn',
-                industry: ext.industry,
-                example: ext.example,
-                note: ext.note
+                group: 'Chuẩn XP FO (Query result)',
+                required: required,
+                industry: 'Tất cả ngành',
+                example: example,
+                note: 'Cột chuẩn XP FO / Query result: ' + header
             };
-        }
-        const required = (header === 'Product ID' || header === 'Product Name' || header === 'Inventory Unit Id')
-            ? 'Bắt buộc'
-            : ((header === 'Product Barcode' || header === 'Hanoi Sales Price' || header === 'Hcm Sales Price' || header === 'Purchasing Status')
-                ? 'Khuyến nghị'
-                : 'Tùy chọn');
-        return {
-            header: header,
-            group: 'Chuẩn D365 FO (Query result)',
-            required: required,
-            industry: 'Tất cả ngành',
-            example: header === 'Product ID' ? 'SP-SAMPLE-001' : (header === 'Purchasing Status' ? 'Active' : ''),
-            note: 'Cột chuẩn D365 FO / Query result: ' + header
-        };
-    });
+        });
+    }
+
+    const MASTER_DATA_TEMPLATE_SPEC = buildMasterDataTemplateSpec(MASTER_DATA_TEMPLATE_HEADERS);
 
     let pendingMasterTemplateImport = null;
 
-    function buildMasterDataTemplateSampleRows() {
+    function buildMasterDataTemplateSampleRows(headersList, activeZonesList) {
+        const targetHeaders = Array.isArray(headersList) && headersList.length
+            ? headersList
+            : MASTER_DATA_TEMPLATE_HEADERS;
+        const activeZones = Array.isArray(activeZonesList) && activeZonesList.length
+            ? activeZonesList
+            : getActiveMasterDataPriceZones();
+        const buildZonePriceOverrides = function (priceIncl, priceExcl, unitName, currencyCode) {
+            const out = {};
+            activeZones.forEach(function (z) {
+                const p = sanitizeMasterDataExcelHeader(z.prefix);
+                out[p + ' Sales Price'] = priceIncl;
+                out[p + ' Sales Price Exclude Vat'] = priceExcl;
+                out[p + ' Sales Currency Id'] = currencyCode || 'VND';
+                out[p + ' Sales Price Quantity'] = 1;
+                out[p + ' Sales Unit Id'] = unitName;
+            });
+            return out;
+        };
         const makeRow = function (overrides) {
-            return MASTER_DATA_TEMPLATE_HEADERS.map(function (h) {
+            return targetHeaders.map(function (h) {
                 return Object.prototype.hasOwnProperty.call(overrides, h) ? overrides[h] : '';
             });
         };
         const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().slice(0, 10);
         return [
-            makeRow({
-                'Data System Name': 'MS D365 FO',
+            makeRow(Object.assign({
+                'Data System Name': 'XP FO',
                 'Product ID': 'FMCG-0001',
                 'Product Name': 'Socola Bỉ Hộp Quà 250g',
                 'Product Name Price Tag': 'SOCOLA BI 250G',
@@ -2486,16 +2595,6 @@
                 'Purchase Unit Id': 'Thùng',
                 'Purchase Tax Group Id': 'VATIT8',
                 'Sales Tax Group Id': 'VATIT8',
-                'Hanoi Sales Price': 270000,
-                'Hanoi Sales Price Exclude Vat': 250000,
-                'Hanoi Sales Currency Id': 'VND',
-                'Hanoi Sales Price Quantity': 1,
-                'Hanoi Sales Unit Id': 'Hộp',
-                'Hcm Sales Price': 270000,
-                'Hcm Sales Price Exclude Vat': 250000,
-                'Hcm Sales Currency Id': 'VND',
-                'Hcm Sales Price Quantity': 1,
-                'Hcm Sales Unit ID': 'Hộp',
                 'Category ID': 'CAT-CONF',
                 'Product Tracking Dimension Group ID': 'Batch-Exp',
                 'Category Name': 'Bánh kẹo nhập khẩu',
@@ -2535,9 +2634,9 @@
                 'VAS Account COGS': '632',
                 'VAS Account Revenue': '5111',
                 'Notes': 'Mẫu hàng FMCG / Siêu thị có quản lý HSD & Barcode'
-            }),
-            makeRow({
-                'Data System Name': 'MS D365 FO',
+            }, buildZonePriceOverrides(270000, 250000, 'Hộp', 'VND'))),
+            makeRow(Object.assign({
+                'Data System Name': 'XP FO',
                 'Product ID': 'HAMP-2026-01',
                 'Product Name': 'Giỏ Quà Tết Phú Quý (BOM)',
                 'Product Name Price Tag': 'GIO QUA PHU QUY',
@@ -2545,22 +2644,12 @@
                 'Product Name Vi Price Tag': 'GIO QUA PHU QUY',
                 'Product Group ID': 'HAMPER',
                 'Brand ID': 'XPODS',
-                'Brand Name': 'Annam Festive',
+                'Brand Name': 'xPods Festive',
                 'Inventory Unit Id': 'Giỏ',
                 'Purchase Currency Id': 'VND',
                 'Purchase Unit Id': 'Giỏ',
                 'Purchase Tax Group Id': 'VATIT8',
                 'Sales Tax Group Id': 'VATIT8',
-                'Hanoi Sales Price': 1620000,
-                'Hanoi Sales Price Exclude Vat': 1500000,
-                'Hanoi Sales Currency Id': 'VND',
-                'Hanoi Sales Price Quantity': 1,
-                'Hanoi Sales Unit Id': 'Giỏ',
-                'Hcm Sales Price': 1620000,
-                'Hcm Sales Price Exclude Vat': 1500000,
-                'Hcm Sales Currency Id': 'VND',
-                'Hcm Sales Price Quantity': 1,
-                'Hcm Sales Unit ID': 'Giỏ',
                 'Category ID': 'CAT-HAMP',
                 'Product Tracking Dimension Group ID': 'Batch-Exp',
                 'Category Name': 'Giỏ quà & F&B Combo',
@@ -2597,9 +2686,9 @@
                 'VAS Account COGS': '632',
                 'VAS Account Revenue': '5111',
                 'Notes': 'Mẫu sản phẩm sản xuất / đóng gói theo BOM'
-            }),
-            makeRow({
-                'Data System Name': 'MS D365 FO',
+            }, buildZonePriceOverrides(1620000, 1500000, 'Giỏ', 'VND'))),
+            makeRow(Object.assign({
+                'Data System Name': 'XP FO',
                 'Product ID': 'TECH-APP-01',
                 'Product Name': 'Máy Pha Cà Phê Espresso Mini',
                 'Product Name Price Tag': 'MAY PHA CA PHE MINI',
@@ -2613,16 +2702,6 @@
                 'Purchase Unit Id': 'Cái',
                 'Purchase Tax Group Id': 'VAT10',
                 'Sales Tax Group Id': 'VAT10',
-                'Hanoi Sales Price': 3300000,
-                'Hanoi Sales Price Exclude Vat': 3000000,
-                'Hanoi Sales Currency Id': 'VND',
-                'Hanoi Sales Price Quantity': 1,
-                'Hanoi Sales Unit Id': 'Cái',
-                'Hcm Sales Price': 3300000,
-                'Hcm Sales Price Exclude Vat': 3000000,
-                'Hcm Sales Currency Id': 'VND',
-                'Hcm Sales Price Quantity': 1,
-                'Hcm Sales Unit ID': 'Cái',
                 'Category ID': 'CAT-ELEC',
                 'Product Tracking Dimension Group ID': 'Serial-IMEI',
                 'Category Name': 'Thiết bị Gia dụng & Công nghệ',
@@ -2663,32 +2742,61 @@
                 'VAS Account COGS': '632',
                 'VAS Account Revenue': '5111',
                 'Notes': 'Mẫu hàng Điện máy / Thiết bị quản lý Serial & Bảo hành 24T'
-            })
+            }, buildZonePriceOverrides(3300000, 3000000, 'Cái', 'VND')))
         ];
+    }
+
+    function enforcePlainTextHeaderRow(ws, colCount) {
+        if (!ws || !colCount) return;
+        const encodeCell = (typeof XLSX !== 'undefined' && XLSX.utils && typeof XLSX.utils.encode_cell === 'function')
+            ? XLSX.utils.encode_cell
+            : function (pos) {
+                let c = pos.c;
+                let colName = '';
+                while (c >= 0) {
+                    colName = String.fromCharCode((c % 26) + 65) + colName;
+                    c = Math.floor(c / 26) - 1;
+                }
+                return colName + String(pos.r + 1);
+            };
+        for (let c = 0; c < colCount; c++) {
+            const addr = encodeCell({ r: 0, c: c });
+            const cell = ws[addr];
+            if (cell && typeof cell === 'object') {
+                const safeText = sanitizeMasterDataExcelHeader(cell.v);
+                cell.t = 's';
+                cell.v = safeText;
+                delete cell.f;
+                delete cell.w;
+            }
+        }
     }
 
     function buildMasterDataTemplateWorkbook(includeSamples) {
         if (typeof XLSX === 'undefined' || !XLSX.utils) {
             throw new Error('Thư viện SheetJS (XLSX) chưa sẵn sàng.');
         }
-        const aoaMain = [MASTER_DATA_TEMPLATE_HEADERS.slice()];
+        const activeZones = getActiveMasterDataPriceZones();
+        const activeHeaders = getActiveMasterDataTemplateHeaders().map(sanitizeMasterDataExcelHeader);
+        const aoaMain = [activeHeaders.slice()];
         if (includeSamples !== false) {
-            buildMasterDataTemplateSampleRows().forEach(function (row) {
+            buildMasterDataTemplateSampleRows(activeHeaders, activeZones).forEach(function (row) {
                 aoaMain.push(row);
             });
         }
         const wsMain = XLSX.utils.aoa_to_sheet(aoaMain);
-        wsMain['!cols'] = MASTER_DATA_TEMPLATE_HEADERS.map(function (h) {
+        enforcePlainTextHeaderRow(wsMain, activeHeaders.length);
+        wsMain['!cols'] = activeHeaders.map(function (h) {
             return { wch: Math.max(16, Math.min(34, String(h).length + 4)) };
         });
 
         const aoaGuide = [
             ['STT', 'Tên Cột (Header)', 'Nhóm', 'Bắt Buộc', 'Ngành Áp Dụng', 'Giá Trị Mẫu', 'Mô Tả Nghiệp Vụ']
         ];
-        MASTER_DATA_TEMPLATE_SPEC.forEach(function (col, idx) {
+        buildMasterDataTemplateSpec(activeHeaders).forEach(function (col, idx) {
             aoaGuide.push([
                 idx + 1,
-                col.header,
+                sanitizeMasterDataExcelHeader(col.header),
                 col.group,
                 col.required,
                 col.industry,
@@ -2697,6 +2805,7 @@
             ]);
         });
         const wsGuide = XLSX.utils.aoa_to_sheet(aoaGuide);
+        enforcePlainTextHeaderRow(wsGuide, aoaGuide[0].length);
         wsGuide['!cols'] = [
             { wch: 6 }, { wch: 36 }, { wch: 24 }, { wch: 13 }, { wch: 28 }, { wch: 28 }, { wch: 54 }
         ];
@@ -2711,6 +2820,7 @@
             ['Draft', '', 'Kg', '', '', 'Manufacturing / BOM']
         ];
         const wsRef = XLSX.utils.aoa_to_sheet(aoaRef);
+        enforcePlainTextHeaderRow(wsRef, aoaRef[0].length);
         wsRef['!cols'] = [
             { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 24 }
         ];
@@ -2727,6 +2837,7 @@
         const includeSamples = typeof includeSamplesOverride === 'boolean'
             ? includeSamplesOverride
             : (cb ? Boolean(cb.checked) : true);
+        const colCount = getActiveMasterDataTemplateHeaders().length;
 
         if (typeof XLSX === 'undefined' || !XLSX.writeFile) {
             downloadMasterDataCsvTemplate(includeSamples);
@@ -2738,7 +2849,7 @@
             const filename = `xPods_ERP_MasterData_Template_${todayKey}.xlsx`;
             XLSX.writeFile(wb, filename);
             if (typeof showToast === 'function') {
-                showToast('Đã tải file Template Master Data 84 cột (.xlsx). Hãy điền sản phẩm vào sheet "Export" và import lại.', 'success');
+                showToast(`Đã tải file Template Master Data ${colCount} cột (.xlsx). Hãy điền sản phẩm vào sheet "Export" và import lại.`, 'success');
             }
             return true;
         } catch (err) {
@@ -2758,9 +2869,11 @@
             const s = v === null || v === undefined ? '' : String(v);
             return '"' + s.replace(/"/g, '""') + '"';
         };
-        const rows = [MASTER_DATA_TEMPLATE_HEADERS];
+        const activeZones = getActiveMasterDataPriceZones();
+        const activeHeaders = getActiveMasterDataTemplateHeaders().map(sanitizeMasterDataExcelHeader);
+        const rows = [activeHeaders];
         if (includeSamples) {
-            buildMasterDataTemplateSampleRows().forEach(function (r) { rows.push(r); });
+            buildMasterDataTemplateSampleRows(activeHeaders, activeZones).forEach(function (r) { rows.push(r); });
         }
         const csv = '\uFEFF' + rows.map(function (r) { return r.map(csvEscape).join(','); }).join('\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -2773,7 +2886,7 @@
         a.click();
         document.body.removeChild(a);
         if (typeof showToast === 'function') {
-            showToast('Đã tải Template Master Data 84 cột (.csv).', 'success');
+            showToast(`Đã tải Template Master Data ${activeHeaders.length} cột (.csv).`, 'success');
         }
         return true;
     }
@@ -2889,7 +3002,7 @@
                 const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
                 if (!aoa.length) throw new Error('File rỗng, không có dòng tiêu đề.');
 
-                const headers = aoa[0].map(function (h) { return String(h == null ? '' : h).trim(); });
+                const headers = aoa[0].map(function (h) { return sanitizeMasterDataExcelHeader(h); });
                 const colMap = Object.create(null);
                 headers.forEach(function (h, idx) {
                     const k = normMasterImportHeader(h);
@@ -2899,6 +3012,29 @@
                     }
                     colMap[k] = idx;
                 });
+
+                const salesPriceColKeys = Object.keys(colMap).filter(function (k) {
+                    return k.endsWith(' sales price');
+                });
+                const pZ1ColIdx = Object.prototype.hasOwnProperty.call(colMap, 'zone 1 sales price')
+                    ? colMap['zone 1 sales price']
+                    : (Object.prototype.hasOwnProperty.call(colMap, 'hanoi sales price')
+                        ? colMap['hanoi sales price']
+                        : (salesPriceColKeys[0] ? colMap[salesPriceColKeys[0]] : -1));
+                const pZ2ColIdx = Object.prototype.hasOwnProperty.call(colMap, 'zone 2 sales price')
+                    ? colMap['zone 2 sales price']
+                    : (Object.prototype.hasOwnProperty.call(colMap, 'hcm sales price')
+                        ? colMap['hcm sales price']
+                        : (salesPriceColKeys[1] ? colMap[salesPriceColKeys[1]] : -1));
+
+                const z1HeaderEl = document.getElementById('rpImportPreviewPriceZ1Header');
+                const z2HeaderEl = document.getElementById('rpImportPreviewPriceZ2Header');
+                if (z1HeaderEl && pZ1ColIdx >= 0) {
+                    z1HeaderEl.innerText = 'Giá ' + String(headers[pZ1ColIdx] || 'Zone 1').replace(/\s+Sales\s+Price$/i, '');
+                }
+                if (z2HeaderEl && pZ2ColIdx >= 0) {
+                    z2HeaderEl.innerText = 'Giá ' + String(headers[pZ2ColIdx] || 'Zone 2').replace(/\s+Sales\s+Price$/i, '');
+                }
 
                 const idIdx = Object.prototype.hasOwnProperty.call(colMap, 'product id') ? colMap['product id'] : -1;
                 if (idIdx < 0) throw new Error('Thiếu cột bắt buộc "Product ID" ở dòng tiêu đề.');
@@ -2915,12 +3051,12 @@
 
                 dataRows.forEach(function (row, idx) {
                     const rowNum = idx + 2;
-                    const pid = String(row[idIdx] == null ? '' : row[idIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+                    const pid = String(row[idIdx] == null ? '' : row[idIdx]).replace(/^(?:MS\s+D365\s+FO|XP\s+FO)\s+/i, '').trim();
                     const pName = String((colMap['product name vi e invoice'] >= 0 ? row[colMap['product name vi e invoice']] : '') ||
                         (colMap['product name'] >= 0 ? row[colMap['product name']] : '') || '').trim();
                     const bc = String(colMap['product barcode'] >= 0 ? row[colMap['product barcode']] : '').trim();
-                    const pHN = colMap['hanoi sales price'] >= 0 ? row[colMap['hanoi sales price']] : '';
-                    const pHCM = colMap['hcm sales price'] >= 0 ? row[colMap['hcm sales price']] : '';
+                    const pHN = pZ1ColIdx >= 0 ? row[pZ1ColIdx] : '';
+                    const pHCM = pZ2ColIdx >= 0 ? row[pZ2ColIdx] : '';
                     const sector = String((colMap['industry sector'] >= 0 ? row[colMap['industry sector']] : '') ||
                         (colMap['category name level 2'] >= 0 ? row[colMap['category name level 2']] : '') || '').trim();
                     const st = String(colMap['purchasing status'] >= 0 ? row[colMap['purchasing status']] : 'Active').trim() || 'Active';
@@ -3162,6 +3298,9 @@
     window.MASTER_DATA_TEMPLATE_BASE_HEADERS = MASTER_DATA_TEMPLATE_BASE_HEADERS;
     window.MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS = MASTER_DATA_TEMPLATE_ERP_EXTENSION_HEADERS;
     window.MASTER_DATA_TEMPLATE_HEADERS = MASTER_DATA_TEMPLATE_HEADERS;
+    window.sanitizeMasterDataExcelHeader = sanitizeMasterDataExcelHeader;
+    window.getActiveMasterDataPriceZones = getActiveMasterDataPriceZones;
+    window.getActiveMasterDataTemplateHeaders = getActiveMasterDataTemplateHeaders;
     window.buildMasterDataTemplateWorkbook = buildMasterDataTemplateWorkbook;
     window.downloadMasterDataExcelTemplate = downloadMasterDataExcelTemplate;
     window.downloadMasterDataCsvTemplate = downloadMasterDataCsvTemplate;

@@ -252,76 +252,115 @@
     }
 
 
-    // --- NHẬN DIỆN VÙNG CHI NHÁNH STORE (HÀ NỘI VS SÀI GÒN/TP.HCM) ---
-    function detectStoreRegion(str) {
-        if (!str) return 'HN';
-        const s = String(str).trim().toUpperCase();
-        if (s.includes('S01_') || /RGSTBP|RGSHN|RGSVLB|HANATBP|HANAVLB|HANAHNO|HANAMTP|HANAROC/i.test(s) ||
-            s.includes('HANA') || s.includes('HANOI') || s.includes('HÀ NỘI') || s.includes('SYRENA') || 
-            s.includes('METROPOLIS') || s.includes('ROYALCITY') || s.includes('LONG BIÊN') || s.includes('LONG_BIÊN')) {
-            return 'HN';
+    // --- HỆ THỐNG VÙNG GIÁ MOVEMENT (ĐỒNG BỘ THEO GLOBAL PRICE ZONES) ---
+    function getMovementPriceZones() {
+        if (typeof window.getAppPriceRegions === 'function') {
+            try {
+                const zones = window.getAppPriceRegions();
+                if (Array.isArray(zones) && zones.length) return zones;
+            } catch (e) {}
         }
+        return [
+            { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)' },
+            { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)' }
+        ];
+    }
+
+    function resolveMovementZoneCode(rawCode, zonesList) {
+        const zones = Array.isArray(zonesList) && zonesList.length ? zonesList : getMovementPriceZones();
+        const code = String(rawCode || '').trim().toUpperCase();
+        if (code) {
+            const exact = zones.find(z => String(z.code || '').trim().toUpperCase() === code);
+            if (exact) return exact.code;
+            if (code === 'HN' && zones[0]) return zones[0].code;
+            if (code === 'HCM' && (zones[1] || zones[0])) return (zones[1] || zones[0]).code;
+        }
+        return zones[0] ? zones[0].code : 'ZONE_1';
+    }
+
+    function detectExplicitStoreLegacyRegion(str) {
+        if (!str) return '';
+        const s = String(str).trim().toUpperCase();
         if (s.includes('S02_') || /RGSHBT|RGSPMH|RGSTD|RGSEST|RGSANP|RGSFLZ|RGSSGC|RGSSGP|RGSASC|RGSLMK|RGSNVT|RGSTDG|RGSSOC/i.test(s) ||
             /SGNA|SGNH|SGN|SGNTD|SGNEST|SGNHBT|HCM|SAIGON|SÀI GÒN/i.test(s) ||
-            s.includes('TP.HCM') || s.includes('THẢO ĐIỀN') || s.includes('PHÚ MỸ HƯNG') || s.includes('ESTELLA') || 
+            s.includes('TP.HCM') || s.includes('THẢO ĐIỀN') || s.includes('PHÚ MỸ HƯNG') || s.includes('ESTELLA') ||
             s.includes('HAI BÀ TRƯNG') || s.includes('AN PHÚ') || s.includes('SALA') || s.includes('LANDMARK')) {
             return 'HCM';
         }
-        if (s.includes('HAN') && !s.includes('THANH')) return 'HN';
-        return 'HN';
+        if (s.includes('S01_') || /RGSTBP|RGSHN|RGSVLB|HANATBP|HANAVLB|HANAHNO|HANAMTP|HANAROC/i.test(s) ||
+            s.includes('HANA') || s.includes('HANOI') || s.includes('HÀ NỘI') || s.includes('SYRENA') ||
+            s.includes('METROPOLIS') || s.includes('ROYALCITY') || s.includes('LONG BIÊN') || s.includes('LONG_BIÊN') ||
+            (s.includes('HAN') && !s.includes('THANH'))) {
+            return 'HN';
+        }
+        return '';
+    }
+
+    function detectStoreRegion(str) {
+        const zones = getMovementPriceZones();
+        const legacy = detectExplicitStoreLegacyRegion(str);
+        if (legacy === 'HCM') return (zones[1] || zones[0]).code;
+        if (legacy === 'HN') return zones[0].code;
+        return zones[0].code;
     }
     window.detectStoreRegion = detectStoreRegion;
 
-    // --- ĐỒNG BỘ BẢNG GIÁ THEO CẤU HÌNH STORE VÀ PHÂN QUYỀN TÀI KHOẢN ---
+    // --- ĐỒNG BỘ BẢNG GIÁ THEO CẤU HÌNH STORE, PHÂN QUYỀN & GLOBAL PRICE ZONES ---
     function syncMovementLocationWithStore(wh, overrideStore) {
         const locSelect = document.getElementById('movementLocationSelect');
         if (!locSelect) return;
 
-        // 1. Lấy thông tin store của account cấu hình / phân quyền
-        const userStore = overrideStore || window.currentUserStore || localStorage.getItem('currentStore') || '';
-        const userRole = (window.currentUserRole || localStorage.getItem('currentRole') || localStorage.getItem('userRole') || '').toLowerCase().trim();
-        const isAdmin = userRole === 'admin' || userRole === 'developer' || userRole === 'superadmin';
+        const zones = getMovementPriceZones();
+        const rawUserStore = overrideStore || window.currentUserStore || (window.currentUser && window.currentUser.store) || localStorage.getItem('currentStore') || '';
+        const userStoreUpper = String(rawUserStore || '').trim().toUpperCase();
+        const userRole = String(
+            window.currentUserRole ||
+            (window.currentUser && window.currentUser.role) ||
+            localStorage.getItem('currentRole') ||
+            localStorage.getItem('userRole') ||
+            sessionStorage.getItem('currentRole') ||
+            ''
+        ).toLowerCase().trim();
+        const isAllStoreUser = !userStoreUpper || userStoreUpper === 'ALL' || userStoreUpper === '*';
+        const isPrivilegedRole = userRole === 'admin' || userRole === 'developer' || userRole === 'superadmin' || userRole === 'manager' || isAllStoreUser;
 
-        // Xác định vùng: ưu tiên kho đang chọn, sau đó đến cấu hình store của account
-        const targetString = (wh ? `${wh.code || ''} ${wh.site || ''} ${wh.label || ''} ${wh.wh || ''}` : '') + ' ' + userStore;
-        const region = detectStoreRegion(targetString); // 'HN' hoặc 'HCM'
+        const targetString = (wh ? `${wh.code || ''} ${wh.site || ''} ${wh.label || ''} ${wh.wh || ''}` : '') + ' ' + rawUserStore;
+        const explicitLegacy = detectExplicitStoreLegacyRegion(targetString);
+        let storedLoc = '';
+        try { storedLoc = localStorage.getItem('currentLocation') || ''; } catch (e) {}
+        const preferredRaw =
+            (wh && wh.priceRegion) ||
+            explicitLegacy ||
+            locSelect.value ||
+            storedLoc ||
+            (window.storeConfig && window.storeConfig.priceRegion) ||
+            (window.systemConfig && window.systemConfig.priceRegion) ||
+            (zones[0] ? zones[0].code : 'ZONE_1');
+        const activeZoneCode = resolveMovementZoneCode(preferredRaw, zones);
 
-        // Kiểm tra phân quyền:
-        // Ở Lounge (nhập kho nguyên liệu) hoặc tài khoản phân quyền theo store cụ thể:
-        // Hà Nội chỉ hiện Giá Hà Nội; Sài Gòn / TP.HCM chỉ hiện Giá TP.HCM
         const isLoungeOrImport = currentMovementMode === 'import' || movementSource === 'lounge';
+        const lockSingleZone = (isLoungeOrImport && !isPrivilegedRole) || !isPrivilegedRole;
 
         locSelect.innerHTML = '';
-        if (isLoungeOrImport || !isAdmin) {
-            if (region === 'HCM') {
-                const opt = document.createElement('option');
-                opt.value = 'HCM';
-                opt.text = 'Giá TP.HCM';
-                opt.selected = true;
-                locSelect.add(opt);
-            } else {
-                const opt = document.createElement('option');
-                opt.value = 'HN';
-                opt.text = 'Giá Hà Nội';
-                opt.selected = true;
-                locSelect.add(opt);
-            }
-            locSelect.value = region;
+        if (lockSingleZone) {
+            const matchedZone = zones.find(z => z.code === activeZoneCode) || zones[0];
+            const opt = document.createElement('option');
+            opt.value = matchedZone.code;
+            opt.text = matchedZone.name || matchedZone.code;
+            opt.textContent = opt.text;
+            opt.selected = true;
+            locSelect.appendChild(opt);
+            locSelect.value = matchedZone.code;
         } else {
-            // Admin ngoài Lounge: có cả 2 lựa chọn nhưng tự động chọn theo kho
-            const optHN = document.createElement('option');
-            optHN.value = 'HN';
-            optHN.text = 'Giá Hà Nội';
-            if (region === 'HN') optHN.selected = true;
-            locSelect.add(optHN);
-
-            const optHCM = document.createElement('option');
-            optHCM.value = 'HCM';
-            optHCM.text = 'Giá TP.HCM';
-            if (region === 'HCM') optHCM.selected = true;
-            locSelect.add(optHCM);
-
-            locSelect.value = region;
+            zones.forEach(z => {
+                const opt = document.createElement('option');
+                opt.value = z.code;
+                opt.text = z.name || z.code;
+                opt.textContent = opt.text;
+                if (z.code === activeZoneCode) opt.selected = true;
+                locSelect.appendChild(opt);
+            });
+            locSelect.value = activeZoneCode;
         }
 
         // Cập nhật lại giá cho các sản phẩm trong bảng nếu có
@@ -470,30 +509,54 @@
         }
     }
 
-    // --- HÀM TÍNH TOÁN ĐƠN GIÁ MOVEMENT THEO VÙNG (HÀ NỘI / TP.HCM) ---
+    // --- HÀM TÍNH TOÁN ĐƠN GIÁ MOVEMENT THEO VÙNG GIÁ (GLOBAL PRICE ZONES) ---
     function resolveMovementProductPrice(prod, loc) {
         if (!prod) return 0;
         const cleanNum = (val) => {
-            if (typeof val === 'number') return val;
+            if (typeof val === 'number') return isFinite(val) ? val : 0;
             if (!val) return 0;
             const str = String(val).replace(/,/g, '').trim();
-            return parseFloat(str) || 0;
+            const num = parseFloat(str);
+            return isFinite(num) ? num : 0;
         };
+        const zones = getMovementPriceZones();
+        const zoneCode = resolveMovementZoneCode(loc, zones);
+        if (typeof window.resolveProductPriceForZone === 'function') {
+            try {
+                const resolved = window.resolveProductPriceForZone(prod, zoneCode, 0);
+                if (resolved) {
+                    if (resolved.priceWithVat > 0) return resolved.priceWithVat;
+                    if (resolved.priceNoVat > 0) return resolved.priceNoVat;
+                }
+            } catch (e) {}
+        }
+
+        const zoneIdx = zones.findIndex(z => z.code === zoneCode);
+        const pricesMap = (prod.prices && typeof prod.prices === 'object') ? prod.prices : null;
+        if (pricesMap && pricesMap[zoneCode]) {
+            const s = cleanNum(pricesMap[zoneCode].sales);
+            const c = cleanNum(pricesMap[zoneCode].cost);
+            if (s > 0 && c > 0) return Math.max(s, c);
+            if (s > 0) return s;
+            if (c > 0) return c;
+        }
+
         const pHN = cleanNum(prod.pHN || prod.priceHN);
         const wHN = cleanNum(prod.wHN);
         const pHCM = cleanNum(prod.pHCM || prod.priceHCM);
         const wHCM = cleanNum(prod.wHCM);
-        
-        let val1 = (loc === 'HCM') ? wHCM : wHN;
-        let val2 = (loc === 'HCM') ? pHCM : pHN;
-        
+        const isSecondZone = zoneIdx === 1 || String(loc || '').trim().toUpperCase() === 'HCM';
+
+        let val1 = isSecondZone ? wHCM : wHN;
+        let val2 = isSecondZone ? pHCM : pHN;
+
         if (val1 > 0 && val2 > 0) return Math.max(val1, val2);
         if (val2 > 0) return val2;
         if (val1 > 0) return val1;
-        
+
         // Fallback sang vùng còn lại nếu vùng hiện tại chưa cấu hình giá
-        let fbVal1 = (loc === 'HCM') ? wHN : wHCM;
-        let fbVal2 = (loc === 'HCM') ? pHN : pHCM;
+        let fbVal1 = isSecondZone ? wHN : wHCM;
+        let fbVal2 = isSecondZone ? pHN : pHCM;
         if (fbVal1 > 0 && fbVal2 > 0) return Math.max(fbVal1, fbVal2);
         if (fbVal2 > 0) return fbVal2;
         if (fbVal1 > 0) return fbVal1;
@@ -504,7 +567,7 @@
 
     // THÊM SẢN PHẨM: Hiển thị dòng trên cùng, KHÔNG cộng dồn số lượng
     function addMovementProductToTable(prod, qty) {
-        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const loc = document.getElementById('movementLocationSelect')?.value || resolveMovementZoneCode('', getMovementPriceZones());
         const price = resolveMovementProductPrice(prod, loc);
         const cleanQty = parseFloat(qty) || 1;
 
@@ -574,7 +637,7 @@
         const suffixEl = document.getElementById('moveWeightModalUnitSuffix');
         if (suffixEl) suffixEl.innerText = unit.toUpperCase();
 
-        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const loc = document.getElementById('movementLocationSelect')?.value || resolveMovementZoneCode('', getMovementPriceZones());
         const price = resolveMovementProductPrice(product, loc);
 
         const priceEl = document.getElementById('moveWeightModalUnitPrice');
@@ -650,7 +713,7 @@
         const totalEl = document.getElementById('moveWeightModalLineTotal');
         const qty = parseFloat(input ? input.value : 0) || 0;
 
-        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const loc = document.getElementById('movementLocationSelect')?.value || resolveMovementZoneCode('', getMovementPriceZones());
         const price = resolveMovementProductPrice(moveActiveWeightProduct, loc);
 
         const total = Math.round(qty * price);
@@ -1087,7 +1150,8 @@
     };
 
     window.updateMovementPricesByLocation = function(silent) {
-        const loc = document.getElementById('movementLocationSelect')?.value || 'HN';
+        const zones = getMovementPriceZones();
+        const loc = document.getElementById('movementLocationSelect')?.value || resolveMovementZoneCode('', zones);
         try { localStorage.setItem('currentLocation', loc); } catch(e) {}
 
         const pool = getMovementProductsPool();
@@ -1114,7 +1178,10 @@
 
         renderMovementTable();
         if (!silent && count > 0 && typeof showToast === 'function') {
-            const locName = loc === 'HCM' ? 'Giá TP.HCM' : 'Giá Hà Nội';
+            const matchedZone = zones.find(z => String(z.code || '').toUpperCase() === String(loc).toUpperCase());
+            const locName = (typeof window.getAppPriceRegionLabel === 'function')
+                ? window.getAppPriceRegionLabel(loc)
+                : ((matchedZone && (matchedZone.name || matchedZone.code)) || loc);
             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('da_cap_nhat_bang_gia_loc', { loc: locName, count: count }) : `Đã cập nhật bảng giá: ${locName} (${count} sản phẩm)`, 'success');
         }
     };

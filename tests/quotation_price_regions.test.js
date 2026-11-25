@@ -341,3 +341,122 @@ test('saveSystemConfig and getSystemConfig in code.gs preserve priceRegions as J
   assert.equal(loaded.priceRegions[0].code, 'SYD');
   assert.equal(loaded.priceRegions[1].name, 'Melbourne Price');
 });
+
+test('Movement HTML & JS adapt dropdown and pricing to global priceRegions without hardcoded Hanoi/HCM options', () => {
+  const viewMovement = fs.readFileSync(path.join(ROOT_DIR, 'view_movement.html'), 'utf8');
+  const movementJs = fs.readFileSync(path.join(ROOT_DIR, 'js_module_movement.html'), 'utf8');
+  const authJs = fs.readFileSync(path.join(ROOT_DIR, 'js_module_auth.html'), 'utf8');
+
+  const moveSelectBlock = viewMovement.slice(
+    viewMovement.indexOf('id="movementLocationSelect"'),
+    viewMovement.indexOf('</select>', viewMovement.indexOf('id="movementLocationSelect"'))
+  );
+  assert.doesNotMatch(moveSelectBlock, /Giá Hà Nội|Giá TP\.HCM/);
+  assert.match(moveSelectBlock, /value="ZONE_1"/);
+
+  const dom = makeDomHarness();
+  const toasts = [];
+  const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    Set,
+    RegExp,
+    parseFloat,
+    isFinite,
+    setTimeout: fn => fn(),
+    clearTimeout() {},
+    document: dom.document,
+    localStorage: dom.localStorage,
+    sessionStorage: { getItem: () => 'admin' },
+    window: {},
+    currentUserStore: 'ALL',
+    currentUserRole: 'admin',
+    currentMovementMode: 'export',
+    movementSource: 'hub',
+    movementTableData: [],
+    getMovementProductsPool: () => [],
+    renderMovementTable() {},
+    saveAppCompanyProfile() {},
+    getAppCompanyProfile: () => ({}),
+    showToast(msg, type) { toasts.push({ msg, type }); }
+  };
+  sandbox.window = sandbox;
+
+  const authConsts = authJs.slice(
+    authJs.indexOf("const XPODS_COMPANY_PROFILE_STORAGE_KEY = 'xpods_company_profile';"),
+    authJs.indexOf('function getActiveDatabaseMode()')
+  );
+  const priceRegionHelpers = authJs.slice(
+    authJs.indexOf('function sanitizeClientPriceRegions(raw)'),
+    authJs.indexOf('window.getActiveDatabaseMode = getActiveDatabaseMode;')
+  ) + '\n' + authJs.slice(
+    authJs.indexOf('window.sanitizeClientPriceRegions = sanitizeClientPriceRegions;'),
+    authJs.indexOf('window.syncQuotationPriceRegionSelects = syncQuotationPriceRegionSelects;') + 'window.syncQuotationPriceRegionSelects = syncQuotationPriceRegionSelects;'.length
+  );
+  const moveZoneSlice = movementJs.slice(
+    movementJs.indexOf('// --- HỆ THỐNG VÙNG GIÁ MOVEMENT'),
+    movementJs.indexOf('window.updateMovementWhPreview = function()')
+  );
+  const movePriceSlice = movementJs.slice(
+    movementJs.indexOf('// --- HÀM TÍNH TOÁN ĐƠN GIÁ MOVEMENT'),
+    movementJs.indexOf('// THÊM SẢN PHẨM:')
+  );
+  const moveUpdateSlice = movementJs.slice(
+    movementJs.indexOf('window.updateMovementPricesByLocation = function(silent)'),
+    movementJs.indexOf('// --- HÀM XUẤT FILE CSV CHUẨN DYNAMICS 365')
+  );
+
+  vm.createContext(sandbox);
+  vm.runInContext(authConsts, sandbox);
+  vm.runInContext(priceRegionHelpers, sandbox);
+  vm.runInContext(moveZoneSlice, sandbox);
+  vm.runInContext(movePriceSlice, sandbox);
+  vm.runInContext(moveUpdateSlice, sandbox);
+
+  sandbox.setAppPriceRegions([
+    { code: 'ZONE_1', name: 'Zone 1 (Miền Bắc)', description: 'Khu vực 1' },
+    { code: 'ZONE_2', name: 'Zone 2 (Miền Nam)', description: 'Khu vực 2' },
+    { code: 'ZONE_3', name: 'Zone 3 (Miền Trung)', description: 'Khu vực 3' }
+  ]);
+
+  sandbox.syncMovementLocationWithStore({ code: 'ALL', label: 'Kho Trung Tâm' }, 'ALL');
+  const moveSel = dom.getEl('movementLocationSelect');
+  assert.deepEqual(moveSel.options.map(o => [o.value, o.textContent]), [
+    ['ZONE_1', 'Zone 1 (Miền Bắc)'],
+    ['ZONE_2', 'Zone 2 (Miền Nam)'],
+    ['ZONE_3', 'Zone 3 (Miền Trung)']
+  ]);
+
+  const prod = {
+    i: 'SKU-Z-1',
+    prices: {
+      ZONE_1: { sales: 110000, cost: 100000 },
+      ZONE_2: { sales: 120000, cost: 110000 },
+      ZONE_3: { sales: 135000, cost: 125000 }
+    }
+  };
+  assert.equal(sandbox.resolveMovementProductPrice(prod, 'ZONE_1'), 110000);
+  assert.equal(sandbox.resolveMovementProductPrice(prod, 'ZONE_3'), 135000);
+
+  sandbox.movementTableData = [{ sku: 'SKU-Z-1', rawProduct: prod, price: 110000, quantity: 1 }];
+  moveSel.value = 'ZONE_3';
+  sandbox.updateMovementPricesByLocation(false);
+  assert.equal(sandbox.movementTableData[0].price, 135000);
+  assert.match(toasts[toasts.length - 1].msg, /Zone 3 \(Miền Trung\)/);
+});
+
+test('Tailwind config uses class-based darkMode so Lounge icon cards stay bright in light mode', () => {
+  const twConfig = require(path.join(ROOT_DIR, 'tailwind.config.cjs'));
+  assert.equal(twConfig.darkMode, 'class');
+
+  const builtHtmlPath = path.join(ROOT_DIR, 'dist-desktop', 'renderer', 'index.html');
+  assert.ok(fs.existsSync(builtHtmlPath), 'dist-desktop/renderer/index.html must exist');
+  const builtHtml = fs.readFileSync(builtHtmlPath, 'utf8');
+  assert.match(builtHtml, /\.dark\\:bg-rose-950\\\/50:is\(\.dark \*\)/);
+  assert.equal(/@media \(prefers-color-scheme: dark\)\{[^}]*dark\\:bg-rose-950/.test(builtHtml), false);
+});

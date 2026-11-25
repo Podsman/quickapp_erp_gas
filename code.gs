@@ -429,6 +429,20 @@ function getMasterDataUpdateHeaderMap_(headers) {
     }
   });
 
+  // Alias chuẩn Zone 1 / Zone 2 mới <-> Hanoi / Hcm cũ
+  if (!Object.prototype.hasOwnProperty.call(map, 'hanoi sales price') && Object.prototype.hasOwnProperty.call(map, 'zone 1 sales price')) {
+    map['hanoi sales price'] = map['zone 1 sales price'];
+  }
+  if (!Object.prototype.hasOwnProperty.call(map, 'hanoi sales price exclude vat') && Object.prototype.hasOwnProperty.call(map, 'zone 1 sales price exclude vat')) {
+    map['hanoi sales price exclude vat'] = map['zone 1 sales price exclude vat'];
+  }
+  if (!Object.prototype.hasOwnProperty.call(map, 'hcm sales price') && Object.prototype.hasOwnProperty.call(map, 'zone 2 sales price')) {
+    map['hcm sales price'] = map['zone 2 sales price'];
+  }
+  if (!Object.prototype.hasOwnProperty.call(map, 'hcm sales price exclude vat') && Object.prototype.hasOwnProperty.call(map, 'zone 2 sales price exclude vat')) {
+    map['hcm sales price exclude vat'] = map['zone 2 sales price exclude vat'];
+  }
+
   ['product id'].concat(MASTER_DATA_PRICE_STATUS_FIELDS_).forEach(function(required) {
     if (!Object.prototype.hasOwnProperty.call(map, required)) {
       throw new Error('Thiếu cột bắt buộc trong Master Data: ' + required);
@@ -1032,10 +1046,10 @@ function getAllDataForCacheInternal_() {
       pHNIdx = dynamicZoneIndices[0].salesIdx;
     }
     if (pHNIdx === -1) {
-      pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+      pHNIdx = headersLow.findIndex(h => (h.includes('zone 1') || h.includes('zone_1') || h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit') && !h.includes('quantity'));
     }
     if (pHNIdx === -1) {
-      pHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude'));
+      pHNIdx = headersLow.findIndex(h => (h.includes('zone 1') || h.includes('zone_1') || h.includes('hanoi') || h.includes('hn')) && h.includes('price') && !h.includes('exclude'));
     }
 
     let wHNIdx = resolveMappedHeaderIdx(['wHN']);
@@ -1043,7 +1057,7 @@ function getAllDataForCacheInternal_() {
       wHNIdx = dynamicZoneIndices[0].costIdx;
     }
     if (wHNIdx === -1) {
-      wHNIdx = headersLow.findIndex(h => (h.includes('hanoi') || h.includes('hn')) && h.includes('exclude'));
+      wHNIdx = headersLow.findIndex(h => (h.includes('zone 1') || h.includes('zone_1') || h.includes('hanoi') || h.includes('hn')) && h.includes('exclude'));
     }
 
     let pHCMIdx = resolveMappedHeaderIdx(['pHCM']);
@@ -1052,10 +1066,10 @@ function getAllDataForCacheInternal_() {
       if (z2 && z2.salesIdx > -1) pHCMIdx = z2.salesIdx;
     }
     if (pHCMIdx === -1) {
-      pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon') || h.includes('hồ chí minh')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit'));
+      pHCMIdx = headersLow.findIndex(h => (h.includes('zone 2') || h.includes('zone_2') || h.includes('hcm') || h.includes('saigon') || h.includes('hồ chí minh')) && h.includes('price') && !h.includes('exclude') && !h.includes('currency') && !h.includes('unit') && !h.includes('quantity'));
     }
     if (pHCMIdx === -1) {
-      pHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('price') && !h.includes('exclude'));
+      pHCMIdx = headersLow.findIndex(h => (h.includes('zone 2') || h.includes('zone_2') || h.includes('hcm') || h.includes('saigon')) && h.includes('price') && !h.includes('exclude'));
     }
 
     let wHCMIdx = resolveMappedHeaderIdx(['wHCM']);
@@ -1064,7 +1078,7 @@ function getAllDataForCacheInternal_() {
       if (z2 && z2.costIdx > -1) wHCMIdx = z2.costIdx;
     }
     if (wHCMIdx === -1) {
-      wHCMIdx = headersLow.findIndex(h => (h.includes('hcm') || h.includes('saigon')) && h.includes('exclude'));
+      wHCMIdx = headersLow.findIndex(h => (h.includes('zone 2') || h.includes('zone_2') || h.includes('hcm') || h.includes('saigon')) && h.includes('exclude'));
     }
 
     // 10. THƯƠNG HIỆU & XUẤT XỨ & PHÂN LOẠI

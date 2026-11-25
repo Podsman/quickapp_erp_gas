@@ -30,6 +30,72 @@
     let configuredEmployeeStores = [];
     let configuredEmployeeManagers = [];
     let activePayrollTabId = 'payroll_calc';
+    let empEditModalMode = null;
+    let empEditModalCurrentEmpId = '';
+
+    const DEPARTMENT_I18N_KEY_MAP = {
+        'Ban Giám Đốc': 'emp_form_dept_bod',
+        'Phòng Kinh Doanh': 'emp_form_dept_sales',
+        'Quầy Bán Lẻ POS': 'emp_form_dept_pos',
+        'Phòng Kế Toán': 'emp_form_dept_accounting',
+        'Kế toán': 'emp_form_dept_accounting',
+        'Phòng Kỹ Thuật': 'emp_form_dept_tech',
+        'Kỹ Thuật': 'emp_form_dept_tech',
+        'Kho Vận & Điều Phối': 'emp_form_dept_warehouse',
+        'Kho vận': 'emp_form_dept_warehouse',
+        'Kho': 'emp_form_dept_warehouse',
+        'F&B Lounge & Bakery': 'emp_form_dept_fnb',
+        'Hành chính - Nhân sự': 'emp_form_dept_hr',
+        'Hành chính': 'emp_form_dept_admin',
+        'Kinh doanh & POS': 'emp_form_dept_sales_pos',
+        'Phòng Bán Hàng': 'emp_form_dept_retail_sales'
+    };
+
+    const CATEGORY_I18N_KEY_MAP = {
+        'Toàn hệ thống (Đa ngành)': 'emp_form_cat_all',
+        'Hàng khô & Bánh kẹo': 'emp_ws_list_cat_dry_short',
+        'Hàng khô & Bánh kẹo nhập khẩu': 'emp_form_cat_dry',
+        'Rượu Vang & Đồ uống': 'emp_ws_list_cat_wine_short',
+        'Rượu Vang & Đồ uống cao cấp': 'emp_form_cat_wine',
+        'Phô mai & Bơ sữa': 'emp_form_cat_cheese',
+        'Hàng tươi sống': 'emp_ws_list_cat_fresh_short',
+        'Hàng tươi sống & Rau củ': 'emp_form_cat_fresh',
+        'Hóa mỹ phẩm & Đồ gia dụng': 'emp_form_cat_home'
+    };
+
+    function empTrYesNo_(val) {
+        const s = String(val || '').trim().toLowerCase();
+        if (s === 'có' || s === 'yes' || s === 'oui' || s === 'true') {
+            return empTr_('emp_ws_val_yes', 'Có');
+        }
+        return empTr_('emp_ws_val_no', 'Không');
+    }
+
+    function empTrGender_(val) {
+        const g = String(val || '').trim();
+        if (g === 'Nữ') return empTr_('emp_form_gender_female', 'Nữ');
+        if (g === 'Khác') return empTr_('emp_form_gender_other', 'Khác');
+        return empTr_('emp_form_gender_male', 'Nam');
+    }
+
+    function empTrDept_(val) {
+        const d = String(val || '').trim();
+        return DEPARTMENT_I18N_KEY_MAP[d] ? empTr_(DEPARTMENT_I18N_KEY_MAP[d], d) : d;
+    }
+
+    function empTr_(key, fallback, params) {
+        let out = fallback !== undefined ? String(fallback) : String(key || '');
+        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+            const translated = i18n.t(key, params);
+            if (translated && translated !== key) return translated;
+        }
+        if (params && typeof params === 'object') {
+            Object.keys(params).forEach(k => {
+                out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k]);
+            });
+        }
+        return out;
+    }
 
     // KIỂM TRA QUYỀN QUẢN TRỊ VIÊN STRICT (CHỈ ADMIN / SUPERADMIN MỚI CÓ QUYỀN SỬA & TOGGLE ACTIVE/INACTIVE)
     function isStrictAdmin() {
@@ -156,17 +222,22 @@
         // A. Cụm Checkbox kho phân quyền trong modal form nhân viên (#formStoreCheckboxesContainer)
         const storeChkContainer = document.getElementById('formStoreCheckboxesContainer');
         if (storeChkContainer) {
+            const prevAllChecked = Boolean(document.getElementById('chkStore-ALL')?.checked);
+            const prevCheckedCodes = new Set(
+                Array.from(storeChkContainer.querySelectorAll('.store-item-chk:checked')).map(c => c.value)
+            );
             let chkHtml = `
                 <label class="p-2 bg-emerald-50/70 border border-emerald-300 rounded-xl flex items-center gap-2 cursor-pointer col-span-2 md:col-span-4 font-bold text-emerald-900">
-                    <input type="checkbox" id="chkStore-ALL" value="ALL" onchange="toggleAllStoreCheckboxes(this)" class="text-emerald-600 focus:ring-emerald-500 rounded">
-                    <span>🌟 Toàn quyền tất cả kho & chi nhánh (chỉ Admin)</span>
+                    <input type="checkbox" id="chkStore-ALL" value="ALL" onchange="toggleAllStoreCheckboxes(this)" class="text-emerald-600 focus:ring-emerald-500 rounded"${prevAllChecked ? ' checked' : ''}>
+                    <span data-i18n="emp_form_all_stores_admin">${escapeEmployeeHtml(empTr_('emp_form_all_stores_admin', '🌟 Toàn quyền tất cả kho & chi nhánh (chỉ Admin)'))}</span>
                 </label>
             `;
             configuredEmployeeStores.forEach(st => {
+                const isChecked = prevCheckedCodes.has(String(st.code));
                 chkHtml += `
                     <label class="p-2 bg-white border border-slate-200 rounded-xl flex items-center gap-2 cursor-pointer hover:border-emerald-500 transition text-[11px]">
-                        <input type="checkbox" id="chkStore-${st.code}" value="${st.code}" class="store-item-chk text-emerald-600 focus:ring-emerald-500 rounded">
-                        <span class="truncate" title="${st.name} (${st.warehouse})">${st.name}</span>
+                        <input type="checkbox" id="chkStore-${escapeEmployeeHtml(st.code)}" value="${escapeEmployeeHtml(st.code)}" class="store-item-chk text-emerald-600 focus:ring-emerald-500 rounded"${isChecked ? ' checked' : ''}>
+                        <span class="truncate" title="${escapeEmployeeHtml(st.name)} (${escapeEmployeeHtml(st.warehouse)})">${escapeEmployeeHtml(st.name)}</span>
                     </label>
                 `;
             });
@@ -176,45 +247,63 @@
         // B. Dropdown lọc kho chi nhánh ngoài bảng (#empFilterStore)
         const filterStoreSel = document.getElementById('empFilterStore');
         if (filterStoreSel) {
-            let optHtml = '<option value="">🏪 Tất cả kho chi nhánh</option>';
+            const prevFilterStore = filterStoreSel.value;
+            let optHtml = `<option value="" data-i18n="emp_ws_list_store_all">${escapeEmployeeHtml(empTr_('emp_ws_list_store_all', '🏪 Tất cả kho chi nhánh'))}</option>`;
             if (window.currentUserRole === 'admin' || window.currentUserRole === 'superadmin') {
-                optHtml += '<option value="ALL">🌟 Toàn quyền tất cả kho</option>';
+                optHtml += `<option value="ALL" data-i18n="emp_ws_list_store_all_full">${escapeEmployeeHtml(empTr_('emp_ws_list_store_all_full', '🌟 Toàn quyền tất cả kho'))}</option>`;
             }
             configuredEmployeeStores.forEach(st => {
-                optHtml += `<option value="${st.code}">${st.name}</option>`;
+                optHtml += `<option value="${escapeEmployeeHtml(st.code)}">${escapeEmployeeHtml(st.name)}</option>`;
             });
             filterStoreSel.innerHTML = optHtml;
+            if (prevFilterStore) filterStoreSel.value = prevFilterStore;
         }
 
         // C. Dropdown quản lý trực tiếp (#formEmpManager)
         const managerSel = document.getElementById('formEmpManager');
         if (managerSel) {
-            let mgrHtml = '<option value="">-- Chọn người quản lý trực tiếp --</option>';
+            const prevMgr = managerSel.value;
+            let mgrHtml = `<option value="" data-i18n="emp_form_opt_select_manager">${escapeEmployeeHtml(empTr_('emp_form_opt_select_manager', '-- Chọn người quản lý trực tiếp --'))}</option>`;
             
             // Lấy danh sách tài khoản admin hoặc manager
             const managersList = allEmployees.filter(e => e.role === 'admin' || e.role === 'manager');
             if (managersList.length > 0) {
                 managersList.forEach(m => {
-                    mgrHtml += `<option value="${m.fullName || m.username}">${m.fullName || m.username} (${m.title || m.role})</option>`;
+                    mgrHtml += `<option value="${escapeEmployeeHtml(m.fullName || m.username)}">${escapeEmployeeHtml(m.fullName || m.username)} (${escapeEmployeeHtml(m.title || m.role)})</option>`;
                 });
             } else {
                 configuredEmployeeManagers.forEach(m => {
-                    mgrHtml += `<option value="${m.name}">${m.name} (${m.role})</option>`;
+                    mgrHtml += `<option value="${escapeEmployeeHtml(m.name)}">${escapeEmployeeHtml(m.name)} (${escapeEmployeeHtml(m.role)})</option>`;
                 });
             }
             managerSel.innerHTML = mgrHtml;
+            if (prevMgr) managerSel.value = prevMgr;
         }
 
         // D. Dropdown phòng ban (#formEmpDepartment & #empFilterDepartment)
         const deptSel = document.getElementById('formEmpDepartment');
         if (deptSel) {
-            deptSel.innerHTML = '<option value="">-- Chọn phòng ban --</option>' +
-                DEFAULT_DEPARTMENTS.map(d => `<option value="${d}">${d}</option>`).join('');
+            const prevDept = deptSel.value;
+            deptSel.innerHTML = `<option value="" data-i18n="emp_form_opt_select_dept">${escapeEmployeeHtml(empTr_('emp_form_opt_select_dept', '-- Chọn phòng ban --'))}</option>` +
+                DEFAULT_DEPARTMENTS.map(d => {
+                    const key = DEPARTMENT_I18N_KEY_MAP[d];
+                    const attr = key ? ` data-i18n="${key}"` : '';
+                    const label = key ? empTr_(key, d) : d;
+                    return `<option value="${escapeEmployeeHtml(d)}"${attr}>${escapeEmployeeHtml(label)}</option>`;
+                }).join('');
+            if (prevDept) deptSel.value = prevDept;
         }
         const filterDeptSel = document.getElementById('empFilterDepartment');
-        if (filterDeptSel && filterDeptSel.options.length <= 2) {
-            filterDeptSel.innerHTML = '<option value="">🏢 Tất cả phòng ban</option>' + 
-                DEFAULT_DEPARTMENTS.map(d => `<option value="${d}">${d}</option>`).join('');
+        if (filterDeptSel) {
+            const prevFilterDept = filterDeptSel.value;
+            filterDeptSel.innerHTML = `<option value="" data-i18n="emp_ws_list_dept_all">${escapeEmployeeHtml(empTr_('emp_ws_list_dept_all', '🏢 Tất cả phòng ban'))}</option>` +
+                DEFAULT_DEPARTMENTS.map(d => {
+                    const key = DEPARTMENT_I18N_KEY_MAP[d];
+                    const attr = key ? ` data-i18n="${key}"` : '';
+                    const label = key ? empTr_(key, d) : d;
+                    return `<option value="${escapeEmployeeHtml(d)}"${attr}>${escapeEmployeeHtml(label)}</option>`;
+                }).join('');
+            if (prevFilterDept) filterDeptSel.value = prevFilterDept;
         }
     }
 
@@ -317,7 +406,10 @@
         if (!tbody) return;
 
         if (summaryText) {
-            summaryText.innerText = `Hiển thị ${employees.length} / ${allEmployees.length} nhân sự`;
+            summaryText.innerText = empTr_('emp_ws_list_summary', 'Hiển thị {shown} / {total} nhân sự', {
+                shown: employees.length,
+                total: allEmployees.length
+            });
         }
 
         if (employees.length === 0) {
@@ -325,7 +417,7 @@
                 <tr>
                     <td colspan="11" class="py-12 text-center text-slate-400">
                         <i class="fa-solid fa-user-slash text-3xl mb-2 text-slate-300"></i>
-                        <p class="font-bold text-xs">Không tìm thấy nhân viên nào khớp với bộ lọc</p>
+                        <p class="font-bold text-xs">${escapeEmployeeHtml(empTr_('emp_ws_list_empty', 'Không tìm thấy nhân viên nào khớp với bộ lọc'))}</p>
                     </td>
                 </tr>
             `;
@@ -340,18 +432,18 @@
             // Store badges
             const storeArr = (emp.allowedStores || emp.store || 'ALL').split(',').map(s => s.trim()).filter(Boolean);
             const storeBadgesHtml = storeArr.map(st => {
-                if (st === 'ALL') return '<span class="emp-badge-store bg-emerald-50 text-emerald-700 border border-emerald-200">Toàn quyền tất cả kho</span>';
-                return `<span class="emp-badge-store">${st}</span>`;
+                if (st === 'ALL') return `<span class="emp-badge-store bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeEmployeeHtml(empTr_('emp_ws_badge_all_stores', 'Toàn quyền tất cả kho'))}</span>`;
+                return `<span class="emp-badge-store">${escapeEmployeeHtml(st)}</span>`;
             }).join('');
 
             // Role label
-            let roleLabel = 'Nhân viên (Staff)';
+            let roleLabel = empTr_('emp_form_role_staff_title', 'Nhân viên (Staff)');
             let roleBadge = 'bg-slate-100 text-slate-700';
             if (emp.role === 'admin') {
-                roleLabel = 'Quản trị viên (Admin)';
+                roleLabel = empTr_('emp_form_role_admin_title', 'Quản trị viên (Admin)');
                 roleBadge = 'bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold';
             } else if (emp.role === 'manager') {
-                roleLabel = 'Quản lý (Manager)';
+                roleLabel = empTr_('emp_form_role_manager_title', 'Quản lý (Manager)');
                 roleBadge = 'bg-blue-50 text-blue-800 border border-blue-200 font-bold';
             }
 
@@ -366,23 +458,28 @@
             // Render cột TRẠNG THÁI: Chỉ tài khoản Admin mới hiện công tắc gạt Active / Inactive
             let statusColumnHtml = '';
             if (canAdmin) {
+                const switchTitle = isMasterAdmin
+                    ? empTr_('emp_ws_tip_lock_master', 'Không thể khóa Master Admin')
+                    : (isActive ? empTr_('emp_ws_tip_suspend', 'Gạt để tạm khóa tài khoản (Inactive)') : empTr_('emp_ws_tip_activate', 'Gạt để kích hoạt tài khoản (Active)'));
+                const statusBadgeLabel = isActive ? empTr_('emp_ws_status_operating', 'Hoạt động') : empTr_('emp_ws_status_suspended_short', 'Tạm khóa');
                 statusColumnHtml = `
                     <div class="flex items-center justify-center gap-2">
-                        <label class="relative inline-flex items-center ${isMasterAdmin ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}" title="${isMasterAdmin ? 'Không thể khóa Master Admin' : (isActive ? 'Gạt để tạm khóa tài khoản (Inactive)' : 'Gạt để kích hoạt tài khoản (Active)')}">
-                            <input type="checkbox" id="emp-toggle-${emp.empId}" class="sr-only peer" ${isActive ? 'checked' : ''} ${isMasterAdmin ? 'disabled' : ''} onchange="quickToggleEmployeeStatus('${emp.empId}', this.checked)">
+                        <label class="relative inline-flex items-center ${isMasterAdmin ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}" title="${escapeEmployeeHtml(switchTitle)}">
+                            <input type="checkbox" id="emp-toggle-${escapeEmployeeHtml(emp.empId)}" class="sr-only peer" ${isActive ? 'checked' : ''} ${isMasterAdmin ? 'disabled' : ''} onchange="quickToggleEmployeeStatus('${escapeEmployeeHtml(emp.empId)}', this.checked)">
                             <div class="w-8 h-4 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-600"></div>
                         </label>
-                        <span id="emp-badge-${emp.empId}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                        <span id="emp-badge-${escapeEmployeeHtml(emp.empId)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
                             <span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
-                            <span>${isActive ? 'Hoạt động' : 'Tạm khóa'}</span>
+                            <span>${escapeEmployeeHtml(statusBadgeLabel)}</span>
                         </span>
                     </div>
                 `;
             } else {
+                const statusLabel = isActive ? empTr_('emp_ws_status_active_short', 'Đang sử dụng') : empTr_('emp_ws_status_suspended_short', 'Tạm khóa');
                 statusColumnHtml = `
                     <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
                         <span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
-                        <span>${isActive ? 'Đang sử dụng' : 'Tạm khóa'}</span>
+                        <span>${escapeEmployeeHtml(statusLabel)}</span>
                     </span>
                 `;
             }
@@ -392,11 +489,11 @@
             if (canAdmin) {
                 actionColumnHtml = `
                     <div class="flex items-center justify-center gap-1.5">
-                        <button type="button" onclick="openEditEmployeeModal('${emp.empId}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-500 flex items-center justify-center transition active:scale-95 shadow-sm" title="Chỉnh sửa hồ sơ nhân viên (Admin)">
+                        <button type="button" onclick="openEditEmployeeModal('${escapeEmployeeHtml(emp.empId)}')" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-emerald-500 hover:text-emerald-700 text-slate-500 flex items-center justify-center transition active:scale-95 shadow-sm" title="${escapeEmployeeHtml(empTr_('emp_ws_tip_edit', 'Chỉnh sửa hồ sơ nhân viên (Admin)'))}">
                             <i class="fa-solid fa-pen text-[10px]"></i>
                         </button>
                         ${!isMasterAdmin ? `
-                        <button type="button" onclick="deleteEmployeePrompt('${emp.empId}', '${emp.fullName}', this)" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95 shadow-sm" title="Xóa nhân viên">
+                        <button type="button" onclick="deleteEmployeePrompt('${escapeEmployeeHtml(emp.empId)}', '${escapeEmployeeHtml(emp.fullName)}', this)" class="w-7 h-7 rounded-lg bg-slate-50 border border-slate-200 hover:border-rose-500 hover:text-rose-600 text-slate-400 flex items-center justify-center transition active:scale-95 shadow-sm" title="${escapeEmployeeHtml(empTr_('emp_ws_tip_delete', 'Xóa nhân viên'))}">
                             <i class="fa-solid fa-trash text-[10px]"></i>
                         </button>
                         ` : `<div class="w-7 h-7"></div>`}
@@ -405,62 +502,68 @@
             } else {
                 actionColumnHtml = `
                     <div class="flex items-center justify-center gap-1.5">
-                        <span class="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed" title="Chỉ Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên">
+                        <span class="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed" title="${escapeEmployeeHtml(empTr_('emp_ws_tip_admin_only', 'Chỉ Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên'))}">
                             <i class="fa-solid fa-lock text-[10px]"></i>
                         </span>
                     </div>
                 `;
             }
 
+            const titleDisplay = (!emp.title || emp.title === 'Nhân viên') ? empTr_('emp_form_default_title', 'Nhân viên') : emp.title;
+            const deptDisplay = empTrDept_(emp.department || 'Quầy Bán Lẻ POS');
+            const catRaw = emp.category || 'Toàn hệ thống (Đa ngành)';
+            const catDisplay = CATEGORY_I18N_KEY_MAP[catRaw] ? empTr_(CATEGORY_I18N_KEY_MAP[catRaw], catRaw) : catRaw;
+            const mgrDisplay = (!emp.manager || emp.manager === 'Chưa thiết lập') ? empTr_('emp_ws_acc_not_set', 'Chưa thiết lập') : emp.manager;
+
             html += `
                 <!-- Main Row -->
                 <tr class="emp-accordion-row ${isExpanded ? 'is-expanded' : ''} border-b border-slate-100">
                     <td class="py-3 px-2 text-center text-slate-400">
-                        <button type="button" onclick="toggleEmployeeAccordion('${emp.empId}')" class="w-6 h-6 rounded-md hover:bg-slate-200/80 flex items-center justify-center text-slate-500 transition">
+                        <button type="button" onclick="toggleEmployeeAccordion('${escapeEmployeeHtml(emp.empId)}')" class="w-6 h-6 rounded-md hover:bg-slate-200/80 flex items-center justify-center text-slate-500 transition">
                             <i class="fa-solid fa-chevron-${isExpanded ? 'down' : 'right'} text-[10px]"></i>
                         </button>
                     </td>
                     <td class="py-3 px-3">
                         <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-mono font-bold text-[11px] border border-blue-200">
-                            ${emp.empId}
+                            ${escapeEmployeeHtml(emp.empId)}
                         </span>
                     </td>
                     <td class="py-3 px-3">
                         <div class="flex items-center gap-2.5">
                             <div class="w-7 h-7 rounded-full bg-[#064e3b] text-white flex items-center justify-center font-bold text-xs shadow-sm flex-shrink-0">
-                                ${avatarInitial}
+                                ${escapeEmployeeHtml(avatarInitial)}
                             </div>
                             <div class="min-w-0">
-                                <div class="font-extrabold text-slate-800 truncate">${emp.fullName || emp.username}</div>
+                                <div class="font-extrabold text-slate-800 truncate">${escapeEmployeeHtml(emp.fullName || emp.username)}</div>
                                 <div class="text-[10.5px] text-slate-400 font-mono flex items-center gap-1">
                                     <i class="fa-solid fa-user text-[9px]"></i>
-                                    <span>${emp.username}</span>
+                                    <span>${escapeEmployeeHtml(emp.username)}</span>
                                 </div>
                             </div>
                         </div>
                     </td>
                     <td class="py-3 px-3">
-                        <div class="font-bold text-slate-800">${emp.title || 'Nhân viên'}</div>
+                        <div class="font-bold text-slate-800">${escapeEmployeeHtml(titleDisplay)}</div>
                         <div class="emp-badge-dept mt-0.5">
                             <i class="fa-solid fa-building-columns text-[9px] text-slate-400"></i>
-                            <span>${emp.department || 'Quầy Bán Lẻ POS'}</span>
+                            <span>${escapeEmployeeHtml(deptDisplay)}</span>
                         </div>
                     </td>
                     <td class="py-3 px-3">
-                        <span class="emp-badge-category">${emp.category || 'Toàn hệ thống (Đa ngành)'}</span>
+                        <span class="emp-badge-category">${escapeEmployeeHtml(catDisplay)}</span>
                     </td>
                     <td class="py-3 px-3">
-                        <div class="text-[11px] text-slate-600 truncate">${emp.email || '-'}</div>
+                        <div class="text-[11px] text-slate-600 truncate">${escapeEmployeeHtml(emp.email || '-')}</div>
                         <div class="text-[11px] text-slate-400 font-mono flex items-center gap-1 mt-0.5">
                             <i class="fa-solid fa-phone text-[9px]"></i>
-                            <span>${emp.phone || '-'}</span>
+                            <span>${escapeEmployeeHtml(emp.phone || '-')}</span>
                         </div>
                     </td>
                     <td class="py-3 px-3">
                         ${storeBadgesHtml}
                     </td>
                     <td class="py-3 px-3">
-                        <span class="px-2 py-0.5 rounded-md text-[11px] ${roleBadge}">${roleLabel}</span>
+                        <span class="px-2 py-0.5 rounded-md text-[11px] ${roleBadge}">${escapeEmployeeHtml(roleLabel)}</span>
                     </td>
                     <td class="py-3 px-3 text-right font-mono font-bold text-slate-700">
                         ${limitFormatted}
@@ -483,36 +586,36 @@
                             <div class="space-y-1.5">
                                 <div class="flex items-center gap-2 font-extrabold text-slate-800 text-[11px] uppercase tracking-wider pb-1 border-b border-slate-100 text-purple-700">
                                     <i class="fa-solid fa-lock"></i>
-                                    <span>THIẾT LẬP BẢO MẬT & ĐĂNG NHẬP</span>
+                                    <span>${escapeEmployeeHtml(empTr_('emp_ws_acc_sec_title', 'THIẾT LẬP BẢO MẬT & ĐĂNG NHẬP'))}</span>
                                 </div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Mã đăng nhập:</span><b class="text-slate-800 font-mono">${emp.username}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Xác thực 2 bước (2FA):</span><b class="${emp.twoFactor === 'Có' ? 'text-emerald-600' : 'text-slate-700'}">${emp.twoFactor || 'Không'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Tính làm thêm (OT):</span><b class="${emp.overtimeCalc === 'Có' ? 'text-emerald-600' : 'text-slate-700'}">${emp.overtimeCalc || 'Không'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Quản lý trực tiếp:</span><b class="text-slate-800">${emp.manager || 'Chưa thiết lập'}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_username', 'Mã đăng nhập:'))}</span><b class="text-slate-800 font-mono">${escapeEmployeeHtml(emp.username)}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_2fa', 'Xác thực 2 bước (2FA):'))}</span><b class="${emp.twoFactor === 'Có' ? 'text-emerald-600' : 'text-slate-700'}">${escapeEmployeeHtml(empTrYesNo_(emp.twoFactor))}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_ot', 'Tính làm thêm (OT):'))}</span><b class="${emp.overtimeCalc === 'Có' ? 'text-emerald-600' : 'text-slate-700'}">${escapeEmployeeHtml(empTrYesNo_(emp.overtimeCalc))}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_manager', 'Quản lý trực tiếp:'))}</span><b class="text-slate-800">${escapeEmployeeHtml(mgrDisplay)}</b></div>
                             </div>
 
                             <!-- Col 2: Hồ sơ & Hợp đồng lao động -->
                             <div class="space-y-1.5">
                                 <div class="flex items-center gap-2 font-extrabold text-slate-800 text-[11px] uppercase tracking-wider pb-1 border-b border-slate-100 text-teal-700">
                                     <i class="fa-solid fa-address-card"></i>
-                                    <span>HỒ SƠ & HỢP ĐỒNG LAO ĐỘNG</span>
+                                    <span>${escapeEmployeeHtml(empTr_('emp_ws_acc_prof_title', 'HỒ SƠ & HỢP ĐỒNG LAO ĐỘNG'))}</span>
                                 </div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Ngày vào làm:</span><b class="text-slate-800">${emp.startDate || '-'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Ngày sinh:</span><b class="text-slate-800">${emp.birthDate || '-'} (${emp.gender || 'Nam'})</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Số CMT / CCCD:</span><b class="text-slate-800 font-mono">${emp.idCard || '-'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Địa chỉ:</span><b class="text-slate-800 truncate max-w-[200px]" title="${emp.address}">${emp.address || '-'}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_start_date', 'Ngày vào làm:'))}</span><b class="text-slate-800">${escapeEmployeeHtml(emp.startDate || '-')}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_birth_date', 'Ngày sinh:'))}</span><b class="text-slate-800">${escapeEmployeeHtml(emp.birthDate || '-')} (${escapeEmployeeHtml(empTrGender_(emp.gender))})</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_id_card', 'Số CMT / CCCD:'))}</span><b class="text-slate-800 font-mono">${escapeEmployeeHtml(emp.idCard || '-')}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_address', 'Địa chỉ:'))}</span><b class="text-slate-800 truncate max-w-[200px]" title="${escapeEmployeeHtml(emp.address)}">${escapeEmployeeHtml(emp.address || '-')}</b></div>
                             </div>
 
                             <!-- Col 3: Tài chính & Tài khoản chi lương -->
                             <div class="space-y-1.5">
                                 <div class="flex items-center gap-2 font-extrabold text-slate-800 text-[11px] uppercase tracking-wider pb-1 border-b border-slate-100 text-emerald-700">
                                     <i class="fa-solid fa-credit-card"></i>
-                                    <span>TÀI CHÍNH & TÀI KHOẢN CHI LƯƠNG</span>
+                                    <span>${escapeEmployeeHtml(empTr_('emp_ws_acc_fin_title', 'TÀI CHÍNH & TÀI KHOẢN CHI LƯƠNG'))}</span>
                                 </div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Số tài khoản:</span><b class="text-slate-800 font-mono">${emp.bankAccount || 'Chưa cập nhật'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Ngân hàng thụ hưởng:</span><b class="text-slate-800">${emp.bankName || '-'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Mã số thuế cá nhân:</span><b class="text-slate-800 font-mono">${emp.taxCode || '-'}</b></div>
-                                <div class="flex justify-between py-0.5 text-slate-600"><span>Người phụ thuộc:</span><b class="text-slate-800">${emp.dependents || 0} người</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_bank_acc', 'Số tài khoản:'))}</span><b class="text-slate-800 font-mono">${escapeEmployeeHtml(emp.bankAccount || empTr_('emp_ws_acc_not_updated', 'Chưa cập nhật'))}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_bank_name', 'Ngân hàng thụ hưởng:'))}</span><b class="text-slate-800">${escapeEmployeeHtml(emp.bankName || '-')}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_tax_code', 'Mã số thuế cá nhân:'))}</span><b class="text-slate-800 font-mono">${escapeEmployeeHtml(emp.taxCode || '-')}</b></div>
+                                <div class="flex justify-between py-0.5 text-slate-600"><span>${escapeEmployeeHtml(empTr_('emp_ws_acc_dependents', 'Người phụ thuộc:'))}</span><b class="text-slate-800">${escapeEmployeeHtml(empTr_('emp_ws_acc_dependents_unit', '{count} người', { count: emp.dependents || 0 }))}</b></div>
                             </div>
 
                         </div>
@@ -606,16 +709,82 @@
     }
 
     // 10. THÊM MỚI / CHỈNH SỬA NHÂN VIÊN (FORM SCREENSHOT 1 & 2)
+    function applyEmployeeModalDynamicTexts_(mode, emp) {
+        const titleEl = document.getElementById('empEditModalTitle');
+        if (titleEl) {
+            const titleKey = mode === 'edit' ? 'emp_form_title_edit' : 'emp_form_title_add';
+            const titleFallback = mode === 'edit' ? 'CẬP NHẬT THÔNG TIN NHÂN VIÊN' : 'THÊM MỚI NHÂN VIÊN VÀO HỆ THỐNG';
+            titleEl.setAttribute('data-i18n', titleKey);
+            titleEl.innerText = empTr_(titleKey, titleFallback);
+        }
+
+        const logLastEl = document.getElementById('empLogLastLogin');
+        if (logLastEl) {
+            if (emp && emp.lastLogin) {
+                logLastEl.removeAttribute('data-i18n');
+                logLastEl.innerText = emp.lastLogin;
+            } else {
+                logLastEl.setAttribute('data-i18n', 'emp_form_log_never_logged_in');
+                logLastEl.innerText = empTr_('emp_form_log_never_logged_in', 'Chưa đăng nhập (Tài khoản mới)');
+            }
+        }
+
+        const logDeviceEl = document.getElementById('empLogDevice');
+        if (logDeviceEl) {
+            if (emp && emp.device) {
+                logDeviceEl.removeAttribute('data-i18n');
+                logDeviceEl.innerText = emp.device;
+            } else if (emp) {
+                logDeviceEl.removeAttribute('data-i18n');
+                logDeviceEl.innerText = empTr_('emp_form_log_branch_device', 'Thiết bị: Windows 11 Chrome Desktop - Trạm POS Chi nhánh {store}', { store: emp.store || '' });
+            } else {
+                logDeviceEl.setAttribute('data-i18n', 'emp_form_log_default_device');
+                logDeviceEl.innerText = empTr_('emp_form_log_default_device', 'Hệ thống Quản trị ERP');
+            }
+        }
+
+        const logCreatedEl = document.getElementById('empLogCreatedDate');
+        if (logCreatedEl) {
+            if (emp) {
+                logCreatedEl.removeAttribute('data-i18n');
+                logCreatedEl.innerText = emp.createdDate ? new Date(emp.createdDate).toLocaleDateString('vi-VN') : '1/10/2026';
+            } else {
+                logCreatedEl.setAttribute('data-i18n', 'emp_form_log_auto_created');
+                logCreatedEl.innerText = empTr_('emp_form_log_auto_created', 'Tự cấp khi lưu');
+            }
+        }
+
+        const logCreatorEl = document.getElementById('empLogCreator');
+        if (logCreatorEl) {
+            const defaultCreator = empTr_('emp_form_log_default_creator', 'Quản trị viên');
+            const creatorName = emp
+                ? (emp.manager || defaultCreator)
+                : ((typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) || window.currentUser || defaultCreator);
+            logCreatorEl.innerText = empTr_('emp_form_log_creator', 'Người khởi tạo: {creator}', { creator: creatorName });
+        }
+
+        const workDays = emp ? (Number(emp.workingDays) || 25) : 0;
+        const lateCount = emp ? Math.max(0, 26 - workDays) : 0;
+        const otHours = emp && emp.otSalary > 0 ? 4 : 0;
+        if (document.getElementById('empAttDaysRatio')) document.getElementById('empAttDaysRatio').innerText = empTr_('emp_form_att_ratio', '{days}.0 / 26 ngày chuẩn', { days: workDays });
+        if (document.getElementById('empAttOnTime')) document.getElementById('empAttOnTime').innerText = empTr_('emp_form_unit_days', '{count} ngày', { count: workDays });
+        if (document.getElementById('empAttLate')) document.getElementById('empAttLate').innerText = empTr_('emp_form_unit_times', '{count} lần', { count: lateCount });
+        if (document.getElementById('empAttOT')) document.getElementById('empAttOT').innerText = empTr_('emp_form_unit_hours', '{count} giờ', { count: otHours });
+        if (document.getElementById('empAttLeave')) document.getElementById('empAttLeave').innerText = empTr_('emp_form_unit_days', '{count} ngày', { count: 0 });
+    }
+
     function openAddNewEmployeeModal() {
         if (!isStrictAdmin()) {
+            const msg = empTr_('emp_form_err_admin_add', '⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền thêm mới nhân sự!');
             if (typeof showToast === 'function') {
-                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền thêm mới nhân sự!", "error");
+                showToast(msg, 'error');
             } else {
-                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền thêm mới nhân sự!");
+                alert(msg);
             }
             return;
         }
-        document.getElementById('empEditModalTitle').innerText = 'THÊM MỚI NHÂN VIÊN VÀO HỆ THỐNG';
+        empEditModalMode = 'add';
+        empEditModalCurrentEmpId = '';
         document.getElementById('empEditModalHeaderIcon').className = 'fa-solid fa-user-plus';
         
         const nextSeq = getNextEmployeeSequence();
@@ -633,12 +802,16 @@
         document.getElementById('formEmpPassword').value = '';
         document.getElementById('formEmpEmail').value = '';
         document.getElementById('formEmpPhone').value = '';
-        document.getElementById('formEmpDepartment').value = 'Kinh doanh & POS';
-        document.getElementById('formEmpTitle').value = 'Nhân viên';
+        const deptEl = document.getElementById('formEmpDepartment');
+        if (deptEl) {
+            deptEl.value = 'Quầy Bán Lẻ POS';
+            if (!deptEl.value && deptEl.options.length > 1) deptEl.selectedIndex = 1;
+        }
+        document.getElementById('formEmpTitle').value = empTr_('emp_form_default_title', 'Nhân viên');
         document.getElementById('formEmpCategory').value = 'Toàn hệ thống (Đa ngành)';
         
         const mgrSel = document.getElementById('formEmpManager');
-        if (mgrSel) mgrSel.value = 'Chưa thiết lập';
+        if (mgrSel) mgrSel.value = '';
 
         document.getElementById('formEmpWorkStatus').value = 'Đang làm việc';
         document.getElementById('formEmpAccountStatus').value = 'Đang sử dụng';
@@ -687,29 +860,15 @@
         if (document.getElementById('formEmpInsuranceSalary')) document.getElementById('formEmpInsuranceSalary').value = '';
         if (document.getElementById('formEmpCommissionRate')) document.getElementById('formEmpCommissionRate').value = 0;
 
-        // Logs
-        if (document.getElementById('empLogLastLogin')) document.getElementById('empLogLastLogin').innerText = 'Chưa đăng nhập (Tài khoản mới)';
-        if (document.getElementById('empLogDevice')) document.getElementById('empLogDevice').innerText = 'Hệ thống Quản trị ERP';
-        if (document.getElementById('empLogCreatedDate')) document.getElementById('empLogCreatedDate').innerText = 'Tự cấp khi lưu';
-        if (document.getElementById('empLogCreator')) {
-            const creatorName = (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
-                window.currentUser || 'Quản trị viên';
-            document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + creatorName;
-        }
+        // Logs & Attendance defaults + dynamic translations
         if (document.getElementById('formEmpSecurityNotes')) document.getElementById('formEmpSecurityNotes').value = '';
         if (document.getElementById('formEmpSessionTimeout')) document.getElementById('formEmpSessionTimeout').value = 'default';
         if (document.getElementById('formEmpPassPolicy')) document.getElementById('formEmpPassPolicy').value = 'normal';
-
-        // Attendance
-        if (document.getElementById('empAttDaysRatio')) document.getElementById('empAttDaysRatio').innerText = '0.0 / 26 ngày chuẩn';
-        if (document.getElementById('empAttOnTime')) document.getElementById('empAttOnTime').innerText = '0 ngày';
-        if (document.getElementById('empAttLate')) document.getElementById('empAttLate').innerText = '0 lần';
-        if (document.getElementById('empAttOT')) document.getElementById('empAttOT').innerText = '0 giờ';
-        if (document.getElementById('empAttLeave')) document.getElementById('empAttLeave').innerText = '0 ngày';
         if (document.getElementById('formEmpDefaultShift')) document.getElementById('formEmpDefaultShift').value = 'Ca Hành chính';
         if (document.getElementById('formEmpAttendanceCode')) document.getElementById('formEmpAttendanceCode').value = '';
         if (document.getElementById('formEmpStandardDays')) document.getElementById('formEmpStandardDays').value = 26;
         if (document.getElementById('formEmpAnnualLeaves')) document.getElementById('formEmpAnnualLeaves').value = 12;
+        applyEmployeeModalDynamicTexts_('add', null);
 
         // Reset avatar preview
         const avatarPreview = document.getElementById('empAvatarPreview');
@@ -720,22 +879,30 @@
         switchEmpTab('profile');
         switchEmpSubTab('basic');
 
-        document.getElementById('hubEmployeeEditModal').style.display = 'flex';
+        const editModal = document.getElementById('hubEmployeeEditModal');
+        if (editModal) {
+            editModal.style.display = 'flex';
+            if (typeof i18n !== 'undefined' && typeof i18n.translateDynamicContent === 'function') {
+                i18n.translateDynamicContent(editModal);
+            }
+        }
     }
 
     function openEditEmployeeModal(empId) {
         if (!isStrictAdmin()) {
+            const msg = empTr_('emp_form_err_admin_edit', '⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên!');
             if (typeof showToast === 'function') {
-                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên!", "error");
+                showToast(msg, 'error');
             } else {
-                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền chỉnh sửa nhân viên!");
+                alert(msg);
             }
             return;
         }
         const emp = allEmployees.find(e => e.empId === empId);
         if (!emp) return;
 
-        document.getElementById('empEditModalTitle').innerText = 'CẬP NHẬT THÔNG TIN NHÂN VIÊN';
+        empEditModalMode = 'edit';
+        empEditModalCurrentEmpId = emp.empId || '';
         document.getElementById('empEditModalHeaderIcon').className = 'fa-solid fa-user-pen';
         document.getElementById('empEditModalCodeBadge').innerText = emp.empId;
 
@@ -759,7 +926,7 @@
         // Populate manager
         const mgrSel = document.getElementById('formEmpManager');
         if (mgrSel) {
-            mgrSel.value = emp.manager || 'Chưa thiết lập';
+            mgrSel.value = (emp.manager && emp.manager !== 'Chưa thiết lập') ? emp.manager : '';
         }
 
         document.getElementById('formEmpWorkStatus').value = emp.workStatus || 'Đang làm việc';
@@ -816,34 +983,31 @@
         if (document.getElementById('formEmpInsuranceSalary')) document.getElementById('formEmpInsuranceSalary').value = emp.baseSalary || '';
         if (document.getElementById('formEmpCommissionRate')) document.getElementById('formEmpCommissionRate').value = emp.commissionRate || 0;
 
-        // Logs
-        if (document.getElementById('empLogLastLogin')) document.getElementById('empLogLastLogin').innerText = emp.lastLogin || 'Hôm nay 08:30 AM (IP: 14.162.x.x)';
-        if (document.getElementById('empLogDevice')) document.getElementById('empLogDevice').innerText = emp.device || ('Windows 11 Chrome Desktop - Trạm POS Chi nhánh ' + (emp.store || ''));
-        if (document.getElementById('empLogCreatedDate')) document.getElementById('empLogCreatedDate').innerText = emp.createdDate ? new Date(emp.createdDate).toLocaleDateString('vi-VN') : '1/10/2026';
-        if (document.getElementById('empLogCreator')) document.getElementById('empLogCreator').innerText = 'Người khởi tạo: ' + (emp.manager || 'Quản trị viên');
+        // Logs & Attendance
         if (document.getElementById('formEmpSecurityNotes')) document.getElementById('formEmpSecurityNotes').value = emp.securityNotes || '';
         if (document.getElementById('formEmpSessionTimeout')) document.getElementById('formEmpSessionTimeout').value = 'default';
         if (document.getElementById('formEmpPassPolicy')) document.getElementById('formEmpPassPolicy').value = 'normal';
-
-        // Attendance stats
-        const workDays = Number(emp.workingDays) || 25;
-        if (document.getElementById('empAttDaysRatio')) document.getElementById('empAttDaysRatio').innerText = `${workDays}.0 / 26 ngày chuẩn`;
-        if (document.getElementById('empAttOnTime')) document.getElementById('empAttOnTime').innerText = `${workDays} ngày`;
-        if (document.getElementById('empAttLate')) document.getElementById('empAttLate').innerText = `${Math.max(0, 26 - workDays)} lần`;
-        if (document.getElementById('empAttOT')) document.getElementById('empAttOT').innerText = `${emp.otSalary > 0 ? 4 : 0} giờ`;
-        if (document.getElementById('empAttLeave')) document.getElementById('empAttLeave').innerText = '0 ngày';
         if (document.getElementById('formEmpDefaultShift')) document.getElementById('formEmpDefaultShift').value = 'Ca Hành chính';
         if (document.getElementById('formEmpAttendanceCode')) document.getElementById('formEmpAttendanceCode').value = emp.empId || '';
         if (document.getElementById('formEmpStandardDays')) document.getElementById('formEmpStandardDays').value = 26;
         if (document.getElementById('formEmpAnnualLeaves')) document.getElementById('formEmpAnnualLeaves').value = 12;
+        applyEmployeeModalDynamicTexts_('edit', emp);
 
         switchEmpTab('profile');
         switchEmpSubTab('basic');
 
-        document.getElementById('hubEmployeeEditModal').style.display = 'flex';
+        const editModal = document.getElementById('hubEmployeeEditModal');
+        if (editModal) {
+            editModal.style.display = 'flex';
+            if (typeof i18n !== 'undefined' && typeof i18n.translateDynamicContent === 'function') {
+                i18n.translateDynamicContent(editModal);
+            }
+        }
     }
 
     function closeEmployeeEditModal() {
+        empEditModalMode = null;
+        empEditModalCurrentEmpId = '';
         document.getElementById('hubEmployeeEditModal').style.display = 'none';
     }
 
@@ -913,11 +1077,25 @@
     }
 
     function saveEmployeeFormData(tabScope, sourceButton) {
+        const tr = typeof empTr_ === 'function'
+            ? empTr_
+            : function (k, fb, p) {
+                let out = fb !== undefined ? String(fb) : String(k || '');
+                if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+                    const translated = i18n.t(k, p);
+                    if (translated && translated !== k) return translated;
+                }
+                if (p && typeof p === 'object') {
+                    Object.keys(p).forEach(pk => { out = out.replace(new RegExp('\\{' + pk + '\\}', 'g'), p[pk]); });
+                }
+                return out;
+            };
         if (!isStrictAdmin()) {
+            const msg = tr('emp_form_err_admin_save', '⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!');
             if (typeof showToast === 'function') {
-                showToast("⚠️ Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!", "error");
+                showToast(msg, 'error');
             } else {
-                alert("Chỉ tài khoản Quản trị viên (Admin) mới có quyền lưu thông tin nhân sự!");
+                alert(msg);
             }
             return;
         }
@@ -928,7 +1106,7 @@
 
         if (!username || !fullName) {
             if (typeof showToast === 'function') {
-                showToast("⚠️ Vui lòng điền Mã đăng nhập và Họ tên!", "error");
+                showToast(tr('emp_form_err_required', '⚠️ Vui lòng điền Mã đăng nhập và Họ tên!'), 'error');
             }
             return;
         }
@@ -954,7 +1132,7 @@
             });
         }
         if (!checkedStores.length) {
-            showToast('Vui lòng chọn ít nhất một chi nhánh/kho cụ thể cho tài khoản này.', 'error');
+            showToast(tr('emp_form_err_store_required', 'Vui lòng chọn ít nhất một chi nhánh/kho cụ thể cho tài khoản này.'), 'error');
             return;
         }
         const allowedStoreStr = checkedStores.includes('ALL') ? 'ALL' : checkedStores.join(',');
@@ -1000,7 +1178,7 @@
 
         const authToken = getEmployeeShiftAuthToken();
         if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.', 'error');
+            showToast(tr('emp_form_err_no_session', 'Cần phiên Apps Script hợp lệ; dữ liệu nhân sự chưa được lưu.'), 'error');
             return;
         }
         const formSaveButtons = sourceButton && typeof document.querySelectorAll === 'function'
@@ -1009,7 +1187,7 @@
         if (sourceButton && !formSaveButtons.includes(sourceButton)) formSaveButtons.push(sourceButton);
         const finishAction = window.ActionFeedback && sourceButton
             ? window.ActionFeedback.begin(sourceButton, {
-                label: 'Đang lưu thông tin nhân sự...',
+                label: tr('emp_form_saving_label', 'Đang lưu thông tin nhân sự...'),
                 key: 'employee-save',
                 buttons: formSaveButtons,
                 busyButtons: [sourceButton]
@@ -1021,7 +1199,7 @@
             .withSuccessHandler(function (res) {
                 if (finishAction) finishAction();
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không lưu được nhân sự.', 'error');
+                    showToast(res && res.message || tr('emp_form_err_save_failed', 'Không lưu được nhân sự.'), 'error');
                     return;
                 }
 
@@ -1034,20 +1212,20 @@
                 }
 
                 // Thông báo tùy theo tabScope
-                let successMsg = res.message || 'Lưu thông tin nhân sự thành công!';
+                let successMsg = res.message || tr('emp_form_ok_saved', 'Lưu thông tin nhân sự thành công!');
                 if (tabScope === 'profile') {
-                    successMsg = '✅ Đã lưu Thông tin chung & Hồ sơ nhân viên thành công!';
+                    successMsg = tr('emp_form_ok_profile', '✅ Đã lưu Thông tin chung & Hồ sơ nhân viên thành công!');
                 } else if (tabScope === 'permissions') {
-                    successMsg = '✅ Đã lưu Phân quyền vai trò & Kho hàng thành công!';
+                    successMsg = tr('emp_form_ok_permissions', '✅ Đã lưu Phân quyền vai trò & Kho hàng thành công!');
                 } else if (tabScope === 'payroll') {
-                    successMsg = '✅ Đã lưu Thông tin tài chính & Chi lương thành công!';
+                    successMsg = tr('emp_form_ok_payroll', '✅ Đã lưu Thông tin tài chính & Chi lương thành công!');
                 } else if (tabScope === 'logs') {
-                    successMsg = '✅ Đã lưu Cấu hình & Nhật ký tài khoản thành công!';
+                    successMsg = tr('emp_form_ok_logs', '✅ Đã lưu Cấu hình & Nhật ký tài khoản thành công!');
                 } else if (tabScope === 'attendance') {
-                    successMsg = '✅ Đã lưu Cấu hình ca trực & Lịch sử chấm công thành công!';
+                    successMsg = tr('emp_form_ok_attendance', '✅ Đã lưu Cấu hình ca trực & Lịch sử chấm công thành công!');
                 }
                 if (convertedAllScope) {
-                    successMsg += ' Phạm vi kho đã được lưu bằng các chi nhánh cụ thể vì ALL chỉ dành cho Admin.';
+                    successMsg += tr('emp_form_note_all_converted', ' Phạm vi kho đã được lưu bằng các chi nhánh cụ thể vì ALL chỉ dành cho Admin.');
                 }
 
                 showToast(successMsg, 'success');
@@ -1060,7 +1238,7 @@
             })
             .withFailureHandler(function (err) {
                 if (finishAction) finishAction();
-                showToast('Không lưu được nhân sự: ' + (err.message || err), 'error');
+                showToast(tr('emp_form_err_save_failed', 'Không lưu được nhân sự.') + ' ' + (err.message || err), 'error');
             })
             .saveEmployeeFullData(empData, operatorUser, authToken);
     }
@@ -2045,6 +2223,11 @@
         } else if (tabId === 'security') {
             initSecurityWorkspaceTab();
         }
+
+        const wsModal = document.getElementById('hubEmployeeManagementModal');
+        if (wsModal && typeof i18n !== 'undefined' && typeof i18n.translateDynamicContent === 'function') {
+            i18n.translateDynamicContent(wsModal);
+        }
     }
 
     // 18.2 BẬT / TẮT CHẾ ĐỘ TOÀN MÀN HÌNH (FULLSCREEN WORKSPACE)
@@ -2068,6 +2251,31 @@
     }
 
     // 18.3 TAB 2: LẤY LỊCH PHÂN CA TỪ GOOGLE SHEETS (ROSTER + LIST)
+    function shiftTr_(key, fallback, params) {
+        let out = fallback !== undefined ? String(fallback) : String(key || '');
+        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+            const translated = i18n.t(key, params);
+            if (translated && translated !== key) return translated;
+        }
+        if (params && typeof params === 'object') {
+            Object.keys(params).forEach(function (k) {
+                out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k]);
+            });
+        }
+        return out;
+    }
+
+    function shiftTranslateMsg_(msg) {
+        const raw = String(msg || '');
+        if (/^SCHEMA_MISMATCH\s*:\s*Không tìm thấy danh mục Time Shift\/Shift trong sheet Data Roster/i.test(raw)) {
+            return shiftTr_('emp_ws_shifts_err_schema_mismatch', raw);
+        }
+        if (typeof i18n !== 'undefined' && i18n && typeof i18n.translateMessage === 'function') {
+            return i18n.translateMessage(raw);
+        }
+        return raw;
+    }
+
     function getEmployeeShiftAuthToken() {
         return (typeof token !== 'undefined' && token) ? token : ((typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('purchaseSession') : '') || '');
     }
@@ -2075,13 +2283,17 @@
         const now = new Date();
         const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (offset * 7));
+        const dayKeyMap = ['emp_ws_day_mon', 'emp_ws_day_tue', 'emp_ws_day_wed', 'emp_ws_day_thu', 'emp_ws_day_fri', 'emp_ws_day_sat'];
         const dates = [];
         for (let i = 0; i < 7; i++) {
             const cur = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
             const day = cur.getDay();
+            const dayKey = day === 0 ? 'emp_ws_day_sun' : dayKeyMap[day - 1];
+            const dayFallback = day === 0 ? 'Chủ nhật' : `Thứ ${day + 1}`;
             dates.push({
                 index: i,
-                dayTitle: day === 0 ? 'Chủ nhật' : `Thứ ${day + 1}`,
+                dayKey: dayKey,
+                dayTitle: shiftTr_(dayKey, dayFallback),
                 dateText: `${String(cur.getDate()).padStart(2, '0')}/${String(cur.getMonth() + 1).padStart(2, '0')}`,
                 dateKey: `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`,
                 fullDate: cur
@@ -2092,7 +2304,7 @@
 
     function navigateShiftWeek(delta) {
         if (employeeShiftSaving || Object.keys(employeeShiftDirty).length) {
-            showToast('Hãy lưu các thay đổi lịch ca trước khi chuyển tuần.', 'error');
+            showToast(shiftTr_('emp_ws_shifts_dirty_confirm', 'Hãy lưu các thay đổi lịch ca trước khi chuyển tuần.'), 'error');
             return;
         }
         currentShiftWeekOffset = delta === 0 ? 0 : currentShiftWeekOffset + delta;
@@ -2151,13 +2363,14 @@
         const mobileRows = document.getElementById('mobEmpShiftRows');
         const mobileSummary = document.getElementById('mobEmpShiftSummary');
         const mobileMessage = document.getElementById('mobEmpShiftMessage');
+        const translated = shiftTranslateMsg_(message);
         const color = kind === 'error' ? 'text-rose-600' : 'text-slate-500';
-        if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 ${color}">${shiftHtml(message)}</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 ${color}">${shiftHtml(translated)}</td></tr>`;
         if (summary) summary.innerHTML = '';
         if (mobileRows) mobileRows.innerHTML = '';
         if (mobileSummary) mobileSummary.innerHTML = '';
         if (mobileMessage) {
-            mobileMessage.textContent = message;
+            mobileMessage.textContent = translated;
             mobileMessage.className = `text-xs ${color}`;
         }
         updateShiftActionButtons();
@@ -2169,7 +2382,7 @@
         if (!filter && !mobileFilter) return;
         const currentStore = filter ? filter.value : mobileFilter.value;
         const accessibleStores = Array.isArray(stores) ? stores : [];
-        const optionsHtml = '<option value="">Tất cả cửa hàng được phân quyền</option>' +
+        const optionsHtml = `<option value="" data-i18n="emp_ws_shifts_all_stores">${shiftHtml(shiftTr_('emp_ws_shifts_all_stores', 'Tất cả cửa hàng được phân quyền'))}</option>` +
             accessibleStores.map(store =>
                 `<option value="${shiftHtml(store.code)}">${shiftHtml(store.name)} (${shiftHtml(store.code)})</option>`
             ).join('');
@@ -2194,9 +2407,13 @@
         const weekStart = dates[0].dateKey;
         const weekLabel = document.getElementById('shiftCurrentWeekLabel');
         const mobileWeekLabel = document.getElementById('mobEmpShiftWeekLabel');
-        const weekText = `Tuần: ${dates[0].dateText} - ${dates[6].dateText}/${dates[6].fullDate.getFullYear()}`;
+        const weekText = shiftTr_('emp_ws_shifts_week_prefix', 'Tuần: {start} - {end}/{year}', {
+            start: dates[0].dateText,
+            end: dates[6].dateText,
+            year: dates[6].fullDate.getFullYear()
+        });
         if (weekLabel) {
-            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>${weekText}`;
+            weekLabel.innerHTML = `<i class="fa-regular fa-calendar-days text-emerald-600"></i>${shiftHtml(weekText)}`;
         }
         if (mobileWeekLabel) mobileWeekLabel.textContent = weekText;
         dates.forEach(date => {
@@ -2214,18 +2431,18 @@
         const authToken = getEmployeeShiftAuthToken();
         if (!authToken || typeof google === 'undefined' || !google.script || !google.script.run) {
             employeeShiftLoading = false;
-            setShiftMatrixMessage('Không thể kết nối Google Sheets. Vui lòng mở lại ứng dụng sau khi đăng nhập.', 'error');
+            setShiftMatrixMessage(shiftTr_('emp_ws_shifts_err_no_conn', 'Không thể kết nối Google Sheets. Vui lòng mở lại ứng dụng sau khi đăng nhập.'), 'error');
             return;
         }
         const requestId = ++employeeShiftRequestId;
         employeeShiftLoading = true;
-        setShiftMatrixMessage('Đang tải lịch phân ca từ Roster và danh mục ca từ Data Roster (hoặc List cũ)…', 'loading');
+        setShiftMatrixMessage(shiftTr_('emp_ws_shifts_loading_msg', 'Đang tải lịch phân ca từ Roster và danh mục ca từ Data Roster (hoặc List cũ)…'), 'loading');
         google.script.run
             .withSuccessHandler(function(result) {
                 if (requestId !== employeeShiftRequestId) return;
                 employeeShiftLoading = false;
                 if (!result || !result.success || !result.data) {
-                    setShiftMatrixMessage(result && result.message ? result.message : 'Không tải được lịch phân ca từ Sheet.', 'error');
+                    setShiftMatrixMessage(result && result.message ? result.message : shiftTr_('emp_ws_shifts_err_load', 'Không tải được lịch phân ca từ Sheet.'), 'error');
                     return;
                 }
                 employeeShiftCatalog = result.data.catalog || [];
@@ -2249,7 +2466,7 @@
             .withFailureHandler(function(error) {
                 if (requestId !== employeeShiftRequestId) return;
                 employeeShiftLoading = false;
-                setShiftMatrixMessage(error && error.message ? error.message : 'Lỗi kết nối khi tải lịch phân ca.', 'error');
+                setShiftMatrixMessage(error && error.message ? error.message : shiftTr_('emp_ws_shifts_err_conn', 'Lỗi kết nối khi tải lịch phân ca.'), 'error');
             })
             .getEmployeeShiftSchedule(authToken, weekStart);
     }
@@ -2265,17 +2482,21 @@
             return !storeFilter || String(employee.store || '').toUpperCase() === storeFilter;
         });
         if (!employeeShiftCatalog.length) {
-            setShiftMatrixMessage('Sheet Data Roster (hoặc List cũ) chưa có danh mục Time Shift/Shift hợp lệ.', 'error');
+            setShiftMatrixMessage(shiftTr_('emp_ws_shifts_err_catalog', 'Sheet Data Roster (hoặc List cũ) chưa có danh mục Time Shift/Shift hợp lệ.'), 'error');
             return;
         }
         if (!dates.some(date => employeeShiftAvailableDates.indexOf(date.dateKey) >= 0)) {
-            setShiftMatrixMessage(`Roster không có cột ngày cho tuần ${dates[0].dateText} - ${dates[6].dateText}.`, 'empty');
+            setShiftMatrixMessage(shiftTr_('emp_ws_shifts_err_no_week', 'Roster không có cột ngày cho tuần {start} - {end}.', { start: dates[0].dateText, end: dates[6].dateText }), 'empty');
             return;
         }
         if (!filtered.length) {
-            setShiftMatrixMessage('Roster không có nhân viên phù hợp với chi nhánh đã chọn.', 'empty');
+            setShiftMatrixMessage(shiftTr_('emp_ws_shifts_err_no_emp', 'Roster không có nhân viên phù hợp với chi nhánh đã chọn.'), 'empty');
             return;
         }
+
+        const unassignedLabel = shiftTr_('emp_ws_shifts_unassigned', '— Chưa xếp —');
+        const unknownSuffix = shiftTr_('emp_ws_shifts_unknown_suffix', '(không có trong danh mục ca)');
+        const defaultStaffTitle = shiftTr_('emp_form_default_title', 'Nhân viên');
 
         let totalWorkShifts = 0;
         let totalOffDays = 0;
@@ -2298,12 +2519,12 @@
                     totalOffDays++;
                 }
                 const options = [
-                    `<option value="">— Chưa xếp —</option>`,
+                    `<option value="">${shiftHtml(unassignedLabel)}</option>`,
                     ...employeeShiftCatalog.map(option =>
                         `<option value="${shiftHtml(option.value)}" ${item && option.value === item.value ? 'selected' : ''}>${shiftHtml(shiftLabel(option))}</option>`
                     )
                 ];
-                if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong danh mục ca)</option>`);
+                if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} ${shiftHtml(unknownSuffix)}</option>`);
                 const disabled = !availableDates.has(date.dateKey) || employeeShiftSaving ? 'disabled' : '';
                 return `<td class="p-1.5 text-center">
                     <select aria-label="${shiftHtml(employee.fullName)} ${shiftHtml(date.dayTitle)} ${shiftHtml(date.dateText)}"
@@ -2314,13 +2535,14 @@
                     </select>
                 </td>`;
             }).join('');
+            const titleText = (!employee.title || employee.title === 'Nhân viên') ? defaultStaffTitle : employee.title;
             return `<tr class="hover:bg-slate-50 transition border-b border-slate-100">
                 <td class="p-3">
                     <div class="font-bold text-slate-800 text-xs truncate">${shiftHtml(employee.fullName || employee.username || employee.employeeId)}</div>
-                    <div class="text-[10px] text-slate-400 truncate">${shiftHtml(employee.title || 'Nhân viên')} · <span class="font-mono text-emerald-600 font-bold">${shiftHtml(employee.store || '—')}</span></div>
+                    <div class="text-[10px] text-slate-400 truncate">${shiftHtml(titleText)} · <span class="font-mono text-emerald-600 font-bold">${shiftHtml(employee.store || '—')}</span></div>
                 </td>
                 ${dayCells}
-                <td class="p-3 text-center font-extrabold text-xs text-slate-800">${employeeShifts} ca</td>
+                <td class="p-3 text-center font-extrabold text-xs text-slate-800">${shiftHtml(shiftTr_('emp_ws_shifts_count_unit', '{count} ca', { count: employeeShifts }))}</td>
                 <td class="p-3 text-center font-extrabold text-xs text-emerald-700">${employeeHours.toFixed(1)}h</td>
             </tr>`;
         }).join('');
@@ -2339,12 +2561,12 @@
                         employeeHours += item.hours;
                     }
                     const options = [
-                        '<option value="">— Chưa xếp —</option>',
+                        `<option value="">${shiftHtml(unassignedLabel)}</option>`,
                         ...employeeShiftCatalog.map(option =>
                             `<option value="${shiftHtml(option.value)}" ${item && option.value === item.value ? 'selected' : ''}>${shiftHtml(shiftLabel(option))}</option>`
                         )
                     ];
-                    if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} (không có trong danh mục ca)</option>`);
+                    if (!known) options.splice(1, 0, `<option value="${shiftHtml(value)}" selected>⚠ ${shiftHtml(value)} ${shiftHtml(unknownSuffix)}</option>`);
                     const disabled = !availableDates.has(date.dateKey) || employeeShiftSaving ? 'disabled' : '';
                     return `<label class="mob-shift-day">
                         <span class="mob-shift-day-label">${shiftHtml(date.dayTitle)}<small>${shiftHtml(date.dateText)}</small></span>
@@ -2356,13 +2578,14 @@
                         </select>
                     </label>`;
                 }).join('');
+                const titleText = (!employee.title || employee.title === 'Nhân viên') ? defaultStaffTitle : employee.title;
                 return `<article class="mob-emp-card mob-shift-employee-card">
                     <div class="flex items-start justify-between gap-2">
                         <div class="min-w-0">
                             <div class="text-sm font-extrabold text-slate-900 truncate">${shiftHtml(employee.fullName || employee.username || employee.employeeId)}</div>
-                            <div class="text-xs text-slate-500 truncate">${shiftHtml(employee.title || 'Nhân viên')} · ${shiftHtml(employee.store || '—')}</div>
+                            <div class="text-xs text-slate-500 truncate">${shiftHtml(titleText)} · ${shiftHtml(employee.store || '—')}</div>
                         </div>
-                        <span class="mob-emp-badge">${employeeShifts} ca · ${employeeHours.toFixed(1)}h</span>
+                        <span class="mob-emp-badge">${shiftHtml(shiftTr_('emp_ws_shifts_count_unit', '{count} ca', { count: employeeShifts }))} · ${employeeHours.toFixed(1)}h</span>
                     </div>
                     <div class="mob-shift-day-list">${dayRows}</div>
                 </article>`;
@@ -2372,20 +2595,20 @@
         if (summary) {
             const dirtyCount = Object.keys(employeeShiftDirty).length;
             summary.innerHTML = `
-                <span>Ca làm: <strong class="text-slate-900">${totalWorkShifts}</strong></span>
-                <span>Ngày nghỉ: <strong class="text-slate-900">${totalOffDays}</strong></span>
-                <span class="text-emerald-700"><i class="fa-solid fa-clock"></i> Tổng giờ: <strong>${totalHours.toFixed(1)}h</strong></span>
-                ${dirtyCount ? `<span class="text-amber-700">Chưa lưu: ${dirtyCount}</span>` : '<span class="text-emerald-700">Đã đồng bộ Sheet</span>'}`;
+                <span>${shiftHtml(shiftTr_('emp_ws_shifts_sum_work', 'Ca làm:'))} <strong class="text-slate-900">${totalWorkShifts}</strong></span>
+                <span>${shiftHtml(shiftTr_('emp_ws_shifts_sum_off', 'Ngày nghỉ:'))} <strong class="text-slate-900">${totalOffDays}</strong></span>
+                <span class="text-emerald-700"><i class="fa-solid fa-clock"></i> ${shiftHtml(shiftTr_('emp_ws_shifts_sum_hours', 'Tổng giờ:'))} <strong>${totalHours.toFixed(1)}h</strong></span>
+                ${dirtyCount ? `<span class="text-amber-700">${shiftHtml(shiftTr_('emp_ws_shifts_sum_dirty', 'Chưa lưu: {count}', { count: dirtyCount }))}</span>` : `<span class="text-emerald-700">${shiftHtml(shiftTr_('emp_ws_shifts_sum_synced', 'Đã đồng bộ Sheet'))}</span>`}`;
         }
         const mobileSummary = document.getElementById('mobEmpShiftSummary');
         const mobileMessage = document.getElementById('mobEmpShiftMessage');
         if (mobileSummary) {
             const dirtyCount = Object.keys(employeeShiftDirty).length;
             mobileSummary.innerHTML = `
-                <span>${totalWorkShifts} ca</span>
-                <span>${totalOffDays} ngày nghỉ</span>
-                <span>${totalHours.toFixed(1)} giờ</span>
-                <span class="${dirtyCount ? 'is-dirty' : ''}">${dirtyCount ? `Chưa lưu: ${dirtyCount}` : 'Đã đồng bộ Sheet'}</span>`;
+                <span>${shiftHtml(shiftTr_('emp_ws_shifts_count_unit', '{count} ca', { count: totalWorkShifts }))}</span>
+                <span>${shiftHtml(shiftTr_('emp_ws_shifts_mob_off', '{count} ngày nghỉ', { count: totalOffDays }))}</span>
+                <span>${shiftHtml(shiftTr_('emp_ws_shifts_mob_hrs', '{hours} giờ', { hours: totalHours.toFixed(1) }))}</span>
+                <span class="${dirtyCount ? 'is-dirty' : ''}">${dirtyCount ? shiftHtml(shiftTr_('emp_ws_shifts_sum_dirty', 'Chưa lưu: {count}', { count: dirtyCount })) : shiftHtml(shiftTr_('emp_ws_shifts_sum_synced', 'Đã đồng bộ Sheet'))}</span>`;
         }
         if (mobileMessage) {
             mobileMessage.textContent = '';
@@ -2435,7 +2658,7 @@
             });
         });
         renderLoadedShiftSchedule(dates);
-        showToast('Đã tạo đề xuất xoay ca. Nhấn “Lưu lịch phân ca” để ghi vào Sheet.', 'info');
+        showToast(shiftTr_('emp_ws_shifts_auto_toast', 'Đã tạo đề xuất xoay ca. Nhấn “Lưu lịch phân ca” để ghi vào Sheet.'), 'info');
     }
 
     function saveShiftScheduleToStorage(sourceButton) {
@@ -2496,7 +2719,11 @@
         const parts = currentAttendanceMonth.split('-').map(Number);
         const date = new Date(Date.UTC(parts[0], parts[1] - 1 + delta, 1));
         currentAttendanceMonth = date.toISOString().slice(0, 7);
-        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>Tháng ${date.getUTCMonth() + 1}/${date.getUTCFullYear()}`;
+        const mLabel = empTr_('emp_ws_att_month_label', 'Tháng {m}/{y}', {
+            m: date.getUTCMonth() + 1,
+            y: date.getUTCFullYear()
+        });
+        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>${escapeEmployeeHtml(mLabel)}`;
         renderAttendanceWorkspace();
     }
 
@@ -2506,15 +2733,16 @@
         const requestedMonth = currentAttendanceMonth;
         const [year, month] = requestedMonth.split('-').map(Number);
         const label = document.getElementById('attendanceMonthLabel');
-        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>Tháng ${month}/${year}`;
+        const mLabel = empTr_('emp_ws_att_month_label', 'Tháng {m}/{y}', { m: month, y: year });
+        if (label) label.innerHTML = `<i class="fa-regular fa-calendar text-emerald-600"></i>${escapeEmployeeHtml(mLabel)}`;
         if (attendanceRequestInFlight) return;
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-rose-600">Cần phiên đăng nhập hợp lệ để tải chấm công.</td></tr>';
+            tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(empTr_('emp_ws_att_err_session', 'Cần phiên đăng nhập hợp lệ để tải chấm công.'))}</td></tr>`;
             return;
         }
         attendanceRequestInFlight = true;
-        tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu...</td></tr>';
+        tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>${escapeEmployeeHtml(empTr_('emp_ws_att_loading', 'Đang tải dữ liệu...'))}</td></tr>`;
         google.script.run
             .withSuccessHandler(function(res) {
                 if (requestedMonth !== currentAttendanceMonth) {
@@ -2524,8 +2752,8 @@
                 }
                 if (!res || !res.success) {
                     attendanceRequestInFlight = false;
-                    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(res && res.message || 'Không tải được dữ liệu.')}</td></tr>`;
-                    showToast(res && res.message || 'Không tải được chấm công.', 'error');
+                    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(res && res.message || empTr_('emp_ws_att_err_load', 'Không tải được dữ liệu.'))}</td></tr>`;
+                    showToast(res && res.message || empTr_('emp_ws_att_err_load', 'Không tải được dữ liệu.'), 'error');
                     return;
                 }
                 currentAttendanceRecords = res.records || [];
@@ -2549,8 +2777,8 @@
                     renderAttendanceWorkspace();
                     return;
                 }
-                tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(error && error.message || error || 'Lỗi kết nối.')}</td></tr>`;
-                showToast('Không tải được chấm công: ' + (error && error.message || error), 'error');
+                tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-rose-600">${escapeEmployeeHtml(error && error.message || error || empTr_('emp_ws_att_err_load', 'Không tải được dữ liệu.'))}</td></tr>`;
+                showToast(empTr_('emp_ws_att_err_load', 'Không tải được dữ liệu.') + ' ' + (error && error.message || error), 'error');
             })
             .getEmployeeAttendanceMonth(token, requestedMonth);
     }
@@ -2636,18 +2864,18 @@
             }
             const plan = currentAttendanceShiftMap[String(record.employeeId || '').toUpperCase() + '|' + record.workDate];
             let overtime = '—';
-            let status = !complete ? 'Thiếu lượt chấm'
-                : (!employee ? 'Không khớp nhân viên' : 'Chưa đối soát ca');
+            let status = !complete ? empTr_('emp_ws_att_st_missing_punch', 'Thiếu lượt chấm')
+                : (!employee ? empTr_('emp_ws_att_st_unmatched', 'Không khớp nhân viên') : empTr_('emp_ws_att_st_unverified', 'Chưa đối soát ca'));
             if (complete && employee && plan && plan.valid) {
                 if (plan.plannedHours > 0) {
                     overtime = String(employee.overtimeCalc || '').trim() === 'Có'
                         ? Math.max(0, actualHours - plan.plannedHours).toFixed(2)
                         : '0.00';
                     totalOvertime += Number(overtime);
-                    status = 'Đã đối soát ca ' + plan.shift;
+                    status = empTr_('emp_ws_att_st_verified', 'Đã đối soát ca {shift}', { shift: plan.shift });
                 } else {
                     overtime = '0.00';
-                    status = 'Ca không tính OT';
+                    status = empTr_('emp_ws_att_st_no_ot', 'Ca không tính OT');
                 }
             } else if (complete && employee) {
                 overtimeKnown = false;
@@ -2655,7 +2883,7 @@
             return `<tr class="border-b border-slate-100">
                 <td class="p-3 text-center">${index + 1}</td>
                 <td class="p-3 font-mono font-bold">${esc(record.employeeId)}</td>
-                <td class="p-3">${esc(employee && employee.fullName || 'Không tìm thấy')}</td>
+                <td class="p-3">${esc(employee && employee.fullName || empTr_('emp_ws_att_emp_not_found', 'Không tìm thấy'))}</td>
                 <td class="p-3">${esc(record.workDate)}</td>
                 <td class="p-3 font-mono">${esc(record.checkIn || '—')}</td>
                 <td class="p-3 font-mono">${esc(record.checkOut || '—')}</td>
@@ -2663,14 +2891,14 @@
                 <td class="p-3 text-center">${actualHours === null ? '—' : actualHours.toFixed(2)}</td>
                 <td class="p-3 text-center">${overtime}</td>
                 <td class="p-3 text-center">${esc(record.sourceProfile)}</td>
-                <td class="p-3 text-center text-amber-700">${status}</td>
+                <td class="p-3 text-center text-amber-700">${esc(status)}</td>
             </tr>`;
-        }).join('') || '<tr><td colspan="11" class="text-center py-8 text-slate-400">Không có bản ghi chấm công trong tháng.</td></tr>';
+        }).join('') || `<tr><td colspan="11" class="text-center py-8 text-slate-400">${escapeEmployeeHtml(empTr_('emp_ws_att_empty', 'Không có bản ghi chấm công trong tháng.'))}</td></tr>`;
         const hours = document.getElementById('attKpiActualHours');
         const overtime = document.getElementById('attKpiOTHours');
         const late = document.getElementById('attKpiLateCount');
-        if (hours) hours.textContent = totalHours.toFixed(2) + ' giờ';
-        if (overtime) overtime.textContent = overtimeKnown ? totalOvertime.toFixed(2) + ' giờ' : '—';
+        if (hours) hours.textContent = empTr_('emp_ws_att_hours_val', '{hours} giờ', { hours: totalHours.toFixed(2) });
+        if (overtime) overtime.textContent = overtimeKnown ? empTr_('emp_ws_att_hours_val', '{hours} giờ', { hours: totalOvertime.toFixed(2) }) : '—';
         if (late) late.textContent = '—';
     }
 
@@ -3041,7 +3269,7 @@
     function renderStaffSalesWorkspace() {
         const tbody = document.getElementById('salesWorkspaceTableBody');
         if (!tbody) return;
-        tbody.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-slate-500">Chưa có nguồn doanh số/hoa hồng theo nhân viên trên Sheet; không hiển thị số liệu ước lượng.</td></tr>';
+        tbody.innerHTML = `<tr><td colspan="12" class="text-center py-8 text-slate-500">${escapeEmployeeHtml(empTr_('emp_ws_sales_empty_sheet', 'Chưa có nguồn doanh số/hoa hồng theo nhân viên trên Sheet; không hiển thị số liệu ước lượng.'))}</td></tr>`;
         const revenue = document.getElementById('salesKpiTotalRevenue');
         const commission = document.getElementById('salesKpiTotalComm');
         if (revenue) revenue.innerText = '—';
@@ -3088,7 +3316,7 @@
                             <span class="w-6 h-6 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px]">${(emp.fullName || 'N').charAt(0)}</span>
                             <div>
                                 <div>${emp.fullName || emp.username}</div>
-                                <div class="text-[10px] text-slate-400 font-normal">${emp.title || 'Nhân viên'}</div>
+                                <div class="text-[10px] text-slate-400 font-normal">${(!emp.title || emp.title === 'Nhân viên') ? empTr_('emp_form_default_title', 'Nhân viên') : emp.title}</div>
                             </div>
                         </div>
                     </td>
@@ -3108,15 +3336,15 @@
                     <td class="p-3 text-right font-bold text-purple-700">${f(kpiBonus)}</td>
                     <td class="p-3 text-right font-black text-slate-900">${f(totalBonus)}</td>
                     <td class="p-3 text-center">
-                        <button type="button" onclick="openPaySlipModal('${emp.empId}')" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-lg border border-slate-200 shadow-sm text-xs transition active:scale-95" title="Xem phiếu chi lương & hoa hồng">
-                            <i class="fa-solid fa-receipt text-emerald-600 mr-1"></i>Phiếu lương
+                        <button type="button" onclick="openPaySlipModal('${emp.empId}')" class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-lg border border-slate-200 shadow-sm text-xs transition active:scale-95" title="${escapeEmployeeHtml(empTr_('emp_ws_sales_tip_payslip', 'Xem phiếu chi lương & hoa hồng'))}">
+                            <i class="fa-solid fa-receipt text-emerald-600 mr-1"></i>${escapeEmployeeHtml(empTr_('emp_ws_sales_btn_payslip', 'Phiếu lương'))}
                         </button>
                     </td>
                 </tr>
             `;
         }).join('');
 
-        tbody.innerHTML = html || `<tr><td colspan="12" class="text-center py-8 text-slate-400">Không có dữ liệu doanh số phù hợp bộ lọc</td></tr>`;
+        tbody.innerHTML = html || `<tr><td colspan="12" class="text-center py-8 text-slate-400">${escapeEmployeeHtml(empTr_('emp_ws_sales_empty_filter', 'Không có dữ liệu doanh số phù hợp bộ lọc'))}</td></tr>`;
 
         // Cập nhật KPIs
         const elRev = document.getElementById('salesKpiTotalRevenue');
@@ -3150,9 +3378,14 @@
             return true;
         });
 
+        const btnRoleStore = empTr_('emp_ws_roles_btn_role_store', 'Vai trò/kho');
+        const btnReset2fa = empTr_('emp_ws_roles_btn_reset_2fa', 'Reset 2FA');
+
         const html = filtered.map((emp, idx) => {
-            const roleName = emp.role === 'admin' ? 'Quản trị viên'
-                : emp.role === 'manager' ? 'Quản lý' : 'Nhân viên';
+            const roleName = emp.role === 'admin'
+                ? empTr_('emp_ws_roles_name_admin', 'Quản trị viên')
+                : (emp.role === 'manager' ? empTr_('emp_ws_roles_name_manager', 'Quản lý') : empTr_('emp_ws_roles_name_staff', 'Nhân viên'));
+            const deptDisplay = emp.department ? empTrDept_(emp.department) : '—';
             return `
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-3 text-center text-slate-400 font-bold">${idx + 1}</td>
@@ -3163,24 +3396,24 @@
                             <span>${escape(emp.fullName || emp.username)}</span>
                         </div>
                     </td>
-                    <td class="p-3 text-slate-600 font-medium">${escape(emp.department || '—')}</td>
-                    <td class="p-3">${roleName}</td>
+                    <td class="p-3 text-slate-600 font-medium">${escape(deptDisplay)}</td>
+                    <td class="p-3">${escape(roleName)}</td>
                     <td class="p-3">${escape(emp.allowedStores || emp.store || '—')}</td>
                     <td class="p-3">${(Number(emp.approvalLimit) || 0).toLocaleString('vi-VN')} đ</td>
-                    <td class="p-3 text-center">${escape(emp.twoFactor || 'Không')}</td>
-                    <td class="p-3 text-center">${escape(emp.overtimeCalc || 'Không')}</td>
+                    <td class="p-3 text-center">${escape(empTrYesNo_(emp.twoFactor))}</td>
+                    <td class="p-3 text-center">${escape(empTrYesNo_(emp.overtimeCalc))}</td>
                     <td class="p-3 text-center whitespace-nowrap">
-                        <button type="button" data-edit-employee="${escape(emp.empId)}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold">Vai trò/kho</button>
+                        <button type="button" data-edit-employee="${escape(emp.empId)}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold">${escape(btnRoleStore)}</button>
                         <button type="button" data-module-user="${escape(emp.username)}" class="px-2 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold">Module</button>
                         ${String(emp.twoFactor || '').trim().toLowerCase() === 'có'
-                            ? `<button type="button" data-reset-totp="${escape(emp.username)}" class="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg text-xs font-bold">Reset 2FA</button>`
+                            ? `<button type="button" data-reset-totp="${escape(emp.username)}" class="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-lg text-xs font-bold">${escape(btnReset2fa)}</button>`
                             : ''}
                     </td>
                 </tr>
             `;
         }).join('');
 
-        tbody.innerHTML = html || `<tr><td colspan="10" class="text-center py-8 text-slate-400">Không có nhân viên phù hợp</td></tr>`;
+        tbody.innerHTML = html || `<tr><td colspan="10" class="text-center py-8 text-slate-400">${escape(empTr_('emp_ws_roles_empty', 'Không có nhân viên phù hợp'))}</td></tr>`;
         tbody.querySelectorAll('[data-edit-employee]').forEach(button => {
             button.addEventListener('click', function() {
                 openEditEmployeeModal(this.dataset.editEmployee);
@@ -3262,17 +3495,19 @@
             if (idInput) idInput.value = emp.empId || 'NV000001';
             if (userInput) userInput.value = emp.username || curUser;
             if (nameInput) nameInput.value = emp.fullName || emp.username || curUser;
-            if (deptInput) deptInput.value = emp.department || 'Ban Giám Đốc';
+            if (deptInput) deptInput.value = empTrDept_(emp.department || 'Ban Giám Đốc');
             if (roleInput) {
-                roleInput.value = emp.role === 'admin' ? 'Quản trị viên (Admin)' : (emp.role === 'manager' ? 'Quản lý (Manager)' : 'Nhân viên (Staff)');
+                roleInput.value = emp.role === 'admin'
+                    ? empTr_('emp_form_role_admin_title', 'Quản trị viên (Admin)')
+                    : (emp.role === 'manager' ? empTr_('emp_form_role_manager_title', 'Quản lý (Manager)') : empTr_('emp_form_role_staff_title', 'Nhân viên (Staff)'));
             }
             
             const totpStatus = document.getElementById('secTotpStatus');
             if (totpStatus) {
                 const enabled = String(emp.twoFactor || '').trim().toLowerCase() === 'có';
                 totpStatus.textContent = enabled
-                    ? '2FA Authenticator đang bật cho tài khoản này.'
-                    : '2FA Authenticator chưa được thiết lập.';
+                    ? empTr_('emp_ws_sec_2fa_enabled', '2FA Authenticator đang bật cho tài khoản này.')
+                    : empTr_('emp_ws_sec_2fa_disabled', '2FA Authenticator chưa được thiết lập.');
                 totpStatus.className = enabled
                     ? 'text-xs font-bold text-emerald-700'
                     : 'text-xs font-bold text-slate-700';
@@ -3281,11 +3516,11 @@
             if (badge) badge.innerText = 'ADMIN';
             if (idInput) idInput.value = 'NV000001';
             if (userInput) userInput.value = curUser || 'admin';
-            if (nameInput) nameInput.value = curUser || 'Quản trị viên Hệ thống';
-            if (deptInput) deptInput.value = 'Ban Giám Đốc';
-            if (roleInput) roleInput.value = 'Quản trị viên (Admin)';
+            if (nameInput) nameInput.value = curUser || empTr_('emp_ws_sec_sys_admin_name', 'Quản trị viên Hệ thống');
+            if (deptInput) deptInput.value = empTrDept_('Ban Giám Đốc');
+            if (roleInput) roleInput.value = empTr_('emp_form_role_admin_title', 'Quản trị viên (Admin)');
             const totpStatus = document.getElementById('secTotpStatus');
-            if (totpStatus) totpStatus.textContent = 'Không tìm thấy hồ sơ tài khoản để tải trạng thái 2FA.';
+            if (totpStatus) totpStatus.textContent = empTr_('emp_ws_sec_2fa_missing', 'Không tìm thấy hồ sơ tài khoản để tải trạng thái 2FA.');
         }
 
         // Reset password fields & strength meter
@@ -3305,7 +3540,8 @@
         if (!pass) {
             bar.style.width = '0%';
             bar.className = 'h-full bg-slate-300 w-0 transition-all duration-300';
-            label.innerText = 'Chưa nhập';
+            label.setAttribute('data-i18n', 'emp_ws_sec_pass_none');
+            label.innerText = empTr_('emp_ws_sec_pass_none', 'Chưa nhập');
             label.className = 'font-bold text-[11px] text-slate-400';
             return;
         }
@@ -3319,17 +3555,20 @@
         if (score <= 2) {
             bar.style.width = '33%';
             bar.className = 'h-full bg-rose-500 transition-all duration-300';
-            label.innerText = 'Yếu';
+            label.setAttribute('data-i18n', 'emp_ws_sec_pass_weak');
+            label.innerText = empTr_('emp_ws_sec_pass_weak', 'Yếu');
             label.className = 'font-bold text-[11px] text-rose-500';
         } else if (score <= 3) {
             bar.style.width = '66%';
             bar.className = 'h-full bg-amber-500 transition-all duration-300';
-            label.innerText = 'Khá an toàn';
+            label.setAttribute('data-i18n', 'emp_ws_sec_pass_medium');
+            label.innerText = empTr_('emp_ws_sec_pass_medium', 'Khá an toàn');
             label.className = 'font-bold text-[11px] text-amber-600';
         } else {
             bar.style.width = '100%';
             bar.className = 'h-full bg-emerald-500 transition-all duration-300';
-            label.innerText = 'Rất mạnh';
+            label.setAttribute('data-i18n', 'emp_ws_sec_pass_strong');
+            label.innerText = empTr_('emp_ws_sec_pass_strong', 'Rất mạnh');
             label.className = 'font-bold text-[11px] text-emerald-600';
         }
     }
@@ -3557,7 +3796,7 @@
                 const emp = allEmployees.find(item => item.username &&
                     item.username.toLowerCase() === String(window.currentUser || '').toLowerCase());
                 if (emp) emp.twoFactor = 'Có';
-                document.getElementById('secTotpStatus').textContent = '2FA Authenticator đang bật cho tài khoản này.';
+                document.getElementById('secTotpStatus').textContent = empTr_('emp_ws_sec_2fa_enabled', '2FA Authenticator đang bật cho tài khoản này.');
                 document.getElementById('secTotpStatus').className = 'text-xs font-bold text-emerald-700';
                 document.getElementById('secTotpSetupPanel').classList.add('hidden');
                 document.getElementById('secTotpSecret').textContent = '';
@@ -3603,7 +3842,7 @@
                 if (emp) emp.twoFactor = 'Không';
                 document.getElementById('secTotpDisableCode').value = '';
                 document.getElementById('secTotpDisablePanel').classList.add('hidden');
-                document.getElementById('secTotpStatus').textContent = '2FA Authenticator chưa được thiết lập.';
+                document.getElementById('secTotpStatus').textContent = empTr_('emp_ws_sec_2fa_disabled', '2FA Authenticator chưa được thiết lập.');
                 document.getElementById('secTotpStatus').className = 'text-xs font-bold text-slate-700';
                 showToast(res.message || 'Đã tắt 2FA.', 'success');
             })
@@ -3759,6 +3998,31 @@
     window.openPaySlipModal = openPaySlipModal;
     window.closePaySlipModal = closePaySlipModal;
     window.printPayslipDirect = printPayslipDirect;
+
+    window.addEventListener('i18n:changed', function () {
+        populateDynamicDropdownsAndCheckboxes();
+        const wsModal = document.getElementById('hubEmployeeManagementModal');
+        if (wsModal && wsModal.style.display !== 'none') {
+            if (typeof switchEmployeeWorkspaceTab === 'function') {
+                switchEmployeeWorkspaceTab(currentEmployeeWorkspaceTab || 'list');
+            }
+            if (typeof i18n !== 'undefined' && typeof i18n.translateDynamicContent === 'function') {
+                i18n.translateDynamicContent(wsModal);
+            }
+        }
+        const editModal = document.getElementById('hubEmployeeEditModal');
+        if (editModal && editModal.style.display !== 'none') {
+            if (empEditModalMode) {
+                const currentEmp = empEditModalMode === 'edit'
+                    ? allEmployees.find(e => e.empId === empEditModalCurrentEmpId) || null
+                    : null;
+                applyEmployeeModalDynamicTexts_(empEditModalMode, currentEmp);
+            }
+            if (typeof i18n !== 'undefined' && typeof i18n.translateDynamicContent === 'function') {
+                i18n.translateDynamicContent(editModal);
+            }
+        }
+    });
 
     // Load initial on DOM ready
     if (document.readyState === 'loading') {

@@ -804,10 +804,22 @@ function saveReleasedProductMaster(token, payload) {
       unit: headersLow.findIndex(function(h) { return h.includes('inventory unit') || h === 'unit'; }),
       purchaseUnit: headersLow.findIndex(function(h) { return h.includes('purchase unit'); }),
       vat: headersLow.findIndex(function(h) { return h.includes('sales tax'); }),
-      priceHN: headersLow.findIndex(function(h) { return h.includes('hanoi sales price') && !h.includes('exclude'); }),
-      priceHNEx: headersLow.findIndex(function(h) { return h.includes('hanoi sales price exclude'); }),
-      priceHCM: headersLow.findIndex(function(h) { return h.includes('hcm sales price') && !h.includes('exclude'); }),
-      priceHCMEx: headersLow.findIndex(function(h) { return h.includes('hcm sales price exclude'); }),
+      priceHN: (function() {
+        var idx = headersLow.findIndex(function(h) { return h.includes('zone 1 sales price') && !h.includes('exclude'); });
+        return idx > -1 ? idx : headersLow.findIndex(function(h) { return h.includes('hanoi sales price') && !h.includes('exclude'); });
+      })(),
+      priceHNEx: (function() {
+        var idx = headersLow.findIndex(function(h) { return h.includes('zone 1 sales price exclude'); });
+        return idx > -1 ? idx : headersLow.findIndex(function(h) { return h.includes('hanoi sales price exclude'); });
+      })(),
+      priceHCM: (function() {
+        var idx = headersLow.findIndex(function(h) { return h.includes('zone 2 sales price') && !h.includes('exclude'); });
+        return idx > -1 ? idx : headersLow.findIndex(function(h) { return h.includes('hcm sales price') && !h.includes('exclude'); });
+      })(),
+      priceHCMEx: (function() {
+        var idx = headersLow.findIndex(function(h) { return h.includes('zone 2 sales price exclude'); });
+        return idx > -1 ? idx : headersLow.findIndex(function(h) { return h.includes('hcm sales price exclude'); });
+      })(),
       categories: Array.from({ length: RELEASED_PRODUCTS_CATEGORY_LEVELS_ }, function(_, index) {
         var target = 'category name level ' + (index + 1);
         return headersLow.findIndex(function(h) {
@@ -1056,7 +1068,7 @@ function toggleReleasedProductStatus(token, productId, newStatus) {
 }
 
 /* ==========================================================================
-   MASTER DATA TEMPLATE (64 CỘT D365 FO + 20 CỘT MỞ RỘNG ĐA NGÀNH ERP DYNAMIC)
+   MASTER DATA TEMPLATE (64 CỘT XP FO + 20 CỘT MỞ RỘNG ĐA NGÀNH ERP DYNAMIC)
    Hỗ trợ tải template chuẩn & import hàng loạt Excel/CSV vào Query result
    ========================================================================== */
 
@@ -1065,10 +1077,10 @@ const MASTER_DATA_TEMPLATE_BASE_HEADERS_ = [
   'Product Name Vi E Invoice', 'Product Name Vi Price Tag', 'Product Group ID',
   'Brand ID', 'Brand Name', 'Inventory Unit Id', 'Purchase Currency Id',
   'Purchase Unit Id', 'Purchase Tax Group Id', 'Sales Tax Group Id',
-  'Hanoi Sales Price', 'Hanoi Sales Price Exclude Vat', 'Hanoi Sales Currency Id',
-  'Hanoi Sales Price Quantity', 'Hanoi Sales Unit Id',
-  'Hcm Sales Price', 'Hcm Sales Price Exclude Vat', 'Hcm Sales Currency Id',
-  'Hcm Sales Price Quantity', 'Hcm Sales Unit ID',
+  'Zone 1 Sales Price', 'Zone 1 Sales Price Exclude Vat', 'Zone 1 Sales Currency Id',
+  'Zone 1 Sales Price Quantity', 'Zone 1 Sales Unit Id',
+  'Zone 2 Sales Price', 'Zone 2 Sales Price Exclude Vat', 'Zone 2 Sales Currency Id',
+  'Zone 2 Sales Price Quantity', 'Zone 2 Sales Unit Id',
   'Category ID', 'Product Tracking Dimension Group ID', 'Category Name',
   'Category Name Level 1', 'Category Name Level 2', 'Category Name Level 3',
   'Category Name Level 4', 'Category Name Level 5', 'Category Name Level 6',
@@ -1076,7 +1088,7 @@ const MASTER_DATA_TEMPLATE_BASE_HEADERS_ = [
   'Net Weight', 'Vendor ID', 'Vendor Name', 'Vendor Group ID', 'Vendor Group Name',
   'Approved Vendor Check Method', 'Shelf Life', 'Guarantee Shelf Life',
   'Origin Country Region ID', 'Product Barcode', 'Purchasing Status',
-  'Upc Supplier', 'Upc Cat Lai', 'Charges Import Tax', 'Local Or Foreign',
+  'Upc Supplier', 'UPC Kho Trung Tam', 'Charges Import Tax', 'Local Or Foreign',
   'Is Consignment Product', 'Is Wholesales', 'Regional', 'National',
   'Is On Hold For Purchase Transaction', 'Is On Hold For Sales Transaction',
   'Is On Hold For Inventory', 'Is Scale Product', 'Is Blocked On Pos',
@@ -1184,6 +1196,19 @@ function getMasterDataTemplateSchema(token) {
   };
 }
 
+function masterDataTemplateResolveTargetCol_(normKey, targetColByNorm) {
+  if (Object.prototype.hasOwnProperty.call(targetColByNorm, normKey)) {
+    return targetColByNorm[normKey];
+  }
+  if (normKey === 'upc kho trung tam' && Object.prototype.hasOwnProperty.call(targetColByNorm, 'upc cat lai')) {
+    return targetColByNorm['upc cat lai'];
+  }
+  if (normKey === 'upc cat lai' && Object.prototype.hasOwnProperty.call(targetColByNorm, 'upc kho trung tam')) {
+    return targetColByNorm['upc kho trung tam'];
+  }
+  return -1;
+}
+
 function importMasterDataTemplateRows(token, payload) {
   var allowed = false;
   if (typeof isUserAdminOrDev_ === 'function') {
@@ -1218,7 +1243,11 @@ function importMasterDataTemplateRows(token, payload) {
       throw new Error('Dữ liệu import không đúng định dạng (thiếu headers hoặc rows).');
     }
 
-    var incomingHeaders = payload.headers.map(function(h) { return String(h == null ? '' : h).trim(); });
+    var incomingHeaders = payload.headers.map(function(h) {
+      return String(h == null ? '' : h)
+        .replace(/^[=+\-@\t\r\n]+/, '')
+        .trim();
+    });
     var incomingColByNorm = Object.create(null);
     incomingHeaders.forEach(function(header, idx) {
       var key = masterDataTemplateNormHeader_(header);
@@ -1245,7 +1274,7 @@ function importMasterDataTemplateRows(token, payload) {
 
     var seenBatchIds = Object.create(null);
     nonBlankRows.forEach(function(row, idx) {
-      var pid = String(row[sourceIdIdx] == null ? '' : row[sourceIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      var pid = String(row[sourceIdIdx] == null ? '' : row[sourceIdIdx]).replace(/^(?:MS\s+D365\s+FO|XP\s+FO)\s+/i, '').trim();
       if (!pid) {
         throw new Error('Dòng số ' + (idx + 2) + ' bị trống "Product ID".');
       }
@@ -1278,7 +1307,7 @@ function importMasterDataTemplateRows(token, payload) {
     incomingHeaders.forEach(function(header) {
       var key = masterDataTemplateNormHeader_(header);
       if (!key) return;
-      if (!Object.prototype.hasOwnProperty.call(targetColByNorm, key)) {
+      if (masterDataTemplateResolveTargetCol_(key, targetColByNorm) < 0) {
         targetColByNorm[key] = targetHeaders.length;
         targetHeaders.push(header);
         addedColumns.push(header);
@@ -1302,7 +1331,7 @@ function importMasterDataTemplateRows(token, payload) {
     var existingRowNumById = Object.create(null);
     var existingBarcodeOwner = Object.create(null);
     existingRowMatrix.forEach(function(row, offset) {
-      var rawId = String(row[targetIdIdx] == null ? '' : row[targetIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      var rawId = String(row[targetIdIdx] == null ? '' : row[targetIdIdx]).replace(/^(?:MS\s+D365\s+FO|XP\s+FO)\s+/i, '').trim();
       if (!rawId) return;
       var idKey = rawId.toLowerCase();
       existingRowNumById[idKey] = { rowNum: offset + 2, arrayIdx: offset, rawId: rawId };
@@ -1313,10 +1342,18 @@ function importMasterDataTemplateRows(token, payload) {
     });
 
     var mode = String(payload.mode || 'upsert').trim().toLowerCase() === 'insert_only' ? 'insert_only' : 'upsert';
-    var idxPriceHN = incomingColByNorm['hanoi sales price'];
-    var idxPriceHNEx = incomingColByNorm['hanoi sales price exclude vat'];
-    var idxPriceHCM = incomingColByNorm['hcm sales price'];
-    var idxPriceHCMEx = incomingColByNorm['hcm sales price exclude vat'];
+    var excludeVatPairs = [];
+    Object.keys(incomingColByNorm).forEach(function(normKey) {
+      var match = normKey.match(/^(.+?)\s+sales price$/);
+      if (!match) return;
+      var exKey = match[1] + ' sales price exclude vat';
+      if (Object.prototype.hasOwnProperty.call(incomingColByNorm, exKey)) {
+        excludeVatPairs.push({
+          priceIdx: incomingColByNorm[normKey],
+          exIdx: incomingColByNorm[exKey]
+        });
+      }
+    });
     var idxSalesTax = incomingColByNorm['sales tax group id'];
 
     var addedRows = [];
@@ -1328,27 +1365,20 @@ function importMasterDataTemplateRows(token, payload) {
     var extSyncPayloads = [];
 
     nonBlankRows.forEach(function(srcRow) {
-      var pid = String(srcRow[sourceIdIdx] == null ? '' : srcRow[sourceIdIdx]).replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+      var pid = String(srcRow[sourceIdIdx] == null ? '' : srcRow[sourceIdIdx]).replace(/^(?:MS\s+D365\s+FO|XP\s+FO)\s+/i, '').trim();
       var pidKey = pid.toLowerCase();
 
       // Chuẩn hóa dòng bản sao để tự tính giá Exclude VAT khi cần
       var workingSrc = srcRow.slice();
       while (workingSrc.length < incomingHeaders.length) workingSrc.push('');
       var vatRate = masterDataTemplateResolveVatRate_(idxSalesTax >= 0 ? workingSrc[idxSalesTax] : '');
-      if (idxPriceHN >= 0 && idxPriceHNEx >= 0) {
-        var hnNum = masterDataTemplateParseNum_(workingSrc[idxPriceHN]);
-        var hnExRaw = String(workingSrc[idxPriceHNEx] == null ? '' : workingSrc[idxPriceHNEx]).trim();
-        if (isFinite(hnNum) && !hnExRaw) {
-          workingSrc[idxPriceHNEx] = Math.round(hnNum / (1 + vatRate));
+      excludeVatPairs.forEach(function(pair) {
+        var priceNum = masterDataTemplateParseNum_(workingSrc[pair.priceIdx]);
+        var exRaw = String(workingSrc[pair.exIdx] == null ? '' : workingSrc[pair.exIdx]).trim();
+        if (isFinite(priceNum) && !exRaw) {
+          workingSrc[pair.exIdx] = Math.round(priceNum / (1 + vatRate));
         }
-      }
-      if (idxPriceHCM >= 0 && idxPriceHCMEx >= 0) {
-        var hcmNum = masterDataTemplateParseNum_(workingSrc[idxPriceHCM]);
-        var hcmExRaw = String(workingSrc[idxPriceHCMEx] == null ? '' : workingSrc[idxPriceHCMEx]).trim();
-        if (isFinite(hcmNum) && !hcmExRaw) {
-          workingSrc[idxPriceHCMEx] = Math.round(hcmNum / (1 + vatRate));
-        }
-      }
+      });
 
       // Kiểm tra cảnh báo trùng barcode với sản phẩm khác
       var idxBarcodeSrc = incomingColByNorm['product barcode'];
@@ -1374,8 +1404,8 @@ function importMasterDataTemplateRows(token, payload) {
       if (!existingMeta) {
         var outRow = new Array(lastCol).fill('');
         incomingHeaders.forEach(function(h, cIdx) {
-          var tIdx = targetColByNorm[masterDataTemplateNormHeader_(h)];
-          if (tIdx !== undefined && tIdx > -1) {
+          var tIdx = masterDataTemplateResolveTargetCol_(masterDataTemplateNormHeader_(h), targetColByNorm);
+          if (tIdx > -1) {
             outRow[tIdx] = workingSrc[cIdx] == null ? '' : workingSrc[cIdx];
           }
         });
@@ -1395,8 +1425,8 @@ function importMasterDataTemplateRows(token, payload) {
       var changedCount = 0;
 
       incomingHeaders.forEach(function(h, cIdx) {
-        var tIdx = targetColByNorm[masterDataTemplateNormHeader_(h)];
-        if (tIdx === undefined || tIdx < 0 || tIdx === targetIdIdx) return;
+        var tIdx = masterDataTemplateResolveTargetCol_(masterDataTemplateNormHeader_(h), targetColByNorm);
+        if (tIdx < 0 || tIdx === targetIdIdx) return;
         var nextVal = workingSrc[cIdx] == null ? '' : workingSrc[cIdx];
         if (String(nextVal).trim() === '') return;
         var curVal = currentRow[tIdx] == null ? '' : currentRow[tIdx];

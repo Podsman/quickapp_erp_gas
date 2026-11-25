@@ -169,10 +169,12 @@
     function getDailyBusinessGreeting(options = {}) {
         const date = options.date || new Date();
         const period = options.period || getBusinessDayPeriod(date);
-        let lang = options.lang || (typeof i18n !== 'undefined' && i18n.currentLang) || 'vi';
+        const activeI18nLang = (typeof i18n !== 'undefined' && i18n && i18n.currentLang) ? i18n.currentLang : '';
+        let storedLang = '';
         if (typeof localStorage !== 'undefined' && !options.lang) {
-            lang = localStorage.getItem('preferred_lang') || lang;
+            storedLang = localStorage.getItem('quickapp_language') || localStorage.getItem('preferred_lang') || '';
         }
+        const lang = options.lang || activeI18nLang || storedLang || 'vi';
         const langDict = DASHBOARD_BUSINESS_GREETINGS[lang] || DASHBOARD_BUSINESS_GREETINGS.vi;
         const list = langDict[period] || DASHBOARD_BUSINESS_GREETINGS.vi[period] || DASHBOARD_BUSINESS_GREETINGS.vi.morning;
 
@@ -399,12 +401,13 @@
         // 3. Chip Chi nhánh: RGSTBP
         const hubStore = document.getElementById('hubStoreDisplay');
         if (hubStore) {
+            const trFn = (typeof hubTr_ === 'function') ? hubTr_ : ((_k, fb) => fb);
             if (s === 'ALL') {
-                hubStore.innerText = 'Chi nhánh: Tất cả chi nhánh (ALL)';
+                hubStore.innerText = trFn('hub_store_all_branches', 'Chi nhánh: Tất cả chi nhánh (ALL)');
             } else if (sName && !sName.toLowerCase().includes(s.toLowerCase())) {
-                hubStore.innerText = 'Chi nhánh: ' + s + ' - ' + sName;
+                hubStore.innerText = trFn('hub_store_label_prefix', 'Chi nhánh:') + ' ' + s + ' - ' + sName;
             } else {
-                hubStore.innerText = 'Chi nhánh: ' + s;
+                hubStore.innerText = trFn('hub_store_label_prefix', 'Chi nhánh:') + ' ' + s;
             }
         }
 
@@ -484,6 +487,20 @@
     let dashboardKpiRequestedStore = '';
     let dashboardKpiLastResult = null;
 
+    function hubTr_(key, fallback, params) {
+        let out = fallback || key;
+        if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
+            const translated = i18n.t(key, params);
+            if (translated && translated !== key) return translated;
+        }
+        if (params && typeof params === 'object' && typeof out === 'string') {
+            Object.keys(params).forEach(function(k) {
+                out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k]);
+            });
+        }
+        return out;
+    }
+
     function dashboardKpiValue_(metric, path) {
         return String(path || '').split('.').reduce(function(value, key) {
             return value == null ? undefined : value[key];
@@ -491,12 +508,12 @@
     }
 
     function dashboardKpiText_(metric, path, format) {
-        if (!metric || metric.status === 'loading') return 'Đang tải…';
-        if (metric.status === 'empty') return 'Chưa có dữ liệu';
-        if (metric.status === 'unavailable') return 'Chưa khả dụng';
-        if (metric.status !== 'ready') return 'Lỗi tải dữ liệu';
+        if (!metric || metric.status === 'loading') return hubTr_('hub_kpi_loading', 'Đang tải…');
+        if (metric.status === 'empty') return hubTr_('hub_kpi_empty', 'Chưa có dữ liệu');
+        if (metric.status === 'unavailable') return hubTr_('hub_kpi_unavailable', 'Chưa khả dụng');
+        if (metric.status !== 'ready') return hubTr_('hub_kpi_error', 'Lỗi tải dữ liệu');
         const value = dashboardKpiValue_(metric, path);
-        if (value === undefined || value === null || value === '') return 'Chưa khả dụng';
+        if (value === undefined || value === null || value === '') return hubTr_('hub_kpi_unavailable', 'Chưa khả dụng');
         if (typeof value !== 'number') return String(value);
         if (format === 'currency') return new Intl.NumberFormat('vi-VN').format(value) + ' ₫';
         if (format === 'percent') return new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 0 }).format(value);
@@ -525,7 +542,7 @@
             }
             const items = dashboardKpiValue_(metric, element.getAttribute('data-kpi-path')) || metric.value;
             if (!items.length) {
-                element.innerText = 'Chưa có dữ liệu hôm nay';
+                element.innerText = hubTr_('hub_kpi_empty_today', 'Chưa có dữ liệu hôm nay');
                 return;
             }
             items.forEach(function(item, index) {
@@ -541,7 +558,7 @@
                 quantity.innerText = valueFormat === 'currency'
                     ? new Intl.NumberFormat('vi-VN').format(itemValue) + ' ₫'
                     : new Intl.NumberFormat('vi-VN').format(itemValue);
-                row.setAttribute('aria-label', 'Hạng ' + (index + 1));
+                row.setAttribute('aria-label', hubTr_('hub_kpi_rank_label', 'Hạng {rank}', { rank: index + 1 }));
                 row.append(name, quantity);
                 element.appendChild(row);
             });
@@ -1360,7 +1377,7 @@
 
         const list = getStoredAssignments();
         if (!list || list.length === 0) {
-            container.innerHTML = '<div class="text-slate-400 text-xs text-center py-4">Chưa có công việc nào</div>';
+            container.innerHTML = `<div class="text-slate-400 text-xs text-center py-4">${hubTr_('hub_assign_empty', 'Chưa có công việc nào')}</div>`;
             return;
         }
 
@@ -1383,7 +1400,7 @@
                                 ${item.done ? '<i class="fa-solid fa-check text-emerald-600 mr-1"></i>' : ''}${item.title}
                             </h4>
                             <div class="flex items-center justify-between pt-2 mt-2 border-t border-slate-200/60">
-                                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9px] font-bold border border-emerald-100">${item.role || 'Nhiệm vụ'}</span>
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[9px] font-bold border border-emerald-100">${item.role || hubTr_('hub_assign_role_default', 'Nhiệm vụ')}</span>
                                 <div class="flex items-center gap-1.5">
                                     <div class="w-4 h-4 rounded-full bg-slate-900 text-white text-[8px] font-bold flex items-center justify-center">${(item.user || 'A')[0]}</div>
                                     <span class="text-[10px] font-semibold text-slate-600">${item.user}</span>
@@ -1450,7 +1467,7 @@
     function hubToggleAssignmentEdit() {
         hubAssignEditMode = !hubAssignEditMode;
         const t = document.getElementById('hubEditAssignText');
-        if (t) t.innerText = hubAssignEditMode ? 'Done' : 'Edit';
+        if (t) t.innerText = hubAssignEditMode ? hubTr_('hub_assign_done', 'Xong') : hubTr_('hub_assign_edit', 'Sửa');
         renderHubAssignments();
     }
 
@@ -1469,10 +1486,11 @@
         if (monthYearEl) {
             const m = monday.getMonth() + 1;
             const y = monday.getFullYear();
-            monthYearEl.innerText = `Tháng ${m} / ${y}`;
+            monthYearEl.innerText = hubTr_('hub_cal_month_year', `Tháng ${m} / ${y}`, { m: m, y: y });
         }
 
-        const daysName = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const dayKeys = ['hub_day_mon', 'hub_day_tue', 'hub_day_wed', 'hub_day_thu', 'hub_day_fri', 'hub_day_sat', 'hub_day_sun'];
+        const dayFallbacks = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
         let html = '';
 
         for (let i = 0; i < 7; i++) {
@@ -1482,7 +1500,7 @@
 
             html += `
                         <div onclick="hubSelectCalendarDay(${i})" class="hub-calendar-day ${activeClass}">
-                            <span class="text-[9px] text-slate-400 font-bold">${daysName[i]}</span>
+                            <span class="text-[9px] text-slate-400 font-bold" data-i18n="${dayKeys[i]}">${hubTr_(dayKeys[i], dayFallbacks[i])}</span>
                             <span class="hub-day-num">${d.getDate()}</span>
                         </div>`;
         }
@@ -1766,10 +1784,10 @@
         if (!list || list.length === 0) {
             container.innerHTML = `
                             <div class="text-center py-5 px-3 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
-                                <div class="text-xs font-semibold text-slate-500 mb-1">Chưa có công việc cho chi nhánh <span class="text-emerald-700 font-bold">${curStore}</span></div>
-                                <div class="text-[10px] text-slate-400 mb-2.5">Các tài khoản chỉ xem và tương tác với công việc cùng chi nhánh.</div>
+                                <div class="text-xs font-semibold text-slate-500 mb-1">${hubTr_('hub_tasks_empty_branch', `Chưa có công việc cho chi nhánh ${curStore}`, { store: `<span class="text-emerald-700 font-bold">${curStore}</span>` })}</div>
+                                <div class="text-[10px] text-slate-400 mb-2.5" data-i18n="hub_tasks_branch_hint">${hubTr_('hub_tasks_branch_hint', 'Các tài khoản chỉ xem và tương tác với công việc cùng chi nhánh.')}</div>
                                 <button type="button" onclick="hubAddNewTaskPrompt()" class="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors">
-                                    <i class="fa-solid fa-plus text-[10px]"></i> Thêm công việc
+                                    <i class="fa-solid fa-plus text-[10px]"></i> <span data-i18n="hub_tasks_add_btn">${hubTr_('hub_tasks_add_btn', 'Thêm công việc')}</span>
                                 </button>
                             </div>
                         `;
@@ -2630,11 +2648,11 @@
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-3">
                             <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-2">
-                                <span>Notifications</span>
+                                <span data-i18n="hub_w_notif_title">${hubTr_('hub_w_notif_title', 'Thông báo')}</span>
                             </h3>
                             <button type="button" onclick="hubClearNotifications()" class="text-[11px] font-bold text-slate-400 hover:text-emerald-700 flex items-center gap-1 transition cursor-pointer">
                                 <i class="fa-solid fa-arrows-rotate text-[10px]"></i>
-                                <span>Clear</span>
+                                <span data-i18n="hub_w_notif_clear">${hubTr_('hub_w_notif_clear', 'Làm sạch')}</span>
                             </button>
                         </div>
 
@@ -2648,20 +2666,20 @@
                                         </div>
                                         <div>
                                             <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                                                <span>Lịch Vận Hành</span>
+                                                <span data-i18n="hub_w_notif_event_title">${hubTr_('hub_w_notif_event_title', 'Lịch Vận Hành')}</span>
                                             </div>
-                                            <div class="text-[10px] text-slate-400 font-medium">Sự kiện &amp; Ca trực hôm nay</div>
+                                            <div class="text-[10px] text-slate-400 font-medium" data-i18n="hub_w_notif_event_sub">${hubTr_('hub_w_notif_event_sub', 'Sự kiện & Ca trực hôm nay')}</div>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1">
-                                        <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase tracking-wider">Lịch</span>
+                                        <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase tracking-wider" data-i18n="hub_w_notif_event_badge">${hubTr_('hub_w_notif_event_badge', 'Lịch')}</span>
                                         <div class="w-6 h-6 rounded-full bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 group-hover:text-emerald-700 group-hover:bg-emerald-50 transition">
                                             <i class="fa-solid fa-chevron-right text-[9px]"></i>
                                         </div>
                                     </div>
                                 </div>
-                                <div class="text-[11.5px] text-slate-700 font-bold mb-2 group-hover:text-emerald-700 transition line-clamp-1" id="hubUpcomingTitle">
-                                    Chưa có sự kiện được ghi nhận
+                                <div class="text-[11.5px] text-slate-700 font-bold mb-2 group-hover:text-emerald-700 transition line-clamp-1" id="hubUpcomingTitle" data-i18n="hub_w_notif_event_empty">
+                                    ${hubTr_('hub_w_notif_event_empty', 'Chưa có sự kiện được ghi nhận')}
                                 </div>
                                 <div class="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-slate-600">
                                     <div class="flex items-center gap-1.5">
@@ -2673,7 +2691,7 @@
                                             <i class="fa-regular fa-clock text-[10px]"></i> —
                                         </span>
                                     </div>
-                                    <span class="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider group-hover:text-emerald-700 transition">LỊCH</span>
+                                    <span class="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider group-hover:text-emerald-700 transition" data-i18n="hub_w_notif_event_tag">${hubTr_('hub_w_notif_event_tag', 'LỊCH')}</span>
                                 </div>
                             </div>
 
@@ -2686,10 +2704,10 @@
                                         </div>
                                         <div>
                                             <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                                                <span>Master Data</span>
-                                                <span class="text-[9px] font-bold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.2 rounded-full">Danh mục</span>
+                                                <span data-i18n="hub_w_notif_md_title">${hubTr_('hub_w_notif_md_title', 'Master Data')}</span>
+                                                <span class="text-[9px] font-bold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.2 rounded-full" data-i18n="hub_w_notif_md_badge">${hubTr_('hub_w_notif_md_badge', 'Danh mục')}</span>
                                             </div>
-                                            <div class="text-[10px] text-slate-400 font-medium">Danh mục &amp; Dữ liệu SKU</div>
+                                            <div class="text-[10px] text-slate-400 font-medium" data-i18n="hub_w_notif_md_sub">${hubTr_('hub_w_notif_md_sub', 'Danh mục & Dữ liệu SKU')}</div>
                                         </div>
                                     </div>
                                     <div class="w-6 h-6 rounded-full bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 group-hover:text-sky-700 group-hover:bg-sky-50 transition">
@@ -2700,18 +2718,18 @@
                                     <div class="flex items-center gap-2 truncate">
                                         <i class="fa-solid fa-boxes-stacked text-[11px] text-[#047857] shrink-0"></i>
                                         <span id="hubProductMsg" class="truncate font-bold text-slate-800">
-                                           <span data-dashboard-kpi="inventory" data-kpi-path="itemCount">Đang tải…</span> mặt hàng có tồn
+                                           <span data-dashboard-kpi="inventory" data-kpi-path="itemCount">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span> <span data-i18n="hub_w_notif_md_items_in_stock">${hubTr_('hub_w_notif_md_items_in_stock', 'mặt hàng có tồn')}</span>
                                         </span>
                                     </div>
-                                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded-md shrink-0 uppercase tracking-wide">Tồn kho</span>
+                                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded-md shrink-0 uppercase tracking-wide" data-i18n="hub_w_notif_md_stock_badge">${hubTr_('hub_w_notif_md_stock_badge', 'Tồn kho')}</span>
                                 </div>
                                 <div class="text-[10px] text-slate-400 font-medium flex items-center justify-between">
                                     <div class="flex items-center gap-1.5 truncate">
                                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-                                        <span id="hubSyncStatus" class="truncate text-slate-500 font-semibold">Theo nhật ký kho của chi nhánh</span>
+                                        <span id="hubSyncStatus" class="truncate text-slate-500 font-semibold" data-i18n="hub_w_notif_md_sync_note">${hubTr_('hub_w_notif_md_sync_note', 'Theo nhật ký kho của chi nhánh')}</span>
                                         <span id="hubProductMsgSub" class="hidden"></span>
                                     </div>
-                                    <span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md shrink-0">Kho</span>
+                                    <span class="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md shrink-0" data-i18n="hub_w_notif_md_wh_badge">${hubTr_('hub_w_notif_md_wh_badge', 'Kho')}</span>
                                 </div>
                             </div>
                         </div>
@@ -2723,7 +2741,7 @@
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-3">
                             <div class="flex items-center gap-2">
-                                <h3 class="text-sm font-extrabold text-slate-800">Today tasks</h3>
+                                <h3 class="text-sm font-extrabold text-slate-800" data-i18n="hub_tasks_title">${hubTr_('hub_tasks_title', 'Công việc hôm nay')}</h3>
                                 <div class="flex items-center -space-x-1.5">
                                     <span class="w-5 h-5 rounded-full bg-emerald-700 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-xs">A</span>
                                     <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-xs">B</span>
@@ -2731,12 +2749,12 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
-                                <button type="button" onclick="hubAddNewTaskPrompt()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="Thêm công việc mới">
+                                <button type="button" onclick="hubAddNewTaskPrompt()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="${hubTr_('hub_tasks_add_btn', 'Thêm công việc')}">
                                     <i class="fa-solid fa-plus"></i>
                                 </button>
-                                <button type="button" onclick="hubShareTasks()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer" title="Chia sẻ tiến độ">
+                                <button type="button" onclick="hubShareTasks()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer" title="${hubTr_('hub_tasks_share', 'Chia sẻ')}">
                                     <i class="fa-solid fa-share-nodes text-[11px]"></i>
-                                    <span class="text-[11px] font-bold">Share</span>
+                                    <span class="text-[11px] font-bold" data-i18n="hub_tasks_share">${hubTr_('hub_tasks_share', 'Chia sẻ')}</span>
                                 </button>
                             </div>
                         </div>
@@ -2751,7 +2769,7 @@
         return `
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-3">
-                            <h3 class="text-sm font-extrabold text-slate-800" id="hubCalendarMonthYear">Tháng 10 / 2026</h3>
+                            <h3 class="text-sm font-extrabold text-slate-800" id="hubCalendarMonthYear">${hubTr_('hub_cal_month_year', 'Tháng 10 / 2026', { m: new Date().getMonth() + 1, y: new Date().getFullYear() })}</h3>
                             <div class="flex items-center gap-1">
                                 <button type="button" onclick="hubChangeWeek(-1)" class="w-6 h-6 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center text-xs transition cursor-pointer">
                                     <i class="fa-solid fa-chevron-left"></i>
@@ -2768,7 +2786,7 @@
                         </div>
 
                         <div class="flex-1 flex items-center justify-center border-t border-slate-100 pt-3">
-                            <p class="text-xs text-slate-400 text-center">Chưa có sự kiện lịch được ghi nhận.</p>
+                            <p class="text-xs text-slate-400 text-center" data-i18n="hub_cal_no_events">${hubTr_('hub_cal_no_events', 'Chưa có sự kiện lịch được ghi nhận.')}</p>
                         </div>
                     </div>`;
     }
@@ -2777,8 +2795,8 @@
         return `
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-2">
-                            <h3 class="text-sm font-extrabold text-slate-800">Chỉ Số &amp; Tiến Độ</h3>
-                            <span class="text-[10px] font-bold text-slate-500 bg-slate-50 px-2 py-0.5 rounded-full">CHƯA CÓ DỮ LIỆU</span>
+                            <h3 class="text-sm font-extrabold text-slate-800" data-i18n="hub_w_gauges_title">${hubTr_('hub_w_gauges_title', 'Chỉ Số & Tiến Độ')}</h3>
+                            <span class="text-[10px] font-bold text-slate-500 bg-slate-50 px-2 py-0.5 rounded-full" data-i18n="hub_w_gauges_badge_empty">${hubTr_('hub_w_gauges_badge_empty', 'CHƯA CÓ DỮ LIỆU')}</span>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2.5 flex-1 items-stretch">
@@ -2797,7 +2815,7 @@
                                             <div class="text-xs font-black text-slate-800 truncate">Marketing</div>
                                         </div>
                                     </div>
-                                    <div class="text-[10px] text-slate-500 leading-tight">Chưa có dữ liệu tiến độ.</div>
+                                    <div class="text-[10px] text-slate-500 leading-tight" data-i18n="hub_w_gauges_no_data">${hubTr_('hub_w_gauges_no_data', 'Chưa có dữ liệu tiến độ.')}</div>
                                 </div>
                             </div>
 
@@ -2817,8 +2835,8 @@
                                         </div>
                                     </div>
                                     <div class="flex items-center justify-between gap-1 pt-1">
-                                        <span class="text-[10px] text-slate-500 font-semibold truncate">Chưa có dữ liệu tiến độ.</span>
-                                        <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-[#047857] hover:bg-emerald-100 text-[10px] font-extrabold border border-emerald-200 shrink-0 transition">Check</span>
+                                        <span class="text-[10px] text-slate-500 font-semibold truncate" data-i18n="hub_w_gauges_no_data">${hubTr_('hub_w_gauges_no_data', 'Chưa có dữ liệu tiến độ.')}</span>
+                                        <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-[#047857] hover:bg-emerald-100 text-[10px] font-extrabold border border-emerald-200 shrink-0 transition" data-i18n="hub_w_gauges_check">${hubTr_('hub_w_gauges_check', 'Kiểm tra')}</span>
                                     </div>
                                 </div>
                             </div>
@@ -2831,22 +2849,22 @@
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div>
                             <div class="flex items-center justify-between mb-1">
-                                <h3 class="text-sm font-extrabold text-slate-800">Board meeting</h3>
+                                <h3 class="text-sm font-extrabold text-slate-800" data-i18n="hub_w_meeting_title">${hubTr_('hub_w_meeting_title', 'Cuộc họp giao ban')}</h3>
                                 <button type="button" onclick="openHubBoardMeetingModal()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer">
                                     <i class="fa-solid fa-pencil text-[10px]"></i>
-                                    <span class="text-[11px] font-bold">Edit</span>
+                                    <span class="text-[11px] font-bold" data-i18n="hub_assign_edit">${hubTr_('hub_assign_edit', 'Sửa')}</span>
                                 </button>
                             </div>
-                            <div class="text-xs font-bold text-slate-700 mb-0.5" id="hubMeetingDate">Chưa có lịch họp</div>
-                            <div class="text-[11px] text-slate-400 font-medium" id="hubMeetingDesc">Thêm thông tin cuộc họp để hiển thị tại đây.</div>
+                            <div class="text-xs font-bold text-slate-700 mb-0.5" id="hubMeetingDate" data-i18n="hub_w_meeting_empty_date">${hubTr_('hub_w_meeting_empty_date', 'Chưa có lịch họp')}</div>
+                            <div class="text-[11px] text-slate-400 font-medium" id="hubMeetingDesc" data-i18n="hub_w_meeting_empty_desc">${hubTr_('hub_w_meeting_empty_desc', 'Thêm thông tin cuộc họp để hiển thị tại đây.')}</div>
                         </div>
 
                         <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 mt-2">
-                            <button type="button" onclick="hubRescheduleMeeting()" class="px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer">
-                                Reschedule
+                            <button type="button" onclick="hubRescheduleMeeting()" class="px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold transition cursor-pointer" data-i18n="hub_w_meeting_reschedule">
+                                ${hubTr_('hub_w_meeting_reschedule', 'Đổi lịch')}
                             </button>
-                            <button type="button" onclick="hubAcceptBoardMeeting()" class="px-4 py-1.5 rounded-full bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold transition shadow-sm cursor-pointer">
-                                Accept invite
+                            <button type="button" onclick="hubAcceptBoardMeeting()" class="px-4 py-1.5 rounded-full bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold transition shadow-sm cursor-pointer" data-i18n="hub_w_meeting_accept">
+                                ${hubTr_('hub_w_meeting_accept', 'Xác nhận tham gia')}
                             </button>
                         </div>
                     </div>`;
@@ -2861,29 +2879,29 @@
                                     <i class="fa-solid fa-cash-register"></i>
                                 </div>
                                 <div>
-                                    <h3 class="text-xs font-black text-slate-800">Thu Ngân &amp; Bán Lẻ POS</h3>
-                                    <div class="text-[10px] text-slate-400">Quét barcode &amp; thanh toán</div>
+                                    <h3 class="text-xs font-black text-slate-800" data-i18n="hub_w_pos_title">${hubTr_('hub_w_pos_title', 'Thu Ngân & Bán Lẻ POS')}</h3>
+                                    <div class="text-[10px] text-slate-400" data-i18n="hub_w_pos_sub">${hubTr_('hub_w_pos_sub', 'Quét barcode & thanh toán')}</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">HÔM NAY</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black" data-i18n="hub_w_pos_badge">${hubTr_('hub_w_pos_badge', 'HÔM NAY')}</span>
                         </div>
 
                         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 my-1">
                             <div class="flex items-center justify-between text-xs font-bold text-slate-700">
-                                <span>Hóa đơn thực tế:</span>
-                                <span class="text-emerald-700" data-dashboard-kpi="posInvoices" data-kpi-path="count">Đang tải…</span>
+                                <span data-i18n="hub_w_pos_actual_bills">${hubTr_('hub_w_pos_actual_bills', 'Hóa đơn thực tế:')}</span>
+                                <span class="text-emerald-700" data-dashboard-kpi="posInvoices" data-kpi-path="count">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">Theo hóa đơn đã ghi nhận hôm nay tại chi nhánh đang chọn.</div>
+                            <div class="text-[10px] text-slate-400 mt-0.5" data-i18n="hub_w_pos_note">${hubTr_('hub_w_pos_note', 'Theo hóa đơn đã ghi nhận hôm nay tại chi nhánh đang chọn.')}</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
                             <button type="button" onclick="dashboardOpenTarget('openRetailPosWorkspace')" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-cart-shopping"></i>
-                                <span>Mở Quầy POS</span>
+                                <span data-i18n="hub_w_pos_btn_open">${hubTr_('hub_w_pos_btn_open', 'Mở Quầy POS')}</span>
                             </button>
                             <button type="button" onclick="hubCreateQuickPOS()" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-plus"></i>
-                                <span>Tạo Bill Mới</span>
+                                <span data-i18n="hub_w_pos_btn_new">${hubTr_('hub_w_pos_btn_new', 'Tạo Bill Mới')}</span>
                             </button>
                         </div>
                     </div>`;
@@ -2898,27 +2916,27 @@
                                     <i class="fa-solid fa-hourglass-half"></i>
                                 </div>
                                 <div>
-                                    <h3 class="text-xs font-black text-slate-800">Kiểm Soát HSD (FEFO)</h3>
-                                    <div class="text-[10px] text-slate-400">Theo dõi cận date &amp; xuất kho</div>
+                                    <h3 class="text-xs font-black text-slate-800" data-i18n="hub_w_fefo_title">${hubTr_('hub_w_fefo_title', 'Kiểm Soát HSD (FEFO)')}</h3>
+                                    <div class="text-[10px] text-slate-400" data-i18n="hub_w_fefo_sub">${hubTr_('hub_w_fefo_sub', 'Theo dõi cận date & xuất kho')}</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">THEO CHI NHÁNH</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black" data-i18n="hub_w_fefo_badge">${hubTr_('hub_w_fefo_badge', 'THEO CHI NHÁNH')}</span>
                         </div>
 
                         <div class="space-y-1.5 my-1">
                             <div class="p-2 rounded-xl bg-rose-50/60 border border-rose-100 flex items-center justify-between">
-                                <span class="text-xs font-bold text-rose-800">⚠️ Cận date &lt; 30 ngày:</span>
-                                <span class="text-xs font-black text-rose-600" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin30Days">Đang tải…</span>
+                                <span class="text-xs font-bold text-rose-800">⚠️ <span data-i18n="hub_w_fefo_30">${hubTr_('hub_w_fefo_30', 'Cận date < 30 ngày:')}</span></span>
+                                <span class="text-xs font-black text-rose-600" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin30Days">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
                             <div class="p-2 rounded-xl bg-amber-50/60 border border-amber-100 flex items-center justify-between">
-                                <span class="text-xs font-bold text-amber-800">⏳ Cận date &lt; 60 ngày:</span>
-                                <span class="text-xs font-black text-amber-700" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin60Days">Đang tải…</span>
+                                <span class="text-xs font-bold text-amber-800">⏳ <span data-i18n="hub_w_fefo_60">${hubTr_('hub_w_fefo_60', 'Cận date < 60 ngày:')}</span></span>
+                                <span class="text-xs font-black text-amber-700" data-dashboard-kpi="fefo" data-kpi-path="expiringWithin60Days">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
                         </div>
 
                         <button type="button" onclick="dashboardOpenTarget('openExpiryWorkspace')" class="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                             <i class="fa-solid fa-list-check"></i>
-                            <span>Mở Workspace HSD &amp; FEFO</span>
+                            <span data-i18n="hub_w_fefo_btn">${hubTr_('hub_w_fefo_btn', 'Mở Workspace HSD & FEFO')}</span>
                         </button>
                     </div>`;
     }
@@ -2932,29 +2950,29 @@
                                     <i class="fa-solid fa-calculator"></i>
                                 </div>
                                 <div>
-                                    <h3 class="text-xs font-black text-slate-800">Tính Min/Max Đặt Hàng</h3>
-                                    <div class="text-[10px] text-slate-400">Gợi ý Order &amp; Lập PO</div>
+                                    <h3 class="text-xs font-black text-slate-800" data-i18n="hub_w_minmax_title">${hubTr_('hub_w_minmax_title', 'Tính Min/Max Đặt Hàng')}</h3>
+                                    <div class="text-[10px] text-slate-400" data-i18n="hub_w_minmax_sub">${hubTr_('hub_w_minmax_sub', 'Gợi ý Order & Lập PO')}</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">MIN/MAX</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black" data-i18n="hub_w_minmax_badge">${hubTr_('hub_w_minmax_badge', 'MIN/MAX')}</span>
                         </div>
 
                         <div class="p-2.5 rounded-xl bg-indigo-50/40 border border-indigo-100 my-1 text-xs space-y-1">
                             <div class="flex justify-between text-slate-700 font-bold">
-                                <span>Dưới ngưỡng Min Stock:</span>
-                                <span class="text-indigo-700 font-black" data-dashboard-kpi="minMax">Đang tải…</span>
+                                <span data-i18n="hub_w_minmax_below">${hubTr_('hub_w_minmax_below', 'Dưới ngưỡng Min Stock:')}</span>
+                                <span class="text-indigo-700 font-black" data-dashboard-kpi="minMax">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
-                            <div class="text-[10px] text-slate-500">Dữ liệu cần ngưỡng kế hoạch hợp lệ theo chi nhánh.</div>
+                            <div class="text-[10px] text-slate-500" data-i18n="hub_w_minmax_note">${hubTr_('hub_w_minmax_note', 'Dữ liệu cần ngưỡng kế hoạch hợp lệ theo chi nhánh.')}</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
                             <button type="button" onclick="dashboardOpenTarget('openMinMaxOrderModal')" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-calculator"></i>
-                                <span>Tính Min/Max</span>
+                                <span data-i18n="hub_w_minmax_btn_calc">${hubTr_('hub_w_minmax_btn_calc', 'Tính Min/Max')}</span>
                             </button>
                             <button type="button" onclick="dashboardOpenTarget('openPurchaseOrderListView', 'ALL')" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-cart-flatbed"></i>
-                                <span>Đơn Mua PO</span>
+                                <span data-i18n="hub_w_minmax_btn_po">${hubTr_('hub_w_minmax_btn_po', 'Đơn Mua PO')}</span>
                             </button>
                         </div>
                     </div>`;
@@ -2969,29 +2987,29 @@
                                     <i class="fa-solid fa-boxes-stacked"></i>
                                 </div>
                                 <div>
-                                    <h3 class="text-xs font-black text-slate-800">Kiểm Kê Kho &amp; Tồn Thực Tế</h3>
-                                    <div class="text-[10px] text-slate-400">Stock Take &amp; Xuất Movement</div>
+                                    <h3 class="text-xs font-black text-slate-800" data-i18n="hub_w_inv_title">${hubTr_('hub_w_inv_title', 'Kiểm Kê Kho & Tồn Thực Tế')}</h3>
+                                    <div class="text-[10px] text-slate-400" data-i18n="hub_w_inv_sub">${hubTr_('hub_w_inv_sub', 'Stock Take & Xuất Movement')}</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black">INVENTORY</span>
+                            <span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-black" data-i18n="hub_w_inv_badge">${hubTr_('hub_w_inv_badge', 'INVENTORY')}</span>
                         </div>
 
                         <div class="p-2.5 rounded-xl bg-sky-50/40 border border-sky-100 my-1 text-xs space-y-1">
                             <div class="flex justify-between text-slate-700 font-bold">
-                                <span>Dữ liệu SKU Master:</span>
-                                <span class="text-sky-700 font-black" data-dashboard-kpi="inventory" data-kpi-path="itemCount">Đang tải…</span>
+                                <span data-i18n="hub_w_inv_master">${hubTr_('hub_w_inv_master', 'Dữ liệu SKU Master:')}</span>
+                                <span class="text-sky-700 font-black" data-dashboard-kpi="inventory" data-kpi-path="itemCount">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
-                            <div class="text-[10px] text-slate-400">Mặt hàng đang có tồn dương từ nhật ký kho của chi nhánh.</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_inv_note">${hubTr_('hub_w_inv_note', 'Mặt hàng đang có tồn dương từ nhật ký kho của chi nhánh.')}</div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 pt-2">
                             <button type="button" onclick="dashboardOpenTarget('openStockTakeModal')" class="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-clipboard-check"></i>
-                                <span>Kiểm Kê Kho</span>
+                                <span data-i18n="hub_w_inv_btn_take">${hubTr_('hub_w_inv_btn_take', 'Kiểm Kê Kho')}</span>
                             </button>
                             <button type="button" onclick="dashboardOpenTarget(typeof openMovementWorkspace==='function' ? 'openMovementWorkspace' : 'openMovementModal')" class="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <i class="fa-solid fa-truck-ramp-box"></i>
-                                <span>Xuất CSV</span>
+                                <span data-i18n="hub_w_inv_btn_csv">${hubTr_('hub_w_inv_btn_csv', 'Xuất CSV')}</span>
                             </button>
                         </div>
                     </div>`;
@@ -3006,24 +3024,24 @@
                                     <i class="fa-solid fa-shield-halved"></i>
                                 </div>
                                 <div>
-                                    <h3 class="text-xs font-black text-slate-800">Sổ Kiểm Thực 3 Bước ATTP</h3>
-                                    <div class="text-[10px] text-slate-400">Chuẩn Bộ Y Tế &amp; Lưu mẫu 24h</div>
+                                    <h3 class="text-xs font-black text-slate-800" data-i18n="hub_w_attp_title">${hubTr_('hub_w_attp_title', 'Sổ Kiểm Thực 3 Bước ATTP')}</h3>
+                                    <div class="text-[10px] text-slate-400" data-i18n="hub_w_attp_sub">${hubTr_('hub_w_attp_sub', 'Chuẩn Bộ Y Tế & Lưu mẫu 24h')}</div>
                                 </div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black">TRẠNG THÁI HÔM NAY</span>
+                            <span class="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black" data-i18n="hub_w_attp_badge">${hubTr_('hub_w_attp_badge', 'TRẠNG THÁI HÔM NAY')}</span>
                         </div>
 
                         <div class="space-y-1.5 my-1">
                             <div class="p-2 rounded-xl bg-emerald-50/60 border border-emerald-100 text-[11px] font-bold text-slate-700 flex items-center justify-between">
-                                <span>Hôm nay: Bước 1 / 2 / 3</span>
-                                <span class="text-slate-700 font-black" data-dashboard-kpi="foodSafety">Đang tải…</span>
+                                <span data-i18n="hub_w_attp_steps">${hubTr_('hub_w_attp_steps', 'Hôm nay: Bước 1 / 2 / 3')}</span>
+                                <span class="text-slate-700 font-black" data-dashboard-kpi="foodSafety">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                             </div>
-                            <div class="text-[10px] text-slate-400 px-1">Trạng thái dựa trên nhật ký thực tế của chi nhánh đang chọn.</div>
+                            <div class="text-[10px] text-slate-400 px-1" data-i18n="hub_w_attp_note">${hubTr_('hub_w_attp_note', 'Trạng thái dựa trên nhật ký thực tế của chi nhánh đang chọn.')}</div>
                         </div>
 
                         <button type="button" onclick="openLoungeWorkspace('foodsafety')" class="w-full py-2 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5">
                             <i class="fa-solid fa-book-medical"></i>
-                            <span>Mở Sổ Kiểm Thực ATTP</span>
+                            <span data-i18n="hub_w_attp_btn">${hubTr_('hub_w_attp_btn', 'Mở Sổ Kiểm Thực ATTP')}</span>
                         </button>
                     </div>`;
     }
@@ -3032,7 +3050,7 @@
         return `
                     <div class="hub-premium-card cursor-pointer group hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 w-full h-full"
                         onclick="dashboardOpenTarget('openLoungeWorkspace')"
-                        title="Bấm để mở Không gian Quản lý Vận hành Lounge &amp; Bakery (6 Modules)">
+                        title="Lounge & Bakery">
                         <!-- Coffee & Bakery Icon Art -->
                         <div class="w-16 h-16 mb-1 text-white flex items-center justify-center">
                             <div class="relative w-14 h-14 rounded-2xl bg-white/15 flex items-center justify-center border border-white/20 shadow-inner group-hover:scale-110 transition-transform">
@@ -3045,19 +3063,18 @@
 
                         <div class="my-auto">
                             <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-bold text-amber-200 mb-1.5 border border-white/15">
-                                <i class="fa-solid fa-crown text-[9px] text-amber-300"></i> 6 Modules F&amp;B
+                                <i class="fa-solid fa-crown text-[9px] text-amber-300"></i> <span data-i18n="hub_w_lounge_badge">${hubTr_('hub_w_lounge_badge', '6 Modules F&B')}</span>
                             </div>
-                            <h3 class="text-base font-extrabold text-white mb-1 group-hover:text-amber-200 transition-colors">
-                                Lounge &amp; Bakery</h3>
-                            <p class="text-[11px] text-white/85 font-medium leading-relaxed max-w-[210px] mx-auto">
-                                Menu Lounge, POS Quầy, Movement Kho, Sổ 3 Bước ATTP, SOP &amp; Recipe
+                            <h3 class="text-base font-extrabold text-white mb-1 group-hover:text-amber-200 transition-colors" data-i18n="hub_w_lounge_title">
+                                ${hubTr_('hub_w_lounge_title', 'Lounge & Bakery')}</h3>
+                            <p class="text-[11px] text-white/85 font-medium leading-relaxed max-w-[210px] mx-auto" data-i18n="hub_w_lounge_desc">
+                                ${hubTr_('hub_w_lounge_desc', 'Menu Lounge, POS Quầy, Movement Kho, Sổ 3 Bước ATTP, SOP & Recipe')}
                             </p>
                         </div>
 
                         <button class="hub-premium-btn flex items-center justify-center gap-1.5 group-hover:bg-amber-400 group-hover:text-slate-950 transition-all w-full"
-                            onclick="event.stopPropagation(); if(typeof openLoungeWorkspace==='function') openLoungeWorkspace();"
-                            title="Mở Toàn Trang Workspace Lounge &amp; Bakery">
-                            <span>Khám phá ngay</span>
+                            onclick="event.stopPropagation(); if(typeof openLoungeWorkspace==='function') openLoungeWorkspace();">
+                            <span data-i18n="hub_w_lounge_btn">${hubTr_('hub_w_lounge_btn', 'Khám phá ngay')}</span>
                             <i class="fa-solid fa-arrow-right text-[10px]"></i>
                         </button>
                     </div>`;
@@ -3067,8 +3084,7 @@
         return `
                     <div class="hub-premium-card cursor-pointer group hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 w-full h-full"
                         style="background: linear-gradient(145deg, #065f46 0%, #064e3b 100%) !important;"
-                        onclick="dashboardOpenTarget('openFestiveWarehouseWorkspace')"
-                        title="Mở trung tâm quản lý kho Festive">
+                        onclick="dashboardOpenTarget('openFestiveWarehouseWorkspace')">
                         <!-- Festive warehouse icon -->
                         <div class="w-16 h-16 mb-1 text-white flex items-center justify-center">
                             <div class="relative w-14 h-14 rounded-2xl bg-white/15 flex items-center justify-center border border-white/20 shadow-inner group-hover:scale-110 transition-transform">
@@ -3081,19 +3097,18 @@
 
                         <div class="my-auto">
                             <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-bold text-amber-200 mb-1.5 border border-white/15">
-                                <i class="fa-solid fa-boxes-stacked text-[9px] text-amber-300"></i> FESTIVE OPERATIONS
+                                <i class="fa-solid fa-boxes-stacked text-[9px] text-amber-300"></i> <span data-i18n="hub_w_festive_badge">${hubTr_('hub_w_festive_badge', 'FESTIVE OPERATIONS')}</span>
                             </div>
-                            <h3 class="text-base font-extrabold text-white mb-1 group-hover:text-amber-200 transition-colors">
-                                Quản lý kho Festive</h3>
-                            <p class="text-[11px] text-white/85 font-medium leading-relaxed max-w-[210px] mx-auto">
-                                Nhập xuất chuyển, giao hàng, lịch giao, kiểm kê &amp; BOM
+                            <h3 class="text-base font-extrabold text-white mb-1 group-hover:text-amber-200 transition-colors" data-i18n="hub_w_festive_title">
+                                ${hubTr_('hub_w_festive_title', 'Quản lý kho Festive')}</h3>
+                            <p class="text-[11px] text-white/85 font-medium leading-relaxed max-w-[210px] mx-auto" data-i18n="hub_w_festive_desc">
+                                ${hubTr_('hub_w_festive_desc', 'Nhập xuất chuyển, giao hàng, lịch giao, kiểm kê & BOM')}
                             </p>
                         </div>
 
                         <button class="hub-premium-btn flex items-center justify-center gap-1.5 group-hover:bg-amber-400 group-hover:text-slate-950 transition-all w-full"
-                            onclick="event.stopPropagation(); if(typeof openFestiveWarehouseWorkspace==='function') openFestiveWarehouseWorkspace();"
-                            title="Mở Workspace Quản lý kho Festive">
-                            <span>Mở kho Festive</span>
+                            onclick="event.stopPropagation(); if(typeof openFestiveWarehouseWorkspace==='function') openFestiveWarehouseWorkspace();">
+                            <span data-i18n="hub_w_festive_btn">${hubTr_('hub_w_festive_btn', 'Mở kho Festive')}</span>
                             <i class="fa-solid fa-arrow-right text-[10px]"></i>
                         </button>
                     </div>`;
@@ -3103,13 +3118,13 @@
         return `
                     <div class="hub-widget-card h-full flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-2">
-                            <h3 class="text-xs font-bold text-slate-800">Assignments</h3>
+                            <h3 class="text-xs font-bold text-slate-800" data-i18n="hub_assign_title">${hubTr_('hub_assign_title', 'Phân công nhiệm vụ')}</h3>
                             <div class="flex items-center gap-2">
-                                <button type="button" onclick="openHubAddAssignment()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="Thêm công việc">
+                                <button type="button" onclick="openHubAddAssignment()" class="text-slate-400 hover:text-emerald-700 text-xs transition cursor-pointer" title="${hubTr_('hub_tasks_add_btn', 'Thêm công việc')}">
                                     <i class="fa-solid fa-plus"></i>
                                 </button>
                                 <button type="button" onclick="hubToggleAssignmentEdit()" class="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition cursor-pointer">
-                                    <i class="fa-solid fa-pen text-[10px]"></i> <span id="hubEditAssignText" class="text-[11px] font-bold">Edit</span>
+                                    <i class="fa-solid fa-pen text-[10px]"></i> <span id="hubEditAssignText" class="text-[11px] font-bold" data-i18n="hub_assign_edit">${hubTr_('hub_assign_edit', 'Sửa')}</span>
                                 </button>
                             </div>
                         </div>
@@ -3121,7 +3136,7 @@
                         <button type="button" onclick="openHubAddAssignment()"
                             class="w-full mt-2 py-2.5 bg-[#ecfdf5] hover:bg-[#d1fae5] text-[#047857] text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer border border-[#a7f3d0]">
                             <i class="fa-solid fa-plus text-[10px]"></i>
-                            <span>Add new assignment</span>
+                            <span data-i18n="hub_assign_add_btn">${hubTr_('hub_assign_add_btn', 'Thêm phân công mới')}</span>
                         </button>
                     </div>`;
     }
@@ -3129,31 +3144,31 @@
     // --- MINI REPORT WIDGETS RENDERERS (CHUẨN ERP & BCTC) ---
     function renderWidgetRevenueMini() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTimeRevenueModal')" title="Nhấn để xem Báo Cáo Doanh Thu Bán Hàng Chi Tiết">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTimeRevenueModal')">
                 <div class="flex items-center justify-between mb-3">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-sm border border-emerald-100 shrink-0">
                             <i class="fa-solid fa-chart-line"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Doanh Thu Hôm Nay</div>
-                            <div class="text-[10px] text-slate-400">POS &amp; Bán Buôn Chi Nhánh</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_rev_title">${hubTr_('hub_w_rev_title', 'Doanh Thu Hôm Nay')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_rev_sub">${hubTr_('hub_w_rev_sub', 'POS & Bán Buôn Chi Nhánh')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full uppercase tracking-wider">Live</span>
+                    <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full uppercase tracking-wider" data-i18n="hub_w_rev_badge">${hubTr_('hub_w_rev_badge', 'Trực tiếp')}</span>
                 </div>
                 <div class="my-auto py-2">
-                    <div class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="revenueTrend" data-kpi-path="today" data-kpi-format="currency">Đang tải…</div>
+                    <div class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="revenueTrend" data-kpi-path="today" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</div>
                     <div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 mt-1">
-                        <span>Hôm trước:</span>
-                        <span data-dashboard-kpi="revenueTrend" data-kpi-path="previousBusinessDay" data-kpi-format="currency">Đang tải…</span>
+                        <span data-i18n="hub_w_rev_prev">${hubTr_('hub_w_rev_prev', 'Hôm trước:')}</span>
+                        <span data-dashboard-kpi="revenueTrend" data-kpi-path="previousBusinessDay" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
                     </div>
                     <div class="flex items-end gap-1.5 h-10 mt-3 pt-1 border-t border-slate-100" data-dashboard-kpi-chart="revenueTrend">
-                        <span class="text-[10px] text-slate-400">Đang tải xu hướng…</span>
+                        <span class="text-[10px] text-slate-400" data-i18n="hub_kpi_loading_trend">${hubTr_('hub_kpi_loading_trend', 'Đang tải xu hướng…')}</span>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Xem xu hướng theo thời gian</span>
+                    <span data-i18n="hub_w_rev_footer">${hubTr_('hub_w_rev_footer', 'Xem xu hướng theo thời gian')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-emerald-700 transition"></i>
                 </div>
             </div>`;
@@ -3161,30 +3176,31 @@
 
     function renderWidgetMarginMini() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-blue-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsGrossMarginModal')" title="Nhấn để xem Báo Cáo Lãi Gộp & Biên Lợi Nhuận">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-blue-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsGrossMarginModal')">
                 <div class="flex items-center justify-between mb-3">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center text-sm border border-blue-100 shrink-0">
                             <i class="fa-solid fa-chart-pie"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Biên Lợi Nhuận (Lãi Gộp)</div>
-                            <div class="text-[10px] text-slate-400">Danh Mục Cột AC Level 2</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_margin_title">${hubTr_('hub_w_margin_title', 'Biên Lợi Nhuận (Lãi Gộp)')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_margin_sub">${hubTr_('hub_w_margin_sub', 'Danh Mục Cột AC Level 2')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full uppercase">TT 200</span>
+                    <span class="text-[9px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_margin_badge">${hubTr_('hub_w_margin_badge', 'TT 200')}</span>
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="grossMargin" data-kpi-path="grossMargin" data-kpi-format="currency">Đang tải…</span>
-                        <span class="text-[11px] font-extrabold text-blue-600">Lãi gộp hôm nay</span>
+                        <span class="text-xl font-black text-slate-800 tracking-tight" data-dashboard-kpi="grossMargin" data-kpi-path="grossMargin" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
+                        <span class="text-[11px] font-extrabold text-blue-600" data-i18n="hub_w_margin_today">${hubTr_('hub_w_margin_today', 'Lãi gộp hôm nay')}</span>
                     </div>
                     <div class="text-[11px] text-slate-600 font-semibold truncate mt-1">
-                        Bao phủ giá vốn:                         <b class="text-blue-700 font-bold" data-dashboard-kpi="grossMargin" data-kpi-path="costCoverage" data-kpi-format="percent">Đang tải…</b>
+                        <span data-i18n="hub_w_margin_coverage">${hubTr_('hub_w_margin_coverage', 'Bao phủ giá vốn:')}</span>
+                        <b class="text-blue-700 font-bold" data-dashboard-kpi="grossMargin" data-kpi-path="costCoverage" data-kpi-format="percent">${hubTr_('hub_kpi_loading', 'Đang tải…')}</b>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Xem phân tích mặt hàng</span>
+                    <span data-i18n="hub_w_margin_footer">${hubTr_('hub_w_margin_footer', 'Xem phân tích mặt hàng')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-blue-700 transition"></i>
                 </div>
             </div>`;
@@ -3192,24 +3208,24 @@
 
     function renderWidgetTopProducts() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-amber-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTopProductsModal')" title="Nhấn để xem Bảng Xếp Hạng Top Mặt Hàng Bán Chạy">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-amber-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsTopProductsModal')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-sm border border-amber-100 shrink-0">
                             <i class="fa-solid fa-ranking-star"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Top 5 Best Seller</div>
-                            <div class="text-[10px] text-slate-400">Sản phẩm bán chạy trong ngày</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_top_title">${hubTr_('hub_w_top_title', 'Top 5 Best Seller')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_top_sub">${hubTr_('hub_w_top_sub', 'Sản phẩm bán chạy trong ngày')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase">Hôm nay</span>
+                    <span class="text-[9px] font-extrabold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_top_badge">${hubTr_('hub_w_top_badge', 'Hôm nay')}</span>
                 </div>
                 <div class="space-y-1.5 my-auto text-xs py-1" data-dashboard-kpi-list="bestSellers">
-                    <span class="text-[11px] text-slate-400">Đang tải dữ liệu hôm nay…</span>
+                    <span class="text-[11px] text-slate-400" data-i18n="hub_kpi_loading_today">${hubTr_('hub_kpi_loading_today', 'Đang tải dữ liệu hôm nay…')}</span>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Xem toàn bộ danh mục</span>
+                    <span data-i18n="hub_w_top_footer">${hubTr_('hub_w_top_footer', 'Xem toàn bộ danh mục')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-amber-700 transition"></i>
                 </div>
             </div>`;
@@ -3217,30 +3233,30 @@
 
     function renderWidgetSlowStock() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-rose-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsSlowInventoryModal')" title="Nhấn để xem Báo Cáo Hàng Chậm Luân Chuyển">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-rose-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsSlowInventoryModal')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-sm border border-rose-100 shrink-0">
                             <i class="fa-solid fa-triangle-exclamation"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Hàng Chậm Luân Chuyển</div>
-                            <div class="text-[10px] text-slate-400">Cảnh báo tồn lâu &amp; cận date</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_slow_title">${hubTr_('hub_w_slow_title', 'Hàng Chậm Luân Chuyển')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_slow_sub">${hubTr_('hub_w_slow_sub', 'Cảnh báo tồn lâu & cận date')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full uppercase">Cảnh Báo</span>
+                    <span class="text-[9px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_slow_badge">${hubTr_('hub_w_slow_badge', 'Cảnh Báo')}</span>
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-rose-600 tracking-tight" data-dashboard-kpi="slowInventory" data-kpi-path="itemCount">Đang tải…</span>
-                        <span class="text-[11px] font-bold text-slate-500">Tồn &gt; 60 ngày</span>
+                        <span class="text-xl font-black text-rose-600 tracking-tight" data-dashboard-kpi="slowInventory" data-kpi-path="itemCount">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
+                        <span class="text-[11px] font-bold text-slate-500" data-i18n="hub_w_slow_days">${hubTr_('hub_w_slow_days', 'Tồn > 60 ngày')}</span>
                     </div>
                     <div class="p-2.5 bg-rose-50/60 rounded-xl border border-rose-100 text-xs font-semibold text-rose-900 mt-2">
-                        <i class="fa-solid fa-coins text-rose-600 mr-1.5"></i> Giá trị tồn chậm: <b class="font-black text-rose-700" data-dashboard-kpi="slowInventory" data-kpi-path="inventoryValue" data-kpi-format="currency">Đang tải…</b>
+                        <i class="fa-solid fa-coins text-rose-600 mr-1.5"></i> <span data-i18n="hub_w_slow_value">${hubTr_('hub_w_slow_value', 'Giá trị tồn chậm:')}</span> <b class="font-black text-rose-700" data-dashboard-kpi="slowInventory" data-kpi-path="inventoryValue" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</b>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Lập chương trình xả hàng</span>
+                    <span data-i18n="hub_w_slow_footer">${hubTr_('hub_w_slow_footer', 'Lập chương trình xả hàng')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-rose-600 transition"></i>
                 </div>
             </div>`;
@@ -3248,29 +3264,29 @@
 
     function renderWidgetBranchComparison() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-cyan-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsBranchComparisonModal')" title="Nhấn để xem Báo Cáo Đối Soát Chi Nhánh">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-cyan-400 transition shadow-sm group" onclick="dashboardOpenTarget('openReportsBranchComparisonModal')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-sm border border-cyan-100 shrink-0">
                             <i class="fa-solid fa-code-compare"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Đối Soát Chi Nhánh</div>
-                            <div class="text-[10px] text-slate-400">Doanh số &amp; Tồn kho HN - HCM</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_branch_title">${hubTr_('hub_w_branch_title', 'Đối Soát Chi Nhánh')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_branch_sub">${hubTr_('hub_w_branch_sub', 'Doanh số & Tồn kho theo khu vực')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-cyan-700 bg-cyan-50 border border-cyan-200/80 px-2 py-0.5 rounded-full uppercase">Khu Vực</span>
+                    <span class="text-[9px] font-extrabold text-cyan-700 bg-cyan-50 border border-cyan-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_branch_badge">${hubTr_('hub_w_branch_badge', 'Khu Vực')}</span>
                 </div>
                 <div class="my-auto py-2 space-y-2">
                     <div class="flex items-center justify-between text-xs font-bold">
-                        <span class="text-slate-700">Doanh thu hôm nay theo cửa hàng được cấp quyền</span>
+                        <span class="text-slate-700" data-i18n="hub_w_branch_desc">${hubTr_('hub_w_branch_desc', 'Doanh thu hôm nay theo cửa hàng được cấp quyền')}</span>
                     </div>
                     <div class="space-y-1.5 text-[11px] text-slate-500 font-semibold pt-1" data-dashboard-kpi-list="branchComparison" data-kpi-path="stores" data-kpi-label="store" data-kpi-value="revenue" data-kpi-format="currency">
-                        Đang tải dữ liệu chi nhánh…
+                        ${hubTr_('hub_kpi_loading_branch', 'Đang tải dữ liệu chi nhánh…')}
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Xem đối sánh chi tiết</span>
+                    <span data-i18n="hub_w_branch_footer">${hubTr_('hub_w_branch_footer', 'Xem đối sánh chi tiết')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-cyan-700 transition"></i>
                 </div>
             </div>`;
@@ -3278,29 +3294,29 @@
 
     function renderWidgetCashFlow() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingCashBookModal')" title="Nhấn để xem Sổ Quỹ Tiền Mặt (Mẫu S01-DN)">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-emerald-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingCashBookModal')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-sm border border-emerald-100 shrink-0">
                             <i class="fa-solid fa-vault"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Sổ Quỹ Tiền Mặt (S01-DN)</div>
-                            <div class="text-[10px] text-slate-400">Tồn két sắt &amp; Thu chi tiền mặt</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_cash_title">${hubTr_('hub_w_cash_title', 'Sổ Quỹ Tiền Mặt (S01-DN)')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_cash_sub">${hubTr_('hub_w_cash_sub', 'Tồn két sắt & Thu chi tiền mặt')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full uppercase">TK 111</span>
+                    <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_cash_badge">${hubTr_('hub_w_cash_badge', 'TK 111')}</span>
                 </div>
                 <div class="my-auto py-2">
-                    <div class="text-[10px] font-bold text-slate-400 uppercase">TỒN QUỸ HIỆN TẠI</div>
-                    <div class="text-xl font-black text-emerald-700 tracking-tight mt-0.5" data-dashboard-kpi="cashBook" data-kpi-path="closingBalance" data-kpi-format="currency">Đang tải…</div>
+                    <div class="text-[10px] font-bold text-slate-400 uppercase" data-i18n="hub_w_cash_closing">${hubTr_('hub_w_cash_closing', 'TỒN QUỸ HIỆN TẠI')}</div>
+                    <div class="text-xl font-black text-emerald-700 tracking-tight mt-0.5" data-dashboard-kpi="cashBook" data-kpi-path="closingBalance" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</div>
                     <div class="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-100 text-[11px] font-bold">
-                        <div class="text-emerald-600"><i class="fa-solid fa-arrow-down mr-1"></i>Thu: <span data-dashboard-kpi="cashBook" data-kpi-path="receiptsToday" data-kpi-format="currency">Đang tải…</span></div>
-                        <div class="text-rose-600 text-right"><i class="fa-solid fa-arrow-up mr-1"></i>Chi: <span data-dashboard-kpi="cashBook" data-kpi-path="paymentsToday" data-kpi-format="currency">Đang tải…</span></div>
+                        <div class="text-emerald-600"><i class="fa-solid fa-arrow-down mr-1"></i><span data-i18n="hub_w_cash_in">${hubTr_('hub_w_cash_in', 'Thu:')}</span> <span data-dashboard-kpi="cashBook" data-kpi-path="receiptsToday" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span></div>
+                        <div class="text-rose-600 text-right"><i class="fa-solid fa-arrow-up mr-1"></i><span data-i18n="hub_w_cash_out">${hubTr_('hub_w_cash_out', 'Chi:')}</span> <span data-dashboard-kpi="cashBook" data-kpi-path="paymentsToday" data-kpi-format="currency">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span></div>
                     </div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Lập phiếu thu / chi nhanh</span>
+                    <span data-i18n="hub_w_cash_footer">${hubTr_('hub_w_cash_footer', 'Lập phiếu thu / chi nhanh')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-emerald-700 transition"></i>
                 </div>
             </div>`;
@@ -3308,30 +3324,30 @@
 
     function renderWidgetDailyPnL() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-indigo-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingDailyFinancialsModal')" title="Nhấn để xem Báo Cáo Tài Chính Ngày">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-indigo-400 transition shadow-sm group" onclick="dashboardOpenTarget('openAccountingDailyFinancialsModal')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-sm border border-indigo-100 shrink-0">
                             <i class="fa-solid fa-file-invoice-dollar"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Báo Cáo Tài Chính Ngày</div>
-                            <div class="text-[10px] text-slate-400">Doanh thu &amp; Lợi nhuận thuần</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_pnl_title">${hubTr_('hub_w_pnl_title', 'Báo Cáo Tài Chính Ngày')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_pnl_sub">${hubTr_('hub_w_pnl_sub', 'Doanh thu & Lợi nhuận thuần')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-full uppercase">BCTC</span>
+                    <span class="text-[9px] font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_pnl_badge">${hubTr_('hub_w_pnl_badge', 'BCTC')}</span>
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-indigo-900 tracking-tight" data-dashboard-kpi="dailyPnl">Đang tải…</span>
-                        <span class="text-[11px] font-extrabold text-indigo-600">Lãi ròng ngày</span>
+                        <span class="text-xl font-black text-indigo-900 tracking-tight" data-dashboard-kpi="dailyPnl">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
+                        <span class="text-[11px] font-extrabold text-indigo-600" data-i18n="hub_w_pnl_net">${hubTr_('hub_w_pnl_net', 'Lãi ròng ngày')}</span>
                     </div>
-                    <p class="text-[11px] text-slate-600 font-semibold mt-1">
-                        Chỉ hiển thị khi có đủ giá vốn và chi phí đã ghi sổ theo chi nhánh.
+                    <p class="text-[11px] text-slate-600 font-semibold mt-1" data-i18n="hub_w_pnl_note">
+                        ${hubTr_('hub_w_pnl_note', 'Chỉ hiển thị khi có đủ giá vốn và chi phí đã ghi sổ theo chi nhánh.')}
                     </p>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Xem bảng cân đối ngày</span>
+                    <span data-i18n="hub_w_pnl_footer">${hubTr_('hub_w_pnl_footer', 'Xem bảng cân đối ngày')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-indigo-700 transition"></i>
                 </div>
             </div>`;
@@ -3339,30 +3355,30 @@
 
     function renderWidgetDetentionKPI() {
         return `
-            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-teal-400 transition shadow-sm group" onclick="dashboardOpenTarget('openDetentionReportWorkspace')" title="Nhấn để mở Phân hệ Detention Report">
+            <div class="hub-subcard p-4 h-full flex flex-col justify-between cursor-pointer hover:border-teal-400 transition shadow-sm group" onclick="dashboardOpenTarget('openDetentionReportWorkspace')">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center text-sm border border-teal-100 shrink-0">
                             <i class="fa-solid fa-clipboard-check"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-black text-slate-800">Detention &amp; SOH KPI</div>
-                            <div class="text-[10px] text-slate-400">Mặt hàng NCC Montclair</div>
+                            <div class="text-xs font-black text-slate-800" data-i18n="hub_w_detention_title">${hubTr_('hub_w_detention_title', 'Detention & SOH KPI')}</div>
+                            <div class="text-[10px] text-slate-400" data-i18n="hub_w_detention_sub">${hubTr_('hub_w_detention_sub', 'Mặt hàng NCC Montclair')}</div>
                         </div>
                     </div>
-                    <span class="text-[9px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded-full uppercase">KPI</span>
+                    <span class="text-[9px] font-extrabold text-teal-700 bg-teal-50 border border-teal-200/80 px-2 py-0.5 rounded-full uppercase" data-i18n="hub_w_detention_badge">${hubTr_('hub_w_detention_badge', 'KPI')}</span>
                 </div>
                 <div class="my-auto py-2">
                     <div class="flex items-baseline justify-between mb-1">
-                        <span class="text-xl font-black text-teal-700 tracking-tight" data-dashboard-kpi="detention">Đang tải…</span>
-                        <span class="text-[11px] font-extrabold text-slate-600">Theo chi nhánh</span>
+                        <span class="text-xl font-black text-teal-700 tracking-tight" data-dashboard-kpi="detention">${hubTr_('hub_kpi_loading', 'Đang tải…')}</span>
+                        <span class="text-[11px] font-extrabold text-slate-600" data-i18n="hub_w_detention_branch">${hubTr_('hub_w_detention_branch', 'Theo chi nhánh')}</span>
                     </div>
-                    <p class="text-[11px] text-slate-600 font-semibold mt-1">
-                        Dữ liệu chỉ hiển thị khi nguồn tồn kho và doanh số được xác thực theo chi nhánh.
+                    <p class="text-[11px] text-slate-600 font-semibold mt-1" data-i18n="hub_w_detention_note">
+                        ${hubTr_('hub_w_detention_note', 'Dữ liệu chỉ hiển thị khi nguồn tồn kho và doanh số được xác thực theo chi nhánh.')}
                     </p>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100 mt-2 font-medium">
-                    <span>Mở bảng tính Detention</span>
+                    <span data-i18n="hub_w_detention_footer">${hubTr_('hub_w_detention_footer', 'Mở bảng tính Detention')}</span>
                     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 group-hover:text-teal-700 transition"></i>
                 </div>
             </div>`;
@@ -3642,10 +3658,13 @@
         activeIds.forEach(id => {
             const meta = DASHBOARD_AVAILABLE_WIDGETS.find(w => w.id === id);
             if (!meta) return;
+            const lMeta = typeof getLocalizedWidgetMeta_ === 'function' ? getLocalizedWidgetMeta_(meta) : meta;
+            const dragTitle = escapeHtml(hubTr_('hub_widget_drag_title', 'Kéo để đổi vị trí'));
+            const removeTitle = escapeHtml(hubTr_('hub_widget_remove_title', "Gỡ công cụ '{name}' khỏi Dashboard", { name: lMeta.name }));
             html += `
                         <div class="hub-widget-card-wrapper" id="hubWidgetCard_${meta.id}" data-widget-id="${meta.id}" draggable="${window.isDashboardRearranging ? 'true' : 'false'}">
-                            <div class="hub-widget-drag-handle" title="Kéo để đổi vị trí"><i class="fa-solid fa-grip-vertical"></i></div>
-                            <button type="button" class="hub-widget-remove-btn" onclick="hubRemoveWidget('${meta.id}', event)" title="Gỡ công cụ '${meta.name}' khỏi Dashboard" style="${window.isDashboardRearranging ? 'display: flex;' : 'display: none;'}">
+                            <div class="hub-widget-drag-handle" title="${dragTitle}"><i class="fa-solid fa-grip-vertical"></i></div>
+                            <button type="button" class="hub-widget-remove-btn" onclick="hubRemoveWidget('${meta.id}', event)" title="${removeTitle}" style="${window.isDashboardRearranging ? 'display: flex;' : 'display: none;'}">
                                 <i class="fa-solid fa-times"></i>
                             </button>
                             ${typeof meta.render === 'function' ? meta.render() : ''}
@@ -3755,6 +3774,61 @@
         renderWidgetConfigModalList();
     }
 
+    function getLocalizedWidgetMeta_(w) {
+        if (!w) return { name: '', badge: '', description: '' };
+        const nameMap = {
+            notifications: 'hub_w_notif_title',
+            today_tasks: 'hub_tasks_title',
+            calendar_timeline: 'hub_w_notif_event_title',
+            gauges_performance: 'hub_w_gauges_title',
+            board_meeting: 'hub_w_meeting_title',
+            quick_pos: 'hub_w_pos_title',
+            fefo_expiry: 'hub_w_fefo_title',
+            minmax_po: 'hub_w_minmax_title',
+            inventory_stock: 'hub_w_inv_title',
+            food_safety_fast: 'hub_w_attp_title',
+            lounge_hero: 'hub_w_lounge_title',
+            festive_warehouse: 'hub_w_festive_title',
+            assignments: 'hub_assign_title',
+            report_revenue_mini: 'hub_w_rev_title',
+            report_margin_mini: 'hub_w_margin_title',
+            report_top_products: 'hub_w_top_title',
+            report_slow_stock: 'hub_w_slow_title',
+            report_branch_comp: 'hub_w_branch_title',
+            report_cash_flow: 'hub_w_cash_title',
+            report_daily_pnl: 'hub_w_pnl_title',
+            report_detention_kpi: 'hub_w_detention_title'
+        };
+        const badgeMap = {
+            notifications: 'hub_w_notif_title',
+            today_tasks: 'hub_tasks_title',
+            calendar_timeline: 'hub_w_notif_event_tag',
+            gauges_performance: 'hub_w_gauges_title',
+            board_meeting: 'hub_w_meeting_title',
+            quick_pos: 'hub_w_pos_badge',
+            fefo_expiry: 'hub_w_fefo_badge',
+            minmax_po: 'hub_w_minmax_badge',
+            inventory_stock: 'hub_w_inv_badge',
+            food_safety_fast: 'hub_w_attp_badge',
+            lounge_hero: 'hub_w_lounge_badge',
+            festive_warehouse: 'hub_w_festive_badge',
+            assignments: 'hub_assign_title',
+            report_revenue_mini: 'hub_w_rev_badge',
+            report_margin_mini: 'hub_w_margin_badge',
+            report_top_products: 'hub_w_top_badge',
+            report_slow_stock: 'hub_w_slow_badge',
+            report_branch_comp: 'hub_w_branch_badge',
+            report_cash_flow: 'hub_w_cash_badge',
+            report_daily_pnl: 'hub_w_pnl_badge',
+            report_detention_kpi: 'hub_w_detention_badge'
+        };
+        return {
+            name: hubTr_(nameMap[w.id] || '', w.name),
+            badge: hubTr_(badgeMap[w.id] || '', w.badge),
+            description: hubTr_('hub_cfg_w_desc_' + w.id, w.description)
+        };
+    }
+
     function openDashboardWidgetConfigModal() {
         window._hubWidgetModalCategory = 'all';
         window._hubWidgetModalSearch = '';
@@ -3763,7 +3837,7 @@
 
         const badge = document.getElementById('hubWidgetAccountBadge');
         if (badge) {
-            badge.innerText = '👤 Tài khoản: ' + getCurrentDashboardAccount();
+            badge.innerText = hubTr_('hub_cfg_account_prefix', '👤 Tài khoản: ' + getCurrentDashboardAccount(), { account: getCurrentDashboardAccount() });
         }
 
         filterDashboardWidgetCategory('all');
@@ -3800,12 +3874,12 @@
                             <i class="fa-solid fa-cart-plus"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-extrabold text-slate-800">Tạo Phiên Bán Hàng Mới (POS)</div>
-                            <div class="text-[11px] text-slate-500">Mở bill bán lẻ mới và kích hoạt máy quét barcode</div>
+                            <div class="text-xs font-extrabold text-slate-800">${hubTr_('hub_cfg_qa_pos_title', 'Tạo Phiên Bán Hàng Mới (POS)')}</div>
+                            <div class="text-[11px] text-slate-500">${hubTr_('hub_cfg_qa_pos_desc', 'Mở bill bán lẻ mới và kích hoạt máy quét barcode')}</div>
                         </div>
                     </div>
                     <button type="button" onclick="closeDashboardWidgetConfigModal(); hubCreateQuickPOS();" class="px-3 py-1.5 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold transition cursor-pointer">
-                        Mở Ngay
+                        ${hubTr_('hub_cfg_qa_pos_btn', 'Mở Ngay')}
                     </button>
                 </div>
                 <div class="p-4 rounded-2xl border border-cyan-200 bg-cyan-50/40 flex items-center justify-between transition hover:shadow-sm">
@@ -3814,12 +3888,12 @@
                             <i class="fa-solid fa-truck-fast"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-extrabold text-slate-800">Tạo Phiếu Giao Hàng (Delivery Note)</div>
-                            <div class="text-[11px] text-slate-500">Giao hàng tận nơi &amp; xuất hóa đơn Hamper</div>
+                            <div class="text-xs font-extrabold text-slate-800">${hubTr_('hub_cfg_qa_del_title', 'Tạo Phiếu Giao Hàng (Delivery Note)')}</div>
+                            <div class="text-[11px] text-slate-500">${hubTr_('hub_cfg_qa_del_desc', 'Giao hàng tận nơi & xuất hóa đơn Hamper')}</div>
                         </div>
                     </div>
                     <button type="button" onclick="closeDashboardWidgetConfigModal(); openDeliveryModal();" class="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold transition cursor-pointer">
-                        Lập Phiếu
+                        ${hubTr_('hub_cfg_qa_del_btn', 'Lập Phiếu')}
                     </button>
                 </div>
                 <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between transition hover:shadow-sm">
@@ -3828,12 +3902,12 @@
                             <i class="fa-solid fa-list-check"></i>
                         </div>
                         <div>
-                            <div class="text-xs font-extrabold text-slate-800">Thêm Công Việc Mới (Assignment)</div>
-                            <div class="text-[11px] text-slate-500">Phân công việc cho nhân viên quầy thu ngân</div>
+                            <div class="text-xs font-extrabold text-slate-800">${hubTr_('hub_cfg_qa_assign_title', 'Thêm Công Việc Mới (Assignment)')}</div>
+                            <div class="text-[11px] text-slate-500">${hubTr_('hub_cfg_qa_assign_desc', 'Phân công việc cho nhân viên quầy thu ngân')}</div>
                         </div>
                     </div>
                     <button type="button" onclick="closeDashboardWidgetConfigModal(); openHubAddAssignment();" class="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer">
-                        Giao Việc
+                        ${hubTr_('hub_cfg_qa_assign_btn', 'Giao Việc')}
                     </button>
                 </div>`;
             return;
@@ -3841,19 +3915,21 @@
 
         const filtered = DASHBOARD_AVAILABLE_WIDGETS.filter(w => {
             if (typeof isWidgetAllowedForIndustry === 'function' && !isWidgetAllowedForIndustry(w.id)) return false;
+            const loc = getLocalizedWidgetMeta_(w);
             const matchCat = (cat === 'all' || w.category === cat);
-            const matchQ = (!q || w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q));
+            const matchQ = (!q || loc.name.toLowerCase().includes(q) || loc.description.toLowerCase().includes(q) || w.name.toLowerCase().includes(q));
             return matchCat && matchQ;
         });
 
         if (filtered.length === 0) {
-            container.innerHTML = '<div class="col-span-2 p-8 text-center text-slate-400 text-xs">Không tìm thấy công cụ nào phù hợp với từ khóa</div>';
+            container.innerHTML = `<div class="col-span-2 p-8 text-center text-slate-400 text-xs">${hubTr_('hub_cfg_no_results', 'Không tìm thấy công cụ nào phù hợp với từ khóa')}</div>`;
             return;
         }
 
         let html = '';
         filtered.forEach(w => {
             const isAdded = activeIds.includes(w.id);
+            const loc = getLocalizedWidgetMeta_(w);
             html += `
                         <div class="p-3.5 rounded-2xl border ${isAdded ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200 bg-white'} flex flex-col justify-between transition hover:shadow-sm">
                             <div class="flex items-start justify-between gap-3 mb-2">
@@ -3862,27 +3938,27 @@
                                         <i class="fa-solid ${w.icon}"></i>
                                     </div>
                                     <div>
-                                        <div class="text-xs font-extrabold text-slate-800 leading-snug">${w.name}</div>
-                                        <span class="inline-block px-2 py-0.2 rounded-full ${w.badgeColor} text-[9px] font-black tracking-tight mt-0.5">${w.badge}</span>
+                                        <div class="text-xs font-extrabold text-slate-800 leading-snug">${loc.name}</div>
+                                        <span class="inline-block px-2 py-0.2 rounded-full ${w.badgeColor} text-[9px] font-black tracking-tight mt-0.5">${loc.badge}</span>
                                     </div>
                                 </div>
                                 <div>
                                     ${isAdded ? `
                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
-                                            <i class="fa-solid fa-check text-[9px]"></i> Đang bật
+                                            <i class="fa-solid fa-check text-[9px]"></i>
                                         </span>` : ''}
                                 </div>
                             </div>
-                            <p class="text-[11px] text-slate-500 leading-relaxed mb-3 flex-1">${w.description}</p>
+                            <p class="text-[11px] text-slate-500 leading-relaxed mb-3 flex-1">${loc.description}</p>
                             <div class="flex items-center justify-between pt-2 border-t border-slate-100 mt-auto">
-                                <span class="text-[10px] text-slate-400">Vị trí: ${isAdded ? 'Đang trên Dashboard' : 'Chưa bật'}</span>
+                                <span class="text-[10px] text-slate-400">ID: ${w.id}</span>
                                 <div>
                                     ${isAdded ? `
                                         <button type="button" onclick="hubRemoveWidget('${w.id}')" class="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border border-rose-200 transition cursor-pointer flex items-center gap-1">
-                                            <i class="fa-solid fa-trash-can text-[10px]"></i> Gỡ bỏ
+                                            <i class="fa-solid fa-trash-can text-[10px]"></i> ${hubTr_('hub_cfg_btn_remove', 'Gỡ bỏ')}
                                         </button>` : `
                                         <button type="button" onclick="hubAddWidget('${w.id}')" class="px-3 py-1 rounded-xl bg-[#047857] hover:bg-[#064e3b] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1">
-                                            <i class="fa-solid fa-plus text-[10px]"></i> Thêm vào Dashboard
+                                            <i class="fa-solid fa-plus text-[10px]"></i> ${hubTr_('hub_cfg_btn_add', 'Thêm vào')}
                                         </button>`}
                                 </div>
                             </div>
@@ -6024,6 +6100,27 @@
     }
 
     window.addEventListener('i18n:changed', () => {
+        if (typeof updateHubBusinessGreeting === 'function') {
+            updateHubBusinessGreeting(false, true);
+        }
+        const hubStoreEl = document.getElementById('hubStoreDisplay');
+        if (hubStoreEl && typeof updateHubUserStoreUI === 'function' && window.currentUser) {
+            try {
+                updateHubUserStoreUI({
+                    username: typeof window.currentUser === 'string' ? window.currentUser : window.currentUser.username,
+                    fullName: window.currentUserFullName,
+                    store: window.currentUserStore,
+                    role: window.currentUserRole
+                });
+            } catch (e) {}
+        }
+        if (typeof renderCustomizedDashboardWidgets === 'function') {
+            renderCustomizedDashboardWidgets();
+        }
+        const cfgModal = document.getElementById('hubDashboardWidgetConfigModal');
+        if (cfgModal && cfgModal.style.display === 'flex' && typeof renderWidgetConfigModalList === 'function') {
+            renderWidgetConfigModalList();
+        }
         if (currentActiveHubModule !== 'overview') {
             renderSubModulesGrid(currentActiveHubModule);
         }
@@ -6690,6 +6787,9 @@
         }
         if (typeof document !== 'undefined') {
             try { syncQuotationPriceRegionSelects(); } catch (e) { }
+            if (typeof window !== 'undefined' && typeof window.syncMovementLocationWithStore === 'function') {
+                try { window.syncMovementLocationWithStore(); } catch (e) { }
+            }
         }
         return sanitized;
     }
