@@ -52,6 +52,7 @@ test('Lounge module routes Yêu Cầu Nhập Kho Nguyên Liệu to movement work
 test('Price location dynamically resolves and filters based on account store region', () => {
     const moveJs = fs.readFileSync(path.join(__dirname, '..', 'js_module_movement.html'), 'utf8');
 
+    assert.match(moveJs, /function getMovementPriceZones\(\)/);
     assert.match(moveJs, /function detectStoreRegion\(str\)/);
     assert.match(moveJs, /function syncMovementLocationWithStore\(wh, overrideStore\)/);
 
@@ -62,6 +63,7 @@ test('Price location dynamically resolves and filters based on account store reg
         innerHTML: '',
         value: '',
         add(opt) { options.push(opt); },
+        appendChild(opt) { options.push(opt); },
         get options() { return options; }
     };
 
@@ -72,7 +74,7 @@ test('Price location dynamically resolves and filters based on account store reg
                 return null;
             },
             createElement(tag) {
-                return { value: '', text: '', selected: false };
+                return { value: '', text: '', textContent: '', selected: false };
             }
         },
         window: {},
@@ -81,6 +83,10 @@ test('Price location dynamically resolves and filters based on account store reg
             getItem(key) { return this.store[key] || null; },
             setItem(key, val) { this.store[key] = String(val); }
         },
+        sessionStorage: {
+            getItem() { return null; },
+            setItem() {}
+        },
         currentMovementMode: 'import',
         movementSource: 'lounge',
         updateMovementPricesByLocation: () => {}
@@ -88,40 +94,40 @@ test('Price location dynamically resolves and filters based on account store reg
 
     vm.createContext(sandbox);
 
-    // Extract detectStoreRegion & syncMovementLocationWithStore from moveJs
+    // Extract getMovementPriceZones, detectStoreRegion & syncMovementLocationWithStore from moveJs
     const scriptCode = `
         let currentMovementMode = 'import';
         let movementSource = 'lounge';
         let currentUserStore = '';
         let currentUserRole = '';
         function updateMovementPricesByLocation() {}
-    ` + moveJs.slice(moveJs.indexOf('function detectStoreRegion(str)'), moveJs.indexOf('window.updateMovementWhPreview = function()'));
+    ` + moveJs.slice(moveJs.indexOf('function getMovementPriceZones()'), moveJs.indexOf('window.updateMovementWhPreview = function()'));
 
     vm.runInContext(scriptCode, sandbox);
 
-    // 1. Verify detectStoreRegion
-    assert.equal(sandbox.detectStoreRegion('Store Hanoi Centre RGSTBP HANATBP S01_17'), 'HN');
-    assert.equal(sandbox.detectStoreRegion('Store Hai Bà Trưng RGSHBT SGNAHBT S02_14'), 'HCM');
-    assert.equal(sandbox.detectStoreRegion('Store Thảo Điền RGSTD SGNTD'), 'HCM');
-    assert.equal(sandbox.detectStoreRegion('Store Long Biên RGSVLB HANAVLB'), 'HN');
+    // 1. Verify detectStoreRegion maps legacy stores to ZONE_1 / ZONE_2
+    assert.equal(sandbox.detectStoreRegion('Store Hanoi Centre RGSTBP HANATBP S01_17'), 'ZONE_1');
+    assert.equal(sandbox.detectStoreRegion('Store Hai Bà Trưng RGSHBT SGNAHBT S02_14'), 'ZONE_2');
+    assert.equal(sandbox.detectStoreRegion('Store Thảo Điền RGSTD SGNTD'), 'ZONE_2');
+    assert.equal(sandbox.detectStoreRegion('Store Long Biên RGSVLB HANAVLB'), 'ZONE_1');
 
-    // 2. Test Hanoi store account in Lounge
+    // 2. Test Zone 1 store account in Lounge
     options.length = 0;
-    sandbox.currentUserStore = 'RGSTBP';
+    sandbox.window.currentUserStore = 'RGSTBP';
     sandbox.syncMovementLocationWithStore({ code: 'RGSTBP', site: 'HANATBP', label: 'Store Hanoi Centre' });
     assert.equal(options.length, 1);
-    assert.equal(options[0].value, 'HN');
-    assert.equal(options[0].text, 'Giá Hà Nội');
-    assert.equal(mockSelect.value, 'HN');
+    assert.equal(options[0].value, 'ZONE_1');
+    assert.equal(options[0].text, 'Vùng giá 1 (Zone 1)');
+    assert.equal(mockSelect.value, 'ZONE_1');
 
-    // 3. Test Saigon store account in Lounge
+    // 3. Test Zone 2 store account in Lounge
     options.length = 0;
-    sandbox.currentUserStore = 'RGSHBT';
+    sandbox.window.currentUserStore = 'RGSHBT';
     sandbox.syncMovementLocationWithStore({ code: 'RGSHBT', site: 'SGNAHBT', label: 'Store Hai Bà Trưng' });
     assert.equal(options.length, 1);
-    assert.equal(options[0].value, 'HCM');
-    assert.equal(options[0].text, 'Giá TP.HCM');
-    assert.equal(mockSelect.value, 'HCM');
+    assert.equal(options[0].value, 'ZONE_2');
+    assert.equal(options[0].text, 'Vùng giá 2 (Zone 2)');
+    assert.equal(mockSelect.value, 'ZONE_2');
 });
 
 

@@ -1,5 +1,19 @@
 <!-- JAVASCRIPT MODULE: Expiry Date (HSD) Control & FEFO Warehouse Management -->
 <script>
+    function expTr_(key, fallback, params) {
+        if (typeof i18n !== 'undefined' && typeof i18n.t === 'function') {
+            const translated = i18n.t(key, params);
+            if (translated !== key) return translated;
+        }
+        let out = String(fallback != null ? fallback : key);
+        if (params && typeof params === 'object') {
+            Object.keys(params).forEach(k => {
+                out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), String(params[k]));
+            });
+        }
+        return out;
+    }
+
     // ==========================================================================
     // EXPIRY & FEFO CONTROL CONTROLLER
     // ==========================================================================
@@ -21,7 +35,7 @@
         google.script.run
             .withSuccessHandler(function(res) {
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không tải được danh sách lô hàng FEFO.', 'error');
+                    showToast(res && res.message || expTr_('exp_js_load_fail', 'Không tải được danh sách lô hàng FEFO.'), 'error');
                     return;
                 }
                 expiryBatches = Array.isArray(res.batches) ? res.batches : [];
@@ -39,11 +53,11 @@
                 populateExpirySupplierDropdown();
                 renderExpiryTable();
                 if (forceServer && typeof showToast === 'function') {
-                    showToast(`Đã nạp ${expiryBatches.length} lô hàng từ Google Sheets (FEFO_Inventory).`, 'success');
+                    showToast(expTr_('exp_js_load_ok', 'Đã nạp {count} lô hàng từ Google Sheets (FEFO_Inventory).', { count: expiryBatches.length }), 'success');
                 }
             })
             .withFailureHandler(function(err) {
-                showToast('Lỗi tải dữ liệu FEFO: ' + (err.message || err), 'error');
+                showToast(expTr_('exp_js_load_err', 'Lỗi tải dữ liệu FEFO: {error}', { error: (err.message || err) }), 'error');
             })
             .getFefoBatchesData(token, branchFilter);
     }
@@ -96,7 +110,7 @@
         const filterSelect = document.getElementById('expiryFilterBranch');
         if (filterSelect) {
             const currentFilterVal = filterSelect.value || 'ALL';
-            let filterHtml = '<option value="ALL">Tất cả các kho (Toàn hệ thống)</option>';
+            let filterHtml = `<option value="ALL">${escapeHtml(expTr_('exp_js_all_wh', 'Tất cả các kho (Toàn hệ thống)'))}</option>`;
             filterSelect.onchange = function() { loadExpiryBatches(false); };
             expiryWarehouseList.forEach(w => {
                 const isSelected = (w.code === currentFilterVal) ? 'selected' : '';
@@ -138,7 +152,7 @@
 
         if (filterSelect) {
             const currentVal = filterSelect.value || 'ALL';
-            let html = '<option value="ALL">Tất cả nhà cung cấp</option>';
+            let html = `<option value="ALL">${escapeHtml(expTr_('exp_js_all_suppliers', 'Tất cả nhà cung cấp'))}</option>`;
             sortedSuppliers.forEach(s => {
                 const isSelected = (s === currentVal) ? 'selected' : '';
                 html += `<option value="${escapeHtml(s)}" ${isSelected}>${escapeHtml(s)}</option>`;
@@ -342,16 +356,16 @@
 
         // Cập nhật số liệu trên các thẻ KPI
         updateElementText('kpiCountExpired', countExpired);
-        updateElementText('kpiValExpired', `Trị giá: ${formatCurrency(valExpired)}`);
+        updateElementText('kpiValExpired', expTr_('exp_js_kpi_val_expired', 'Trị giá: {val}', { val: formatCurrency(valExpired) }));
 
         updateElementText('kpiCountCritical', countCritical);
-        updateElementText('kpiValCritical', `${formatCurrency(valCritical)} • Xả hàng gấp`);
+        updateElementText('kpiValCritical', expTr_('exp_js_kpi_val_critical', '{val} • Xả hàng gấp', { val: formatCurrency(valCritical) }));
 
         updateElementText('kpiCountWarning', countWarning);
-        updateElementText('kpiValWarning', `${formatCurrency(valWarning)} • Giữ nhịp bán`);
+        updateElementText('kpiValWarning', expTr_('exp_js_kpi_val_warning', '{val} • Giữ nhịp bán', { val: formatCurrency(valWarning) }));
 
         updateElementText('kpiCountSafe', countSafe);
-        updateElementText('kpiValSafe', `${formatCurrency(valSafe)} • Date dài`);
+        updateElementText('kpiValSafe', expTr_('exp_js_kpi_val_safe', '{val} • Date dài', { val: formatCurrency(valSafe) }));
 
         updateElementText('kpiCountAuditDue', countAuditDue);
 
@@ -409,7 +423,7 @@
             return daysA - daysB;
         });
 
-        if (countBadge) countBadge.innerText = `${filtered.length} lô`;
+        if (countBadge) countBadge.innerText = expTr_('exp_js_lot_count', '{count} lô', { count: filtered.length });
 
         if (filtered.length === 0) {
             tbody.innerHTML = '';
@@ -428,6 +442,12 @@
             const whObj = expiryWarehouseList.find(w => w.code === b.branch);
             const branchLabel = whObj ? (whObj.fullName || whObj.name) : b.branch;
 
+            const unitFallback = expTr_('exp_js_unit_fallback', 'Cái');
+            const priceLabel = expTr_('exp_js_price_label', 'Giá:');
+            const unknownSupp = expTr_('exp_js_unknown_supplier', 'Chưa rõ NCC');
+            const defaultCat = expTr_('exp_js_default_category', 'Hàng Tiêu Dùng');
+            const unassignedShelf = expTr_('exp_js_unassigned_shelf', 'Chưa gán kệ');
+
             html += `
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100 ${meta.isExpired ? 'bg-rose-50/30' : (meta.isCritical ? 'bg-amber-50/20' : '')}">
                     <td class="text-center font-mono py-2.5 px-2 text-slate-500 font-bold">${idx + 1}</td>
@@ -437,12 +457,12 @@
                     </td>
                     <td class="py-2.5 px-2">
                         <div class="font-bold text-slate-800 leading-snug">${escapeHtml(b.name)}</div>
-                        <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(b.unit || 'Cái')} • Giá: ${formatCurrency(b.price || 0)}</div>
+                        <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(b.unit || unitFallback)} • ${escapeHtml(priceLabel)} ${formatCurrency(b.price || 0)}</div>
                     </td>
                     <td class="py-2.5 px-2 text-slate-700 text-xs">
-                        <div class="font-semibold truncate max-w-[150px]" title="${escapeHtml(b.supplier || 'Chưa rõ NCC')}">${escapeHtml(b.supplier || 'Chưa rõ NCC')}</div>
+                        <div class="font-semibold truncate max-w-[150px]" title="${escapeHtml(b.supplier || unknownSupp)}">${escapeHtml(b.supplier || unknownSupp)}</div>
                     </td>
-                    <td class="py-2.5 px-2 text-slate-600 text-[11px] font-medium">${escapeHtml(b.category || 'Hàng Tiêu Dùng')}</td>
+                    <td class="py-2.5 px-2 text-slate-600 text-[11px] font-medium">${escapeHtml(b.category || defaultCat)}</td>
                     <td class="py-2.5 px-2 font-mono font-black text-slate-800">
                         <div class="flex items-center gap-1.5">
                             <span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-xs">${escapeHtml(b.lot)}</span>
@@ -450,7 +470,7 @@
                     </td>
                     <td class="py-2.5 px-2 text-[11px]">
                         <div class="font-bold text-slate-700">${escapeHtml(branchLabel)}</div>
-                        <div class="text-slate-500 text-[10px]">${escapeHtml(b.location || 'Chưa gán kệ')}</div>
+                        <div class="text-slate-500 text-[10px]">${escapeHtml(b.location || unassignedShelf)}</div>
                     </td>
                     <td class="text-center py-2.5 px-2 font-mono font-black text-slate-900 text-xs">
                         ${b.quantity}
@@ -480,28 +500,28 @@
                             <!-- Kiểm kê tồn -->
                             <button onclick="openExpiryAuditModal('${b.id}')"
                                 class="w-7 h-7 rounded-lg text-purple-600 hover:text-purple-800 hover:bg-purple-50 transition cursor-pointer"
-                                title="Kiểm kê & cập nhật tồn thực tế">
+                                title="${escapeHtml(expTr_('exp_js_title_audit', 'Kiểm kê & cập nhật tồn thực tế'))}">
                                 <i class="fa-solid fa-clipboard-check text-xs"></i>
                             </button>
 
                             <!-- Sửa lô -->
                             <button onclick="openExpiryEntryModal('${b.id}')"
                                 class="w-7 h-7 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition cursor-pointer"
-                                title="Chỉnh sửa thông tin lô & HSD">
+                                title="${escapeHtml(expTr_('exp_js_title_edit', 'Chỉnh sửa thông tin lô & HSD'))}">
                                 <i class="fa-solid fa-pen-to-square text-xs"></i>
                             </button>
 
                             <!-- Xử lý cận date / xuất hủy -->
                             <button onclick="openExpiryActionModal('${b.id}')"
                                 class="w-7 h-7 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition cursor-pointer"
-                                title="Xử lý: Giảm giá thanh lý hoặc Xuất hủy Movement">
+                                title="${escapeHtml(expTr_('exp_js_title_action', 'Xử lý: Giảm giá thanh lý hoặc Xuất hủy Movement'))}">
                                 <i class="fa-solid fa-bolt text-xs"></i>
                             </button>
 
                             <!-- Xóa lô -->
                             <button onclick="deleteExpiryBatch('${b.id}')"
                                 class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                title="Xóa số lô này">
+                                title="${escapeHtml(expTr_('exp_js_title_delete', 'Xóa số lô này'))}">
                                 <i class="fa-regular fa-trash-can text-xs"></i>
                             </button>
                         </div>
@@ -537,21 +557,21 @@
         const btnAuditDue = document.getElementById('btnAlertAuditDueCount');
 
         const totalAlerts = expired + critical + auditDue;
-        if (summaryBadge) summaryBadge.innerText = `${totalAlerts} cảnh báo`;
+        if (summaryBadge) summaryBadge.innerText = expTr_('exp_js_alert_count', '{count} cảnh báo', { count: totalAlerts });
 
-        if (btnExpired) btnExpired.innerText = `${expired} Đã hết hạn`;
-        if (btnCritical) btnCritical.innerText = `${critical} Cận date ≤30d`;
-        if (btnAuditDue) btnAuditDue.innerText = `${auditDue} Cần kiểm kê`;
+        if (btnExpired) btnExpired.innerText = expTr_('exp_js_btn_expired_cnt', '{count} Đã hết hạn', { count: expired });
+        if (btnCritical) btnCritical.innerText = expTr_('exp_js_btn_critical_cnt', '{count} Cận date ≤30d', { count: critical });
+        if (btnAuditDue) btnAuditDue.innerText = expTr_('exp_js_btn_audit_cnt', '{count} Cần kiểm kê', { count: auditDue });
 
         if (descText) {
             if (expired > 0) {
-                descText.innerHTML = `⚠️ Phát hiện <strong class="text-rose-700">${expired} lô hàng đã HẾT HẠN</strong> cần rút khỏi kệ ngay và lập biên bản xuất hủy! Ngoài ra có ${critical} lô cận date ≤30 ngày và ${auditDue} mã cần kiểm đếm định kỳ.`;
+                descText.innerHTML = expTr_('exp_js_alert_expired_desc', '⚠️ Phát hiện <strong class="text-rose-700">{expired} lô hàng đã HẾT HẠN</strong> cần rút khỏi kệ ngay và lập biên bản xuất hủy! Ngoài ra có {critical} lô cận date ≤30 ngày và {audit} mã cần kiểm đếm định kỳ.', { expired, critical, audit: auditDue });
             } else if (critical > 0) {
-                descText.innerHTML = `🔥 Có <strong class="text-amber-800">${critical} lô hàng cận date ≤30 ngày</strong> cần ưu tiên xuất trước (FEFO) hoặc gán tem vàng giảm giá. Có ${auditDue} mã đến kỳ kiểm đếm tồn.`;
+                descText.innerHTML = expTr_('exp_js_alert_critical_desc', '🔥 Có <strong class="text-amber-800">{critical} lô hàng cận date ≤30 ngày</strong> cần ưu tiên xuất trước (FEFO) hoặc gán tem vàng giảm giá. Có {audit} mã đến kỳ kiểm đếm tồn.', { critical, audit: auditDue });
             } else if (auditDue > 0) {
-                descText.innerHTML = `📋 Có <strong class="text-purple-800">${auditDue} mặt hàng quá 7 ngày chưa kiểm đếm tồn thực tế</strong>. Vui lòng đối soát số lượng tại kệ hôm nay.`;
+                descText.innerHTML = expTr_('exp_js_alert_audit_desc', '📋 Có <strong class="text-purple-800">{audit} mặt hàng quá 7 ngày chưa kiểm đếm tồn thực tế</strong>. Vui lòng đối soát số lượng tại kệ hôm nay.', { audit: auditDue });
             } else {
-                descText.innerText = `✅ Toàn bộ hàng hóa đang được bảo quản tốt, HSD an toàn và đã hoàn thành kiểm kê định kỳ.`;
+                descText.innerText = expTr_('exp_js_alert_safe_desc', '✅ Toàn bộ hàng hóa đang được bảo quản tốt, HSD an toàn và đã hoàn thành kiểm kê định kỳ.');
             }
         }
     }
@@ -582,7 +602,7 @@
                 if (prod) {
                     document.getElementById('entrySku').value = prod.i || '';
                     document.getElementById('entryName').value = prod.v || prod.e || '';
-                    document.getElementById('entryUnit').value = prod.u || 'Cái';
+                    document.getElementById('entryUnit').value = prod.u || expTr_('exp_js_unit_fallback', 'Cái');
                     document.getElementById('entryCategory').value = prod.c2 || 'Bánh kẹo & Đồ khô';
                     document.getElementById('entryPrice').value = prod.pHN || prod.pHCM || 0;
                 } else {
@@ -607,12 +627,12 @@
         if (batchId) {
             const b = expiryBatches.find(x => x.id === batchId);
             if (b) {
-                if (titleEl) titleEl.innerText = `Chỉnh Sửa Lô Hàng: ${b.lot}`;
+                if (titleEl) titleEl.innerText = expTr_('exp_js_modal_edit_title', 'Chỉnh Sửa Lô Hàng: {lot}', { lot: b.lot });
                 idInput.value = b.id;
                 document.getElementById('entrySku').value = b.sku || '';
                 document.getElementById('entryName').value = b.name || '';
                 document.getElementById('entrySupplier').value = b.supplier || '';
-                document.getElementById('entryUnit').value = b.unit || 'Cái';
+                document.getElementById('entryUnit').value = b.unit || expTr_('exp_js_unit_fallback', 'Cái');
                 document.getElementById('entryCategory').value = b.category || 'Sữa & Phô mai';
                 document.getElementById('entryBranch').value = expiryWarehouseList.some(w => w.code === b.branch) ? b.branch : '';
                 document.getElementById('entryLot').value = b.lot || '';
@@ -625,7 +645,7 @@
                 updateEntryLivePreview();
             }
         } else {
-            if (titleEl) titleEl.innerText = 'Nhập Lô Hàng & Hạn Sử Dụng Mới';
+            if (titleEl) titleEl.innerText = expTr_('exp_js_modal_new_title', 'Nhập Lô Hàng & Hạn Sử Dụng Mới');
             idInput.value = '';
             document.getElementById('entrySku').value = '';
             document.getElementById('entryName').value = '';
@@ -633,7 +653,7 @@
                 ? document.getElementById('expiryFilterSupplier').value 
                 : '';
             document.getElementById('entrySupplier').value = defSupplier;
-            document.getElementById('entryUnit').value = 'Cái';
+            document.getElementById('entryUnit').value = expTr_('exp_js_unit_fallback', 'Cái');
             document.getElementById('entryCategory').value = '';
             const defBranch = document.getElementById('expiryFilterBranch')?.value !== 'ALL' 
                 ? document.getElementById('expiryFilterBranch').value 
@@ -691,11 +711,11 @@
 
         if (!expDate) {
             if (badge) {
-                badge.innerText = 'Chưa chọn';
+                badge.innerText = expTr_('exp_js_not_selected', 'Chưa chọn');
                 badge.className = 'text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200';
             }
             if (calcTagEl) {
-                calcTagEl.innerText = 'Chờ nhập hạn sử dụng';
+                calcTagEl.innerText = expTr_('exp_js_wait_exp_input', 'Chờ nhập hạn sử dụng');
                 calcTagEl.className = 'px-2.5 py-0.5 rounded-full font-bold text-[11px] bg-slate-200 text-slate-700';
             }
             return;
@@ -998,7 +1018,7 @@
 
         // Cập nhật số lượng badge
         if (countBadge) {
-            countBadge.innerText = `${filtered.length} / ${pool.length} sản phẩm`;
+            countBadge.innerText = expTr_('exp_js_prod_count', '{filtered} / {total} sản phẩm', { filtered: filtered.length, total: pool.length });
         }
 
         // Render bảng hoặc Empty state
@@ -1011,13 +1031,13 @@
                 const emptyDesc = document.getElementById('expiryProdEmptyDesc');
 
                 if (query) {
-                    if (emptyTitle) emptyTitle.innerText = `Không tìm thấy sản phẩm khớp với "${query}"`;
-                    if (emptyDesc) emptyDesc.innerText = `Mã này chưa có trong danh mục cache. Bạn có thể sử dụng trực tiếp mã "${query}" để khai báo lô hàng mới.`;
+                    if (emptyTitle) emptyTitle.innerText = expTr_('exp_js_prod_not_found', 'Không tìm thấy sản phẩm khớp với "{query}"', { query });
+                    if (emptyDesc) emptyDesc.innerText = expTr_('exp_js_prod_not_found_desc', 'Mã này chưa có trong danh mục cache. Bạn có thể sử dụng trực tiếp mã "{query}" để khai báo lô hàng mới.', { query });
                     if (customActionWrapper) customActionWrapper.style.display = 'block';
-                    if (customBtnText) customBtnText.innerText = `Sử dụng mã SKU "${query}"`;
+                    if (customBtnText) customBtnText.innerText = expTr_('exp_js_use_custom_sku', 'Sử dụng mã SKU "{query}"', { query });
                 } else {
-                    if (emptyTitle) emptyTitle.innerText = 'Không có sản phẩm trong ngành hàng này';
-                    if (emptyDesc) emptyDesc.innerText = 'Vui lòng chọn danh mục khác hoặc xóa bộ lọc tìm kiếm.';
+                    if (emptyTitle) emptyTitle.innerText = expTr_('exp_js_cat_empty_title', 'Không có sản phẩm trong ngành hàng này');
+                    if (emptyDesc) emptyDesc.innerText = expTr_('exp_js_cat_empty_desc', 'Vui lòng chọn danh mục khác hoặc xóa bộ lọc tìm kiếm.');
                     if (customActionWrapper) customActionWrapper.style.display = 'none';
                 }
             }
@@ -1065,11 +1085,11 @@
                     </td>
                     <td class="py-2.5 px-3 whitespace-nowrap">
                         <span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                            ${escapeExpiryHtml(p.category || 'Khác')}
+                            ${escapeExpiryHtml(p.category || expTr_('exp_js_cat_other', 'Khác'))}
                         </span>
                     </td>
                     <td class="py-2.5 px-3 whitespace-nowrap text-center">
-                        <span class="font-semibold text-slate-700 text-xs">${escapeExpiryHtml(p.unit || 'Cái')}</span>
+                        <span class="font-semibold text-slate-700 text-xs">${escapeExpiryHtml(p.unit || expTr_('exp_js_unit_fallback', 'Cái'))}</span>
                     </td>
                     <td class="py-2.5 px-3 whitespace-nowrap text-right font-mono font-bold text-slate-900 text-xs">
                         ${formattedPrice}
@@ -1077,7 +1097,7 @@
                     <td class="py-2.5 px-3 whitespace-nowrap text-center">
                         <button type="button" onclick="event.stopPropagation(); selectProductForExpiry('${escapeExpiryHtml(p.sku)}')"
                             class="px-3 py-1 rounded-lg bg-slate-900 group-hover:bg-sky-700 text-white text-[11px] font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer mx-auto">
-                            <i class="fa-solid fa-check text-[10px]"></i> Chọn
+                            <i class="fa-solid fa-check text-[10px]"></i> ${escapeExpiryHtml(expTr_('exp_js_btn_choose', 'Chọn'))}
                         </button>
                     </td>
                 </tr>
@@ -1179,7 +1199,7 @@
         const name = (document.getElementById('entryName')?.value || '').trim();
         const supplier = (document.getElementById('entrySupplier')?.value || '').trim();
         const category = document.getElementById('entryCategory')?.value || '';
-        const unit = (document.getElementById('entryUnit')?.value || '').trim() || 'Cái';
+        const unit = (document.getElementById('entryUnit')?.value || '').trim() || expTr_('exp_js_unit_fallback', 'Cái');
         const price = parseFloat(document.getElementById('entryPrice')?.value) || 0;
         const branch = (document.getElementById('entryBranch')?.value || '').trim();
         const lot = (document.getElementById('entryLot')?.value || '').trim();
@@ -1190,39 +1210,39 @@
         const notes = (document.getElementById('entryNotes')?.value || '').trim();
 
         if (!sku) {
-            showToast('Vui lòng nhập Mã Hàng Hóa / SKU!', 'error');
+            showToast(expTr_('exp_js_req_sku', 'Vui lòng nhập Mã Hàng Hóa / SKU!'), 'error');
             document.getElementById('entrySku')?.focus();
             return;
         }
         if (!name) {
-            showToast('Vui lòng nhập Tên Hàng Hóa!', 'error');
+            showToast(expTr_('exp_js_req_name', 'Vui lòng nhập Tên Hàng Hóa!'), 'error');
             document.getElementById('entryName')?.focus();
             return;
         }
         if (!branch) {
-            showToast('Vui lòng chọn Kho / Chi nhánh lưu trữ!', 'error');
+            showToast(expTr_('exp_js_req_branch', 'Vui lòng chọn Kho / Chi nhánh lưu trữ!'), 'error');
             document.getElementById('entryBranch')?.focus();
             return;
         }
         if (!lot) {
-            showToast('Vui lòng nhập Số Lô (Lot / Batch)!', 'error');
+            showToast(expTr_('exp_js_req_lot', 'Vui lòng nhập Số Lô (Lot / Batch)!'), 'error');
             document.getElementById('entryLot')?.focus();
             return;
         }
         if (!expDate) {
-            showToast('Vui lòng chọn Hạn Sử Dụng (HSD)!', 'error');
+            showToast(expTr_('exp_js_req_exp', 'Vui lòng chọn Hạn Sử Dụng (HSD)!'), 'error');
             document.getElementById('entryExpDate')?.focus();
             return;
         }
         if (quantity <= 0) {
-            showToast('Số lượng tồn lô phải lớn hơn 0!', 'error');
+            showToast(expTr_('exp_js_req_qty', 'Số lượng tồn lô phải lớn hơn 0!'), 'error');
             document.getElementById('entryQuantity')?.focus();
             return;
         }
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên đăng nhập Apps Script hợp lệ để lưu vào Google Sheets.', 'error');
+            showToast(expTr_('exp_js_req_session_save', 'Cần phiên đăng nhập Apps Script hợp lệ để lưu vào Google Sheets.'), 'error');
             return;
         }
 
@@ -1245,7 +1265,7 @@
 
         const saveBtn = document.getElementById('btnSaveExpirySingle');
         const finishAction = window.ActionFeedback
-            ? window.ActionFeedback.begin(saveBtn, { label: 'Đang lưu...', key: 'expiry-save-single' })
+            ? window.ActionFeedback.begin(saveBtn, { label: expTr_('exp_js_saving', 'Đang lưu...'), key: 'expiry-save-single' })
             : null;
         if (window.ActionFeedback && saveBtn && !finishAction) return;
 
@@ -1253,16 +1273,16 @@
             .withSuccessHandler(function(res) {
                 if (finishAction) finishAction();
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không thể lưu lô hàng.', 'error');
+                    showToast(res && res.message || expTr_('exp_js_save_fail', 'Không thể lưu lô hàng.'), 'error');
                     return;
                 }
-                showToast(res.message || 'Đã lưu lô hàng thành công!', 'success');
+                showToast(res.message || expTr_('exp_js_save_ok', 'Đã lưu lô hàng thành công!'), 'success');
                 closeExpiryEntryModal();
                 loadExpiryBatches(false);
             })
             .withFailureHandler(function(err) {
                 if (finishAction) finishAction();
-                showToast('Lỗi khi lưu lô hàng: ' + (err.message || err), 'error');
+                showToast(expTr_('exp_js_save_err', 'Lỗi khi lưu lô hàng: {error}', { error: (err.message || err) }), 'error');
             })
             .saveFefoBatchEntry(token, batchPayload);
     };
@@ -1271,27 +1291,27 @@
         if (!batchId) return;
         const b = expiryBatches.find(x => x.id === batchId);
         const lotName = b ? b.lot : batchId;
-        if (!confirm(`Bạn có chắc chắn muốn xóa số lô [${lotName}] khỏi hệ thống kiểm soát FEFO?`)) {
+        if (!confirm(expTr_('exp_js_confirm_del_lot', 'Bạn có chắc chắn muốn xóa số lô [{lot}] khỏi hệ thống kiểm soát FEFO?', { lot: lotName }))) {
             return;
         }
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên đăng nhập Apps Script hợp lệ để xóa.', 'error');
+            showToast(expTr_('exp_js_req_session_del', 'Cần phiên đăng nhập Apps Script hợp lệ để xóa.'), 'error');
             return;
         }
 
         google.script.run
             .withSuccessHandler(function(res) {
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không xóa được số lô.', 'error');
+                    showToast(res && res.message || expTr_('exp_js_del_fail', 'Không xóa được số lô.'), 'error');
                     return;
                 }
-                showToast(res.message || 'Đã xóa số lô thành công!', 'success');
+                showToast(res.message || expTr_('exp_js_del_ok', 'Đã xóa số lô thành công!'), 'success');
                 loadExpiryBatches(false);
             })
             .withFailureHandler(function(err) {
-                showToast('Lỗi xóa số lô: ' + (err.message || err), 'error');
+                showToast(expTr_('exp_js_del_err', 'Lỗi xóa số lô: {error}', { error: (err.message || err) }), 'error');
             })
             .deleteFefoBatchEntry(token, batchId);
     };
@@ -1332,7 +1352,7 @@
 
         const q = String(query || '').trim().toLowerCase();
         if (!q) {
-            container.innerHTML = `<div class="text-center py-6 text-slate-400 text-xs">Vui lòng nhập SKU hoặc quét mã vạch</div>`;
+            container.innerHTML = `<div class="text-center py-6 text-slate-400 text-xs">${escapeHtml(expTr_('exp_js_qscan_prompt', 'Vui lòng nhập SKU hoặc quét mã vạch'))}</div>`;
             return;
         }
 
@@ -1347,10 +1367,10 @@
             container.innerHTML = `
                 <div class="text-center py-8 bg-slate-50 border border-slate-200 rounded-xl p-4">
                     <i class="fa-solid fa-triangle-exclamation text-amber-500 text-2xl mb-2"></i>
-                    <p class="text-xs font-bold text-slate-700">Chưa có số lô nào cho mã: "${escapeHtml(query)}"</p>
+                    <p class="text-xs font-bold text-slate-700">${escapeHtml(expTr_('exp_js_qscan_no_lot', 'Chưa có số lô nào cho mã: "{query}"', { query }))}</p>
                     <button onclick="closeExpiryQuickScanModal(); openExpiryEntryModal(); document.getElementById('entrySku').value='${escapeHtml(query)}';"
                         class="mt-3 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer">
-                        + Tạo Lô & HSD Ngay
+                        ${escapeHtml(expTr_('exp_js_qscan_create_btn', '+ Tạo Lô & HSD Ngay'))}
                     </button>
                 </div>
             `;
@@ -1363,7 +1383,7 @@
         let html = `
             <div class="bg-sky-50/70 border border-sky-200 rounded-xl p-3 text-xs mb-3">
                 <div class="font-extrabold text-sky-900">${escapeHtml(matches[0].name)}</div>
-                <div class="text-[11px] text-sky-700 mt-0.5">Mã SKU: ${escapeHtml(matches[0].sku)} • Đang có ${matches.length} lô lưu tại các kho</div>
+                <div class="text-[11px] text-sky-700 mt-0.5">${escapeHtml(expTr_('exp_js_qscan_summary', 'Mã SKU: {sku} • Đang có {count} lô lưu tại các kho', { sku: matches[0].sku, count: matches.length }))}</div>
             </div>
             <div class="space-y-2">
         `;
@@ -1378,14 +1398,14 @@
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2">
                             <span class="font-mono font-black text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">${escapeHtml(b.lot)}</span>
-                            ${isFirstToShip ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white animate-pulse">⭐ LÔ CẦN XUẤT TRƯỚC (FEFO)</span>` : ''}
+                            ${isFirstToShip ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white animate-pulse">${escapeHtml(expTr_('exp_js_qscan_first_fefo', '⭐ LÔ CẦN XUẤT TRƯỚC (FEFO)'))}</span>` : ''}
                         </div>
                         <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${meta.badgeClass}">${meta.daysText}</span>
                     </div>
 
                     <div class="grid grid-cols-3 gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-100">
-                        <div>Kho / Kệ: <strong class="text-slate-800">${escapeHtml(b.branch)} (${escapeHtml(b.location)})</strong></div>
-                        <div>Tồn kho: <strong class="text-slate-900">${b.quantity} ${escapeHtml(b.unit)}</strong></div>
+                        <div>${escapeHtml(expTr_('exp_js_qscan_wh_loc', 'Kho / Kệ:'))} <strong class="text-slate-800">${escapeHtml(b.branch)} (${escapeHtml(b.location)})</strong></div>
+                        <div>${escapeHtml(expTr_('exp_js_qscan_stock', 'Tồn kho:'))} <strong class="text-slate-900">${b.quantity} ${escapeHtml(b.unit)}</strong></div>
                         <div>HSD: <strong class="${meta.textColor}">${formatDateDisplay(b.expDate)}</strong></div>
                     </div>
                 </div>
@@ -1405,10 +1425,10 @@
         document.getElementById('auditBatchId').value = b.id;
         document.getElementById('auditProductName').innerText = `${b.name} (${b.sku})`;
         document.getElementById('auditLotAndExp').innerText = `${b.lot} • HSD: ${formatDateDisplay(b.expDate)}`;
-        document.getElementById('auditLocation').innerText = `${b.branch} • ${b.location || 'Chưa gán kệ'}`;
-        document.getElementById('auditSystemQty').innerText = `${b.quantity} ${b.unit || 'Cái'}`;
+        document.getElementById('auditLocation').innerText = `${b.branch} • ${b.location || expTr_('exp_js_unassigned_shelf', 'Chưa gán kệ')}`;
+        document.getElementById('auditSystemQty').innerText = `${b.quantity} ${b.unit || expTr_('exp_js_unit_fallback', 'Cái')}`;
         document.getElementById('auditActualQty').value = b.quantity;
-        document.getElementById('auditInspector').value = 'Thủ kho ca trực';
+        document.getElementById('auditInspector').value = expTr_('exp_js_default_inspector', 'Thủ kho ca trực');
         document.getElementById('auditNotes').value = '';
 
         modal.classList.remove('hidden');
@@ -1431,23 +1451,23 @@
         const notes = document.getElementById('auditNotes')?.value || '';
 
         if (!batchId) {
-            showToast('Không xác định được số lô kiểm kê.', 'error');
+            showToast(expTr_('exp_js_audit_no_lot', 'Không xác định được số lô kiểm kê.'), 'error');
             return;
         }
         if (isNaN(actualQty) || actualQty < 0) {
-            showToast('Số lượng tồn thực tế không hợp lệ.', 'error');
+            showToast(expTr_('exp_js_audit_invalid_qty', 'Số lượng tồn thực tế không hợp lệ.'), 'error');
             return;
         }
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên đăng nhập Apps Script hợp lệ để lưu đối soát kiểm kê.', 'error');
+            showToast(expTr_('exp_js_req_session_audit', 'Cần phiên đăng nhập Apps Script hợp lệ để lưu đối soát kiểm kê.'), 'error');
             return;
         }
 
         const saveBtn = document.getElementById('btnSaveExpiryAudit');
         const finishAction = window.ActionFeedback
-            ? window.ActionFeedback.begin(saveBtn, { label: 'Đang lưu kết quả kiểm kê...', key: 'expiry-save-audit' })
+            ? window.ActionFeedback.begin(saveBtn, { label: expTr_('exp_js_saving_audit', 'Đang lưu kết quả kiểm kê...'), key: 'expiry-save-audit' })
             : null;
         if (window.ActionFeedback && saveBtn && !finishAction) return;
 
@@ -1455,16 +1475,16 @@
             .withSuccessHandler(function(res) {
                 if (finishAction) finishAction();
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không thể lưu kết quả kiểm kê.', 'error');
+                    showToast(res && res.message || expTr_('exp_js_audit_save_fail', 'Không thể lưu kết quả kiểm kê.'), 'error');
                     return;
                 }
-                showToast(res.message || 'Đã xác nhận kiểm kê lô hàng thành công!', 'success');
+                showToast(res.message || expTr_('exp_js_audit_save_ok', 'Đã xác nhận kiểm kê lô hàng thành công!'), 'success');
                 closeExpiryAuditModal();
                 loadExpiryBatches(false);
             })
             .withFailureHandler(function(err) {
                 if (finishAction) finishAction();
-                showToast('Lỗi lưu kiểm kê: ' + (err.message || err), 'error');
+                showToast(expTr_('exp_js_audit_save_err', 'Lỗi lưu kiểm kê: {error}', { error: (err.message || err) }), 'error');
             })
             .auditFefoBatchEntry(token, { id: batchId, actualQty: actualQty, notes: notes });
     };
@@ -1477,7 +1497,7 @@
 
         document.getElementById('actionBatchId').value = b.id;
         document.getElementById('actionProductDesc').innerText = `${b.name} (${b.sku})`;
-        document.getElementById('actionBatchDesc').innerText = `Lô: ${b.lot} • HSD: ${formatDateDisplay(b.expDate)} • Tồn: ${b.quantity} ${b.unit} (${b.branch})`;
+        document.getElementById('actionBatchDesc').innerText = expTr_('exp_js_action_desc', 'Lô: {lot} • HSD: {exp} • Tồn: {qty} {unit} ({branch})', { lot: b.lot, exp: formatDateDisplay(b.expDate), qty: b.quantity, unit: b.unit, branch: b.branch });
 
         modal.classList.remove('hidden');
         modal.classList.add('flex');
@@ -1516,7 +1536,7 @@
 
                 const notes = document.getElementById('moveWorkNotes');
                 if (notes) {
-                    notes.value = `Xuất hủy lô ${b.lot} - HSD: ${b.expDate} - ${b.name}`;
+                    notes.value = expTr_('exp_js_destroy_note_full', 'Xuất hủy lô {lot} - HSD: {exp} - {name}', { lot: b.lot, exp: b.expDate, name: b.name });
                 }
 
                 // Thêm sản phẩm này vào bảng Movement với số lượng lô
@@ -1529,7 +1549,7 @@
                     stock: b.quantity,
                     quantity: b.quantity,
                     price: b.price || 0,
-                    note: `Xuất hủy lô ${b.lot}`
+                    note: expTr_('exp_js_destroy_note_short', 'Xuất hủy lô {lot}', { lot: b.lot })
                 };
 
                 if (typeof movementTableData !== 'undefined') {
@@ -1562,11 +1582,26 @@
         }
 
         const headers = [
-            "STT", "Mã SKU", "Barcode", "Tên Hàng Hóa", "Nhà Cung Cấp", "Ngành Hàng",
-            "Kho Lưu Trữ", "Vị Trí Kệ", "Số Lô (Lot/Batch)",
-            "Tồn Kho", "ĐVT", "Đơn Giá", "Trị Giá Tồn",
-            "Ngày Sản Xuất", "Hạn Sử Dụng", "Số Ngày Còn Lại",
-            "Trạng Thái HSD", "Ngày Kiểm Kê Gần Nhất", "Người Kiểm Kê", "Ghi Chú"
+            expTr_('exp_js_csv_h_no', 'STT'),
+            expTr_('exp_js_csv_h_sku', 'Mã SKU'),
+            'Barcode',
+            expTr_('exp_js_csv_h_name', 'Tên Hàng Hóa'),
+            expTr_('exp_js_csv_h_supp', 'Nhà Cung Cấp'),
+            expTr_('exp_js_csv_h_cat', 'Ngành Hàng'),
+            expTr_('exp_js_csv_h_wh', 'Kho Lưu Trữ'),
+            expTr_('exp_js_csv_h_bin', 'Vị Trí Kệ'),
+            expTr_('exp_js_csv_h_lot', 'Số Lô (Lot/Batch)'),
+            expTr_('exp_js_csv_h_stock', 'Tồn Kho'),
+            expTr_('exp_js_csv_h_unit', 'ĐVT'),
+            expTr_('exp_js_csv_h_price', 'Đơn Giá'),
+            expTr_('exp_js_csv_h_val', 'Trị Giá Tồn'),
+            expTr_('exp_js_csv_h_mfg', 'Ngày Sản Xuất'),
+            expTr_('exp_js_csv_h_exp', 'Hạn Sử Dụng'),
+            expTr_('exp_js_csv_h_days', 'Số Ngày Còn Lại'),
+            expTr_('exp_js_csv_h_status', 'Trạng Thái HSD'),
+            expTr_('exp_js_csv_h_audit_dt', 'Ngày Kiểm Kê Gần Nhất'),
+            expTr_('exp_js_csv_h_audit_by', 'Người Kiểm Kê'),
+            expTr_('exp_js_csv_h_notes', 'Ghi Chú')
         ];
 
         let csvRows = [];
@@ -1588,7 +1623,7 @@
                 b.location || "",
                 b.lot,
                 b.quantity,
-                b.unit || "Cái",
+                b.unit || expTr_('exp_js_unit_fallback', 'Cái'),
                 b.price || 0,
                 totalVal,
                 b.mfgDate || "",
@@ -1644,13 +1679,13 @@
         if (pasteInp) pasteInp.value = '';
 
         const toggleBtnText = document.getElementById('btnTogglePasteText');
-        if (toggleBtnText) toggleBtnText.innerText = 'Hoặc dán nội dung CSV trực tiếp';
+        if (toggleBtnText) toggleBtnText.innerText = expTr_('exp_js_csv_paste_open', 'Hoặc dán nội dung CSV trực tiếp');
 
         const radioAppend = document.querySelector('input[name="expiryCsvImportMode"][value="append"]');
         if (radioAppend) radioAppend.checked = true;
 
         const summaryEl = document.getElementById('expiryCsvParsedSummary');
-        if (summaryEl) summaryEl.innerText = 'Chưa chọn file';
+        if (summaryEl) summaryEl.innerText = expTr_('exp_js_csv_no_file', 'Chưa chọn file');
 
         const valMsg = document.getElementById('expiryCsvValidationMsg');
         if (valMsg) {
@@ -1666,7 +1701,7 @@
             tbody.innerHTML = `
                 <tr>
                     <td colspan="8" class="text-center py-6 text-slate-400 italic">
-                        Vui lòng tải lên file CSV hoặc dán nội dung để xem trước
+                        ${escapeHtml(expTr_('exp_js_csv_empty_preview', 'Vui lòng tải lên file CSV hoặc dán nội dung để xem trước'))}
                     </td>
                 </tr>
             `;
@@ -1689,17 +1724,17 @@
     // Tải file mẫu CSV chuẩn với đầy đủ cột và dữ liệu mẫu thực tế
     window.downloadExpiryCsvTemplate = function() {
         const headers = [
-            "Mã SKU",
-            "Tên Hàng Hóa",
-            "Nhà Cung Cấp",
-            "Kho Lưu Trữ",
-            "Số Lô (Lot)",
-            "Vị Trí Kệ",
-            "Ngày Sản Xuất (YYYY-MM-DD)",
-            "Hạn Sử Dụng (YYYY-MM-DD)",
-            "Số Lượng",
-            "Đơn Giá",
-            "Ghi Chú"
+            expTr_('exp_js_csv_h_sku', 'Mã SKU'),
+            expTr_('exp_js_csv_h_name', 'Tên Hàng Hóa'),
+            expTr_('exp_js_csv_h_supp', 'Nhà Cung Cấp'),
+            expTr_('exp_js_csv_h_wh', 'Kho Lưu Trữ'),
+            expTr_('exp_js_tpl_lot', 'Số Lô (Lot)'),
+            expTr_('exp_js_csv_h_bin', 'Vị Trí Kệ'),
+            expTr_('exp_js_tpl_mfg', 'Ngày Sản Xuất (YYYY-MM-DD)'),
+            expTr_('exp_js_tpl_exp', 'Hạn Sử Dụng (YYYY-MM-DD)'),
+            expTr_('exp_js_tpl_qty', 'Số Lượng'),
+            expTr_('exp_js_csv_h_price', 'Đơn Giá'),
+            expTr_('exp_js_csv_h_notes', 'Ghi Chú')
         ];
 
         const sampleRows = [];
@@ -1737,12 +1772,12 @@
 
         if (pasteArea.classList.contains('hidden')) {
             pasteArea.classList.remove('hidden');
-            if (toggleBtnText) toggleBtnText.innerText = 'Đóng khung dán trực tiếp';
+            if (toggleBtnText) toggleBtnText.innerText = expTr_('exp_js_csv_paste_close', 'Đóng khung dán trực tiếp');
             const textarea = document.getElementById('expiryCsvPasteContent');
             if (textarea) textarea.focus();
         } else {
             pasteArea.classList.add('hidden');
-            if (toggleBtnText) toggleBtnText.innerText = 'Hoặc dán nội dung CSV trực tiếp';
+            if (toggleBtnText) toggleBtnText.innerText = expTr_('exp_js_csv_paste_open', 'Hoặc dán nội dung CSV trực tiếp');
         }
     };
 
@@ -1778,7 +1813,7 @@
             renderExpiryCsvPreview([], 0);
             return;
         }
-        processCsvImportText(text, 'Dán trực tiếp');
+        processCsvImportText(text, expTr_('exp_js_csv_src_paste', 'Dán trực tiếp'));
     };
 
     // Hàm phân tích và chuẩn hóa nội dung file CSV
@@ -1936,13 +1971,13 @@
             tbody.innerHTML = `
                 <tr>
                     <td colspan="8" class="text-center py-6 text-slate-400 italic">
-                        Không tìm thấy dòng dữ liệu nào hợp lệ trong file
+                        ${escapeHtml(expTr_('exp_js_csv_no_valid_rows', 'Không tìm thấy dòng dữ liệu nào hợp lệ trong file'))}
                     </td>
                 </tr>
             `;
-            if (summaryEl) summaryEl.innerText = '0 dòng dữ liệu';
+            if (summaryEl) summaryEl.innerText = expTr_('exp_js_csv_zero_rows', '0 dòng dữ liệu');
             if (valMsg) {
-                valMsg.innerText = 'Không có dữ liệu để import.';
+                valMsg.innerText = expTr_('exp_js_csv_no_import_data', 'Không có dữ liệu để import.');
                 valMsg.className = 'text-xs font-semibold text-rose-600';
             }
             if (confirmBtn) confirmBtn.disabled = true;
@@ -1951,9 +1986,17 @@
 
         const validCount = rows.filter(r => r.isValid).length;
         if (summaryEl) {
-            summaryEl.innerHTML = `Nguồn: <strong>${escapeHtml(sourceName)}</strong> • Tổng: <strong>${rows.length}</strong> dòng (<span class="text-emerald-700 font-bold">${validCount} hợp lệ</span>${invalidCount > 0 ? `, <span class="text-rose-600 font-bold">${invalidCount} lỗi</span>` : ''})`;
+            summaryEl.innerHTML = expTr_('exp_js_csv_summary_html', 'Nguồn: <strong>{source}</strong> • Tổng: <strong>{total}</strong> dòng (<span class="text-emerald-700 font-bold">{valid} hợp lệ</span>{invalidHtml})', {
+                source: escapeHtml(sourceName),
+                total: rows.length,
+                valid: validCount,
+                invalidHtml: invalidCount > 0 ? expTr_('exp_js_csv_invalid_part', ', <span class="text-rose-600 font-bold">{count} lỗi</span>', { count: invalidCount }) : ''
+            });
         }
 
+        const missName = expTr_('exp_js_csv_miss_name', 'Thiếu tên');
+        const unknownSupp = expTr_('exp_js_unknown_supplier', 'Chưa rõ NCC');
+        const missExp = expTr_('exp_js_csv_miss_exp', 'Thiếu HSD');
         let html = '';
         rows.forEach((r, idx) => {
             const days = r.expDate ? calculateDaysRemaining(r.expDate) : 9999;
@@ -1962,15 +2005,15 @@
             html += `
                 <tr class="border-b border-slate-100 ${!r.isValid ? 'bg-rose-50/60' : (idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30')}">
                     <td class="py-2 px-2.5 font-mono font-bold text-slate-800">${escapeHtml(r.sku || '--')}</td>
-                    <td class="py-2 px-2.5 font-bold text-slate-900">${escapeHtml(r.name || 'Thiếu tên')}</td>
-                    <td class="py-2 px-2.5 text-slate-700 font-medium">${escapeHtml(r.supplier || 'Chưa rõ NCC')}</td>
+                    <td class="py-2 px-2.5 font-bold text-slate-900">${escapeHtml(r.name || missName)}</td>
+                    <td class="py-2 px-2.5 text-slate-700 font-medium">${escapeHtml(r.supplier || unknownSupp)}</td>
                     <td class="py-2 px-2.5 text-slate-600">${escapeHtml(r.branch)}</td>
                     <td class="py-2 px-2.5 font-mono text-slate-800 font-bold">${escapeHtml(r.lot)}</td>
                     <td class="py-2 px-2.5 font-mono">
                         ${r.expDate ? `
                             <span class="font-bold ${meta.textColor}">${formatDateDisplay(r.expDate)}</span>
                             <span class="inline-block ml-1 px-1.5 py-0.2 rounded text-[9px] font-bold border ${meta.badgeClass}">${meta.daysText}</span>
-                        ` : `<span class="text-rose-600 font-bold">Thiếu HSD</span>`}
+                        ` : `<span class="text-rose-600 font-bold">${escapeHtml(missExp)}</span>`}
                     </td>
                     <td class="py-2 px-2.5 text-right font-mono font-bold">${r.quantity}</td>
                     <td class="py-2 px-2.5 text-right font-mono text-slate-600">${formatCurrency(r.price)}</td>
@@ -1984,17 +2027,17 @@
             if (confirmBtn) confirmBtn.disabled = false;
             if (valMsg) {
                 if (invalidCount === 0) {
-                    valMsg.innerText = `✅ Toàn bộ ${validCount} dòng dữ liệu đều hợp lệ và sẵn sàng import!`;
+                    valMsg.innerText = expTr_('exp_js_csv_all_valid', '✅ Toàn bộ {valid} dòng dữ liệu đều hợp lệ và sẵn sàng import!', { valid: validCount });
                     valMsg.className = 'text-xs font-semibold text-emerald-700';
                 } else {
-                    valMsg.innerText = `⚠️ Có ${validCount} dòng hợp lệ (sẽ bỏ qua ${invalidCount} dòng lỗi thiếu thông tin SKU/HSD).`;
+                    valMsg.innerText = expTr_('exp_js_csv_partial_valid', '⚠️ Có {valid} dòng hợp lệ (sẽ bỏ qua {invalid} dòng lỗi thiếu thông tin SKU/HSD).', { valid: validCount, invalid: invalidCount });
                     valMsg.className = 'text-xs font-semibold text-amber-700';
                 }
             }
         } else {
             if (confirmBtn) confirmBtn.disabled = true;
             if (valMsg) {
-                valMsg.innerText = `❌ Dữ liệu không hợp lệ. Vui lòng kiểm tra lại cột SKU và Hạn Sử Dụng (YYYY-MM-DD)!`;
+                valMsg.innerText = expTr_('exp_js_csv_all_invalid', '❌ Dữ liệu không hợp lệ. Vui lòng kiểm tra lại cột SKU và Hạn Sử Dụng (YYYY-MM-DD)!');
                 valMsg.className = 'text-xs font-semibold text-rose-600';
             }
         }
@@ -2146,9 +2189,9 @@
         return {
             sku: '',
             name: '',
-            unit: 'Cái',
+            unit: expTr_('exp_js_unit_fallback', 'Cái'),
             supplier: '',
-            category: 'Khác',
+            category: expTr_('exp_js_cat_other', 'Khác'),
             lot: `LOT-${y}${m}-${rand}`,
             branch: defaultBranch || (expiryWarehouseList[0] ? expiryWarehouseList[0].code : ''),
             location: '',
@@ -2182,7 +2225,7 @@
     };
 
     window.clearExpiryBatchGrid = function() {
-        if (!confirm('Bạn có chắc muốn xóa tất cả các dòng trong bảng nhập nhanh?')) return;
+        if (!confirm(expTr_('exp_js_confirm_clear_batch', 'Bạn có chắc muốn xóa tất cả các dòng trong bảng nhập nhanh?'))) return;
         expiryBatchGridRows = [createEmptyBatchRow()];
         renderExpiryBatchGrid();
     };
@@ -2190,6 +2233,14 @@
     window.renderExpiryBatchGrid = function() {
         const tbody = document.getElementById('expiryBatchGridTbody');
         if (!tbody) return;
+
+        const phSku = escapeHtml(expTr_('exp_js_ph_sku', 'Mã SKU...'));
+        const phName = escapeHtml(expTr_('exp_js_ph_name', 'Tên sản phẩm...'));
+        const phUnit = escapeHtml(expTr_('exp_js_ph_unit', 'ĐVT'));
+        const phSupp = escapeHtml(expTr_('exp_js_ph_supp', 'Nhà cung cấp...'));
+        const phLot = escapeHtml(expTr_('exp_js_ph_lot', 'Số lô...'));
+        const phLoc = escapeHtml(expTr_('exp_js_ph_loc', 'Vị trí kệ...'));
+        const ttlDelRow = escapeHtml(expTr_('exp_js_title_del_row', 'Xóa dòng này'));
 
         let html = '';
         expiryBatchGridRows.forEach((row, idx) => {
@@ -2216,7 +2267,7 @@
                         <input type="text" id="batchRowSku-${idx}" value="${escapeHtml(row.sku)}"
                             oninput="handleBatchGridSkuInput(${idx}, this.value)"
                             onkeydown="handleBatchGridKeydown(event, ${idx})"
-                            placeholder="Mã SKU..."
+                            placeholder="${phSku}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold uppercase outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800">
                     </td>
 
@@ -2224,7 +2275,7 @@
                     <td class="p-1.5">
                         <input type="text" id="batchRowName-${idx}" value="${escapeHtml(row.name)}"
                             oninput="updateBatchRowField(${idx}, 'name', this.value)"
-                            placeholder="Tên sản phẩm..."
+                            placeholder="${phName}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-slate-800">
                     </td>
 
@@ -2232,7 +2283,7 @@
                     <td class="p-1.5 text-center">
                         <input type="text" value="${escapeHtml(row.unit)}"
                             oninput="updateBatchRowField(${idx}, 'unit', this.value)"
-                            placeholder="ĐVT"
+                            placeholder="${phUnit}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-1.5 py-1 text-xs text-center font-semibold text-slate-700 outline-none focus:border-slate-800">
                     </td>
 
@@ -2240,7 +2291,7 @@
                     <td class="p-1.5">
                         <input type="text" value="${escapeHtml(row.supplier)}"
                             oninput="updateBatchRowField(${idx}, 'supplier', this.value)"
-                            placeholder="Nhà cung cấp..."
+                            placeholder="${phSupp}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 outline-none focus:border-slate-800">
                     </td>
 
@@ -2248,7 +2299,7 @@
                     <td class="p-1.5">
                         <input type="text" value="${escapeHtml(row.lot)}"
                             oninput="updateBatchRowField(${idx}, 'lot', this.value)"
-                            placeholder="Số lô..."
+                            placeholder="${phLot}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold text-slate-900 outline-none focus:border-slate-800 uppercase">
                     </td>
 
@@ -2264,7 +2315,7 @@
                     <td class="p-1.5">
                         <input type="text" value="${escapeHtml(row.location)}"
                             oninput="updateBatchRowField(${idx}, 'location', this.value)"
-                            placeholder="Vị trí kệ..."
+                            placeholder="${phLoc}"
                             class="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 outline-none focus:border-slate-800">
                     </td>
 
@@ -2308,7 +2359,7 @@
                     <td class="p-1.5 text-center">
                         <button type="button" onclick="removeExpiryBatchGridRow(${idx})"
                             class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer mx-auto"
-                            title="Xóa dòng này">
+                            title="${ttlDelRow}">
                             <i class="fa-solid fa-trash-can text-xs"></i>
                         </button>
                     </td>
@@ -2348,8 +2399,8 @@
                 match = {
                     sku: rawP.i || rawP.sku,
                     name: rawP.v || rawP.e || rawP.name || '',
-                    unit: rawP.u || rawP.unit || 'Cái',
-                    category: rawP.c2 || rawP.category || 'Khác',
+                    unit: rawP.u || rawP.unit || expTr_('exp_js_unit_fallback', 'Cái'),
+                    category: rawP.c2 || rawP.category || expTr_('exp_js_cat_other', 'Khác'),
                     price: Math.round(Number(priceRaw) || 0),
                     supplier: rawP.br || rawP.brand || rawP.supplier || rawP.vendor || ''
                 };
@@ -2409,7 +2460,7 @@
             r.lot = `LOT-${y}${m}-${rand}`;
         });
         renderExpiryBatchGrid();
-        showToast('Đã tự động tạo số lô cho tất cả các dòng!', 'info');
+        showToast(expTr_('exp_js_batch_lots_ok', 'Đã tự động tạo số lô cho tất cả các dòng!'), 'info');
     };
 
     window.applyBatchSharedStore = function(storeCode) {
@@ -2466,20 +2517,20 @@
         );
 
         if (validRows.length === 0) {
-            showToast('Không có dòng sản phẩm nào hợp lệ (cần đủ: SKU, Số lô, HSD, Số lượng > 0 và Kho)!', 'warning');
+            showToast(expTr_('exp_js_batch_no_valid', 'Không có dòng sản phẩm nào hợp lệ (cần đủ: SKU, Số lô, HSD, Số lượng > 0 và Kho)!'), 'warning');
             return;
         }
 
         const token = sessionStorage.getItem('purchaseSession');
         if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
-            showToast('Cần phiên đăng nhập Apps Script hợp lệ để lưu vào Google Sheets.', 'error');
+            showToast(expTr_('exp_js_req_session_save', 'Cần phiên đăng nhập Apps Script hợp lệ để lưu vào Google Sheets.'), 'error');
             return;
         }
 
         const saveBtn = document.getElementById('btnSaveExpiryBatch');
         const finishAction = window.ActionFeedback
             ? window.ActionFeedback.begin(saveBtn, {
-                label: 'Đang lưu ' + validRows.length + ' lô hàng...',
+                label: expTr_('exp_js_saving_batch', 'Đang lưu {count} lô hàng...', { count: validRows.length }),
                 key: 'expiry-save-batch'
             })
             : null;
@@ -2489,18 +2540,34 @@
             .withSuccessHandler(function(res) {
                 if (finishAction) finishAction();
                 if (!res || !res.success) {
-                    showToast(res && res.message || 'Không thể lưu danh sách lô hàng.', 'error');
+                    showToast(res && res.message || expTr_('exp_js_batch_save_fail', 'Không thể lưu danh sách lô hàng.'), 'error');
                     return;
                 }
-                showToast(res.message || `Đã lưu thành công ${validRows.length} lô hàng vào hệ thống FEFO!`, 'success');
+                showToast(res.message || expTr_('exp_js_batch_save_ok', 'Đã lưu thành công {count} lô hàng vào hệ thống FEFO!', { count: validRows.length }), 'success');
                 closeExpiryEntryModal();
                 loadExpiryBatches(false);
             })
             .withFailureHandler(function(err) {
                 if (finishAction) finishAction();
-                showToast('Lỗi lưu danh sách lô hàng: ' + (err.message || err), 'error');
+                showToast(expTr_('exp_js_batch_save_err', 'Lỗi lưu danh sách lô hàng: {error}', { error: (err.message || err) }), 'error');
             })
             .saveFefoBatchList(token, validRows);
     };
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('i18n:changed', function() {
+            const ws = document.getElementById('expiryMainWorkspace');
+            if (ws && !ws.classList.contains('hidden') && ws.style.display !== 'none') {
+                populateExpiryWarehouseDropdowns();
+                populateExpirySupplierDropdown();
+                renderExpiryTable();
+                renderExpiryBatchGrid();
+                updateEntryLivePreview();
+                if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                    i18n.applyTranslations(ws);
+                }
+            }
+        });
+    }
 
 </script>

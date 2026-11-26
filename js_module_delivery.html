@@ -1,5 +1,26 @@
 <!-- JAVASCRIPT MODULE: Delivery Note & Movement Export -->
 <script>
+function delivTr_(key, fallback, params) {
+    if (typeof i18n !== 'undefined' && typeof i18n.t === 'function') {
+        const translated = i18n.t(key, params);
+        if (translated !== key) return translated;
+    }
+    let out = String(fallback != null ? fallback : key);
+    if (params && typeof params === 'object') {
+        Object.keys(params).forEach(k => {
+            out = out.replace(new RegExp('\\{' + k + '\\}', 'g'), String(params[k]));
+        });
+    }
+    return out;
+}
+function delivEscHtml_(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 // --- PHẦN 1: XUẤT MOVEMENT CSV & CẤU HÌNH KHO ---
                 // --- LOGIC XUẤT MOVEMENT CSV (CẬP NHẬT) ---
                 // --- BIẾN TOÀN CỤC ---
@@ -29,16 +50,17 @@
                                 ];
                             reasonList = [
                                 { code: 'NA', label: 'Not Available (NA)' },
-                                { code: 'CO01', label: 'Damaged / Hư hỏng (CO01)' },
-                                { code: 'CO02', label: 'Expired / Hết hạn (CO02)' }
+                                { code: 'CO01', key: 'deliv_js_reason_co01', label: delivTr_('deliv_js_reason_co01', 'Damaged / Hư hỏng (CO01)') },
+                                { code: 'CO02', key: 'deliv_js_reason_co02', label: delivTr_('deliv_js_reason_co02', 'Expired / Hết hạn (CO02)') }
                             ];
                             renderWarehouseOptions();
                             renderReasonOptions();
                             return;
                         }
+                        const loadingOpt = `<option>${delivEscHtml_(delivTr_('deliv_js_loading_opt', 'Đang tải dữ liệu...'))}</option>`;
                         const selectReason = document.getElementById('moveDim7');
-                        selectReason.innerHTML = '<option>Đang tải dữ liệu...</option>';
-                        document.getElementById('moveWarehouse').innerHTML = '<option>Đang tải dữ liệu...</option>';
+                        selectReason.innerHTML = loadingOpt;
+                        document.getElementById('moveWarehouse').innerHTML = loadingOpt;
 
                         google.script.run
                             .withSuccessHandler(data => {
@@ -66,7 +88,7 @@
                     select.innerHTML = '';
 
                     if (!warehouseList || warehouseList.length === 0) {
-                        select.innerHTML = '<option value="">Lỗi: Không có dữ liệu kho</option>';
+                        select.innerHTML = `<option value="">${delivEscHtml_(delivTr_('deliv_js_no_wh_data', 'Lỗi: Không có dữ liệu kho'))}</option>`;
                         return;
                     }
 
@@ -96,7 +118,7 @@
                     select.innerHTML = '';
 
                     if (!reasonList || reasonList.length === 0) {
-                        select.innerHTML = '<option value="NA">Không có dữ liệu</option>';
+                        select.innerHTML = `<option value="NA">${delivEscHtml_(delivTr_('deliv_js_no_data', 'Không có dữ liệu'))}</option>`;
                         document.getElementById('viewReasonCode').innerText = "NA";
                         return;
                     }
@@ -106,7 +128,7 @@
                         // Value là MÃ (CO01) để lấy khi xuất file
                         opt.value = r.code;
                         // Text là TÊN (Damaged) để hiển thị cho dễ chọn
-                        opt.text = r.label;
+                        opt.text = r.key ? delivTr_(r.key, r.label) : r.label;
 
                         // Mặc định chọn Not Available
                         if (String(r.label).includes('Not Available') || r.code === 'NA') {
@@ -233,7 +255,7 @@
                         order = src.find(o => o.id == orderOrIndex || o.orderNumber == orderOrIndex) || null;
                     }
                     if (!order) {
-                        if (typeof showToast === 'function') showToast('Không tìm thấy thông tin đơn hàng để lập phiếu giao hàng.', 'error');
+                        if (typeof showToast === 'function') showToast(delivTr_('deliv_js_order_not_found', 'Không tìm thấy thông tin đơn hàng để lập phiếu giao hàng.'), 'error');
                         return;
                     }
 
@@ -250,7 +272,7 @@
 
                         let price = Number(i.unitPrice || i.price || i.priceWithVat) || 0;
                         let unit = i.unit || 'Pcs';
-                        let nameVn = i.name || i.nameVn || 'Hàng hóa';
+                        let nameVn = i.name || i.nameVn || delivTr_('deliv_js_goods_fallback', 'Hàng hóa');
                         let nameEn = i.nameEn || i.name || '';
 
                         if (productInfo) {
@@ -306,7 +328,7 @@
                             code: item.itemNumber,
                             name: (item.nameEn && item.nameVn && item.nameEn !== item.nameVn)
                                 ? `${item.nameEn} / ${item.nameVn}`
-                                : (item.nameVn || item.nameEn || 'Hàng hóa'),
+                                : (item.nameVn || item.nameEn || delivTr_('deliv_js_goods_fallback', 'Hàng hóa')),
                             unit: item.unit || 'Pcs',
                             qty: item.quantity,
                             price: item.priceWithVat,
@@ -387,9 +409,23 @@
                                 removeElementById('orderDetailModal');
                                 loadTimelineData(); // Load lại timeline để thấy thay đổi
                             } else {
-                                ui.alert("Lỗi: " + res.error);
+                                ui.alert(delivTr_('deliv_js_error_prefix', 'Lỗi: ') + res.error);
                             }
                         }).updateOrderStatus(sessionStorage.getItem('purchaseSession'), payload);
+                    });
+                }
+
+                if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                    window.addEventListener('i18n:changed', function() {
+                        if (Array.isArray(reasonList) && reasonList.length > 0 && document.getElementById('moveDim7')) {
+                            renderReasonOptions();
+                        }
+                        if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                            const modal = document.getElementById('deliveryModal');
+                            if (modal && modal.style && modal.style.display && modal.style.display !== 'none') {
+                                i18n.applyTranslations(modal);
+                            }
+                        }
                     });
                 }
 </script>

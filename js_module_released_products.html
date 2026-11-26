@@ -61,6 +61,7 @@
         // Lắng nghe sự kiện đổi ngôn ngữ toàn cục để render lại table & dropdowns
         window.addEventListener('i18n:changed', function () {
             populateVendorDropdowns();
+            populateStatusDropdown();
             const catSelect = document.getElementById('rpCategoryFilter');
             if (catSelect) {
                 const currentCat = catSelect.value || 'ALL';
@@ -74,6 +75,16 @@
             }
             updateReleasedProductsKpi();
             renderReleasedProductsTable();
+            if (typeof i18n !== 'undefined' && typeof i18n.applyTranslations === 'function') {
+                const dash = document.getElementById('releasedProductsDashboardModal');
+                if (dash && dash.style && dash.style.display !== 'none') i18n.applyTranslations(dash);
+                const edit = document.getElementById('releasedProductEditModal');
+                if (edit && edit.style && edit.style.display !== 'none') i18n.applyTranslations(edit);
+                const det = document.getElementById('releasedProductDetailModal');
+                if (det && det.style && det.style.display !== 'none') i18n.applyTranslations(det);
+                const imp = document.getElementById('rpMasterDataImportModal');
+                if (imp && imp.style && imp.style.display !== 'none') i18n.applyTranslations(imp);
+            }
         });
     }
 
@@ -119,7 +130,7 @@
                         releasedVendorsList = res.data;
                     } else {
                         if (typeof showToast === 'function') {
-                            showToast((res && res.message) || 'Không tải được danh sách nhà cung cấp từ CSDL.', 'warning');
+                            showToast((res && res.message) || rpT('rp_err_load_vendors', 'Không tải được danh sách nhà cung cấp từ CSDL.'), 'warning');
                         }
                         fallbackExtractVendorsFromProducts();
                     }
@@ -128,7 +139,7 @@
                 })
                 .withFailureHandler(function (err) {
                     console.warn('Lỗi tải NCC từ backend:', err);
-                    if (typeof showToast === 'function') showToast('Không tải được danh sách nhà cung cấp: ' + String(err && err.message || err), 'warning');
+                    if (typeof showToast === 'function') showToast(rpT('rp_err_load_vendors_detail', 'Không tải được danh sách nhà cung cấp: {error}', { error: String(err && err.message || err) }), 'warning');
                     fallbackExtractVendorsFromProducts();
                     populateVendorDropdowns();
                     if (typeof callback === 'function') callback();
@@ -143,9 +154,9 @@
 
     function loadReleasedProductCategories() {
         const status = document.getElementById('rpCategoryLoadStatus');
-        if (status) status.innerText = 'Đang tải và đồng bộ danh mục từ Query result...';
+        if (status) status.innerText = rpT('rp_cat_loading', 'Đang tải và đồng bộ danh mục từ Query result...');
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            if (status) status.innerText = 'Không thể tải danh mục khi chạy ở chế độ xem trước.';
+            if (status) status.innerText = rpT('rp_cat_preview_disabled', 'Không thể tải danh mục khi chạy ở chế độ xem trước.');
             return;
         }
 
@@ -153,25 +164,25 @@
         google.script.run
             .withSuccessHandler(function (res) {
                 if (!res || !res.success || !Array.isArray(res.data)) {
-                    if (status) status.innerText = (res && res.message) || 'Không tải được danh mục từ Query result.';
+                    if (status) status.innerText = (res && res.message) || rpT('rp_cat_load_fail', 'Không tải được danh mục từ Query result.');
                     return;
                 }
                 releasedProductCategories = res.data;
-                if (status) status.innerText = res.message || `Đã tải ${res.data.length} danh mục.`;
+                if (status) status.innerText = res.message || rpT('rp_cat_loaded', 'Đã tải {count} danh mục.', { count: res.data.length });
                 populateReleasedProductCategorySelects(rpPendingCategoryValues);
             })
             .withFailureHandler(function (err) {
                 console.error('Lỗi tải danh mục sản phẩm:', err);
-                if (status) status.innerText = 'Lỗi tải danh mục: ' + String(err && err.message || err);
+                if (status) status.innerText = rpT('rp_cat_load_err', 'Lỗi tải danh mục: {error}', { error: String(err && err.message || err) });
             })
             .getReleasedProductCategories(token);
     }
 
     function loadReleasedProductPurchaseUnits() {
         const status = document.getElementById('rpPurchaseUnitLoadStatus');
-        if (status) status.innerText = 'Đang tải Purchase Unit từ Query result...';
+        if (status) status.innerText = rpT('rp_unit_loading', 'Đang tải Purchase Unit từ Query result...');
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            if (status) status.innerText = 'Không thể tải Purchase Unit khi chạy ở chế độ xem trước.';
+            if (status) status.innerText = rpT('rp_unit_preview_disabled', 'Không thể tải Purchase Unit khi chạy ở chế độ xem trước.');
             return;
         }
 
@@ -179,16 +190,16 @@
         google.script.run
             .withSuccessHandler(function (res) {
                 if (!res || !res.success || !Array.isArray(res.data)) {
-                    if (status) status.innerText = (res && res.message) || 'Không tải được Purchase Unit từ Query result.';
+                    if (status) status.innerText = (res && res.message) || rpT('rp_unit_load_fail', 'Không tải được Purchase Unit từ Query result.');
                     return;
                 }
                 releasedProductPurchaseUnits = res.data;
-                if (status) status.innerText = res.message || `Đã tải ${res.data.length} Purchase Unit.`;
+                if (status) status.innerText = res.message || rpT('rp_unit_loaded', 'Đã tải {count} Purchase Unit.', { count: res.data.length });
                 populateReleasedProductPurchaseUnitSelect(rpPendingPurchaseUnit);
             })
             .withFailureHandler(function (err) {
                 console.error('Lỗi tải Purchase Unit:', err);
-                if (status) status.innerText = 'Lỗi tải Purchase Unit: ' + String(err && err.message || err);
+                if (status) status.innerText = rpT('rp_unit_load_err', 'Lỗi tải Purchase Unit: {error}', { error: String(err && err.message || err) });
             })
             .getReleasedProductPurchaseUnits(token);
     }
@@ -197,7 +208,7 @@
         const select = document.getElementById('rpFormPurchaseUnit');
         if (!select) return;
         const requested = value || select.value || '';
-        select.innerHTML = '<option value="">-- Chọn Purchase Unit từ CSDL --</option>' +
+        select.innerHTML = `<option value="">${escapeRpHtml(rpT('rp_opt_select_purchase_unit', '-- Chọn Purchase Unit từ CSDL --'))}</option>` +
             releasedProductPurchaseUnits.filter(unit => unit.isActive !== false).map(function(unit) {
                 return `<option value="${escapeRpHtml(unit.sourceValue)}">${escapeRpHtml(unit.sourceValue)}</option>`;
             }).join('');
@@ -296,7 +307,9 @@
                     category.sourceValue === selectedSourceValue;
             });
 
-            const placeholder = level === 1 ? '-- Chọn Category Level 1 --' : `-- Chọn Category Level ${level} --`;
+            const placeholder = level === 1
+                ? rpT('rp_opt_select_cat1', '-- Chọn Category Level 1 --')
+                : rpT('rp_opt_select_cat_lvl', '-- Chọn Category Level {level} --', { level });
             let optionHtml = `<option value="">${placeholder}</option>` + options.map(function(category) {
                 return `<option value="${escapeRpHtml(category.categoryId)}">${escapeRpHtml(category.sourceValue)}</option>`;
             }).join('');
@@ -616,12 +629,12 @@
 
         const total = releasedProductsList.length;
         let html = `
-            <option value="ALL">🏷️ Tất cả trạng thái (${total.toLocaleString('vi-VN')})</option>
-            <option value="ACTIVE">🟢 Đang kinh doanh - Active (${countActive.toLocaleString('vi-VN')})</option>
-            <option value="INACTIVE">⚪ Ngừng kinh doanh - Inactive (${countInactive.toLocaleString('vi-VN')})</option>
-            <option value="HOLD">🟠 Tạm giữ / Khóa - On Hold (${countHold.toLocaleString('vi-VN')})</option>
-            <option value="CANCEL">🔴 Đã hủy - Canceled (${countCancel.toLocaleString('vi-VN')})</option>
-            <option value="DRAFT">🟡 Bản nháp - Draft (${countDraft.toLocaleString('vi-VN')})</option>
+            <option value="ALL">${escapeRpHtml(rpT('rp_st_opt_all', '🏷️ Tất cả trạng thái ({count})', { count: total.toLocaleString('vi-VN') }))}</option>
+            <option value="ACTIVE">${escapeRpHtml(rpT('rp_st_opt_active', '🟢 Đang kinh doanh - Active ({count})', { count: countActive.toLocaleString('vi-VN') }))}</option>
+            <option value="INACTIVE">${escapeRpHtml(rpT('rp_st_opt_inactive', '⚪ Ngừng kinh doanh - Inactive ({count})', { count: countInactive.toLocaleString('vi-VN') }))}</option>
+            <option value="HOLD">${escapeRpHtml(rpT('rp_st_opt_hold', '🟠 Tạm giữ / Khóa - On Hold ({count})', { count: countHold.toLocaleString('vi-VN') }))}</option>
+            <option value="CANCEL">${escapeRpHtml(rpT('rp_st_opt_cancel', '🔴 Đã hủy - Canceled ({count})', { count: countCancel.toLocaleString('vi-VN') }))}</option>
+            <option value="DRAFT">${escapeRpHtml(rpT('rp_st_opt_draft', '🟡 Bản nháp - Draft ({count})', { count: countDraft.toLocaleString('vi-VN') }))}</option>
         `;
 
         Object.keys(customMap).sort().forEach(key => {
@@ -756,7 +769,7 @@
         }
         if (rangeText) {
             rangeText.innerText = total > 0
-                ? (isAll ? `Tất cả 1 - ${total.toLocaleString('vi-VN')} của ${total.toLocaleString('vi-VN')}` : rpT('rp_pagination_range', '{start} - {end} của {total}', { start: start + 1, end: end, total: total.toLocaleString('vi-VN') }))
+                ? (isAll ? rpT('rp_pagination_all', 'Tất cả 1 - {total} của {total}', { total: total.toLocaleString('vi-VN') }) : rpT('rp_pagination_range', '{start} - {end} của {total}', { start: start + 1, end: end, total: total.toLocaleString('vi-VN') }))
                 : '0 / 0';
         }
 
@@ -782,6 +795,7 @@
         const noneLabel = rpT('rp_shelf_life_none', 'Không');
         const noVendorLabel = rpT('rp_badge_no_vendor', 'Chưa gắn NCC');
         const editTooltip = rpT('rp_btn_edit', 'Sửa cấu hình sản phẩm');
+        const viewDetailTooltip = rpT('rp_btn_view_detail', 'Xem chi tiết toàn bộ cấu hình');
         const dupTooltip = rpT('rp_btn_duplicate', 'Nhân bản cấu hình');
         const toggleTooltip = rpT('rp_btn_toggle_status', 'Đổi trạng thái Active/Inactive');
 
@@ -834,7 +848,7 @@
                     
                     <!-- Mã sản phẩm -->
                     <td class="py-2.5 px-3">
-                        <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1" title="Xem chi tiết toàn bộ cấu hình">
+                        <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1" title="${escapeRpHtml(viewDetailTooltip)}">
                             <span>${escapeRpHtml(p.productId)}</span>
                         </button>
                     </td>
@@ -893,7 +907,7 @@
                     <!-- Thao Tác -->
                     <td class="py-2.5 px-3 text-center">
                         <div class="flex items-center justify-center gap-1">
-                            <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="w-7 h-7 rounded-lg text-emerald-600 hover:bg-emerald-50 flex items-center justify-center transition cursor-pointer" title="Xem chi tiết toàn bộ cấu hình">
+                            <button type="button" onclick="openReleasedProductDetailModal('${escapeRpHtml(p.productId)}')" class="w-7 h-7 rounded-lg text-emerald-600 hover:bg-emerald-50 flex items-center justify-center transition cursor-pointer" title="${escapeRpHtml(viewDetailTooltip)}">
                                 <i class="fa-solid fa-eye text-xs"></i>
                             </button>
                             <button type="button" onclick="openReleasedProductEditModal(false, '${escapeRpHtml(p.productId)}')" class="w-7 h-7 rounded-lg text-indigo-600 hover:bg-indigo-50 flex items-center justify-center transition cursor-pointer" title="${escapeRpHtml(editTooltip)}">
@@ -1090,11 +1104,11 @@
 
         if (selectAllBtn && selectAllBtnText) {
             if (totalFiltered > 0 && selectedCount === totalFiltered) {
-                selectAllBtnText.innerText = 'Bỏ tích tất cả';
+                selectAllBtnText.innerText = rpT('rp_btn_deselect_all', 'Bỏ tích tất cả');
                 if (selectAllBtnIcon) selectAllBtnIcon.className = 'fa-solid fa-square-minus text-rose-600 text-sm';
                 selectAllBtn.className = 'px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs whitespace-nowrap';
             } else {
-                selectAllBtnText.innerText = selectedCount > 0 ? `Tích All (${totalFiltered.toLocaleString('vi-VN')})` : 'Tích All bảng';
+                selectAllBtnText.innerText = selectedCount > 0 ? rpT('rp_btn_select_all_count', 'Tích All ({count})', { count: totalFiltered.toLocaleString('vi-VN') }) : rpT('rp_btn_select_all_table', 'Tích All bảng');
                 if (selectAllBtnIcon) selectAllBtnIcon.className = 'fa-solid fa-square-check text-indigo-600 text-sm';
                 selectAllBtn.className = 'px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs whitespace-nowrap';
             }
@@ -1104,7 +1118,7 @@
             if (selectedCount > 0) {
                 bulkBar.classList.remove('hidden');
                 if (countBadge) countBadge.innerText = selectedCount.toLocaleString('vi-VN');
-                if (countText) countText.innerText = `Đã chọn ${selectedCount.toLocaleString('vi-VN')} / ${totalFiltered.toLocaleString('vi-VN')} sản phẩm`;
+                if (countText) countText.innerText = rpT('rp_selected_count_summary', 'Đã chọn {selected} / {total} sản phẩm', { selected: selectedCount.toLocaleString('vi-VN'), total: totalFiltered.toLocaleString('vi-VN') });
             } else {
                 bulkBar.classList.add('hidden');
             }
@@ -1130,7 +1144,7 @@
      */
     function bulkUpdateReleasedProductStatus(targetStatus) {
         if (rpSelectedProductIds.size === 0) {
-            if (typeof showToast === 'function') showToast('Vui lòng tích chọn ít nhất 1 sản phẩm.', 'warning');
+            if (typeof showToast === 'function') showToast(rpT('rp_err_select_one', 'Vui lòng tích chọn ít nhất 1 sản phẩm.'), 'warning');
             return;
         }
 
@@ -1166,7 +1180,7 @@
         }
 
         if (typeof showToast === 'function') {
-            showToast(`Đã cập nhật trạng thái ${normStatus} cho ${count} sản phẩm được chọn!`, 'success');
+            showToast(rpT('rp_msg_bulk_status_updated', 'Đã cập nhật trạng thái {status} cho {count} sản phẩm được chọn!', { status: normStatus, count }), 'success');
         }
 
         updateReleasedProductsKpi();
@@ -1183,12 +1197,28 @@
             : rpFilteredProducts;
 
         if (!targetList || targetList.length === 0) {
-            if (typeof showToast === 'function') showToast('Không có dữ liệu để xuất file.', 'warning');
+            if (typeof showToast === 'function') showToast(rpT('rp_no_data_export', 'Không có dữ liệu để xuất file.'), 'warning');
             return;
         }
 
+        const csvHdr = (k, d) => `"${String(rpT(k, d)).replace(/"/g, '""')}"`;
         let csvContent = '\uFEFF';
-        csvContent += '"STT","Mã Sản Phẩm","Mã Vạch Barcode","Tên Sản Phẩm (VN)","Tên Tiếng Anh","ĐVT","Nhà Cung Cấp","Mã NCC","Ngành Hàng","Giá Bán HN","Giá Bán HCM","Thuế VAT","Hạn Sử Dụng (Ngày)","Trạng Thái"\n';
+        csvContent += [
+            csvHdr('rp_csv_h_no', 'STT'),
+            csvHdr('rp_csv_h_id', 'Mã Sản Phẩm'),
+            csvHdr('rp_csv_h_barcode', 'Mã Vạch Barcode'),
+            csvHdr('rp_csv_h_name_vn', 'Tên Sản Phẩm (VN)'),
+            csvHdr('rp_csv_h_name_en', 'Tên Tiếng Anh'),
+            csvHdr('rp_csv_h_unit', 'ĐVT'),
+            csvHdr('rp_csv_h_vendor', 'Nhà Cung Cấp'),
+            csvHdr('rp_csv_h_vid', 'Mã NCC'),
+            csvHdr('rp_csv_h_cat', 'Ngành Hàng'),
+            csvHdr('rp_csv_h_price_hn', 'Giá Bán HN'),
+            csvHdr('rp_csv_h_price_hcm', 'Giá Bán HCM'),
+            csvHdr('rp_csv_h_vat', 'Thuế VAT'),
+            csvHdr('rp_csv_h_shelf', 'Hạn Sử Dụng (Ngày)'),
+            csvHdr('rp_csv_h_status', 'Trạng Thái')
+        ].join(',') + '\n';
 
         targetList.forEach((p, idx) => {
             const row = [
@@ -1221,7 +1251,7 @@
         URL.revokeObjectURL(url);
 
         if (typeof showToast === 'function') {
-            showToast(`Đã xuất ${targetList.length} sản phẩm ra file CSV thành công!`, 'success');
+            showToast(rpT('rp_msg_exported_csv', 'Đã xuất {count} sản phẩm ra file CSV thành công!', { count: targetList.length }), 'success');
         }
     }
 
@@ -1246,7 +1276,7 @@
             modalBox.style.setProperty('border-radius', '0', 'important');
             modalBox.style.setProperty('margin', '0', 'important');
             if (icon) icon.className = 'fa-solid fa-compress text-slate-600 text-sm';
-            if (text) text.innerText = 'Thu nhỏ';
+            if (text) text.innerText = rpT('rp_btn_minimize', 'Thu nhỏ');
         } else {
             modalBox.style.setProperty('width', '96vw', 'important');
             modalBox.style.setProperty('height', '94vh', 'important');
@@ -1255,7 +1285,7 @@
             modalBox.style.setProperty('border-radius', '1rem', 'important');
             modalBox.style.setProperty('margin', 'auto', 'important');
             if (icon) icon.className = 'fa-solid fa-expand text-slate-600 text-sm';
-            if (text) text.innerText = 'Toàn màn hình';
+            if (text) text.innerText = rpT('rp_btn_fullscreen', 'Toàn màn hình');
         }
     }
 
@@ -1286,13 +1316,13 @@
         setT('rpDetailOrigin', p.origin || 'Việt Nam');
         setT('rpDetailCategory', `${p.category2 || '---'}${p.category3 ? ' / ' + p.category3 : ''}`);
 
-        setT('rpDetailVendorName', p.vendorName || 'Chưa gắn NCC');
+        setT('rpDetailVendorName', p.vendorName || rpT('rp_badge_no_vendor', 'Chưa gắn NCC'));
         setT('rpDetailVendorId', p.vendorId || '---');
         setT('rpDetailVendorGroup', p.vendorGroup || '---');
         setT('rpDetailPurchaseUnitConversion', `1 ${p.purchaseUnit || p.unit || 'PCS'} = ${p.conversionFactor || 1} ${p.unit || 'PCS'}`);
         setT('rpDetailPaymentTerms', p.paymentTerms || 'COD');
         setT('rpDetailMoq', String(p.moq || 1));
-        setT('rpDetailLeadTime', `${p.leadTimeDays || 7} ngày`);
+        setT('rpDetailLeadTime', rpT('rp_det_days_val', '{days} ngày', { days: p.leadTimeDays || 7 }));
         setT('rpDetailCostPrice', `${(p.costPrice || 0).toLocaleString('vi-VN')} đ (${p.purchaseCurrency || 'VND'})`);
 
         setT('rpDetailPriceHN', `${(p.priceHN || 0).toLocaleString('vi-VN')} đ`);
@@ -1302,18 +1332,18 @@
         setT('rpDetailPriceHCMEx', `${pExHcm.toLocaleString('vi-VN')} đ`);
         setT('rpDetailVat', p.vat || 'VATIT8');
 
-        setT('rpDetailVasStock', `TK ${p.vasAccountStock || '1561'} - Hàng hóa`);
-        setT('rpDetailVasCogs', `TK ${p.vasAccountCogs || '632'} - Giá vốn`);
-        setT('rpDetailVasRevenue', `TK ${p.vasAccountRevenue || '5111'} - Doanh thu`);
+        setT('rpDetailVasStock', rpT('rp_det_vas_stock', 'TK {acc} - Hàng hóa', { acc: p.vasAccountStock || '1561' }));
+        setT('rpDetailVasCogs', rpT('rp_det_vas_cogs', 'TK {acc} - Giá vốn', { acc: p.vasAccountCogs || '632' }));
+        setT('rpDetailVasRevenue', rpT('rp_det_vas_rev', 'TK {acc} - Doanh thu', { acc: p.vasAccountRevenue || '5111' }));
 
-        setT('rpDetailShelfLife', p.shelfLife > 0 ? `${p.shelfLife} ngày` : 'Không quản lý date');
-        setT('rpDetailGuaranteeDate', `${p.guaranteeShelfLife || 60} ngày`);
+        setT('rpDetailShelfLife', p.shelfLife > 0 ? rpT('rp_det_days_val', '{days} ngày', { days: p.shelfLife }) : rpT('rp_det_no_expiry', 'Không quản lý date'));
+        setT('rpDetailGuaranteeDate', rpT('rp_det_days_val', '{days} ngày', { days: p.guaranteeShelfLife || 60 }));
         setT('rpDetailStockLimits', `Min: ${p.minStock || 0} - Max: ${p.maxStock || 100}`);
-        setT('rpDetailBinLocation', p.binLocation || 'Chưa định vị');
-        setT('rpDetailStorageCondition', p.storageCondition || 'Thường (Khô ráo)');
-        setT('rpDetailTrackBatchExpiry', (p.trackBatchExpiry || p.shelfLife > 0) ? '🟢 Có kiểm soát FEFO' : '⚪ Không');
+        setT('rpDetailBinLocation', p.binLocation || rpT('rp_det_no_bin', 'Chưa định vị'));
+        setT('rpDetailStorageCondition', p.storageCondition || rpT('rp_det_storage_normal', 'Thường (Khô ráo)'));
+        setT('rpDetailTrackBatchExpiry', (p.trackBatchExpiry || p.shelfLife > 0) ? rpT('rp_det_fefo_yes', '🟢 Có kiểm soát FEFO') : rpT('rp_det_fefo_no', '⚪ Không'));
         setT('rpDetailNetWeight', `${p.netWeight || 0} g`);
-        setT('rpDetailNotes', p.notes || 'Không có ghi chú');
+        setT('rpDetailNotes', p.notes || rpT('rp_det_no_notes', 'Không có ghi chú'));
 
         const statusBadgeEl = document.getElementById('rpDetailStatusBadge');
         if (statusBadgeEl) {
@@ -1451,7 +1481,7 @@
             // Sửa sản phẩm hiện có
             const found = releasedProductsList.find(p => String(p.productId).toUpperCase() === String(productId).toUpperCase());
             if (!found) {
-                if (typeof showToast === 'function') showToast(`Không tìm thấy cấu hình sản phẩm "${productId}".`, 'error');
+                if (typeof showToast === 'function') showToast(rpT('rp_err_not_found', 'Không tìm thấy cấu hình sản phẩm "{id}".', { id: productId }), 'error');
                 return;
             }
             rpCurrentEditingProduct = found;
@@ -1934,7 +1964,7 @@
             sumCodes.innerText = pid ? `${pid} / ${barcode || '---'}` : '---';
         }
         if (codeBadge) {
-            codeBadge.innerText = pid || (rpIsNewMode ? 'SP-NEW' : 'CHƯA ĐẶT');
+            codeBadge.innerText = pid || (rpIsNewMode ? 'SP-NEW' : rpT('rp_badge_unset', 'CHƯA ĐẶT'));
         }
     }
 
@@ -1994,13 +2024,13 @@
             : resolvedCategoryIds;
         const isAppsScript = typeof google !== 'undefined' && google.script && google.script.run;
         if (isAppsScript && !releasedProductCategories.length && !preservesUnresolvedSavedCategories) {
-            if (typeof showToast === 'function') showToast('Chưa tải được danh mục từ Query result. Vui lòng tải lại trước khi lưu.', 'error');
+            if (typeof showToast === 'function') showToast(rpT('rp_err_cat_not_loaded', 'Chưa tải được danh mục từ Query result. Vui lòng tải lại trước khi lưu.'), 'error');
             switchReleasedProductTab(1);
             return;
         }
         if (isAppsScript && (!categoryLevels[0] || !categoryLevels[1] ||
             (!preservesUnresolvedSavedCategories && (!categoryIds[0] || !categoryIds[1])))) {
-            if (typeof showToast === 'function') showToast('Vui lòng chọn Category Level 1 và Level 2.', 'error');
+            if (typeof showToast === 'function') showToast(rpT('rp_err_cat_1_2_req', 'Vui lòng chọn Category Level 1 và Level 2.'), 'error');
             switchReleasedProductTab(1);
             document.getElementById(!categoryLevels[0] ? 'rpFormCategory1' : 'rpFormCategory2').focus();
             return;
@@ -2009,7 +2039,7 @@
         if (isAppsScript && !releasedProductPurchaseUnits.some(unit =>
             unit.isActive !== false && unit.sourceValue === selectedPurchaseUnit
         )) {
-            if (typeof showToast === 'function') showToast('Vui lòng chọn Purchase Unit đang hoạt động từ danh sách CSDL.', 'error');
+            if (typeof showToast === 'function') showToast(rpT('rp_err_purchase_unit_req', 'Vui lòng chọn Purchase Unit đang hoạt động từ danh sách CSDL.'), 'error');
             switchReleasedProductTab(2);
             document.getElementById('rpFormPurchaseUnit').focus();
             return;
@@ -2447,8 +2477,8 @@
         }
         if (!regions.length) {
             regions = [
-                { code: 'ZONE_1', name: 'Vùng giá 1 (Zone 1)' },
-                { code: 'ZONE_2', name: 'Vùng giá 2 (Zone 2)' }
+                { code: 'ZONE_1', name: rpT('rp_zone1', 'Vùng giá 1 (Zone 1)') },
+                { code: 'ZONE_2', name: rpT('rp_zone2', 'Vùng giá 2 (Zone 2)') }
             ];
         }
         const usedPrefixes = new Set();
@@ -2517,35 +2547,40 @@
         const sourceHeaders = Array.isArray(headersList) && headersList.length
             ? headersList
             : MASTER_DATA_TEMPLATE_HEADERS;
+        const optLabel = rpT('rp_tpl_req_opt', 'Tùy chọn');
+        const reqLabel = rpT('rp_tpl_req_req', 'Bắt buộc');
+        const recLabel = rpT('rp_tpl_req_rec', 'Khuyến nghị');
+        const allIndLabel = rpT('rp_tpl_all_ind', 'Tất cả ngành');
+        const xpGrpLabel = rpT('rp_tpl_xp_grp', 'Chuẩn XP FO (Query result)');
         return sourceHeaders.map(function (header) {
             const ext = MASTER_DATA_EXTENSION_META[header];
             if (ext) {
                 return {
                     header: header,
-                    group: ext.group,
-                    required: 'Tùy chọn',
-                    industry: ext.industry,
+                    group: rpT('rp_tpl_ext_g_' + header.toLowerCase().replace(/[^a-z0-9]+/g, '_'), ext.group),
+                    required: optLabel,
+                    industry: rpT('rp_tpl_ext_i_' + header.toLowerCase().replace(/[^a-z0-9]+/g, '_'), ext.industry),
                     example: ext.example,
-                    note: ext.note
+                    note: rpT('rp_tpl_ext_n_' + header.toLowerCase().replace(/[^a-z0-9]+/g, '_'), ext.note)
                 };
             }
             const lower = String(header || '').toLowerCase();
             const isZonePriceCol = lower.endsWith(' sales price');
             const required = (header === 'Product ID' || header === 'Product Name' || header === 'Inventory Unit Id')
-                ? 'Bắt buộc'
+                ? reqLabel
                 : ((header === 'Product Barcode' || isZonePriceCol || header === 'Purchasing Status')
-                    ? 'Khuyến nghị'
-                    : 'Tùy chọn');
+                    ? recLabel
+                    : optLabel);
             const example = header === 'Data System Name'
                 ? 'XP FO'
                 : (header === 'Product ID' ? 'SP-SAMPLE-001' : (header === 'Purchasing Status' ? 'Active' : ''));
             return {
                 header: header,
-                group: 'Chuẩn XP FO (Query result)',
+                group: xpGrpLabel,
                 required: required,
-                industry: 'Tất cả ngành',
+                industry: allIndLabel,
                 example: example,
-                note: 'Cột chuẩn XP FO / Query result: ' + header
+                note: rpT('rp_tpl_xp_note', 'Cột chuẩn XP FO / Query result: {header}', { header })
             };
         });
     }
@@ -2774,7 +2809,7 @@
 
     function buildMasterDataTemplateWorkbook(includeSamples) {
         if (typeof XLSX === 'undefined' || !XLSX.utils) {
-            throw new Error('Thư viện SheetJS (XLSX) chưa sẵn sàng.');
+            throw new Error(rpT('rp_err_xlsx_not_ready', 'Thư viện SheetJS (XLSX) chưa sẵn sàng.'));
         }
         const activeZones = getActiveMasterDataPriceZones();
         const activeHeaders = getActiveMasterDataTemplateHeaders().map(sanitizeMasterDataExcelHeader);
@@ -2791,7 +2826,15 @@
         });
 
         const aoaGuide = [
-            ['STT', 'Tên Cột (Header)', 'Nhóm', 'Bắt Buộc', 'Ngành Áp Dụng', 'Giá Trị Mẫu', 'Mô Tả Nghiệp Vụ']
+            [
+                rpT('rp_csv_h_no', 'STT'),
+                rpT('rp_tpl_g_header', 'Tên Cột (Header)'),
+                rpT('rp_tpl_g_group', 'Nhóm'),
+                rpT('rp_tpl_g_req', 'Bắt Buộc'),
+                rpT('rp_tpl_g_ind', 'Ngành Áp Dụng'),
+                rpT('rp_tpl_g_ex', 'Giá Trị Mẫu'),
+                rpT('rp_tpl_g_desc', 'Mô Tả Nghiệp Vụ')
+            ]
         ];
         buildMasterDataTemplateSpec(activeHeaders).forEach(function (col, idx) {
             aoaGuide.push([
@@ -2849,12 +2892,12 @@
             const filename = `xPods_ERP_MasterData_Template_${todayKey}.xlsx`;
             XLSX.writeFile(wb, filename);
             if (typeof showToast === 'function') {
-                showToast(`Đã tải file Template Master Data ${colCount} cột (.xlsx). Hãy điền sản phẩm vào sheet "Export" và import lại.`, 'success');
+                showToast(rpT('rp_msg_tpl_xlsx_ok', 'Đã tải file Template Master Data {count} cột (.xlsx). Hãy điền sản phẩm vào sheet "Export" và import lại.', { count: colCount }), 'success');
             }
             return true;
         } catch (err) {
             if (typeof showToast === 'function') {
-                showToast('Lỗi tạo file Excel template: ' + err.message, 'error');
+                showToast(rpT('rp_err_tpl_xlsx', 'Lỗi tạo file Excel template: {error}', { error: err.message }), 'error');
             }
             return false;
         }
@@ -2886,7 +2929,7 @@
         a.click();
         document.body.removeChild(a);
         if (typeof showToast === 'function') {
-            showToast(`Đã tải Template Master Data ${activeHeaders.length} cột (.csv).`, 'success');
+            showToast(rpT('rp_msg_tpl_csv_ok', 'Đã tải Template Master Data {count} cột (.csv).', { count: activeHeaders.length }), 'success');
         }
         return true;
     }
@@ -2899,7 +2942,7 @@
         return Promise.resolve(ensureLoaded).then(function () {
             const modal = document.getElementById('rpMasterDataImportModal');
             if (!modal) {
-                if (typeof showToast === 'function') showToast('Không tìm thấy giao diện Template/Import Master Data.', 'error');
+                if (typeof showToast === 'function') showToast(rpT('rp_err_tpl_modal_missing', 'Không tìm thấy giao diện Template/Import Master Data.'), 'error');
                 return false;
             }
             modal.style.display = 'flex';
@@ -2946,12 +2989,12 @@
         setText('rpImportStatValid', '0');
         setText('rpImportStatErrors', '0');
         setText('rpImportStatCols', '0');
-        setText('rpImportFileStatusText', message || 'Chưa chọn file.');
+        setText('rpImportFileStatusText', message || rpT('rp_imp_no_file', 'Chưa chọn file.'));
         const btn = document.getElementById('rpBtnExecuteMasterImport');
         if (btn) btn.disabled = true;
         const tbody = document.getElementById('rpImportPreviewBody');
         if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-400">${escapeRpHtml(message || 'Vui lòng chọn file .xlsx / .xls / .csv để xem trước.')}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-400">${escapeRpHtml(message || rpT('rp_imp_preview_placeholder', 'Vui lòng chọn file .xlsx / .xls / .csv để xem trước.'))}</td></tr>`;
         }
     }
 
@@ -2960,26 +3003,26 @@
         const resBox = document.getElementById('rpImportResultBox');
         if (resBox) resBox.classList.add('hidden');
         if (!file) {
-            resetMasterImportPreview('Chưa chọn file.');
+            resetMasterImportPreview(rpT('rp_imp_no_file', 'Chưa chọn file.'));
             return;
         }
         if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
-            resetMasterImportPreview('Định dạng không hỗ trợ. Vui lòng chọn .xlsx, .xls hoặc .csv.');
-            if (typeof showToast === 'function') showToast('Vui lòng chọn file .xlsx, .xls hoặc .csv.', 'error');
+            resetMasterImportPreview(rpT('rp_imp_bad_ext', 'Định dạng không hỗ trợ. Vui lòng chọn .xlsx, .xls hoặc .csv.'));
+            if (typeof showToast === 'function') showToast(rpT('rp_imp_choose_ext', 'Vui lòng chọn file .xlsx, .xls hoặc .csv.'), 'error');
             return;
         }
         if (typeof XLSX === 'undefined') {
-            resetMasterImportPreview('Chưa tải được thư viện SheetJS (XLSX).');
-            if (typeof showToast === 'function') showToast('Thư viện đọc Excel chưa sẵn sàng.', 'error');
+            resetMasterImportPreview(rpT('rp_imp_xlsx_missing', 'Chưa tải được thư viện SheetJS (XLSX).'));
+            if (typeof showToast === 'function') showToast(rpT('rp_imp_excel_not_ready', 'Thư viện đọc Excel chưa sẵn sàng.'), 'error');
             return;
         }
 
         const statusEl = document.getElementById('rpImportFileStatusText');
-        if (statusEl) statusEl.innerText = 'Đang đọc file ' + file.name + '...';
+        if (statusEl) statusEl.innerText = rpT('rp_imp_reading', 'Đang đọc file {name}...', { name: file.name });
 
         const reader = new FileReader();
         reader.onerror = function () {
-            resetMasterImportPreview('Không thể đọc file đã chọn.');
+            resetMasterImportPreview(rpT('rp_imp_read_fail', 'Không thể đọc file đã chọn.'));
         };
         reader.onload = function (evt) {
             try {
@@ -2997,10 +3040,10 @@
                 }) || wb.SheetNames[0];
 
                 const ws = targetSheetName ? wb.Sheets[targetSheetName] : null;
-                if (!ws) throw new Error('Không tìm thấy sheet dữ liệu trong file.');
+                if (!ws) throw new Error(rpT('rp_imp_err_no_sheet', 'Không tìm thấy sheet dữ liệu trong file.'));
 
                 const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
-                if (!aoa.length) throw new Error('File rỗng, không có dòng tiêu đề.');
+                if (!aoa.length) throw new Error(rpT('rp_imp_err_empty_file', 'File rỗng, không có dòng tiêu đề.'));
 
                 const headers = aoa[0].map(function (h) { return sanitizeMasterDataExcelHeader(h); });
                 const colMap = Object.create(null);
@@ -3008,7 +3051,7 @@
                     const k = normMasterImportHeader(h);
                     if (!k) return;
                     if (Object.prototype.hasOwnProperty.call(colMap, k)) {
-                        throw new Error('Cột tiêu đề bị trùng trong file: ' + h);
+                        throw new Error(rpT('rp_imp_err_dup_col', 'Cột tiêu đề bị trùng trong file: {col}', { col: h }));
                     }
                     colMap[k] = idx;
                 });
@@ -3029,20 +3072,21 @@
 
                 const z1HeaderEl = document.getElementById('rpImportPreviewPriceZ1Header');
                 const z2HeaderEl = document.getElementById('rpImportPreviewPriceZ2Header');
+                const pricePrefix = rpT('rp_imp_price_prefix', 'Giá ');
                 if (z1HeaderEl && pZ1ColIdx >= 0) {
-                    z1HeaderEl.innerText = 'Giá ' + String(headers[pZ1ColIdx] || 'Zone 1').replace(/\s+Sales\s+Price$/i, '');
+                    z1HeaderEl.innerText = pricePrefix + String(headers[pZ1ColIdx] || 'Zone 1').replace(/\s+Sales\s+Price$/i, '');
                 }
                 if (z2HeaderEl && pZ2ColIdx >= 0) {
-                    z2HeaderEl.innerText = 'Giá ' + String(headers[pZ2ColIdx] || 'Zone 2').replace(/\s+Sales\s+Price$/i, '');
+                    z2HeaderEl.innerText = pricePrefix + String(headers[pZ2ColIdx] || 'Zone 2').replace(/\s+Sales\s+Price$/i, '');
                 }
 
                 const idIdx = Object.prototype.hasOwnProperty.call(colMap, 'product id') ? colMap['product id'] : -1;
-                if (idIdx < 0) throw new Error('Thiếu cột bắt buộc "Product ID" ở dòng tiêu đề.');
+                if (idIdx < 0) throw new Error(rpT('rp_imp_err_no_pid_col', 'Thiếu cột bắt buộc "Product ID" ở dòng tiêu đề.'));
 
                 const dataRows = aoa.slice(1).filter(function (row) {
                     return Array.isArray(row) && row.some(function (cell) { return cell !== '' && cell !== null && cell !== undefined; });
                 });
-                if (!dataRows.length) throw new Error('File chưa có dòng dữ liệu sản phẩm nào.');
+                if (!dataRows.length) throw new Error(rpT('rp_imp_err_no_rows', 'File chưa có dòng dữ liệu sản phẩm nào.'));
 
                 const seenIds = new Set();
                 let errorCount = 0;
@@ -3062,8 +3106,8 @@
                     const st = String(colMap['purchasing status'] >= 0 ? row[colMap['purchasing status']] : 'Active').trim() || 'Active';
 
                     let rowErr = '';
-                    if (!pid) rowErr = 'Thiếu Product ID';
-                    else if (seenIds.has(pid.toLowerCase())) rowErr = 'Trùng Product ID trong file';
+                    if (!pid) rowErr = rpT('rp_imp_err_miss_pid', 'Thiếu Product ID');
+                    else if (seenIds.has(pid.toLowerCase())) rowErr = rpT('rp_imp_err_dup_pid', 'Trùng Product ID trong file');
                     if (pid) seenIds.add(pid.toLowerCase());
 
                     if (rowErr) {
@@ -3085,7 +3129,7 @@
                 document.getElementById('rpImportStatErrors').innerText = String(errorCount);
                 document.getElementById('rpImportStatCols').innerText = String(Object.keys(colMap).length);
                 if (statusEl) {
-                    statusEl.innerText = `Sheet "${targetSheetName}" • ${dataRows.length} dòng (${validRows.length} hợp lệ)`;
+                    statusEl.innerText = rpT('rp_imp_status_sheet', 'Sheet "{sheet}" • {total} dòng ({valid} hợp lệ)', { sheet: targetSheetName, total: dataRows.length, valid: validRows.length });
                 }
 
                 const tbody = document.getElementById('rpImportPreviewBody');
@@ -3112,7 +3156,7 @@
                     const btn = document.getElementById('rpBtnExecuteMasterImport');
                     if (btn) btn.disabled = true;
                     if (typeof showToast === 'function') {
-                        showToast(`File có ${errorCount} dòng lỗi / trùng Product ID. Vui lòng sửa trước khi import.`, 'warning');
+                        showToast(rpT('rp_imp_warn_err_rows', 'File có {count} dòng lỗi / trùng Product ID. Vui lòng sửa trước khi import.', { count: errorCount }), 'warning');
                     }
                     return;
                 }
@@ -3125,8 +3169,8 @@
                 const btn = document.getElementById('rpBtnExecuteMasterImport');
                 if (btn) btn.disabled = false;
             } catch (err) {
-                resetMasterImportPreview('Lỗi đọc file: ' + err.message);
-                if (typeof showToast === 'function') showToast('Lỗi đọc file Master Data: ' + err.message, 'error');
+                resetMasterImportPreview(rpT('rp_imp_err_read', 'Lỗi đọc file: {error}', { error: err.message }));
+                if (typeof showToast === 'function') showToast(rpT('rp_imp_err_read_toast', 'Lỗi đọc file Master Data: {error}', { error: err.message }), 'error');
             }
         };
         reader.readAsArrayBuffer(file);
@@ -3134,12 +3178,12 @@
 
     function executeMasterDataTemplateImport() {
         if (!pendingMasterTemplateImport || !pendingMasterTemplateImport.rows.length) {
-            if (typeof showToast === 'function') showToast('Vui lòng chọn file Master Data hợp lệ trước.', 'warning');
+            if (typeof showToast === 'function') showToast(rpT('rp_imp_warn_choose_valid', 'Vui lòng chọn file Master Data hợp lệ trước.'), 'warning');
             return;
         }
         if (typeof google === 'undefined' || !google.script || !google.script.run ||
             typeof google.script.run.importMasterDataTemplateRows !== 'function') {
-            if (typeof showToast === 'function') showToast('Chức năng Import cần kết nối backend ứng dụng.', 'error');
+            if (typeof showToast === 'function') showToast(rpT('rp_imp_err_no_backend', 'Chức năng Import cần kết nối backend ứng dụng.'), 'error');
             return;
         }
 
@@ -3172,12 +3216,17 @@
             if (chunkIndex >= chunks.length) {
                 if (progBar) progBar.style.width = '100%';
                 if (progPct) progPct.innerText = '100%';
-                if (progText) progText.innerText = 'Import hoàn tất!';
-                const msg = `Hoàn tất import ${rows.length} dòng: thêm mới ${totals.added} SP, cập nhật ${totals.updated} SP, bỏ qua ${totals.skipped + totals.unchanged} SP` +
-                    (totals.addedCols ? ` (đã mở rộng ${totals.addedCols} cột mới)` : '') + '.';
+                if (progText) progText.innerText = rpT('rp_imp_done_text', 'Import hoàn tất!');
+                const msg = rpT('rp_imp_done_summary', 'Hoàn tất import {total} dòng: thêm mới {added} SP, cập nhật {updated} SP, bỏ qua {skipped} SP{colsNote}.', {
+                    total: rows.length,
+                    added: totals.added,
+                    updated: totals.updated,
+                    skipped: totals.skipped + totals.unchanged,
+                    colsNote: totals.addedCols ? rpT('rp_imp_done_cols', ' (đã mở rộng {count} cột mới)', { count: totals.addedCols }) : ''
+                });
                 if (resBox) {
                     resBox.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold';
-                    resBox.innerText = msg + (totals.warnings.length ? ('\nCảnh báo: ' + totals.warnings.slice(0, 5).join('; ')) : '');
+                    resBox.innerText = msg + (totals.warnings.length ? (rpT('rp_imp_warn_prefix', '\nCảnh báo: ') + totals.warnings.slice(0, 5).join('; ')) : '');
                     resBox.classList.remove('hidden');
                 }
                 if (typeof showToast === 'function') showToast(msg, 'success');
@@ -3192,12 +3241,12 @@
             const pct = Math.round((chunkIndex / chunks.length) * 100);
             if (progBar) progBar.style.width = `${pct}%`;
             if (progPct) progPct.innerText = `${pct}%`;
-            if (progText) progText.innerText = `Đang ghi lô ${chunkIndex + 1}/${chunks.length}...`;
+            if (progText) progText.innerText = rpT('rp_imp_writing_chunk', 'Đang ghi lô {idx}/{total}...', { idx: chunkIndex + 1, total: chunks.length });
 
             google.script.run
                 .withSuccessHandler(function (res) {
                     if (!res || !res.success) {
-                        const errMsg = (res && res.message) || 'Import thất bại.';
+                        const errMsg = (res && res.message) || rpT('rp_imp_failed', 'Import thất bại.');
                         if (resBox) {
                             resBox.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold';
                             resBox.innerText = errMsg;
@@ -3219,7 +3268,7 @@
                     runNextChunk();
                 })
                 .withFailureHandler(function (err) {
-                    const errMsg = 'Lỗi kết nối khi import: ' + ((err && err.message) || err);
+                    const errMsg = rpT('rp_imp_conn_err', 'Lỗi kết nối khi import: {error}', { error: ((err && err.message) || err) });
                     if (resBox) {
                         resBox.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold';
                         resBox.innerText = errMsg;
