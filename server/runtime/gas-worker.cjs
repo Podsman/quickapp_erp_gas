@@ -1331,12 +1331,25 @@ function loadGasCodebase() {
         var rawCountry = String(company.country || 'VN').trim().toUpperCase();
         var country = (rawCountry === 'VIETNAM' || !rawCountry) ? 'VN' : rawCountry;
         var isVietnam = (country === 'VN');
+        var isAustralia = (country === 'AU');
         var resolvedAccStandard = isVietnam
           ? String(company.accStandard || 'TT200').trim()
-          : String(company.accStandard || '').trim();
+          : (isAustralia ? String(company.accStandard || 'AASB').trim() : String(company.accStandard || '').trim());
         var resolvedVatRate = isVietnam
           ? (company.vatRate !== undefined && company.vatRate !== null && String(company.vatRate).trim() !== '' ? String(company.vatRate).trim() : '8')
-          : String(company.vatRate !== undefined && company.vatRate !== null ? company.vatRate : '').trim();
+          : (isAustralia
+              ? (company.vatRate !== undefined && company.vatRate !== null && String(company.vatRate).trim() !== '' ? String(company.vatRate).trim() : (company.isGstRegistered === false ? '0' : '10'))
+              : String(company.vatRate !== undefined && company.vatRate !== null ? company.vatRate : '').trim());
+        var resolvedFuncCurrency = isVietnam
+          ? String(company.functionalCurrency || 'VND').trim()
+          : (isAustralia ? String(company.functionalCurrency || 'AUD').trim() : String(company.functionalCurrency || '').trim());
+        var resolvedRepCurrency = isVietnam
+          ? String(company.reportingCurrency || 'USD').trim()
+          : (isAustralia ? String(company.reportingCurrency || 'AUD').trim() : String(company.reportingCurrency || '').trim());
+        var resolvedFxSource = isVietnam
+          ? String(company.fxSource || 'VIETCOMBANK').trim()
+          : (isAustralia ? String(company.fxSource || 'FRANKFURTER').trim() : String(company.fxSource || '').trim());
+        var cleanAuAbn = isAustralia ? String(company.taxCode || '').replace(/\D/g, '') : '';
 
         var sysPayload = {
           country: country,
@@ -1346,6 +1359,7 @@ function loadGasCodebase() {
           brandLogoDataUrl: String(company.brandLogoDataUrl || '').trim(),
           businessIndustry: String(company.businessIndustry || 'all_erp_dynamic').trim(),
           taxCode: String(company.taxCode || '').trim(),
+          acn: String(company.acn || '').trim(),
           address: String(company.address || '').trim(),
           phone: String(company.phone || '').trim(),
           email: ownerEmail,
@@ -1354,15 +1368,23 @@ function loadGasCodebase() {
           invMethod: String(company.invMethod || 'FIFO').trim(),
           vatRate: resolvedVatRate,
           fiscalYear: String(company.fiscalYear || '').trim(),
+          fiscalYearStartMonth: String(company.fiscalYearStartMonth || (isAustralia ? '7' : '1')).trim(),
+          isGstRegistered: isAustralia ? String(company.isGstRegistered !== false) : '',
+          accountingBasis: isAustralia ? String(company.accountingBasis || 'ACCRUAL').trim().toUpperCase() : '',
+          reportingFrequency: isAustralia ? String(company.reportingFrequency || 'QUARTERLY').trim().toUpperCase() : '',
+          basMethod: isAustralia ? String(company.basMethod || 'SIMPLER').trim().toUpperCase() : '',
+          peppolParticipantId: isAustralia ? String(company.peppolParticipantId || (cleanAuAbn ? ('0151:' + cleanAuAbn) : '')).trim() : '',
+          peppolApProvider: isAustralia ? String(company.peppolApProvider || integrations.vatProvider || '').trim() : '',
+          statutoryProfile: (company.statutoryProfile && typeof company.statutoryProfile === 'object') ? company.statutoryProfile : {},
           storeName: storeName,
           deptCode: deptCode,
           warehouseCode: warehouseCode,
           siteCode: siteCode,
           priceRegion: priceRegion,
           priceRegions: JSON.stringify(priceRegionsList),
-          functionalCurrency: isVietnam ? String(company.functionalCurrency || 'VND').trim() : String(company.functionalCurrency || '').trim(),
-          reportingCurrency: isVietnam ? String(company.reportingCurrency || 'USD').trim() : String(company.reportingCurrency || '').trim(),
-          fxSource: isVietnam ? String(company.fxSource || 'VIETCOMBANK').trim() : String(company.fxSource || '').trim(),
+          functionalCurrency: resolvedFuncCurrency,
+          reportingCurrency: resolvedRepCurrency,
+          fxSource: resolvedFxSource,
           timezone: String(company.timezone || 'AUTO').trim() || 'AUTO',
           dateFormat: isVietnam ? String(company.dateFormat || 'DD/MM/YYYY').trim() : String(company.dateFormat || 'YYYY-MM-DD').trim(),
           vatProvider: String(integrations.vatProvider || '').trim(),
@@ -1377,7 +1399,7 @@ function loadGasCodebase() {
         if (typeof taxApplyLocationPreset === 'function') {
           taxApplyLocationPreset({
             country: country,
-            accStandard: resolvedAccStandard || (isVietnam ? 'TT99' : ''),
+            accStandard: resolvedAccStandard || (isVietnam ? 'TT99' : (isAustralia ? 'AASB' : '')),
             overwriteExisting: true
           }, bootstrapToken);
         }
@@ -1393,9 +1415,9 @@ function loadGasCodebase() {
         }
 
         if (openingMode === 'zero') {
-          if (isVietnam) {
+          if (isVietnam || isAustralia) {
             var fiscalYear = Number(company.fiscalYear) || new Date().getFullYear();
-            var defaultAccounts = [
+            var defaultAccounts = isVietnam ? [
               { accountCode: '111', accountName: 'Tiền mặt', normalSide: 'DEBIT' },
               { accountCode: '112', accountName: 'Tiền gửi ngân hàng', normalSide: 'DEBIT' },
               { accountCode: '131', accountName: 'Phải thu của khách hàng', normalSide: 'DEBIT' },
@@ -1410,6 +1432,24 @@ function loadGasCodebase() {
               { accountCode: '632', accountName: 'Giá vốn hàng bán', normalSide: 'DEBIT' },
               { accountCode: '641', accountName: 'Chi phí bán hàng', normalSide: 'DEBIT' },
               { accountCode: '642', accountName: 'Chi phí quản lý doanh nghiệp', normalSide: 'DEBIT' }
+            ] : [
+              { accountCode: '1110', accountName: 'Cash on Hand', normalSide: 'DEBIT' },
+              { accountCode: '1120', accountName: 'Cash at Bank (AUD)', normalSide: 'DEBIT' },
+              { accountCode: '1200', accountName: 'Accounts Receivable (Trade Debtors)', normalSide: 'DEBIT' },
+              { accountCode: '1300', accountName: 'Inventory on Hand', normalSide: 'DEBIT' },
+              { accountCode: '1510', accountName: 'Property, Plant & Equipment (Cost)', normalSide: 'DEBIT' },
+              { accountCode: '2000', accountName: 'Accounts Payable (Trade Creditors)', normalSide: 'CREDIT' },
+              { accountCode: '2110', accountName: 'GST Collected (Output Tax — 1A)', normalSide: 'CREDIT' },
+              { accountCode: '2120', accountName: 'GST Paid (Input Tax Credits — 1B)', normalSide: 'DEBIT' },
+              { accountCode: '2130', accountName: 'PAYG Withholding Payable (W2)', normalSide: 'CREDIT' },
+              { accountCode: '2140', accountName: 'Superannuation Guarantee Payable', normalSide: 'CREDIT' },
+              { accountCode: '3100', accountName: 'Issued Share Capital', normalSide: 'CREDIT' },
+              { accountCode: '3200', accountName: 'Retained Earnings', normalSide: 'CREDIT' },
+              { accountCode: '4100', accountName: 'Sales Revenue — Goods (Taxable)', normalSide: 'CREDIT' },
+              { accountCode: '5100', accountName: 'Cost of Goods Sold (COGS)', normalSide: 'DEBIT' },
+              { accountCode: '6100', accountName: 'Salaries & Wages Expense', normalSide: 'DEBIT' },
+              { accountCode: '6110', accountName: 'Superannuation Expense (12% SG)', normalSide: 'DEBIT' },
+              { accountCode: '6200', accountName: 'Rent & Occupancy Expenses', normalSide: 'DEBIT' }
             ];
             accountingSaveAccountMappingsBatch(defaultAccounts.map(function(a) {
               return {

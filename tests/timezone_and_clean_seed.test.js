@@ -138,7 +138,7 @@ test('js_core getActiveCompanyDefaults & getActiveBrandDisplayName reflect activ
     const initialDefaults = context.getActiveCompanyDefaults();
     assert.equal(initialDefaults.companyName, '');
     assert.equal(initialDefaults.taxCode, '');
-    assert.equal(context.getActiveBrandDisplayName(), 'xPods ERP Dynamic');
+    assert.equal(context.getActiveBrandDisplayName(), 'XPODS CLOUD ERP 247');
 
     // Configured tenant (e.g., Australian or US company)
     context.systemConfig = {

@@ -30,6 +30,7 @@ class PostgresStorageDriver {
       throw new Error('DATABASE_URL is required when using PostgresStorageDriver.');
     }
     this.masterKey = deriveMasterKey(options.masterKey || process.env.CLOUD_MASTER_KEY);
+    this.hasSqlEngine = true;
     this.pool = new Pool({
       connectionString,
       max: Number(options.maxConnections || process.env.PG_POOL_MAX || 15),
@@ -41,14 +42,27 @@ class PostgresStorageDriver {
   }
 
   async init() {
-    let migrationPath = path.join(__dirname, '..', 'migrations', '001_init.sql');
-    if (migrationPath.includes('app.asar')) {
-      const unpacked = migrationPath.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
-      if (fs.existsSync(unpacked)) migrationPath = unpacked;
+    const migrationFiles = [
+      '001_init.sql',
+      '002_country_erp_au.sql',
+      '003_country_erp_dynamic_schema.sql',
+      '004_country_erp_us_eu_compliance.sql'
+    ];
+    for (const fileName of migrationFiles) {
+      let migrationPath = path.join(__dirname, '..', 'migrations', fileName);
+      if (migrationPath.includes('app.asar')) {
+        const unpacked = migrationPath.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+        if (fs.existsSync(unpacked)) migrationPath = unpacked;
+      }
+      if (!fs.existsSync(migrationPath)) continue;
+      const sql = fs.readFileSync(migrationPath, 'utf8');
+      await this.pool.query(sql);
     }
-    const sql = fs.readFileSync(migrationPath, 'utf8');
-    await this.pool.query(sql);
     return true;
+  }
+
+  async query(sql, params = []) {
+    return this.pool.query(sql, params);
   }
 
   async ping() {

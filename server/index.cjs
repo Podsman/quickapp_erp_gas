@@ -6,6 +6,12 @@ const { hashJoinSecret, verifyJoinSecret } = require('./runtime/crypto-utils.cjs
 const { GasHostPool } = require('./runtime/gas-host.cjs');
 const { MemoryStorageDriver } = require('./storage/memory-driver.cjs');
 const { PostgresStorageDriver } = require('./storage/postgres-driver.cjs');
+const {
+  auTaxRuleEngine,
+  createCountryErpStore,
+  getCountryFlowMetadata,
+  listSupportedCountryFlows
+} = require('./country-flows/index.cjs');
 
 const TENANTS_HEADERS = [
   'TenantId', 'TenantEmail', 'GoogleSubject', 'SpreadsheetId',
@@ -111,6 +117,22 @@ function sanitizeCountryCodeServer(raw) {
   return trimmed.replace(/[^A-Z0-9_-]+/g, '_').slice(0, 12) || 'OTHER';
 }
 
+function defaultFunctionalCurrencyServer(country) {
+  const defaults = {
+    VN: 'VND',
+    AU: 'AUD',
+    RU: 'RUB',
+    GB: 'GBP',
+    US: 'USD',
+    SG: 'SGD',
+    JP: 'JPY',
+    FR: 'EUR',
+    DE: 'EUR',
+    CA: 'CAD'
+  };
+  return defaults[String(country || '').trim().toUpperCase()] || '';
+}
+
 const COMPANY_PROFILE_FIELD_LIMITS = {
   companyName: 240,
   tradeName: 120,
@@ -120,6 +142,14 @@ const COMPANY_PROFILE_FIELD_LIMITS = {
   functionalCurrency: 16,
   reportingCurrency: 16,
   taxCode: 32,
+  acn: 16,
+  isGstRegistered: 8,
+  accountingBasis: 16,
+  reportingFrequency: 16,
+  basMethod: 16,
+  fiscalYearStartMonth: 4,
+  peppolParticipantId: 64,
+  peppolApProvider: 50,
   address: 320,
   phone: 48,
   email: 160,
@@ -148,6 +178,15 @@ function sanitizeCompanyProfileServer(raw) {
   }
   if (src.priceRegions !== undefined) {
     profile.priceRegions = sanitizePriceRegionsServer(src.priceRegions);
+  }
+  if (src.statutoryProfile && typeof src.statutoryProfile === 'object' && !Array.isArray(src.statutoryProfile)) {
+    const cleanStatutory = {};
+    for (const [k, v] of Object.entries(src.statutoryProfile)) {
+      if (v !== undefined && v !== null && typeof v !== 'function' && typeof v !== 'object') {
+        cleanStatutory[String(k).slice(0, 64)] = String(v).trim().slice(0, 200);
+      }
+    }
+    if (Object.keys(cleanStatutory).length) profile.statutoryProfile = cleanStatutory;
   }
   return profile;
 }
@@ -178,38 +217,56 @@ function normalizeOnboardingPayload(body = {}) {
 
   const country = sanitizeCountryCodeServer(rawCompany.country !== undefined ? rawCompany.country : body.country);
   const isVietnam = country === 'VN';
+  const isAustralia = country === 'AU';
+  const defaultCurrency = defaultFunctionalCurrencyServer(country);
   const rawAccStandard = rawCompany.accStandard !== undefined ? rawCompany.accStandard : rawCompany.accountingStandard;
   const rawVatRate = rawCompany.vatRate !== undefined ? rawCompany.vatRate : rawCompany.defaultVatRate;
+  const auGstRegistered = rawCompany.isGstRegistered !== undefined
+    ? (rawCompany.isGstRegistered === true || String(rawCompany.isGstRegistered).toLowerCase() === 'true')
+    : true;
+  const cleanAuAbn = isAustralia ? auTaxRuleEngine.normalizeAustralianABN(rawCompany.taxCode || '') : '';
+  const auAccountingBasis = String(rawCompany.accountingBasis || 'ACCRUAL').trim().toUpperCase() === 'CASH' ? 'CASH' : 'ACCRUAL';
+  const auReportingFreq = ['MONTHLY', 'QUARTERLY', 'ANNUALLY'].includes(String(rawCompany.reportingFrequency || '').trim().toUpperCase())
+    ? String(rawCompany.reportingFrequency).trim().toUpperCase()
+    : 'QUARTERLY';
+  const auBasMethod = String(rawCompany.basMethod || 'SIMPLER').trim().toUpperCase() === 'FULL' ? 'FULL' : 'SIMPLER';
+  const auPeppolId = String(rawCompany.peppolParticipantId || (cleanAuAbn ? `0151:${cleanAuAbn}` : '')).trim();
 
   const company = {
     ...rawCompany,
     country,
     companyName,
     tradeName: String(rawCompany.tradeName || brandShortName || storeName || '').trim(),
-    taxCode: String(rawCompany.taxCode || '').trim(),
+    taxCode: isAustralia && cleanAuAbn ? cleanAuAbn : String(rawCompany.taxCode || '').trim(),
+    acn: isAustralia ? String(rawCompany.acn || '').replace(/\D/g, '').slice(0, 9) : String(rawCompany.acn || '').trim(),
     address: String(rawCompany.address || '').trim(),
     phone: String(rawCompany.phone || '').trim(),
     email: ownerEmail,
     legalRep: String(rawCompany.legalRep || rawCompany.legalRepresentative || '').trim(),
-    accStandard: rawAccStandard !== undefined && rawAccStandard !== null
+    accStandard: rawAccStandard !== undefined && rawAccStandard !== null && String(rawAccStandard).trim() !== ''
       ? String(rawAccStandard).trim()
-      : (isVietnam ? 'TT200' : ''),
-    vatRate: rawVatRate !== undefined && rawVatRate !== null
+      : (isVietnam ? 'TT200' : (isAustralia ? 'AASB' : '')),
+    vatRate: rawVatRate !== undefined && rawVatRate !== null && String(rawVatRate).trim() !== ''
       ? String(rawVatRate).trim()
-      : (isVietnam ? '8' : ''),
-    functionalCurrency: rawCompany.functionalCurrency !== undefined && rawCompany.functionalCurrency !== null
-      ? String(rawCompany.functionalCurrency).trim().toUpperCase()
-      : (isVietnam ? 'VND' : ''),
+      : (isVietnam ? '8' : (isAustralia ? (auGstRegistered ? '10' : '0') : '')),
+    functionalCurrency: String(rawCompany.functionalCurrency || '').trim().toUpperCase() || defaultCurrency,
     reportingCurrency: rawCompany.reportingCurrency !== undefined && rawCompany.reportingCurrency !== null
       ? String(rawCompany.reportingCurrency).trim().toUpperCase()
-      : (isVietnam ? 'USD' : ''),
+      : (isVietnam ? 'USD' : defaultCurrency),
     fxSource: rawCompany.fxSource !== undefined && rawCompany.fxSource !== null
-      ? String(rawCompany.fxSource).trim()
-      : (isVietnam ? 'VIETCOMBANK' : ''),
+      ? (String(rawCompany.fxSource).trim() || (isVietnam ? 'VIETCOMBANK' : 'FRANKFURTER'))
+      : (isVietnam ? 'VIETCOMBANK' : 'FRANKFURTER'),
     dateFormat: rawCompany.dateFormat !== undefined && rawCompany.dateFormat !== null
       ? String(rawCompany.dateFormat).trim()
       : (isVietnam ? 'DD/MM/YYYY' : 'YYYY-MM-DD'),
     fiscalYear: String(rawCompany.fiscalYear || rawCompany.fiscalYearStart || new Date().getFullYear()).trim(),
+    fiscalYearStartMonth: isAustralia ? 7 : Number(rawCompany.fiscalYearStartMonth || 1),
+    isGstRegistered: isAustralia ? auGstRegistered : undefined,
+    accountingBasis: isAustralia ? auAccountingBasis : undefined,
+    reportingFrequency: isAustralia ? auReportingFreq : undefined,
+    basMethod: isAustralia ? auBasMethod : undefined,
+    peppolParticipantId: isAustralia ? auPeppolId : undefined,
+    peppolApProvider: isAustralia ? String(rawCompany.peppolApProvider || rawIntegrations.vatProvider || '').trim() : undefined,
     invMethod: String(rawCompany.invMethod || rawCompany.inventoryCostMethod || 'FIFO').trim(),
     brandShortName,
     businessIndustry,
@@ -421,6 +478,7 @@ function extractBearerToken(req) {
 }
 
 function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = '' }) {
+  const countryStore = createCountryErpStore(storage);
   let globalReadyPromise = null;
   const ensureReady = () => {
     if (!globalReadyPromise) {
@@ -431,6 +489,16 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
     }
     return globalReadyPromise;
   };
+
+  async function requireAuSession(req, res) {
+    const token = extractBearerToken(req);
+    const session = await resolveAuthenticatedSession(storage, token);
+    if (!session || !session.tenantId) {
+      sendJson(res, 401, { success: false, code: 'UNAUTHENTICATED', message: 'Cần đăng nhập hợp lệ để truy cập phân hệ Australia.' });
+      return null;
+    }
+    return session;
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -464,18 +532,100 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         return;
       }
 
-      if (req.method === 'POST' && pathname === '/api/onboarding/lookup-tax') {
-        const body = await readJsonBody(req, 64 * 1024);
-        const taxCode = String(body.taxCode || '').replace(/[^0-9-]/g, '').trim();
-        if (!/^\d{10}(-\d{3})?$/.test(taxCode)) {
-          sendJson(res, 400, { success: false, code: 'INVALID_TAX_CODE', message: 'Mã số thuế không hợp lệ (10 hoặc 13 chữ số).' });
+      if (req.method === 'GET' && pathname === '/api/onboarding/country-flows') {
+        const countryParam = reqUrl.searchParams.get('country');
+        if (countryParam) {
+          const schema = await countryStore.getCountrySchema(countryParam);
+          const flow = {
+            ...getCountryFlowMetadata(countryParam),
+            name: schema.name,
+            status: schema.status,
+            functionalCurrency: (schema.defaults && schema.defaults.functionalCurrency) || '',
+            accountingStandard: (schema.defaults && schema.defaults.accountingStandard) || '',
+            fiscalYearStartMonth: Number((schema.defaults && schema.defaults.fiscalYearStartMonth) || 1),
+            taxEngine: schema.taxEngine,
+            einvoiceStandard: schema.einvoiceStandard,
+            schema
+          };
+          sendJson(res, 200, { success: true, flow, schema });
           return;
         }
-        const result = await host.lookupTax(taxCode);
+        const schemas = await countryStore.listCountrySchemas();
+        const flows = schemas.map(schema => ({
+          countryCode: schema.countryCode,
+          name: schema.name,
+          status: schema.status,
+          functionalCurrency: (schema.defaults && schema.defaults.functionalCurrency) || '',
+          accountingStandard: (schema.defaults && schema.defaults.accountingStandard) || '',
+          fiscalYearStartMonth: Number((schema.defaults && schema.defaults.fiscalYearStartMonth) || 1),
+          taxEngine: schema.taxEngine,
+          einvoiceStandard: schema.einvoiceStandard,
+          schema
+        }));
+        sendJson(res, 200, { success: true, flows, schemas });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/lookup-tax') {
+        const body = await readJsonBody(req, 64 * 1024);
+        const country = sanitizeCountryCodeServer(body.country || 'VN');
+        const check = await countryStore.validateTaxId(country, body.taxCode || '');
+        if (country === 'AU') {
+          if (!check.valid) {
+            sendJson(res, 400, {
+              success: false,
+              code: 'INVALID_ABN',
+              message: 'Mã số ABN Úc không hợp lệ (phải gồm 11 chữ số vượt qua thuật toán checksum của ATO).'
+            });
+            return;
+          }
+          sendJson(res, 200, {
+            success: true,
+            result: {
+              found: true,
+              country: 'AU',
+              taxCode: check.taxId,
+              abnFormatted: check.formatted,
+              peppolParticipantId: check.peppolParticipantId,
+              einvoiceParticipantId: check.einvoiceParticipantId,
+              source: check.validator
+            },
+            message: `ABN ${check.formatted} hợp lệ theo chuẩn ATO.`
+          });
+          return;
+        }
+        if (country === 'VN') {
+          const taxCode = check.taxId;
+          if (!check.valid) {
+            sendJson(res, 400, { success: false, code: 'INVALID_TAX_CODE', message: 'Mã số thuế không hợp lệ (10 hoặc 13 chữ số).' });
+            return;
+          }
+          const result = await host.lookupTax(taxCode);
+          sendJson(res, 200, {
+            success: Boolean(result && result.found),
+            result: result || null,
+            message: result && result.found ? 'Đã tìm thấy thông tin doanh nghiệp.' : 'Không tra cứu được MST từ cổng tự động.'
+          });
+          return;
+        }
+        if (!check.valid) {
+          sendJson(res, 400, {
+            success: false,
+            code: 'INVALID_TAX_CODE',
+            message: `Mã số thuế (${country}) không hợp lệ theo quy chuẩn đã cấu hình.`
+          });
+          return;
+        }
         sendJson(res, 200, {
-          success: Boolean(result && result.found),
-          result: result || null,
-          message: result && result.found ? 'Đã tìm thấy thông tin doanh nghiệp.' : 'Không tra cứu được MST từ cổng tự động.'
+          success: true,
+          result: {
+            found: true,
+            country,
+            taxCode: check.taxId,
+            formatted: check.formatted,
+            source: check.validator
+          },
+          message: `Mã số thuế ${check.formatted} (${country}) hợp lệ theo schema hiện hành.`
         });
         return;
       }
@@ -485,6 +635,22 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         const body = await readJsonBody(req, 1024 * 1024);
         const normalized = normalizeOnboardingPayload(body);
         const { company, branch, admin, integrations, openingMode, webId, joinCode, companyProfile } = normalized;
+        const activeCountrySchema = await countryStore.getCountrySchema(company.country);
+        if (activeCountrySchema && activeCountrySchema.status === 'READY' && activeCountrySchema.defaults) {
+          const d = activeCountrySchema.defaults;
+          if (!company.functionalCurrency && d.functionalCurrency) company.functionalCurrency = d.functionalCurrency;
+          if (!company.reportingCurrency && d.reportingCurrency) company.reportingCurrency = d.reportingCurrency;
+          if (!company.fxSource && d.fxSource) company.fxSource = d.fxSource;
+          if (!company.accStandard && d.accountingStandard) company.accStandard = d.accountingStandard;
+          if (!company.vatRate && d.defaultTaxRate !== undefined && d.defaultTaxRate !== '') company.vatRate = String(d.defaultTaxRate);
+          if ((!body.company || !body.company.fiscalYearStartMonth) && d.fiscalYearStartMonth) {
+            company.fiscalYearStartMonth = Number(d.fiscalYearStartMonth);
+          }
+          if ((!body.company || !body.company.dateFormat) && d.dateFormat) {
+            company.dateFormat = String(d.dateFormat);
+          }
+          Object.assign(companyProfile, sanitizeCompanyProfileServer(company));
+        }
 
         const companyName = company.companyName;
         const ownerEmail = company.email;
@@ -522,6 +688,11 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         }
         if (adminPassword.length < 6 || /[+\-=/{}\[\]()]/.test(adminPassword)) {
           sendJson(res, 400, { success: false, code: 'INVALID_ADMIN_PASSWORD', message: 'Mật khẩu tối thiểu 6 ký tự và không chứa + - = / { } [ ] ( ).' });
+          return;
+        }
+
+        if (company.country === 'AU' && company.taxCode && !auTaxRuleEngine.isValidAustralianABN(company.taxCode)) {
+          sendJson(res, 400, { success: false, code: 'INVALID_ABN', message: 'Mã số ABN (11 chữ số) không hợp lệ theo chuẩn kiểm tra của ATO.' });
           return;
         }
 
@@ -579,6 +750,12 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
             lastError: ''
           });
 
+          const countryFlow = await countryStore.provisionTenantCountryFlow({
+            erpTenantId: tenantId,
+            country: company.country,
+            company: enrichedCompany
+          });
+
           sendJson(res, 201, {
             success: true,
             tenantId,
@@ -590,6 +767,7 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
             businessIndustry: company.businessIndustry,
             priceRegions: company.priceRegions,
             companyProfile,
+            countryFlow,
             adminUsername: bootstrapped.adminUsername,
             activation: bootstrapped.activation || null
           });
@@ -793,15 +971,444 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         return;
       }
 
+      // =====================================================================
+      // Australia (AU) Country-Isolated ERP Endpoints
+      // =====================================================================
+      if (req.method === 'POST' && pathname === '/api/au/validate-abn') {
+        const body = await readJsonBody(req, 32 * 1024);
+        const digits = auTaxRuleEngine.normalizeAustralianABN(body.abn || body.taxCode || '');
+        const valid = auTaxRuleEngine.isValidAustralianABN(digits);
+        sendJson(res, 200, {
+          success: true,
+          valid,
+          abn: digits,
+          abnFormatted: auTaxRuleEngine.formatAustralianABN(digits),
+          peppolParticipantId: valid ? `0151:${digits}` : ''
+        });
+        return;
+      }
+
+      if (pathname === '/api/au/entity-profile') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const bundle = await countryStore.getAuEntityBundle(session.tenantId);
+          if (!bundle) {
+            sendJson(res, 404, { success: false, code: 'AU_ENTITY_NOT_FOUND', message: 'Doanh nghiệp chưa cấu hình pháp nhân Úc (AU).' });
+            return;
+          }
+          sendJson(res, 200, { success: true, ...bundle });
+          return;
+        }
+        if (req.method === 'PUT' || req.method === 'PATCH') {
+          const body = await readJsonBody(req, 128 * 1024);
+          const bundle = await countryStore.updateAuEntityProfile(session.tenantId, body);
+          sendJson(res, 200, { success: true, ...bundle });
+          return;
+        }
+      }
+
+      if (pathname === '/api/au/contacts') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const contacts = await countryStore.listAuContacts(session.tenantId);
+          sendJson(res, 200, { success: true, data: contacts });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 256 * 1024);
+          const contact = await countryStore.createAuContact(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: contact });
+          return;
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/au/invoices/evaluate') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 512 * 1024);
+        const evaluated = await countryStore.evaluateAuInvoice(session.tenantId, body);
+        sendJson(res, 200, { success: true, ...evaluated });
+        return;
+      }
+
+      if (pathname === '/api/au/invoices') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const invoices = await countryStore.listAuInvoices(session.tenantId);
+          sendJson(res, 200, { success: true, data: invoices });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 1024 * 1024);
+          const invoice = await countryStore.createAuInvoice(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: invoice });
+          return;
+        }
+      }
+
+      if (pathname.startsWith('/api/au/invoices/')) {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const rest = pathname.slice('/api/au/invoices/'.length);
+        const peppolMatch = rest.match(/^([^/]+)\/peppol-xml$/);
+        if (peppolMatch && req.method === 'POST') {
+          const invoiceId = decodeURIComponent(peppolMatch[1]);
+          const body = await readJsonBody(req, 256 * 1024);
+          const result = await countryStore.generateAndStorePeppolXml(session.tenantId, invoiceId, body);
+          sendJson(res, 200, { success: true, ...result });
+          return;
+        }
+        const invoiceId = decodeURIComponent(rest);
+        if (invoiceId && !invoiceId.includes('/')) {
+          if (req.method === 'GET') {
+            const invoice = await countryStore.getAuInvoiceById(session.tenantId, invoiceId);
+            if (!invoice) {
+              sendJson(res, 404, { success: false, code: 'INVOICE_NOT_FOUND', message: 'Không tìm thấy hóa đơn.' });
+              return;
+            }
+            sendJson(res, 200, { success: true, data: invoice });
+            return;
+          }
+          if (req.method === 'PATCH') {
+            const body = await readJsonBody(req, 256 * 1024);
+            const updated = await countryStore.updateAuInvoice(session.tenantId, invoiceId, body);
+            sendJson(res, 200, { success: true, data: updated });
+            return;
+          }
+          if (req.method === 'DELETE') {
+            const deleted = await countryStore.deleteAuInvoice(session.tenantId, invoiceId);
+            sendJson(res, 200, { success: true, ...deleted });
+            return;
+          }
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/au/bas/preview') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 128 * 1024);
+        const summary = await countryStore.previewAuBas(session.tenantId, body);
+        sendJson(res, 200, { success: true, data: summary });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/au/bas/lodge') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 128 * 1024);
+        const lodgment = await countryStore.lodgeAuBas(session.tenantId, body);
+        sendJson(res, 201, { success: true, data: lodgment });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/au/bas') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const list = await countryStore.listAuBasLodgments(session.tenantId);
+        sendJson(res, 200, { success: true, data: list });
+        return;
+      }
+
+      if (pathname === '/api/au/pay-runs') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const runs = await countryStore.listAuPayRuns(session.tenantId);
+          sendJson(res, 200, { success: true, data: runs });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 512 * 1024);
+          const run = await countryStore.createAuPayRun(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: run });
+          return;
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/au/audit-logs') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const audit = await countryStore.listAuAuditLogs(session.tenantId);
+        sendJson(res, 200, { success: true, ...audit });
+        return;
+      }
+
+      // =====================================================================
+      // Dynamic Multi-Country Metadata & ERP Flow Endpoints (/api/country-erp/*)
+      // =====================================================================
+      if (req.method === 'GET' && pathname === '/api/country-erp/schemas') {
+        const schemas = await countryStore.listCountrySchemas();
+        sendJson(res, 200, { success: true, schemas });
+        return;
+      }
+
+      if (pathname.startsWith('/api/country-erp/schemas/')) {
+        const code = decodeURIComponent(pathname.slice('/api/country-erp/schemas/'.length)).trim();
+        if (code && !code.includes('/')) {
+          if (req.method === 'GET') {
+            const schema = await countryStore.getCountrySchema(code);
+            sendJson(res, 200, { success: true, schema });
+            return;
+          }
+          if (req.method === 'PUT' || req.method === 'POST' || req.method === 'PATCH') {
+            const body = await readJsonBody(req, 512 * 1024);
+            const schema = await countryStore.upsertCountrySchema(code, body);
+            sendJson(res, 200, { success: true, schema });
+            return;
+          }
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/country-erp/validate-tax-id') {
+        const body = await readJsonBody(req, 32 * 1024);
+        const result = await countryStore.validateTaxId(body.country || body.countryCode || 'VN', body.taxId || body.taxCode || '');
+        sendJson(res, 200, { success: true, ...result });
+        return;
+      }
+
+      if (pathname === '/api/country-erp/entity-profile') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const bundle = await countryStore.getEntityBundle(session.tenantId);
+          if (!bundle) {
+            sendJson(res, 404, { success: false, code: 'ENTITY_NOT_FOUND', message: 'Doanh nghiệp chưa được khởi tạo hồ sơ pháp nhân quốc gia.' });
+            return;
+          }
+          sendJson(res, 200, { success: true, ...bundle });
+          return;
+        }
+        if (req.method === 'PUT' || req.method === 'PATCH') {
+          const body = await readJsonBody(req, 256 * 1024);
+          const bundle = await countryStore.updateEntityProfile(session.tenantId, body);
+          sendJson(res, 200, { success: true, ...bundle });
+          return;
+        }
+      }
+
+      if (pathname === '/api/country-erp/tax-codes') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listTaxCodes(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST' || req.method === 'PUT') {
+          const body = await readJsonBody(req, 128 * 1024);
+          const item = await countryStore.upsertTaxCode(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: item });
+          return;
+        }
+      }
+
+      if (pathname === '/api/country-erp/contacts') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listContacts(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 256 * 1024);
+          const contact = await countryStore.createContact(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: contact });
+          return;
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/country-erp/invoices/evaluate') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 512 * 1024);
+        const evaluated = await countryStore.evaluateInvoice(session.tenantId, body);
+        sendJson(res, 200, { success: true, ...evaluated });
+        return;
+      }
+
+      if (pathname === '/api/country-erp/invoices') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listInvoices(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 1024 * 1024);
+          const invoice = await countryStore.createInvoice(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: invoice });
+          return;
+        }
+      }
+
+      if (pathname.startsWith('/api/country-erp/invoices/')) {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const rest = pathname.slice('/api/country-erp/invoices/'.length);
+        const einvMatch = rest.match(/^([^/]+)\/einvoice$/);
+        if (einvMatch && req.method === 'POST') {
+          const invoiceId = decodeURIComponent(einvMatch[1]);
+          const body = await readJsonBody(req, 256 * 1024);
+          const result = await countryStore.generateEInvoicePayload(session.tenantId, invoiceId, body);
+          sendJson(res, 200, { success: true, ...result });
+          return;
+        }
+        const invoiceId = decodeURIComponent(rest);
+        if (invoiceId && !invoiceId.includes('/')) {
+          if (req.method === 'GET') {
+            const invoice = await countryStore.getInvoiceById(session.tenantId, invoiceId);
+            if (!invoice) {
+              sendJson(res, 404, { success: false, code: 'INVOICE_NOT_FOUND', message: 'Không tìm thấy hóa đơn.' });
+              return;
+            }
+            sendJson(res, 200, { success: true, data: invoice });
+            return;
+          }
+          if (req.method === 'PATCH') {
+            const body = await readJsonBody(req, 256 * 1024);
+            const updated = await countryStore.updateInvoice(session.tenantId, invoiceId, body);
+            sendJson(res, 200, { success: true, data: updated });
+            return;
+          }
+          if (req.method === 'DELETE') {
+            const deleted = await countryStore.deleteInvoice(session.tenantId, invoiceId);
+            sendJson(res, 200, { success: true, ...deleted });
+            return;
+          }
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/country-erp/tax-returns/preview') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 128 * 1024);
+        const summary = await countryStore.previewTaxReturn(session.tenantId, body);
+        sendJson(res, 200, { success: true, data: summary });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/country-erp/tax-returns/lodge') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 128 * 1024);
+        const lodgment = await countryStore.lodgeTaxReturn(session.tenantId, body);
+        sendJson(res, 201, { success: true, data: lodgment });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/country-erp/tax-returns') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const data = await countryStore.listTaxReturns(session.tenantId);
+        sendJson(res, 200, { success: true, data });
+        return;
+      }
+
+      if (pathname === '/api/country-erp/pay-runs') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listPayRuns(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 512 * 1024);
+          const run = await countryStore.createPayRun(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: run });
+          return;
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/country-erp/audit-logs') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const audit = await countryStore.listAuditLogs(session.tenantId);
+        sendJson(res, 200, { success: true, ...audit });
+        return;
+      }
+
+      if (pathname === '/api/country-erp/nexus-registrations') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listNexusRegistrations(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 128 * 1024);
+          const item = await countryStore.upsertNexusRegistration(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: item });
+          return;
+        }
+      }
+
+      if (pathname === '/api/country-erp/exemption-certificates') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listExemptionCertificates(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 128 * 1024);
+          const cert = await countryStore.createExemptionCertificate(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: cert });
+          return;
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/country-erp/pos/fiscalize-receipt') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req, 256 * 1024);
+        const receipt = await countryStore.fiscalizePosReceipt(session.tenantId, body);
+        sendJson(res, 201, { success: true, data: receipt });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/country-erp/pos/receipts') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        const data = await countryStore.listPosFiscalReceipts(session.tenantId);
+        sendJson(res, 200, { success: true, data });
+        return;
+      }
+
+      if (pathname === '/api/country-erp/saas/schedules') {
+        const session = await requireAuSession(req, res);
+        if (!session) return;
+        if (req.method === 'GET') {
+          const data = await countryStore.listSaaSRevenueSchedules(session.tenantId);
+          sendJson(res, 200, { success: true, data });
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req, 128 * 1024);
+          const sched = await countryStore.createSaaSRevenueSchedule(session.tenantId, body);
+          sendJson(res, 201, { success: true, data: sched });
+          return;
+        }
+      }
+
       sendJson(res, 404, { success: false, code: 'NOT_FOUND', message: 'Endpoint không tồn tại.' });
     } catch (error) {
       const statusCode = error && Number(error.statusCode) >= 400 ? Number(error.statusCode) : 500;
-      sendJson(res, statusCode, {
+      const errPayload = {
         ok: false,
         success: false,
         code: error && error.code ? String(error.code) : 'INTERNAL_ERROR',
         message: String(error && error.message ? error.message : error)
-      });
+      };
+      if (error && error.details !== undefined) errPayload.details = error.details;
+      sendJson(res, statusCode, errPayload);
     }
   });
 

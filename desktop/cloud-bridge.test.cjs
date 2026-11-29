@@ -214,7 +214,7 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   assert.ok(onboardingHtml.includes('id="gasPriceZonesList"'));
   assert.ok(onboardingHtml.includes('id="branchPriceZonesList"'));
   assert.ok(onboardingHtml.includes('id="bPriceRegion"'));
-  assert.ok(onboardingHtml.includes('xPods ERP Dynamic'));
+  assert.ok(onboardingHtml.includes('XPODS CLOUD ERP 247'));
 
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'podsman-logo.svg')), 'Missing assets/podsman-logo.svg');
   assert.ok(fs.existsSync(path.join(res.assetsDir, 'app-icon.ico')), 'Missing assets/app-icon.ico');
@@ -244,8 +244,8 @@ test('buildDesktop emits index.html with cloud-bridge.js, lazy partials, and 3-o
   }
 });
 
-test('branding config defaults to xPods ERP Dynamic and rejects unsafe SVG or oversized logos', () => {
-  assert.equal(DEFAULT_BRAND_SHORT_NAME, 'xPods ERP Dynamic');
+test('branding config defaults to XPODS CLOUD ERP 247 and rejects unsafe SVG or oversized logos', () => {
+  assert.equal(DEFAULT_BRAND_SHORT_NAME, 'XPODS CLOUD ERP 247');
   assert.equal(sanitizeBrandShortName('  ABC   Corp  '), 'ABC Corp');
 
   const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

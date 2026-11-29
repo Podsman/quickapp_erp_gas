@@ -1,4 +1,4 @@
-<!-- CLIENT JAVASCRIPT: ACCOUNTING & FINANCIAL MANAGEMENT MODULE (ERP DYNAMIC) -->
+<!-- CLIENT JAVASCRIPT: ACCOUNTING & FINANCIAL MANAGEMENT MODULE (XPODS CLOUD ERP 247) -->
 <script>
     (function () {
         const el = (id) => document.getElementById(id);
@@ -10,15 +10,93 @@
         let cashBookSummary = { openingBalance: 0, totalReceipts: 0, totalPayments: 0, closingBalance: 0 };
         let dailyPnlSummary = { revenueTotal: 0, cogsTotal: 0, cogsVerified: true, opexTotal: 0, netCashflow: 0, rows: [] };
         let overviewSummary = { kpis: {}, counts: {}, recentEntries: [] };
-        let accountingContext = { loaded: false, branches: [], bankAccounts: [], partners: [], company: {}, actor: { username: '', branch: 'ALL', isGlobal: true } };
+        let accountingContext = { loaded: false, branches: [], bankAccounts: [], partners: [], company: {}, accountRoles: null, cashDenominations: null, actor: { username: '', branch: 'ALL', isGlobal: true } };
 
-        const DENOMINATIONS = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000];
+        const DEFAULT_DENOMINATIONS = [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000];
         let shiftDenomCounts = {};
+
+        function getActiveAccountRoles() {
+            if (accountingContext && accountingContext.accountRoles && typeof accountingContext.accountRoles === 'object') {
+                return accountingContext.accountRoles;
+            }
+            const cfg = (typeof window !== 'undefined' && window.systemConfig) || {};
+            const co = (accountingContext && accountingContext.company) || {};
+            const c = String(co.country || cfg.country || 'VN').trim().toUpperCase();
+            if (c === 'AU') {
+                return {
+                    country: 'AU', cash: '1110', cashDetail: '1110', bank: '1120', bankDetail: '1120',
+                    receivable: '1200', payable: '2000', revenue: '4100', cogs: '5100', opex: '6200',
+                    advance: '1250', otherIncome: '4200', equity: '3100',
+                    standardBadge: 'CSDL Thực • AASB', cashBookFormBadge: 'Cash Ledger (AASB)'
+                };
+            }
+            if (c === 'US') {
+                return {
+                    country: 'US', cash: '1010', cashDetail: '1010', bank: '1020', bankDetail: '1020',
+                    receivable: '1200', payable: '2000', revenue: '4000', cogs: '5000', opex: '6100',
+                    advance: '1300', otherIncome: '4200', equity: '3100',
+                    standardBadge: 'CSDL Thực • US GAAP', cashBookFormBadge: 'US Cash & Treasury Ledger'
+                };
+            }
+            if (['EU', 'DE', 'FR', 'IT', 'ES', 'NL'].includes(c)) {
+                const euStd = c === 'DE' ? 'HGB' : (c === 'FR' ? 'PCG' : 'IFRS');
+                return {
+                    country: c, cash: '1000', cashDetail: '1000', bank: '1200', bankDetail: '1200',
+                    receivable: '1400', payable: '3300', revenue: '4000', cogs: '5000', opex: '6300',
+                    advance: '1500', otherIncome: '4800', equity: '2000',
+                    standardBadge: `CSDL Thực • ${euStd}`, cashBookFormBadge: `${c} Fiscal Cash Ledger`
+                };
+            }
+            if (c && c !== 'VN') {
+                return {
+                    country: c, cash: '1000', cashDetail: '1010', bank: '1020', bankDetail: '1020',
+                    receivable: '1200', payable: '2000', revenue: '4000', cogs: '5000', opex: '6000',
+                    advance: '1300', otherIncome: '4900', equity: '3000',
+                    standardBadge: `XPODS CLOUD ERP 247 • ${c}`, cashBookFormBadge: `${c} Cash Ledger`
+                };
+            }
+            return {
+                country: 'VN', cash: '111', cashDetail: '1111', bank: '112', bankDetail: '1121',
+                receivable: '131', payable: '331', revenue: '5111', cogs: '632', opex: '6422',
+                advance: '141', otherIncome: '711', equity: '411',
+                standardBadge: 'CSDL Thực • TT200', cashBookFormBadge: 'Mẫu S01-DN (TT200)'
+            };
+        }
+
+        function getActiveDenominations() {
+            if (accountingContext && Array.isArray(accountingContext.cashDenominations) && accountingContext.cashDenominations.length) {
+                return accountingContext.cashDenominations;
+            }
+            const roles = getActiveAccountRoles();
+            if (roles.country === 'AU') return [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
+            if (roles.country === 'US') return [100, 50, 20, 10, 5, 2, 1, 0.25, 0.1, 0.05, 0.01];
+            if (['EU', 'DE', 'FR', 'IT', 'ES', 'NL'].includes(roles.country)) return [500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
+            if (roles.country && roles.country !== 'VN') return [100, 50, 20, 10, 5, 1];
+            return DEFAULT_DENOMINATIONS;
+        }
+
+        function denomDomId(d) {
+            return `denomSubtotal_${String(d).replace('.', '_')}`;
+        }
+
+        function applyAccountingCountryUi() {
+            const r = getActiveAccountRoles();
+            setTxt('acctLiveStandardBadge', r.standardBadge || 'XPODS CLOUD ERP 247');
+            setTxt('cashBookStandardBadge', r.cashBookFormBadge || r.standardBadge || 'Cash Ledger');
+            setTxt('acctKpiCashTitle', `TỒN QUỸ HIỆN TẠI (TK ${r.cash})`);
+            setTxt('cashBookClosingTitle', `TỒN QUỸ HIỆN TẠI (TK ${r.cash})`);
+            setTxt('acctKpiBankTitle', `SỐ DƯ TÀI KHOẢN (TK ${r.bank})`);
+            setTxt('acctKpiLiquidityTitle', `TỔNG THANH KHOẢN (${r.cash} + ${r.bank})`);
+            setTxt('acctColReceiptDebit', `THU (NỢ ${r.cash})`);
+            setTxt('acctColPaymentCredit', `CHI (CÓ ${r.cash})`);
+        }
 
         const isBackend = () => typeof google !== 'undefined' && google.script && google.script.run;
         const getToken = () => { try { return sessionStorage.getItem('purchaseSession') || ''; } catch (e) { return ''; } };
         const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-        const fmt = (n) => (Number(n) || 0).toLocaleString('vi-VN') + ' \u20ab';
+        const fmt = (n) => window.formatERPAmount
+            ? window.formatERPAmount(Number(n) || 0)
+            : (Number(n) || 0).toLocaleString('vi-VN') + ' \u20ab';
         const yr = () => String(new Date().getFullYear());
         const todayIso = () => (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
         const actorName = () => (window.CURRENT_USER && (window.CURRENT_USER.fullname || window.CURRENT_USER.name || window.CURRENT_USER.username)) || accountingContext.actor.username || (() => { try { return sessionStorage.getItem('username') || ''; } catch (e) { return ''; } })();
@@ -28,7 +106,14 @@
         const isVis = (n) => !!(n && n.style.display && n.style.display !== 'none' && !n.classList.contains('hidden'));
 
         function docSoTienBangChu(so) {
-            so = Math.round(Number(so) || 0);
+            const cfgCur = (accountingContext && accountingContext.company && accountingContext.company.functionalCurrency) ||
+                (typeof window !== 'undefined' && window.systemConfig && window.systemConfig.functionalCurrency) ||
+                (getActiveAccountRoles().country === 'AU' ? 'AUD' : 'VND');
+            const num = Number(so) || 0;
+            if (cfgCur && cfgCur.toUpperCase() !== 'VND') {
+                return num === 0 ? `Zero ${cfgCur}.` : `${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cfgCur}.`;
+            }
+            so = Math.round(num);
             if (so === 0) return 'Kh\u00f4ng \u0111\u1ed3ng ch\u1eb5n.';
             if (so < 0) return '\u00c2m ' + docSoTienBangChu(Math.abs(so)).toLowerCase();
             const donvi = ['', 'ngh\u00ecn', 'tri\u1ec7u', 't\u1ef7', 'ngh\u00ecn t\u1ef7', 'tri\u1ec7u t\u1ef7'];
@@ -214,6 +299,7 @@
             });
             if (el('acctCustomerDatalist')) el('acctCustomerDatalist').innerHTML = cust.join('');
             if (el('acctVendorDatalist')) el('acctVendorDatalist').innerHTML = vend.join('');
+            applyAccountingCountryUi();
         }
 
         function loadAccountingContext(force) {
@@ -502,31 +588,56 @@
 
         // === RECEIPT FORM ===
         function openCreateReceiptModal() {
+            const roles = getActiveAccountRoles();
             const set = (id, v) => { const n = el(id); if (n) n.value = v; };
             set('receiptFormCode', `PT-${yr()}-` + ('0000' + (receiptsData.length + 1)).slice(-4));
-            set('receiptFormDate', todayIso()); set('receiptFormCategory', '5111'); set('receiptFormPayer', '');
+            set('receiptFormDate', todayIso()); set('receiptFormCategory', roles.revenue); set('receiptFormPayer', '');
             set('receiptFormAddress', ''); set('receiptFormRefInvoice', ''); set('receiptFormReason', '');
-            set('receiptFormDebit', '1111'); set('receiptFormCredit', '5111'); set('receiptFormAmount', '');
+            set('receiptFormDebit', roles.cashDetail || roles.cash); set('receiptFormCredit', roles.revenue); set('receiptFormAmount', '');
             set('receiptFormAttachment', ''); set('receiptFormCreator', actorName());
             setTxt('receiptFormInWords', T('khong_dong_chan'));
             openAccountingSubmodal('accountingCreateReceiptSubmodal');
         }
         window.openCreateReceiptModal = openCreateReceiptModal;
         window.openCreateReceiptFromCashBook = () => openCreateReceiptModal();
-        const REC_CAT = { POS_SHIFT: ['5111', 'acct_preset_rec_pos'], POS_MORNING: ['5111', 'acct_preset_rec_pos'], POS_EVENING: ['5111', 'acct_preset_rec_pos'], RETAIL: ['5111', 'acct_preset_rec_pos'], '5111': ['5111', 'acct_preset_rec_pos'], B2B_CUSTOMER: ['131', 'acct_preset_rec_b2b'], METROPOLE: ['131', 'acct_preset_rec_b2b'], PARK_HYATT: ['131', 'acct_preset_rec_b2b'], B2B: ['131', 'acct_preset_rec_b2b'], '131': ['131', 'acct_preset_rec_b2b'], ADVANCE_RETURN: ['141', 'acct_preset_rec_adv'], ADVANCE: ['141', 'acct_preset_rec_adv'], '141': ['141', 'acct_preset_rec_adv'], BANK_WITHDRAW: ['1121', 'acct_preset_rec_bank'], '1121': ['1121', 'acct_preset_rec_bank'] };
-        window.applyReceiptPreset = (p) => { const cfg = REC_CAT[p]; if (!cfg) return; if (el('receiptFormCategory')) el('receiptFormCategory').value = cfg[0]; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg[0]; if (el('receiptFormReason')) el('receiptFormReason').value = T(cfg[1]); };
-        window.onReceiptCategoryChange = () => { const cfg = REC_CAT[(el('receiptFormCategory') && el('receiptFormCategory').value) || '5111']; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg ? cfg[0] : '711'; if (cfg && el('receiptFormReason') && !el('receiptFormReason').value) el('receiptFormReason').value = T(cfg[1]); };
+        const getReceiptCategoryMap = () => {
+            const roles = getActiveAccountRoles();
+            return {
+                POS_SHIFT: [roles.revenue, 'acct_preset_rec_pos'],
+                POS_MORNING: [roles.revenue, 'acct_preset_rec_pos'],
+                POS_EVENING: [roles.revenue, 'acct_preset_rec_pos'],
+                RETAIL: [roles.revenue, 'acct_preset_rec_pos'],
+                '5111': [roles.revenue, 'acct_preset_rec_pos'],
+                [roles.revenue]: [roles.revenue, 'acct_preset_rec_pos'],
+                B2B_CUSTOMER: [roles.receivable, 'acct_preset_rec_b2b'],
+                METROPOLE: [roles.receivable, 'acct_preset_rec_b2b'],
+                PARK_HYATT: [roles.receivable, 'acct_preset_rec_b2b'],
+                B2B: [roles.receivable, 'acct_preset_rec_b2b'],
+                '131': [roles.receivable, 'acct_preset_rec_b2b'],
+                [roles.receivable]: [roles.receivable, 'acct_preset_rec_b2b'],
+                ADVANCE_RETURN: [roles.advance, 'acct_preset_rec_adv'],
+                ADVANCE: [roles.advance, 'acct_preset_rec_adv'],
+                '141': [roles.advance, 'acct_preset_rec_adv'],
+                [roles.advance]: [roles.advance, 'acct_preset_rec_adv'],
+                BANK_WITHDRAW: [roles.bankDetail || roles.bank, 'acct_preset_rec_bank'],
+                '1121': [roles.bankDetail || roles.bank, 'acct_preset_rec_bank'],
+                [roles.bankDetail || roles.bank]: [roles.bankDetail || roles.bank, 'acct_preset_rec_bank']
+            };
+        };
+        window.applyReceiptPreset = (p) => { const cfg = getReceiptCategoryMap()[p]; if (!cfg) return; if (el('receiptFormCategory')) el('receiptFormCategory').value = cfg[0]; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg[0]; if (el('receiptFormReason')) el('receiptFormReason').value = T(cfg[1]); };
+        window.onReceiptCategoryChange = () => { const roles = getActiveAccountRoles(); const cfg = getReceiptCategoryMap()[(el('receiptFormCategory') && el('receiptFormCategory').value) || roles.revenue]; if (el('receiptFormCredit')) el('receiptFormCredit').value = cfg ? cfg[0] : roles.otherIncome; if (cfg && el('receiptFormReason') && !el('receiptFormReason').value) el('receiptFormReason').value = T(cfg[1]); };
         window.addReceiptQuickAmount = (a) => { const i = el('receiptFormAmount'); if (!i) return; const v = (parseFloat(i.value) || 0) + a; i.value = v; onReceiptAmountChange(v); };
         window.clearReceiptAmount = () => { const i = el('receiptFormAmount'); if (i) { i.value = ''; onReceiptAmountChange(0); } };
         function onReceiptAmountChange(v) { setTxt('receiptFormInWords', docSoTienBangChu(parseFloat(v) || 0)); }
         window.onReceiptAmountChange = onReceiptAmountChange;
 
         window.submitCreateReceiptForm = function () {
+            const roles = getActiveAccountRoles();
             const val = (id) => (el(id) && el(id).value || '').trim();
             const code = val('receiptFormCode') || `PT-${yr()}-${Date.now().toString().slice(-4)}`;
             const date = val('receiptFormDate') || todayIso(), branch = val('receiptFormBranch') || defBranch();
             const payer = val('receiptFormPayer'), amount = parseFloat(val('receiptFormAmount')) || 0;
-            const debitAcc = val('receiptFormDebit') || '1111', creditAcc = val('receiptFormCredit') || '131';
+            const debitAcc = val('receiptFormDebit') || roles.cashDetail || roles.cash, creditAcc = val('receiptFormCredit') || roles.receivable;
             const reason = val('receiptFormReason') || T('acct_default_rec_reason'), creator = val('receiptFormCreator') || actorName();
             const printAfter = el('receiptPrintAfterSave')?.checked;
             if (!payer) { alert(T('vui_long_nhap_ten_nguoi_nop')); el('receiptFormPayer')?.focus(); return; }
@@ -551,19 +662,41 @@
 
         // === PAYMENT FORM ===
         function openCreatePaymentModal() {
+            const roles = getActiveAccountRoles();
             const set = (id, v) => { const n = el(id); if (n) n.value = v; };
             set('paymentFormCode', `PC-${yr()}-` + ('0000' + (paymentsData.length + 1)).slice(-4));
-            set('paymentFormDate', todayIso()); set('paymentFormCategory', '331'); set('paymentFormPayee', '');
+            set('paymentFormDate', todayIso()); set('paymentFormCategory', roles.payable); set('paymentFormPayee', '');
             set('paymentFormAddress', ''); set('paymentFormRefPo', ''); set('paymentFormReason', '');
-            set('paymentFormDebit', '331'); set('paymentFormCredit', '1111'); set('paymentFormAmount', '');
+            set('paymentFormDebit', roles.payable); set('paymentFormCredit', roles.cashDetail || roles.cash); set('paymentFormAmount', '');
             set('paymentFormApprover', actorName()); set('paymentFormAttachment', '');
             setTxt('paymentFormInWords', T('khong_dong_chan')); setTxt('paymentCurrentCashDisplay', fmt(curCashBal()));
             onPaymentAmountChange(0); openAccountingSubmodal('accountingCreatePaymentSubmodal');
         }
         window.openCreatePaymentModal = openCreatePaymentModal;
-        const PAY_CAT = { VENDOR_PAY: ['331', 'acct_preset_pay_vendor'], VENDOR: ['331', 'acct_preset_pay_vendor'], '331': ['331', 'acct_preset_pay_vendor'], OPEX_UTILITIES: ['6422', 'acct_preset_pay_opex'], OPEX: ['6422', 'acct_preset_pay_opex'], '642': ['6422', 'acct_preset_pay_opex'], '6422': ['6422', 'acct_preset_pay_opex'], STAFF_ADVANCE: ['141', 'acct_preset_pay_adv'], ADVANCE: ['141', 'acct_preset_pay_adv'], '141': ['141', 'acct_preset_pay_adv'], DEPOSIT_BANK: ['1121', 'acct_preset_pay_bank'], BANK_DEPOSIT: ['1121', 'acct_preset_pay_bank'], '1121': ['1121', 'acct_preset_pay_bank'] };
-        window.applyPaymentPreset = (p) => { const cfg = PAY_CAT[p]; if (!cfg) return; if (el('paymentFormCategory')) el('paymentFormCategory').value = cfg[0] === '6422' ? '6422' : cfg[0]; if (el('paymentFormDebit')) el('paymentFormDebit').value = cfg[0]; if (el('paymentFormReason')) el('paymentFormReason').value = T(cfg[1]); };
-        window.onPaymentCategoryChange = () => { const c = (el('paymentFormCategory') && el('paymentFormCategory').value) || '331'; if (el('paymentFormDebit')) el('paymentFormDebit').value = c === '641' ? '641' : (PAY_CAT[c] ? PAY_CAT[c][0] : '811'); };
+        const getPaymentCategoryMap = () => {
+            const roles = getActiveAccountRoles();
+            return {
+                VENDOR_PAY: [roles.payable, 'acct_preset_pay_vendor'],
+                VENDOR: [roles.payable, 'acct_preset_pay_vendor'],
+                '331': [roles.payable, 'acct_preset_pay_vendor'],
+                [roles.payable]: [roles.payable, 'acct_preset_pay_vendor'],
+                OPEX_UTILITIES: [roles.opex, 'acct_preset_pay_opex'],
+                OPEX: [roles.opex, 'acct_preset_pay_opex'],
+                '642': [roles.opex, 'acct_preset_pay_opex'],
+                '6422': [roles.opex, 'acct_preset_pay_opex'],
+                [roles.opex]: [roles.opex, 'acct_preset_pay_opex'],
+                STAFF_ADVANCE: [roles.advance, 'acct_preset_pay_adv'],
+                ADVANCE: [roles.advance, 'acct_preset_pay_adv'],
+                '141': [roles.advance, 'acct_preset_pay_adv'],
+                [roles.advance]: [roles.advance, 'acct_preset_pay_adv'],
+                DEPOSIT_BANK: [roles.bankDetail || roles.bank, 'acct_preset_pay_bank'],
+                BANK_DEPOSIT: [roles.bankDetail || roles.bank, 'acct_preset_pay_bank'],
+                '1121': [roles.bankDetail || roles.bank, 'acct_preset_pay_bank'],
+                [roles.bankDetail || roles.bank]: [roles.bankDetail || roles.bank, 'acct_preset_pay_bank']
+            };
+        };
+        window.applyPaymentPreset = (p) => { const cfg = getPaymentCategoryMap()[p]; if (!cfg) return; if (el('paymentFormCategory')) el('paymentFormCategory').value = cfg[0]; if (el('paymentFormDebit')) el('paymentFormDebit').value = cfg[0]; if (el('paymentFormReason')) el('paymentFormReason').value = T(cfg[1]); };
+        window.onPaymentCategoryChange = () => { const roles = getActiveAccountRoles(); const map = getPaymentCategoryMap(); const c = (el('paymentFormCategory') && el('paymentFormCategory').value) || roles.payable; if (el('paymentFormDebit')) el('paymentFormDebit').value = c === '641' ? '641' : (map[c] ? map[c][0] : roles.opex); };
         window.addPaymentQuickAmount = (a) => { const i = el('paymentFormAmount'); if (!i) return; const v = (parseFloat(i.value) || 0) + a; i.value = v; onPaymentAmountChange(v); };
         window.clearPaymentAmount = () => { const i = el('paymentFormAmount'); if (i) { i.value = ''; onPaymentAmountChange(0); } };
         function onPaymentAmountChange(v) {
@@ -578,11 +711,12 @@
         window.onPaymentAmountChange = onPaymentAmountChange;
 
         window.submitCreatePaymentForm = function () {
+            const roles = getActiveAccountRoles();
             const val = (id) => (el(id) && el(id).value || '').trim();
             const code = val('paymentFormCode') || `PC-${yr()}-${Date.now().toString().slice(-4)}`;
             const date = val('paymentFormDate') || todayIso(), branch = val('paymentFormBranch') || defBranch();
             const payee = val('paymentFormPayee'), amount = parseFloat(val('paymentFormAmount')) || 0;
-            const debitAcc = val('paymentFormDebit') || '331', creditAcc = val('paymentFormCredit') || '1111';
+            const debitAcc = val('paymentFormDebit') || roles.payable, creditAcc = val('paymentFormCredit') || roles.cashDetail || roles.cash;
             const reason = val('paymentFormReason') || T('acct_default_pay_reason'), approver = val('paymentFormApprover') || actorName();
             const printAfter = el('paymentPrintAfterSave')?.checked;
             if (!payee) { alert(T('vui_long_nhap_ten_nguoi_nhan')); el('paymentFormPayee')?.focus(); return; }
@@ -640,17 +774,18 @@
             }
         };
 
-        function initShiftDenominationTable() { shiftDenomCounts = {}; DENOMINATIONS.forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); }
+        function initShiftDenominationTable() { shiftDenomCounts = {}; getActiveDenominations().forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); }
         function renderDenominationsTable() {
             const tb = el('shiftDenominationTableBody'); if (!tb) return;
-            tb.innerHTML = DENOMINATIONS.map(d => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="p-2 font-mono font-bold text-slate-800 text-center">${fmt(d)}</td><td class="p-2 text-center"><div class="flex items-center justify-center gap-1"><button type="button" onclick="onDenomStepper(${d}, -1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">-</button><input type="number" min="0" value="${shiftDenomCounts[d] || 0}" oninput="onDenomQtyChange(${d}, this.value)" class="w-14 px-1 py-1 text-center font-mono font-bold border border-slate-200 rounded-lg outline-none focus:border-emerald-600 bg-white"><button type="button" onclick="onDenomStepper(${d}, 1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">+</button><button type="button" onclick="onDenomStepper(${d}, 5)" class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">+5</button><button type="button" onclick="onDenomStepper(${d}, 10)" class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">+10</button></div></td><td class="p-2 text-right font-mono font-black text-emerald-700 tabular-nums" id="denomSubtotal_${d}">${fmt(d * (shiftDenomCounts[d] || 0))}</td></tr>`).join('');
+            const denoms = getActiveDenominations();
+            tb.innerHTML = denoms.map(d => `<tr class="hover:bg-slate-50 transition border-b border-slate-100"><td class="p-2 font-mono font-bold text-slate-800 text-center">${fmt(d)}</td><td class="p-2 text-center"><div class="flex items-center justify-center gap-1"><button type="button" onclick="onDenomStepper(${d}, -1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">-</button><input type="number" min="0" value="${shiftDenomCounts[d] || 0}" oninput="onDenomQtyChange(${d}, this.value)" class="w-14 px-1 py-1 text-center font-mono font-bold border border-slate-200 rounded-lg outline-none focus:border-emerald-600 bg-white"><button type="button" onclick="onDenomStepper(${d}, 1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">+</button><button type="button" onclick="onDenomStepper(${d}, 5)" class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">+5</button><button type="button" onclick="onDenomStepper(${d}, 10)" class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">+10</button></div></td><td class="p-2 text-right font-mono font-black text-emerald-700 tabular-nums" id="${denomDomId(d)}">${fmt(d * (shiftDenomCounts[d] || 0))}</td></tr>`).join('');
         }
         window.onDenomStepper = (d, delta) => { shiftDenomCounts[d] = Math.max(0, (shiftDenomCounts[d] || 0) + delta); renderDenominationsTable(); calculateShiftTotals(); };
-        window.onDenomQtyChange = (d, qty) => { shiftDenomCounts[d] = Math.max(0, parseInt(qty, 10) || 0); setTxt(`denomSubtotal_${d}`, fmt(d * shiftDenomCounts[d])); calculateShiftTotals(); };
-        window.resetShiftDenominations = () => { DENOMINATIONS.forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); calculateShiftTotals(); };
+        window.onDenomQtyChange = (d, qty) => { shiftDenomCounts[d] = Math.max(0, parseInt(qty, 10) || 0); setTxt(denomDomId(d), fmt(d * shiftDenomCounts[d])); calculateShiftTotals(); };
+        window.resetShiftDenominations = () => { getActiveDenominations().forEach(d => { shiftDenomCounts[d] = 0; }); renderDenominationsTable(); calculateShiftTotals(); };
 
         function calculateShiftTotals() {
-            const actual = DENOMINATIONS.reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
+            const actual = getActiveDenominations().reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
             const num = (id) => parseFloat(el(id)?.value) || 0;
             const totalRev = num('shiftPosCash') + num('shiftPosQr') + num('shiftPosCard');
             const expected = num('shiftOpeningFloat') + num('shiftPosCash') - num('shiftExpense');
@@ -669,12 +804,13 @@
         window.calculateShiftTotals = calculateShiftTotals;
 
         window.submitCreateShiftForm = function () {
+            const roles = getActiveAccountRoles();
             const val = (id) => (el(id) && el(id).value || '').trim();
             const td = todayIso(), shiftCode = val('shiftFormCode') || ('CA-' + Date.now().toString().slice(-6));
             const shiftName = val('shiftFormName') || 'Ca Sáng', branch = val('shiftFormBranch') || defBranch();
             const staff = val('shiftFormStaff') || actorName(), receiver = val('shiftFormReceiver');
             if (!staff) { alert(T('acct_err_missing_cashier')); el('shiftFormStaff')?.focus(); return; }
-            const actual = DENOMINATIONS.reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
+            const actual = getActiveDenominations().reduce((s, d) => s + d * (shiftDenomCounts[d] || 0), 0);
             const num = (id) => parseFloat(el(id)?.value) || 0;
             const posCash = num('shiftPosCash'), posQr = num('shiftPosQr'), posCard = num('shiftPosCard');
             const totalRev = posCash + posQr + posCard, variance = actual - (num('shiftOpeningFloat') + posCash - num('shiftExpense'));
@@ -682,7 +818,8 @@
             const saveRec = el('shiftAutoReceiptCheckbox')?.checked && actual > 0;
             const finish = beginAction('btnSubmitShiftReconciliation', 'accounting-shift-reconcile', '...'); if (!finish) return;
             const ptCode = `PT-${yr()}-` + ('0000' + (receiptsData.length + 1)).slice(-4);
-            const autoRec = { code: ptCode, date: td, branch, payer: staff, reason: `${shiftName} (${shiftCode})`, amount: actual, account: 'N\u1ee3 1111 / C\u00f3 5111', creditAccount: '5111', status: 'Đã ghi sổ', statusClass: 'bg-emerald-50 text-emerald-700' };
+            const cashAcc = roles.cashDetail || roles.cash;
+            const autoRec = { code: ptCode, date: td, branch, payer: staff, reason: `${shiftName} (${shiftCode})`, amount: actual, account: `N\u1ee3 ${cashAcc} / C\u00f3 ${roles.revenue}`, creditAccount: roles.revenue, status: 'Đã ghi sổ', statusClass: 'bg-emerald-50 text-emerald-700' };
             const ok = () => {
                 closeAccountingSubmodal('accountingCreateShiftSubmodal');
                 if (isBackend()) { loadShiftReconcileData(); if (saveRec) { loadReceiptsData(); loadCashBookData(); } loadAccountingOverviewData(); }
@@ -690,7 +827,7 @@
                     shiftReconcileData.unshift(payload);
                     if (saveRec) {
                         receiptsData.unshift(autoRec);
-                        cashBookData.push({ id: Date.now(), date: td, code: ptCode, desc: autoRec.reason, account: '5111', receipt: actual, payment: 0, balance: curCashBal() + actual, staff, branch });
+                        cashBookData.push({ id: Date.now(), date: td, code: ptCode, desc: autoRec.reason, account: roles.revenue, receipt: actual, payment: 0, balance: curCashBal() + actual, staff, branch });
                         recalculateCashBookFromItems(); updateReceiptsKpis(); renderReceiptsTable(receiptsData); renderCashBookTable(cashBookData);
                     }
                     updateShiftKpis(); renderShiftTable(shiftReconcileData); notifyMob();
@@ -794,7 +931,8 @@
             const title = isR ? 'PHI\u1ebeU THU' : (isP ? 'PHI\u1ebeU CHI' : (isS ? 'BI\u00caN B\u1ea2N KI\u1ec2M \u0110\u1ebeM CA' : 'CH\u1ee8NG T\u1eea K\u1ebe TO\u00c1N'));
             const formCode = isR ? 'M\u1eabu 01-TT' : (isP ? 'M\u1eabu 02-TT' : (isS ? 'M\u1eabu BB-CA' : 'M\u1eabu 01-TT'));
             const person = (target && (target.payer || target.payee || target.staff)) || '', reason = (target && (target.reason || target.desc)) || '';
-            const debitAcc = isR ? '1111' : ((target && target.debitAccount) || '331'), creditAcc = isP ? '1111' : ((target && target.creditAccount) || '131');
+            const roles = getActiveAccountRoles();
+            const debitAcc = isR ? (roles.cashDetail || roles.cash) : ((target && target.debitAccount) || roles.payable), creditAcc = isP ? (roles.cashDetail || roles.cash) : ((target && target.creditAccount) || roles.receivable);
             const bodyHtml = isS
                 ? `<div style="border:1px solid #000;padding:12px"><b>CA:</b> ${esc(target?.shift || '')} | <b>${esc(d)}/${esc(m)}/${esc(y)}</b> | <b>POS:</b> ${esc(fmt(target?.posRev))} | <b>TM:</b> ${esc(fmt(target?.cash))} | <b>QR:</b> ${esc(fmt(target?.qr))} | <b>Diff:</b> ${esc(fmt(target?.variance))}</div>`
                 : `<div style="line-height:2;font-size:12pt"><div><b>N\u1ee3 ${esc(debitAcc)} / C\u00f3 ${esc(creditAcc)}</b></div><div>- \u0110\u1ed1i t\u01b0\u1ee3ng: <b>${esc(person)}</b></div><div>- \u0110\u1ecba ch\u1ec9: <b>${esc((target && target.address) || uAddr)}</b></div><div>- L\u00fd do: <b>${esc(reason)}</b></div><div>- S\u1ed1 ti\u1ec1n: <b>${esc(fmt(amount))}</b> (<i>${esc(inWords)}</i>)</div></div>`;
@@ -841,7 +979,7 @@
             loadAccountingOverviewData(true);
         };
         window.accountingRefreshAll = (force) => { loadAccountingContext(!!force); loadAccountingOverviewData(!!force); loadCashBookData(); loadReceiptsData(); loadPaymentsData(); loadShiftReconcileData(); loadBankStatementData(); loadDailyPnlData(); };
-        window.getAccountingStateSnapshot = () => ({ cashBookData: cashBookData.slice(), cashBookSummary: { ...cashBookSummary }, receiptsData: receiptsData.slice(), paymentsData: paymentsData.slice(), shiftReconcileData: shiftReconcileData.slice(), bankStatementData: bankStatementData.slice(), dailyPnlData: dailyPnlData.slice(), dailyPnlSummary: { ...dailyPnlSummary }, overviewSummary: { ...overviewSummary }, context: { ...accountingContext } });
+        window.getAccountingStateSnapshot = () => ({ cashBookData: cashBookData.slice(), cashBookSummary: { ...cashBookSummary }, receiptsData: receiptsData.slice(), paymentsData: paymentsData.slice(), shiftReconcileData: shiftReconcileData.slice(), bankStatementData: bankStatementData.slice(), dailyPnlData: dailyPnlData.slice(), dailyPnlSummary: { ...dailyPnlSummary }, overviewSummary: { ...overviewSummary }, context: { ...accountingContext }, accountRoles: getActiveAccountRoles(), cashDenominations: getActiveDenominations().slice() });
 
         document.addEventListener('i18n:changed', () => {
             populateAccountingContextDom();

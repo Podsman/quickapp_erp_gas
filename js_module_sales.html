@@ -48,6 +48,7 @@
         }
 
         function fmtVND(v) {
+            if (window.formatERPAmount) return window.formatERPAmount(Number(v) || 0);
             if (!v) return '0 ₫';
             return Number(v).toLocaleString('vi-VN') + ' ₫';
         }
@@ -376,6 +377,39 @@
             populateSalesCustomerSelects();
         }
 
+        function getSalesCustomerGroup(customer) {
+            return String(customer && (customer.partnerGroup || customer.group || customer.tier) || '').trim();
+        }
+
+        function escapeSalesCustomerHtml(value) {
+            return String(value === null || value === undefined ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function populateSalesCustomerGroupFilter() {
+            const select = document.getElementById('custGroupFilter');
+            if (!select) return;
+            const selected = select.value;
+            const groups = Array.from(new Set(salesCustomersData.map(getSalesCustomerGroup).filter(Boolean)))
+                .sort((a, b) => a.localeCompare(b));
+            select.innerHTML = '';
+            const allOption = document.createElement('option');
+            allOption.value = 'ALL';
+            allOption.textContent = salesT('sales_customer_all_groups', 'All customer groups');
+            select.appendChild(allOption);
+            groups.forEach(group => {
+                const option = document.createElement('option');
+                option.value = group;
+                option.textContent = group;
+                select.appendChild(option);
+            });
+            select.value = groups.includes(selected) ? selected : 'ALL';
+        }
+
         function updateSalesCustomerKpis() {
             const totalEl = document.getElementById('custKpiTotal');
             const vipEl = document.getElementById('custKpiVip');
@@ -383,12 +417,13 @@
             const revEl = document.getElementById('custKpiRevenue');
 
             const totalCount = salesCustomersData.length;
-            const vipCount = salesCustomersData.filter(c => c.tier === 'DIAMOND' || c.tier === 'GOLD').length;
+            const vipCount = salesCustomersData.filter(c => getSalesCustomerGroup(c)).length;
             const totalDebt = salesCustomersData.reduce((sum, c) => sum + (Number(c.debt) || 0), 0);
             const totalRevenue = salesCustomersData.reduce((sum, c) => sum + (Number(c.revenue) || 0), 0);
+            populateSalesCustomerGroupFilter();
 
             if (totalEl) totalEl.innerText = `${totalCount} đối tác`;
-            if (vipEl) vipEl.innerText = `${vipCount} doanh nghiệp`;
+            if (vipEl) vipEl.innerText = `${vipCount} ${salesT('sales_customer_grouped_label', 'grouped customers')}`;
             if (debtEl) debtEl.innerText = fmtVND(totalDebt);
             if (revEl) revEl.innerText = fmtVND(totalRevenue);
         }
@@ -402,18 +437,17 @@
                 return;
             }
             tbody.innerHTML = list.map((c, i) => {
-                const tierBadge = c.tier === 'DIAMOND'
-                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-800 border border-cyan-200">' + salesT('sales_tier_diamond', "💎 Kim Cương") + '</span>'
-                    : (c.tier === 'GOLD'
-                        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">' + salesT('sales_tier_gold', "🥇 Vàng (Gold)") + '</span>'
-                        : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">' + salesT('sales_tier_silver', "🥈 Bạc (Silver)") + '</span>');
+                const group = getSalesCustomerGroup(c);
+                const groupBadge = group
+                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">' + escapeSalesCustomerHtml(group) + '</span>'
+                    : '<span class="text-slate-400">' + salesT('sales_customer_group_none', 'No group') + '</span>';
                 return `
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-3 text-center text-slate-400 font-mono">${i + 1}</td>
                     <td class="p-3 font-mono font-bold text-cyan-800">${c.code}</td>
                     <td class="p-3 font-bold text-slate-800">${c.name}</td>
                     <td class="p-3 text-slate-600">${c.contact || (c.phone || '')}</td>
-                    <td class="p-3">${tierBadge}</td>
+                    <td class="p-3">${groupBadge}</td>
                     <td class="p-3 text-right font-mono font-semibold text-slate-700">${fmtVND(c.creditLimit)}</td>
                     <td class="p-3 text-right font-mono font-bold text-rose-600">${fmtVND(c.debt)}</td>
                     <td class="p-3 text-center">
@@ -428,11 +462,11 @@
 
         function filterSalesCustomersTable() {
             const kw = (document.getElementById('custSearchInput')?.value || '').toLowerCase().trim();
-            const tier = document.getElementById('custTierFilter')?.value || 'ALL';
+            const group = document.getElementById('custGroupFilter')?.value || 'ALL';
             const filtered = salesCustomersData.filter(c => {
                 const matchKw = (c.code || '').toLowerCase().includes(kw) || (c.name || '').toLowerCase().includes(kw) || (c.contact || '').toLowerCase().includes(kw) || (c.taxId || '').toLowerCase().includes(kw);
-                const matchTier = tier === 'ALL' || c.tier === tier;
-                return matchKw && matchTier;
+                const matchGroup = group === 'ALL' || getSalesCustomerGroup(c) === group;
+                return matchKw && matchGroup;
             });
             renderSalesCustomersTable(filtered);
         }

@@ -84,7 +84,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     const st = (typeof window.storeConfig === 'object' && window.storeConfig) ? window.storeConfig : {};
                     const companyName = String(prof.companyName || sys.companyName || st.companyName || '').trim();
                     const brandShortName = String(
-                        brand.rawShortName || prof.brandShortName || sys.brandShortName || st.branchName || companyName || 'xPods ERP Dynamic'
+                        brand.rawShortName || prof.brandShortName || sys.brandShortName || st.branchName || companyName || 'XPODS CLOUD ERP 247'
                     ).trim();
                     return {
                         companyName,
@@ -107,7 +107,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     };
                 }
                 function getActiveBrandDisplayName() {
-                    return getActiveCompanyDefaults().brandShortName || 'xPods ERP Dynamic';
+                    return getActiveCompanyDefaults().brandShortName || 'XPODS CLOUD ERP 247';
                 }
                 window.getActiveCompanyDefaults = getActiveCompanyDefaults;
                 window.getActiveBrandDisplayName = getActiveBrandDisplayName;
@@ -306,6 +306,130 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 })();
                 window.ERPDateTime = ERPDateTime;
 
+                const ERPCurrency = (function() {
+                    const defaultCurrencies = {
+                        VN: 'VND', AU: 'AUD', RU: 'RUB', GB: 'GBP', US: 'USD',
+                        SG: 'SGD', JP: 'JPY', FR: 'EUR', DE: 'EUR', CA: 'CAD'
+                    };
+                    const localeByCountry = {
+                        VN: 'vi-VN', AU: 'en-AU', RU: 'ru-RU', GB: 'en-GB',
+                        US: 'en-US', SG: 'en-SG', JP: 'ja-JP', FR: 'fr-FR',
+                        DE: 'de-DE', CA: 'en-CA'
+                    };
+                    let config = window.systemConfig || systemConfig || {};
+                    let catalog = [];
+                    try {
+                        const cached = localStorage.getItem('erp_currency_catalog');
+                        if (cached) catalog = JSON.parse(cached);
+                    } catch (error) {
+                        console.warn('[ERPCurrency] Could not restore cached currency catalog:', error);
+                    }
+
+                    function getCountry() {
+                        return String(config.country || '').trim().toUpperCase();
+                    }
+                    function getFunctionalCurrency() {
+                        return String(config.functionalCurrency || defaultCurrencies[getCountry()] || '').trim().toUpperCase();
+                    }
+                    function getLocale() {
+                        return localeByCountry[getCountry()] || 'en-US';
+                    }
+                    function setConfig(nextConfig) {
+                        config = nextConfig && typeof nextConfig === 'object' ? nextConfig : {};
+                    }
+                    function setCatalog(rows) {
+                        catalog = Array.isArray(rows) ? rows.slice() : [];
+                        try {
+                            localStorage.setItem('erp_currency_catalog', JSON.stringify(catalog));
+                        } catch (error) {
+                            console.warn('[ERPCurrency] Could not cache currency catalog:', error);
+                        }
+                    }
+                    function getRate(currencyCode) {
+                        const code = String(currencyCode || '').trim().toUpperCase();
+                        const row = catalog.find(item => String(item.currencyCode || '').toUpperCase() === code);
+                        const rate = row ? Number(row.exchangeRate) : NaN;
+                        return isFinite(rate) && rate > 0 ? rate : (code === getFunctionalCurrency() ? 1 : null);
+                    }
+                    function getDecimalDigits(currencyCode) {
+                        const code = String(currencyCode || getFunctionalCurrency()).trim().toUpperCase();
+                        const row = catalog.find(item => String(item.currencyCode || '').toUpperCase() === code);
+                        const digits = row ? Number(row.decimalDigits) : NaN;
+                        if (Number.isInteger(digits) && digits >= 0 && digits <= 4) return digits;
+                        try {
+                            return new Intl.NumberFormat(getLocale(), { style: 'currency', currency: code })
+                                .resolvedOptions().maximumFractionDigits;
+                        } catch (error) {
+                            if (error instanceof RangeError) return 2;
+                            throw error;
+                        }
+                    }
+                    function formatNumber(value, options) {
+                        const number = Number(value);
+                        if (!isFinite(number)) return '';
+                        const opts = options || {};
+                        const digits = Number.isInteger(opts.maximumFractionDigits) ? opts.maximumFractionDigits : 3;
+                        return new Intl.NumberFormat(opts.locale || getLocale(), {
+                            minimumFractionDigits: Number.isInteger(opts.minimumFractionDigits) ? opts.minimumFractionDigits : 0,
+                            maximumFractionDigits: digits
+                        }).format(number);
+                    }
+                    function format(value, options) {
+                        const number = Number(value);
+                        if (!isFinite(number)) return '';
+                        const opts = options || {};
+                        const currency = String(opts.currency || getFunctionalCurrency()).trim().toUpperCase();
+                        if (!/^[A-Z]{3}$/.test(currency)) return formatNumber(number, opts);
+                        const formatterOptions = { style: 'currency', currency: currency };
+                        if (Number.isInteger(opts.minimumFractionDigits)) formatterOptions.minimumFractionDigits = opts.minimumFractionDigits;
+                        if (Number.isInteger(opts.maximumFractionDigits)) formatterOptions.maximumFractionDigits = opts.maximumFractionDigits;
+                        if (opts.currencyDisplay) formatterOptions.currencyDisplay = opts.currencyDisplay;
+                        return new Intl.NumberFormat(opts.locale || getLocale(), formatterOptions).format(number);
+                    }
+                    function formatAmount(value, options) {
+                        const opts = options || {};
+                        const currency = String(opts.currency || getFunctionalCurrency()).trim().toUpperCase();
+                        return formatNumber(value, Object.assign({}, opts, {
+                            maximumFractionDigits: Number.isInteger(opts.maximumFractionDigits)
+                                ? opts.maximumFractionDigits
+                                : getDecimalDigits(currency)
+                        }));
+                    }
+                    function convert(value, fromCurrency, toCurrency) {
+                        const number = Number(value);
+                        const from = String(fromCurrency || '').trim().toUpperCase();
+                        const to = String(toCurrency || getFunctionalCurrency()).trim().toUpperCase();
+                        if (!isFinite(number) || !/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) {
+                            throw new Error('Invalid amount or ISO 4217 currency code.');
+                        }
+                        if (from === to) return number;
+                        const fromRate = getRate(from);
+                        const toRate = getRate(to);
+                        if (!(fromRate > 0) || !(toRate > 0)) {
+                            throw new Error(`Missing exchange rate for ${from} or ${to}.`);
+                        }
+                        return number * fromRate / toRate;
+                    }
+
+                    return {
+                        format: format,
+                        formatMoney: format,
+                        formatAmount: formatAmount,
+                        formatNumber: formatNumber,
+                        convert: convert,
+                        getRate: getRate,
+                        getCountry: getCountry,
+                        getLocale: getLocale,
+                        getFunctionalCurrency: getFunctionalCurrency,
+                        setConfig: setConfig,
+                        setCatalog: setCatalog
+                    };
+                })();
+                window.ERPCurrency = ERPCurrency;
+                window.formatERPAmount = function(value, currencyCode) {
+                    return ERPCurrency.format(value, currencyCode ? { currency: currencyCode } : undefined);
+                };
+
                 // Ngăn <base target="_top"> của Google Apps Script điều hướng sang trang trắng userCodeAppPanel khi bấm link neo nội bộ (#...)
                 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
                     document.addEventListener('click', function(event) {
@@ -347,7 +471,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     },
 
                     PRIMARY_MODALS: [
-                        { id: 'settingsModal', title: 'Cấu Hình Hệ Thống (ERP Dynamic Core Settings)' },
+                        { id: 'settingsModal', title: 'Cấu Hình Hệ Thống (XPODS CLOUD ERP 247 Core Settings)' },
                         { id: 'softwareLicenseAdminModal', title: 'Kích Hoạt & Quản Trị Key Phần Mềm' },
                         { id: 'storeConfigManagementModal', title: 'Mạng Lưới Chi Nhánh & Kho Hàng ERP' },
                         { id: 'gsheetsSyncCenterModal', title: 'Trung Tâm Đồng Bộ Google Sheets & Cloud ERP' },
@@ -824,10 +948,12 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     try {
                         localStorage.setItem('erp_vat_tax_settings', JSON.stringify(cfg));
                     } catch(e) {}
-
                     const curBadge = document.getElementById('mqHeaderCurrency');
-                    if (curBadge && cfg.functionalCurrency) {
-                        curBadge.innerText = cfg.functionalCurrency;
+                    if (window.ERPCurrency) window.ERPCurrency.setConfig(cfg);
+                    const functionalCurrency = cfg.functionalCurrency ||
+                        (window.ERPCurrency && window.ERPCurrency.getFunctionalCurrency());
+                    if (curBadge && functionalCurrency) {
+                        curBadge.innerText = functionalCurrency;
                     }
 
                     if (typeof populateSettingsFormFromConfig === 'function') {

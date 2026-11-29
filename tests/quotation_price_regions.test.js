@@ -408,7 +408,7 @@ test('Movement HTML & JS adapt dropdown and pricing to global priceRegions witho
   );
   const moveUpdateSlice = movementJs.slice(
     movementJs.indexOf('window.updateMovementPricesByLocation = function(silent)'),
-    movementJs.indexOf('// --- HÀM XUẤT FILE CSV CHUẨN DYNAMICS 365')
+    movementJs.indexOf('// --- HÀM XUẤT FILE CSV CHUẨN XPODS CLOUD ERP 247')
   );
 
   vm.createContext(sandbox);

@@ -84,7 +84,13 @@ function accountingResult_(success, code, message, data) {
 
 function getAccountingSpreadsheet_() {
   var spreadsheet = null;
-  if (typeof SpreadsheetApp !== 'undefined') {
+  if (typeof getDataSpreadsheet_ === 'function') {
+    spreadsheet = getDataSpreadsheet_();
+  }
+  if (!spreadsheet && typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getActiveSpreadsheet === 'function') {
+    spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  }
+  if (!spreadsheet && typeof getPurchaseSpreadsheet_ === 'function') {
     spreadsheet = getPurchaseSpreadsheet_();
   }
   if (!spreadsheet && typeof getMasterSpreadsheet === 'function') spreadsheet = getMasterSpreadsheet();
@@ -1247,13 +1253,14 @@ function accountingSaveCashEntry(payload, token) {
       voucherCode = prefix + '-' + yearStr + '-' + ('0000' + nextIdx).slice(-4);
     }
 
+    var roles = accountingResolveAccountRoles_(getAccountingSpreadsheet_());
     var row = [
       ACCOUNTING_SCHEMA_VERSION_,
       'CB-' + Date.now(),
       payload.date || now.split('T')[0],
       voucherCode,
       payload.desc,
-      payload.account || (rec > 0 ? '5111' : '6422'),
+      payload.account || (rec > 0 ? roles.revenue : roles.opex),
       rec,
       pay,
       newBalance,
@@ -1291,6 +1298,8 @@ function accountingGetReceipts(token) {
     var headers = data[0].map(function(h) { return String(h || '').trim(); });
     var receipts = [];
 
+    var roles = accountingResolveAccountRoles_(getAccountingSpreadsheet_());
+    var defaultRecAcc = 'Nợ ' + roles.cash + ' / Có ' + roles.receivable;
     for (var i = 1; i < data.length; i++) {
       var r = data[i];
       receipts.push({
@@ -1300,7 +1309,7 @@ function accountingGetReceipts(token) {
         payer: String(r[headers.indexOf('Payer')] || ''),
         reason: String(r[headers.indexOf('Reason')] || ''),
         amount: Number(r[headers.indexOf('Amount')]) || 0,
-        account: String(r[headers.indexOf('DebitAccount')] || 'Nợ 111 / Có 131'),
+        account: String(r[headers.indexOf('DebitAccount')] || defaultRecAcc),
         creditAccount: String(r[headers.indexOf('CreditAccount')] || ''),
         status: String(r[headers.indexOf('Status')] || 'Đã ghi sổ'),
         statusClass: String(r[headers.indexOf('StatusClass')] || 'bg-emerald-50 text-emerald-700')
@@ -1327,6 +1336,8 @@ function accountingSaveReceipt(payload, token) {
     }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.receipts;
+    var ss = getAccountingSpreadsheet_();
+    var roles = accountingResolveAccountRoles_(ss);
     var now = new Date().toISOString();
     var yearStr = String(new Date().getFullYear());
 
@@ -1343,8 +1354,8 @@ function accountingSaveReceipt(payload, token) {
       payer,
       payload.reason || '',
       amount,
-      payload.account || 'Nợ 111 / Có 131',
-      payload.creditAccount || '131',
+      payload.account || ('Nợ ' + roles.cash + ' / Có ' + roles.receivable),
+      payload.creditAccount || roles.receivable,
       payload.status || 'Đã ghi sổ',
       'bg-emerald-50 text-emerald-700',
       payload.creator || actor.username,
@@ -1353,12 +1364,11 @@ function accountingSaveReceipt(payload, token) {
 
     sheet.appendRow(row);
 
-    var ss = getAccountingSpreadsheet_();
     accountingSaveCashEntry({
       date: payload.date || now.split('T')[0],
       code: code,
       desc: (payer ? payer + ': ' : '') + (payload.reason || 'Thu tiền mặt'),
-      account: payload.creditAccount || payload.account || '131',
+      account: payload.creditAccount || payload.account || roles.receivable,
       receipt: amount,
       payment: 0,
       staff: payload.creator || actor.username,
@@ -1413,6 +1423,8 @@ function accountingGetPayments(token) {
     var headers = data[0].map(function(h) { return String(h || '').trim(); });
     var payments = [];
 
+    var roles = accountingResolveAccountRoles_(getAccountingSpreadsheet_());
+    var defaultPayAcc = 'Nợ ' + roles.payable + ' / Có ' + roles.cash;
     for (var i = 1; i < data.length; i++) {
       var r = data[i];
       payments.push({
@@ -1422,8 +1434,8 @@ function accountingGetPayments(token) {
         payee: String(r[headers.indexOf('Payee')] || ''),
         reason: String(r[headers.indexOf('Reason')] || ''),
         amount: Number(r[headers.indexOf('Amount')]) || 0,
-        account: String(r[headers.indexOf('DebitAccount')] || 'Nợ 331 / Có 111'),
-        creditAccount: String(r[headers.indexOf('CreditAccount')] || '111'),
+        account: String(r[headers.indexOf('DebitAccount')] || defaultPayAcc),
+        creditAccount: String(r[headers.indexOf('CreditAccount')] || roles.cash),
         approver: String(r[headers.indexOf('Approver')] || ''),
         status: String(r[headers.indexOf('Status')] || 'Đã xuất quỹ')
       });
@@ -1449,6 +1461,8 @@ function accountingSavePayment(payload, token) {
     }
     var sheets = accountingEnsureSheets_(true);
     var sheet = sheets.payments;
+    var ss = getAccountingSpreadsheet_();
+    var roles = accountingResolveAccountRoles_(ss);
     var now = new Date().toISOString();
     var yearStr = String(new Date().getFullYear());
 
@@ -1465,8 +1479,8 @@ function accountingSavePayment(payload, token) {
       payee,
       payload.reason || '',
       amount,
-      payload.account || 'Nợ 331 / Có 111',
-      payload.creditAccount || '111',
+      payload.account || ('Nợ ' + roles.payable + ' / Có ' + roles.cash),
+      payload.creditAccount || roles.cash,
       payload.approver || actor.username,
       payload.status || 'Đã xuất quỹ',
       actor.username,
@@ -1475,12 +1489,11 @@ function accountingSavePayment(payload, token) {
 
     sheet.appendRow(row);
 
-    var ss = getAccountingSpreadsheet_();
     accountingSaveCashEntry({
       date: payload.date || now.split('T')[0],
       code: code,
       desc: (payee ? payee + ': ' : '') + (payload.reason || 'Chi tiền mặt'),
-      account: payload.account || '331',
+      account: payload.account || roles.payable,
       receipt: 0,
       payment: amount,
       staff: actor.username,
@@ -1704,7 +1717,10 @@ function accountingReadCompanyMeta_(spreadsheet) {
     taxCode: '',
     address: '',
     phone: '',
-    email: ''
+    email: '',
+    country: 'VN',
+    accStandard: '',
+    functionalCurrency: ''
   };
   try {
     var sysSheet = spreadsheet.getSheetByName('Config_System');
@@ -1726,6 +1742,9 @@ function accountingReadCompanyMeta_(spreadsheet) {
         if (k === 'company_address' || k === 'address' || k === 'store_address') meta.address = meta.address || v;
         if (k === 'company_phone' || k === 'phone' || k === 'store_phone') meta.phone = meta.phone || v;
         if (k === 'company_email' || k === 'email') meta.email = meta.email || v;
+        if (k === 'country') meta.country = String(v || 'VN').trim().toUpperCase();
+        if (k === 'accstandard' || k === 'accountingstandard') meta.accStandard = meta.accStandard || v;
+        if (k === 'functionalcurrency') meta.functionalCurrency = meta.functionalCurrency || v;
       }
     }
     var scSheet = spreadsheet.getSheetByName('StoreConfigs');
@@ -1745,6 +1764,139 @@ function accountingReadCompanyMeta_(spreadsheet) {
     }
   } catch (e) {}
   return meta;
+}
+
+function accountingResolveAccountRoles_(spreadsheet, companyMeta) {
+  var meta = companyMeta || accountingReadCompanyMeta_(spreadsheet);
+  var rawCountry = String(meta.country || 'VN').trim().toUpperCase();
+  var country = (rawCountry === 'VIETNAM' || !rawCountry) ? 'VN' : rawCountry;
+  var std = String(meta.accStandard || '').trim().toUpperCase();
+  var roles;
+  if (country === 'AU') {
+    roles = {
+      country: 'AU',
+      cash: '1110',
+      cashDetail: '1110',
+      bank: '1120',
+      bankDetail: '1120',
+      receivable: '1200',
+      payable: '2000',
+      revenue: '4100',
+      cogs: '5100',
+      opex: '6200',
+      advance: '1250',
+      otherIncome: '4200',
+      equity: '3100',
+      standardBadge: 'CSDL Thực • ' + (std || 'AASB'),
+      cashBookFormBadge: 'Cash Ledger (' + (std || 'AASB') + ')',
+      cashDenominations: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05]
+    };
+  } else if (country === 'US') {
+    roles = {
+      country: 'US',
+      cash: '1010',
+      cashDetail: '1010',
+      bank: '1020',
+      bankDetail: '1020',
+      receivable: '1200',
+      payable: '2000',
+      revenue: '4000',
+      cogs: '5000',
+      opex: '6100',
+      advance: '1300',
+      otherIncome: '4200',
+      equity: '3100',
+      standardBadge: 'CSDL Thực • ' + (std || 'US GAAP'),
+      cashBookFormBadge: 'US Cash & Treasury Ledger (' + (std || 'US GAAP') + ')',
+      cashDenominations: [100, 50, 20, 10, 5, 2, 1, 0.25, 0.1, 0.05, 0.01]
+    };
+  } else if (['EU', 'DE', 'FR', 'IT', 'ES', 'NL'].indexOf(country) !== -1) {
+    var euStd = std || (country === 'DE' ? 'HGB' : (country === 'FR' ? 'PCG' : 'IFRS'));
+    roles = {
+      country: country,
+      cash: '1000',
+      cashDetail: '1000',
+      bank: '1200',
+      bankDetail: '1200',
+      receivable: '1400',
+      payable: '3300',
+      revenue: '4000',
+      cogs: '5000',
+      opex: '6300',
+      advance: '1500',
+      otherIncome: '4800',
+      equity: '2000',
+      standardBadge: 'CSDL Thực • ' + euStd,
+      cashBookFormBadge: country + ' Fiscal Cash Ledger (' + euStd + ')',
+      cashDenominations: [500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]
+    };
+  } else if (country === 'VN') {
+    roles = {
+      country: 'VN',
+      cash: '111',
+      cashDetail: '1111',
+      bank: '112',
+      bankDetail: '1121',
+      receivable: '131',
+      payable: '331',
+      revenue: '5111',
+      cogs: '632',
+      opex: '6422',
+      advance: '141',
+      otherIncome: '711',
+      equity: '411',
+      standardBadge: 'CSDL Thực • ' + (std || 'TT200'),
+      cashBookFormBadge: 'Mẫu S01-DN (' + (std || 'TT200') + ')',
+      cashDenominations: [500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000]
+    };
+  } else {
+    roles = {
+      country: country,
+      cash: '1000',
+      cashDetail: '1010',
+      bank: '1020',
+      bankDetail: '1020',
+      receivable: '1200',
+      payable: '2000',
+      revenue: '4000',
+      cogs: '5000',
+      opex: '6000',
+      advance: '1300',
+      otherIncome: '4900',
+      equity: '3000',
+      standardBadge: 'Global ERP • ' + (std || country),
+      cashBookFormBadge: country + ' Cash Ledger',
+      cashDenominations: [100, 50, 20, 10, 5, 1]
+    };
+  }
+  try {
+    var mapSheet = spreadsheet ? spreadsheet.getSheetByName(ACCOUNTING_SHEETS_.accountMappings.name) : null;
+    if (mapSheet && mapSheet.getLastRow() >= 2) {
+      var rows = mapSheet.getDataRange().getValues();
+      var mMap = accountingBuildHeaderMap_(rows[0]);
+      var found = {};
+      for (var i = 1; i < rows.length; i++) {
+        var active = String(accountingPickCell_(rows[i], mMap, ['Active'], 4) || '').trim().toUpperCase();
+        if (active === 'FALSE' || active === '0' || active === 'INACTIVE') continue;
+        var code = String(accountingPickCell_(rows[i], mMap, ['AccountCode'], 0) || '').trim();
+        var name = String(accountingPickCell_(rows[i], mMap, ['AccountName'], 1) || '').toLowerCase();
+        if (!code) continue;
+        if (!found.cash && (name.indexOf('tiền mặt') !== -1 || name.indexOf('cash on hand') !== -1 || name === 'cash')) found.cash = code;
+        if (!found.bank && (name.indexOf('ngân hàng') !== -1 || name.indexOf('cash at bank') !== -1 || name.indexOf('bank') !== -1)) found.bank = code;
+        if (!found.receivable && (name.indexOf('phải thu') !== -1 || name.indexOf('receivable') !== -1)) found.receivable = code;
+        if (!found.payable && (name.indexOf('phải trả người bán') !== -1 || name.indexOf('accounts payable') !== -1)) found.payable = code;
+        if (!found.revenue && (name.indexOf('doanh thu bán') !== -1 || name.indexOf('sales revenue') !== -1)) found.revenue = code;
+        if (!found.cogs && (name.indexOf('giá vốn') !== -1 || name.indexOf('cost of goods') !== -1)) found.cogs = code;
+      }
+      if (found.cash) { roles.cash = found.cash; roles.cashDetail = found.cash; }
+      if (found.bank) { roles.bank = found.bank; roles.bankDetail = found.bank; }
+      if (found.receivable) roles.receivable = found.receivable;
+      if (found.payable) roles.payable = found.payable;
+      if (found.revenue) roles.revenue = found.revenue;
+      if (found.cogs) roles.cogs = found.cogs;
+    }
+  } catch (e) {}
+  return roles;
 }
 
 function accountingComputeSheetBankSummary_(spreadsheet) {
@@ -2290,12 +2442,15 @@ function accountingGetContext(token) {
 
     var branches = Object.keys(branchMap).map(function(k) { return branchMap[k]; });
     var bankAccounts = Object.keys(bankMap).map(function(k) { return bankMap[k]; });
+    var accountRoles = accountingResolveAccountRoles_(ss, company);
 
     return accountingResult_(true, 'OK', 'Tải ngữ cảnh tài chính từ CSDL thành công.', {
       branches: branches,
       bankAccounts: bankAccounts,
       partners: partners,
       company: company,
+      accountRoles: accountRoles,
+      cashDenominations: accountRoles.cashDenominations,
       actor: {
         username: actor.username,
         role: actor.role,
@@ -2655,16 +2810,17 @@ function accountingGetDailyCashflowSummary(options, token) {
     var cogsVerified = dateTotalRev === 0;
     var cogsDate = 0;
 
+    var roles = accountingResolveAccountRoles_(ss);
     var rows = [
-      { code: '1.1', category: 'Doanh thu bán lẻ tại quầy POS (RetailPOSSales / InvoiceLog)', acc: 'TK 5111', dayValue: posSummary.posRevenue, mtdValue: posSummary.posRevenue, verified: true, pct: dateTotalRev > 0 ? Math.round((posSummary.posRevenue / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
-      { code: '1.2', category: 'Doanh thu bán buôn / Hợp đồng B2B (SalesOrders)', acc: 'TK 5111', dayValue: b2bDateRev, mtdValue: b2bMtdRev, verified: true, pct: dateTotalRev > 0 ? Math.round((b2bDateRev / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
-      { code: '2.1', category: 'Thu tiền mặt thực tế vào quỹ (CashBook Receipts)', acc: 'TK 111', dayValue: dateCashReceipts, mtdValue: mtdCashReceipts, verified: true, pct: '-' },
-      { code: '2.2', category: 'Báo có tiền gửi ngân hàng (BankStatements Credit)', acc: 'TK 112', dayValue: dateBankCredit, mtdValue: mtdBankCredit, verified: true, pct: '-' },
-      { code: '3.1', category: 'Giá vốn hàng bán thực tế (COGS)', acc: 'TK 632', dayValue: cogsDate, mtdValue: 0, verified: cogsVerified, pct: dateTotalRev > 0 && cogsVerified ? Math.round((cogsDate / dateTotalRev) * 1000) / 10 + '%' : 'N/A' },
-      { code: '3.2', category: 'Chi trả nhà cung cấp & Tạm ứng (TK 331 / 141)', acc: 'TK 331/141', dayValue: dateVendorPay, mtdValue: mtdVendorPay, verified: true, pct: '-' },
-      { code: '3.3', category: 'Chi phí vận hành, bán hàng & quản lý đã chi (TK 641/642/811)', acc: 'TK 641/642', dayValue: dateOpex, mtdValue: mtdOpex, verified: true, pct: dateTotalRev > 0 ? Math.round((dateOpex / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
-      { code: '3.4', category: 'Báo nợ chuyển khoản ra (BankStatements Debit)', acc: 'TK 112', dayValue: dateBankDebit, mtdValue: mtdBankDebit, verified: true, pct: '-' },
-      { code: '4.0', category: 'DÒNG TIỀN THUẦN TRONG KỲ (THU - CHI QUỸ & NGÂN HÀNG)', acc: 'TK 111/112', dayValue: dateNetCashflow, mtdValue: mtdNetCashflow, verified: true, isTotal: true, pct: '-' }
+      { code: '1.1', category: 'Doanh thu bán lẻ tại quầy POS (RetailPOSSales / InvoiceLog)', acc: 'TK ' + roles.revenue, dayValue: posSummary.posRevenue, mtdValue: posSummary.posRevenue, verified: true, pct: dateTotalRev > 0 ? Math.round((posSummary.posRevenue / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '1.2', category: 'Doanh thu bán buôn / Hợp đồng B2B (SalesOrders)', acc: 'TK ' + roles.revenue, dayValue: b2bDateRev, mtdValue: b2bMtdRev, verified: true, pct: dateTotalRev > 0 ? Math.round((b2bDateRev / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '2.1', category: 'Thu tiền mặt thực tế vào quỹ (CashBook Receipts)', acc: 'TK ' + roles.cash, dayValue: dateCashReceipts, mtdValue: mtdCashReceipts, verified: true, pct: '-' },
+      { code: '2.2', category: 'Báo có tiền gửi ngân hàng (BankStatements Credit)', acc: 'TK ' + roles.bank, dayValue: dateBankCredit, mtdValue: mtdBankCredit, verified: true, pct: '-' },
+      { code: '3.1', category: 'Giá vốn hàng bán thực tế (COGS)', acc: 'TK ' + roles.cogs, dayValue: cogsDate, mtdValue: 0, verified: cogsVerified, pct: dateTotalRev > 0 && cogsVerified ? Math.round((cogsDate / dateTotalRev) * 1000) / 10 + '%' : 'N/A' },
+      { code: '3.2', category: 'Chi trả nhà cung cấp & Tạm ứng (TK ' + roles.payable + ' / ' + roles.advance + ')', acc: 'TK ' + roles.payable + '/' + roles.advance, dayValue: dateVendorPay, mtdValue: mtdVendorPay, verified: true, pct: '-' },
+      { code: '3.3', category: 'Chi phí vận hành, bán hàng & quản lý đã chi (TK ' + roles.opex + ')', acc: 'TK ' + roles.opex, dayValue: dateOpex, mtdValue: mtdOpex, verified: true, pct: dateTotalRev > 0 ? Math.round((dateOpex / dateTotalRev) * 1000) / 10 + '%' : '0.0%' },
+      { code: '3.4', category: 'Báo nợ chuyển khoản ra (BankStatements Debit)', acc: 'TK ' + roles.bank, dayValue: dateBankDebit, mtdValue: mtdBankDebit, verified: true, pct: '-' },
+      { code: '4.0', category: 'DÒNG TIỀN THUẦN TRONG KỲ (THU - CHI QUỸ & NGÂN HÀNG)', acc: 'TK ' + roles.cash + '/' + roles.bank, dayValue: dateNetCashflow, mtdValue: mtdNetCashflow, verified: true, isTotal: true, pct: '-' }
     ];
 
     return accountingResult_(true, 'OK', 'Đã tổng hợp báo cáo tài chính ngày chuẩn CSDL.', {
@@ -2737,13 +2893,14 @@ function accountingGetOverviewSummary(options, token) {
         staff: item.staff
       });
     });
+    var ovRoles = (contextRes && contextRes.data && contextRes.data.accountRoles) ? contextRes.data.accountRoles : accountingResolveAccountRoles_(ss);
     bankItems.slice(-5).forEach(function(b) {
       recentEntries.push({
         source: 'bank',
         date: accountingFormatIsoDate_(b.time),
         code: b.ref,
         desc: b.content || b.bank,
-        account: 'TK 112',
+        account: 'TK ' + ovRoles.bank,
         inAmount: Number(b.credit) || 0,
         outAmount: Number(b.debit) || 0,
         branch: b.bank,

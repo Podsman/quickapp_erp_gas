@@ -186,7 +186,8 @@ const ERP_SCHEMAS_REGISTRY_ = {
     primaryKey: 'CurrencyCode',
     headers: [
       'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
-      'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt'
+      'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt',
+      'CurrencySymbol', 'DecimalDigits', 'RateDate', 'RateSource', 'RateFetchedAt'
     ]
   },
   IncomeTaxBrackets: {
@@ -271,7 +272,27 @@ const ERP_SCHEMAS_REGISTRY_ = {
       'SchemaVersion', 'SaleId', 'BusinessDate', 'Timestamp', 'Branch', 'Warehouse',
       'Register', 'Cashier', 'CustomerName', 'Status', 'Subtotal', 'Discount',
       'Tax', 'GrandTotal', 'PaymentStatus', 'PaymentMethod', 'IdempotencyKey',
-      'RequestHash', 'VatRequestJson', 'VatRequestStatus', 'RecoveryMessage'
+      'RequestHash', 'VatRequestJson', 'VatRequestStatus', 'RecoveryMessage',
+      'PromotionId', 'VoucherCode', 'PromotionName', 'DiscountCurrency',
+      'PromotionDiscount', 'CustomerCode', 'CurrencyCode'
+    ]
+  },
+  RetailPOSReturns: {
+    sheetName: 'RetailPOSReturns',
+    primaryKey: 'ReturnId',
+    headers: [
+      'SchemaVersion', 'ReturnId', 'SaleId', 'ReturnDate', 'Branch', 'CustomerCode',
+      'CurrencyCode', 'Reason', 'RefundTotal', 'Status', 'IdempotencyKey',
+      'RequestHash', 'CreatedBy', 'CreatedAt', 'RefundMethod', 'RefundReference',
+      'CompletedBy', 'CompletedAt', 'RejectionReason', 'RecoveryMessage'
+    ]
+  },
+  RetailPOSReturnLines: {
+    sheetName: 'RetailPOSReturnLines',
+    primaryKey: null,
+    headers: [
+      'SchemaVersion', 'ReturnId', 'SaleId', 'SaleLineId', 'Sku', 'Name', 'Unit',
+      'OriginalQuantity', 'ReturnedQuantity', 'CurrencyCode', 'RefundAmount', 'Restockable'
     ]
   },
   RetailPOSSaleLines: {
@@ -280,7 +301,9 @@ const ERP_SCHEMAS_REGISTRY_ = {
     headers: [
       'SchemaVersion', 'SaleId', 'LineId', 'Sku', 'Name', 'Unit', 'Quantity',
       'UnitPrice', 'LineDiscount', 'BillDiscount', 'TaxRuleId', 'TaxRate',
-      'TaxableAmount', 'VatAmount', 'GrossAmount'
+      'TaxableAmount', 'VatAmount', 'GrossAmount', 'MarketingType',
+      'MarketingCampaignId', 'ListUnitPrice', 'PromotionDiscount',
+      'MarketingCampaignName'
     ]
   },
   RetailPOSPayments: {

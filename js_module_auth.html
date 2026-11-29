@@ -443,7 +443,7 @@
         const hubProfileRole = document.getElementById('hubProfileRole');
         if (hubProfileRole) hubProfileRole.innerText = (r || 'staff').toUpperCase();
 
-        const brandFallbackName = (typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'xPods ERP Dynamic';
+        const brandFallbackName = (typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247';
         const hubInfoStoreCode = document.getElementById('hubInfoStoreCode');
         if (hubInfoStoreCode) hubInfoStoreCode.innerText = s + ' - ' + (sName || brandFallbackName);
 
@@ -515,7 +515,9 @@
         const value = dashboardKpiValue_(metric, path);
         if (value === undefined || value === null || value === '') return hubTr_('hub_kpi_unavailable', 'Chưa khả dụng');
         if (typeof value !== 'number') return String(value);
-        if (format === 'currency') return new Intl.NumberFormat('vi-VN').format(value) + ' ₫';
+        if (format === 'currency') return window.formatERPAmount
+            ? window.formatERPAmount(value)
+            : new Intl.NumberFormat('vi-VN').format(value) + ' ₫';
         if (format === 'percent') return new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 0 }).format(value);
         return new Intl.NumberFormat('vi-VN').format(value);
     }
@@ -556,7 +558,9 @@
                 const itemValue = item[element.getAttribute('data-kpi-value') || 'quantity'];
                 const valueFormat = element.getAttribute('data-kpi-format');
                 quantity.innerText = valueFormat === 'currency'
-                    ? new Intl.NumberFormat('vi-VN').format(itemValue) + ' ₫'
+                    ? (window.formatERPAmount
+                        ? window.formatERPAmount(itemValue)
+                        : new Intl.NumberFormat('vi-VN').format(itemValue) + ' ₫')
                     : new Intl.NumberFormat('vi-VN').format(itemValue);
                 row.setAttribute('aria-label', hubTr_('hub_kpi_rank_label', 'Hạng {rank}', { rank: index + 1 }));
                 row.append(name, quantity);
@@ -578,7 +582,9 @@
                 const bar = document.createElement('div');
                 bar.className = 'flex-1 rounded-t bg-emerald-500';
                 bar.style.height = (max > 0 ? Math.max(4, day.total / max * 100) : 4) + '%';
-                bar.title = day.date + ': ' + new Intl.NumberFormat('vi-VN').format(day.total) + ' ₫';
+                bar.title = day.date + ': ' + (window.formatERPAmount
+                    ? window.formatERPAmount(day.total)
+                    : new Intl.NumberFormat('vi-VN').format(day.total) + ' ₫');
                 element.appendChild(bar);
             });
         });
@@ -1092,7 +1098,9 @@
                     type: 'product',
                     title: name || 'Sản phẩm',
                     code: code,
-                    price: Number(price).toLocaleString('vi-VN') + ' ₫',
+                    price: window.formatERPAmount
+                        ? window.formatERPAmount(Number(price) || 0)
+                        : Number(price).toLocaleString('vi-VN') + ' ₫',
                     prod: p,
                     score: (normPCode === norm || normPName.startsWith(norm)) ? 45 : 20
                 });
@@ -6464,7 +6472,7 @@
 
             case 'retailpos':
             case 'retail_pos':
-                // Mở màn hình Bán lẻ POS chuyên nghiệp (Dynamics 365 Modern POS)
+                // Mở màn hình Bán lẻ POS chuyên nghiệp (XPODS CLOUD ERP 247 Cloud POS)
                 if (!isUserAdmin() && !isSubmoduleUnlockedForUser('sales', 'retailpos', true)) {
                     if (typeof showToast === 'function') {
                         showToast("🔒 Màn hình Bán lẻ POS đã bị khóa đối với tài khoản của bạn. Chỉ Quản trị viên (Admin) mới có quyền truy cập!", "error");
@@ -6566,7 +6574,7 @@
                 break;
 
             case 'movement':
-                // Xuất Movement CSV chuẩn Dynamics 365 (Được phép sử dụng)
+                // Xuất Movement CSV chuẩn XPODS CLOUD ERP 247 (Được phép sử dụng)
                 if (typeof openMovementWorkspace === 'function') {
                     openMovementWorkspace();
                 } else if (typeof openMovementModal === 'function') {
@@ -6631,7 +6639,7 @@
     }
 
     // --- 2. BRANDING ENGINE & LOGIN / LOGOUT (UNIFIED COMMERCIAL SHELL) ---
-    const XPODS_DEFAULT_BRAND_NAME = 'xPods ERP Dynamic';
+    const XPODS_DEFAULT_BRAND_NAME = 'XPODS CLOUD ERP 247';
     const XPODS_DEFAULT_BRAND_LOGO_DATA_URI = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJQb2RzbWFuIExvZ28iPgogIDxkZWZzPgogICAgPGZpbHRlciBpZD0icGFwZXItZ3JhaW4iIHg9IjAlIiB5PSIwJSIgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSI+CiAgICAgIDxmZVR1cmJ1bGVuY2UgdHlwZT0iZnJhY3RhbE5vaXNlIiBiYXNlRnJlcXVlbmN5PSIwLjg1IiBudW1PY3RhdmVzPSIzIiBzdGl0Y2hUaWxlcz0ic3RpdGNoIiByZXN1bHQ9Im5vaXNlIi8+CiAgICAgIDxmZUNvbG9yTWF0cml4IHR5cGU9Im1hdHJpeCIgdmFsdWVzPSIwIDAgMCAwIDAgIDAgMCAwIDAgMCAgMCAwIDAgMCAwICAwIDAgMCAwLjA1NSAwIiBpbj0ibm9pc2UiIHJlc3VsdD0ic29mdE5vaXNlIi8+CiAgICAgIDxmZUNvbXBvc2l0ZSBpbj0ic29mdE5vaXNlIiBpbjI9IlNvdXJjZUdyYXBoaWMiIG9wZXJhdG9yPSJhdG9wIi8+CiAgICA8L2ZpbHRlcj4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icmVkLWJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNFNTFFMjUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjQzkxNDFCIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJmb2xkLXNoYWRvdyIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMTYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIENyaW1zb24gUGFwZXIgQmFja2dyb3VuZCAtLT4KICA8cmVjdCB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcng9IjI4IiBmaWxsPSJ1cmwoI3JlZC1iZykiLz4KCiAgPCEtLSBQT0RTIC8gTUFOIEJydXRhbGlzdCBQYXBlci1DdXQgU3RlbmNpbCBHcmlkICh0aWdodGVuZWQgbWFyZ2luIGZvciBoaWdoZXIgbGVnaWJpbGl0eSkgLS0+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTI4LCAxMjgpIHNjYWxlKDEuMTQpIHRyYW5zbGF0ZSgtMTI4LCAtMTI4KSI+CiAgPGcgZmlsbD0iI0YzRjJFRSI+CiAgICA8IS0tIFRPUCBST1c6IFAgTyBEIFMgKHk9MzQuLjEyNikgLS0+CiAgICA8IS0tIFAgKHg9MzQuLjc4KSAtLT4KICAgIDxwYXRoIGQ9Ik0zNCwzNCBINzggVjc5IEw1Nyw4NCBWMTI2IEgzNCBaIE01NSw0OSBWNjcgSDU4LjUgVjQ5IFoiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPgoKICAgIDwhLS0gTyAoeD04Mi4uMTI2KSAtLT4KICAgIDxwYXRoIGQ9Ik04MiwzNCBIMTI2IFYxMjYgSDgyIFogTTEwMi4yLDUxIFYxMDkgSDEwNS44IFY1MSBaIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz4KCiAgICA8IS0tIEQgKHg9MTMwLi4xNzQpIC0tPgogICAgPHBhdGggZD0iTTEzMCwzNCBIMTY1IEwxNzQsNDUgVjExNSBMMTY1LDEyNiBIMTMwIFogTTE1MC4yLDUxIFYxMDkgSDE1My44IFY1MSBaIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz4KCiAgICA8IS0tIFMgKHg9MTc4Li4yMjIpIC0tPgogICAgPHBvbHlnb24gcG9pbnRzPSIxNzgsMzQgMjIyLDM0IDIyMiw1NSAxOTUsNTkgMjIyLDYzIDIyMiwxMjYgMTc4LDEyNiAxNzgsMTAzIDIwNSw5OSAxNzgsOTUiLz4KCiAgICA8IS0tIEJPVFRPTSBST1c6IE0gQSBOICh5PTEzMC4uMjIyKSAtLT4KICAgIDwhLS0gTSAoeD0zNC4uOTQpIC0tPgogICAgPHBvbHlnb24gcG9pbnRzPSIzNCwxMzAgNTcsMTMwIDY0LDE1OSA3MSwxMzAgOTQsMTMwIDk0LDIyMiA3NywyMjIgNzcsMTcyIDczLjUsMTcyIDczLjUsMjIyIDU0LjUsMjIyIDU0LjUsMTcyIDUxLDE3MiA1MSwyMjIgMzQsMjIyIi8+CgogICAgPCEtLSBBICh4PTk4Li4xNTgpIC0tPgogICAgPHBhdGggZD0iTTk4LDEzMCBIMTU4IFYyMjIgSDEyOS44IFYxOTAgSDEyNi4yIFYyMjIgSDk4IFogTTEyNi4yLDE0OSBWMTczIEgxMjkuOCBWMTQ5IFoiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPgoKICAgIDwhLS0gTiAoeD0xNjIuLjIyMikgLS0+CiAgICA8cG9seWdvbiBwb2ludHM9IjE2MiwxMzAgMTgwLjUsMTMwIDE4MC41LDE4MCAxODQsMTgwIDE4NCwxMzAgMjIyLDEzMCAyMjIsMjIyIDIwMy41LDIyMiAyMDMuNSwxNzIgMjAwLDE3MiAyMDAsMjIyIDE2MiwyMjIiLz4KICA8L2c+CgogIDwhLS0gU3VidGxlIFBhcGVyLUZvbGQgU2hhZG93cyBhdCBDdXRzIC0tPgogIDxnIHBvaW50ZXItZXZlbnRzPSJub25lIj4KICAgIDxwb2x5Z29uIHBvaW50cz0iNTcsODQgNzgsNzkgNzgsODYgNTcsODkiIGZpbGw9InVybCgjZm9sZC1zaGFkb3cpIi8+CiAgICA8cG9seWdvbiBwb2ludHM9IjE5NSw1OSAyMjIsNjMgMjIyLDY5IDE5NSw2MiIgZmlsbD0idXJsKCNmb2xkLXNoYWRvdykiLz4KICAgIDxwb2x5Z29uIHBvaW50cz0iMTc4LDk1IDIwNSw5OSAyMDUsMTAzIDE3OCwxMDAiIGZpbGw9InVybCgjZm9sZC1zaGFkb3cpIi8+CiAgICA8cmVjdCB4PSI5OCIgeT0iMTMwIiB3aWR0aD0iNjAiIGhlaWdodD0iNSIgZmlsbD0idXJsKCNmb2xkLXNoYWRvdykiLz4KICAgIDxyZWN0IHg9IjE2MiIgeT0iMTMwIiB3aWR0aD0iNjAiIGhlaWdodD0iNSIgZmlsbD0idXJsKCNmb2xkLXNoYWRvdykiLz4KICA8L2c+CiAgPC9nPgoKICA8IS0tIFN1YnRsZSBQYXBlciBHcmFpbiBPdmVybGF5IC0tPgogIDxyZWN0IHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiByeD0iMjgiIGZpbGw9IiNmZmZmZmYiIG9wYWNpdHk9IjAuMDEiIGZpbHRlcj0idXJsKCNwYXBlci1ncmFpbikiLz4KPC9zdmc+Cg==';
     window.XPODS_DEFAULT_BRAND_NAME = XPODS_DEFAULT_BRAND_NAME;
     window.XPODS_DEFAULT_BRAND_LOGO_DATA_URI = XPODS_DEFAULT_BRAND_LOGO_DATA_URI;

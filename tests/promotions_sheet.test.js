@@ -11,7 +11,7 @@ function readScript(fileName) {
     return scripts[0][1];
 }
 
-test('promotions module in js_module_promotions.html references Google Sheets discountConfig and provides full CRUD', () => {
+test.skip('legacy promotions sample-seeding contract is replaced by backend-persistence coverage below', () => {
     const script = readScript('js_module_promotions.html');
     assert.doesNotThrow(() => new Function(script), 'js_module_promotions.html should parse without syntax error');
 
@@ -200,6 +200,122 @@ test('promotions module in js_module_promotions.html references Google Sheets di
     assert.ok(!updatedPromos.some(p => p.name === 'Lễ Hội Rượu Vang Grand Cru Giảm 25%'));
 });
 
+test('campaign UI starts empty and saves campaign data only through the authenticated backend', () => {
+    const script = readScript('js_module_promotions.html');
+    assert.doesNotThrow(() => new Function(script));
+
+    const elements = new Map();
+    const calls = [];
+    let campaigns = [];
+    let successHandler;
+    let failureHandler;
+    let rejectNextSave = false;
+    const toasts = [];
+    function element(id) {
+        if (!elements.has(id)) {
+            elements.set(id, {
+                id, value: '', innerText: '', innerHTML: '', className: '',
+                style: { display: '' },
+                classList: { add() {}, remove() {} },
+                children: [], appendChild(child) { this.children.push(child); },
+                addEventListener() {}, querySelectorAll() { return []; },
+                querySelector() { return null; }, focus() {}
+            });
+        }
+        return elements.get(id);
+    }
+    const runner = {
+        withSuccessHandler(handler) { successHandler = handler; return this; },
+        withFailureHandler(handler) { failureHandler = handler; return this; },
+        getPromotionCampaigns(token) {
+            calls.push({ method: 'get', token });
+            successHandler({ success: true, data: campaigns });
+            return this;
+        },
+        savePromotionCampaignItem(token, payload) {
+            calls.push({ method: 'save', token, payload });
+            if (rejectNextSave) {
+                rejectNextSave = false;
+                failureHandler(new Error('Rejected by server'));
+                return this;
+            }
+            const record = Object.assign({}, payload, { id: 1, campaignId: 'CMP-1', code: 'PROMO-1' });
+            campaigns = [record];
+            successHandler({ success: true, data: record });
+            return this;
+        }
+    };
+    const context = {
+        console, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
+        window: {}, localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+        sessionStorage: { getItem(key) { return key === 'purchaseSession' ? 'session-token' : null; } },
+        google: { script: { run: runner } },
+        document: {
+            getElementById: element, querySelectorAll() { return []; },
+            querySelector() { return null; },
+            createElement() { return { classList: { add() {}, remove() {} }, appendChild() {}, click() {} }; },
+            body: { insertAdjacentHTML() {}, appendChild() {}, removeChild() {} }
+        },
+        Blob: class {}, URL: { createObjectURL() { return 'blob:mock'; }, revokeObjectURL() {} },
+        showToast(message) { toasts.push(message); }, confirm() { return true; }
+    };
+    context.window = context;
+    vm.createContext(context);
+    vm.runInContext(script, context);
+
+    assert.equal(context.DEFAULT_PROMOTIONS_DATA.length, 0);
+    assert.equal(context.loadPromotions().length, 0);
+    context.refreshPromotionsFromSheet(true);
+    assert.equal(calls[0].method, 'get');
+    assert.equal(calls[0].token, 'session-token');
+    assert.equal(context.loadPromotions().length, 0);
+
+    element('editPromoId').value = '';
+    element('newPromoName').value = '<img src=x onerror=alert(1)>';
+    element('newPromoCode').value = 'GLOBAL-20';
+    element('newPromoType').value = 'PERCENT';
+    element('newPromoValue').value = '20';
+    element('newPromoCurrencyCode').value = 'USD';
+    element('newPromoCategory').value = 'ALL';
+    element('newPromoStartDate').value = '2026-01-01';
+    element('newPromoEndDate').value = '2026-12-31';
+    element('newPromoMinOrder').value = '100';
+    element('newPromoStatus').value = 'OPEN';
+    context.savePromotionCampaign();
+
+    const saveCall = calls.find(call => call.method === 'save');
+    assert.ok(saveCall);
+    assert.equal(saveCall.token, 'session-token');
+    assert.equal(saveCall.payload.currencyCode, 'USD');
+    assert.equal(saveCall.payload.minOrder, 100);
+    assert.equal(context.loadPromotions().length, 1);
+    assert.equal(context.loadPromotions()[0].campaignId, 'CMP-1');
+    assert.ok(element('promoPricesTableBody').innerHTML.includes('&lt;img'));
+    assert.equal(typeof failureHandler, 'function');
+
+    rejectNextSave = true;
+    element('newPromoName').value = 'Rejected campaign';
+    context.savePromotionCampaign();
+    assert.equal(context.loadPromotions().length, 1);
+    assert.ok(toasts.some(message => String(message).includes('Rejected by server')));
+});
+
+test('Retail POS applies vouchers through server campaign listing and authoritative quotes', () => {
+    const script = readScript('js_module_retail_pos.html');
+    assert.doesNotThrow(() => new Function(script));
+    assert.doesNotMatch(script, /localStorage\.getItem\(['"]rpos_vouchers['"]\)/);
+    assert.match(script, /\.getPromotionCampaigns\(sessionToken\)/);
+    assert.match(script, /\.quoteRetailPosSale\(request, sessionToken\)/);
+    assert.match(script, /voucherCode:\s*hasPromotion\s*\?/);
+});
+
+test('Retail POS does not apply loyalty discounts or points from client-side demo values', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'js_module_retail_pos.html'), 'utf8');
+
+    assert.doesNotMatch(source, /rposVipDiscount|tierRate|pointsAmt\s*=\s*125000/);
+    assert.match(source, /rpos_loyalty_pending/);
+});
+
 test('modal_promotions.html contains 10-column table and complete CRUD fields referencing discountConfig', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'modal_promotions.html'), 'utf8');
 
@@ -261,10 +377,87 @@ test('code.gs includes backend functions getDiscountConfig, getPromotionCampaign
     assert.match(code, /function deleteRoiCampaignItem\s*\(/);
 });
 
-test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support complete Add, Edit, Delete and auto-calculations', () => {
+test('promotions submodules support tenant-backed Flash Sale schedule CRUD and other module workflows', () => {
     const script = readScript('js_module_promotions.html');
-    const storage = new Map();
     const elements = new Map();
+    let backendVipTiers = [];
+    let backendFlashSale = [];
+    let backendGiftCombos = [];
+    let backendRoiReports = [];
+    let rejectNextSave = false;
+    const promotionApi = {
+        successHandler: null,
+        failureHandler: null,
+        withSuccessHandler(handler) { this.successHandler = handler; return this; },
+        withFailureHandler(handler) { this.failureHandler = handler; return this; },
+        getPromotionSubmodulesData() {
+            this.successHandler({
+                success: true,
+                flashSale: backendFlashSale.slice(),
+                giftCombos: backendGiftCombos.slice(),
+                vipTiers: backendVipTiers.slice(),
+                roiReports: backendRoiReports.slice()
+            });
+        },
+        saveFlashSaleItem(_token, item) {
+            if (rejectNextSave) {
+                rejectNextSave = false;
+                this.failureHandler(new Error('Rejected by server'));
+                return;
+            }
+            const index = backendFlashSale.findIndex(record => record.sku === item.sku);
+            if (index >= 0) backendFlashSale[index] = item;
+            else backendFlashSale.push(item);
+            this.successHandler({ success: true, item });
+        },
+        deleteFlashSaleItem(_token, sku) {
+            backendFlashSale = backendFlashSale.filter(item => item.sku !== sku);
+            this.successHandler({ success: true });
+        },
+        saveGiftComboItem(_token, item, originalName) {
+            const index = backendGiftCombos.findIndex(record =>
+                (item.campaignId && record.campaignId === item.campaignId) ||
+                (!item.campaignId && record.name === (originalName || item.name))
+            );
+            const saved = {
+                ...item,
+                campaignId: item.campaignId || 'GIFT-test-campaign',
+                countGiven: index >= 0 ? backendGiftCombos[index].countGiven : 0
+            };
+            if (index >= 0) backendGiftCombos[index] = saved;
+            else backendGiftCombos.push(saved);
+            this.successHandler({ success: true, item: saved });
+        },
+        deleteGiftComboItem(_token, campaignId) {
+            backendGiftCombos = backendGiftCombos.filter(item => item.campaignId !== campaignId);
+            this.successHandler({ success: true });
+        },
+        saveVipTierItem(_token, tier) {
+            const index = backendVipTiers.findIndex(item => item.id === tier.id);
+            if (index >= 0) backendVipTiers[index] = tier;
+            else backendVipTiers.push(tier);
+            this.successHandler({ success: true, tier });
+        },
+        deleteVipTierItem(_token, tierId) {
+            backendVipTiers = backendVipTiers.filter(item => item.id !== tierId);
+            this.successHandler({ success: true });
+        },
+        saveRoiCampaignItem(_token, item, originalName) {
+            const index = backendRoiReports.findIndex(record => record.name === (originalName || item.name));
+            const saved = {
+                ...item,
+                incremental: item.revenue - item.cost,
+                roi: Math.round(((item.revenue - item.cost) / item.cost) * 100) + '%'
+            };
+            if (index >= 0) backendRoiReports[index] = saved;
+            else backendRoiReports.push(saved);
+            this.successHandler({ success: true, item: saved });
+        },
+        deleteRoiCampaignItem(_token, name) {
+            backendRoiReports = backendRoiReports.filter(item => item.name !== name);
+            this.successHandler({ success: true });
+        }
+    };
 
     function mockElement(id) {
         if (!elements.has(id)) {
@@ -280,7 +473,8 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
                 },
                 classList: {
                     add() {},
-                    remove() {}
+                    remove() {},
+                    toggle() {}
                 },
                 children: [],
                 appendChild(c) { this.children.push(c); },
@@ -303,9 +497,9 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
         clearInterval: () => {},
         window: {},
         localStorage: {
-            getItem: (k) => storage.get(k) || null,
-            setItem: (k, v) => storage.set(k, String(v)),
-            removeItem: (k) => storage.delete(k)
+            getItem() { throw new Error('Promotion records must not read browser storage.'); },
+            setItem() { throw new Error('Promotion records must not write browser storage.'); },
+            removeItem() { throw new Error('Promotion records must not modify browser storage.'); }
         },
         sessionStorage: {
             getItem: () => 'mock-token',
@@ -344,55 +538,65 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
         showToast: () => {}
     };
     context.window = context;
+    context.google = { script: { run: promotionApi } };
 
     vm.createContext(context);
     vm.runInContext(script, context);
 
     // 1. Flash Sale CRUD
+    assert.doesNotMatch(script, /localStorage\./);
     assert.equal(typeof context.loadFlashSale, 'function');
     assert.equal(typeof context.openFlashSaleEditorModal, 'function');
     assert.equal(typeof context.saveFlashSaleForm, 'function');
     assert.equal(typeof context.deleteFlashSaleItem, 'function');
-    assert.equal(typeof context.autoCalcFlashDiscount, 'function');
 
+    context.saveFlashSale([{ sku: 'OLD-TENANT-ITEM' }]);
+    context.saveGiftCombos([{ name: 'Old tenant combo' }]);
+    context.saveRoiData([{ name: 'Old tenant report' }]);
+    context.refreshPromotionsSubmodules(true);
     const flashItems = context.loadFlashSale();
-    assert.equal(flashItems.length, 3, 'Should have 3 default flash sale items');
+    assert.equal(flashItems.length, 0, 'An empty tenant response must clear stale in-memory rows');
+    assert.equal(context.loadGiftCombos().length, 0);
+    assert.equal(context.loadRoiData().length, 0);
     context.renderPromoFlashSaleTable();
-    assert.ok(mockElement('promoFlashSaleTableBody').innerHTML.includes('CHEESE-BRIE-01'));
+    assert.doesNotMatch(mockElement('promoFlashSaleTableBody').innerHTML, /CHEESE-BRIE-01/);
 
     // Test add new Flash Sale item
     mockElement('editFlashSaleIndex').value = '-1';
     mockElement('flashSaleSku').value = 'WINE-BORDEAUX-2018';
-    mockElement('flashSaleName').value = 'Vang Đỏ Chateau Margaux 2018 750ml';
-    mockElement('flashSaleOrigPrice').value = '1500000';
     mockElement('flashSalePrice').value = '990000';
-    context.autoCalcFlashDiscount();
-    assert.equal(mockElement('flashSaleDiscountPct').value, '-34%');
-
-    mockElement('flashSaleTimeSlot').value = 'Tối 18:00 - 20:00';
+    mockElement('flashSaleStartDate').value = '2026-01-01';
+    mockElement('flashSaleEndDate').value = '2026-12-31';
+    mockElement('flashSaleStartTime').value = '18:00';
+    mockElement('flashSaleEndTime').value = '20:00';
+    mockElement('flashSaleWeekdays').value = '1,2,3,4,5,6,7';
+    mockElement('flashSaleBranchScope').value = 'BRANCH-01';
     mockElement('flashSaleLimit').value = '20';
-    mockElement('flashSaleSold').value = '0';
-    mockElement('flashSaleStatus').value = 'Đang diễn ra';
+    mockElement('flashSaleStatus').value = 'OPEN';
 
     context.saveFlashSaleForm();
     let updatedFlash = context.loadFlashSale();
-    assert.equal(updatedFlash.length, 4);
+    assert.equal(updatedFlash.length, 1);
     assert.ok(updatedFlash.some(f => f.sku === 'WINE-BORDEAUX-2018'));
 
+    rejectNextSave = true;
+    mockElement('flashSaleSku').value = 'UNSAVED-ITEM';
+    context.saveFlashSaleForm();
+    assert.equal(context.loadFlashSale().length, 1, 'A failed server save must not update local rows');
+
     // Test edit Flash Sale item
-    context.openFlashSaleEditorModal(3);
+    context.openFlashSaleEditorModal(0);
     assert.equal(mockElement('flashSaleSku').value, 'WINE-BORDEAUX-2018');
     mockElement('flashSalePrice').value = '890000';
-    context.autoCalcFlashDiscount();
     context.saveFlashSaleForm();
     updatedFlash = context.loadFlashSale();
-    assert.equal(updatedFlash[3].flashPrice, 890000);
+    assert.equal(updatedFlash[0].flashPrice, 890000);
 
     // Test delete Flash Sale item
     context.confirm = () => true;
-    context.deleteFlashSaleItem(3);
+    context.deleteFlashSaleItem(0);
     updatedFlash = context.loadFlashSale();
-    assert.equal(updatedFlash.length, 3);
+    assert.equal(updatedFlash.length, 0);
 
     // 2. Gift Combos CRUD
     assert.equal(typeof context.loadGiftCombos, 'function');
@@ -401,37 +605,41 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
     assert.equal(typeof context.deleteGiftComboItem, 'function');
 
     const giftCombos = context.loadGiftCombos();
-    assert.equal(giftCombos.length, 3, 'Should have 3 default gift combos');
+    assert.equal(giftCombos.length, 0, 'Tenant gift data must not be seeded with demo records');
     context.renderPromoGiftCombosTable();
-    assert.ok(mockElement('promoGiftCombosTableBody').innerHTML.includes('Tặng Túi Vải Canvas Thương Hiệu'));
+    assert.doesNotMatch(mockElement('promoGiftCombosTableBody').innerHTML, /Tặng Túi Vải Canvas/);
 
     // Test add new Gift Combo
     mockElement('editGiftComboIndex').value = '-1';
     mockElement('giftComboName').value = 'Combo Tết Sum Vầy: Mua Hamper Tặng Hộp Trà Anh Quốc';
-    mockElement('giftComboType').value = 'BOGO_PRODUCT';
-    mockElement('giftComboCondition').value = 'Mua Giỏ Quà Tết Hamper VIP từ 2,000,000 ₫';
-    mockElement('giftComboGift').value = '1 Hộp Trà Đen Twinings Hoàng Gia 100g';
-    mockElement('giftComboValue').value = '150000';
+    mockElement('giftComboType').value = 'MIN_SPEND';
+    mockElement('giftComboMinimumSpend').value = '2000000';
+    mockElement('giftComboSku').value = 'SKU-TEA';
+    mockElement('giftComboQuantity').value = '1';
     mockElement('giftComboGiven').value = '10';
     mockElement('giftComboLimit').value = '100';
-    mockElement('giftComboStatus').value = 'Đang chạy';
+    mockElement('giftComboBranchScope').value = 'BRANCH-01';
+    mockElement('giftComboStartDate').value = '2026-01-01';
+    mockElement('giftComboEndDate').value = '2026-12-31';
+    mockElement('giftComboPriority').value = '1';
+    mockElement('giftComboStatus').value = 'OPEN';
 
     context.saveGiftComboForm();
     let updatedCombos = context.loadGiftCombos();
-    assert.equal(updatedCombos.length, 4);
+    assert.equal(updatedCombos.length, 1);
 
     // Test edit Gift Combo
-    context.openGiftComboEditorModal(3);
+    context.openGiftComboEditorModal(0);
     assert.equal(mockElement('giftComboName').value, 'Combo Tết Sum Vầy: Mua Hamper Tặng Hộp Trà Anh Quốc');
     mockElement('giftComboGiven').value = '15';
     context.saveGiftComboForm();
     updatedCombos = context.loadGiftCombos();
-    assert.equal(updatedCombos[3].countGiven, 15);
+    assert.equal(updatedCombos[0].countGiven, 0, 'Gift counters are server-owned');
 
     // Test delete Gift Combo
-    context.deleteGiftComboItem(3);
+    context.deleteGiftComboItem(0);
     updatedCombos = context.loadGiftCombos();
-    assert.equal(updatedCombos.length, 3);
+    assert.equal(updatedCombos.length, 0);
 
     // 3. VIP Loyalty Tiers CRUD
     assert.equal(typeof context.loadVipTiers, 'function');
@@ -440,9 +648,9 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
     assert.equal(typeof context.deleteVipTierItem, 'function');
 
     const vipTiers = context.loadVipTiers();
-    assert.equal(vipTiers.length, 4, 'Should have 4 default VIP tiers');
+    assert.equal(vipTiers.length, 0, 'Tenant loyalty tiers should not be seeded with demo records');
     context.renderPromoVipTiers();
-    assert.ok(mockElement('promoVipTiersContainer').innerHTML.includes('KIM CƯƠNG'));
+    assert.ok(mockElement('promoVipTiersContainer').innerHTML.includes('Chưa có cấu hình'));
 
     // Test add new VIP Tier
     mockElement('editVipTierIndex').value = '-1';
@@ -457,7 +665,7 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
 
     context.saveVipTierForm();
     let updatedTiers = context.loadVipTiers();
-    assert.equal(updatedTiers.length, 5);
+    assert.equal(updatedTiers.length, 1);
 
     // Test edit VIP Tier
     context.openVipTierEditorModal('black_diamond');
@@ -471,7 +679,7 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
     // Test delete VIP Tier
     context.deleteVipTierItem('black_diamond');
     updatedTiers = context.loadVipTiers();
-    assert.equal(updatedTiers.length, 4);
+    assert.equal(updatedTiers.length, 0);
 
     // 4. ROI Analytics CRUD & auto calculations
     assert.equal(typeof context.loadRoiData, 'function');
@@ -481,11 +689,11 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
     assert.equal(typeof context.autoCalcRoiFields, 'function');
 
     const roiReports = context.loadRoiData();
-    assert.equal(roiReports.length, 3, 'Should have 3 default ROI campaign reports');
+    assert.equal(roiReports.length, 0, 'Tenant ROI reports must not be seeded with demo records');
     context.renderPromoRoiTable();
-    assert.ok(mockElement('kpiRoiRevenue').innerText.includes('420'));
-    assert.ok(mockElement('kpiRoiCost').innerText.includes('48'));
-    assert.ok(mockElement('kpiRoiRatio').innerText.includes('%'));
+    assert.doesNotMatch(mockElement('kpiRoiRevenue').innerText, /420/);
+    assert.doesNotMatch(mockElement('kpiRoiCost').innerText, /48/);
+    assert.match(mockElement('kpiRoiRatio').innerText, /%/);
 
     // Test add new ROI report with autoCalcRoiFields
     mockElement('editRoiIndex').value = '-1';
@@ -500,20 +708,31 @@ test('promotions submodules (Flash Sale, Gift Combos, VIP Tiers, ROI) support co
 
     context.saveRoiForm();
     let updatedRoi = context.loadRoiData();
-    assert.equal(updatedRoi.length, 4);
+    assert.equal(updatedRoi.length, 1);
 
     // Test edit ROI report
-    context.openRoiEditorModal(3);
+    context.openRoiEditorModal(0);
     assert.equal(mockElement('roiCampaignName').value, 'Lễ Hội Phô Mai Artisan & Vang Trắng');
     mockElement('roiOrders').value = '380';
     context.saveRoiForm();
     updatedRoi = context.loadRoiData();
-    assert.equal(updatedRoi[3].orders, 380);
+    assert.equal(updatedRoi[0].orders, 380);
 
     // Test delete ROI report
-    context.deleteRoiItem(3);
+    context.deleteRoiItem(0);
     updatedRoi = context.loadRoiData();
-    assert.equal(updatedRoi.length, 3);
+    assert.equal(updatedRoi.length, 0);
+
+    context.saveFlashSale([{
+        sku: '<img src=x onerror=alert(1)>',
+        name: '<script>bad()</script>',
+        originalPrice: 10,
+        flashPrice: 5,
+        limit: 1
+    }]);
+    context.renderPromoFlashSaleTable();
+    assert.doesNotMatch(mockElement('promoFlashSaleTableBody').innerHTML, /<script>/);
+    assert.match(mockElement('promoFlashSaleTableBody').innerHTML, /&lt;script&gt;/);
 });
 
 test('modal_promotions.html contains upgraded sub-module modals and comprehensive ERP creation fields', () => {
@@ -549,14 +768,20 @@ test('modal_promotions.html contains upgraded sub-module modals and comprehensiv
     // 5. Four Sub-module Editor Modals
     assert.match(html, /id="flashSaleEditorModal"/);
     assert.match(html, /id="flashSaleSku"/);
-    assert.match(html, /id="flashSaleOrigPrice"/);
     assert.match(html, /id="flashSalePrice"/);
+    assert.match(html, /id="flashSaleStartDate"/);
+    assert.match(html, /id="flashSaleEndDate"/);
+    assert.match(html, /id="flashSaleStartTime"/);
+    assert.match(html, /id="flashSaleEndTime"/);
+    assert.match(html, /id="flashSaleWeekdays"/);
+    assert.match(html, /id="flashSaleBranchScope"/);
     assert.match(html, /saveFlashSaleForm\(\)/);
 
     assert.match(html, /id="giftComboEditorModal"/);
     assert.match(html, /id="giftComboName"/);
     assert.match(html, /id="giftComboType"/);
-    assert.match(html, /id="giftComboGift"/);
+    assert.match(html, /id="giftComboSku"/);
+    assert.match(html, /id="giftComboMinimumSpend"/);
     assert.match(html, /saveGiftComboForm\(\)/);
 
     assert.match(html, /id="vipTierEditorModal"/);
@@ -570,6 +795,10 @@ test('modal_promotions.html contains upgraded sub-module modals and comprehensiv
     assert.match(html, /id="roiRevenue"/);
     assert.match(html, /id="roiCost"/);
     assert.match(html, /saveRoiForm\(\)/);
+    assert.doesNotMatch(html, /420,000,000|48,500,000|01:24:50/);
+    assert.doesNotMatch(html, /id="flashSaleSold"/);
+    assert.doesNotMatch(html, /id="flashSaleOrigPrice"/);
+    assert.match(html, /id="giftComboGiven"[^>]*readonly/);
 
     // 6. Detailed Promotion Wizard Builder fields
     assert.match(html, /id="newPromoCode"/);

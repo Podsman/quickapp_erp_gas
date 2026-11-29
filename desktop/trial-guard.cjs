@@ -10,7 +10,8 @@ const TRIAL_AUTHORITY_URL = 'https://www.xpods.vn/api/trial-status.php';
 const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 const CLOCK_ROLLBACK_TOLERANCE_MS = 5 * 60 * 1000;
 const TRIAL_OFFLINE_GRACE_MS = 72 * 60 * 60 * 1000;
-const REGISTRY_KEY = 'HKCU\\Software\\xPods ERP Dynamic';
+const REGISTRY_KEY = 'HKCU\\Software\\XPODS CLOUD ERP 247';
+const LEGACY_REGISTRY_KEY = 'HKCU\\Software\\xPods ERP Dynamic';
 const REGISTRY_VALUE = 'DeviceTrialLedgerV1';
 const LEDGER_VERSION = 1;
 
@@ -54,18 +55,21 @@ function createWindowsRegistryStore() {
   return {
     async readRaw() {
       if (process.platform !== 'win32') return '';
-      try {
-        const res = await execFileAsync('reg.exe', [
-          'query',
-          REGISTRY_KEY,
-          '/v',
-          REGISTRY_VALUE
-        ], { timeout: 5000, windowsHide: true });
-        const match = String(res.stdout || '').match(/DeviceTrialLedgerV1\s+REG_SZ\s+([^\r\n]+)/i);
-        return match ? match[1].trim() : '';
-      } catch {
-        return '';
+      for (const key of [REGISTRY_KEY, LEGACY_REGISTRY_KEY]) {
+        try {
+          const res = await execFileAsync('reg.exe', [
+            'query',
+            key,
+            '/v',
+            REGISTRY_VALUE
+          ], { timeout: 5000, windowsHide: true });
+          const match = String(res.stdout || '').match(/DeviceTrialLedgerV1\s+REG_SZ\s+([^\r\n]+)/i);
+          if (match && match[1]) return match[1].trim();
+        } catch {
+          // Try next registry key
+        }
       }
+      return '';
     },
     async writeRaw(value) {
       if (process.platform !== 'win32') return;

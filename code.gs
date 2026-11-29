@@ -4,7 +4,7 @@
 const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
-const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (ERP Dynamic Core Settings)
+const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (XPODS CLOUD ERP 247 Core Settings)
 const INVOICE_SHEET = 'InvoiceLog';      // Sheet lưu lịch sử Bill
 const DELIVERY_SHEET = 'DeliveryLogs';   // Sheet lưu Delivery Note
 const SAFETY_SHEET = 'FoodSafetyLog';    // Sheet lưu Sổ 3 bước
@@ -66,7 +66,7 @@ function doGet() {
   }
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
-      .setTitle('xPods ERP Dynamic')
+      .setTitle('XPODS CLOUD ERP 247')
       .setFaviconUrl('https://iili.io/nSmjCOP.png')
       // DEFAULT => X-Frame-Options: SAMEORIGIN (chống Clickjacking). Desktop shell tải trực tiếp, không nhúng iframe.
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT)
@@ -4771,6 +4771,16 @@ function saveSystemConfig(config, token) {
       fxSource: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Nguồn cấp tỷ giá" },
       dateFormat: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Định dạng ngày tháng" },
       autoFxSync: { cat: "DA_QUOC_GIA_TIEN_TE", desc: "Tự động đồng bộ tỷ giá" },
+
+      acn: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Australian Company Number (ACN 9 chữ số)" },
+      isGstRegistered: { cat: "KE_TOAN_VAN_HANH", desc: "Trạng thái đăng ký GST (Úc)" },
+      accountingBasis: { cat: "KE_TOAN_VAN_HANH", desc: "Phương pháp ghi nhận thuế BAS (CASH / ACCRUAL)" },
+      reportingFrequency: { cat: "KE_TOAN_VAN_HANH", desc: "Kỳ kê khai BAS (MONTHLY / QUARTERLY / ANNUALLY)" },
+      basMethod: { cat: "KE_TOAN_VAN_HANH", desc: "Phương pháp tờ khai BAS (SIMPLER / FULL)" },
+      fiscalYearStartMonth: { cat: "KE_TOAN_VAN_HANH", desc: "Tháng bắt đầu năm tài chính (VN: 1, AU: 7)" },
+      peppolParticipantId: { cat: "HOA_DON_DIEN_TU", desc: "Mã định danh Peppol PINT A-NZ (VD: 0151:ABN)" },
+      peppolApProvider: { cat: "HOA_DON_DIEN_TU", desc: "Nhà cung cấp Access Point Peppol" },
+      statutoryProfile: { cat: "THONG_TIN_DOANH_NGHIEP", desc: "Cấu hình thuế & pháp lý động theo quốc gia (JSON)" },
 
       accStandard: { cat: "KE_TOAN_VAN_HANH", desc: "Chế độ kế toán áp dụng" },
       invMethod: { cat: "KE_TOAN_VAN_HANH", desc: "Phương pháp tính giá xuất kho" },
@@ -11263,49 +11273,8 @@ function getDiscountConfigSheet_() {
   return sheet;
 }
 
-function getDiscountConfig() {
-  try {
-    const sheet = getDiscountConfigSheet_();
-    const data = sheet.getDataRange().getValues();
-    const discounts = [];
-    const timeZone = Session.getScriptTimeZone();
-
-    if (data.length > 1) {
-      for (let i = 1; i < data.length; i++) {
-        const row = data[i];
-        const status = String(row[7] || '').trim().toUpperCase();
-
-        // Chỉ lấy dòng có trạng thái OPEN
-        if (status === "OPEN" || status === "ĐANG ÁP DỤNG") {
-          let fromDate = row[5];
-          let toDate = row[6];
-
-          if (fromDate instanceof Date) {
-            fromDate = Utilities.formatDate(fromDate, timeZone, "yyyy-MM-dd");
-          }
-          if (toDate instanceof Date) {
-            toDate = Utilities.formatDate(toDate, timeZone, "yyyy-MM-dd");
-          }
-
-          discounts.push({
-            id: row[0],
-            name: String(row[1] || '').trim(),
-            type: String(row[2] || 'PERCENT').trim().toUpperCase(),
-            value: Number(row[3]) || 0,
-            category: String(row[4] || 'ALL').trim(),
-            fromDate: fromDate || "2023-01-01",
-            toDate: toDate || "2030-12-31",
-            status: "OPEN",
-            minOrder: Number(row[8]) || 0
-          });
-        }
-      }
-    }
-    return discounts;
-  } catch (e) {
-    Logger.log("Lỗi getDiscountConfig: " + e.toString());
-    return []; 
-  }
+function getDiscountConfig(token) {
+  return promotionCampaignListLegacy_(token);
 }
 
 /**
@@ -11313,64 +11282,14 @@ function getDiscountConfig() {
  */
 function getPromotionCampaigns(token) {
   try {
-    var actor = null;
-    try {
-      if (token) {
-        var resolved = getPurchaseActor_(token);
-        if (resolved && !resolved.error) actor = resolved.actor;
-      }
-    } catch(e) {}
-
-    const sheet = getDiscountConfigSheet_();
-    const data = sheet.getDataRange().getValues();
-    const campaigns = [];
-    const timeZone = Session.getScriptTimeZone();
-
-    if (data.length > 1) {
-      for (let i = 1; i < data.length; i++) {
-        const row = data[i];
-        if (!row[1] && !row[0]) continue;
-
-        let fromDate = row[5];
-        let toDate = row[6];
-
-        if (fromDate instanceof Date) {
-          fromDate = Utilities.formatDate(fromDate, timeZone, "yyyy-MM-dd");
-        } else if (fromDate) {
-          fromDate = String(fromDate).trim();
-        }
-
-        if (toDate instanceof Date) {
-          toDate = Utilities.formatDate(toDate, timeZone, "yyyy-MM-dd");
-        } else if (toDate) {
-          toDate = String(toDate).trim();
-        }
-
-        const rawStatus = String(row[7] || 'OPEN').trim().toUpperCase();
-        const status = (rawStatus === 'CLOSE' || rawStatus === 'TẠM DỪNG' || rawStatus === 'HẾT HẠN') ? 'CLOSE' : 'OPEN';
-
-        campaigns.push({
-          id: row[0] !== '' && row[0] !== undefined ? Number(row[0]) || i : i,
-          stt: row[0] !== '' && row[0] !== undefined ? Number(row[0]) || i : i,
-          name: String(row[1] || '').trim(),
-          type: String(row[2] || 'PERCENT').trim().toUpperCase(),
-          value: Number(row[3]) || 0,
-          category: String(row[4] || 'ALL').trim(),
-          fromDate: fromDate || "2023-01-01",
-          toDate: toDate || "2030-12-31",
-          status: status,
-          minOrder: Number(row[8]) || 0
-        });
-      }
-    }
+    var campaigns = promotionCampaignList_(token);
     return {
       success: true,
       data: campaigns,
       total: campaigns.length
     };
   } catch (err) {
-    Logger.log("getPromotionCampaigns error: " + err.toString());
-    return { success: false, data: [], error: err.toString() };
+    return promotionCampaignErrorResult_(err, 'PROMOTION_LIST_FAILED');
   }
 }
 
@@ -11379,97 +11298,9 @@ function getPromotionCampaigns(token) {
  */
 function savePromotionCampaignItem(token, promo) {
   try {
-    if (!promo || !promo.name) {
-      return { success: false, message: "Tên chương trình khuyến mãi không được để trống" };
-    }
-
-    var actor = null;
-    try {
-      if (token) {
-        var resolved = getPurchaseActor_(token);
-        if (resolved && !resolved.error) actor = resolved.actor;
-      }
-    } catch(e) {}
-
-    const sheet = getDiscountConfigSheet_();
-    const data = sheet.getDataRange().getValues();
-
-    const cleanName = String(promo.name || '').trim();
-    const cleanType = String(promo.type || 'PERCENT').trim().toUpperCase();
-    const numValue = Number(promo.value) || 0;
-    const cleanCat = String(promo.category || 'ALL').trim();
-    const strFrom = String(promo.fromDate || '2023-01-01').trim();
-    const strTo = String(promo.toDate || '2030-12-31').trim();
-    const rawStatus = String(promo.status || 'OPEN').trim().toUpperCase();
-    const cleanStatus = (rawStatus === 'CLOSE' || rawStatus === 'TẠM DỪNG' || rawStatus === 'HẾT HẠN') ? 'CLOSE' : 'OPEN';
-    const numMinOrder = Number(promo.minOrder) || 0;
-    const targetId = promo.id ? Number(promo.id) : null;
-    const oldName = promo.oldName ? String(promo.oldName).trim().toLowerCase() : '';
-
-    let matchRow = -1;
-
-    for (let i = 1; i < data.length; i++) {
-      const rowId = Number(data[i][0]);
-      const rowName = String(data[i][1] || '').trim().toLowerCase();
-      if ((targetId && rowId === targetId) || (oldName && rowName === oldName)) {
-        matchRow = i + 1; // 1-indexed trong Sheets
-        break;
-      }
-    }
-
-    if (matchRow > 1) {
-      // Cập nhật dòng hiện có
-      sheet.getRange(matchRow, 1, 1, 9).setValues([[
-        targetId || data[matchRow - 1][0] || (matchRow - 1),
-        cleanName,
-        cleanType,
-        numValue,
-        cleanCat,
-        strFrom,
-        strTo,
-        cleanStatus,
-        numMinOrder > 0 ? numMinOrder : ""
-      ]]);
-    } else {
-      // Thêm mới vào cuối bảng
-      let maxStt = 0;
-      for (let i = 1; i < data.length; i++) {
-        const idNum = Number(data[i][0]);
-        if (!isNaN(idNum) && idNum > maxStt) maxStt = idNum;
-      }
-      const newStt = targetId || (maxStt + 1);
-
-      sheet.appendRow([
-        newStt,
-        cleanName,
-        cleanType,
-        numValue,
-        cleanCat,
-        strFrom,
-        strTo,
-        cleanStatus,
-        numMinOrder > 0 ? numMinOrder : ""
-      ]);
-    }
-
-    return {
-      success: true,
-      message: matchRow > 1 ? "Đã cập nhật chương trình khuyến mãi trên Google Sheets" : "Đã thêm mới chương trình khuyến mãi vào Google Sheets",
-      promo: {
-        id: targetId || (data.length),
-        name: cleanName,
-        type: cleanType,
-        value: numValue,
-        category: cleanCat,
-        fromDate: strFrom,
-        toDate: strTo,
-        status: cleanStatus,
-        minOrder: numMinOrder
-      }
-    };
+    return promotionCampaignSave_(token, promo);
   } catch (err) {
-    Logger.log("savePromotionCampaignItem error: " + err.toString());
-    return { success: false, message: "Lỗi lưu chương trình khuyến mãi: " + err.toString() };
+    return promotionCampaignErrorResult_(err, 'PROMOTION_SAVE_FAILED');
   }
 }
 
@@ -11478,39 +11309,9 @@ function savePromotionCampaignItem(token, promo) {
  */
 function deletePromotionCampaignItem(token, promoId, promoName) {
   try {
-    var actor = null;
-    try {
-      if (token) {
-        var resolved = getPurchaseActor_(token);
-        if (resolved && !resolved.error) actor = resolved.actor;
-      }
-    } catch(e) {}
-
-    const sheet = getDiscountConfigSheet_();
-    const data = sheet.getDataRange().getValues();
-
-    const targetId = promoId ? Number(promoId) : null;
-    const targetName = promoName ? String(promoName).trim().toLowerCase() : '';
-
-    let matchRow = -1;
-    for (let i = 1; i < data.length; i++) {
-      const rowId = Number(data[i][0]);
-      const rowName = String(data[i][1] || '').trim().toLowerCase();
-      if ((targetId && rowId === targetId) || (targetName && rowName === targetName)) {
-        matchRow = i + 1;
-        break;
-      }
-    }
-
-    if (matchRow > 1) {
-      sheet.deleteRow(matchRow);
-      return { success: true, message: "Đã xóa chương trình khuyến mãi khỏi Google Sheets" };
-    } else {
-      return { success: false, message: "Không tìm thấy chương trình khuyến mãi cần xóa trên Sheet" };
-    }
+    return promotionCampaignDelete_(token, promoId, promoName);
   } catch (err) {
-    Logger.log("deletePromotionCampaignItem error: " + err.toString());
-    return { success: false, message: "Lỗi xóa chương trình: " + err.toString() };
+    return promotionCampaignErrorResult_(err, 'PROMOTION_DELETE_FAILED');
   }
 }
 
@@ -11519,20 +11320,9 @@ function deletePromotionCampaignItem(token, promoId, promoName) {
  */
 function togglePromotionCampaignStatus(token, promoId, newStatus) {
   try {
-    const sheet = getDiscountConfigSheet_();
-    const data = sheet.getDataRange().getValues();
-    const targetId = Number(promoId);
-    const cleanStatus = (String(newStatus).toUpperCase() === 'CLOSE') ? 'CLOSE' : 'OPEN';
-
-    for (let i = 1; i < data.length; i++) {
-      if (Number(data[i][0]) === targetId) {
-        sheet.getRange(i + 1, 8).setValue(cleanStatus);
-        return { success: true, status: cleanStatus, id: targetId };
-      }
-    }
-    return { success: false, message: "Không tìm thấy chương trình" };
+    return promotionCampaignToggle_(token, promoId, newStatus);
   } catch (err) {
-    return { success: false, message: err.toString() };
+    return promotionCampaignErrorResult_(err, 'PROMOTION_STATUS_FAILED');
   }
 }
 
@@ -11545,87 +11335,79 @@ const FLASH_SALE_SHEET = 'Promo_FlashSale';
 const GIFT_COMBOS_SHEET = 'Promo_GiftCombos';
 const VIP_TIERS_SHEET = 'Promo_VipTiers';
 const ROI_SHEET = 'Promo_ROI';
+const PROMOTION_SUBMODULE_MANAGERS_ = ['admin', 'superadmin', 'manager', 'storemanager', 'store_manager'];
+
+function promotionSubmodulesRequireManager_(token) {
+  return purchaseRequireActor_(token, PROMOTION_SUBMODULE_MANAGERS_);
+}
+
+function promotionSubmodulesErrorResult_(error, fallbackCode) {
+  const raw = String(error && error.message || error);
+  const separator = raw.indexOf(':');
+  return {
+    success: false,
+    code: separator > 0 ? raw.substring(0, separator) : fallbackCode,
+    message: separator > 0 ? raw.substring(separator + 1).trim() : raw
+  };
+}
+
+function promotionSubmodulesSheet_(spreadsheet, name, token) {
+  let sheet = spreadsheet.getSheetByName(name);
+  if (!sheet) {
+    const result = getPromotionSubmodulesData(token);
+    if (!result.success) throw new Error(result.code + ': ' + result.message);
+    sheet = spreadsheet.getSheetByName(name);
+  }
+  if (!sheet) throw new Error('PROMOTION_SCHEMA: Không thể khởi tạo bảng phân hệ khuyến mãi.');
+  return sheet;
+}
+
+function promotionSubmodulesFindRows_(data, columnIndex, value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  const matches = [];
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][columnIndex] || '').trim().toLowerCase() === normalized) matches.push(i);
+  }
+  return matches;
+}
+
+function promotionSubmodulesWithLock_(callback) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    return callback();
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (releaseError) {
+      console.error('Unable to release promotion submodule lock: ' + String(releaseError && releaseError.message || releaseError));
+    }
+  }
+}
 
 function getPromotionSubmodulesData(token) {
   try {
+    purchaseRequireActor_(token);
     const ss = getPurchaseSpreadsheet_();
 
     // 1. Flash Sale Sheet
-    let flashSheet = ss.getSheetByName(FLASH_SALE_SHEET);
+    let flashSheet = promotionFlashSaleEnsureSheet_(ss, true);
     const flashList = [];
-    if (!flashSheet) {
-      flashSheet = ss.insertSheet(FLASH_SALE_SHEET);
-      flashSheet.appendRow(["STT", "Mã SKU", "Tên mặt hàng Flash Sale", "Giá gốc", "Giá Flash Sale", "Mức giảm", "Khung giờ vàng", "Đã bán", "Giới hạn", "Trạng thái"]);
-      flashSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#ef4444").setFontColor("white");
-    }
     const fData = flashSheet.getDataRange().getValues();
     for (let i = 1; i < fData.length; i++) {
       if (fData[i][1]) {
-        flashList.push({
-          id: fData[i][0] || i,
-          sku: String(fData[i][1]).trim(),
-          name: String(fData[i][2]).trim(),
-          originalPrice: Number(fData[i][3]) || 0,
-          flashPrice: Number(fData[i][4]) || 0,
-          discountPct: String(fData[i][5] || '-20%').trim(),
-          timeSlot: String(fData[i][6] || '').trim(),
-          sold: Number(fData[i][7]) || 0,
-          limit: Number(fData[i][8]) || 0,
-          status: String(fData[i][9] || '').trim()
-        });
+        const flashItem = promotionFlashSaleMapRow_(fData[i]);
+        flashItem.sold = flashItem.campaignId ? promotionFlashSaleConsumption_(ss, flashItem.campaignId) : 0;
+        flashList.push(flashItem);
       }
     }
 
-    // 2. Gift Combos Sheet
-    let giftSheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
-    const giftList = [];
-    if (!giftSheet) {
-      giftSheet = ss.insertSheet(GIFT_COMBOS_SHEET);
-      giftSheet.appendRow(["STT", "Tên chương trình combo", "Loại combo", "Điều kiện áp dụng", "Sản phẩm quà tặng đính kèm", "Trị giá quà", "Đã tặng", "Hạn mức", "Trạng thái"]);
-      giftSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#f97316").setFontColor("white");
-    }
-    const gData = giftSheet.getDataRange().getValues();
-    for (let i = 1; i < gData.length; i++) {
-      if (gData[i][1]) {
-        giftList.push({
-          id: gData[i][0] || i,
-          name: String(gData[i][1]).trim(),
-          comboType: String(gData[i][2] || 'MIN_SPEND').trim(),
-          condition: String(gData[i][3]).trim(),
-          gift: String(gData[i][4]).trim(),
-          value: Number(gData[i][5]) || 0,
-          countGiven: Number(gData[i][6]) || 0,
-          limit: Number(gData[i][7]) || 0,
-          status: String(gData[i][8] || '').trim()
-        });
-      }
-    }
+    // 2. Structured, transaction-backed Gift/BOGO rules
+    const giftList = promotionGiftRead_(ss);
 
-    // 3. VIP Tiers Sheet
-    let vipSheet = ss.getSheetByName(VIP_TIERS_SHEET);
-    const vipList = [];
-    if (!vipSheet) {
-      vipSheet = ss.insertSheet(VIP_TIERS_SHEET);
-      vipSheet.appendRow(["Mã hạng thẻ", "Tên hạng thẻ", "Icon", "Màu sắc", "Hạn mức chi tiêu", "Tỷ lệ tích điểm (%)", "Quy tắc đổi điểm", "Chiết khấu hóa đơn (%)", "Quyền lợi đặc quyền", "Trạng thái"]);
-      vipSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#eab308").setFontColor("white");
-    }
-    const vData = vipSheet.getDataRange().getValues();
-    for (let i = 1; i < vData.length; i++) {
-      if (vData[i][1]) {
-        vipList.push({
-          id: String(vData[i][0]).trim(),
-          name: String(vData[i][1]).trim(),
-          icon: String(vData[i][2] || 'fa-crown').trim(),
-          color: String(vData[i][3] || 'amber').trim(),
-          spendLabel: String(vData[i][4]).trim(),
-          pointRate: Number(vData[i][5]) || 0,
-          pointNote: String(vData[i][6]).trim(),
-          billDiscount: Number(vData[i][7]) || 0,
-          benefits: String(vData[i][8]).trim(),
-          status: String(vData[i][9] || 'OPEN').trim()
-        });
-      }
-    }
+    const loyaltyResult = promotionLoyaltyGetTiers_(token, ss);
+    if (!loyaltyResult.success) throw new Error(loyaltyResult.code + ': ' + loyaltyResult.message);
+    const vipList = loyaltyResult.vipTiers;
 
     // 4. ROI Analytics Sheet
     let roiSheet = ss.getSheetByName(ROI_SHEET);
@@ -11661,287 +11443,110 @@ function getPromotionSubmodulesData(token) {
     };
   } catch (err) {
     Logger.log("getPromotionSubmodulesData error: " + err.toString());
-    return { success: false, error: err.toString() };
+    return promotionSubmodulesErrorResult_(err, 'PROMOTION_SUBMODULE_READ_FAILED');
   }
 }
 
 function saveFlashSaleItem(token, item) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(FLASH_SALE_SHEET);
-    if (!sheet) getPromotionSubmodulesData(token);
-    sheet = ss.getSheetByName(FLASH_SALE_SHEET);
-    const data = sheet.getDataRange().getValues();
-    const sku = String(item.sku || '').trim();
-
-    let matchRow = -1;
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === sku.toLowerCase()) {
-        matchRow = i + 1;
-        break;
-      }
-    }
-
-    if (matchRow > 1) {
-      sheet.getRange(matchRow, 1, 1, 10).setValues([[
-        data[matchRow - 1][0] || matchRow - 1,
-        sku,
-        String(item.name || '').trim(),
-        Number(item.originalPrice) || 0,
-        Number(item.flashPrice) || 0,
-        String(item.discountPct || '-20%').trim(),
-        String(item.timeSlot || 'Trưa 11:30 - 13:30').trim(),
-        Number(item.sold) || 0,
-        Number(item.limit) || 50,
-        String(item.status || 'Đang diễn ra').trim()
-      ]]);
-    } else {
-      const nextStt = data.length;
-      sheet.appendRow([
-        nextStt,
-        sku,
-        String(item.name || '').trim(),
-        Number(item.originalPrice) || 0,
-        Number(item.flashPrice) || 0,
-        String(item.discountPct || '-20%').trim(),
-        String(item.timeSlot || 'Trưa 11:30 - 13:30').trim(),
-        Number(item.sold) || 0,
-        Number(item.limit) || 50,
-        String(item.status || 'Đang diễn ra').trim()
-      ]);
-    }
-    return { success: true, message: "Đã lưu mặt hàng Flash Sale lên Google Sheets" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+  return promotionFlashSaleSave_(token, item);
 }
 
-function deleteFlashSaleItem(token, sku) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName(FLASH_SALE_SHEET);
-    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
-    const data = sheet.getDataRange().getValues();
-    const cleanSku = String(sku || '').trim().toLowerCase();
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === cleanSku) {
-        sheet.deleteRow(i + 1);
-        return { success: true, message: "Đã xóa mặt hàng Flash Sale" };
-      }
-    }
-    return { success: false, message: "Không tìm thấy SKU cần xóa" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+function deleteFlashSaleItem(token, campaignIdOrSku) {
+  return promotionFlashSaleDelete_(token, campaignIdOrSku);
 }
 
-function saveGiftComboItem(token, item) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
-    if (!sheet) getPromotionSubmodulesData(token);
-    sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
-    const data = sheet.getDataRange().getValues();
-    const name = String(item.name || '').trim().toLowerCase();
-
-    let matchRow = -1;
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === name) {
-        matchRow = i + 1;
-        break;
-      }
-    }
-
-    if (matchRow > 1) {
-      sheet.getRange(matchRow, 1, 1, 9).setValues([[
-        data[matchRow - 1][0] || matchRow - 1,
-        String(item.name || '').trim(),
-        String(item.comboType || 'MIN_SPEND').trim(),
-        String(item.condition || '').trim(),
-        String(item.gift || '').trim(),
-        Number(item.value) || 0,
-        Number(item.countGiven) || 0,
-        Number(item.limit) || 100,
-        String(item.status || 'Đang chạy').trim()
-      ]]);
-    } else {
-      const nextStt = data.length;
-      sheet.appendRow([
-        nextStt,
-        String(item.name || '').trim(),
-        String(item.comboType || 'MIN_SPEND').trim(),
-        String(item.condition || '').trim(),
-        String(item.gift || '').trim(),
-        Number(item.value) || 0,
-        Number(item.countGiven) || 0,
-        Number(item.limit) || 100,
-        String(item.status || 'Đang chạy').trim()
-      ]);
-    }
-    return { success: true, message: "Đã lưu Combo Quà Tặng lên Google Sheets" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+function saveGiftComboItem(token, item, originalName) {
+  return promotionGiftSave_(token, item, originalName);
 }
 
-function deleteGiftComboItem(token, name) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName(GIFT_COMBOS_SHEET);
-    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
-    const data = sheet.getDataRange().getValues();
-    const cleanName = String(name || '').trim().toLowerCase();
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === cleanName) {
-        sheet.deleteRow(i + 1);
-        return { success: true, message: "Đã xóa Combo Quà Tặng" };
-      }
-    }
-    return { success: false, message: "Không tìm thấy Combo cần xóa" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+function deleteGiftComboItem(token, campaignId) {
+  return promotionGiftDelete_(token, campaignId);
 }
 
 function saveVipTierItem(token, item) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(VIP_TIERS_SHEET);
-    if (!sheet) getPromotionSubmodulesData(token);
-    sheet = ss.getSheetByName(VIP_TIERS_SHEET);
-    const data = sheet.getDataRange().getValues();
-    const tierId = String(item.id || '').trim().toLowerCase();
-
-    let matchRow = -1;
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim().toLowerCase() === tierId) {
-        matchRow = i + 1;
-        break;
-      }
-    }
-
-    if (matchRow > 1) {
-      sheet.getRange(matchRow, 1, 1, 10).setValues([[
-        tierId,
-        String(item.name || '').trim(),
-        String(item.icon || 'fa-crown').trim(),
-        String(item.color || 'amber').trim(),
-        String(item.spendLabel || '').trim(),
-        Number(item.pointRate) || 1.0,
-        String(item.pointNote || '').trim(),
-        Number(item.billDiscount) || 0,
-        String(item.benefits || '').trim(),
-        String(item.status || 'OPEN').trim()
-      ]]);
-    } else {
-      sheet.appendRow([
-        tierId || ('tier_' + data.length),
-        String(item.name || '').trim(),
-        String(item.icon || 'fa-crown').trim(),
-        String(item.color || 'amber').trim(),
-        String(item.spendLabel || '').trim(),
-        Number(item.pointRate) || 1.0,
-        String(item.pointNote || '').trim(),
-        Number(item.billDiscount) || 0,
-        String(item.benefits || '').trim(),
-        String(item.status || 'OPEN').trim()
-      ]);
-    }
-    return { success: true, message: "Đã lưu Hạng Thẻ Hội Viên lên Google Sheets" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+  return promotionLoyaltySaveTier_(token, item);
 }
 
 function deleteVipTierItem(token, tierId) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName(VIP_TIERS_SHEET);
-    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
-    const data = sheet.getDataRange().getValues();
-    const cleanId = String(tierId || '').trim().toLowerCase();
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][0]).trim().toLowerCase() === cleanId) {
-        sheet.deleteRow(i + 1);
-        return { success: true, message: "Đã xóa Hạng Thẻ VIP" };
-      }
-    }
-    return { success: false, message: "Không tìm thấy Hạng Thẻ cần xóa" };
-  } catch (err) {
-    return { success: false, message: err.toString() };
-  }
+  return promotionLoyaltyDeleteTier_(token, tierId);
 }
 
-function saveRoiCampaignItem(token, item) {
+function saveRoiCampaignItem(token, item, originalName) {
   try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(ROI_SHEET);
-    if (!sheet) getPromotionSubmodulesData(token);
-    sheet = ss.getSheetByName(ROI_SHEET);
-    const data = sheet.getDataRange().getValues();
-    const name = String(item.name || '').trim().toLowerCase();
-
-    let matchRow = -1;
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === name) {
-        matchRow = i + 1;
-        break;
-      }
+    promotionSubmodulesRequireManager_(token);
+    if (!item || typeof item !== 'object') throw new Error('INVALID_PROMOTION_ROI: Thiếu dữ liệu báo cáo ROI.');
+    const name = String(item.name || '').trim();
+    const orders = Number(item.orders);
+    const rev = Number(item.revenue);
+    const cost = Number(item.cost);
+    if (!name || name.length > 200 || !isFinite(orders) || Math.floor(orders) !== orders || orders < 0 ||
+        !isFinite(rev) || rev <= 0 || !isFinite(cost) || cost <= 0) {
+      throw new Error('INVALID_PROMOTION_ROI: Tên, số đơn, doanh số hoặc chi phí không hợp lệ.');
     }
-
-    const rev = Number(item.revenue) || 0;
-    const cost = Number(item.cost) || 0;
+    const cleanOriginalName = String(originalName || name).trim();
     const incremental = rev - cost;
-    const roiPct = cost > 0 ? Math.round(((rev - cost) / cost) * 100) + '%' : '100%';
-
-    if (matchRow > 1) {
-      sheet.getRange(matchRow, 1, 1, 9).setValues([[
-        data[matchRow - 1][0] || matchRow - 1,
-        String(item.name || '').trim(),
-        Number(item.orders) || 0,
+    const roiPct = Math.round(((rev - cost) / cost) * 100) + '%';
+    const ss = getPurchaseSpreadsheet_();
+    return promotionSubmodulesWithLock_(function() {
+      const sheet = promotionSubmodulesSheet_(ss, ROI_SHEET, token);
+      const data = sheet.getDataRange().getValues();
+      const matches = promotionSubmodulesFindRows_(data, 1, cleanOriginalName);
+      if (matches.length > 1) throw new Error('AMBIGUOUS_PROMOTION_ROI: Tên báo cáo trùng lặp; cần xử lý dữ liệu trước khi lưu.');
+      const matchIndex = matches.length ? matches[0] : -1;
+      const duplicateName = promotionSubmodulesFindRows_(data, 1, name).some(function(index) { return index !== matchIndex; });
+      if (duplicateName) throw new Error('DUPLICATE_PROMOTION_ROI: Tên báo cáo đã tồn tại.');
+      const row = [
+        matchIndex >= 0 ? data[matchIndex][0] || matchIndex : data.length,
+        name,
+        orders,
         rev,
         cost,
         incremental,
         roiPct,
-        String(item.rating || 'Rất tốt ⭐⭐').trim(),
-        String(item.note || '').trim()
-      ]]);
-    } else {
-      const nextStt = data.length;
-      sheet.appendRow([
-        nextStt,
-        String(item.name || '').trim(),
-        Number(item.orders) || 0,
-        rev,
-        cost,
-        incremental,
-        roiPct,
-        String(item.rating || 'Rất tốt ⭐⭐').trim(),
-        String(item.note || '').trim()
-      ]);
-    }
-    return { success: true, message: "Đã lưu Báo Cáo ROI lên Google Sheets" };
+        String(item.rating || 'Tốt').trim().substring(0, 100),
+        String(item.note || '').trim().substring(0, 500)
+      ];
+      if (matchIndex >= 0) sheet.getRange(matchIndex + 1, 1, 1, row.length).setValues([row]);
+      else sheet.appendRow(row);
+      return {
+        success: true,
+        message: 'Đã lưu Báo cáo ROI lên Google Sheets.',
+        item: {
+          id: row[0],
+          name: row[1],
+          orders: row[2],
+          revenue: row[3],
+          cost: row[4],
+          incremental: row[5],
+          roi: row[6],
+          rating: row[7],
+          note: row[8]
+        }
+      };
+    });
   } catch (err) {
-    return { success: false, message: err.toString() };
+    return promotionSubmodulesErrorResult_(err, 'PROMOTION_ROI_SAVE_FAILED');
   }
 }
 
 function deleteRoiCampaignItem(token, name) {
   try {
+    promotionSubmodulesRequireManager_(token);
+    const cleanName = String(name || '').trim();
+    if (!cleanName) throw new Error('INVALID_PROMOTION_ROI_NAME: Tên báo cáo là bắt buộc.');
     const ss = getPurchaseSpreadsheet_();
     const sheet = ss.getSheetByName(ROI_SHEET);
-    if (!sheet) return { success: false, message: "Không tìm thấy sheet" };
-    const data = sheet.getDataRange().getValues();
-    const cleanName = String(name || '').trim().toLowerCase();
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][1]).trim().toLowerCase() === cleanName) {
-        sheet.deleteRow(i + 1);
-        return { success: true, message: "Đã xóa Báo Cáo ROI" };
+    if (!sheet) throw new Error('PROMOTION_ROI_NOT_FOUND: Không tìm thấy báo cáo cần xóa.');
+    return promotionSubmodulesWithLock_(function() {
+      const matches = promotionSubmodulesFindRows_(sheet.getDataRange().getValues(), 1, cleanName);
+      if (matches.length !== 1) {
+        throw new Error(matches.length ? 'AMBIGUOUS_PROMOTION_ROI: Tên báo cáo trùng lặp; không thể xóa an toàn.' : 'PROMOTION_ROI_NOT_FOUND: Không tìm thấy báo cáo cần xóa.');
       }
-    }
-    return { success: false, message: "Không tìm thấy chiến dịch cần xóa" };
+      sheet.deleteRow(matches[0] + 1);
+      return { success: true, message: 'Đã xóa Báo cáo ROI.' };
+    });
   } catch (err) {
-    return { success: false, message: err.toString() };
+    return promotionSubmodulesErrorResult_(err, 'PROMOTION_ROI_DELETE_FAILED');
   }
 }
 // --- HÀM TÍNH TỒN KHO ĐƠN GIẢN (CHỈ DỰA VÀO NHẬP - XUẤT) ---

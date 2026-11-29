@@ -756,6 +756,12 @@ const VN_CURRENCY_CATALOG_TUPLES_ = [
   ['NAD', 'Namibian Dollar', 1410, false, 'Ngừng sử dụng']
 ];
 
+const TAX_CURRENCY_CATALOG_HEADERS_ = [
+  'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
+  'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt',
+  'CurrencySymbol', 'DecimalDigits', 'RateDate', 'RateSource', 'RateFetchedAt'
+];
+
 function taxNormalizeCountryCode_(rawCountry) {
   const raw = String(rawCountry === undefined || rawCountry === null ? '' : rawCountry).trim().toUpperCase();
   if (!raw) return '';
@@ -1139,7 +1145,7 @@ function taxBuildVnCashFlowCategories_() {
 }
 
 // ============================================================================
-// GLOBAL ERP DYNAMIC DEFAULT OPERATIONAL CATALOGS (ISO/SI & IFRS — NON-VN)
+// XPODS CLOUD ERP 247 DEFAULT OPERATIONAL CATALOGS (ISO/SI & IFRS — NON-VN)
 // ============================================================================
 const GLOBAL_UNITS_OF_MEASURE_TUPLES_ = [
   ['pcs', 'Piece'],
@@ -1507,10 +1513,476 @@ const TAX_MASTER_CATALOG_DEFS_ = {
   }
 };
 
+// ============================================================================
+// AUSTRALIA (AU) STATUTORY PRESETS — ATO GST, AASB COA, BAS, STP2 & PEPPOL
+// ============================================================================
+const AU_TAX_SCHEDULE_PRESET_ = [
+  { taxCode: 'GST', taxGroup: 'GST_OUTPUT', taxName: 'GST on Sales (10%)', englishName: 'Goods and Services Tax (Standard 10%)', accountCode: '2110', accountNature: 'Dư Có', treasuryItemCode: 'BAS-1A', chapterCode: 'ATO', defaultRate: '10%', legalBasis: 'A New Tax System (Goods and Services Tax) Act 1999', description: 'Output GST 10% reported at BAS Box G1 and 1A; Peppol PINT A-NZ category S', status: 'Đang sử dụng' },
+  { taxCode: 'CAP', taxGroup: 'GST_CAPITAL', taxName: 'Capital Purchases (10% GST)', englishName: 'Capital Acquisitions with GST Credit', accountCode: '2120', accountNature: 'Dư Nợ', treasuryItemCode: 'BAS-G10', chapterCode: 'ATO', defaultRate: '10%', legalBasis: 'GST Act 1999 Div 11 & GSTR 2013/1', description: 'Capital purchases >$1,000 AUD reported at BAS Box G10 and 1B; Peppol category S', status: 'Đang sử dụng' },
+  { taxCode: 'FRE', taxGroup: 'GST_FREE', taxName: 'GST-Free Supplies (0%)', englishName: 'GST-Free Sales & Purchases', accountCode: '2110', accountNature: 'Lưỡng tính', treasuryItemCode: 'BAS-G3', chapterCode: 'ATO', defaultRate: '0%', legalBasis: 'GST Act 1999 Div 38 (Basic Food, Health, Education)', description: 'GST-free supplies reported at BAS Box G1/G3 (sales) or G11 (purchases); Peppol category Z', status: 'Đang sử dụng' },
+  { taxCode: 'EXP', taxGroup: 'GST_EXPORT', taxName: 'GST-Free Exports (0%)', englishName: 'Export Supplies GST-Free', accountCode: '4100', accountNature: 'Dư Có', treasuryItemCode: 'BAS-G2', chapterCode: 'ATO', defaultRate: '0%', legalBasis: 'GST Act 1999 Sec 38-185', description: 'Export sales reported at BAS Box G1 and G2; Peppol PINT A-NZ category Z', status: 'Đang sử dụng' },
+  { taxCode: 'INP', taxGroup: 'GST_INPUT_TAXED', taxName: 'Input Taxed Supplies (Non-recoverable)', englishName: 'Input Taxed Financial / Residential Supplies', accountCode: '6190', accountNature: 'Dư Nợ', treasuryItemCode: 'BAS-G11', chapterCode: 'ATO', defaultRate: '0%', legalBasis: 'GST Act 1999 Div 40', description: 'Input taxed supplies (no 1B GST credit recoverable); Peppol category E', status: 'Đang sử dụng' },
+  { taxCode: 'N-T', taxGroup: 'OUT_OF_SCOPE', taxName: 'Not Reportable / Out of Scope', englishName: 'Out of Scope for BAS', accountCode: '', accountNature: 'Lưỡng tính', treasuryItemCode: '', chapterCode: 'ATO', defaultRate: '0%', legalBasis: 'ATO BAS Reporting Guidelines', description: 'Excluded from BAS GST boxes (wages, bank transfers, owner drawings); Peppol category O', status: 'Đang sử dụng' },
+  { taxCode: 'PAYG-W', taxGroup: 'PAYROLL_TAX', taxName: 'PAYG Withholding (STP Phase 2)', englishName: 'Pay As You Go Withholding', accountCode: '2130', accountNature: 'Dư Có', treasuryItemCode: 'BAS-W2', chapterCode: 'ATO', defaultRate: '0%-45%', legalBasis: 'Taxation Administration Act 1953 Sch 1', description: 'Employee salary tax withheld reported at BAS Box W1/W2 via STP Phase 2', status: 'Đang sử dụng' },
+  { taxCode: 'ABN-WHT', taxGroup: 'WITHHOLDING_TAX', taxName: 'No-ABN Withholding (47%)', englishName: 'No-ABN Supplier Withholding Tax', accountCode: '2135', accountNature: 'Dư Có', treasuryItemCode: 'BAS-W3', chapterCode: 'ATO', defaultRate: '47%', legalBasis: 'TAA 1953 Sec 12-190 (Threshold $75 AUD)', description: '47% withholding on AP invoices >$75 AUD when AU supplier lacks valid ABN & exemption', status: 'Đang sử dụng' },
+  { taxCode: 'SUPER-SG', taxGroup: 'SUPERANNUATION', taxName: 'Superannuation Guarantee (Payday Super 12%)', englishName: 'Superannuation Guarantee Liability', accountCode: '2140', accountNature: 'Dư Có', treasuryItemCode: 'SUPERSTREAM', chapterCode: 'ATO', defaultRate: '12%', legalBasis: 'Superannuation Guarantee (Administration) Act 1992 (Payday Super 01/07/2026)', description: '12% SG due within 7 business days of payday via SuperStream (cap $270,830/yr)', status: 'Đang sử dụng' },
+  { taxCode: 'COMPANY-TAX', taxGroup: 'CIT', taxName: 'Australian Company Income Tax', englishName: 'Corporate Income Tax (Base Rate / Standard)', accountCode: '2150', accountNature: 'Dư Có', treasuryItemCode: 'ATO-ITR', chapterCode: 'ATO', defaultRate: '25% / 30%', legalBasis: 'Income Tax Assessment Act 1997 (Base Rate Entity 25%)', description: 'Corporate income tax 25% for base rate entities (<$50M turnover) or 30% standard', status: 'Đang sử dụng' }
+];
+
+const AU_CHART_OF_ACCOUNTS_TUPLES_ = [
+  ['1110', 'Cash on Hand', 'Dư Nợ', 'Cash on Hand', 'Petty cash and POS till floats (AUD)', 'AASB'],
+  ['1120', 'Cash at Bank (AUD)', 'Dư Nợ', 'Cash at Bank (AUD)', 'Main Australian operating bank account (BSB/Account)', 'AASB'],
+  ['1130', 'Foreign Currency Bank Account', 'Dư Nợ', 'Foreign Currency Bank Account', 'Multi-currency bank holdings revalued to AUD', 'AASB'],
+  ['1140', 'Clearing & Undeposited Funds', 'Dư Nợ', 'Clearing & Undeposited Funds', 'EFTPOS / card merchant clearing', 'AASB'],
+  ['1200', 'Accounts Receivable (Trade Debtors)', 'Lưỡng tính', 'Accounts Receivable', 'Customer receivables (AR Tax Invoices & RCTIs)', 'AASB'],
+  ['1210', 'Allowance for Expected Credit Losses', 'Dư Có', 'Allowance for Doubtful Debts', 'AASB 9 impairment provision', 'AASB'],
+  ['1300', 'Inventory on Hand', 'Dư Nợ', 'Inventory', 'Merchandise and finished goods inventory (AASB 102)', 'AASB'],
+  ['1310', 'Raw Materials & Packaging', 'Dư Nợ', 'Raw Materials', 'Production and BOM materials', 'AASB'],
+  ['1320', 'Goods in Transit', 'Dư Nợ', 'Goods in Transit', 'Imported or inter-warehouse stock in transit', 'AASB'],
+  ['1400', 'Prepayments & Deposits Paid', 'Dư Nợ', 'Prepayments', 'Prepaid insurance, rent, and supplier deposits', 'AASB'],
+  ['1510', 'Property, Plant & Equipment (Cost)', 'Dư Nợ', 'PP&E at Cost', 'Tangible depreciable assets (AASB 116)', 'AASB'],
+  ['1520', 'Accumulated Depreciation — PP&E', 'Dư Có', 'Accumulated Depreciation', 'Contra asset for PP&E depreciation', 'AASB'],
+  ['1530', 'Computer Hardware & POS Equipment', 'Dư Nợ', 'IT & POS Hardware', 'Terminals, scanners, office hardware', 'AASB'],
+  ['1540', 'Motor Vehicles', 'Dư Nợ', 'Motor Vehicles', 'Delivery vans and fleet vehicles', 'AASB'],
+  ['1580', 'Intangible Assets & Software', 'Dư Nợ', 'Intangible Assets', 'Software licenses and IP (AASB 138)', 'AASB'],
+  ['1590', 'Right-of-Use Assets (Leases)', 'Dư Nợ', 'ROU Lease Assets', 'AASB 16 lease assets', 'AASB'],
+  ['2000', 'Accounts Payable (Trade Creditors)', 'Lưỡng tính', 'Accounts Payable', 'Supplier payables (AP bills & RCTI)', 'AASB'],
+  ['2050', 'Accrued Expenses', 'Dư Có', 'Accrued Expenses', 'Unbilled expenses accrued at period end', 'AASB'],
+  ['2100', 'ATO Integrated Client Account (ICA)', 'Lưỡng tính', 'ATO ICA Clearing', 'Net BAS / PAYG-I clearing account with ATO', 'AASB'],
+  ['2110', 'GST Collected (Output Tax — 1A)', 'Lưỡng tính', 'GST Collected', 'GST collected on taxable sales (BAS Box 1A)', 'AASB'],
+  ['2120', 'GST Paid (Input Tax Credits — 1B)', 'Lưỡng tính', 'GST Paid', 'Recoverable GST on purchases & CAP (BAS Box 1B)', 'AASB'],
+  ['2130', 'PAYG Withholding Payable (W2)', 'Dư Có', 'PAYG Withholding Payable', 'Employee PAYG withheld via STP Phase 2 (BAS Box W2)', 'AASB'],
+  ['2135', 'No-ABN Withholding Payable (W3)', 'Dư Có', 'No-ABN Withholding Payable', '47% tax withheld from AU suppliers without ABN (BAS Box W3)', 'AASB'],
+  ['2140', 'Superannuation Guarantee Payable', 'Dư Có', 'Superannuation Payable', 'Payday Super 12% SG liability (due +7 business days)', 'AASB'],
+  ['2150', 'Provision for Income Tax', 'Dư Có', 'Income Tax Provision', 'Australian corporate income tax payable (25%/30%)', 'AASB'],
+  ['2200', 'Payroll Clearing & Wages Payable', 'Lưỡng tính', 'Wages Payable', 'Net salaries and wages clearing', 'AASB'],
+  ['2210', 'Annual & Long Service Leave Provision', 'Dư Có', 'Employee Leave Provisions', 'AASB 119 employee entitlements', 'AASB'],
+  ['2300', 'Customer Deposits & Unearned Revenue', 'Dư Có', 'Unearned Revenue', 'Contract liabilities (AASB 15)', 'AASB'],
+  ['2400', 'Lease Liabilities (AASB 16)', 'Dư Có', 'Lease Liabilities', 'Current and non-current lease obligations', 'AASB'],
+  ['2500', 'Bank Loans & Borrowings', 'Dư Có', 'Borrowings', 'Short and long-term commercial loans', 'AASB'],
+  ['3100', 'Issued Share Capital', 'Dư Có', 'Share Capital', 'Ordinary shares / paid-up capital', 'AASB'],
+  ['3200', 'Retained Earnings', 'Lưỡng tính', 'Retained Earnings', 'Accumulated profits / (losses)', 'AASB'],
+  ['3300', 'Current Year Earnings', 'Lưỡng tính', 'Current Year Earnings', 'Net profit/loss for current AU FY (1 Jul - 30 Jun)', 'AASB'],
+  ['4100', 'Sales Revenue — Goods (Taxable)', 'Dư Có', 'Sales Revenue', 'Domestic GST-taxable sales revenue (AASB 15)', 'AASB'],
+  ['4110', 'Sales Revenue — GST-Free & Exports', 'Dư Có', 'GST-Free & Export Sales', 'Zero-rated domestic and export revenue (G2/G3)', 'AASB'],
+  ['4200', 'Service & Consulting Revenue', 'Dư Có', 'Service Revenue', 'Fee-for-service revenue', 'AASB'],
+  ['4300', 'Sales Discounts & Adjustment Notes', 'Dư Nợ', 'Sales Discounts', 'Credit notes and rebates reducing revenue', 'AASB'],
+  ['4900', 'Other Income & Interest Received', 'Dư Có', 'Other Income', 'Bank interest, grants, and sundry income', 'AASB'],
+  ['5100', 'Cost of Goods Sold (COGS)', 'Dư Nợ', 'Cost of Goods Sold', 'Direct cost of inventory sold', 'AASB'],
+  ['5200', 'Freight Inwards & Customs', 'Dư Nợ', 'Freight Inwards', 'Inbound logistics and landed cost', 'AASB'],
+  ['5300', 'Inventory Write-Off & Shrinkage', 'Dư Nợ', 'Inventory Shrinkage', 'Stock loss, expiry, and adjustments', 'AASB'],
+  ['6100', 'Salaries & Wages Expense', 'Dư Nợ', 'Salaries & Wages', 'Gross ordinary time & overtime wages (STP2)', 'AASB'],
+  ['6110', 'Superannuation Expense (12% SG)', 'Dư Nợ', 'Superannuation Expense', 'Employer 12% Payday Super contribution', 'AASB'],
+  ['6120', 'Payroll Tax & Workers Compensation', 'Dư Nợ', 'Payroll On-Costs', 'State payroll tax and WorkCover premiums', 'AASB'],
+  ['6200', 'Rent & Occupancy Expenses', 'Dư Nợ', 'Rent & Outgoings', 'Commercial lease, council rates, utilities', 'AASB'],
+  ['6300', 'Marketing & Advertising', 'Dư Nợ', 'Marketing Expenses', 'Promotions, campaigns, digital ads', 'AASB'],
+  ['6400', 'IT, Cloud & Peppol eInvoicing Fees', 'Dư Nợ', 'IT & Subscriptions', 'Software subscriptions and Peppol AP fees', 'AASB'],
+  ['6500', 'Professional, Accounting & Legal Fees', 'Dư Nợ', 'Professional Fees', 'BAS agent, audit, and legal advisory', 'AASB'],
+  ['6600', 'Depreciation & Amortisation', 'Dư Nợ', 'Depreciation Expense', 'Systematic allocation of PP&E and intangibles', 'AASB'],
+  ['6700', 'Bank Charges & Merchant Fees', 'Dư Nợ', 'Bank & Merchant Fees', 'EFTPOS, Stripe, and bank service fees', 'AASB'],
+  ['6800', 'Foreign Exchange Gain / Loss', 'Lưỡng tính', 'FX Gain / Loss', 'Realised & unrealised currency revaluation', 'AASB'],
+  ['6900', 'Income Tax Expense', 'Dư Nợ', 'Income Tax Expense', 'Corporate income tax expense (25%/30%)', 'AASB']
+];
+
+const AU_INCOME_TAX_BRACKETS_PRESET_ = [
+  { bracketNo: 1, monthlyFrom: 0, monthlyTo: 1516.67, yearlyFrom: 0, yearlyTo: 18200, taxRatePercent: 0, note: 'Tax-free threshold ($0 – $18,200 AUD/year)', status: 'Đang sử dụng' },
+  { bracketNo: 2, monthlyFrom: 1516.67, monthlyTo: 3750, yearlyFrom: 18200, yearlyTo: 45000, taxRatePercent: 16, note: 'Stage 3 Resident rate: 16c per $1 over $18,200 ($18,201 – $45,000)', status: 'Đang sử dụng' },
+  { bracketNo: 3, monthlyFrom: 3750, monthlyTo: 11250, yearlyFrom: 45000, yearlyTo: 135000, taxRatePercent: 30, note: '$4,288 + 30c per $1 over $45,000 ($45,001 – $135,000)', status: 'Đang sử dụng' },
+  { bracketNo: 4, monthlyFrom: 11250, monthlyTo: 15833.33, yearlyFrom: 135000, yearlyTo: 190000, taxRatePercent: 37, note: '$31,288 + 37c per $1 over $135,000 ($135,001 – $190,000)', status: 'Đang sử dụng' },
+  { bracketNo: 5, monthlyFrom: 15833.33, monthlyTo: '', yearlyFrom: 190000, yearlyTo: '', taxRatePercent: 45, note: '$51,638 + 45c per $1 over $190,000 (excl. 2% Medicare Levy)', status: 'Đang sử dụng' }
+];
+
+const AU_CURRENCIES_PRESET_ = [
+  { currencyCode: 'AUD', currencyName: 'Australian Dollar', exchangeRate: 1, isFunctional: true, status: 'Đang sử dụng', currencySymbol: 'A$', decimalDigits: 2 },
+  { currencyCode: 'USD', currencyName: 'US Dollar', exchangeRate: 1.54, isFunctional: false, status: 'Đang sử dụng', currencySymbol: '$', decimalDigits: 2 },
+  { currencyCode: 'NZD', currencyName: 'New Zealand Dollar', exchangeRate: 0.91, isFunctional: false, status: 'Đang sử dụng', currencySymbol: 'NZ$', decimalDigits: 2 },
+  { currencyCode: 'EUR', currencyName: 'Euro', exchangeRate: 1.66, isFunctional: false, status: 'Đang sử dụng', currencySymbol: '€', decimalDigits: 2 },
+  { currencyCode: 'GBP', currencyName: 'British Pound', exchangeRate: 1.95, isFunctional: false, status: 'Đang sử dụng', currencySymbol: '£', decimalDigits: 2 },
+  { currencyCode: 'SGD', currencyName: 'Singapore Dollar', exchangeRate: 1.15, isFunctional: false, status: 'Ngừng sử dụng', currencySymbol: 'S$', decimalDigits: 2 },
+  { currencyCode: 'JPY', currencyName: 'Japanese Yen', exchangeRate: 0.01, isFunctional: false, status: 'Ngừng sử dụng', currencySymbol: '¥', decimalDigits: 0 },
+  { currencyCode: 'VND', currencyName: 'Vietnamese Dong', exchangeRate: 0.00006, isFunctional: false, status: 'Ngừng sử dụng', currencySymbol: '₫', decimalDigits: 0 }
+];
+
+const AU_UNITS_OF_MEASURE_TUPLES_ = [
+  ['EA', 'Each (UN/ECE Rec 20 — Peppol PINT A-NZ)'],
+  ['HUR', 'Hour (UN/ECE Rec 20)'],
+  ['DAY', 'Day (UN/ECE Rec 20)'],
+  ['KGM', 'Kilogram (UN/ECE Rec 20)'],
+  ['GRM', 'Gram (UN/ECE Rec 20)'],
+  ['LTR', 'Litre (UN/ECE Rec 20)'],
+  ['MLT', 'Millilitre (UN/ECE Rec 20)'],
+  ['MTR', 'Metre (UN/ECE Rec 20)'],
+  ['MTK', 'Square Metre (UN/ECE Rec 20)'],
+  ['MTQ', 'Cubic Metre (UN/ECE Rec 20)'],
+  ['BOX', 'Box (UN/ECE Rec 20)'],
+  ['CTN', 'Carton (UN/ECE Rec 20)'],
+  ['PK', 'Pack / Package (UN/ECE Rec 20)'],
+  ['SET', 'Set (UN/ECE Rec 20)'],
+  ['PR', 'Pair (UN/ECE Rec 20)'],
+  ['TNE', 'Metric Tonne (UN/ECE Rec 20)']
+];
+
+const AU_VOUCHER_TYPES_TUPLES_ = [
+  ['TAX-INV', 'Tax Invoice (UNCL1001: 380 — GST Registered)'],
+  ['REG-INV', 'Regular Invoice (Non-GST Registered)'],
+  ['RCTI', 'Recipient-Created Tax Invoice (UNCL1001: 389)'],
+  ['ADJ-CN', 'Adjustment Note — Credit (UNCL1001: 381)'],
+  ['ADJ-DN', 'Adjustment Note — Debit (UNCL1001: 383)'],
+  ['BILL', 'Supplier Bill / AP Invoice'],
+  ['BAS', 'Business Activity Statement (ATO)'],
+  ['STP2', 'Single Touch Payroll Phase 2 Pay Run'],
+  ['SUPER', 'Payday Super SuperStream Contribution (12% SG)'],
+  ['BR', 'Bank Receipt (AUD / EFT)'],
+  ['BP', 'Bank Payment (EFT / BPAY / NPP)'],
+  ['JV', 'General Journal Voucher (AASB)']
+];
+
+function taxIsEuStatutoryCountry_(country) {
+  var c = taxNormalizeCountryCode_(country);
+  return ['EU', 'DE', 'FR', 'IT', 'ES', 'NL'].indexOf(c) !== -1;
+}
+
+function taxIsConfiguredStatutoryCountry_(country) {
+  var c = taxNormalizeCountryCode_(country);
+  return c === 'VN' || c === 'AU' || c === 'US' || taxIsEuStatutoryCountry_(c);
+}
+
+var US_TAX_SCHEDULE_PRESET_ = [
+  { taxCode: 'US_STAX', taxGroup: 'OUTPUT_TAX', taxName: 'State & Local Sales Tax (Wayfair Destination)', englishName: 'State & Local Sales Tax', accountCode: '2110', accountNature: 'Dư Có', treasuryItemCode: 'S1_STATE_TAX_COLLECTED', chapterCode: 'STATE_DOR', defaultRate: '8.875%', legalBasis: 'South Dakota v. Wayfair (2018) / State DOR', description: 'Destination-based state & local retail sales tax', status: 'Đang sử dụng' },
+  { taxCode: 'US_SAAS', taxGroup: 'OUTPUT_TAX', taxName: 'SaaS & Cloud Subscription Tax (State Matrix)', englishName: 'SaaS / Digital Goods Tax', accountCode: '2110', accountNature: 'Dư Có', treasuryItemCode: 'T2_SAAS_TAXABLE', chapterCode: 'STATE_DOR', defaultRate: '8.875%', legalBasis: 'NY 100% / TX § 151.351 80% base / CA Exempt', description: 'Dynamic cloud software & SaaS taxability by buyer state', status: 'Đang sử dụng' },
+  { taxCode: 'US_RESALE', taxGroup: 'EXEMPT', taxName: 'Exempt Sale with Resale / SST Certificate', englishName: 'Resale Exemption (MTC / SST)', accountCode: '2110', accountNature: 'Lưỡng tính', treasuryItemCode: 'E1_EXEMPT_RESALE', chapterCode: 'STATE_DOR', defaultRate: '0%', legalBasis: 'Multistate Tax Commission / SST Certificate', description: 'Zero-rated sale requiring valid buyer exemption certificate', status: 'Đang sử dụng' },
+  { taxCode: 'US_USE_TAX', taxGroup: 'INPUT_TAX', taxName: 'Consumer Use Tax Self-Assessment (AP)', englishName: 'Accrued Consumer Use Tax', accountCode: '2120', accountNature: 'Dư Có', treasuryItemCode: 'U1_USE_TAX_SELF_ASSESSED', chapterCode: 'STATE_DOR', defaultRate: '8.875%', legalBasis: 'State Compensating Use Tax Statute', description: 'Self-assessed use tax when vendor bills 0% on taxable purchase', status: 'Đang sử dụng' },
+  { taxCode: 'US_WHT24', taxGroup: 'WITHHOLDING_TAX', taxName: 'IRS § 3406 Backup Withholding (Missing W-9)', englishName: 'Backup Withholding 24%', accountCode: '2150', accountNature: 'Dư Có', treasuryItemCode: 'W3_BACKUP_WITHHOLDING_24', chapterCode: 'IRS', defaultRate: '24%', legalBasis: 'IRC § 3406 / Form 1099-NEC >= $600', description: 'Mandatory 24% withholding when vendor lacks verified TIN/EIN', status: 'Đang sử dụng' }
+];
+
+var US_CHART_OF_ACCOUNTS_TUPLES_ = [
+  ['1010', 'Tiền mặt tại quỹ (USD Cash)', 'Dư Nợ', 'Cash on Hand', 'US GAAP Petty & POS Drawer'],
+  ['1020', 'Tiền gửi ngân hàng (Checking / ACH)', 'Dư Nợ', 'Cash at Bank (ACH/Fedwire)', 'US Operating Checking Account'],
+  ['1200', 'Phải thu khách hàng (AR)', 'Dư Nợ', 'Accounts Receivable', 'Customer Trade Receivables'],
+  ['1250', 'Tài sản hợp đồng chưa xuất hóa đơn (ASC 606)', 'Dư Nợ', 'Unbilled AR / Contract Asset', 'ASC 606 Earned Unbilled Revenue'],
+  ['1300', 'Chi phí trả trước & Tạm ứng', 'Dư Nợ', 'Prepaid Expenses & Advances', 'Prepaid SaaS & Employee Advances'],
+  ['1400', 'Hàng tồn kho (FIFO / Weighted Avg)', 'Dư Nợ', 'Inventory', 'ASC 330 Merchandise Inventory'],
+  ['1500', 'Tài sản cố định (PP&E)', 'Dư Nợ', 'Property, Plant & Equipment', 'Gross Capital Assets'],
+  ['2000', 'Phải trả nhà cung cấp (AP)', 'Dư Có', 'Accounts Payable', 'Vendor Bills & 1099 Payables'],
+  ['2110', 'Thuế Sales Tax phải nộp (State/Local)', 'Dư Có', 'Sales Tax Payable', 'Collected State & Local Sales Tax'],
+  ['2120', 'Thuế Consumer Use Tax phải nộp', 'Dư Có', 'Accrued Use Tax Payable', 'Self-assessed AP Use Tax'],
+  ['2150', 'Thuế khấu trừ nguồn § 3406 & Form 941', 'Dư Có', 'IRS Payroll & § 3406 Withholding Payable', 'FIT, FICA & 24% Backup Withholding'],
+  ['2400', 'Doanh thu SaaS nhận trước (ASC 606)', 'Dư Có', 'Deferred SaaS Revenue', 'Contract Liability amortized monthly'],
+  ['3100', 'Vốn chủ sở hữu / Retained Earnings', 'Dư Có', 'Common Stock & Retained Earnings', 'Equity Capital'],
+  ['4000', 'Doanh thu bán hàng & POS', 'Dư Có', 'Product & POS Sales Revenue', 'Retail & Wholesale Revenue'],
+  ['4100', 'Doanh thu thuê bao SaaS / Cloud', 'Dư Có', 'SaaS Subscription Revenue', 'ASC 606 Ratable Cloud Revenue'],
+  ['5000', 'Giá vốn hàng bán (COGS)', 'Dư Nợ', 'Cost of Goods Sold', 'Direct Product & Hosting Cost'],
+  ['6100', 'Chi phí vận hành & Lương (OPEX)', 'Dư Nợ', 'Operating Expenses & Payroll', 'SG&A, Payroll & Merchant Fees'],
+  ['8200', 'Thuế TNDN Liên bang & Bang (CIT)', 'Dư Nợ', 'Federal & State Income Tax Expense', 'ASC 740 Income Tax Provision']
+];
+
+var US_INCOME_TAX_BRACKETS_PRESET_ = [
+  { bracketNo: 1, monthlyFrom: 0, monthlyTo: 993.75, yearlyFrom: 0, yearlyTo: 11925, taxRatePercent: 10, note: 'IRS Bracket 10% (Single)' },
+  { bracketNo: 2, monthlyFrom: 993.75, monthlyTo: 4039.58, yearlyFrom: 11925, yearlyTo: 48475, taxRatePercent: 12, note: 'IRS Bracket 12% (Single)' },
+  { bracketNo: 3, monthlyFrom: 4039.58, monthlyTo: 8612.50, yearlyFrom: 48475, yearlyTo: 103350, taxRatePercent: 22, note: 'IRS Bracket 22% (Single)' },
+  { bracketNo: 4, monthlyFrom: 8612.50, monthlyTo: 16441.67, yearlyFrom: 103350, yearlyTo: 197300, taxRatePercent: 24, note: 'IRS Bracket 24% (Single)' },
+  { bracketNo: 5, monthlyFrom: 16441.67, monthlyTo: 20877.08, yearlyFrom: 197300, yearlyTo: 250525, taxRatePercent: 32, note: 'IRS Bracket 32% (Single)' },
+  { bracketNo: 6, monthlyFrom: 20877.08, monthlyTo: 52195.83, yearlyFrom: 250525, yearlyTo: 626350, taxRatePercent: 35, note: 'IRS Bracket 35% (Single)' },
+  { bracketNo: 7, monthlyFrom: 52195.83, monthlyTo: '', yearlyFrom: 626350, yearlyTo: '', taxRatePercent: 37, note: 'IRS Top Bracket 37%' }
+];
+
+var US_CURRENCIES_PRESET_ = [
+  { currencyCode: 'USD', currencyName: 'US Dollar', exchangeRate: 1, isFunctional: true, currencySymbol: '$', decimalDigits: 2, status: 'Đang sử dụng' },
+  { currencyCode: 'EUR', currencyName: 'Euro', exchangeRate: 1.08, isFunctional: false, currencySymbol: '€', decimalDigits: 2, status: 'Đang sử dụng' },
+  { currencyCode: 'CAD', currencyName: 'Canadian Dollar', exchangeRate: 0.72, isFunctional: false, currencySymbol: 'CA$', decimalDigits: 2, status: 'Đang sử dụng' },
+  { currencyCode: 'GBP', currencyName: 'British Pound', exchangeRate: 1.27, isFunctional: false, currencySymbol: '£', decimalDigits: 2, status: 'Đang sử dụng' },
+  { currencyCode: 'VND', currencyName: 'Vietnamese Dong', exchangeRate: 0.000039, isFunctional: false, currencySymbol: '₫', decimalDigits: 0, status: 'Đang sử dụng' }
+];
+
+var US_UNITS_OF_MEASURE_TUPLES_ = [
+  ['EA', 'Each (Item — UBL Rec 20)'],
+  ['MON', 'Month (SaaS Subscription Seat/Month)'],
+  ['ANN', 'Year (Annual Cloud License)'],
+  ['HUR', 'Hour (Professional Service)'],
+  ['CS', 'Case / Carton'],
+  ['LBR', 'Pound (lb)']
+];
+
+var US_VOUCHER_TYPES_TUPLES_ = [
+  ['INV', 'Commercial / Sales Tax Invoice (DBNA UBL)'],
+  ['CM', 'Credit Memo / Adjustment'],
+  ['ACH', 'ACH / Fedwire Bank Payment'],
+  ['POS', 'Retail POS Receipt (FACTA / Anti-Zapper)'],
+  ['JE', 'General Ledger Journal (US GAAP / ASC 606)']
+];
+
+var EU_MEMBER_RATES_GS_ = {
+  DE: { name: 'Germany', std: '19%', red: '7%', accStandard: 'HGB', simplifiedCap: 250, einv: 'XRECHNUNG-3.0', pos: 'KASSENSICHV_TSE' },
+  FR: { name: 'France', std: '20%', red: '10%', accStandard: 'PCG', simplifiedCap: 150, einv: 'FACTUR-X-1.0', pos: 'NF525_ISCA' },
+  IT: { name: 'Italy', std: '22%', red: '10%', accStandard: 'IFRS', simplifiedCap: 400, einv: 'FATTURAPA-EN16931', pos: 'RT_SDI' },
+  ES: { name: 'Spain', std: '21%', red: '10%', accStandard: 'IFRS', simplifiedCap: 400, einv: 'FACTURAE-EN16931', pos: 'VERIFACTU' },
+  NL: { name: 'Netherlands', std: '21%', red: '9%', accStandard: 'IFRS', simplifiedCap: 400, einv: 'PEPPOL-BIS-3.0', pos: 'EU_FISCAL_CHAIN' },
+  EU: { name: 'European Union', std: '20%', red: '10%', accStandard: 'IFRS', simplifiedCap: 400, einv: 'PEPPOL-BIS-3.0', pos: 'EU_FISCAL_CHAIN' }
+};
+
+function taxBuildUsTaxSchedule_() {
+  return US_TAX_SCHEDULE_PRESET_.map(function(item, idx) {
+    return Object.assign({ stt: idx + 1, country: 'US' }, item);
+  });
+}
+
+function taxBuildUsChartOfAccounts_(accStandard) {
+  var resolved = String(accStandard || 'US_GAAP').trim().toUpperCase() || 'US_GAAP';
+  return US_CHART_OF_ACCOUNTS_TUPLES_.map(function(item, idx) {
+    return {
+      stt: idx + 1,
+      country: 'US',
+      accountingStandard: resolved,
+      accountCode: item[0],
+      accountName: item[1],
+      accountNature: item[2],
+      englishName: item[3],
+      description: item[4],
+      status: 'Đang sử dụng'
+    };
+  });
+}
+
+function taxBuildUsIncomeTaxBrackets_() {
+  return US_INCOME_TAX_BRACKETS_PRESET_.map(function(item, idx) {
+    return Object.assign({ stt: idx + 1, country: 'US', status: 'Đang sử dụng' }, item);
+  });
+}
+
+function taxBuildUsCurrencyCatalog_() {
+  return US_CURRENCIES_PRESET_.map(function(item, idx) {
+    return Object.assign({
+      stt: idx + 1,
+      country: 'US',
+      rateDate: '',
+      rateSource: item.isFunctional ? 'FUNCTIONAL_CURRENCY' : 'US_PRESET',
+      rateFetchedAt: ''
+    }, item);
+  });
+}
+
+function taxBuildUsUnitsOfMeasure_() {
+  return US_UNITS_OF_MEASURE_TUPLES_.map(function(t, idx) {
+    return { stt: idx + 1, country: 'US', unitCode: t[0], description: t[1], status: 'Đang sử dụng' };
+  });
+}
+
+function taxBuildUsVoucherTypes_() {
+  return US_VOUCHER_TYPES_TUPLES_.map(function(t, idx) {
+    return { stt: idx + 1, country: 'US', voucherCode: t[0], voucherName: t[1], status: 'Đang sử dụng' };
+  });
+}
+
+function taxIsValidUsEin_(ein) {
+  var digits = String(ein === undefined || ein === null ? '' : ein).replace(/\D/g, '');
+  if (!/^\d{9}$/.test(digits) || /^0+$/.test(digits)) return false;
+  var bad = ['00', '07', '08', '09', '17', '18', '19', '28', '29', '49', '69', '70', '78', '79', '89'];
+  return bad.indexOf(digits.slice(0, 2)) === -1;
+}
+
+function taxValidateUsEin(ein) {
+  var digits = String(ein === undefined || ein === null ? '' : ein).replace(/\D/g, '');
+  var valid = taxIsValidUsEin_(digits);
+  return {
+    success: valid,
+    valid: valid,
+    ein: digits,
+    einFormatted: digits.length === 9 ? (digits.slice(0, 2) + '-' + digits.slice(2)) : digits,
+    einvoiceParticipantId: valid ? ('0208:' + digits) : '',
+    message: valid ? 'EIN hợp lệ theo định dạng IRS Hoa Kỳ.' : 'EIN Hoa Kỳ không hợp lệ (cần 9 chữ số XX-XXXXXXX với prefix IRS hợp lệ).'
+  };
+}
+
+function taxBuildEuTaxSchedule_(country) {
+  var c = taxNormalizeCountryCode_(country);
+  var info = EU_MEMBER_RATES_GS_[c] || EU_MEMBER_RATES_GS_.EU;
+  return [
+    { stt: 1, country: c, taxCode: 'EU_STD', taxGroup: 'OUTPUT_TAX', taxName: info.name + ' Standard VAT (' + info.std + ')', englishName: 'Standard VAT Rate', accountCode: '2200', accountNature: 'Dư Có', treasuryItemCode: 'S1_DOMESTIC_NET', chapterCode: 'EU_VAT', defaultRate: info.std, legalBasis: 'EU VAT Directive 2006/112/EC', description: 'Domestic standard VAT supply (' + info.einv + ')', status: 'Đang sử dụng' },
+    { stt: 2, country: c, taxCode: 'EU_RED', taxGroup: 'OUTPUT_TAX', taxName: info.name + ' Reduced VAT (' + info.red + ')', englishName: 'Reduced VAT Rate', accountCode: '2200', accountNature: 'Dư Có', treasuryItemCode: 'S1_DOMESTIC_NET', chapterCode: 'EU_VAT', defaultRate: info.red, legalBasis: 'Annex III Directive 2006/112/EC', description: 'Reduced VAT goods/services', status: 'Đang sử dụng' },
+    { stt: 3, country: c, taxCode: 'EU_IC_RC', taxGroup: 'REVERSE_CHARGE', taxName: 'Intra-EU B2B Reverse Charge (Art. 196 / ESL)', englishName: 'Intra-EU Reverse Charge (AE/K)', accountCode: '2210', accountNature: 'Lưỡng tính', treasuryItemCode: 'B2B_IC_ESL', chapterCode: 'VIES', defaultRate: '0%', legalBasis: 'Art. 196 & Art. 138 EU VAT Directive', description: '0% VAT when customer holds verified EU VAT ID in another Member State', status: 'Đang sử dụng' },
+    { stt: 4, country: c, taxCode: 'EU_OSS', taxGroup: 'OUTPUT_TAX', taxName: 'Union OSS Cross-Border B2C SaaS & Sales', englishName: 'Union OSS Destination VAT', accountCode: '2220', accountNature: 'Dư Có', treasuryItemCode: 'OSS_B2C_VAT', chapterCode: 'OSS', defaultRate: info.std, legalBasis: 'Art. 58 & Art. 369b EU VAT Directive (€10k threshold)', description: 'Charges buyer Member State VAT rate for cross-border B2C SaaS/goods', status: 'Đang sử dụng' },
+    { stt: 5, country: c, taxCode: 'EU_EXP', taxGroup: 'EXEMPT', taxName: 'Extra-EU Export (Art. 146 — 0%)', englishName: 'Zero-rated Export (G)', accountCode: '4100', accountNature: 'Lưỡng tính', treasuryItemCode: 'EXP_NON_EU', chapterCode: 'CUSTOMS', defaultRate: '0%', legalBasis: 'Art. 146 EU VAT Directive', description: 'Zero-rated export outside EU customs territory', status: 'Đang sử dụng' },
+    { stt: 6, country: c, taxCode: 'EU_INPUT', taxGroup: 'INPUT_TAX', taxName: 'Deductible Input VAT (' + info.std + ')', englishName: 'Input VAT Credit', accountCode: '1576', accountNature: 'Dư Nợ', treasuryItemCode: 'P1_INPUT_VAT_DEDUCTIBLE', chapterCode: 'EU_VAT', defaultRate: info.std, legalBasis: 'Art. 168 EU VAT Directive', description: 'Recoverable VAT on business purchases', status: 'Đang sử dụng' }
+  ];
+}
+
+function taxBuildEuChartOfAccounts_(country, accStandard) {
+  var c = taxNormalizeCountryCode_(country);
+  var info = EU_MEMBER_RATES_GS_[c] || EU_MEMBER_RATES_GS_.EU;
+  var resolvedStd = String(accStandard || info.accStandard || 'IFRS').trim().toUpperCase();
+  var tuples = [
+    ['1000', 'Tiền mặt & Két POS (' + info.pos + ')', 'Dư Nợ', 'Cash on Hand', 'Fiscal POS Drawer (' + info.pos + ')'],
+    ['1200', 'Ngân hàng (SEPA / IBAN)', 'Dư Nợ', 'Cash at Bank (SEPA)', 'EUR Operating Account'],
+    ['1400', 'Phải thu khách hàng (AR)', 'Dư Nợ', 'Trade Receivables', 'B2B / B2C Receivables'],
+    ['1576', 'Thuế GTGT (VAT) đầu vào được khấu trừ', 'Dư Nợ', 'Input VAT Recoverable', 'Art. 168 EU Deductible VAT'],
+    ['2000', 'Vốn chủ sở hữu & Lợi nhuận giữ lại', 'Dư Có', 'Equity & Retained Earnings', 'Share Capital & Reserves'],
+    ['2200', 'Thuế VAT đầu ra phải nộp', 'Dư Có', 'Output VAT Payable', 'Domestic VAT Due'],
+    ['2210', 'Thuế VAT Reverse Charge (Art. 196)', 'Lưỡng tính', 'Reverse Charge VAT Clearing', 'Intra-EU B2B / Acquisition'],
+    ['2220', 'Thuế VAT Union OSS phải nộp', 'Dư Có', 'Union OSS VAT Payable', 'Destination Member State VAT'],
+    ['2400', 'Doanh thu SaaS chưa thực hiện (IFRS 15)', 'Dư Có', 'Deferred SaaS Revenue', 'IFRS 15 Contract Liability'],
+    ['3300', 'Phải trả nhà cung cấp (AP)', 'Dư Có', 'Trade Payables', 'Vendor Accounts Payable'],
+    ['4000', 'Doanh thu bán hàng & Dịch vụ', 'Dư Có', 'Operating Revenue', 'Domestic & Cross-Border Sales'],
+    ['4100', 'Doanh thu SaaS & Xuất khẩu ngoài EU', 'Dư Có', 'SaaS & Extra-EU Export Revenue', 'Zero-rated Export / SaaS'],
+    ['5000', 'Giá vốn hàng bán', 'Dư Nợ', 'Cost of Goods Sold', 'Direct Materials & COGS'],
+    ['6300', 'Chi phí vận hành & Nhân sự', 'Dư Nợ', 'Operating & Payroll Expenses', 'OPEX & Social Contributions']
+  ];
+  return tuples.map(function(item, idx) {
+    return {
+      stt: idx + 1,
+      country: c,
+      accountingStandard: resolvedStd,
+      accountCode: item[0],
+      accountName: item[1],
+      accountNature: item[2],
+      englishName: item[3],
+      description: item[4],
+      status: 'Đang sử dụng'
+    };
+  });
+}
+
+function taxBuildEuIncomeTaxBrackets_(country) {
+  var c = taxNormalizeCountryCode_(country);
+  return [
+    { stt: 1, country: c, bracketNo: 1, monthlyFrom: 0, monthlyTo: 1000, yearlyFrom: 0, yearlyTo: 12000, taxRatePercent: 0, note: c + ' Tax-free basic allowance', status: 'Đang sử dụng' },
+    { stt: 2, country: c, bracketNo: 2, monthlyFrom: 1000, monthlyTo: 2500, yearlyFrom: 12000, yearlyTo: 30000, taxRatePercent: 20, note: c + ' Entry bracket', status: 'Đang sử dụng' },
+    { stt: 3, country: c, bracketNo: 3, monthlyFrom: 2500, monthlyTo: 5500, yearlyFrom: 30000, yearlyTo: 66000, taxRatePercent: 32, note: c + ' Middle bracket', status: 'Đang sử dụng' },
+    { stt: 4, country: c, bracketNo: 4, monthlyFrom: 5500, monthlyTo: '', yearlyFrom: 66000, yearlyTo: '', taxRatePercent: 45, note: c + ' Top marginal rate', status: 'Đang sử dụng' }
+  ];
+}
+
+function taxBuildEuCurrencyCatalog_(country) {
+  var c = taxNormalizeCountryCode_(country);
+  return [
+    { stt: 1, country: c, currencyCode: 'EUR', currencyName: 'Euro', exchangeRate: 1, isFunctional: true, currencySymbol: '€', decimalDigits: 2, rateDate: '', rateSource: 'FUNCTIONAL_CURRENCY', rateFetchedAt: '', status: 'Đang sử dụng' },
+    { stt: 2, country: c, currencyCode: 'USD', currencyName: 'US Dollar', exchangeRate: 0.92, isFunctional: false, currencySymbol: '$', decimalDigits: 2, rateDate: '', rateSource: 'EU_PRESET', rateFetchedAt: '', status: 'Đang sử dụng' },
+    { stt: 3, country: c, currencyCode: 'GBP', currencyName: 'British Pound', exchangeRate: 1.18, isFunctional: false, currencySymbol: '£', decimalDigits: 2, rateDate: '', rateSource: 'EU_PRESET', rateFetchedAt: '', status: 'Đang sử dụng' },
+    { stt: 4, country: c, currencyCode: 'CHF', currencyName: 'Swiss Franc', exchangeRate: 1.06, isFunctional: false, currencySymbol: 'CHF', decimalDigits: 2, rateDate: '', rateSource: 'EU_PRESET', rateFetchedAt: '', status: 'Đang sử dụng' }
+  ];
+}
+
+function taxIsValidEuVatId_(vatId, expectedCountry) {
+  var clean = String(vatId === undefined || vatId === null ? '' : vatId).toUpperCase().replace(/[^A-Z0-9+*]/g, '');
+  if (!clean) return false;
+  if (!/^[A-Z]{2}/.test(clean) && expectedCountry && /^[A-Z]{2}$/.test(expectedCountry)) clean = expectedCountry + clean;
+  var patterns = {
+    DE: /^DE\d{9}$/,
+    FR: /^FR[A-HJ-NP-Z0-9]{2}\d{9}$/,
+    IT: /^IT\d{11}$/,
+    ES: /^ES[A-Z0-9]\d{7}[A-Z0-9]$/,
+    NL: /^NL\d{9}B\d{2}$/,
+    EU: /^EU\d{9}$/
+  };
+  var pfx = clean.slice(0, 2);
+  if (patterns[pfx]) return patterns[pfx].test(clean);
+  return /^[A-Z]{2}[A-Z0-9]{5,14}$/.test(clean);
+}
+
+function taxValidateEuVatId(vatId, country) {
+  var c = taxNormalizeCountryCode_(country || 'DE');
+  var clean = String(vatId === undefined || vatId === null ? '' : vatId).toUpperCase().replace(/[^A-Z0-9+*]/g, '');
+  if (clean && !/^[A-Z]{2}/.test(clean) && /^[A-Z]{2}$/.test(c)) clean = c + clean;
+  var valid = taxIsValidEuVatId_(clean, c);
+  return {
+    success: valid,
+    valid: valid,
+    vatId: clean,
+    peppolParticipantId: valid ? ('9930:' + clean) : '',
+    message: valid ? ('Mã VAT ' + clean + ' hợp lệ theo chuẩn EU VIES.') : 'Mã số VAT EU không đúng định dạng VIES.'
+  };
+}
+
+function taxBuildAuTaxSchedule_() {
+  return AU_TAX_SCHEDULE_PRESET_.map(function(item, idx) {
+    return Object.assign({ stt: idx + 1, country: 'AU' }, item);
+  });
+}
+
+function taxBuildAuChartOfAccounts_(accStandard) {
+  var std = String(accStandard || 'AASB').trim().toUpperCase();
+  var resolvedStd = std === 'AASB_SDS' ? 'AASB_SDS' : 'AASB';
+  return AU_CHART_OF_ACCOUNTS_TUPLES_.map(function(item, idx) {
+    return {
+      stt: idx + 1,
+      country: 'AU',
+      accountingStandard: resolvedStd,
+      accountCode: item[0],
+      accountName: item[1],
+      accountNature: item[2],
+      englishName: item[3],
+      description: item[4],
+      status: 'Đang sử dụng'
+    };
+  });
+}
+
+function taxBuildAuIncomeTaxBrackets_() {
+  return AU_INCOME_TAX_BRACKETS_PRESET_.map(function(item, idx) {
+    return Object.assign({ stt: idx + 1, country: 'AU' }, item);
+  });
+}
+
+function taxBuildAuCurrencyCatalog_() {
+  return AU_CURRENCIES_PRESET_.map(function(item, idx) {
+    return Object.assign({
+      stt: idx + 1,
+      country: 'AU',
+      rateDate: '',
+      rateSource: item.isFunctional ? 'FUNCTIONAL_CURRENCY' : 'AU_PRESET',
+      rateFetchedAt: ''
+    }, item);
+  });
+}
+
+function taxBuildAuUnitsOfMeasure_() {
+  return AU_UNITS_OF_MEASURE_TUPLES_.map(function(t, idx) {
+    return { stt: idx + 1, country: 'AU', unitCode: t[0], description: t[1], status: 'Đang sử dụng' };
+  });
+}
+
+function taxBuildAuVoucherTypes_() {
+  return AU_VOUCHER_TYPES_TUPLES_.map(function(t, idx) {
+    return { stt: idx + 1, country: 'AU', voucherCode: t[0], voucherName: t[1], status: 'Đang sử dụng' };
+  });
+}
+
+function taxIsValidAustralianAbn_(abn) {
+  var digits = String(abn === undefined || abn === null ? '' : abn).replace(/\D/g, '');
+  if (!/^\d{11}$/.test(digits)) return false;
+  var weights = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
+  var sum = 0;
+  for (var i = 0; i < 11; i++) {
+    var d = Number(digits.charAt(i));
+    sum += (i === 0 ? d - 1 : d) * weights[i];
+  }
+  return sum % 89 === 0;
+}
+
+function taxValidateAustralianAbn(abn) {
+  var digits = String(abn === undefined || abn === null ? '' : abn).replace(/\D/g, '');
+  var valid = taxIsValidAustralianAbn_(digits);
+  return {
+    success: valid,
+    valid: valid,
+    abn: digits,
+    abnFormatted: digits.length === 11 ? (digits.slice(0, 2) + ' ' + digits.slice(2, 5) + ' ' + digits.slice(5, 8) + ' ' + digits.slice(8, 11)) : digits,
+    peppolParticipantId: valid ? ('0151:' + digits) : '',
+    message: valid ? 'ABN hợp lệ theo thuật toán kiểm tra của ATO.' : 'ABN không hợp lệ (cần đúng 11 chữ số vượt qua checksum chia hết cho 89 của ATO).'
+  };
+}
+
 function taxBuildCatalogPreset_(def, country) {
   if (!def) return [];
   if (country === 'VN') {
     return typeof def.buildPreset === 'function' ? def.buildPreset() : [];
+  }
+  if (country === 'AU') {
+    if (def.sheetName === 'UnitsOfMeasure') return taxBuildAuUnitsOfMeasure_();
+    if (def.sheetName === 'VoucherTypes') return taxBuildAuVoucherTypes_();
+  }
+  if (country === 'US') {
+    if (def.sheetName === 'UnitsOfMeasure') return taxBuildUsUnitsOfMeasure_();
+    if (def.sheetName === 'VoucherTypes') return taxBuildUsVoucherTypes_();
   }
   if (typeof def.buildGlobalPreset === 'function') {
     return def.buildGlobalPreset(country);
@@ -1675,23 +2147,369 @@ function taxGetTreasuryItems(countryOrToken) {
   };
 }
 
+function taxBuildUiSchemaForCountry_(rawCountry, accStandard) {
+  const country = taxResolveActiveCountry_(null, rawCountry);
+  if (country === 'US') {
+    return {
+      countryCode: 'US',
+      status: 'READY',
+      taxSchedule: {
+        tabLabel: 'US Sales, Use, SaaS & 1099 Tax Schedule',
+        searchPlaceholder: 'Search US tax code (US_STAX, US_SAAS, US_USE_TAX, US_WHT24)...',
+        subItemHeader: 'Return Box',
+        authorityHeader: 'Authority (State / IRS)',
+        groupFilterOptions: [
+          { value: 'ALL', label: 'All US Tax Categories' },
+          { value: 'OUTPUT_TAX', label: 'Sales Tax & SaaS Output' },
+          { value: 'INPUT_TAX', label: 'Consumer Use Tax' },
+          { value: 'EXEMPT', label: 'Resale / Exempt Certificate' },
+          { value: 'WITHHOLDING_TAX', label: 'IRS § 3406 Backup Withholding (24%)' }
+        ],
+        columns: [
+          { key: 'stt', label: 'STT', align: 'center', widthClass: 'w-10', mono: true },
+          { key: 'taxCode', label: 'Tax Code', align: 'left', widthClass: 'w-24', mono: true, tone: 'emerald' },
+          { key: 'accountCode', label: 'GL Acct', align: 'center', widthClass: 'w-20', mono: true },
+          { key: 'accountNature', label: 'Side', align: 'center', widthClass: 'w-24', badge: true },
+          { key: 'taxName', label: 'US Tax / Compliance Rule', align: 'left', minWidthClass: 'min-w-[200px]', secondaryKey: 'englishName' },
+          { key: 'treasuryItemCode', label: 'Return Box', align: 'center', widthClass: 'w-28', mono: true, tone: 'sky', combineKey: 'chapterCode' },
+          { key: 'defaultRate', label: 'Rate', align: 'center', widthClass: 'w-24', mono: true, tone: 'rose' },
+          { key: 'legalBasis', label: 'Statute / IRC Basis', align: 'left', minWidthClass: 'min-w-[180px]' },
+          { key: 'status', label: 'Status', align: 'center', widthClass: 'w-24', statusBadge: true }
+        ]
+      },
+      incomeTaxBrackets: {
+        currencyCode: 'USD',
+        amountStep: '500',
+        monthlyHeader: 'Monthly Taxable Bracket (USD)',
+        yearlyHeader: 'Annual Taxable Bracket (USD)'
+      }
+    };
+  }
+  if (taxIsEuStatutoryCountry_(country)) {
+    var euInfo = EU_MEMBER_RATES_GS_[country] || EU_MEMBER_RATES_GS_.EU;
+    return {
+      countryCode: country,
+      status: 'READY',
+      taxSchedule: {
+        tabLabel: country + ' VAT, Reverse Charge & Union OSS',
+        searchPlaceholder: 'Search VAT code (EU_STD, EU_IC_RC, EU_OSS, EU_EXP)...',
+        subItemHeader: 'VAT Return Box',
+        authorityHeader: 'Member State / VIES',
+        groupFilterOptions: [
+          { value: 'ALL', label: 'All ' + country + ' VAT Categories' },
+          { value: 'OUTPUT_TAX', label: 'Domestic Output VAT / OSS' },
+          { value: 'INPUT_TAX', label: 'Deductible Input VAT' },
+          { value: 'REVERSE_CHARGE', label: 'Intra-EU Reverse Charge (Art. 196)' },
+          { value: 'EXEMPT', label: 'Extra-EU Export / Exempt' }
+        ],
+        columns: [
+          { key: 'stt', label: 'STT', align: 'center', widthClass: 'w-10', mono: true },
+          { key: 'taxCode', label: 'VAT Code', align: 'left', widthClass: 'w-24', mono: true, tone: 'emerald' },
+          { key: 'accountCode', label: 'GL Acct', align: 'center', widthClass: 'w-20', mono: true },
+          { key: 'accountNature', label: 'Side', align: 'center', widthClass: 'w-24', badge: true },
+          { key: 'taxName', label: country + ' VAT Description', align: 'left', minWidthClass: 'min-w-[200px]', secondaryKey: 'englishName' },
+          { key: 'treasuryItemCode', label: 'Return Box', align: 'center', widthClass: 'w-28', mono: true, tone: 'sky', combineKey: 'chapterCode' },
+          { key: 'defaultRate', label: 'VAT %', align: 'center', widthClass: 'w-24', mono: true, tone: 'rose' },
+          { key: 'legalBasis', label: 'Directive / National Law (' + euInfo.einv + ')', align: 'left', minWidthClass: 'min-w-[180px]' },
+          { key: 'status', label: 'Status', align: 'center', widthClass: 'w-24', statusBadge: true }
+        ]
+      },
+      incomeTaxBrackets: {
+        currencyCode: 'EUR',
+        amountStep: '500',
+        monthlyHeader: 'Monthly Bracket (EUR)',
+        yearlyHeader: 'Annual Bracket (EUR)'
+      }
+    };
+  }
+  if (country === 'AU') {
+    return {
+      countryCode: 'AU',
+      status: 'READY',
+      taxSchedule: {
+        tabLabel: 'Bảng Mã Thuế ATO & BAS',
+        searchPlaceholder: 'Tìm mã GST/CAP/FRE/EXP/INP, TK AASB (2110, 2120...), chỉ tiêu BAS...',
+        subItemHeader: 'Chỉ tiêu BAS / Peppol',
+        authorityHeader: 'Cơ quan thuế (ATO)',
+        groupFilterOptions: [
+          { value: 'ALL', label: 'Tất cả mã thuế ATO' },
+          { value: 'GST_OUTPUT', label: 'GST Output (BAS 1A)' },
+          { value: 'GST_CAPITAL', label: 'Capital Acquisitions GST (BAS G10 / 1B)' },
+          { value: 'GST_FREE', label: 'GST-Free Supplies (BAS G3)' },
+          { value: 'GST_EXPORT', label: 'GST-Free Exports (BAS G2)' },
+          { value: 'GST_INPUT_TAXED', label: 'Input Taxed / Non-recoverable (BAS G11)' },
+          { value: 'PAYROLL_TAX', label: 'PAYG Withholding (BAS W2 / STP2)' },
+          { value: 'WITHHOLDING_TAX', label: 'No-ABN Withholding 47% (BAS W3)' },
+          { value: 'SUPERANNUATION', label: 'Payday Super 12% SG' },
+          { value: 'OUT_OF_SCOPE', label: 'Out of Scope (N-T)' }
+        ],
+        columns: [
+          { key: 'stt', label: 'STT', align: 'center', widthClass: 'w-10', mono: true },
+          { key: 'taxCode', label: 'Mã GST', align: 'left', widthClass: 'w-24', mono: true, tone: 'emerald' },
+          { key: 'accountCode', label: 'TK AASB', align: 'center', widthClass: 'w-20', mono: true },
+          { key: 'accountNature', label: 'Tính chất', align: 'center', widthClass: 'w-24', badge: true },
+          { key: 'taxName', label: 'Mô tả sắc thuế ATO', align: 'left', minWidthClass: 'min-w-[200px]', secondaryKey: 'englishName' },
+          { key: 'treasuryItemCode', label: 'Chỉ tiêu BAS / Peppol', align: 'center', widthClass: 'w-28', mono: true, tone: 'sky', combineKey: 'chapterCode' },
+          { key: 'defaultRate', label: 'Thuế suất', align: 'center', widthClass: 'w-24', mono: true, tone: 'rose' },
+          { key: 'legalBasis', label: 'Căn cứ ATO / Đạo luật', align: 'left', minWidthClass: 'min-w-[180px]' },
+          { key: 'status', label: 'Trạng thái', align: 'center', widthClass: 'w-24', statusBadge: true }
+        ]
+      },
+      incomeTaxBrackets: {
+        currencyCode: 'AUD',
+        amountStep: '100',
+        monthlyHeader: 'Ngưỡng thu nhập tháng (AUD)',
+        yearlyHeader: 'Ngưỡng thu nhập năm (AUD)'
+      }
+    };
+  }
+  if (country === 'VN') {
+    return {
+      countryCode: 'VN',
+      status: 'READY',
+      taxSchedule: {
+        tabLabel: 'Bảng Thuế, Phí & TK Ngân Sách',
+        searchPlaceholder: 'Tìm mã thuế, số TK (33311, 3383...), căn cứ pháp lý...',
+        subItemHeader: 'Tiểu mục NSNN',
+        authorityHeader: 'Chương / Cơ quan',
+        groupFilterOptions: [
+          { value: 'ALL', label: 'Tất cả nhóm thuế / phí' },
+          { value: 'VAT_RATE', label: 'Thuế suất GTGT (KCT-10%)' },
+          { value: 'VAT_INPUT', label: 'GTGT được khấu trừ (133)' },
+          { value: 'VAT_OUTPUT', label: 'GTGT phải nộp (3331)' },
+          { value: 'CIT', label: 'Thuế TNDN (3334 / 821)' },
+          { value: 'PIT', label: 'Thuế TNCN (3335)' },
+          { value: 'PAYROLL_FEE', label: 'BHXH / BHYT / BHTN / KPCĐ (338)' },
+          { value: 'FEES_CHARGES', label: 'Phí, Lệ phí, Môn bài, BVMT' }
+        ],
+        columns: [
+          { key: 'stt', label: 'STT', align: 'center', widthClass: 'w-10', mono: true },
+          { key: 'taxCode', label: 'Mã thuế', align: 'left', widthClass: 'w-24', mono: true, tone: 'emerald' },
+          { key: 'accountCode', label: 'Số TK', align: 'center', widthClass: 'w-20', mono: true },
+          { key: 'accountNature', label: 'Tính chất', align: 'center', widthClass: 'w-24', badge: true },
+          { key: 'taxName', label: 'Tên sắc thuế / Phí', align: 'left', minWidthClass: 'min-w-[200px]', secondaryKey: 'englishName' },
+          { key: 'treasuryItemCode', label: 'Tiểu mục NSNN', align: 'center', widthClass: 'w-28', mono: true, tone: 'sky', combineKey: 'chapterCode' },
+          { key: 'defaultRate', label: 'Thuế suất', align: 'center', widthClass: 'w-24', mono: true, tone: 'rose' },
+          { key: 'legalBasis', label: 'Căn cứ pháp lý', align: 'left', minWidthClass: 'min-w-[180px]' },
+          { key: 'status', label: 'Trạng thái', align: 'center', widthClass: 'w-24', statusBadge: true }
+        ]
+      },
+      incomeTaxBrackets: {
+        currencyCode: 'VND',
+        amountStep: '100000',
+        monthlyHeader: 'Biểu tính thuế theo tháng (VND)',
+        yearlyHeader: 'Biểu tính thuế theo năm (VND)'
+      }
+    };
+  }
+  const currencyRec = taxBuildFunctionalCurrencyRecord_(country, '', new Date());
+  const curCode = currencyRec && currencyRec.currencyCode ? currencyRec.currencyCode : country;
+  return {
+    countryCode: country,
+    status: 'PENDING_CONFIGURATION',
+    taxSchedule: {
+      tabLabel: 'Bảng Thuế & Phí (' + country + ')',
+      searchPlaceholder: 'Tìm mã thuế, TK kế toán, chỉ tiêu tờ khai (' + country + ')...',
+      subItemHeader: 'Mã chỉ tiêu / Box',
+      authorityHeader: 'Cơ quan thuế',
+      groupFilterOptions: [
+        { value: 'ALL', label: 'Tất cả nhóm thuế (' + country + ')' },
+        { value: 'OUTPUT_TAX', label: 'Output Tax (Bán ra)' },
+        { value: 'INPUT_TAX', label: 'Input Tax (Mua vào)' },
+        { value: 'EXEMPT', label: 'Exempt / Zero Rated' },
+        { value: 'WITHHOLDING_TAX', label: 'Withholding Tax' },
+        { value: 'CUSTOM', label: 'Custom Tax Rule' }
+      ],
+      columns: [
+        { key: 'stt', label: 'STT', align: 'center', widthClass: 'w-10', mono: true },
+        { key: 'taxCode', label: 'Mã thuế', align: 'left', widthClass: 'w-24', mono: true, tone: 'emerald' },
+        { key: 'accountCode', label: 'Tài khoản', align: 'center', widthClass: 'w-20', mono: true },
+        { key: 'accountNature', label: 'Tính chất', align: 'center', widthClass: 'w-24', badge: true },
+        { key: 'taxName', label: 'Tên sắc thuế (' + country + ')', align: 'left', minWidthClass: 'min-w-[200px]', secondaryKey: 'englishName' },
+        { key: 'treasuryItemCode', label: 'Mã chỉ tiêu / Box', align: 'center', widthClass: 'w-28', mono: true, tone: 'sky', combineKey: 'chapterCode' },
+        { key: 'defaultRate', label: 'Thuế suất', align: 'center', widthClass: 'w-24', mono: true, tone: 'rose' },
+        { key: 'legalBasis', label: 'Căn cứ pháp lý', align: 'left', minWidthClass: 'min-w-[180px]' },
+        { key: 'status', label: 'Trạng thái', align: 'center', widthClass: 'w-24', statusBadge: true }
+      ]
+    },
+    incomeTaxBrackets: {
+      currencyCode: curCode,
+      amountStep: '100',
+      monthlyHeader: 'Monthly Bracket (' + curCode + ')',
+      yearlyHeader: 'Annual Bracket (' + curCode + ')'
+    }
+  };
+}
+
+function taxGetCountryUiSchema(country, accStandard, token) {
+  try {
+    purchaseRequireActor_(token);
+    const activeCountry = taxResolveActiveCountry_(getPurchaseSpreadsheet_(), country);
+    const uiSchema = taxBuildUiSchemaForCountry_(activeCountry, accStandard);
+    return {
+      success: true,
+      country: activeCountry,
+      uiSchema: uiSchema,
+      tableSchemas: {
+        tax_schedule: uiSchema.taxSchedule,
+        income_tax_brackets: uiSchema.incomeTaxBrackets
+      }
+    };
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return taxReportError_('COUNTRY_UI_SCHEMA_ERROR', String(e && e.message || e));
+  }
+}
+
 /**
  * 1B. GÓI CẤU HÌNH ĐỊA PHƯƠNG HÓA THUẾ / TÀI KHOẢN / TIỀN TỆ THEO LOCATION (GLOBAL ERP)
  */
 function taxGetLocationLocalizationBundle(country, accStandard, token) {
   const activeCountry = taxResolveActiveCountry_(null, country);
-  if (activeCountry !== 'VN') {
+  const uiSchema = taxBuildUiSchemaForCountry_(activeCountry, accStandard);
+  if (activeCountry === 'AU') {
+    const auStd = String(accStandard || 'AASB').trim().toUpperCase();
+    return {
+      success: true,
+      country: 'AU',
+      isVietnam: false,
+      isAustralia: true,
+      isConfiguredCountry: true,
+      pendingConfiguration: false,
+      hasGlobalOperationalDefaults: true,
+      uiSchema: uiSchema,
+      tableSchemas: { tax_schedule: uiSchema.taxSchedule, income_tax_brackets: uiSchema.incomeTaxBrackets },
+      defaults: {
+        country: 'AU',
+        accStandard: auStd === 'AASB_SDS' ? 'AASB_SDS' : 'AASB',
+        vatRate: '10',
+        functionalCurrency: 'AUD',
+        reportingCurrency: 'AUD',
+        fxSource: 'FRANKFURTER',
+        dateFormat: 'YYYY-MM-DD',
+        fiscalYearStartMonth: 7,
+        accountingBasis: 'ACCRUAL',
+        reportingFrequency: 'QUARTERLY',
+        basMethod: 'SIMPLER',
+        vatProvider: 'storecove',
+        certProvider: 'PEPPOL-AP'
+      },
+      taxSchedule: taxBuildAuTaxSchedule_(),
+      chartOfAccounts: taxBuildAuChartOfAccounts_(auStd),
+      currencies: taxBuildAuCurrencyCatalog_(),
+      treasuryItems: [],
+      incomeTaxBrackets: taxBuildAuIncomeTaxBrackets_(),
+      exciseTaxSchedule: [],
+      unitsOfMeasure: taxBuildAuUnitsOfMeasure_(),
+      voucherTypes: taxBuildAuVoucherTypes_(),
+      costItems: taxBuildGlobalCostItems_('AU'),
+      fixedAssetTypes: taxBuildGlobalFixedAssetTypes_('AU'),
+      cashFlowCategories: taxBuildGlobalCashFlowCategories_('AU'),
+      message: 'Áp dụng chuẩn pháp luật Australia (ATO GST 10%, AASB COA, BAS, No-ABN 47%, Peppol PINT A-NZ 1.1, STP Phase 2 & Payday Super 12%).'
+    };
+  }
+  if (activeCountry === 'US') {
+    const usStd = String(accStandard || 'US_GAAP').trim().toUpperCase();
+    return {
+      success: true,
+      country: 'US',
+      isVietnam: false,
+      isAustralia: false,
+      isUnitedStates: true,
+      isEuCountry: false,
+      isConfiguredCountry: true,
+      pendingConfiguration: false,
+      hasGlobalOperationalDefaults: true,
+      uiSchema: uiSchema,
+      tableSchemas: { tax_schedule: uiSchema.taxSchedule, income_tax_brackets: uiSchema.incomeTaxBrackets },
+      defaults: {
+        country: 'US',
+        accStandard: usStd === 'US_CASH_TAX' ? 'US_CASH_TAX' : 'US_GAAP',
+        vatRate: '8.875',
+        functionalCurrency: 'USD',
+        reportingCurrency: 'USD',
+        fxSource: 'FRANKFURTER',
+        dateFormat: 'MM/DD/YYYY',
+        fiscalYearStartMonth: 1,
+        accountingBasis: 'ACCRUAL',
+        reportingFrequency: 'QUARTERLY',
+        vatProvider: 'dbna',
+        certProvider: 'IRS-TCC'
+      },
+      taxSchedule: taxBuildUsTaxSchedule_(),
+      chartOfAccounts: taxBuildUsChartOfAccounts_(usStd),
+      currencies: taxBuildUsCurrencyCatalog_(),
+      treasuryItems: [],
+      incomeTaxBrackets: taxBuildUsIncomeTaxBrackets_(),
+      exciseTaxSchedule: [],
+      unitsOfMeasure: taxBuildUsUnitsOfMeasure_(),
+      voucherTypes: taxBuildUsVoucherTypes_(),
+      costItems: taxBuildGlobalCostItems_('US'),
+      fixedAssetTypes: taxBuildGlobalFixedAssetTypes_('US'),
+      cashFlowCategories: taxBuildGlobalCashFlowCategories_('US'),
+      message: 'Áp dụng chuẩn pháp luật Hoa Kỳ (IRS US GAAP, Wayfair Sales/Use Tax, SaaS Taxability Matrix, § 3406 24%, ASC 606 & DBNA UBL 2.3).'
+    };
+  }
+  if (taxIsEuStatutoryCountry_(activeCountry)) {
+    const euMeta = EU_MEMBER_RATES_GS_[activeCountry] || EU_MEMBER_RATES_GS_.EU;
+    const euStd = String(accStandard || euMeta.accStandard || 'IFRS').trim().toUpperCase();
     return {
       success: true,
       country: activeCountry,
       isVietnam: false,
+      isAustralia: false,
+      isUnitedStates: false,
+      isEuCountry: true,
+      isConfiguredCountry: true,
+      pendingConfiguration: false,
+      hasGlobalOperationalDefaults: true,
+      uiSchema: uiSchema,
+      tableSchemas: { tax_schedule: uiSchema.taxSchedule, income_tax_brackets: uiSchema.incomeTaxBrackets },
+      defaults: {
+        country: activeCountry,
+        accStandard: euStd,
+        vatRate: String(euMeta.std).replace('%', ''),
+        functionalCurrency: 'EUR',
+        reportingCurrency: 'EUR',
+        fxSource: 'FRANKFURTER',
+        dateFormat: 'DD/MM/YYYY',
+        fiscalYearStartMonth: 1,
+        accountingBasis: 'ACCRUAL',
+        reportingFrequency: 'MONTHLY',
+        vatProvider: 'storecove',
+        certProvider: 'EIDAS-QSEAL'
+      },
+      taxSchedule: taxBuildEuTaxSchedule_(activeCountry),
+      chartOfAccounts: taxBuildEuChartOfAccounts_(activeCountry, euStd),
+      currencies: taxBuildEuCurrencyCatalog_(activeCountry),
+      treasuryItems: [],
+      incomeTaxBrackets: taxBuildEuIncomeTaxBrackets_(activeCountry),
+      exciseTaxSchedule: [],
+      unitsOfMeasure: taxBuildGlobalUnitsOfMeasure_(activeCountry),
+      voucherTypes: taxBuildGlobalVoucherTypes_(activeCountry),
+      costItems: taxBuildGlobalCostItems_(activeCountry),
+      fixedAssetTypes: taxBuildGlobalFixedAssetTypes_(activeCountry),
+      cashFlowCategories: taxBuildGlobalCashFlowCategories_(activeCountry),
+      message: 'Áp dụng chuẩn EU VAT Directive & ViDA cho ' + activeCountry + ' (' + euMeta.accStandard + ', VAT ' + euMeta.std + ', Union OSS, ' + euMeta.einv + ', POS ' + euMeta.pos + ').'
+    };
+  }
+  if (activeCountry !== 'VN') {
+    const functionalCurrency = taxBuildFunctionalCurrencyRecord_(activeCountry, '', new Date());
+    return {
+      success: true,
+      country: activeCountry,
+      isVietnam: false,
+      isAustralia: false,
+      isConfiguredCountry: false,
       pendingConfiguration: true,
       hasGlobalOperationalDefaults: true,
+      uiSchema: uiSchema,
+      tableSchemas: { tax_schedule: uiSchema.taxSchedule, income_tax_brackets: uiSchema.incomeTaxBrackets },
       defaults: {
         country: activeCountry,
         accStandard: '',
         vatRate: '',
-        functionalCurrency: '',
+        functionalCurrency: functionalCurrency ? functionalCurrency.currencyCode : '',
         reportingCurrency: '',
         fxSource: '',
         dateFormat: 'YYYY-MM-DD',
@@ -1700,7 +2518,7 @@ function taxGetLocationLocalizationBundle(country, accStandard, token) {
       },
       taxSchedule: [],
       chartOfAccounts: [],
-      currencies: [],
+      currencies: functionalCurrency ? [Object.assign({ stt: 1 }, functionalCurrency)] : [],
       treasuryItems: [],
       incomeTaxBrackets: [],
       exciseTaxSchedule: [],
@@ -1709,7 +2527,7 @@ function taxGetLocationLocalizationBundle(country, accStandard, token) {
       costItems: taxBuildGlobalCostItems_(activeCountry),
       fixedAssetTypes: taxBuildGlobalFixedAssetTypes_(activeCountry),
       cashFlowCategories: taxBuildGlobalCashFlowCategories_(activeCountry),
-      message: 'Địa điểm ' + activeCountry + ' (Global ERP Dynamic): các bảng thuế, biểu thuế thu nhập, thuế TTĐB, hệ thống tài khoản và tiền tệ để trống chờ cấu hình theo quy định quốc gia; đã tự động nạp 5 danh mục vận hành quốc tế (Đơn vị tính, Chứng từ, Khoản mục chi phí, Loại TSCĐ, Mã mục thu chi).'
+      message: 'Địa điểm ' + activeCountry + ' (XPODS CLOUD ERP 247): giữ trống dữ liệu thuế và tài khoản chưa xác minh; tiền hạch toán mặc định theo quốc gia khi có chuẩn ISO; đã nạp 5 danh mục vận hành quốc tế.'
     };
   }
   const std = String(accStandard || 'TT99').trim().toUpperCase();
@@ -1717,7 +2535,11 @@ function taxGetLocationLocalizationBundle(country, accStandard, token) {
     success: true,
     country: 'VN',
     isVietnam: true,
+    isAustralia: false,
+    isConfiguredCountry: true,
     pendingConfiguration: false,
+    uiSchema: uiSchema,
+    tableSchemas: { tax_schedule: uiSchema.taxSchedule, income_tax_brackets: uiSchema.incomeTaxBrackets },
     defaults: {
       country: 'VN',
       accStandard: ['TT99', 'TT200', 'TT133'].includes(std) ? std : 'TT99',
@@ -1726,8 +2548,8 @@ function taxGetLocationLocalizationBundle(country, accStandard, token) {
       reportingCurrency: 'USD',
       fxSource: 'VIETCOMBANK',
       dateFormat: 'DD/MM/YYYY',
-      vatProvider: 'misa',
-      certProvider: 'VNPT-CA'
+      vatProvider: 'gdt_tvan',
+      certProvider: 'NEAC-CA'
     },
     taxSchedule: taxBuildVnTaxSchedule_(),
     chartOfAccounts: taxBuildVnChartOfAccounts_(std),
@@ -1755,6 +2577,432 @@ function taxEnsureCatalogSheet_(ss, sheetName, headers) {
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
   }
   return sheet;
+}
+
+function taxEnsureCurrencyCatalogSheet_(ss) {
+  const sheet = taxEnsureCatalogSheet_(ss, 'CurrencyCatalog', TAX_CURRENCY_CATALOG_HEADERS_);
+  const lastColumn = Math.max(1, sheet.getLastColumn());
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0]
+    .map(function(value) { return String(value || '').trim(); });
+  const existing = {};
+  headers.forEach(function(value) { if (value) existing[value.toLowerCase()] = true; });
+  const missing = TAX_CURRENCY_CATALOG_HEADERS_.filter(function(value) {
+    return !existing[value.toLowerCase()];
+  });
+  if (missing.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+  }
+  return sheet;
+}
+
+function taxDefaultFunctionalCurrency_(country) {
+  const defaults = {
+    VN: 'VND',
+    AU: 'AUD',
+    RU: 'RUB',
+    GB: 'GBP',
+    US: 'USD',
+    SG: 'SGD',
+    JP: 'JPY',
+    FR: 'EUR',
+    DE: 'EUR',
+    CA: 'CAD'
+  };
+  return defaults[taxNormalizeCountryCode_(country)] || '';
+}
+
+function taxResolveFunctionalCurrency_(country, config) {
+  const activeCountry = taxNormalizeCountryCode_(country);
+  const cfg = config || {};
+  const configuredCountry = taxNormalizeCountryCode_(cfg.country);
+  const configuredCurrency = configuredCountry && configuredCountry !== activeCountry
+    ? ''
+    : String(cfg.functionalCurrency || '').trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(configuredCurrency)
+    ? configuredCurrency
+    : taxDefaultFunctionalCurrency_(activeCountry);
+}
+
+function taxCurrencySymbol_(currencyCode) {
+  const code = String(currencyCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) throw new Error('INVALID_CURRENCY_CODE: Expected an ISO 4217 code.');
+  try {
+    const part = new Intl.NumberFormat('en', { style: 'currency', currency: code })
+      .formatToParts(0)
+      .find(function(item) { return item.type === 'currency'; });
+    return part ? part.value : code;
+  } catch (error) {
+    if (error instanceof RangeError) return code;
+    throw error;
+  }
+}
+
+function taxBuildFunctionalCurrencyRecord_(country, actorName, now, currencyOverride) {
+  const currencyCode = String(currencyOverride || taxDefaultFunctionalCurrency_(country)).trim().toUpperCase();
+  if (!currencyCode) return null;
+  let currencyName = currencyCode;
+  const currencySymbol = taxCurrencySymbol_(currencyCode);
+  if (typeof Intl.DisplayNames === 'function') {
+    currencyName = new Intl.DisplayNames(['en'], { type: 'currency' }).of(currencyCode) || currencyCode;
+  }
+  return {
+    country: taxNormalizeCountryCode_(country),
+    currencyCode: currencyCode,
+    currencyName: currencyName,
+    exchangeRate: 1,
+    isFunctional: true,
+    status: 'Đang sử dụng',
+    updatedBy: actorName || '',
+    updatedAt: now || new Date(),
+    currencySymbol: currencySymbol,
+    decimalDigits: taxCurrencyDecimalDigits_(currencyCode),
+    rateDate: '',
+    rateSource: 'FUNCTIONAL_CURRENCY',
+    rateFetchedAt: ''
+  };
+}
+
+function taxCurrencyDecimalDigits_(currencyCode) {
+  const code = String(currencyCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) throw new Error('INVALID_CURRENCY_CODE: Expected an ISO 4217 code.');
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency: code })
+      .resolvedOptions().maximumFractionDigits;
+  } catch (error) {
+    if (error instanceof RangeError) return 2;
+    throw error;
+  }
+}
+
+function taxFetchCurrencyJson_(url) {
+  if (typeof UrlFetchApp === 'undefined' || !UrlFetchApp || typeof UrlFetchApp.fetch !== 'function') {
+    throw new Error('CURRENCY_RATE_SOURCE_UNAVAILABLE: URL Fetch is not available in this runtime.');
+  }
+  const response = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: { Accept: 'application/json' },
+    muteHttpExceptions: true
+  });
+  const status = Number(response && response.getResponseCode ? response.getResponseCode() : 0);
+  if (status < 200 || status >= 300) {
+    throw new Error('CURRENCY_RATE_SOURCE_ERROR: Exchange-rate source returned HTTP ' + status + '.');
+  }
+  let payload;
+  try {
+    payload = JSON.parse(response.getContentText());
+  } catch (error) {
+    throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Exchange-rate source returned invalid JSON.');
+  }
+  return payload;
+}
+
+function taxFetchFrankfurterCurrencies_() {
+  const payload = taxFetchCurrencyJson_('https://api.frankfurter.dev/v2/currencies');
+  if (!Array.isArray(payload)) throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Currency list must be an array.');
+  const today = new Date().toISOString().slice(0, 10);
+  return payload.filter(function(item) {
+    const code = String(item && item.iso_code || '').trim().toUpperCase();
+    return item && item.type === 'currency' && /^[A-Z]{3}$/.test(code) &&
+      (!item.end_date || String(item.end_date) >= today);
+  }).map(function(item) {
+    const code = String(item.iso_code).trim().toUpperCase();
+    return {
+      currencyCode: code,
+      currencyName: String(item.name || code).trim(),
+      currencySymbol: String(item.symbol || code).trim(),
+      decimalDigits: taxCurrencyDecimalDigits_(code)
+    };
+  });
+}
+
+function taxFetchFrankfurterRates_(baseCurrency, quoteCurrencies) {
+  const base = String(baseCurrency || '').trim().toUpperCase();
+  const quotes = (quoteCurrencies || []).map(function(code) {
+    return String(code || '').trim().toUpperCase();
+  }).filter(function(code, index, list) {
+    return /^[A-Z]{3}$/.test(code) && code !== base && list.indexOf(code) === index;
+  });
+  if (!quotes.length) return [];
+  const url = 'https://api.frankfurter.dev/v2/rates?base=' +
+    encodeURIComponent(base) + '&quotes=' + encodeURIComponent(quotes.join(','));
+  const payload = taxFetchCurrencyJson_(url);
+  if (!Array.isArray(payload)) throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Rate list must be an array.');
+  return payload.filter(function(item) {
+    return item && String(item.base || '').toUpperCase() === base &&
+      /^[A-Z]{3}$/.test(String(item.quote || '').toUpperCase()) &&
+      isFinite(Number(item.rate)) && Number(item.rate) > 0 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ''));
+  }).map(function(item) {
+    return {
+      currencyCode: String(item.quote).toUpperCase(),
+      exchangeRate: 1 / Number(item.rate),
+      rateDate: String(item.date),
+      rateSource: 'FRANKFURTER_REFERENCE'
+    };
+  });
+}
+
+function taxParseVietcombankRates_(xml) {
+  const source = String(xml || '');
+  const dateMatch = source.match(/<DateTime>\s*([^<]+)\s*<\/DateTime>/i);
+  let rateDate = '';
+  if (dateMatch) {
+    const parsedDate = new Date(String(dateMatch[1]).trim());
+    if (!isNaN(parsedDate.getTime())) rateDate = parsedDate.toISOString().slice(0, 10);
+  }
+  if (!rateDate) throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Vietcombank response has no valid date.');
+  const rates = {};
+  const entries = source.match(/<Exrate\b[^>]*\/?>/gi) || [];
+  entries.forEach(function(entry) {
+    const attrs = {};
+    const attrPattern = /([A-Za-z][A-Za-z0-9]*)="([^"]*)"/g;
+    let match;
+    while ((match = attrPattern.exec(entry)) !== null) {
+      attrs[match[1].toLowerCase()] = match[2];
+    }
+    const code = String(attrs.currencycode || '').trim().toUpperCase();
+    const rawRate = String(attrs.transfer || attrs.sell || '').replace(/,/g, '').trim();
+    const rate = Number(rawRate);
+    if (/^[A-Z]{3}$/.test(code) && isFinite(rate) && rate > 0) {
+      rates[code] = {
+        currencyCode: code,
+        exchangeRate: rate,
+        rateDate: rateDate,
+        rateSource: 'VIETCOMBANK'
+      };
+    }
+  });
+  if (!Object.keys(rates).length) {
+    throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Vietcombank response contains no usable rates.');
+  }
+  return rates;
+}
+
+function taxFetchVietcombankRates_() {
+  const cache = typeof CacheService !== 'undefined' && CacheService
+    ? CacheService.getScriptCache()
+    : null;
+  const cacheKey = 'CURRENCY_RATES_VIETCOMBANK_XML';
+  const cached = cache && cache.get(cacheKey);
+  if (cached) return taxParseVietcombankRates_(cached);
+  if (typeof UrlFetchApp === 'undefined' || !UrlFetchApp || typeof UrlFetchApp.fetch !== 'function') {
+    throw new Error('CURRENCY_RATE_SOURCE_UNAVAILABLE: URL Fetch is not available in this runtime.');
+  }
+  const response = UrlFetchApp.fetch(
+    'https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx?b=68',
+    { method: 'get', muteHttpExceptions: true }
+  );
+  const status = Number(response && response.getResponseCode ? response.getResponseCode() : 0);
+  if (status < 200 || status >= 300) {
+    throw new Error('CURRENCY_RATE_SOURCE_ERROR: Vietcombank returned HTTP ' + status + '.');
+  }
+  const xml = String(response.getContentText() || '');
+  const parsed = taxParseVietcombankRates_(xml);
+  if (cache) cache.put(cacheKey, xml, 300);
+  return parsed;
+}
+
+function taxCurrencyRowsForCountry_(sheet, country) {
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getDataRange().getValues();
+  const headers = taxHeaderMap_(values[0]);
+  const countryIndex = taxColumnIndex_(headers, ['Country']);
+  const codeIndex = taxColumnIndex_(headers, ['CurrencyCode']);
+  const records = [];
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    const rowCountry = countryIndex >= 0 ? taxNormalizeCountryCode_(row[countryIndex]) : '';
+    const code = codeIndex >= 0 ? String(row[codeIndex] || '').trim().toUpperCase() : '';
+    if (!code || rowCountry !== taxNormalizeCountryCode_(country)) continue;
+    const get = function(names) {
+      const index = taxColumnIndex_(headers, names);
+      return index >= 0 ? row[index] : '';
+    };
+    records.push({
+      country: rowCountry,
+      currencyCode: code,
+      currencyName: String(get(['CurrencyName']) || '').trim(),
+      exchangeRate: Number(get(['ExchangeRate'])) || 0,
+      isFunctional: get(['IsFunctional']) === true || String(get(['IsFunctional']) || '').toUpperCase() === 'TRUE',
+      status: String(get(['Status']) || 'Ngừng sử dụng').trim(),
+      updatedBy: get(['UpdatedBy']),
+      updatedAt: get(['UpdatedAt']),
+      currencySymbol: String(get(['CurrencySymbol']) || '').trim(),
+      decimalDigits: get(['DecimalDigits']) === '' ? '' : Number(get(['DecimalDigits'])),
+      rateDate: String(get(['RateDate']) || '').trim(),
+      rateSource: String(get(['RateSource']) || '').trim(),
+      rateFetchedAt: get(['RateFetchedAt'])
+    });
+  }
+  return records;
+}
+
+function taxEnsureCountryFunctionalCurrency_(ss, country) {
+  const config = typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
+  const currencyCode = taxResolveFunctionalCurrency_(country, config);
+  const defaultRecord = taxBuildFunctionalCurrencyRecord_(country, 'Location Defaults', new Date(), currencyCode);
+  if (!defaultRecord) return [];
+  let lock;
+  try {
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
+    const sheet = taxEnsureCurrencyCatalogSheet_(ss);
+    let records = taxCurrencyRowsForCountry_(sheet, country);
+    if (!records.length) {
+      taxReplaceCurrencyCountryRows_(sheet, country, [defaultRecord]);
+      records = taxCurrencyRowsForCountry_(sheet, country);
+    }
+    return records;
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function taxCurrencyRecordToRow_(record, headers) {
+  const normalized = {};
+  Object.keys(record || {}).forEach(function(key) { normalized[key.toLowerCase()] = record[key]; });
+  return headers.map(function(header) {
+    return normalized[String(header || '').trim().toLowerCase()] === undefined
+      ? ''
+      : normalized[String(header || '').trim().toLowerCase()];
+  });
+}
+
+function taxReplaceCurrencyCountryRows_(sheet, country, records) {
+  const columnCount = Math.max(1, sheet.getLastColumn());
+  const existing = sheet.getLastRow() > 0
+    ? sheet.getRange(1, 1, sheet.getLastRow(), columnCount).getValues()
+    : [];
+  const headers = existing.length ? existing[0] : TAX_CURRENCY_CATALOG_HEADERS_;
+  const headerMap = taxHeaderMap_(headers);
+  const countryIndex = taxColumnIndex_(headerMap, ['Country']);
+  const preservedRows = existing.slice(1).filter(function(row) {
+    const rowCountry = countryIndex >= 0 ? taxNormalizeCountryCode_(row[countryIndex]) : '';
+    return rowCountry !== taxNormalizeCountryCode_(country);
+  });
+  const nextRows = (records || []).map(function(record) {
+    return taxCurrencyRecordToRow_(record, headers);
+  });
+  const output = [headers].concat(preservedRows, nextRows);
+  sheet.clearContents();
+  sheet.getRange(1, 1, output.length, headers.length).setValues(output);
+  if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
+}
+
+function taxSyncCurrencyRates_(ss, country, sourceOverride, actorName) {
+  const activeCountry = taxNormalizeCountryCode_(country);
+  const config = typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
+  const configCountry = taxNormalizeCountryCode_(config.country);
+  const sameCountryConfig = !configCountry || configCountry === activeCountry;
+  const functionalCurrency = taxResolveFunctionalCurrency_(activeCountry, config);
+  if (!/^[A-Z]{3}$/.test(functionalCurrency)) {
+    throw new Error('FUNCTIONAL_CURRENCY_REQUIRED: Configure a valid 3-letter functional currency first.');
+  }
+  const configuredSource = String(sourceOverride || (sameCountryConfig && config.fxSource) ||
+    (activeCountry === 'VN' ? 'VIETCOMBANK' : 'FRANKFURTER')).trim().toUpperCase();
+  if (configuredSource !== 'VIETCOMBANK' && configuredSource !== 'FRANKFURTER') {
+    throw new Error('CURRENCY_RATE_SOURCE_UNSUPPORTED: Select Vietcombank or Frankfurter before syncing.');
+  }
+  if (configuredSource === 'VIETCOMBANK' && functionalCurrency !== 'VND') {
+    throw new Error('CURRENCY_RATE_SOURCE_MISMATCH: Vietcombank rates require VND as the functional currency.');
+  }
+
+  const metadata = taxFetchFrankfurterCurrencies_();
+  const metadataByCode = {};
+  metadata.forEach(function(item) { metadataByCode[item.currencyCode] = item; });
+  if (!metadataByCode[functionalCurrency]) {
+    metadataByCode[functionalCurrency] = {
+      currencyCode: functionalCurrency,
+      currencyName: functionalCurrency,
+      currencySymbol: taxCurrencySymbol_(functionalCurrency),
+      decimalDigits: taxCurrencyDecimalDigits_(functionalCurrency)
+    };
+  }
+  const codes = Object.keys(metadataByCode).sort();
+  const rates = {};
+  if (configuredSource === 'FRANKFURTER') {
+    taxFetchFrankfurterRates_(functionalCurrency, codes).forEach(function(item) {
+      rates[item.currencyCode] = item;
+    });
+  } else {
+    const bankRates = taxFetchVietcombankRates_();
+    Object.keys(bankRates).forEach(function(code) { rates[code] = bankRates[code]; });
+  }
+
+  const sheet = taxEnsureCurrencyCatalogSheet_(ss);
+  const previous = taxCurrencyRowsForCountry_(sheet, activeCountry);
+  const previousByCode = {};
+  previous.forEach(function(item) { previousByCode[item.currencyCode] = item; });
+  Object.keys(previousByCode).forEach(function(code) {
+    if (!metadataByCode[code]) {
+      metadataByCode[code] = {
+        currencyCode: code,
+        currencyName: previousByCode[code].currencyName || code,
+        currencySymbol: previousByCode[code].currencySymbol || taxCurrencySymbol_(code),
+        decimalDigits: previousByCode[code].decimalDigits === '' || previousByCode[code].decimalDigits === undefined
+          ? taxCurrencyDecimalDigits_(code)
+          : previousByCode[code].decimalDigits
+      };
+    }
+  });
+  if (!metadataByCode[functionalCurrency]) {
+    throw new Error('CURRENCY_RATE_INVALID_RESPONSE: Functional currency is missing from the catalog.');
+  }
+
+  const now = new Date();
+  const syncedBy = String(actorName || 'FX Sync').trim();
+  const records = Object.keys(metadataByCode).map(function(code) {
+    const metadataRow = metadataByCode[code];
+    const old = previousByCode[code] || {};
+    const incoming = code === functionalCurrency
+      ? { exchangeRate: 1, rateDate: now.toISOString().slice(0, 10), rateSource: 'FUNCTIONAL_CURRENCY' }
+      : rates[code];
+    const preserveManualRate = String(old.rateSource || '').toUpperCase() === 'MANUAL' && !old.isFunctional;
+    const useIncoming = !!incoming && !preserveManualRate;
+    const exchangeRate = code === functionalCurrency
+      ? 1
+      : (useIncoming ? Number(incoming.exchangeRate) : Number(old.exchangeRate) || 0);
+    return {
+      country: activeCountry,
+      currencyCode: code,
+      currencyName: old.currencyName || metadataRow.currencyName || code,
+      exchangeRate: exchangeRate,
+      isFunctional: code === functionalCurrency,
+      status: code === functionalCurrency ? 'Đang sử dụng' : (old.status || 'Ngừng sử dụng'),
+      updatedBy: useIncoming ? syncedBy : (old.updatedBy || ''),
+      updatedAt: useIncoming ? now : (old.updatedAt || ''),
+      currencySymbol: old.currencySymbol || metadataRow.currencySymbol || code,
+      decimalDigits: metadataRow.decimalDigits,
+      rateDate: useIncoming ? incoming.rateDate : (old.rateDate || ''),
+      rateSource: useIncoming ? incoming.rateSource : (old.rateSource || ''),
+      rateFetchedAt: useIncoming ? now : (old.rateFetchedAt || '')
+    };
+  });
+  records.sort(function(a, b) {
+    if (a.currencyCode === functionalCurrency) return -1;
+    if (b.currencyCode === functionalCurrency) return 1;
+    return a.currencyCode.localeCompare(b.currencyCode);
+  });
+  taxReplaceCurrencyCountryRows_(sheet, activeCountry, records);
+
+  const updatedCount = records.filter(function(item) {
+    return item.currencyCode === functionalCurrency ||
+      (item.rateFetchedAt instanceof Date && item.rateFetchedAt.getTime() === now.getTime());
+  }).length;
+  const missingRates = records.filter(function(item) {
+    return item.currencyCode !== functionalCurrency && !(Number(item.exchangeRate) > 0);
+  }).map(function(item) { return item.currencyCode; });
+  return {
+    success: true,
+    country: activeCountry,
+    functionalCurrency: functionalCurrency,
+    source: configuredSource,
+    updatedCount: updatedCount,
+    missingRates: missingRates,
+    data: records
+  };
 }
 
 function taxReplaceSheetRows_(sheet, headers, rows) {
@@ -1787,10 +3035,7 @@ function taxApplyLocationPreset(payload, token) {
       'Country', 'AccountingStandard', 'AccountCode', 'AccountName',
       'AccountNature', 'EnglishName', 'Description', 'Status', 'UpdatedBy', 'UpdatedAt'
     ];
-    const currHeaders = [
-      'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
-      'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt'
-    ];
+    const currHeaders = TAX_CURRENCY_CATALOG_HEADERS_;
     const incomeTaxHeaders = [
       'Country', 'BracketNo', 'MonthlyFrom', 'MonthlyTo', 'YearlyFrom', 'YearlyTo',
       'TaxRatePercent', 'Note', 'Status', 'UpdatedBy', 'UpdatedAt'
@@ -1798,7 +3043,7 @@ function taxApplyLocationPreset(payload, token) {
 
     const taxSheet = taxEnsureCatalogSheet_(ss, 'TaxSchedule', taxHeaders);
     const coaSheet = taxEnsureCatalogSheet_(ss, 'ChartOfAccounts', coaHeaders);
-    const currSheet = taxEnsureCatalogSheet_(ss, 'CurrencyCatalog', currHeaders);
+    const currSheet = taxEnsureCurrencyCatalogSheet_(ss);
     const incomeTaxSheet = taxEnsureCatalogSheet_(ss, 'IncomeTaxBrackets', incomeTaxHeaders);
     const catalogSheets = Object.keys(TAX_MASTER_CATALOG_DEFS_).map(function(key) {
       const def = TAX_MASTER_CATALOG_DEFS_[key];
@@ -1811,11 +3056,181 @@ function taxApplyLocationPreset(payload, token) {
     const now = new Date();
     const actorName = actor.username || actor.email || 'Admin';
 
+    if (country === 'AU') {
+      const auTaxes = taxBuildAuTaxSchedule_();
+      const auCoa = taxBuildAuChartOfAccounts_(accStandard || 'AASB');
+      const auCurrencies = taxBuildAuCurrencyCatalog_();
+      const auIncomeBrackets = taxBuildAuIncomeTaxBrackets_();
+
+      if (overwrite || taxSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(taxSheet.getRange(2, 1).getValue()) !== 'AU') {
+        taxReplaceSheetRows_(taxSheet, taxHeaders, auTaxes.map(function(t) {
+          return [
+            'AU', t.taxCode, t.taxGroup, t.taxName, t.englishName,
+            t.accountCode, t.accountNature, t.treasuryItemCode, t.chapterCode,
+            t.defaultRate, t.legalBasis, t.description, t.status, actorName, now
+          ];
+        }));
+      }
+      if (overwrite || coaSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(coaSheet.getRange(2, 1).getValue()) !== 'AU') {
+        taxReplaceSheetRows_(coaSheet, coaHeaders, auCoa.map(function(a) {
+          return [
+            'AU', a.accountingStandard, a.accountCode, a.accountName,
+            a.accountNature, a.englishName, a.description, a.status, actorName, now
+          ];
+        }));
+      }
+      const existingAuCurrencyRows = taxCurrencyRowsForCountry_(currSheet, 'AU');
+      if (overwrite || existingAuCurrencyRows.length === 0) {
+        taxReplaceCurrencyCountryRows_(currSheet, 'AU', auCurrencies.map(function(c) {
+          return {
+            country: 'AU',
+            currencyCode: c.currencyCode,
+            currencyName: c.currencyName,
+            exchangeRate: c.exchangeRate,
+            isFunctional: c.isFunctional,
+            status: c.status,
+            updatedBy: actorName,
+            updatedAt: now,
+            currencySymbol: c.currencySymbol || '',
+            decimalDigits: c.decimalDigits !== undefined ? c.decimalDigits : taxCurrencyDecimalDigits_(c.currencyCode),
+            rateDate: '',
+            rateSource: c.isFunctional ? 'FUNCTIONAL_CURRENCY' : 'AU_PRESET',
+            rateFetchedAt: ''
+          };
+        }));
+      }
+      if (overwrite || incomeTaxSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(incomeTaxSheet.getRange(2, 1).getValue()) !== 'AU') {
+        taxReplaceSheetRows_(incomeTaxSheet, incomeTaxHeaders, auIncomeBrackets.map(function(b) {
+          return [
+            'AU', b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo,
+            b.taxRatePercent, b.note, b.status, actorName, now
+          ];
+        }));
+      }
+      const auOpCounts = {};
+      catalogSheets.forEach(function(item) {
+        if (item.key === 'excise_tax') {
+          if (overwrite) taxReplaceSheetRows_(item.sheet, item.def.headers, []);
+          return;
+        }
+        const presetRows = taxBuildCatalogPreset_(item.def, 'AU').map(function(rowObj) {
+          return item.def.toRow(rowObj, 'AU', actorName, now);
+        });
+        if (overwrite || item.sheet.getLastRow() <= 1 || taxNormalizeCountryCode_(item.sheet.getRange(2, 1).getValue()) !== 'AU') {
+          taxReplaceSheetRows_(item.sheet, item.def.headers, presetRows);
+        }
+        auOpCounts[item.key] = Math.max(0, item.sheet.getLastRow() - 1);
+      });
+
+      return {
+        success: true,
+        country: 'AU',
+        isVietnam: false,
+        isAustralia: true,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        hasGlobalOperationalDefaults: true,
+        taxScheduleCount: auTaxes.length,
+        chartOfAccountsCount: auCoa.length,
+        currencyCount: taxCurrencyRowsForCountry_(currSheet, 'AU').length,
+        incomeTaxBracketCount: auIncomeBrackets.length,
+        exciseTaxCount: 0,
+        unitsOfMeasureCount: auOpCounts.units_of_measure || 0,
+        voucherTypesCount: auOpCounts.voucher_types || 0,
+        costItemsCount: auOpCounts.cost_items || 0,
+        fixedAssetTypesCount: auOpCounts.fixed_asset_types || 0,
+        cashFlowCategoriesCount: auOpCounts.cash_flow_categories || 0,
+        message: 'Đã áp dụng đầy đủ chuẩn Australia (ATO GST 10%, AASB ' + auCoa.length + ' TK, Thuế TNCN 5 bậc ATO, Peppol PINT A-NZ, BAS & Payday Super).'
+      };
+    }
+
+    if (country === 'US' || taxIsEuStatutoryCountry_(country)) {
+      const isUs = country === 'US';
+      const statutoryTaxes = isUs ? taxBuildUsTaxSchedule_() : taxBuildEuTaxSchedule_(country);
+      const statutoryCoa = isUs ? taxBuildUsChartOfAccounts_(accStandard || 'US_GAAP') : taxBuildEuChartOfAccounts_(country, accStandard);
+      const statutoryCurr = isUs ? taxBuildUsCurrencyCatalog_() : taxBuildEuCurrencyCatalog_(country);
+      const statutoryBrackets = isUs ? taxBuildUsIncomeTaxBrackets_() : taxBuildEuIncomeTaxBrackets_(country);
+      if (overwrite || taxSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(taxSheet.getRange(2, 1).getValue()) !== country) {
+        taxReplaceSheetRows_(taxSheet, taxHeaders, statutoryTaxes.map(function(t) {
+          return [
+            country, t.taxCode, t.taxGroup, t.taxName, t.englishName,
+            t.accountCode, t.accountNature, t.treasuryItemCode, t.chapterCode,
+            t.defaultRate, t.legalBasis, t.description, t.status, actorName, now
+          ];
+        }));
+      }
+      if (overwrite || coaSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(coaSheet.getRange(2, 1).getValue()) !== country) {
+        taxReplaceSheetRows_(coaSheet, coaHeaders, statutoryCoa.map(function(a) {
+          return [
+            country, a.accountingStandard, a.accountCode, a.accountName,
+            a.accountNature, a.englishName, a.description, a.status, actorName, now
+          ];
+        }));
+      }
+      if (overwrite || taxCurrencyRowsForCountry_(currSheet, country).length === 0) {
+        taxReplaceCurrencyCountryRows_(currSheet, country, statutoryCurr.map(function(c) {
+          return {
+            country: country,
+            currencyCode: c.currencyCode,
+            currencyName: c.currencyName,
+            exchangeRate: c.exchangeRate,
+            isFunctional: c.isFunctional,
+            status: c.status,
+            updatedBy: actorName,
+            updatedAt: now,
+            currencySymbol: c.currencySymbol || '',
+            decimalDigits: c.decimalDigits !== undefined ? c.decimalDigits : taxCurrencyDecimalDigits_(c.currencyCode),
+            rateDate: '',
+            rateSource: c.isFunctional ? 'FUNCTIONAL_CURRENCY' : (isUs ? 'US_PRESET' : 'EU_PRESET'),
+            rateFetchedAt: ''
+          };
+        }));
+      }
+      if (overwrite || incomeTaxSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(incomeTaxSheet.getRange(2, 1).getValue()) !== country) {
+        taxReplaceSheetRows_(incomeTaxSheet, incomeTaxHeaders, statutoryBrackets.map(function(b) {
+          return [country, b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo, b.taxRatePercent, b.note, b.status, actorName, now];
+        }));
+      }
+      const statOpCounts = {};
+      catalogSheets.forEach(function(item) {
+        if (item.key === 'excise_tax') {
+          if (overwrite) taxReplaceSheetRows_(item.sheet, item.def.headers, []);
+          return;
+        }
+        const presetRows = taxBuildCatalogPreset_(item.def, country).map(function(rowObj) {
+          return item.def.toRow(rowObj, country, actorName, now);
+        });
+        if (overwrite || item.sheet.getLastRow() <= 1 || taxNormalizeCountryCode_(item.sheet.getRange(2, 1).getValue()) !== country) {
+          taxReplaceSheetRows_(item.sheet, item.def.headers, presetRows);
+        }
+        statOpCounts[item.key] = Math.max(0, item.sheet.getLastRow() - 1);
+      });
+      return {
+        success: true,
+        country: country,
+        isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        hasGlobalOperationalDefaults: true,
+        taxScheduleCount: statutoryTaxes.length,
+        chartOfAccountsCount: statutoryCoa.length,
+        currencyCount: taxCurrencyRowsForCountry_(currSheet, country).length,
+        incomeTaxBracketCount: statutoryBrackets.length,
+        exciseTaxCount: 0,
+        unitsOfMeasureCount: statOpCounts.units_of_measure || 0,
+        voucherTypesCount: statOpCounts.voucher_types || 0,
+        costItemsCount: statOpCounts.cost_items || 0,
+        fixedAssetTypesCount: statOpCounts.fixed_asset_types || 0,
+        cashFlowCategoriesCount: statOpCounts.cash_flow_categories || 0,
+        message: 'Đã áp dụng đầy đủ chuẩn ' + country + ' (' + statutoryTaxes.length + ' mã thuế, ' + statutoryCoa.length + ' tài khoản, biểu thuế & danh mục quốc tế).'
+      };
+    }
+
     if (country !== 'VN') {
       const statutorySheets = [
         { sheet: taxSheet, headers: taxHeaders },
         { sheet: coaSheet, headers: coaHeaders },
-        { sheet: currSheet, headers: currHeaders },
         { sheet: incomeTaxSheet, headers: incomeTaxHeaders }
       ];
       const globalOperationalSheets = [];
@@ -1833,6 +3248,7 @@ function taxApplyLocationPreset(payload, token) {
         statutorySheets.forEach(function(item) {
           taxReplaceSheetRows_(item.sheet, item.headers, []);
         });
+        taxReplaceCurrencyCountryRows_(currSheet, country, []);
       } else {
         // Giữ lại cấu hình tự nhập cho quốc gia non-VN nếu đã có; chỉ xóa preset VN khi chuyển vùng
         statutorySheets.forEach(function(item) {
@@ -1842,6 +3258,18 @@ function taxApplyLocationPreset(payload, token) {
           });
           taxReplaceSheetRows_(item.sheet, item.headers, existingRows);
         });
+      }
+      if (taxCurrencyRowsForCountry_(currSheet, country).length === 0) {
+        const countryConfig = typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
+        const functionalCurrency = taxBuildFunctionalCurrencyRecord_(
+          country,
+          actorName,
+          now,
+          taxResolveFunctionalCurrency_(country, countryConfig)
+        );
+        if (functionalCurrency) {
+          taxReplaceCurrencyCountryRows_(currSheet, country, [functionalCurrency]);
+        }
       }
 
       const opCounts = {};
@@ -1870,7 +3298,7 @@ function taxApplyLocationPreset(payload, token) {
         hasGlobalOperationalDefaults: true,
         taxScheduleCount: Math.max(0, taxSheet.getLastRow() - 1),
         chartOfAccountsCount: Math.max(0, coaSheet.getLastRow() - 1),
-        currencyCount: Math.max(0, currSheet.getLastRow() - 1),
+        currencyCount: taxCurrencyRowsForCountry_(currSheet, country).length,
         incomeTaxBracketCount: Math.max(0, incomeTaxSheet.getLastRow() - 1),
         exciseTaxCount: exciseSheetRef ? Math.max(0, exciseSheetRef.getLastRow() - 1) : 0,
         unitsOfMeasureCount: opCounts.units_of_measure || 0,
@@ -1878,7 +3306,7 @@ function taxApplyLocationPreset(payload, token) {
         costItemsCount: opCounts.cost_items || 0,
         fixedAssetTypesCount: opCounts.fixed_asset_types || 0,
         cashFlowCategoriesCount: opCounts.cash_flow_categories || 0,
-        message: 'Đã đặt cấu hình địa điểm ' + country + ' (Global ERP Dynamic): giữ trống bảng thuế/tài khoản/tiền tệ chờ cấu hình theo quốc gia và nạp sẵn 5 danh mục vận hành quốc tế.'
+        message: 'Đã đặt cấu hình địa điểm ' + country + ' (XPODS CLOUD ERP 247): giữ trống bảng thuế/tài khoản chờ cấu hình theo quốc gia, bảo toàn danh mục tiền tệ theo từng quốc gia và nạp sẵn 5 danh mục vận hành quốc tế.'
       };
     }
 
@@ -1904,12 +3332,24 @@ function taxApplyLocationPreset(payload, token) {
         ];
       }));
     }
-    if (overwrite || currSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(currSheet.getRange(2, 1).getValue()) !== 'VN') {
-      taxReplaceSheetRows_(currSheet, currHeaders, vnCurrencies.map(function(c) {
-        return [
-          'VN', c.currencyCode, c.currencyName, c.exchangeRate,
-          c.isFunctional, c.status, actorName, now
-        ];
+    const existingVnCurrencyRows = taxCurrencyRowsForCountry_(currSheet, 'VN');
+    if (overwrite || existingVnCurrencyRows.length === 0) {
+      taxReplaceCurrencyCountryRows_(currSheet, 'VN', vnCurrencies.map(function(c) {
+        return {
+          country: 'VN',
+          currencyCode: c.currencyCode,
+          currencyName: c.currencyName,
+          exchangeRate: c.exchangeRate,
+          isFunctional: c.isFunctional,
+          status: c.status,
+          updatedBy: actorName,
+          updatedAt: now,
+          currencySymbol: '',
+          decimalDigits: taxCurrencyDecimalDigits_(c.currencyCode),
+          rateDate: '',
+          rateSource: 'LEGACY_PRESET',
+          rateFetchedAt: ''
+        };
       }));
     }
     if (overwrite || incomeTaxSheet.getLastRow() <= 1 || taxNormalizeCountryCode_(incomeTaxSheet.getRange(2, 1).getValue()) !== 'VN') {
@@ -1936,7 +3376,7 @@ function taxApplyLocationPreset(payload, token) {
       pendingConfiguration: false,
       taxScheduleCount: vnTaxes.length,
       chartOfAccountsCount: vnCoa.length,
-      currencyCount: vnCurrencies.length,
+      currencyCount: taxCurrencyRowsForCountry_(currSheet, 'VN').length,
       incomeTaxBracketCount: vnIncomeBrackets.length,
       message: 'Đã áp dụng đầy đủ Bảng thuế, Biểu thuế TNCN, Thuế TTĐB, Hệ thống tài khoản (' + vnCoa.length + ' TK) & các Danh mục chuẩn Việt Nam.'
     };
@@ -1996,22 +3436,50 @@ function taxGetTaxSchedule(token, options) {
           status: idx.status >= 0 ? String(r[idx.status] || 'Đang sử dụng').trim() : 'Đang sử dụng'
         });
       }
-      if (rows.length > 0 || country !== 'VN') {
+      if (rows.length > 0 || !taxIsConfiguredStatutoryCountry_(country)) {
         return {
           success: true,
           country: country,
           isVietnam: country === 'VN',
-          pendingConfiguration: country !== 'VN' && rows.length === 0,
+          isAustralia: country === 'AU',
+          isConfiguredCountry: taxIsConfiguredStatutoryCountry_(country),
+          pendingConfiguration: !taxIsConfiguredStatutoryCountry_(country) && rows.length === 0,
           fromPreset: false,
           data: rows
         };
       }
+    }
+    if (country === 'AU') {
+      return {
+        success: true,
+        country: 'AU',
+        isVietnam: false,
+        isAustralia: true,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: taxBuildAuTaxSchedule_()
+      };
+    }
+    if (country === 'US' || taxIsEuStatutoryCountry_(country)) {
+      return {
+        success: true,
+        country: country,
+        isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: country === 'US' ? taxBuildUsTaxSchedule_() : taxBuildEuTaxSchedule_(country)
+      };
     }
     if (country !== 'VN') {
       return {
         success: true,
         country: country,
         isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: false,
         pendingConfiguration: true,
         fromPreset: false,
         data: []
@@ -2021,6 +3489,8 @@ function taxGetTaxSchedule(token, options) {
       success: true,
       country: 'VN',
       isVietnam: true,
+      isAustralia: false,
+      isConfiguredCountry: true,
       pendingConfiguration: false,
       fromPreset: true,
       data: taxBuildVnTaxSchedule_()
@@ -2161,22 +3631,50 @@ function taxGetChartOfAccounts(token, options) {
           status: idx.status >= 0 ? String(r[idx.status] || 'Đang sử dụng').trim() : 'Đang sử dụng'
         });
       }
-      if (rows.length > 0 || country !== 'VN') {
+      if (rows.length > 0 || !taxIsConfiguredStatutoryCountry_(country)) {
         return {
           success: true,
           country: country,
           isVietnam: country === 'VN',
-          pendingConfiguration: country !== 'VN' && rows.length === 0,
+          isAustralia: country === 'AU',
+          isConfiguredCountry: taxIsConfiguredStatutoryCountry_(country),
+          pendingConfiguration: !taxIsConfiguredStatutoryCountry_(country) && rows.length === 0,
           fromPreset: false,
           data: rows
         };
       }
+    }
+    if (country === 'AU') {
+      return {
+        success: true,
+        country: 'AU',
+        isVietnam: false,
+        isAustralia: true,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: taxBuildAuChartOfAccounts_(accStandard)
+      };
+    }
+    if (country === 'US' || taxIsEuStatutoryCountry_(country)) {
+      return {
+        success: true,
+        country: country,
+        isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: country === 'US' ? taxBuildUsChartOfAccounts_(accStandard) : taxBuildEuChartOfAccounts_(country, accStandard)
+      };
     }
     if (country !== 'VN') {
       return {
         success: true,
         country: country,
         isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: false,
         pendingConfiguration: true,
         fromPreset: false,
         data: []
@@ -2186,6 +3684,8 @@ function taxGetChartOfAccounts(token, options) {
       success: true,
       country: 'VN',
       isVietnam: true,
+      isAustralia: false,
+      isConfiguredCountry: true,
       pendingConfiguration: false,
       fromPreset: true,
       data: taxBuildVnChartOfAccounts_(accStandard)
@@ -2255,67 +3755,97 @@ function taxGetCurrencyCatalog(token, options) {
     const ss = getPurchaseSpreadsheet_();
     const opts = options || {};
     const country = taxResolveActiveCountry_(ss, opts.country);
+    const config = typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
+    let rateSync = null;
+    const autoSync = config.autoFxSync === true || String(config.autoFxSync || '').toLowerCase() === 'true';
+    const existingSheet = taxEnsureCurrencyCatalogSheet_(ss);
+    const existingRows = taxCurrencyRowsForCountry_(existingSheet, country);
+    const functionalRow = existingRows.find(function(item) { return item.isFunctional; });
+    const today = new Date().toISOString().slice(0, 10);
+    const lastFetchedAt = functionalRow && functionalRow.rateFetchedAt
+      ? new Date(functionalRow.rateFetchedAt)
+      : null;
+    const alreadySyncedToday = lastFetchedAt && !isNaN(lastFetchedAt.getTime()) &&
+      lastFetchedAt.toISOString().slice(0, 10) === today;
+    if (autoSync && !alreadySyncedToday) {
+      try {
+        rateSync = taxRunCurrencySync_(ss, country, '', 'Automatic FX Sync');
+      } catch (syncError) {
+        rateSync = { success: false, message: String(syncError && syncError.message || syncError) };
+      }
+    }
+
     const sheet = ss.getSheetByName('CurrencyCatalog');
-    if (sheet && sheet.getLastRow() >= 2) {
-      const data = sheet.getDataRange().getValues();
-      const headers = taxHeaderMap_(data[0]);
-      const idx = {
-        country: taxColumnIndex_(headers, ['Country']),
-        code: taxColumnIndex_(headers, ['CurrencyCode']),
-        name: taxColumnIndex_(headers, ['CurrencyName']),
-        rate: taxColumnIndex_(headers, ['ExchangeRate']),
-        isFunctional: taxColumnIndex_(headers, ['IsFunctional']),
-        status: taxColumnIndex_(headers, ['Status'])
-      };
-      const rows = [];
-      for (let i = 1; i < data.length; i++) {
-        const r = data[i];
-        const rowCountry = idx.country >= 0 ? taxNormalizeCountryCode_(r[idx.country]) : country;
-        const code = idx.code >= 0 ? String(r[idx.code] || '').trim().toUpperCase() : '';
-        if (!code || (rowCountry && rowCountry !== country)) continue;
-        const funcRaw = idx.isFunctional >= 0 ? r[idx.isFunctional] : false;
-        rows.push({
-          stt: rows.length + 1,
-          country: rowCountry || country,
-          currencyCode: code,
-          currencyName: idx.name >= 0 ? String(r[idx.name] || '').trim() : '',
-          exchangeRate: idx.rate >= 0 ? (Number(r[idx.rate]) || 0) : 1,
-          isFunctional: funcRaw === true || String(funcRaw || '').trim().toUpperCase() === 'TRUE',
-          status: idx.status >= 0 ? String(r[idx.status] || 'Ngừng sử dụng').trim() : 'Ngừng sử dụng'
-        });
-      }
-      if (rows.length > 0 || country !== 'VN') {
+    let records = taxCurrencyRowsForCountry_(sheet, country);
+    if (records.length === 0 && country !== 'VN') {
+      records = taxEnsureCountryFunctionalCurrency_(ss, country);
+    }
+    const fromPreset = records.length === 0 && country === 'VN';
+    if (fromPreset) {
+      records = taxBuildVnCurrencyCatalog_().map(function(item) {
         return {
-          success: true,
-          country: country,
-          isVietnam: country === 'VN',
-          pendingConfiguration: country !== 'VN' && rows.length === 0,
-          fromPreset: false,
-          data: rows
+          country: 'VN',
+          currencyCode: item.currencyCode,
+          currencyName: item.currencyName,
+          exchangeRate: item.exchangeRate,
+          isFunctional: item.isFunctional,
+          status: item.status,
+          currencySymbol: taxCurrencySymbol_(item.currencyCode),
+          decimalDigits: taxCurrencyDecimalDigits_(item.currencyCode),
+          rateDate: '',
+          rateSource: 'LEGACY_PRESET',
+          rateFetchedAt: ''
         };
-      }
+      });
     }
-    if (country !== 'VN') {
-      return {
-        success: true,
-        country: country,
-        isVietnam: false,
-        pendingConfiguration: true,
-        fromPreset: false,
-        data: []
-      };
-    }
+    const data = records.map(function(item, index) {
+      return Object.assign({ stt: index + 1 }, item);
+    });
     return {
       success: true,
-      country: 'VN',
-      isVietnam: true,
-      pendingConfiguration: false,
-      fromPreset: true,
-      data: taxBuildVnCurrencyCatalog_()
+      country: country,
+      isVietnam: country === 'VN',
+      pendingConfiguration: country !== 'VN' && data.length === 0,
+      fromPreset: fromPreset,
+      rateSync: rateSync,
+      data: data
     };
   } catch (e) {
     if (e && e.success === false) return e;
     return taxReportError_('CURRENCY_READ_ERROR', String(e && e.message || e));
+  }
+}
+
+function taxRunCurrencySync_(ss, country, source, actorName) {
+  let lock;
+  try {
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(15000);
+    }
+    return taxSyncCurrencyRates_(ss, country, source, actorName);
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
+function taxSyncCurrencyRates(payload, token) {
+  try {
+    const actor = purchaseRequireActor_(token, TAX_ROLES_);
+    const ss = getPurchaseSpreadsheet_();
+    const country = taxResolveActiveCountry_(ss, payload && payload.country);
+    const result = taxRunCurrencySync_(
+      ss,
+      country,
+      payload && payload.source,
+      actor.username || actor.email || 'Admin'
+    );
+    return Object.assign({}, result, {
+      message: 'Đã đồng bộ ' + result.updatedCount + ' tỷ giá cho ' + country + '.'
+    });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return taxReportError_('CURRENCY_SYNC_ERROR', String(e && e.message || e));
   }
 }
 
@@ -2328,39 +3858,83 @@ function taxSaveCurrencyRow(payload, token) {
     const currencyCode = String(payload && payload.currencyCode || '').trim().toUpperCase();
     const currencyName = String(payload && payload.currencyName || '').trim();
     const exchangeRate = Number(payload && payload.exchangeRate);
-    if (!/^[A-Z]{3,6}$/.test(currencyCode) || !currencyName || !isFinite(exchangeRate) || exchangeRate <= 0) {
-      throw new Error('INVALID_CURRENCY: Mã loại tiền (3-6 ký tự), Tên loại tiền và Tỷ giá > 0 là bắt buộc.');
+    const isFunctional = payload && payload.isFunctional === true;
+    if (!/^[A-Z]{3}$/.test(currencyCode) || !currencyName ||
+        !isFinite(exchangeRate) || exchangeRate <= 0) {
+      throw new Error('INVALID_CURRENCY: Mã ISO 4217 ba ký tự, tên và tỷ giá dương là bắt buộc.');
     }
-    const headers = [
-      'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
-      'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt'
-    ];
     if (typeof LockService !== 'undefined') {
       lock = LockService.getScriptLock();
       lock.waitLock(10000);
     }
-    const sheet = taxEnsureCatalogSheet_(ss, 'CurrencyCatalog', headers);
-    const values = sheet.getLastRow() > 1 ? sheet.getDataRange().getValues() : [];
-    let foundRow = -1;
-    for (let i = 1; i < values.length; i++) {
-      if (taxNormalizeCountryCode_(values[i][0]) === country &&
-          String(values[i][1] || '').trim().toUpperCase() === currencyCode) {
-        foundRow = i + 1;
-        break;
+    const sheet = taxEnsureCurrencyCatalogSheet_(ss);
+    const records = taxCurrencyRowsForCountry_(sheet, country);
+    const matches = records.filter(function(item) { return item.currencyCode === currencyCode; });
+    if (matches.length > 1) throw new Error('DUPLICATE_CURRENCY: Duplicate country/currency rows must be resolved first.');
+    const existing = matches[0] || {};
+    if (existing.isFunctional && !isFunctional) {
+      throw new Error('FUNCTIONAL_CURRENCY_REQUIRED: The active functional currency cannot be disabled.');
+    }
+    const now = new Date();
+    const currentFunctional = records.find(function(item) { return item.isFunctional; });
+    const isSwitchingFunctional = isFunctional && currentFunctional &&
+      currentFunctional.currencyCode !== currencyCode;
+    const previousBaseRate = Number(existing.exchangeRate || exchangeRate);
+    if (isSwitchingFunctional && !(previousBaseRate > 0)) {
+      throw new Error('FUNCTIONAL_CURRENCY_RATE_REQUIRED: Sync rates before selecting this functional currency.');
+    }
+    const nextRecords = records.map(function(item) {
+      const record = Object.assign({}, item);
+      if (isFunctional) {
+        record.isFunctional = item.currencyCode === currencyCode;
+        if (isSwitchingFunctional && Number(item.exchangeRate) > 0) {
+          record.exchangeRate = item.currencyCode === currencyCode
+            ? 1
+            : Number(item.exchangeRate) / previousBaseRate;
+          record.rateSource = 'REBASED';
+          record.updatedBy = actor.username || actor.email || 'Admin';
+          record.updatedAt = now;
+        }
+      }
+      return record;
+    });
+    const next = {
+      country: country,
+      currencyCode: currencyCode,
+      currencyName: currencyName,
+      exchangeRate: isFunctional ? 1 : exchangeRate,
+      isFunctional: isFunctional,
+      status: isFunctional ? 'Đang sử dụng' : String(payload.status || 'Đang sử dụng').trim(),
+      updatedBy: actor.username || actor.email || 'Admin',
+      updatedAt: now,
+      currencySymbol: String(payload.currencySymbol || existing.currencySymbol || taxCurrencySymbol_(currencyCode)).trim(),
+      decimalDigits: payload.decimalDigits !== undefined && payload.decimalDigits !== ''
+        ? Number(payload.decimalDigits)
+        : (existing.decimalDigits === '' || existing.decimalDigits === undefined
+          ? taxCurrencyDecimalDigits_(currencyCode)
+          : existing.decimalDigits),
+      rateDate: isFunctional ? '' : String(payload.rateDate || now.toISOString().slice(0, 10)),
+      rateSource: isFunctional ? 'FUNCTIONAL_CURRENCY' : 'MANUAL',
+      rateFetchedAt: isFunctional ? (existing.rateFetchedAt || '') : now
+    };
+    if (!Number.isInteger(next.decimalDigits) || next.decimalDigits < 0 || next.decimalDigits > 4) {
+      throw new Error('INVALID_CURRENCY: Decimal digits must be between 0 and 4.');
+    }
+    const existingIndex = nextRecords.findIndex(function(item) { return item.currencyCode === currencyCode; });
+    if (existingIndex >= 0) nextRecords[existingIndex] = next;
+    else nextRecords.push(next);
+    taxReplaceCurrencyCountryRows_(sheet, country, nextRecords);
+    if (isFunctional && typeof saveSystemConfig === 'function') {
+      const configResult = saveSystemConfig({
+        country: country,
+        functionalCurrency: currencyCode
+      }, token);
+      if (!configResult || !configResult.success) {
+        taxReplaceCurrencyCountryRows_(sheet, country, records);
+        throw new Error(configResult && (configResult.message || configResult.error) ||
+          'FUNCTIONAL_CURRENCY_CONFIG_ERROR: Could not persist the company functional currency.');
       }
     }
-    const row = [
-      country,
-      currencyCode,
-      currencyName,
-      exchangeRate,
-      payload.isFunctional === true,
-      String(payload.status || 'Đang sử dụng').trim(),
-      actor.username || actor.email || 'Admin',
-      new Date()
-    ];
-    if (foundRow > 0) sheet.getRange(foundRow, 1, 1, row.length).setValues([row]);
-    else sheet.appendRow(row);
     return { success: true, message: 'Đã lưu loại tiền ' + currencyCode + '.', currencyCode: currencyCode, country: country };
   } catch (e) {
     if (e && e.success === false) return e;
@@ -2400,22 +3974,50 @@ function taxGetIncomeTaxBrackets(token, options) {
       }
       rows.sort(function(a, b) { return a.bracketNo - b.bracketNo; });
       rows.forEach(function(item, idx) { item.stt = idx + 1; });
-      if (rows.length > 0 || country !== 'VN') {
+      if (rows.length > 0 || !taxIsConfiguredStatutoryCountry_(country)) {
         return {
           success: true,
           country: country,
           isVietnam: country === 'VN',
-          pendingConfiguration: country !== 'VN' && rows.length === 0,
+          isAustralia: country === 'AU',
+          isConfiguredCountry: taxIsConfiguredStatutoryCountry_(country),
+          pendingConfiguration: !taxIsConfiguredStatutoryCountry_(country) && rows.length === 0,
           fromPreset: false,
           data: rows
         };
       }
+    }
+    if (country === 'AU') {
+      return {
+        success: true,
+        country: 'AU',
+        isVietnam: false,
+        isAustralia: true,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: taxBuildAuIncomeTaxBrackets_()
+      };
+    }
+    if (country === 'US' || taxIsEuStatutoryCountry_(country)) {
+      return {
+        success: true,
+        country: country,
+        isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: true,
+        pendingConfiguration: false,
+        fromPreset: true,
+        data: country === 'US' ? taxBuildUsIncomeTaxBrackets_() : taxBuildEuIncomeTaxBrackets_(country)
+      };
     }
     if (country !== 'VN') {
       return {
         success: true,
         country: country,
         isVietnam: false,
+        isAustralia: false,
+        isConfiguredCountry: false,
         pendingConfiguration: true,
         fromPreset: false,
         data: []
@@ -2425,6 +4027,8 @@ function taxGetIncomeTaxBrackets(token, options) {
       success: true,
       country: 'VN',
       isVietnam: true,
+      isAustralia: false,
+      isConfiguredCountry: true,
       pendingConfiguration: false,
       fromPreset: true,
       data: taxBuildVnIncomeTaxBrackets_()
@@ -2468,13 +4072,18 @@ function taxSaveIncomeTaxBracket(payload, token) {
       lock.waitLock(10000);
     }
     const sheet = taxEnsureCatalogSheet_(ss, 'IncomeTaxBrackets', headers);
-    // Nếu đang chỉnh sửa từ preset VN lần đầu mà sheet chưa có dữ liệu VN -> materialize preset trước để không mất các bậc khác
-    if (country === 'VN' && sheet.getLastRow() <= 1) {
+    // Nếu đang chỉnh sửa từ preset VN/AU lần đầu mà sheet chưa có dữ liệu -> materialize preset trước để không mất các bậc khác
+    if (taxIsConfiguredStatutoryCountry_(country) && sheet.getLastRow() <= 1) {
       const nowInit = new Date();
       const actorInit = actor.username || actor.email || 'Admin';
-      const presetRows = taxBuildVnIncomeTaxBrackets_().map(function(b) {
+      const srcBrackets = country === 'AU'
+        ? taxBuildAuIncomeTaxBrackets_()
+        : (country === 'US'
+          ? taxBuildUsIncomeTaxBrackets_()
+          : (taxIsEuStatutoryCountry_(country) ? taxBuildEuIncomeTaxBrackets_(country) : taxBuildVnIncomeTaxBrackets_()));
+      const presetRows = srcBrackets.map(function(b) {
         return [
-          'VN', b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo,
+          country, b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo,
           b.taxRatePercent, b.note, b.status, actorInit, nowInit
         ];
       });
@@ -2532,12 +4141,21 @@ function taxDeleteIncomeTaxBracket(bracketNo, token, countryArg) {
       lock.waitLock(10000);
     }
     const sheet = taxEnsureCatalogSheet_(ss, 'IncomeTaxBrackets', headers);
-    if (country === 'VN' && sheet.getLastRow() <= 1) {
+    if (taxIsConfiguredStatutoryCountry_(country) && sheet.getLastRow() <= 1) {
       const nowInit = new Date();
       const actorInit = actor.username || actor.email || 'Admin';
-      taxReplaceSheetRows_(sheet, headers, taxBuildVnIncomeTaxBrackets_().map(function(b) {
-        return ['VN', b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo, b.taxRatePercent, b.note, b.status, actorInit, nowInit];
-      }));
+      const srcBrackets = country === 'AU'
+        ? taxBuildAuIncomeTaxBrackets_()
+        : (country === 'US'
+          ? taxBuildUsIncomeTaxBrackets_()
+          : (taxIsEuStatutoryCountry_(country) ? taxBuildEuIncomeTaxBrackets_(country) : taxBuildVnIncomeTaxBrackets_()));
+      const presetRows = srcBrackets.map(function(b) {
+        return [
+          country, b.bracketNo, b.monthlyFrom, b.monthlyTo, b.yearlyFrom, b.yearlyTo,
+          b.taxRatePercent, b.note, b.status, actorInit, nowInit
+        ];
+      });
+      taxReplaceSheetRows_(sheet, headers, presetRows);
     }
     const values = sheet.getDataRange().getValues();
     let deleted = 0;
@@ -3821,6 +5439,81 @@ function taxGetTreasuryLedger(year, token) {
   } catch (e) {
     if (e && e.success === false && e.code) return e;
     return taxReportError_('REPORT_ERROR', 'Lỗi tải Sổ nghĩa vụ thuế: ' + (e.message || e));
+  }
+}
+
+function taxEvaluateAustralianInvoice(payload, token) {
+  try {
+    purchaseRequireActor_(token);
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const round2 = function(v) { return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100; };
+    const direction = String(data.direction || 'AR').toUpperCase() === 'AP' ? 'AP' : 'AR';
+    const profile = data.entityTaxProfile || {};
+    const isGstRegistered = Boolean(profile.isGstRegistered);
+    const fxRate = Number(data.fxRate) > 0 ? Number(data.fxRate) : 1;
+    const errors = [];
+    const warnings = [];
+    var docCat = data.requestedCategory || (isGstRegistered ? 'TAX_INVOICE' : 'REGULAR_INVOICE');
+    if (docCat === 'ADJUSTMENT_NOTE') {
+      if (!String(data.referenceInvoiceNumber || '').trim()) errors.push('Adjustment Note bắt buộc có số hóa đơn gốc.');
+      if (!String(data.adjustmentReason || '').trim()) errors.push('Adjustment Note bắt buộc có lý do điều chỉnh (GSTR 2013/1).');
+    }
+    if (docCat === 'RCTI' && !(data.supplierMeta && data.supplierMeta.rctiAgreementActive)) {
+      errors.push('Không thể lập RCTI khi chưa có thỏa thuận RCTI hiệu lực.');
+    }
+    if (!isGstRegistered && docCat === 'TAX_INVOICE') {
+      errors.push('Đơn vị chưa đăng ký GST không được xuất Tax Invoice.');
+      docCat = 'REGULAR_INVOICE';
+    }
+    const seller = data.seller || { address: { countryCode: 'AU' } };
+    const buyer = data.buyer || { address: { countryCode: 'AU' } };
+    if (direction === 'AR' && (!seller.address || seller.address.countryCode === 'AU') && !taxIsValidAustralianAbn_(seller.abn)) {
+      errors.push('ABN của đơn vị bán hàng không hợp lệ.');
+    }
+    var sub = 0;
+    var tax = 0;
+    const lines = (Array.isArray(data.lines) ? data.lines : []).map(function(l, idx) {
+      const rate = isGstRegistered ? Number(l.taxRate || 0) : 0;
+      if (!isGstRegistered && Number(l.taxRate || 0) > 0) errors.push('Chưa đăng ký GST không được tính thuế > 0.');
+      const ls = round2(Number(l.quantity || 0) * Number(l.unitPriceExclTax || 0) - Number(l.discountExclTax || 0));
+      const lt = round2(ls * rate);
+      sub = round2(sub + ls);
+      tax = round2(tax + lt);
+      return Object.assign({}, l, { lineNumber: idx + 1, taxRate: rate, lineSubtotalExclTax: ls, lineTaxAmount: lt, lineTotalInclTax: round2(ls + lt) });
+    });
+    const total = round2(sub + tax);
+    if (direction === 'AR' && docCat === 'TAX_INVOICE' && round2(total * fxRate) >= 1000) {
+      const hasName = Boolean((buyer.legalName && String(buyer.legalName).trim()) || (buyer.tradingName && String(buyer.tradingName).trim()));
+      if (!hasName && !taxIsValidAustralianAbn_(buyer.abn)) {
+        errors.push('Hóa đơn từ $1,000 AUD trở lên bắt buộc có tên hoặc ABN hợp lệ của người mua (GSTR 2013/1).');
+      }
+    }
+    var whtRate = 0;
+    var whtAmt = 0;
+    if (direction === 'AP' && (!seller.address || seller.address.countryCode === 'AU') &&
+        !taxIsValidAustralianAbn_(seller.abn) && !(data.supplierMeta && data.supplierMeta.noAbnExemptionReason) &&
+        round2(sub * fxRate) > 75) {
+      whtRate = 0.47;
+      whtAmt = round2(total * whtRate);
+      warnings.push('Áp dụng khấu trừ 47% No-ABN Withholding cho giao dịch trên $75 AUD.');
+    }
+    return {
+      success: true,
+      isValid: errors.length === 0,
+      errors: errors,
+      warnings: warnings,
+      documentCategory: docCat,
+      peppolDocTypeCode: docCat === 'ADJUSTMENT_NOTE' ? '381' : (docCat === 'RCTI' ? '389' : '380'),
+      subtotalExclTax: sub,
+      totalTaxAmount: tax,
+      totalInclTax: total,
+      withholdingTaxRate: whtRate,
+      withholdingTaxAmount: whtAmt,
+      netPayableAmount: round2(total - whtAmt),
+      lines: lines
+    };
+  } catch (e) {
+    return taxReportError_('AU_EVALUATE_ERROR', String(e && e.message || e));
   }
 }
 

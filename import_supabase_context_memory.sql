@@ -61,8 +61,8 @@ Chứng từ luân chuyển (Movement Voucher) tự động sinh mã định dan
 -- NGHIỆP VỤ 3: BÁN LẺ POS, THU NGÂN & BÁO GIÁ VÙNG MIỀN
 INSERT INTO public.context_memory (topic, domain_knowledge, system_rules, workflow_steps)
 VALUES (
-    'Annam Gourmet - Bán lẻ POS, Thu ngân Dynamics 365 & Giá Vùng Miền',
-    'Hệ thống bán lẻ Annam Gourmet Retail POS vận hành theo tiêu chuẩn Modern POS Microsoft Dynamics 365:
+    'Annam Gourmet - Bán lẻ POS, Thu ngân XPODS CLOUD ERP 247 & Giá Vùng Miền',
+    'Hệ thống bán lẻ Annam Gourmet Retail POS vận hành theo tiêu chuẩn Cloud POS XPODS CLOUD ERP 247:
 1. Chính sách giá vùng miền:
 - Khu vực Hà Nội: Áp dụng giá cột Hanoi Sales Price (giá đã gồm VAT) và Hanoi Sales Price Exclude Vat (giá trước VAT).
 - Khu vực TP.HCM: Áp dụng giá cột HCM Sales Price (giá đã gồm VAT) và HCM Sales Price Exclude Vat (giá trước VAT).

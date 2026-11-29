@@ -1,8 +1,14 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const zlib = require('node:zlib');
-const { GasHostPool } = require('./gas-host.cjs');
+const { GasHostPool, isAllowedExternalUrl } = require('./gas-host.cjs');
 const { MemoryStorageDriver } = require('../storage/memory-driver.cjs');
+
+test('Currency providers are allowlisted only over HTTPS', () => {
+  assert.equal(isAllowedExternalUrl('https://api.frankfurter.dev/v2/currencies'), true);
+  assert.equal(isAllowedExternalUrl('https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx'), true);
+  assert.equal(isAllowedExternalUrl('http://api.frankfurter.dev/v2/currencies'), false);
+});
 
 test('GasHostPool loads all 17 GS files and executes core GAS adapters cleanly', async () => {
   const storage = new MemoryStorageDriver();

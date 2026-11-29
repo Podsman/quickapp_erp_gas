@@ -5,7 +5,7 @@ const path = require('node:path');
 const { validateConfiguredAppUrl } = require('./navigation.cjs');
 
 const CONNECTION_MODES = ['supabase_direct', 'google_sheets', 'cloud_api'];
-const DEFAULT_BRAND_SHORT_NAME = 'xPods ERP Dynamic';
+const DEFAULT_BRAND_SHORT_NAME = 'XPODS CLOUD ERP 247';
 const MAX_BRAND_LOGO_DATA_URL_LENGTH = 350000;
 const BUSINESS_INDUSTRY_CODES = [
   'all_erp_dynamic',
@@ -87,7 +87,18 @@ const COMPANY_PROFILE_FIELDS = {
   tradeName: 120,
   brandShortName: 48,
   businessIndustry: 48,
+  country: 16,
+  functionalCurrency: 16,
+  reportingCurrency: 16,
   taxCode: 32,
+  acn: 16,
+  isGstRegistered: 8,
+  accountingBasis: 16,
+  reportingFrequency: 16,
+  basMethod: 16,
+  fiscalYearStartMonth: 4,
+  peppolParticipantId: 64,
+  peppolApProvider: 50,
   address: 320,
   phone: 48,
   email: 160,
@@ -116,6 +127,15 @@ function sanitizeCompanyProfile(raw) {
   }
   if (src.priceRegions !== undefined) {
     out.priceRegions = sanitizePriceRegions(src.priceRegions);
+  }
+  if (src.statutoryProfile && typeof src.statutoryProfile === 'object' && !Array.isArray(src.statutoryProfile)) {
+    const cleanStatutory = {};
+    for (const [k, v] of Object.entries(src.statutoryProfile)) {
+      if (v !== undefined && v !== null && typeof v !== 'function' && typeof v !== 'object') {
+        cleanStatutory[String(k).slice(0, 64)] = String(v).trim().slice(0, 200);
+      }
+    }
+    if (Object.keys(cleanStatutory).length) out.statutoryProfile = cleanStatutory;
   }
   return out;
 }

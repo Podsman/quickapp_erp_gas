@@ -316,10 +316,14 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     assert.ok(spreadsheet.getSheetByName('SalesReturns'));
 
     // 2. Fetch customers from Partners sheet
+    const unauthenticatedCustomers = context.salesGetCustomers('');
+    assert.equal(unauthenticatedCustomers.success, false);
+    assert.equal(unauthenticatedCustomers.code, 'UNAUTHENTICATED');
     const custRes = context.salesGetCustomers(adminToken);
     assert.equal(custRes.success, true);
     assert.equal(custRes.data.length, 1);
     assert.equal(custRes.data[0].code, 'KH001');
+    assert.equal(custRes.data[0].tier, undefined);
 
     // 3. Save a Sales Order
     const newOrder = {

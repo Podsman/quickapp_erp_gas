@@ -1068,7 +1068,7 @@ function toggleReleasedProductStatus(token, productId, newStatus) {
 }
 
 /* ==========================================================================
-   MASTER DATA TEMPLATE (64 CỘT XP FO + 20 CỘT MỞ RỘNG ĐA NGÀNH ERP DYNAMIC)
+   MASTER DATA TEMPLATE (64 CỘT XP FO + 20 CỘT MỞ RỘNG ĐA NGÀNH XPODS CLOUD ERP 247)
    Hỗ trợ tải template chuẩn & import hàng loạt Excel/CSV vào Query result
    ========================================================================== */
 
@@ -1452,7 +1452,7 @@ function importMasterDataTemplateRows(token, payload) {
       sheet.getRange(insertStart, 1, addedRows.length, lastCol).setValues(addedRows);
     }
 
-    // Đồng bộ các trường cấu hình ERP Dynamic mở rộng vào ReleasedProducts_Config
+    // Đồng bộ các trường cấu hình XPODS CLOUD ERP 247 mở rộng vào ReleasedProducts_Config
     if (payload.syncExtendedConfig !== false && extSyncPayloads.length) {
       try {
         var cfgSheet = releasedProductsEnsureConfigSheet_(true);

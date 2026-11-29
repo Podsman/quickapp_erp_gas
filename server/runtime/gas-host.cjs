@@ -7,6 +7,8 @@ const DEFAULT_ALLOWED_FETCH_HOSTS = [
   'www.xpods.vn',
   'xpods.vn',
   'api.vietqr.io',
+  'api.frankfurter.dev',
+  'portal.vietcombank.com.vn',
   'escodata.net',
   'generativelanguage.googleapis.com'
 ];

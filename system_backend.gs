@@ -219,14 +219,18 @@ function systemRunGoLivePreflight(year, token) {
 
     const activeCountry = systemReadActiveCountry_(ss);
     const isVietnamCountry = activeCountry === 'VN';
+    const isAustraliaCountry = activeCountry === 'AU';
+    const isConfiguredStatutoryCountry = isVietnamCountry || isAustraliaCountry;
     const mappingSheet = ss.getSheetByName('AccountMappings');
     const vnRequiredAccounts = ['111', '112', '131', '133', '156', '211', '331', '3331', '411', '421', '511', '632', '641', '642'];
+    const auRequiredAccounts = ['1110', '1120', '1200', '1300', '1510', '2000', '2110', '2120', '2130', '2140', '3100', '3200', '4100', '5100', '6100', '6110', '6200'];
+    const statutoryRequiredAccounts = isVietnamCountry ? vnRequiredAccounts : (isAustraliaCountry ? auRequiredAccounts : []);
     const activeMappedCodes = [];
     var mappingMissing = [];
     var pendingCountryConfig = false;
     if (!mappingSheet || mappingSheet.getLastRow() < 2) {
-      if (isVietnamCountry) {
-        mappingMissing = vnRequiredAccounts.slice();
+      if (isConfiguredStatutoryCountry) {
+        mappingMissing = statutoryRequiredAccounts.slice();
       } else {
         pendingCountryConfig = true;
       }
@@ -244,13 +248,13 @@ function systemRunGoLivePreflight(year, token) {
           activeMappedCodes.push(code);
         }
       }
-      if (isVietnamCountry) {
-        mappingMissing = vnRequiredAccounts.filter(function(code) { return !mapped[code]; });
+      if (isConfiguredStatutoryCountry) {
+        mappingMissing = statutoryRequiredAccounts.filter(function(code) { return !mapped[code]; });
       } else if (activeMappedCodes.length === 0) {
         pendingCountryConfig = true;
       }
     }
-    const mappingReady = isVietnamCountry ? mappingMissing.length === 0 : (!pendingCountryConfig && activeMappedCodes.length > 0);
+    const mappingReady = isConfiguredStatutoryCountry ? mappingMissing.length === 0 : (!pendingCountryConfig && activeMappedCodes.length > 0);
     addCheck('ACCOUNT_MAPPINGS',
       mappingReady ? 'READY' : 'BLOCKED',
       mappingReady
@@ -264,14 +268,14 @@ function systemRunGoLivePreflight(year, token) {
         missingAccounts: mappingMissing
       });
 
-    const requiredAccounts = isVietnamCountry ? vnRequiredAccounts : activeMappedCodes;
+    const requiredAccounts = isConfiguredStatutoryCountry ? statutoryRequiredAccounts : activeMappedCodes;
     const openingSheet = ss.getSheetByName('AccountOpeningBalances');
     var openingMissing = [];
     var openingUnreconciled = [];
     var openingDebitTotal = 0;
     var openingCreditTotal = 0;
     var openingTotalDifference = 0;
-    if (!isVietnamCountry && requiredAccounts.length === 0) {
+    if (!isConfiguredStatutoryCountry && requiredAccounts.length === 0) {
       openingMissing = [];
     } else if (!openingSheet || openingSheet.getLastRow() < 2) {
       openingMissing = requiredAccounts.slice();
@@ -305,13 +309,13 @@ function systemRunGoLivePreflight(year, token) {
       openingTotalDifference = Math.round((openingDebitTotal - openingCreditTotal) * 100) / 100;
     }
     const openingBalanced = Math.abs(openingTotalDifference) < 0.005;
-    const openingReady = (isVietnamCountry || requiredAccounts.length > 0) &&
+    const openingReady = (isConfiguredStatutoryCountry || requiredAccounts.length > 0) &&
       openingMissing.length === 0 && openingUnreconciled.length === 0 && openingBalanced;
     addCheck('OPENING_BALANCES',
       openingReady ? 'READY' : 'BLOCKED',
       openingReady
         ? 'Số dư đầu kỳ đã reconciled cho năm ' + year + '.'
-        : (!isVietnamCountry && requiredAccounts.length === 0
+        : (!isConfiguredStatutoryCountry && requiredAccounts.length === 0
             ? ('Chưa thể nhập số dư đầu kỳ do chưa cấu hình tài khoản cho quốc gia ' + activeCountry + '.')
             : 'Số dư đầu kỳ thiếu, chưa reconciled hoặc không cân đối Nợ = Có.'),
       {

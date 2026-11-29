@@ -316,6 +316,37 @@ test('all embedded dictionaries parse and cover the login and mobile UI keys', (
     }
 });
 
+test('Retail POS campaign and customer states plus customer groups have translations', () => {
+    const keys = [
+        'rpos_ui_voucher_backend_required',
+        'rpos_ui_voucher_loading',
+        'rpos_ui_voucher_load_error',
+        'rpos_ui_voucher_empty',
+        'rpos_ui_voucher_max_discount',
+        'rpos_ui_customer_code',
+        'rpos_ui_customer_phone_label',
+        'rpos_ui_customer_generic',
+        'rpos_ui_walk_in_customer',
+        'rpos_ui_walk_in_at_counter',
+        'rpos_ui_customer_not_found',
+        'rpos_ui_customer_list_invalid',
+        'rpos_ui_customer_connect_error',
+        'rpos_ui_customer_backend_unavailable',
+        'sales_customer_group',
+        'sales_customer_group_all',
+        'sales_customer_group_none',
+        'sales_customer_grouped_header',
+        'sales_customer_grouped_label'
+    ];
+    const dictionaries = Object.fromEntries(languages.map(language => [language, readDictionary(language)]));
+    for (const language of languages) {
+        for (const key of keys) {
+            assert.equal(typeof dictionaries[language][key], 'string', `${language} is missing ${key}`);
+            assert.notEqual(dictionaries[language][key], key, `${language} has an untranslated ${key}`);
+        }
+    }
+});
+
 test('requested HR, Lounge, and Movement Journal labels translate in all languages', () => {
     const keys = [
         'quan_ly_nhan_su_va_phan_quyen_erp',

@@ -7,7 +7,7 @@ const { buildDesktop } = require('./build_desktop.cjs');
 const projectDir = path.join(__dirname, '..');
 const generatedConfigPath = path.join(projectDir, 'desktop', '.generated-app-config.json');
 const pkg = require(path.join(projectDir, 'package.json'));
-const PRODUCT_NAME = (pkg && pkg.build && pkg.build.productName) || 'xPods ERP Dynamic';
+const PRODUCT_NAME = (pkg && pkg.build && pkg.build.productName) || 'XPODS CLOUD ERP 247';
 const PRODUCT_EXE = `${PRODUCT_NAME}.exe`;
 
 /**

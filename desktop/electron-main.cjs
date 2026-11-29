@@ -52,7 +52,7 @@ function getTrialGuard() {
   }
   return trialGuardInstance;
 }
-const APP_PRODUCT_NAME = 'xPods ERP Dynamic';
+const APP_PRODUCT_NAME = 'XPODS CLOUD ERP 247';
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RENDERER_ROOT = path.join(ROOT_DIR, 'dist-desktop', 'renderer');
 const PARTIALS_ROOT = path.join(RENDERER_ROOT, 'partials');
@@ -953,7 +953,10 @@ function registerBridgeHandlers() {
     return cloudApiRequest(target.baseUrl, '/api/onboarding/lookup-tax', {
       method: 'POST',
       headers: target.headers,
-      body: { taxCode: payload && payload.taxCode },
+      body: {
+        taxCode: payload && payload.taxCode,
+        country: payload && payload.country
+      },
       timeoutMs: 15000
     });
   });
@@ -1195,7 +1198,7 @@ function createWindow(startUrl) {
 
   mainWindow.loadURL(startUrl).catch(error => {
     console.error('Unable to load desktop shell:', error);
-    dialog.showErrorBox(APP_PRODUCT_NAME, 'Không thể mở ứng dụng xPods ERP Dynamic. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
+    dialog.showErrorBox(APP_PRODUCT_NAME, 'Không thể mở ứng dụng XPODS CLOUD ERP 247. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
     app.quit();
   });
 }

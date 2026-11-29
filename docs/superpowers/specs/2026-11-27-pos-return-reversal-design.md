@@ -56,7 +56,7 @@ Statuses are `PENDING_APPROVAL`, `COMPLETED`, `REJECTED`, and `RECONCILIATION_RE
 
 ### POS return lines
 
-Add `RetailPOSReturnLines` with the return ID, original sale ID and original sale-line ID, SKU/name, original sold quantity, returned quantity, original currency, calculated refund amount, and restock disposition. Use original sale data for every financial value.
+Add `RetailPOSReturnLines` with the return ID, original sale ID and original sale-line ID, SKU/name/unit, original sold quantity, returned quantity, original currency, calculated refund amount, and restock disposition. Use original sale data for every financial value.
 
 The first slice supports one outstanding pending return per original sale. This avoids ambiguous allocation of partial-currency rounding across concurrent pending returns. Completed partial returns may be followed by additional returns up to the original line quantities.
 
@@ -86,7 +86,7 @@ A quote has no side effects and reserves no quantity.
 
 - Replace local-storage invoice lookup with authenticated server lookup by sale ID; do not use browser transaction caches for production returns.
 - Render only returnable original sale lines and show original quantity, already-returned quantity, remaining quantity, selected quantity, calculated refund, and currency code.
-- Capture a reason and per-line restock disposition. Keep quote, submit, pending approval, approved/completed, rejected, and reconciliation states distinct.
+- Capture a reason and per-line restock intent. Provide a manager queue for branch-scoped completion/rejection, requiring settlement details and an explicit per-line restock decision. Keep quote, submit, pending approval, approved/completed, rejected, and reconciliation states distinct.
 - Do not show a success toast until the server confirms the relevant state transition.
 - Localize added labels, statuses, and errors through the existing EN/FR/VI catalogs.
 
@@ -101,7 +101,7 @@ Audit request creation, completion, rejection, and reconciliation with actor, br
 1. Append `CurrencyCode` to the POS sale schema and preserve existing historical rows without fabricated values.
 2. Add repeatable sheet creation/migration for `RetailPOSReturns` and `RetailPOSReturnLines`, and register the schemas consistently in the POS module and global schema registry.
 3. Add authenticated quote, submit, and manager completion/rejection endpoints. Revalidate under lock and use server-generated monetary values.
-4. Connect the existing return modal to the new APIs and remove preview/local-storage return success behavior when backend mode is active.
+4. Connect the return modal to authenticated lookup, quote, submit, and manager approval APIs; remove preview/local-storage return success behavior.
 5. Keep `SalesReturns` and Loyalty point behavior unchanged.
 
 ## Validation plan

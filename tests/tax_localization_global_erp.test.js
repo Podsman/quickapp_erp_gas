@@ -226,19 +226,26 @@ test('Vietnam (VN) localization bundle includes complete Tax/Fee schedule, 137+ 
   }
 });
 
-test('Non-Vietnam locations (AU, US, GB, SG, OTHER) return empty tax/account/currency tables awaiting country setup', () => {
+test('Unconfigured Non-VN/AU/US/EU locations keep statutory tables empty and default functional currency by country', () => {
   const { context, spreadsheet, adminToken } = createGasTestContext();
 
-  for (const loc of ['AU', 'US', 'GB', 'SG', 'OTHER']) {
+  for (const loc of ['CA', 'GB', 'SG', 'OTHER']) {
     const bundle = context.taxGetLocationLocalizationBundle(loc, '', adminToken);
     assert.equal(bundle.success, true);
     assert.equal(bundle.country, loc);
     assert.equal(bundle.isVietnam, false);
+    assert.equal(bundle.isAustralia, false);
     assert.equal(bundle.pendingConfiguration, true);
     assert.equal(bundle.hasGlobalOperationalDefaults, true);
     assert.equal(bundle.taxSchedule.length, 0);
     assert.equal(bundle.chartOfAccounts.length, 0);
-    assert.equal(bundle.currencies.length, 0);
+    const expectedCurrency = { CA: 'CAD', GB: 'GBP', SG: 'SGD' }[loc] || '';
+    assert.equal(bundle.defaults.functionalCurrency, expectedCurrency);
+    assert.equal(bundle.currencies.length, expectedCurrency ? 1 : 0);
+    if (expectedCurrency) {
+      assert.equal(bundle.currencies[0].currencyCode, expectedCurrency);
+      assert.equal(bundle.currencies[0].isFunctional, true);
+    }
     assert.equal(bundle.treasuryItems.length, 0);
     assert.equal(bundle.incomeTaxBrackets.length, 0);
     assert.equal(bundle.exciseTaxSchedule.length, 0);
@@ -247,7 +254,6 @@ test('Non-Vietnam locations (AU, US, GB, SG, OTHER) return empty tax/account/cur
     assert.equal(bundle.costItems.length, 18);
     assert.equal(bundle.fixedAssetTypes.length, 15);
     assert.equal(bundle.cashFlowCategories.length, 37);
-    assert.equal(bundle.defaults.functionalCurrency, '');
     assert.equal(bundle.defaults.accStandard, '');
     assert.equal(bundle.defaults.vatRate, '');
 
@@ -256,52 +262,150 @@ test('Non-Vietnam locations (AU, US, GB, SG, OTHER) return empty tax/account/cur
     assert.equal(treasury.data.length, 0);
   }
 
-  // Apply VN first, then switch to AU -> clears VN presets cleanly and allows custom AU rows
+  // Country-scoped currencies survive applying another location.
   const vnApply = context.taxApplyLocationPreset({ country: 'VN', accStandard: 'TT99', overwriteExisting: true }, adminToken);
   assert.equal(vnApply.success, true);
   assert.ok(spreadsheet.getSheetByName('TaxSchedule').getLastRow() > 20);
   assert.ok(spreadsheet.getSheetByName('ChartOfAccounts').getLastRow() > 130);
 
-  const auApply = context.taxApplyLocationPreset({ country: 'AU', overwriteExisting: true }, adminToken);
-  assert.equal(auApply.success, true);
-  assert.equal(auApply.isVietnam, false);
-  assert.equal(auApply.pendingConfiguration, true);
+  const gbApply = context.taxApplyLocationPreset({ country: 'GB', overwriteExisting: true }, adminToken);
+  assert.equal(gbApply.success, true);
+  assert.equal(gbApply.isVietnam, false);
+  assert.equal(gbApply.pendingConfiguration, true);
   assert.equal(spreadsheet.getSheetByName('TaxSchedule').getLastRow(), 1);
   assert.equal(spreadsheet.getSheetByName('ChartOfAccounts').getLastRow(), 1);
-  assert.equal(spreadsheet.getSheetByName('CurrencyCatalog').getLastRow(), 1);
+  assert.ok(spreadsheet.getSheetByName('CurrencyCatalog').getLastRow() > 1);
+  assert.ok(context.taxGetCurrencyCatalog(adminToken, { country: 'VN' }).data.some(item => item.currencyCode === 'VND'));
+  assert.equal(context.taxGetCurrencyCatalog(adminToken, { country: 'GB' }).data[0].currencyCode, 'GBP');
 
-  // Add custom AU GST row & custom AU account & AUD currency
+  // Add custom GB VAT row & custom UK account & GBP currency
   assert.equal(context.taxSaveTaxScheduleRow({
-    country: 'AU',
-    taxCode: 'AU-GST-10',
-    taxName: 'Goods and Services Tax (GST)',
-    englishName: 'GST 10%',
-    accountCode: '2100',
-    defaultRate: '10%',
-    legalBasis: 'A New Tax System (Goods and Services Tax) Act 1999'
+    country: 'GB',
+    taxCode: 'UK-VAT-20',
+    taxName: 'UK Standard VAT',
+    englishName: 'UK Standard VAT',
+    accountCode: '2200',
+    defaultRate: '20%',
+    legalBasis: 'UK VAT Act 1994'
   }, adminToken).success, true);
-  const auSchedule = context.taxGetTaxSchedule(adminToken, { country: 'AU' });
-  assert.equal(auSchedule.data.length, 1);
-  assert.equal(auSchedule.data[0].taxCode, 'AU-GST-10');
+  const gbSchedule = context.taxGetTaxSchedule(adminToken, { country: 'GB' });
+  assert.equal(gbSchedule.data.length, 1);
+  assert.equal(gbSchedule.data[0].taxCode, 'UK-VAT-20');
 
   assert.equal(context.taxSaveChartAccount({
-    country: 'AU',
-    accountingStandard: 'AASB',
-    accountCode: '2100',
-    accountName: 'GST Collected',
+    country: 'GB',
+    accountingStandard: 'FRS102',
+    accountCode: '2200',
+    accountName: 'VAT Control Account',
     accountNature: 'Lưỡng tính',
-    englishName: 'GST Collected'
+    englishName: 'VAT Control Account'
   }, adminToken).success, true);
   assert.equal(context.taxSaveCurrencyRow({
-    country: 'AU',
-    currencyCode: 'AUD',
-    currencyName: 'Australian Dollar',
+    country: 'GB',
+    currencyCode: 'GBP',
+    currencyName: 'British Pound',
     exchangeRate: 1,
     isFunctional: true
   }, adminToken).success, true);
 
-  assert.equal(context.taxGetChartOfAccounts(adminToken, { country: 'AU' }).data.length, 1);
-  assert.equal(context.taxGetCurrencyCatalog(adminToken, { country: 'AU' }).data.length, 1);
+  assert.equal(context.taxGetChartOfAccounts(adminToken, { country: 'GB' }).data.length, 1);
+  assert.equal(context.taxGetCurrencyCatalog(adminToken, { country: 'GB' }).data.length, 1);
+});
+
+test('Currency sync stores inverse reference rates, preserves catalog scope, and rebases functional currency safely', () => {
+  const { context, spreadsheet, adminToken } = createGasTestContext();
+  const fetchCalls = [];
+  context.UrlFetchApp = {
+    fetch(url) {
+      fetchCalls.push(String(url));
+      if (String(url).indexOf('/v2/currencies') >= 0) {
+        return {
+          getResponseCode: () => 200,
+          getContentText: () => JSON.stringify([
+            { iso_code: 'AUD', type: 'currency', name: 'Australian dollar', symbol: 'A$' },
+            { iso_code: 'EUR', type: 'currency', name: 'Euro', symbol: '€' },
+            { iso_code: 'USD', type: 'currency', name: 'US dollar', symbol: '$' }
+          ])
+        };
+      }
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify([
+          { base: 'AUD', quote: 'EUR', rate: 0.6, date: '2026-11-25' },
+          { base: 'AUD', quote: 'USD', rate: 0.65, date: '2026-11-25' }
+        ])
+      };
+    }
+  };
+
+  context.taxApplyLocationPreset({ country: 'VN', overwriteExisting: true }, adminToken);
+  context.taxApplyLocationPreset({ country: 'AU', overwriteExisting: true }, adminToken);
+  const sync = context.taxSyncCurrencyRates({ country: 'AU', source: 'FRANKFURTER' }, adminToken);
+  assert.equal(sync.success, true);
+  assert.equal(sync.functionalCurrency, 'AUD');
+  assert.equal(sync.source, 'FRANKFURTER');
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(sync.data.find(item => item.currencyCode === 'USD').exchangeRate, 1 / 0.65);
+  assert.equal(sync.data.find(item => item.currencyCode === 'USD').rateSource, 'FRANKFURTER_REFERENCE');
+  assert.ok(context.taxGetCurrencyCatalog(adminToken, { country: 'VN' }).data.some(item => item.currencyCode === 'VND'));
+
+  const usd = sync.data.find(item => item.currencyCode === 'USD');
+  const changeBase = context.taxSaveCurrencyRow(Object.assign({}, usd, { isFunctional: true }), adminToken);
+  assert.equal(changeBase.success, true);
+  const reloaded = context.taxGetCurrencyCatalog(adminToken, { country: 'AU' }).data;
+  assert.equal(reloaded.find(item => item.currencyCode === 'USD').exchangeRate, 1);
+  assert.ok(Math.abs(reloaded.find(item => item.currencyCode === 'AUD').exchangeRate - 0.65) < 1e-10);
+  assert.equal(context.getSystemConfig().functionalCurrency, 'USD');
+
+  const previousUsdRate = reloaded.find(item => item.currencyCode === 'USD').exchangeRate;
+  context.UrlFetchApp.fetch = () => ({
+    getResponseCode: () => 503,
+    getContentText: () => 'unavailable'
+  });
+  const failedSync = context.taxSyncCurrencyRates({ country: 'AU', source: 'FRANKFURTER' }, adminToken);
+  assert.equal(failedSync.success, false);
+  assert.equal(
+    context.taxCurrencyRowsForCountry_(spreadsheet.getSheetByName('CurrencyCatalog'), 'AU')
+      .find(item => item.currencyCode === 'USD').exchangeRate,
+    previousUsdRate
+  );
+});
+
+test('Vietcombank XML rates use the transfer value and date', () => {
+  const { context } = createGasTestContext();
+  const rates = context.taxParseVietcombankRates_(
+    '<ExrateList><DateTime>2026-11-25</DateTime><Exrate CurrencyCode="USD" CurrencyName="US Dollar" Buy="25,000.00" Transfer="25,500.00" Sell="25,800.00" /></ExrateList>'
+  );
+  assert.equal(rates.USD.exchangeRate, 25500);
+  assert.equal(rates.USD.rateDate, '2026-11-25');
+});
+
+test('Shared currency formatter and converter follow the configured company currency', () => {
+  const core = fs.readFileSync(path.join(ROOT_DIR, 'js_core.html'), 'utf8');
+  const start = core.indexOf('const ERPCurrency = (function()');
+  const endMarker = 'window.formatERPAmount = function(value, currencyCode)';
+  const end = core.indexOf('\n                };', core.indexOf(endMarker, start));
+  const scriptEnd = end + '\n                };'.length;
+  const context = {
+    window: {},
+    systemConfig: {},
+    localStorage: {
+      getItem: () => null,
+      setItem() {}
+    },
+    console
+  };
+  vm.createContext(context);
+  vm.runInContext(core.slice(start, scriptEnd), context);
+  context.window.ERPCurrency.setConfig({ country: 'AU', functionalCurrency: 'AUD' });
+  context.window.ERPCurrency.setCatalog([
+    { currencyCode: 'AUD', exchangeRate: 1, decimalDigits: 2, isFunctional: true },
+    { currencyCode: 'USD', exchangeRate: 1.5, decimalDigits: 2 }
+  ]);
+  assert.equal(context.window.ERPCurrency.getFunctionalCurrency(), 'AUD');
+  assert.equal(context.window.ERPCurrency.convert(10, 'USD', 'AUD'), 15);
+  assert.match(context.window.formatERPAmount(1234.5), /\$1,234\.50/);
+  assert.throws(() => context.window.ERPCurrency.convert(10, 'EUR', 'AUD'), /Missing exchange rate/);
 });
 
 test('accountingSaveAccountMapping supports 5-digit accounts (33311, 33381) and BOTH normalSide', () => {
@@ -321,7 +425,7 @@ test('accountingSaveAccountMapping supports 5-digit accounts (33311, 33381) and 
   assert.equal(foundation.data.mappings['1331'].normalSide, 'DEBIT');
 });
 
-test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and leaves them blank for AU', async () => {
+test('Cloud onboarding provisions VN, AU, and unconfigured country-specific flows with strict isolation', async () => {
   const storage = new MemoryStorageDriver();
   const srv = await startCloudServer({ port: 0, listenHost: '127.0.0.1', storage });
   const baseUrl = srv.url;
@@ -351,6 +455,7 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     assert.equal(vnRes.status, 201, vnCreated.message);
     assert.equal(vnCreated.companyProfile.country, 'VN');
     assert.equal(vnCreated.companyProfile.functionalCurrency, 'VND');
+    assert.equal(vnCreated.countryFlow.flowType, 'VIETNAM_TT99_VAS');
 
     const vnLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
       method: 'POST',
@@ -377,7 +482,7 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     const vnCoa = (await vnCoaRes.json()).data;
     assert.ok(vnCoa.data.length >= 137);
 
-    // 2. Non-VN (AU) tenant: must remain blank awaiting country setup
+    // 2. Australia (AU) tenant: full ATO / AASB / GST / BAS / Peppol PINT A-NZ flow
     const auRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-au-01' },
@@ -388,8 +493,7 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
           country: 'AU',
           companyName: 'Sydney Harbor Trading Pty Ltd',
           email: 'au.tax@example.com',
-          accStandard: '',
-          vatRate: '',
+          taxCode: '51 824 753 556',
           fiscalYear: 2026
         },
         branch: { storeName: 'Sydney HQ', deptCode: 'SYD01', warehouseCode: 'WH-SYD' },
@@ -399,8 +503,9 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     const auCreated = await auRes.json();
     assert.equal(auRes.status, 201, auCreated.message);
     assert.equal(auCreated.companyProfile.country, 'AU');
-    assert.equal(auCreated.companyProfile.functionalCurrency, undefined);
-    assert.equal(auCreated.companyProfile.accStandard, undefined);
+    assert.equal(auCreated.companyProfile.functionalCurrency, 'AUD');
+    assert.equal(auCreated.companyProfile.accStandard, 'AASB');
+    assert.equal(auCreated.countryFlow.flowType, 'AUSTRALIA_ATO_PEPPOL');
 
     const auLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
       method: 'POST',
@@ -416,9 +521,9 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     });
     const auCfg = (await auCfgRes.json()).data;
     assert.equal(auCfg.country, 'AU');
-    assert.equal(auCfg.functionalCurrency, '');
-    assert.equal(auCfg.accStandard, '');
-    assert.equal(auCfg.vatRate, '');
+    assert.equal(auCfg.functionalCurrency, 'AUD');
+    assert.equal(auCfg.accStandard, 'AASB');
+    assert.equal(auCfg.vatRate, '10');
 
     const auTaxRes = await fetch(`${baseUrl}/api/rpc/taxGetTaxSchedule`, {
       method: 'POST',
@@ -427,8 +532,10 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     });
     const auTax = (await auTaxRes.json()).data;
     assert.equal(auTax.isVietnam, false);
-    assert.equal(auTax.pendingConfiguration, true);
-    assert.equal(auTax.data.length, 0);
+    assert.equal(auTax.isAustralia, true);
+    assert.equal(auTax.pendingConfiguration, false);
+    assert.ok(auTax.data.some(t => t.taxCode === 'GST'));
+    assert.ok(auTax.data.some(t => t.taxCode === 'ABN-WHT'));
 
     const auCoaRes = await fetch(`${baseUrl}/api/rpc/taxGetChartOfAccounts`, {
       method: 'POST',
@@ -437,22 +544,67 @@ test('Cloud onboarding provisions full VN tax/COA/currency sheets for VN and lea
     });
     const auCoa = (await auCoaRes.json()).data;
     assert.equal(auCoa.isVietnam, false);
-    assert.equal(auCoa.data.length, 0);
+    assert.equal(auCoa.isAustralia, true);
+    assert.ok(auCoa.data.length >= 50);
 
-    const auCurrRes = await fetch(`${baseUrl}/api/rpc/taxGetCurrencyCatalog`, {
+    // 3. Unconfigured country (SG) tenant: must remain blank awaiting country setup
+    const sgRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-au-01', 'X-Session-Token': auToken },
-      body: JSON.stringify({ args: [auToken, {}] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-sg-01' },
+      body: JSON.stringify({
+        webId: 'WEB-1111222233330003',
+        openingMode: 'zero',
+        company: {
+          country: 'SG',
+          companyName: 'Singapore Trading Pte Ltd',
+          email: 'sg.tax@example.com',
+          accStandard: '',
+          vatRate: '',
+          fiscalYear: 2026
+        },
+        branch: { storeName: 'SG HQ', deptCode: 'SG01', warehouseCode: 'WH-SG' },
+        admin: { username: 'adminsg', password: 'Password123' }
+      })
     });
-    const auCurr = (await auCurrRes.json()).data;
-    assert.equal(auCurr.isVietnam, false);
-    assert.equal(auCurr.data.length, 0);
+    const sgCreated = await sgRes.json();
+    assert.equal(sgRes.status, 201, sgCreated.message);
+    assert.equal(sgCreated.companyProfile.country, 'SG');
+    assert.equal(sgCreated.companyProfile.functionalCurrency, 'SGD');
+    assert.equal(sgCreated.companyProfile.accStandard, undefined);
+    assert.equal(sgCreated.countryFlow.flowType, 'GLOBAL_PENDING');
+
+    const sgLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-sg-01' },
+      body: JSON.stringify({ args: ['adminsg', 'Password123', 'WEB-1111222233330003', sgCreated.tenantCode] })
+    });
+    const sgToken = (await sgLoginRes.json()).data.purchaseSession;
+
+    const sgTaxRes = await fetch(`${baseUrl}/api/rpc/taxGetTaxSchedule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-sg-01', 'X-Session-Token': sgToken },
+      body: JSON.stringify({ args: [sgToken, {}] })
+    });
+    const sgTax = (await sgTaxRes.json()).data;
+    assert.equal(sgTax.isVietnam, false);
+    assert.equal(sgTax.pendingConfiguration, true);
+    assert.equal(sgTax.data.length, 0);
+
+    const sgCurrRes = await fetch(`${baseUrl}/api/rpc/taxGetCurrencyCatalog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-sg-01', 'X-Session-Token': sgToken },
+      body: JSON.stringify({ args: [sgToken, {}] })
+    });
+    const sgCurr = (await sgCurrRes.json()).data;
+    assert.equal(sgCurr.data.length, 1);
+    assert.equal(sgCurr.data[0].currencyCode, 'SGD');
+    assert.equal(sgCurr.data[0].isFunctional, true);
   } finally {
     await srv.stop();
   }
 });
 
-test('Settings & Onboarding UI keep non-VN fields blank and load VN presets only for VN', () => {
+test('Settings & onboarding UI default company currency by location without applying VN tax presets', () => {
   const settingsJs = fs.readFileSync(path.join(ROOT_DIR, 'js_module_settings.html'), 'utf8');
   const settingsModal = fs.readFileSync(path.join(ROOT_DIR, 'modal_settings.html'), 'utf8');
   const onboardingHtml = fs.readFileSync(path.join(ROOT_DIR, 'desktop', 'onboarding.html'), 'utf8');
@@ -462,6 +614,10 @@ test('Settings & Onboarding UI keep non-VN fields blank and load VN presets only
   assert.match(settingsModal, /id="currencyCatalogTableBody"/);
   assert.match(settingsModal, /onchange="onGlobalCountryChange\(this\.value\)"/);
   assert.match(onboardingHtml, /id="cCountry"/);
+  assert.match(onboardingHtml, /id="countryStatutoryConfigBox"/);
+  assert.match(onboardingHtml, /id="countryStatutoryFieldsGrid"/);
+  assert.match(onboardingHtml, /key:\s*'isGstRegistered'/);
+  assert.match(onboardingHtml, /key:\s*'basMethod'/);
   assert.match(onboardingHtml, /function syncOnboardingLocationUi/);
 
   // Extract settings functions into minimal DOM sandbox
@@ -504,7 +660,7 @@ test('Settings & Onboarding UI keep non-VN fields blank and load VN presets only
   };
   sandbox.window = sandbox;
 
-  const startIdx = settingsJs.indexOf('function populateSettingsFormFromConfig(cfg)');
+  const startIdx = settingsJs.indexOf('function defaultFunctionalCurrencyForCountry(rawCountry)');
   const endIdx = settingsJs.indexOf('window.populateSettingsFormFromConfig = populateSettingsFormFromConfig;', startIdx);
   const locStart = settingsJs.indexOf('const taxLocalizationState = {');
   const locEnd = settingsJs.indexOf('window.syncLocationLocalizationBanner = syncLocationLocalizationBanner;', locStart);
@@ -513,9 +669,9 @@ test('Settings & Onboarding UI keep non-VN fields blank and load VN presets only
   vm.runInContext(settingsJs.slice(locStart, locEnd + 'window.syncLocationLocalizationBanner = syncLocationLocalizationBanner;'.length), sandbox);
   vm.runInContext(settingsJs.slice(startIdx, endIdx + 'window.populateSettingsFormFromConfig = populateSettingsFormFromConfig;'.length), sandbox);
 
-  // Non-VN tenant must stay blank (no snapping back to VND / TT99 / 8%)
+  // Unconfigured country (GB) gets a location-specific currency without inheriting VN tax defaults.
   sandbox.populateSettingsFormFromConfig({
-    country: 'AU',
+    country: 'GB',
     functionalCurrency: '',
     reportingCurrency: '',
     fxSource: '',
@@ -525,15 +681,29 @@ test('Settings & Onboarding UI keep non-VN fields blank and load VN presets only
     certProvider: '',
     vatProvider: ''
   });
-  assert.equal(getEl('cfgGlobalCountry').value, 'AU');
-  assert.equal(getEl('cfgGlobalFunctionalCurrency').value, '');
+  assert.equal(getEl('cfgGlobalCountry').value, 'GB');
+  assert.equal(getEl('cfgGlobalFunctionalCurrency').value, 'GBP');
+  assert.equal(getEl('cfgGlobalReportingCurrency').value, 'GBP');
+  assert.equal(getEl('cfgGlobalFxSource').value, 'FRANKFURTER');
   assert.equal(getEl('cfgAccStandard').value, '');
   assert.equal(getEl('cfgAccVatDefaultRate').value, '');
   assert.equal(getEl('cfgVatProvider').value, '');
   assert.equal(getEl('tt99ConversionBanner').classList.contains('hidden'), true);
   assert.match(getEl('taxScheduleTableBody').innerHTML, /đang để trống bảng thuế\/phí chờ cấu hình/i);
   assert.match(getEl('chartOfAccountsTableBody').innerHTML, /đang để trống Danh sách Hệ thống tài khoản/i);
-  assert.match(getEl('currencyCatalogTableBody').innerHTML, /đang để trống danh sách loại tiền/i);
+  assert.match(getEl('currencyCatalogTableBody').innerHTML, /GBP/);
+
+  // Australia (AU) loads AASB, GST 10%, AUD, Storecove Peppol, and AU tables
+  sandbox.onGlobalCountryChange('AU');
+  assert.equal(getEl('cfgGlobalFunctionalCurrency').value, 'AUD');
+  assert.equal(getEl('cfgAccStandard').value, 'AASB');
+  assert.equal(getEl('cfgAccVatDefaultRate').value, '10');
+  assert.equal(getEl('cfgVatProvider').value, 'storecove');
+  assert.equal(getEl('tt99ConversionBanner').classList.contains('hidden'), true);
+  assert.match(getEl('taxScheduleTableBody').innerHTML, /GST/);
+  assert.match(getEl('chartOfAccountsTableBody').innerHTML, /2110/);
+  assert.match(getEl('currencyCatalogTableBody').innerHTML, /AUD/);
+  assert.match(getEl('incomeTaxBracketsTableBody').innerHTML, /18,200/);
 
   // Switching back to VN loads VN defaults & tables
   sandbox.onGlobalCountryChange('VN');
@@ -638,28 +808,28 @@ test('VN location loads all 7 new statutory & master catalogs with exact presets
   }
 });
 
-test('Non-VN locations keep statutory catalogs empty while seeding 5 Global ERP operational defaults with zero VN leakage', async () => {
+test('Non-VN/Non-AU locations keep statutory catalogs empty while seeding 5 Global ERP operational defaults with zero VN leakage', async () => {
   const { context, adminToken } = createGasTestContext();
-  const applyAu = context.taxApplyLocationPreset({ country: 'AU', overwriteExisting: true }, adminToken);
-  assert.equal(applyAu.success, true);
-  assert.equal(applyAu.isVietnam, false);
-  assert.equal(applyAu.hasGlobalOperationalDefaults, true);
-  assert.equal(applyAu.unitsOfMeasureCount, 36);
-  assert.equal(applyAu.voucherTypesCount, 22);
-  assert.equal(applyAu.costItemsCount, 18);
-  assert.equal(applyAu.fixedAssetTypesCount, 15);
-  assert.equal(applyAu.cashFlowCategoriesCount, 37);
+  const applySg = context.taxApplyLocationPreset({ country: 'SG', overwriteExisting: true }, adminToken);
+  assert.equal(applySg.success, true);
+  assert.equal(applySg.isVietnam, false);
+  assert.equal(applySg.hasGlobalOperationalDefaults, true);
+  assert.equal(applySg.unitsOfMeasureCount, 36);
+  assert.equal(applySg.voucherTypesCount, 22);
+  assert.equal(applySg.costItemsCount, 18);
+  assert.equal(applySg.fixedAssetTypesCount, 15);
+  assert.equal(applySg.cashFlowCategoriesCount, 37);
 
-  // Statutory catalogs stay blank pending AU configuration
-  const auBrackets = context.taxGetIncomeTaxBrackets(adminToken, { country: 'AU' });
-  assert.equal(auBrackets.isVietnam, false);
-  assert.equal(auBrackets.pendingConfiguration, true);
-  assert.equal(auBrackets.data.length, 0);
+  // Statutory catalogs stay blank pending SG configuration
+  const sgBrackets = context.taxGetIncomeTaxBrackets(adminToken, { country: 'SG' });
+  assert.equal(sgBrackets.isVietnam, false);
+  assert.equal(sgBrackets.pendingConfiguration, true);
+  assert.equal(sgBrackets.data.length, 0);
 
-  const auExcise = context.taxGetMasterCatalog('excise_tax', adminToken, { country: 'AU' });
-  assert.equal(auExcise.isVietnam, false);
-  assert.equal(auExcise.pendingConfiguration, true);
-  assert.equal(auExcise.data.length, 0);
+  const sgExcise = context.taxGetMasterCatalog('excise_tax', adminToken, { country: 'SG' });
+  assert.equal(sgExcise.isVietnam, false);
+  assert.equal(sgExcise.pendingConfiguration, true);
+  assert.equal(sgExcise.data.length, 0);
 
   // Operational catalogs seeded with Global ISO/SI & IFRS defaults and zero VN leakage
   const expectedCounts = [
@@ -670,7 +840,7 @@ test('Non-VN locations keep statutory catalogs empty while seeding 5 Global ERP 
     ['cash_flow_categories', 37, 'Receipt', 'Mục thu']
   ];
   for (const [catKey, count, expectedToken, forbiddenVnToken] of expectedCounts) {
-    const res = context.taxGetMasterCatalog(catKey, adminToken, { country: 'AU' });
+    const res = context.taxGetMasterCatalog(catKey, adminToken, { country: 'SG' });
     assert.equal(res.isVietnam, false);
     assert.equal(res.pendingConfiguration, false);
     assert.equal(res.data.length, count, `Expected ${count} rows for ${catKey}`);
@@ -682,107 +852,107 @@ test('Non-VN locations keep statutory catalogs empty while seeding 5 Global ERP 
     }
   }
 
-  // Add AU custom bracket & custom unit (preserving 36 global units -> 37 total, then delete back to 36)
-  const saveAuBracket = context.taxSaveIncomeTaxBracket({
-    country: 'AU',
+  // Add SG custom bracket & custom unit (preserving 36 global units -> 37 total, then delete back to 36)
+  const saveSgBracket = context.taxSaveIncomeTaxBracket({
+    country: 'SG',
     bracketNo: 1,
     monthlyFrom: 0,
-    monthlyTo: 1516,
+    monthlyTo: 1666,
     taxRatePercent: 0,
-    note: 'AU Tax-free threshold'
+    note: 'SG Tax-free threshold'
   }, adminToken);
-  assert.equal(saveAuBracket.success, true);
-  const auBracketsAfter = context.taxGetIncomeTaxBrackets(adminToken, { country: 'AU' });
-  assert.equal(auBracketsAfter.data.length, 1);
-  assert.equal(auBracketsAfter.data[0].note, 'AU Tax-free threshold');
+  assert.equal(saveSgBracket.success, true);
+  const sgBracketsAfter = context.taxGetIncomeTaxBrackets(adminToken, { country: 'SG' });
+  assert.equal(sgBracketsAfter.data.length, 1);
+  assert.equal(sgBracketsAfter.data[0].note, 'SG Tax-free threshold');
 
-  const saveAuUnit = context.taxSaveMasterCatalogRow('units_of_measure', {
-    country: 'AU',
-    unitCode: 'AUD-Unit',
-    description: 'Australian custom unit'
+  const saveSgUnit = context.taxSaveMasterCatalogRow('units_of_measure', {
+    country: 'SG',
+    unitCode: 'SGD-Unit',
+    description: 'Singapore custom unit'
   }, adminToken);
-  assert.equal(saveAuUnit.success, true);
-  const auUnitsAfter = context.taxGetMasterCatalog('units_of_measure', adminToken, { country: 'AU' });
-  assert.equal(auUnitsAfter.data.length, 37);
-  assert.ok(auUnitsAfter.data.some(u => u.unitCode === 'AUD-Unit'));
+  assert.equal(saveSgUnit.success, true);
+  const sgUnitsAfter = context.taxGetMasterCatalog('units_of_measure', adminToken, { country: 'SG' });
+  assert.equal(sgUnitsAfter.data.length, 37);
+  assert.ok(sgUnitsAfter.data.some(u => u.unitCode === 'SGD-Unit'));
 
-  const delAuUnit = context.taxDeleteMasterCatalogRow('units_of_measure', 'AUD-Unit', adminToken, 'AU');
-  assert.equal(delAuUnit.success, true);
-  assert.equal(context.taxGetMasterCatalog('units_of_measure', adminToken, { country: 'AU' }).data.length, 36);
+  const delSgUnit = context.taxDeleteMasterCatalogRow('units_of_measure', 'SGD-Unit', adminToken, 'SG');
+  assert.equal(delSgUnit.success, true);
+  assert.equal(context.taxGetMasterCatalog('units_of_measure', adminToken, { country: 'SG' }).data.length, 36);
 
   // Cloud HTTP Server tenant creation check for US location
   const storage = new MemoryStorageDriver();
   const srv = await startCloudServer({ port: 0, listenHost: '127.0.0.1', storage });
   const baseUrl = srv.url;
   try {
-    const usRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
+    const gbRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02' },
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02' },
       body: JSON.stringify({
         webId: 'WEB-1111222233330099',
         openingMode: 'zero',
         company: {
-          country: 'US',
-          companyName: 'Global US LLC',
-          email: 'tax@globalus.example',
+          country: 'GB',
+          companyName: 'Global UK Ltd',
+          email: 'tax@globaluk.example',
           accStandard: '',
           vatRate: '',
           fiscalYear: 2026
         },
-        branch: { storeName: 'NY HQ', deptCode: 'NY01', warehouseCode: 'WH-NY' },
-        admin: { username: 'usadmin', password: 'UsPassword123!' }
+        branch: { storeName: 'London HQ', deptCode: 'LON01', warehouseCode: 'WH-LON' },
+        admin: { username: 'gbadmin', password: 'GbPassword123!' }
       })
     });
-    const usCreated = await usRes.json();
-    assert.equal(usRes.status, 201, usCreated.message);
+    const gbCreated = await gbRes.json();
+    assert.equal(gbRes.status, 201, gbCreated.message);
 
-    const usLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
+    const gbLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02' },
-      body: JSON.stringify({ args: ['usadmin', 'UsPassword123!', 'WEB-1111222233330099', usCreated.tenantCode] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02' },
+      body: JSON.stringify({ args: ['gbadmin', 'GbPassword123!', 'WEB-1111222233330099', gbCreated.tenantCode] })
     });
-    const usToken = (await usLoginRes.json()).data.purchaseSession;
+    const gbToken = (await gbLoginRes.json()).data.purchaseSession;
 
-    const usBracketsRes = await fetch(`${baseUrl}/api/rpc/taxGetIncomeTaxBrackets`, {
+    const gbBracketsRes = await fetch(`${baseUrl}/api/rpc/taxGetIncomeTaxBrackets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02', 'X-Session-Token': usToken },
-      body: JSON.stringify({ args: [usToken, {}] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02', 'X-Session-Token': gbToken },
+      body: JSON.stringify({ args: [gbToken, {}] })
     });
-    const usBrackets = (await usBracketsRes.json()).data;
-    assert.equal(usBrackets.isVietnam, false);
-    assert.equal(usBrackets.pendingConfiguration, true);
-    assert.equal(usBrackets.data.length, 0);
+    const gbBrackets = (await gbBracketsRes.json()).data;
+    assert.equal(gbBrackets.isVietnam, false);
+    assert.equal(gbBrackets.pendingConfiguration, true);
+    assert.equal(gbBrackets.data.length, 0);
 
-    const usExciseRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
+    const gbExciseRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02', 'X-Session-Token': usToken },
-      body: JSON.stringify({ args: ['excise_tax', usToken, {}] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02', 'X-Session-Token': gbToken },
+      body: JSON.stringify({ args: ['excise_tax', gbToken, {}] })
     });
-    const usExcise = (await usExciseRes.json()).data;
-    assert.equal(usExcise.isVietnam, false);
-    assert.equal(usExcise.pendingConfiguration, true);
-    assert.equal(usExcise.data.length, 0);
+    const gbExcise = (await gbExciseRes.json()).data;
+    assert.equal(gbExcise.isVietnam, false);
+    assert.equal(gbExcise.pendingConfiguration, true);
+    assert.equal(gbExcise.data.length, 0);
 
-    const usUnitsRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
+    const gbUnitsRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02', 'X-Session-Token': usToken },
-      body: JSON.stringify({ args: ['units_of_measure', usToken, {}] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02', 'X-Session-Token': gbToken },
+      body: JSON.stringify({ args: ['units_of_measure', gbToken, {}] })
     });
-    const usUnits = (await usUnitsRes.json()).data;
-    assert.equal(usUnits.isVietnam, false);
-    assert.equal(usUnits.data.length, 36);
-    assert.ok(usUnits.data.some(u => u.unitCode === 'pcs'));
-    assert.ok(usUnits.data.some(u => u.unitCode === 'kg'));
+    const gbUnits = (await gbUnitsRes.json()).data;
+    assert.equal(gbUnits.isVietnam, false);
+    assert.equal(gbUnits.data.length, 36);
+    assert.ok(gbUnits.data.some(u => u.unitCode === 'pcs'));
+    assert.ok(gbUnits.data.some(u => u.unitCode === 'kg'));
 
-    const usVouchersRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
+    const gbVouchersRes = await fetch(`${baseUrl}/api/rpc/taxGetMasterCatalog`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-us-02', 'X-Session-Token': usToken },
-      body: JSON.stringify({ args: ['voucher_types', usToken, {}] })
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-gb-02', 'X-Session-Token': gbToken },
+      body: JSON.stringify({ args: ['voucher_types', gbToken, {}] })
     });
-    const usVouchers = (await usVouchersRes.json()).data;
-    assert.equal(usVouchers.isVietnam, false);
-    assert.equal(usVouchers.data.length, 22);
-    assert.ok(usVouchers.data.some(v => v.voucherCode === 'INV'));
+    const gbVouchers = (await gbVouchersRes.json()).data;
+    assert.equal(gbVouchers.isVietnam, false);
+    assert.equal(gbVouchers.data.length, 22);
+    assert.ok(gbVouchers.data.some(v => v.voucherCode === 'INV'));
   } finally {
     await srv.stop();
   }
@@ -843,9 +1013,12 @@ test('Settings UI subtabs support editing Income Tax Brackets and all 6 Master C
   const locEnd = settingsJs.indexOf('window.syncLocationLocalizationBanner = syncLocationLocalizationBanner;', locStart);
   vm.createContext(sandbox);
   vm.runInContext(settingsJs.slice(locStart, locEnd + 'window.syncLocationLocalizationBanner = syncLocationLocalizationBanner;'.length), sandbox);
+  const helperStart = settingsJs.indexOf('function defaultFunctionalCurrencyForCountry(rawCountry)');
+  const helperEnd = settingsJs.indexOf('function populateSettingsFormFromConfig(cfg)', helperStart);
+  vm.runInContext(settingsJs.slice(helperStart, helperEnd), sandbox);
 
-  // Switch to AU -> statutory (Income Tax & Excise) stay empty, while 5 Global ERP operational catalogs show ISO/SI & IFRS defaults
-  sandbox.onGlobalCountryChange('AU');
+  // Switch to GB (unconfigured) -> statutory (Income Tax & Excise) stay empty, while 5 Global ERP operational catalogs show ISO/SI & IFRS defaults
+  sandbox.onGlobalCountryChange('GB');
   sandbox.switchTaxCatalogSubtab('income_tax_brackets');
   assert.match(getEl('incomeTaxBracketsTableBody').innerHTML, /đang để trống Biểu tính thuế thu nhập/i);
   sandbox.switchTaxCatalogSubtab('excise_tax');
@@ -863,7 +1036,7 @@ test('Settings UI subtabs support editing Income Tax Brackets and all 6 Master C
   }
   assert.match(getEl('masterCatalogFilterSelect').innerHTML, /Receipt/);
 
-  // Add bracket on AU via UI helpers
+  // Add bracket on US via UI helpers
   sandbox.switchTaxCatalogSubtab('income_tax_brackets');
   sandbox.openIncomeTaxBracketForm();
   getEl('itbBracketNo').value = '1';
@@ -874,6 +1047,15 @@ test('Settings UI subtabs support editing Income Tax Brackets and all 6 Master C
   getEl('itbTaxRatePercent').value = '16';
   sandbox.saveIncomeTaxBracketFromSettings();
   assert.match(getEl('incomeTaxBracketsTableBody').innerHTML, /16\.00/);
+
+  // Switch to AU -> configured statutory ATO brackets render (5 bậc) while excise_tax remains empty
+  sandbox.onGlobalCountryChange('AU');
+  sandbox.switchTaxCatalogSubtab('income_tax_brackets');
+  assert.equal(getEl('incomeTaxBracketsCountBadge').textContent, '5 bậc');
+  assert.match(getEl('incomeTaxBracketsTableBody').innerHTML, /190,000/);
+  assert.match(getEl('incomeTaxBracketsTableBody').innerHTML, /45\.00/);
+  sandbox.switchTaxCatalogSubtab('excise_tax');
+  assert.match(getEl('masterCatalogTableBody').innerHTML, /đang để trống/i);
 
   // Switch to VN -> edit Bậc 1 and delete Bậc 5, then browse all 6 master catalogs & verify filter resets to VN options
   sandbox.onGlobalCountryChange('VN');

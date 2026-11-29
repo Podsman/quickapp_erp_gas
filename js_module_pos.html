@@ -869,15 +869,15 @@
 
                     // Cập nhật các phần tử giao diện
                     if (document.getElementById('totalAmount')) document.getElementById('totalAmount').innerText = formattedTotalAfterLineDisc;
-                    if (document.getElementById('grandTotal')) document.getElementById('grandTotal').innerText = formattedGrandTotal + ' đ';
-                    if (document.getElementById('posSubtotal')) document.getElementById('posSubtotal').innerText = formattedSubtotalNoVat + ' đ';
-                    if (document.getElementById('posVatTotal')) document.getElementById('posVatTotal').innerText = '+' + formattedVat + ' đ';
+                    if (document.getElementById('grandTotal')) document.getElementById('grandTotal').innerText = formattedGrandTotal;
+                    if (document.getElementById('posSubtotal')) document.getElementById('posSubtotal').innerText = formattedSubtotalNoVat;
+                    if (document.getElementById('posVatTotal')) document.getElementById('posVatTotal').innerText = '+' + formattedVat;
 
                     // Cập nhật thanh tóm tắt nhanh trên đầu bảng
-                    if (document.getElementById('summarySubtotal')) document.getElementById('summarySubtotal').innerText = formattedTotalAfterLineDisc + ' đ';
-                    if (document.getElementById('summaryDiscount')) document.getElementById('summaryDiscount').innerText = '-' + formattedDiscount + ' đ';
-                    if (document.getElementById('summaryVat')) document.getElementById('summaryVat').innerText = '+' + formattedVat + ' đ';
-                    if (document.getElementById('summaryGrandTotal')) document.getElementById('summaryGrandTotal').innerText = formattedGrandTotal + ' đ';
+                    if (document.getElementById('summarySubtotal')) document.getElementById('summarySubtotal').innerText = formattedTotalAfterLineDisc;
+                    if (document.getElementById('summaryDiscount')) document.getElementById('summaryDiscount').innerText = '-' + formattedDiscount;
+                    if (document.getElementById('summaryVat')) document.getElementById('summaryVat').innerText = '+' + formattedVat;
+                    if (document.getElementById('summaryGrandTotal')) document.getElementById('summaryGrandTotal').innerText = formattedGrandTotal;
 
                     if (document.getElementById('posItemCount')) document.getElementById('posItemCount').innerText = tableData ? tableData.length : 0;
                     if (document.getElementById('posTotalQty')) document.getElementById('posTotalQty').innerText = totalQty;
@@ -892,11 +892,11 @@
                     if (discSummary) discSummary.innerText = infoText;
 
                     if (billDiscountAmount > 0) {
-                        if (discDisplay) discDisplay.innerHTML = `<span class="text-red-500 font-bold">-${formattedDiscount} đ</span> <span class="text-slate-400 text-xs">${infoText}</span>`;
-                        if (discDisplaySide) discDisplaySide.innerHTML = `<span class="text-red-500 font-bold">-${formattedDiscount} đ</span>`;
+                        if (discDisplay) discDisplay.innerHTML = `<span class="text-red-500 font-bold">-${formattedDiscount}</span> <span class="text-slate-400 text-xs">${infoText}</span>`;
+                        if (discDisplaySide) discDisplaySide.innerHTML = `<span class="text-red-500 font-bold">-${formattedDiscount}</span>`;
                     } else {
-                        if (discDisplay) discDisplay.innerText = '-0 đ';
-                        if (discDisplaySide) discDisplaySide.innerText = '-0 đ';
+                        if (discDisplay) discDisplay.innerText = '-' + formatCurrency(0);
+                        if (discDisplaySide) discDisplaySide.innerText = '-' + formatCurrency(0);
                     }
 
                     // Cập nhật Mobile nếu có
@@ -972,13 +972,15 @@
                 function openCustomerQuickModal() {
                     openGeneralInfoModal();
                 }
-                // --- FORMAT TIỀN TỆ CHUẨN VIỆT NAM (DẤU CHẤM PHÂN CÁCH) ---
+                // Format money amounts with the company's configured currency.
                 function formatCurrency(n) {
-                    if (n === null || n === undefined) return '0';
-                    let num = typeof n === 'number' ? n : parseFloat(String(n).replace(/,/g, '').replace(/[^\d.-]/g, ''));
-                    if (isNaN(num)) return '0';
-                    // Sử dụng locale 'vi-VN' để có dấu chấm phân cách hàng nghìn (chỉ số, không kèm ký hiệu để tránh trùng lặp)
+                    let num = typeof n === 'number' ? n : parseFloat(String(n == null ? 0 : n).replace(/,/g, '').replace(/[^\d.-]/g, ''));
+                    if (isNaN(num)) num = 0;
+                    if (window.formatERPAmount) return window.formatERPAmount(num);
+                    if (window.ERPCurrency) return window.ERPCurrency.format(num);
                     return new Intl.NumberFormat('vi-VN', {
+                        style: 'currency',
+                        currency: 'VND',
                         maximumFractionDigits: 0
                     }).format(num);
                 }
@@ -1638,17 +1640,22 @@
                             var item = items[i];
                             // Tính giá sau chiết khấu (nếu cần)
                             var price = item.priceWithVat;
-                            // Format giá loại bỏ ký hiệu ₫/đ, chỉ giữ VNĐ
-                            var priceNum = new Intl.NumberFormat('vi-VN').format(price).replace(/[₫đ]/g, '').trim();
+                            // Keep the numeric amount separate from its location-specific currency code.
+                            var priceNum = window.ERPCurrency
+                                ? window.ERPCurrency.formatAmount(price)
+                                : new Intl.NumberFormat('vi-VN').format(price);
+                            var currencyCode = window.ERPCurrency ? window.ERPCurrency.getFunctionalCurrency() : 'VND';
                             var displayPrice = '';
 
                             if (item.unit && item.unit.toLowerCase() === 'g') {
                                 // Tính giá /100g
-                                var price100g = new Intl.NumberFormat('vi-VN').format(price * 100).replace(/[₫đ]/g, '').trim();
-                                displayPrice = price100g + ' VNĐ/100g';
+                                var price100g = window.ERPCurrency
+                                    ? window.ERPCurrency.formatAmount(price * 100)
+                                    : new Intl.NumberFormat('vi-VN').format(price * 100);
+                                displayPrice = price100g + ' ' + currencyCode + '/100g';
                             } else {
                                 // Đơn vị thường (pcs, ...)
-                                displayPrice = priceNum + ' VNĐ';
+                                displayPrice = priceNum + ' ' + currencyCode;
                             }
 
 
@@ -1804,7 +1811,7 @@
                     const custName = document.getElementById('customerNameInput') ? document.getElementById('customerNameInput').value : 'Khách lẻ';
                     const billId = "HD" + Math.floor(Date.now() / 1000).toString().slice(-6);
                     const posComp = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
-                    const posBrandTitle = String(posComp.brandShortName || posComp.companyName || 'xPods ERP Dynamic').toUpperCase();
+                    const posBrandTitle = String(posComp.brandShortName || posComp.companyName || 'XPODS CLOUD ERP 247').toUpperCase();
                     const posStoreAddr = (typeof window.getCurrentUserStoreAddress === 'function' && window.getCurrentUserStoreAddress()) || posComp.address || '';
 
                     // RENDER HTML CHUẨN K80 VÀO DIV
@@ -2140,7 +2147,7 @@
 
 
 // --- PHẦN 3: GỌI LẠI ĐƠN & TẠM HOÃN (RECALL & SUSPEND BILL) ---
-                // --- LOGIC RECALL BILL (GỌI ĐƠN) - ERP DYNAMIC STANDARD ---
+                // --- LOGIC RECALL BILL (GỌI ĐƠN) - XPODS CLOUD ERP 247 STANDARD ---
                 function posRecallTr_(key, fallback, params) {
                     try {
                         if (typeof i18n !== 'undefined' && i18n && typeof i18n.t === 'function') {
@@ -2202,7 +2209,7 @@
                     renderRecallTable(filtered, true);
                 }
 
-                // 1. Hàm Mở Modal (ERP Dynamic Commercial Table)
+                // 1. Hàm Mở Modal (XPODS CLOUD ERP 247 Commercial Table)
                 function openRecallModal() {
                     closeRecallModal();
 
@@ -2425,7 +2432,11 @@
                             ? `<div class="text-[13px] font-bold text-slate-900 leading-snug">${escapeRecallHtml(customerRaw)}</div>`
                             : `<div class="text-[13px] font-medium text-slate-400 italic leading-snug">${escapeRecallHtml(posRecallTr_('pos_ui_recall_walkin', 'Khách lẻ'))}</div>`;
                         const rawTotal = String(item.total == null ? '0' : item.total).trim();
-                        const totalDisplay = /[đ₫]$/i.test(rawTotal) ? rawTotal : `${rawTotal} đ`;
+                        const totalDisplay = /[đ₫]$/i.test(rawTotal)
+                            ? rawTotal
+                            : (window.formatERPAmount
+                                ? window.formatERPAmount(Number(rawTotal) || 0)
+                                : `${rawTotal} đ`);
 
                         const lblTime = escapeRecallHtml(posRecallTr_('pos.recall.time', 'Thời gian'));
                         const lblStore = escapeRecallHtml(posRecallTr_('pos_ui_store_col', 'Cửa hàng'));

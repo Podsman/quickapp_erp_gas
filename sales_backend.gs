@@ -141,6 +141,10 @@ function setupSalesBackend(token) {
  */
 function salesGetCustomers(token) {
   try {
+    if (typeof purchaseRequireActor_ !== 'function') {
+      throw new Error('AUTH_UNAVAILABLE: Không thể xác minh phiên đăng nhập.');
+    }
+    purchaseRequireActor_(token);
     var spreadsheet = getSalesSpreadsheet_();
     var pSheet = spreadsheet.getSheetByName(typeof PARTNER_SHEET !== 'undefined' ? PARTNER_SHEET : 'Partners');
     var customers = [];
@@ -162,6 +166,7 @@ function salesGetCustomers(token) {
       if (bIdx === -1) bIdx = headers.indexOf('City');
       var cpIdx = headers.indexOf('ContactPerson');
       var limIdx = headers.indexOf('CreditLimit');
+      var groupIdx = headers.indexOf('PartnerGroup');
 
       if (cIdx !== -1 && nIdx !== -1) {
         var rows = pSheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
@@ -183,9 +188,9 @@ function salesGetCustomers(token) {
                 address: aIdx !== -1 ? String(r[aIdx] || '') : '',
                 phone: pIdx !== -1 ? String(r[pIdx] || '') : '',
                 email: eIdx !== -1 ? String(r[eIdx] || '') : '',
+                partnerGroup: groupIdx !== -1 ? String(r[groupIdx] || '') : '',
                 contact: cpIdx !== -1 && r[cpIdx] ? String(r[cpIdx]) : ((pIdx !== -1 ? String(r[pIdx] || '') : '') + (eIdx !== -1 && r[eIdx] ? ' • ' + String(r[eIdx]) : '')),
                 branch: bIdx !== -1 ? String(r[bIdx] || 'Hà Nội') : 'Hà Nội',
-                tier: 'GOLD',
                 creditLimit: limIdx !== -1 && Number(r[limIdx]) ? Number(r[limIdx]) : 150000000,
                 debt: 0
               });
@@ -228,6 +233,7 @@ function salesGetCustomers(token) {
 
     return salesResult_(true, 'OK', 'Tải danh sách khách hàng thành công.', customers);
   } catch (e) {
+    if (e && e.success === false) return e;
     return salesResult_(false, 'ERROR', 'Lỗi tải khách hàng: ' + e.message, []);
   }
 }

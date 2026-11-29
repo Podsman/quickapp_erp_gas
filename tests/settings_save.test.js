@@ -330,3 +330,24 @@ test('POS PIN settings save reads the PIN field shown in the settings form', () 
     assert.equal(saved.get('rpos_manager_pin'), '1234');
     assert.equal(sandbox.window.POS_SECURITY_PIN, '1234');
 });
+
+test('all js_*.html partial scripts compile cleanly without syntax or spaced-tag formatter corruption', () => {
+    const jsHtmlFiles = fs.readdirSync(root).filter(file => /^js_.*\.html$/i.test(file));
+    assert.ok(jsHtmlFiles.includes('js_module_settings.html'));
+
+    for (const file of jsHtmlFiles) {
+        const html = fs.readFileSync(path.join(root, file), 'utf8');
+        const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+        assert.ok(scriptMatches.length > 0, `${file} should contain at least one <script> block`);
+        scriptMatches.forEach((match, index) => {
+            assert.doesNotThrow(
+                () => new vm.Script(match[1], { filename: `${file}#script${index + 1}` }),
+                `${file} script block #${index + 1} must compile without SyntaxError`
+            );
+        });
+    }
+
+    const settingsSource = fs.readFileSync(path.join(root, 'js_module_settings.html'), 'utf8');
+    assert.equal(/<\/div\s+>/i.test(settingsSource), false, 'js_module_settings.html must not contain spaced </div > tags');
+    assert.equal(/<\s+div\b/i.test(settingsSource), false, 'js_module_settings.html must not contain spaced < div tags');
+});
