@@ -714,7 +714,7 @@
             syncLocationLocalizationBanner(resolvedCountry);
         }
         if (typeof loadTaxLocalizationTables === 'function') {
-            loadTaxLocalizationTables(resolvedCountry);
+            loadTaxLocalizationTables(resolvedCountry, cfg.vatRate);
         }
 
         // 7. CSDL Online
@@ -9725,7 +9725,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
         return merged;
     }
 
-    function syncLocationLocalizationBanner(rawCountry) {
+    function syncLocationLocalizationBanner(rawCountry, savedVatRate) {
         const country = normalizeClientCountryCode(rawCountry);
         const schema = getClientCountrySchema(country);
         const isConfigured = schema.status === 'READY';
@@ -9746,7 +9746,10 @@ Bạn có chắc chắn muốn cập nhật không?`),
                 : 'p-3.5 rounded-2xl border border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
         }
         if (policyTitle) policyTitle.textContent = schema.policyTitle || `Địa điểm ${country}`;
-        if (policyDesc) policyDesc.textContent = schema.policyDescription || '';
+        if (policyDesc) {
+            const rates = schema.invoiceProfile?.rates.map(([, rate, name]) => `${name} ${rate}%`) || [];
+            policyDesc.textContent = [schema.policyDescription, rates.join(' · ')].filter(Boolean).join(' ');
+        }
         if (badge) {
             badge.textContent = schema.badgeLabel || `${country} • XPODS CLOUD ERP 247`;
             badge.className = isConfigured
@@ -9770,6 +9773,29 @@ Bạn có chắc chắn muốn cập nhật không?`),
         if (lblForm && schema.einvoiceFormLabel) lblForm.textContent = schema.einvoiceFormLabel;
         const lblSer = document.getElementById('lblVatInvoiceSeries');
         if (lblSer && schema.einvoiceSeriesLabel) lblSer.textContent = schema.einvoiceSeriesLabel;
+        const rateSelect = document.getElementById('cfgAccVatDefaultRate');
+        const rateLabel = document.getElementById('lblAccVatDefaultRate');
+        if (rateSelect && rateLabel) {
+            if (rateSelect.originalOptions === undefined) {
+                rateSelect.originalOptions = rateSelect.innerHTML;
+                rateLabel.originalLabel = rateLabel.textContent;
+            }
+            const selected = savedVatRate === undefined ? rateSelect.value : String(savedVatRate);
+            const profile = schema.invoiceProfile;
+            if (profile) {
+                const rates = ['CA', 'OTHER'].includes(country) ? [] : [...new Set(profile.rates
+                    .filter(([suffix, , , , effectiveTo]) => suffix !== 'EXEMPT' && !effectiveTo)
+                    .map(([, rate]) => rate))];
+                rateSelect.innerHTML = '<option value="">Theo mã thuế của giao dịch</option>' +
+                    rates.filter(rate => /^\d+(?:\.\d+)?$/.test(rate)).map(rate => `<option value="${rate}">${rate}%</option>`).join('');
+                rateSelect.value = rates.includes(selected) ? selected : '';
+                rateLabel.textContent = schema.vatRateLabel;
+            } else if (rateSelect.innerHTML !== rateSelect.originalOptions) {
+                rateSelect.innerHTML = rateSelect.originalOptions;
+                rateSelect.value = selected;
+                rateLabel.textContent = rateLabel.originalLabel;
+            }
+        }
         const lblSubItem = document.getElementById('lblNewTaxSubItem');
         if (lblSubItem && schema.taxSchedule && schema.taxSchedule.subItemLabel) lblSubItem.textContent = schema.taxSchedule.subItemLabel;
         const subItemInp = document.getElementById('newTaxSubItemCode');
@@ -9848,14 +9874,14 @@ Bạn có chắc chắn muốn cập nhật không?`),
         }
     }
 
-    function loadTaxLocalizationTables(rawCountry) {
+    function loadTaxLocalizationTables(rawCountry, savedVatRate) {
         const country = normalizeClientCountryCode(rawCountry || document.getElementById('cfgGlobalCountry')?.value || 'VN');
         taxLocalizationState.country = country;
         taxLocalizationState.rateSync = null;
         if (typeof configureClientCurrencyForCountry === 'function') configureClientCurrencyForCountry(country);
         const schema = getClientCountrySchema(country);
         const previews = schema.previews || {};
-        syncLocationLocalizationBanner(country);
+        syncLocationLocalizationBanner(country, savedVatRate);
 
         const getCatalogPreviewForCountry = key => {
             const map = previews.masterCatalogs || (country === 'VN' ? CLIENT_VN_MASTER_CATALOGS_PREVIEW : CLIENT_GLOBAL_MASTER_CATALOGS_PREVIEW);
@@ -9911,7 +9937,8 @@ Bạn có chắc chắn muốn cập nhật không?`),
         const done = () => {
             pending--;
             if (pending <= 0) {
-                syncLocationLocalizationBanner(country);
+                if (taxLocalizationState.country !== country) return;
+                syncLocationLocalizationBanner(country, savedVatRate);
                 renderTaxScheduleTable(true);
                 renderChartOfAccountsTable(true);
                 renderCurrencyCatalogTable();

@@ -1843,12 +1843,12 @@
                   <option value="IT">Italy (IT) — IVA 22%/10%, FatturaPA EN 16931 &amp; RT SDI</option>
                   <option value="ES">Spain (ES) — IVA 21%/10%, Facturae &amp; Veri*factu POS</option>
                   <option value="NL">Netherlands (NL) — BTW 21%/9% &amp; Peppol BIS 3.0</option>
-                  <option value="GB">United Kingdom (GB) — Để trống chờ cấu hình theo quốc gia</option>
-                  <option value="SG">Singapore (SG) — Để trống chờ cấu hình theo quốc gia</option>
-                  <option value="JP">Japan (JP) — Để trống chờ cấu hình theo quốc gia</option>
-                  <option value="RU">Russia (RU) — Để trống chờ cấu hình theo quốc gia</option>
-                  <option value="CA">Canada (CA) — Để trống chờ cấu hình theo quốc gia</option>
-                  <option value="OTHER">Quốc gia khác / XPODS Global ERP (OTHER) — Để trống chờ cấu hình</option>
+                  <option value="GB">United Kingdom (GB)</option>
+                  <option value="SG">Singapore (SG)</option>
+                  <option value="JP">Japan (JP)</option>
+                  <option value="RU">Russia (RU)</option>
+                  <option value="CA">Canada (CA)</option>
+                  <option value="OTHER">Quốc gia khác / XPODS Global ERP (OTHER)</option>
                 </select>
                 <div class="notes-block" id="cLocationTaxSummary" style="margin-top: 8px; padding: 10px 12px; font-size: 12px;">
                   <strong>Chuẩn Việt Nam (VN):</strong> Tự động áp dụng Biểu thuế TNCN 5 bậc, Thuế TTĐB, Hệ thống tài khoản 137+ TK (133, 33311, 3334, 3335, 33381, 33382, 3339, 338x, 821...), Tiểu mục NSNN (TT 324/TT 80), VAT (KCT/0%/5%/8%/10%), Đơn vị tính, Chứng từ, Khoản mục chi phí, Loại TSCĐ, Mã mục thu chi và Danh sách loại tiền.
@@ -1922,6 +1922,7 @@
                   <option value="Europe/London">Europe/London (Anh, UTC+0/+1)</option>
                   <option value="America/New_York">America/New_York (Mỹ - Eastern, UTC-5/-4)</option>
                   <option value="America/Los_Angeles">America/Los_Angeles (Mỹ - Pacific, UTC-8/-7)</option>
+                  <option value="America/Toronto">America/Toronto (Canada, UTC-5/-4)</option>
                   <option value="Asia/Singapore">Asia/Singapore (Singapore, UTC+8)</option>
                   <option value="Asia/Tokyo">Asia/Tokyo (Nhật Bản, UTC+9)</option>
                   <option value="UTC">UTC (Giờ quốc tế, UTC+0)</option>
@@ -2233,6 +2234,7 @@
     </div>
   </div>
 
+  <script src="/onboarding-invoice-presets.js"></script>
   <script>
     const DEFAULT_BRAND_NAME = 'XPODS CLOUD ERP 247';
     const DEFAULT_BRAND_LOGO = 'assets/podsman-logo.svg';
@@ -2618,14 +2620,18 @@
       const code = String(schema.countryCode).trim().toUpperCase();
       ONBOARDING_COUNTRY_SCHEMAS[code] = schema;
       const sel = $('cCountry');
-      if (sel && !Array.from(sel.options).some(o => o.value === code)) {
-        const opt = document.createElement('option');
-        opt.value = code;
+      if (sel) {
+        let opt = Array.from(sel.options).find(o => o.value === code);
+        if (!opt) {
+          opt = document.createElement('option');
+          opt.value = code;
+          sel.appendChild(opt);
+        }
         opt.textContent = (schema.onboardingSchema && schema.onboardingSchema.selectLabel) || schema.name || code;
-        sel.appendChild(opt);
       }
     }
     window.registerOnboardingCountrySchema = registerOnboardingCountrySchema;
+    (window.onboardingInvoicePresets || []).forEach(registerOnboardingCountrySchema);
 
     function renderDynamicStatutoryFields(schema) {
       const box = $('countryStatutoryConfigBox');
@@ -2682,11 +2688,12 @@
       const defaults = (schema && schema.defaults) || {};
       const st = state.statutoryProfile[schema.countryCode] || {};
       const isAuNotRegistered = schema.countryCode === 'AU' && String(st.isGstRegistered) === 'false';
+      const isLocalNotRegistered = schema.invoiceProfile && st.isTaxRegistered !== 'true';
       const options = isAuNotRegistered
         ? [{ value: '0', label: '0% (Chưa đăng ký GST — Regular Invoice)' }]
-        : (onb.taxRateOptions || []);
+        : (isLocalNotRegistered ? [{ value: '', label: 'Chưa đăng ký thuế' }] : (onb.taxRateOptions || []));
       vatEl.innerHTML = options.map(o => `<option value="${escapeOnboardingAttr(o.value)}">${escapeOnboardingAttr(o.label)}</option>`).join('');
-      vatEl.value = isAuNotRegistered ? '0' : String(defaults.defaultTaxRate !== undefined ? defaults.defaultTaxRate : '');
+      vatEl.value = isAuNotRegistered ? '0' : String(isLocalNotRegistered ? '' : (defaults.defaultTaxRate ?? ''));
     }
 
     function syncOnboardingLocationUi(rawCountry) {
@@ -2710,6 +2717,7 @@
       }
 
       syncVatRateFromStatutoryState(schema);
+      if ($('cTimezone') && schema.invoiceProfile) $('cTimezone').value = defaults.defaultTimeZone;
 
       const vatProvEl = $('iVatProvider');
       if (vatProvEl) {
@@ -3548,6 +3556,15 @@
           if (abnInput && !isValidAuAbnClient(abnInput)) {
             return setStatus('err', 'Mã số ABN Úc không hợp lệ (cần đúng 11 chữ số vượt qua checksum ATO).');
           }
+        }
+        const schema = getOnboardingCountrySchema(state.country);
+        if (schema.invoiceProfile && schema.invoiceProfile.pattern) {
+          const taxId = $('cTaxCode').value.trim().toUpperCase();
+          const registered = state.statutoryProfile[state.country]?.isTaxRegistered === 'true';
+          if ((registered || taxId) && !new RegExp(schema.invoiceProfile.pattern).test(taxId)) {
+            return setStatus('err', schema.onboardingSchema.taxIdField.errorMessage);
+          }
+          $('cTaxCode').value = taxId;
         }
         state.step = 3;
         return renderPanels();

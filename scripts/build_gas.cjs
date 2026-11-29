@@ -279,7 +279,7 @@ async function processHtmlFile(src, filename) {
       out += `<style${attrs}>${minifyCss(body)}</style>`;
     } else if (/src\s*=/i.test(attrs)) {
       out += match[0];
-    } else if (/application\/json/i.test(attrs)) {
+    } else if (/application\/(?:ld\+)?json/i.test(attrs)) {
       out += `<script${attrs}>${body.trim() ? JSON.stringify(JSON.parse(body)) : ''}</script>`;
     } else if (body.trim()) {
       const minJs = await minifyJs(body, { isGas: false });

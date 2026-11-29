@@ -128,7 +128,7 @@ function generateGenericEInvoiceXml({ countryCode, standardCode, invoice, entity
   };
 }
 
-function evaluateGenericCountryInvoice(evalInput, taxCodes = []) {
+function evaluateGenericCountryInvoice(evalInput, taxCodes = [], invoiceProfile = null) {
   const errors = [];
   const warnings = [];
   const codeMap = new Map(taxCodes.map(tc => [String(tc.code || '').toUpperCase(), tc]));
@@ -137,7 +137,10 @@ function evaluateGenericCountryInvoice(evalInput, taxCodes = []) {
     errors.push('Hóa đơn phải có ít nhất 1 dòng hàng hóa/dịch vụ.');
   }
 
-  let docCategory = String(evalInput.requestedCategory || 'TAX_INVOICE').trim().toUpperCase();
+  const sellerRegistered = evalInput.direction === 'AR'
+    ? evalInput.entityTaxProfile?.isGstRegistered === true
+    : evalInput.seller?.isGstRegistered === true;
+  let docCategory = String(evalInput.requestedCategory || (invoiceProfile && !sellerRegistered ? 'REGULAR_INVOICE' : 'TAX_INVOICE')).trim().toUpperCase();
   let docTypeCode = '380';
   if (docCategory === 'ADJUSTMENT_NOTE' || docCategory === 'CREDIT_NOTE' || docCategory === 'DEBIT_NOTE') {
     docTypeCode = String(evalInput.adjustmentDirection || '').toUpperCase() === 'DEBIT' || docCategory === 'DEBIT_NOTE' ? '383' : '381';
@@ -153,20 +156,55 @@ function evaluateGenericCountryInvoice(evalInput, taxCodes = []) {
 
   let subtotalExclTax = 0;
   let totalTaxAmount = 0;
+  const yenTaxBases = new Map();
+  const roundTaxByRate = invoiceProfile?.standard === 'JP_INVOICE_PROFILE' && evalInput.currency === 'JPY';
+  const taxPoint = evalInput.taxPointDate || evalInput.issueDate;
+  if (invoiceProfile && !/^\d{4}-\d{2}-\d{2}$/.test(taxPoint)) {
+    errors.push('Ngày tính thuế phải có định dạng YYYY-MM-DD.');
+  }
+  if (invoiceProfile && evalInput.direction === 'AR' && docCategory === 'TAX_INVOICE' && !sellerRegistered) {
+    errors.push('Cần đăng ký thuế trước khi lập hóa đơn thuế.');
+  }
+  if (invoiceProfile?.standard === 'OTHER_INVOICE_PROFILE' && !evalInput.configuredJurisdiction) {
+    errors.push('Cần khai báo khu vực thuế, chuẩn hóa đơn và căn cứ pháp lý địa phương.');
+  }
   const computedLines = rawLines.map((line, idx) => {
     const qty = Number(line.quantity || 0);
     const price = Number(line.unitPriceExclTax || 0);
     const discount = Number(line.discountExclTax || 0);
-    if (qty <= 0 || price < 0) {
+    if (qty <= 0 || price < 0 || (invoiceProfile && (![qty, price, discount].every(Number.isFinite) || discount < 0 || discount > qty * price))) {
       errors.push(`Dòng ${idx + 1}: Số lượng phải > 0 và đơn giá không âm.`);
     }
     const codeKey = String(line.taxCode || '').trim().toUpperCase();
     const matched = codeMap.get(codeKey);
-    const rate = line.taxRate !== undefined && line.taxRate !== null
+    const rate = !invoiceProfile && line.taxRate !== undefined && line.taxRate !== null
       ? Number(line.taxRate)
       : (matched ? Number(matched.rate || 0) : 0);
+    if (invoiceProfile) {
+      if (!matched) {
+        errors.push(`Dòng ${idx + 1}: Chọn mã thuế đã cấu hình cho giao dịch.`);
+      }
+      if (line.taxRate !== undefined && line.taxRate !== rate) {
+        errors.push(`Dòng ${idx + 1}: Thuế suất phải khớp với mã thuế đã chọn.`);
+      }
+      const rule = invoiceProfile.rates.find(([suffix]) => codeKey === `${evalInput.entityCountryCode}_${suffix}`);
+      if (rule && ((rule[3] && taxPoint < rule[3]) || (rule[4] && taxPoint > rule[4]))) {
+        errors.push(`Dòng ${idx + 1}: Mã thuế chưa có hiệu lực hoặc đã hết hiệu lực tại ngày tính thuế.`);
+      }
+      if (evalInput.direction === 'AR' && rate > 0 && !sellerRegistered) {
+        errors.push(`Dòng ${idx + 1}: Bên bán chưa đăng ký thuế.`);
+      }
+    }
     const lineSubtotal = roundMoney((qty * price) - discount);
-    const lineTax = roundMoney(lineSubtotal * rate);
+    let lineTax = roundMoney(lineSubtotal * rate);
+    if (roundTaxByRate) {
+      if (!Number.isInteger(lineSubtotal)) errors.push(`Dòng ${idx + 1}: Thành tiền trước thuế phải là số nguyên JPY.`);
+      const previousBase = yenTaxBases.get(rate) || 0;
+      const nextBase = previousBase + lineSubtotal;
+      const rateBasisPoints = Math.round(rate * 10000);
+      lineTax = Math.floor(nextBase * rateBasisPoints / 10000) - Math.floor(previousBase * rateBasisPoints / 10000);
+      yenTaxBases.set(rate, nextBase);
+    }
     const lineTotal = roundMoney(lineSubtotal + lineTax);
     subtotalExclTax = roundMoney(subtotalExclTax + lineSubtotal);
     totalTaxAmount = roundMoney(totalTaxAmount + lineTax);
@@ -445,7 +483,8 @@ function createCountryErpStore(storage) {
   async function validateTaxId(rawCountryCode, rawTaxId) {
     const code = normalizeCountryCode(rawCountryCode || 'VN');
     const schema = await getCountrySchema(code);
-    const input = String(rawTaxId || '').trim();
+    let input = String(rawTaxId || '').trim();
+    if (schema.invoiceProfile?.pattern) input = input.toUpperCase();
     if (code === 'AU') {
       const digits = normalizeAustralianABN(input);
       const valid = isValidAustralianABN(digits);
@@ -516,7 +555,9 @@ function createCountryErpStore(storage) {
       ? { ...company.statutoryProfile }
       : {};
 
+    const invoiceProfile = schema.invoiceProfile?.standard === schema.einvoiceStandard ? schema.invoiceProfile : null;
     let cleanTaxId = String(company.taxCode || company.taxId || '').trim();
+    if (invoiceProfile?.pattern) cleanTaxId = cleanTaxId.toUpperCase();
     if (code === 'AU') {
       cleanTaxId = normalizeAustralianABN(cleanTaxId);
       if (cleanTaxId && !isValidAustralianABN(cleanTaxId)) {
@@ -538,7 +579,12 @@ function createCountryErpStore(storage) {
       ? (company.isGstRegistered === true || String(company.isGstRegistered).toLowerCase() === 'true')
       : (statutoryProfile.isTaxRegistered !== undefined
           ? (statutoryProfile.isTaxRegistered === true || String(statutoryProfile.isTaxRegistered).toLowerCase() === 'true')
-          : schema.status === 'READY');
+          : schema.status === 'READY' && !invoiceProfile);
+
+    if (invoiceProfile?.pattern && (isTaxRegistered || cleanTaxId) &&
+        !new RegExp(invoiceProfile.pattern).test(cleanTaxId)) {
+      throw createCountryHttpError(400, 'INVALID_TAX_ID', schema.onboardingSchema.taxIdField.errorMessage);
+    }
 
     const rawBasis = String(company.accountingBasis || statutoryProfile.accountingBasis || 'ACCRUAL').trim().toUpperCase();
     const accountingBasis = rawBasis === 'CASH' ? 'CASH' : 'ACCRUAL';
@@ -564,7 +610,8 @@ function createCountryErpStore(storage) {
     const fiscalYearStartMonth = Number(company.fiscalYearStartMonth || defaults.fiscalYearStartMonth || 1);
     const accStandard = String(company.accStandard || defaults.accountingStandard || '').trim();
     const einvoiceStandard = String(schema.einvoiceStandard || defaults.einvoiceStandard || '').trim();
-    const einvoiceProvider = String(company.peppolApProvider || company.einvoiceProvider || defaults.einvoiceProvider || '').trim() || null;
+    const provider = String(company.peppolApProvider || company.einvoiceProvider || defaults.einvoiceProvider || '').trim();
+    const einvoiceProvider = provider && provider !== 'NONE' ? provider : null;
     const peppolParticipantId = String(
       company.peppolParticipantId ||
       statutoryProfile.peppolParticipantId ||
@@ -1065,6 +1112,8 @@ function createCountryErpStore(storage) {
     const bundle = requireBundleOrThrow(await getEntityBundle(erpTenantId, expectedCountry), expectedCountry);
     const entityId = bundle.legalEntity.id;
     const cCode = bundle.legalEntity.countryCode;
+    const profile = bundle.countrySchema?.invoiceProfile;
+    const localProfile = profile?.standard === bundle.legalEntity.einvoiceStandard ? profile : null;
 
     let nextTaxId = patch.taxId !== undefined ? String(patch.taxId || '').trim() : bundle.legalEntity.taxId;
     if (cCode === 'AU' && nextTaxId) {
@@ -1074,9 +1123,22 @@ function createCountryErpStore(storage) {
       }
     }
 
-    const nextRegistered = patch.isGstRegistered !== undefined
-      ? Boolean(patch.isGstRegistered)
-      : (patch.isTaxRegistered !== undefined ? Boolean(patch.isTaxRegistered) : bundle.taxProfile.isTaxRegistered);
+    const requestedRegistration = patch.isGstRegistered ?? patch.isTaxRegistered;
+    const nextRegistered = requestedRegistration === undefined
+      ? bundle.taxProfile.isTaxRegistered
+      : (localProfile ? String(requestedRegistration).toLowerCase() === 'true' : Boolean(requestedRegistration));
+    if (localProfile?.pattern) {
+      nextTaxId = String(nextTaxId || '').toUpperCase();
+      if ((nextRegistered || nextTaxId) && !new RegExp(localProfile.pattern).test(nextTaxId)) {
+        throw createCountryHttpError(400, 'INVALID_TAX_ID', bundle.countrySchema.onboardingSchema.taxIdField.errorMessage);
+      }
+    }
+    const nextConfig = { ...bundle.taxProfile.countrySpecificConfig };
+    for (const [key] of localProfile?.fields || []) {
+      if (Object.hasOwn(patch.statutoryProfile || {}, key)) {
+        nextConfig[key] = String(patch.statutoryProfile[key] ?? '').trim().slice(0, 480);
+      }
+    }
     const nextBasis = patch.accountingBasis
       ? (String(patch.accountingBasis).toUpperCase() === 'CASH' ? 'CASH' : 'ACCRUAL')
       : bundle.taxProfile.accountingBasis;
@@ -1110,9 +1172,10 @@ function createCountryErpStore(storage) {
              reporting_frequency = $4,
              bas_method = $5,
              return_method = $5,
+             country_specific_config = COALESCE($6::jsonb, country_specific_config),
              updated_at = NOW()
          WHERE entity_id = $1`,
-        [entityId, nextRegistered, nextBasis, nextFreq, nextMethod]
+        [entityId, nextRegistered, nextBasis, nextFreq, nextMethod, localProfile ? JSON.stringify(nextConfig) : null]
       );
       await appendAuditLogSql(
         entityId,
@@ -1121,7 +1184,8 @@ function createCountryErpStore(storage) {
         'STATUS_CHANGE',
         SYSTEM_ACTOR_ID,
         bundle.taxProfile,
-        { taxId: nextTaxId, isTaxRegistered: nextRegistered, accountingBasis: nextBasis, reportingFrequency: nextFreq, returnMethod: nextMethod }
+        { taxId: nextTaxId, isTaxRegistered: nextRegistered, accountingBasis: nextBasis, reportingFrequency: nextFreq, returnMethod: nextMethod,
+          countrySpecificConfig: nextConfig }
       );
       return getEntityBundle(erpTenantId, expectedCountry);
     }
@@ -1143,6 +1207,7 @@ function createCountryErpStore(storage) {
     bundle.taxProfile.reportingFrequency = nextFreq;
     bundle.taxProfile.basMethod = nextMethod;
     bundle.taxProfile.returnMethod = nextMethod;
+    if (localProfile) bundle.taxProfile.countrySpecificConfig = nextConfig;
     bundle.taxProfile.updatedAt = new Date().toISOString();
     appendAuditLogMemory(
       bucket,
@@ -1383,6 +1448,7 @@ function createCountryErpStore(storage) {
     const taxCodeByCode = new Map(bundle.taxCodes.map(tc => [String(tc.code).toUpperCase(), tc]));
     const fallbackTaxCode = bundle.taxCodes[0] || null;
     const isAu = entity.countryCode === 'AU';
+    const localProfile = schema.invoiceProfile?.standard === entity.einvoiceStandard ? schema.invoiceProfile : null;
 
     const entityParty = {
       legalName: entity.legalName,
@@ -1429,8 +1495,12 @@ function createCountryErpStore(storage) {
     const buyer = rawPayload.buyer || (direction === 'AR' ? contactParty : entityParty);
 
     const lines = (Array.isArray(rawPayload.lines) ? rawPayload.lines : []).map((l, idx) => {
-      const code = String(l.taxCode || (isAu ? 'GST' : (fallbackTaxCode ? fallbackTaxCode.code : ''))).trim().toUpperCase();
-      const tc = taxCodeByCode.get(code) || (isAu ? taxCodeByCode.get('GST') : null) || fallbackTaxCode;
+      const sellerRegistered = direction === 'AR' ? taxProfile.isTaxRegistered : seller.isGstRegistered;
+      const defaultCode = localProfile
+        ? (sellerRegistered ? '' : `${entity.countryCode}_OUTSIDE`)
+        : (isAu ? 'GST' : fallbackTaxCode?.code);
+      const code = String(l.taxCode || defaultCode || '').trim().toUpperCase();
+      const tc = taxCodeByCode.get(code) || (localProfile ? null : ((isAu ? taxCodeByCode.get('GST') : null) || fallbackTaxCode));
       return {
         lineNumber: Number(l.lineNumber || idx + 1),
         itemCode: l.itemCode || '',
@@ -1441,7 +1511,7 @@ function createCountryErpStore(storage) {
         stateTaxRate: l.stateTaxRate,
         localTaxRate: l.localTaxRate,
         description: l.description || 'Goods/Services',
-        quantity: Number(l.quantity || 1),
+        quantity: Number(localProfile ? (l.quantity ?? 1) : (l.quantity || 1)),
         unitCode: l.unitCode || 'EA',
         unitPriceExclTax: Number(l.unitPriceExclTax || 0),
         discountExclTax: Number(l.discountExclTax || 0),
@@ -1466,6 +1536,9 @@ function createCountryErpStore(storage) {
         referenceInvoiceNumber: rawPayload.referenceInvoiceNumber,
         adjustmentReason: rawPayload.adjustmentReason,
         issueDate: rawPayload.issueDate || new Date().toISOString().slice(0, 10),
+        taxPointDate: rawPayload.taxPointDate,
+        configuredJurisdiction: Boolean(taxProfile.countrySpecificConfig?.taxJurisdiction &&
+          taxProfile.countrySpecificConfig?.localInvoiceStandard && taxProfile.countrySpecificConfig?.localLegalBasis),
         dueDate: rawPayload.dueDate || null,
         currency: String(rawPayload.currency || entity.baseCurrency || (isAu ? 'AUD' : 'USD')).toUpperCase(),
         fxRate: rawPayload.fxRate !== undefined ? Number(rawPayload.fxRate) : 1,
@@ -1542,7 +1615,9 @@ function createCountryErpStore(storage) {
       res.isValid = res.valid;
       return res;
     }
-    return evaluateGenericCountryInvoice(evalInput, bundle.taxCodes);
+    const profile = bundle.countrySchema?.invoiceProfile;
+    return evaluateGenericCountryInvoice(evalInput, bundle.taxCodes,
+      profile?.standard === bundle.legalEntity.einvoiceStandard ? profile : null);
   }
 
   async function evaluateInvoice(erpTenantId, payload = {}, expectedCountry = '') {
@@ -1910,6 +1985,11 @@ function createCountryErpStore(storage) {
     }
 
     const cCode = bundle.legalEntity.countryCode;
+    const profile = bundle.countrySchema?.invoiceProfile;
+    if (profile && profile.standard === bundle.legalEntity.einvoiceStandard) {
+      throw createCountryHttpError(422, 'LOCAL_EINVOICE_ADAPTER_REQUIRED',
+        'Hồ sơ này cần bộ xuất hóa đơn điện tử theo chuẩn địa phương.');
+    }
     let referenceInvoiceNumber = invoice.referenceInvoiceNumber || '';
     if (invoice.referenceInvoiceId && !referenceInvoiceNumber) {
       const ref = await getInvoiceById(erpTenantId, invoice.referenceInvoiceId, expectedCountry);

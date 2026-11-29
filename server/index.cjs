@@ -261,7 +261,7 @@ function normalizeOnboardingPayload(body = {}) {
       : (isVietnam ? 'DD/MM/YYYY' : 'YYYY-MM-DD'),
     fiscalYear: String(rawCompany.fiscalYear || rawCompany.fiscalYearStart || new Date().getFullYear()).trim(),
     fiscalYearStartMonth: isAustralia ? 7 : Number(rawCompany.fiscalYearStartMonth || 1),
-    isGstRegistered: isAustralia ? auGstRegistered : undefined,
+    isGstRegistered: isAustralia ? auGstRegistered : rawCompany.isGstRegistered,
     accountingBasis: isAustralia ? auAccountingBasis : undefined,
     reportingFrequency: isAustralia ? auReportingFreq : undefined,
     basMethod: isAustralia ? auBasMethod : undefined,
@@ -642,7 +642,7 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
           if (!company.reportingCurrency && d.reportingCurrency) company.reportingCurrency = d.reportingCurrency;
           if (!company.fxSource && d.fxSource) company.fxSource = d.fxSource;
           if (!company.accStandard && d.accountingStandard) company.accStandard = d.accountingStandard;
-          if (!company.vatRate && d.defaultTaxRate !== undefined && d.defaultTaxRate !== '') company.vatRate = String(d.defaultTaxRate);
+          if (!company.vatRate && !activeCountrySchema.invoiceProfile && d.defaultTaxRate !== undefined && d.defaultTaxRate !== '') company.vatRate = String(d.defaultTaxRate);
           if ((!body.company || !body.company.fiscalYearStartMonth) && d.fiscalYearStartMonth) {
             company.fiscalYearStartMonth = Number(d.fiscalYearStartMonth);
           }
@@ -694,6 +694,15 @@ function createCloudServer({ storage, host, version = '1.0.0', localAuthToken = 
         if (company.country === 'AU' && company.taxCode && !auTaxRuleEngine.isValidAustralianABN(company.taxCode)) {
           sendJson(res, 400, { success: false, code: 'INVALID_ABN', message: 'Mã số ABN (11 chữ số) không hợp lệ theo chuẩn kiểm tra của ATO.' });
           return;
+        }
+        const invoiceProfile = activeCountrySchema.invoiceProfile;
+        if (invoiceProfile?.pattern && invoiceProfile.standard === activeCountrySchema.einvoiceStandard) {
+          const taxId = String(company.taxCode || company.taxId || '').trim().toUpperCase();
+          const registered = String(company.isGstRegistered ?? company.statutoryProfile?.isTaxRegistered).toLowerCase() === 'true';
+          if ((registered || taxId) && !new RegExp(invoiceProfile.pattern).test(taxId)) {
+            sendJson(res, 400, { success: false, code: 'INVALID_TAX_ID', message: activeCountrySchema.onboardingSchema.taxIdField.errorMessage });
+            return;
+          }
         }
 
         const existingByEmail = await storage.findTenantByIdentifier(ownerEmail);

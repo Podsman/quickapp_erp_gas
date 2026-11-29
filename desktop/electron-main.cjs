@@ -531,6 +531,16 @@ function registerAppProtocol() {
         return new Response('Not found', { status: 404 });
       }
       const pathname = decodeURIComponent(reqUrl.pathname || '/');
+      if (pathname === '/onboarding-invoice-presets.js') {
+        const { INVOICE_PRESET_COUNTRIES, getBuiltinCountrySchema } = require('../server/country-flows/countrySchemaRegistry.cjs');
+        const schemas = INVOICE_PRESET_COUNTRIES.map(code => {
+          const { countryCode, name, status, defaults, onboardingSchema, invoiceProfile } = getBuiltinCountrySchema(code);
+          return { countryCode, name, status, defaults, onboardingSchema, invoiceProfile };
+        });
+        return new Response(`window.onboardingInvoicePresets = ${JSON.stringify(schemas)};`, {
+          headers: { 'Content-Type': 'application/javascript; charset=utf-8' }
+        });
+      }
       let filePath;
       if (pathname === '/onboarding.html') {
         filePath = path.join(__dirname, 'onboarding.html');

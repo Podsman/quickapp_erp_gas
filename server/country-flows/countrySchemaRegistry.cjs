@@ -6,6 +6,7 @@
 
 const { AU_TAX_CODE_DEFAULTS } = require('./auTaxRuleEngine.cjs');
 const { EU_MEMBER_VAT_MATRIX } = require('./euVatCompliance.cjs');
+const invoiceCountryPreset = require('../../invoice_country_presets.gs');
 
 function deepCloneJson(value) {
   return JSON.parse(JSON.stringify(value));
@@ -1291,6 +1292,88 @@ function buildGlobalPendingCountrySchema(rawCountryCode, metadata = {}) {
   };
 }
 
+const INVOICE_PRESET_COUNTRIES = ['GB', 'SG', 'JP', 'RU', 'CA', 'OTHER'];
+
+for (const code of INVOICE_PRESET_COUNTRIES) {
+  const preset = invoiceCountryPreset(code);
+  const base = buildGlobalPendingCountrySchema(code);
+  const label = `${preset.name} (${code})`;
+  const rateOptions = code === 'CA' ? [] : [...new Set(preset.rates
+    .filter(([suffix, , , , effectiveTo]) => suffix !== 'EXEMPT' && !effectiveTo)
+    .map(([, rate]) => rate))];
+  const fields = preset.fields.map(([key, fieldLabel, options]) => ({
+    key,
+    label: fieldLabel,
+    type: options ? 'select' : 'text',
+    defaultValue: options ? options[0][0] : '',
+    ...(options ? { options: options.map(([value, text]) => ({ value, label: text })) } : {})
+  }));
+  const standard = `${code}_INVOICE_PROFILE`;
+  BUILTIN_COUNTRY_SCHEMAS[code] = deepMergeSchema(base, {
+    name: label,
+    shortName: label,
+    status: code === 'OTHER' ? 'PENDING_CONFIGURATION' : 'READY',
+    badgeLabel: `${code} • ${preset.taxName}`,
+    policyTitle: preset.form,
+    policyDescription: preset.guide,
+    taxEngine: code === 'OTHER' ? base.taxEngine : `${code}_CONFIGURED_TAX_CODES`,
+    einvoiceStandard: standard,
+    invoiceProfile: { ...preset, standard, electronicSubmission: 'UNCONFIGURED' },
+    defaults: {
+      reportingCurrency: preset.currency || '',
+      defaultTimeZone: preset.timeZone || 'AUTO',
+      defaultTaxRate: preset.standardRate,
+      einvoiceStandard: standard,
+      einvoiceProvider: 'NONE',
+      ...(code === 'RU' ? { fxSource: '' } : {})
+    },
+    onboardingSchema: {
+      selectLabel: `${label} — ${preset.form}`,
+      taxIdField: preset.pattern ? {
+        label: preset.taxId,
+        placeholder: preset.example,
+        pattern: preset.pattern,
+        errorMessage: `Số đăng ký thuế phải theo định dạng ${preset.taxId}.`
+      } : {},
+      summaryHtml: preset.guide,
+      taxRateLabel: `${preset.taxName} (${code})`,
+      taxRateOptions: [
+        { value: '', label: 'Theo mã thuế của giao dịch' },
+        ...rateOptions.map(value => ({ value, label: `${value}%` }))
+      ],
+      einvoiceProviderOptions: [{ value: 'NONE', label: 'Chưa kết nối nhà cung cấp' }],
+      statutoryPanelTitle: preset.form,
+      statutoryPanelHint: preset.guide,
+      statutoryFields: [
+        ...base.onboardingSchema.statutoryFields.filter(field => ['isTaxRegistered', 'accountingBasis', 'reportingFrequency'].includes(field.key)),
+        ...fields,
+        ...(preset.endpoint ? [{ key: 'einvoiceEndpointId', label: preset.endpoint, type: 'text', defaultValue: '' }] : [])
+      ]
+    },
+    settingsSchema: {
+      vatRateLabel: `${preset.taxName} (${code})`,
+      einvoiceFormLabel: preset.form,
+      einvoiceSeriesLabel: preset.endpoint || 'Số / Ký hiệu hóa đơn'
+    },
+    statutoryDefaults: {
+      taxCodes: [...preset.rates.filter(([suffix]) => suffix !== 'QST'),
+        ...(code === 'OTHER' ? [] : [['OUTSIDE', '0', 'Outside scope']])].map(([suffix, rate, name, effectiveFrom, effectiveTo]) => ({
+        code: `${code}_${suffix}`,
+        name: `${preset.taxName} — ${name}`,
+        rate: Number(rate) / 100,
+        taxType: ['EXEMPT', 'OUTSIDE'].includes(suffix) ? 'EXEMPT' : 'OUTPUT_TAX',
+        taxGroup: ['EXEMPT', 'OUTSIDE'].includes(suffix) ? 'EXEMPT' : 'OUTPUT_TAX',
+        peppolTaxCategory: suffix === 'OUTSIDE' ? 'O' : (suffix === 'EXEMPT' ? 'E' : (Number(rate) === 0 ? 'Z' : 'S')),
+        authorityCode: preset.authority,
+        legalBasis: preset.sources[0] || '',
+        isRecoverable: false,
+        effectiveFrom,
+        effectiveTo
+      }))
+    }
+  });
+}
+
 function listBuiltinCountryCodes() {
   return ['VN', 'AU', 'US', 'EU', 'DE', 'FR', 'IT', 'ES', 'NL', 'GB', 'SG', 'JP', 'RU', 'CA', 'OTHER'];
 }
@@ -1311,6 +1394,7 @@ module.exports = {
   BUILTIN_COUNTRY_SCHEMAS,
   BUILTIN_CURRENCY_BY_COUNTRY,
   COMMON_GLOBAL_TIMEZONES,
+  INVOICE_PRESET_COUNTRIES,
   buildGlobalPendingCountrySchema,
   deepCloneJson,
   deepMergeSchema,

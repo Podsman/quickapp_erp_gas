@@ -547,7 +547,7 @@ test('Cloud onboarding provisions VN, AU, and unconfigured country-specific flow
     assert.equal(auCoa.isAustralia, true);
     assert.ok(auCoa.data.length >= 50);
 
-    // 3. Unconfigured country (SG) tenant: must remain blank awaiting country setup
+    // 3. Singapore onboarding provisions the invoice profile independently of the accounting catalogs.
     const sgRes = await fetch(`${baseUrl}/api/onboarding/create-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-sg-01' },
@@ -571,7 +571,8 @@ test('Cloud onboarding provisions VN, AU, and unconfigured country-specific flow
     assert.equal(sgCreated.companyProfile.country, 'SG');
     assert.equal(sgCreated.companyProfile.functionalCurrency, 'SGD');
     assert.equal(sgCreated.companyProfile.accStandard, undefined);
-    assert.equal(sgCreated.countryFlow.flowType, 'GLOBAL_PENDING');
+    assert.equal(sgCreated.countryFlow.flowType, 'SG_CONFIGURED_TAX_CODES');
+    assert.ok(sgCreated.countryFlow.bundle.taxCodes.some(code => code.code === 'SG_STD' && code.rate === 0.09));
 
     const sgLoginRes = await fetch(`${baseUrl}/api/rpc/loginUser`, {
       method: 'POST',

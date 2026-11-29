@@ -2304,9 +2304,19 @@ function taxBuildUiSchemaForCountry_(rawCountry, accStandard) {
   }
   const currencyRec = taxBuildFunctionalCurrencyRecord_(country, '', new Date());
   const curCode = currencyRec && currencyRec.currencyCode ? currencyRec.currencyCode : country;
+  const invoicePreset = typeof invoiceCountryPreset_ === 'function' ? invoiceCountryPreset_(country) : null;
   return {
     countryCode: country,
     status: 'PENDING_CONFIGURATION',
+    ...(invoicePreset ? {
+      invoiceProfile: invoicePreset,
+      policyTitle: invoicePreset.form,
+      policyDescription: invoicePreset.guide,
+      badgeLabel: country + ' • ' + invoicePreset.taxName,
+      vatRateLabel: invoicePreset.taxName + ' (' + country + ')',
+      einvoiceFormLabel: invoicePreset.form,
+      einvoiceSeriesLabel: invoicePreset.endpoint || 'Số / Ký hiệu hóa đơn'
+    } : {}),
     taxSchedule: {
       tabLabel: 'Bảng Thuế & Phí (' + country + ')',
       searchPlaceholder: 'Tìm mã thuế, TK kế toán, chỉ tiêu tờ khai (' + country + ')...',
