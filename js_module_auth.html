@@ -2611,9 +2611,12 @@
 
     // 13. REAL LOGOUT CONFIRMATION DIALOG
     function confirmLogoutModal() {
+        const logoutFn = (typeof window !== 'undefined' && typeof window.doLogout === 'function')
+            ? window.doLogout
+            : doLogout;
         const m = document.getElementById('hubLogoutConfirmModal');
         if (!m) {
-            doLogout();
+            logoutFn();
             return;
         }
         const s = localStorage.getItem('currentStore') || window.currentUserStore || '';
@@ -2628,7 +2631,10 @@
 
     function executeLogout() {
         closeHubModal('hubLogoutConfirmModal');
-        doLogout();
+        const logoutFn = (typeof window !== 'undefined' && typeof window.doLogout === 'function')
+            ? window.doLogout
+            : doLogout;
+        logoutFn();
     }
 
     // 14. THEME INDICATOR UPDATER
@@ -7324,10 +7330,28 @@
         const layer = document.getElementById('loginLayer');
         const drawer = document.getElementById('loginDrawerCard');
         if (!layer) return;
+        layer.style.display = 'flex';
         layer.classList.add('is-auth-open');
         if (drawer) drawer.setAttribute('aria-hidden', 'false');
+        const credentials = document.getElementById('loginCredentialsStep');
+        const otpStep = document.getElementById('loginOtpStep');
+        const setupStep = document.getElementById('tenantSetupStep');
+        const isOtpActive = Boolean(otpStep && otpStep.style.display && otpStep.style.display !== 'none');
+        const isSetupActive = Boolean(setupStep && setupStep.style.display && setupStep.style.display !== 'none');
+        if (credentials && !isOtpActive && !isSetupActive) {
+            credentials.style.display = 'flex';
+        }
+        if ((typeof loginRequestInFlight === 'undefined' || !loginRequestInFlight) &&
+            typeof setLoginButtonState === 'function') {
+            setLoginButtonState(false);
+        }
         const userSelect = document.getElementById('loginUser');
         const passInput = document.getElementById('loginPass');
+        if ((userSelect && userSelect.disabled) || !Array.isArray(loginAccountsForLanguage) || loginAccountsForLanguage.length === 0) {
+            if (typeof loadLoginUserOptions === 'function') {
+                loadLoginUserOptions();
+            }
+        }
         setTimeout(() => {
             if (passInput && userSelect && userSelect.value) passInput.focus();
             else if (userSelect && !userSelect.disabled) userSelect.focus();
@@ -7407,8 +7431,11 @@
     }
 
     let loginAccountsForLanguage = null;
+    let loginUserOptionsRequestId = 0;
+    let loginUserOptionsTenantEmail = null;
     let quickappTenantMode = null;
     let quickappTenantModeLoading = false;
+    let quickappTenantModeCallbacks = [];
     let resolveTenantModeReady;
     window.quickappTenantModeReady = new Promise(resolve => {
         resolveTenantModeReady = resolve;
@@ -7418,6 +7445,25 @@
         key: 'dang_tai_danh_sach_tai_khoan',
         fallback: 'Đang tải danh sách tài khoản...'
     };
+
+    function resolveEffectiveTenantEmail() {
+        const tenantEmailInput = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+            ? document.getElementById('tenantOrganizationEmail')
+            : null;
+        let tenantEmail = tenantEmailInput && typeof tenantEmailInput.value === 'string'
+            ? tenantEmailInput.value.trim()
+            : '';
+        if (!tenantEmail && quickappTenantMode && typeof localStorage !== 'undefined' && localStorage) {
+            try {
+                const storedEmail = String(localStorage.getItem('quickapp_tenant_email') || '').trim();
+                if (storedEmail) {
+                    tenantEmail = storedEmail;
+                    if (tenantEmailInput) tenantEmailInput.value = storedEmail;
+                }
+            } catch (e) { }
+        }
+        return tenantEmail;
+    }
 
     function renderLoginUserOptionsLanguage() {
         const select = document.getElementById('loginUser');
@@ -7538,11 +7584,15 @@
 
     function ensureQuickappTenantMode(callback) {
         if (quickappTenantMode !== null) {
-            callback();
+            if (typeof callback === 'function') callback();
             return;
+        }
+        if (typeof callback === 'function') {
+            quickappTenantModeCallbacks.push(callback);
         }
         if (quickappTenantModeLoading) return;
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            quickappTenantModeCallbacks = [];
             const message = 'Không thể xác minh chế độ CSDL khi ứng dụng không kết nối Apps Script.';
             loginUserOptionsMessage = { key: 'tenant_mode_unavailable', fallback: message };
             renderLoginUserOptionsLanguage();
@@ -7555,10 +7605,14 @@
                 quickappTenantModeLoading = false;
                 setQuickappTenantMode(enabled === true);
                 resolveTenantModeReady(quickappTenantMode);
-                callback();
+                const pendingCallbacks = quickappTenantModeCallbacks.splice(0, quickappTenantModeCallbacks.length);
+                pendingCallbacks.forEach(cb => {
+                    try { cb(); } catch (e) { console.error(e); }
+                });
             })
             .withFailureHandler(error => {
                 quickappTenantModeLoading = false;
+                quickappTenantModeCallbacks = [];
                 quickappTenantMode = null;
                 console.error('Unable to read xPods-miniERP tenant mode:', error);
                 const message = 'Không thể xác minh chế độ CSDL. Hãy tải lại ứng dụng trước khi đăng nhập.';
@@ -7574,12 +7628,21 @@
             ensureQuickappTenantMode(loadLoginUserOptions);
             return;
         }
-        loginAccountsForLanguage = null;
-        loginUserOptionsMessage = {
-            key: 'dang_tai_danh_sach_tai_khoan',
-            fallback: 'Đang tải danh sách tài khoản...'
-        };
-        renderLoginUserOptionsLanguage();
+        const effectiveTenantEmail = resolveEffectiveTenantEmail();
+        const tenantKey = quickappTenantMode ? effectiveTenantEmail.toLowerCase() : '';
+        const hasReusableAccounts = Array.isArray(loginAccountsForLanguage) &&
+            loginAccountsForLanguage.length > 0 &&
+            loginUserOptionsTenantEmail === tenantKey;
+        const previousAccounts = hasReusableAccounts ? loginAccountsForLanguage.slice() : null;
+
+        if (!hasReusableAccounts) {
+            loginAccountsForLanguage = null;
+            loginUserOptionsMessage = {
+                key: 'dang_tai_danh_sach_tai_khoan',
+                fallback: 'Đang tải danh sách tài khoản...'
+            };
+            renderLoginUserOptionsLanguage();
+        }
 
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
             if (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees) && allEmployees.length > 0) {
@@ -7595,6 +7658,12 @@
                     const fullName = String(e.fullName || '').trim();
                     return username ? { username, fullName: fullName || username } : null;
                 }).filter(Boolean);
+                loginUserOptionsTenantEmail = tenantKey;
+                renderLoginUserOptionsLanguage();
+                return;
+            }
+            if (previousAccounts && previousAccounts.length > 0) {
+                loginAccountsForLanguage = previousAccounts;
                 renderLoginUserOptionsLanguage();
                 return;
             }
@@ -7606,9 +7675,9 @@
             return;
         }
 
-        const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
-        const tenantEmail = tenantEmailInput ? tenantEmailInput.value.trim() : '';
-        if (quickappTenantMode && !tenantEmail) {
+        if (quickappTenantMode && !effectiveTenantEmail) {
+            loginAccountsForLanguage = null;
+            loginUserOptionsTenantEmail = null;
             loginUserOptionsMessage = {
                 key: 'tenant_email_required',
                 fallback: 'Nhập Gmail doanh nghiệp để tải danh sách tài khoản.'
@@ -7617,9 +7686,16 @@
             return;
         }
 
+        const reqId = ++loginUserOptionsRequestId;
         google.script.run
             .withSuccessHandler(options => {
+                if (reqId !== loginUserOptionsRequestId) return;
                 if (!Array.isArray(options)) {
+                    if (previousAccounts && previousAccounts.length > 0) {
+                        loginAccountsForLanguage = previousAccounts;
+                        renderLoginUserOptionsLanguage();
+                        return;
+                    }
                     loginUserOptionsMessage = {
                         key: 'danh_sach_tai_khoan_khong_hop_le',
                         fallback: 'Máy chủ trả về danh sách tài khoản không hợp lệ.'
@@ -7629,7 +7705,7 @@
                     return;
                 }
 
-                loginAccountsForLanguage = options.map(option => {
+                const parsedAccounts = options.map(option => {
                     if (typeof option === 'string') {
                         const username = option.trim();
                         return username ? { username, fullName: username } : null;
@@ -7639,7 +7715,12 @@
                     const fullName = typeof option.fullName === 'string' ? option.fullName.trim() : '';
                     return username ? { username, fullName: fullName || username } : null;
                 });
-                if (loginAccountsForLanguage.some(account => !account)) {
+                if (parsedAccounts.some(account => !account)) {
+                    if (previousAccounts && previousAccounts.length > 0) {
+                        loginAccountsForLanguage = previousAccounts;
+                        renderLoginUserOptionsLanguage();
+                        return;
+                    }
                     loginAccountsForLanguage = null;
                     loginUserOptionsMessage = {
                         key: 'danh_sach_tai_khoan_khong_hop_le',
@@ -7649,10 +7730,29 @@
                     console.error(loginText(loginUserOptionsMessage.key, loginUserOptionsMessage.fallback));
                     return;
                 }
+
+                const select = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                    ? document.getElementById('loginUser')
+                    : null;
+                const previousSelectedValue = select && typeof select.value === 'string' ? select.value : '';
+                loginAccountsForLanguage = parsedAccounts;
+                loginUserOptionsTenantEmail = tenantKey;
                 renderLoginUserOptionsLanguage();
+                if (select && previousSelectedValue && parsedAccounts.some(account => account.username === previousSelectedValue)) {
+                    select.value = previousSelectedValue;
+                }
             })
             .withFailureHandler(error => {
+                if (reqId !== loginUserOptionsRequestId) return;
                 const errorDetail = (error && error.message) || error;
+                if (previousAccounts && previousAccounts.length > 0) {
+                    loginAccountsForLanguage = previousAccounts;
+                    renderLoginUserOptionsLanguage();
+                    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+                        console.warn('Không làm mới được danh sách tài khoản, giữ danh sách hiện có:', errorDetail);
+                    }
+                    return;
+                }
                 loginUserOptionsMessage = {
                     key: 'loi_tai_danh_sach_tai_khoan',
                     fallback: 'Không tải được danh sách tài khoản: {error}',
@@ -7666,7 +7766,7 @@
                 );
                 console.error(message, error);
             })
-            .getLoginUserOptions(tenantEmail);
+            .getLoginUserOptions(effectiveTenantEmail);
     }
 
     function tenantRpc(method, ...args) {
@@ -7811,6 +7911,7 @@
     window.beginTenantSetup = beginTenantSetup;
 
     let pendingLoginChallengeId = '';
+    let loginRequestInFlight = false;
 
     function setLoginButtonState(isLoading) {
         const btn = document.getElementById('btnLogin');
@@ -7940,36 +8041,56 @@
             if (typeof window.clearAllPosOldData === 'function') window.clearAllPosOldData();
         } catch (e) { }
 
-        if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(res);
-        if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
-        if (typeof loadStoreConfigJS === 'function') loadStoreConfigJS();
-        applyStoreRestriction(currentStore);
+        try {
+            if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(res);
+        } catch (e) { console.warn('updateHubUserStoreUI warning:', e); }
+        try {
+            if (typeof window.syncRposUserDropdownUI === 'function') window.syncRposUserDropdownUI();
+        } catch (e) { console.warn('syncRposUserDropdownUI warning:', e); }
+        try {
+            if (typeof loadStoreConfigJS === 'function') loadStoreConfigJS();
+        } catch (e) { console.warn('loadStoreConfigJS warning:', e); }
+        try {
+            if (typeof applyStoreRestriction === 'function') applyStoreRestriction(currentStore);
+        } catch (e) { console.warn('applyStoreRestriction warning:', e); }
 
         const finishLogin = () => {
+            loginRequestInFlight = false;
             setLoginButtonState(false);
             setLoginOtpButtonState(false);
             document.body.classList.remove('in-login');
-            loginLayer.style.display = 'none';
-            if (btnSettings) btnSettings.style.display = 'flex';
+            const loginLayerEl = document.getElementById('loginLayer') || (typeof loginLayer !== 'undefined' ? loginLayer : null);
+            if (loginLayerEl) loginLayerEl.style.display = 'none';
+            const btnSettingsEl = document.getElementById('btnSettings') || (typeof btnSettings !== 'undefined' ? btnSettings : null);
+            if (btnSettingsEl) btnSettingsEl.style.display = 'flex';
             if (!document.body.classList.contains('in-retail-pos')) {
                 const agAiL = document.getElementById('agAiLauncher');
                 if (agAiL) agAiL.style.removeProperty('display');
             }
-            showToast(
-                (typeof i18n !== 'undefined' && i18n.t)
-                    ? i18n.t('chao_mung', { ten: (currentStoreName || currentUser) })
-                    : ('Xin chào ' + (currentStoreName || currentUser)),
-                'success'
-            );
+            if (typeof showToast === 'function') {
+                showToast(
+                    (typeof i18n !== 'undefined' && i18n.t)
+                        ? i18n.t('chao_mung', { ten: (currentStoreName || currentUser) })
+                        : ('Xin chào ' + (currentStoreName || currentUser)),
+                    'success'
+                );
+            }
             if (quickappTenantMode && typeof loadDataWithCache === 'function') {
                 loadDataWithCache(true);
             }
-            openDashboardHub(res);
-            loadPermissionsForUser(currentUser, function (success) {
-                if (success && currentActiveHubModule && currentActiveHubModule !== 'overview') {
-                    renderSubModulesGrid(currentActiveHubModule);
-                }
-            });
+            const openHubFn = (typeof window !== 'undefined' && typeof window.openDashboardHub === 'function')
+                ? window.openDashboardHub
+                : (typeof openDashboardHub === 'function' ? openDashboardHub : null);
+            if (openHubFn) openHubFn(res);
+            if (typeof loadPermissionsForUser === 'function') {
+                loadPermissionsForUser(currentUser, function (success) {
+                    if (success && typeof currentActiveHubModule !== 'undefined' &&
+                        currentActiveHubModule && currentActiveHubModule !== 'overview' &&
+                        typeof renderSubModulesGrid === 'function') {
+                        renderSubModulesGrid(currentActiveHubModule);
+                    }
+                });
+            }
         };
 
         if (isMobileLogin) {
@@ -8018,12 +8139,21 @@
     window.submitInitialPasswordChange = submitInitialPasswordChange;
 
     function doLogin() {
-        const u = document.getElementById('loginUser').value;
-        const p = document.getElementById('loginPass').value;
+        const loginUserEl = document.getElementById('loginUser');
+        const loginPassEl = document.getElementById('loginPass');
+        const u = loginUserEl ? loginUserEl.value : '';
+        const p = loginPassEl ? loginPassEl.value : '';
         const tenantEmailInput = document.getElementById('tenantOrganizationEmail');
-        const tenantEmail = tenantEmailInput ? tenantEmailInput.value.trim() : '';
+        const tenantEmail = typeof resolveEffectiveTenantEmail === 'function'
+            ? resolveEffectiveTenantEmail()
+            : (tenantEmailInput ? tenantEmailInput.value.trim() : '');
         if (quickappTenantMode === null) {
-            showToast('Chưa xác minh được cấu hình CSDL. Hãy tải lại ứng dụng.', 'error');
+            if (typeof ensureQuickappTenantMode === 'function') {
+                ensureQuickappTenantMode(() => {
+                    if (typeof loadLoginUserOptions === 'function') loadLoginUserOptions();
+                });
+            }
+            showToast('Đang xác minh lại cấu hình CSDL. Vui lòng thử đăng nhập lại sau giây lát.', 'error');
             return;
         }
         if (!u) { showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_chon_tai_khoan') : 'Vui lòng chọn tài khoản!', 'error'); return; }
@@ -8033,31 +8163,46 @@
             if (tenantEmailInput) tenantEmailInput.focus();
             return;
         }
+        if (loginRequestInFlight) return;
 
+        loginRequestInFlight = true;
         setLoginButtonState(true);
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            loginRequestInFlight = false;
             setLoginButtonState(false);
             showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_nhap_that_bai') : 'Đăng nhập thất bại.', 'error');
             return;
         }
 
+        const deviceWebId = (typeof window !== 'undefined' && window.quickappDeviceWebId) ||
+            ((typeof localStorage !== 'undefined' && localStorage) ? (localStorage.getItem('quickapp_web_id') || '') : '');
+
         google.script.run
             .withSuccessHandler(res => {
+                loginRequestInFlight = false;
                 if (res && res.requiresTwoFactor) {
                     setLoginButtonState(false);
                     showLoginOtpStep(res.challengeId);
                 } else if (res && res.success) {
-                    completeLogin(res);
+                    try {
+                        completeLogin(res);
+                    } catch (err) {
+                        console.error('completeLogin failed:', err);
+                        setLoginButtonState(false);
+                        setLoginOtpButtonState(false);
+                        showToast('Không thể hoàn tất đăng nhập: ' + (err && err.message || err), 'error');
+                    }
                 } else {
                     setLoginButtonState(false);
                     showToast(res && res.message || 'Đăng nhập thất bại.', 'error');
                 }
             })
             .withFailureHandler(err => {
+                loginRequestInFlight = false;
                 setLoginButtonState(false);
                 showToast(loginText('loi_ket_noi_may_chu', 'Lỗi kết nối máy chủ.') + ': ' + err, 'error');
             })
-            .loginUser(u, p, window.quickappDeviceWebId || '', tenantEmail);
+            .loginUser(u, p, deviceWebId, tenantEmail);
     }
 
     function doLoginOtp() {
@@ -8107,13 +8252,30 @@
         const toast = document.getElementById('toast');
         if (toast) toast.className = toast.className.replace("show", "");
 
-        const purchaseSession = sessionStorage.getItem('purchaseSession');
-        if (purchaseSession && typeof google !== 'undefined' && google.script && google.script.run) {
-            google.script.run.logoutPurchaseSession(purchaseSession);
+        loginRequestInFlight = false;
+        setLoginButtonState(false);
+        setLoginOtpButtonState(false);
+
+        const purchaseSession = typeof sessionStorage !== 'undefined' && sessionStorage
+            ? sessionStorage.getItem('purchaseSession')
+            : null;
+        if (purchaseSession && typeof google !== 'undefined' && google.script && google.script.run &&
+            typeof google.script.run.logoutPurchaseSession === 'function') {
+            try {
+                let runner = google.script.run;
+                if (typeof runner.withFailureHandler === 'function') {
+                    runner = runner.withFailureHandler(err => {
+                        console.warn('logoutPurchaseSession failed:', err);
+                    });
+                }
+                runner.logoutPurchaseSession(purchaseSession);
+            } catch (e) { }
         }
-        sessionStorage.removeItem('purchaseSession');
+        if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+            try { sessionStorage.removeItem('purchaseSession'); } catch (e) { }
+        }
         if (quickappTenantMode && typeof window.clearBrowserProductCache === 'function') {
-            localStorage.removeItem('quickapp_products_cache_tenant_email');
+            try { localStorage.removeItem('quickapp_products_cache_tenant_email'); } catch (e) { }
             window.clearBrowserProductCache();
         }
 
@@ -8125,12 +8287,14 @@
         } catch (e) { }
 
         // 3. Xóa dữ liệu phiên
-        localStorage.removeItem('currentUser');
-        localStorage.removeItem('currentUserFullName');
-        localStorage.removeItem('currentUserAddress');
-        localStorage.removeItem('currentRole');
-        localStorage.removeItem('currentStore');
-        localStorage.removeItem('currentStoreName');
+        try {
+            localStorage.removeItem('currentUser');
+            localStorage.removeItem('currentUserFullName');
+            localStorage.removeItem('currentUserAddress');
+            localStorage.removeItem('currentRole');
+            localStorage.removeItem('currentStore');
+            localStorage.removeItem('currentStoreName');
+        } catch (e) { }
         currentUser = null;
         currentRole = null;
         window.currentUser = null;
@@ -8140,20 +8304,71 @@
         window.currentUserRole = null;
         window.currentUserStore = null;
         window.currentUserStoreName = null;
-        tableData = [];
+        try { if (typeof tableData !== 'undefined') tableData = []; } catch (e) { }
 
-        // 4. Reset giao diện
-        document.getElementById('tableBody').innerHTML = '';
-        document.getElementById('loginPass').value = '';
+        // 4. Reset giao diện form đăng nhập & bước xác thực
+        const tableBodyEl = document.getElementById('tableBody');
+        if (tableBodyEl) tableBodyEl.innerHTML = '';
+        const loginPassEl = document.getElementById('loginPass');
+        if (loginPassEl) {
+            loginPassEl.value = '';
+            loginPassEl.type = 'password';
+        }
+        const eyeIconEl = document.getElementById('desktopLoginEyeIcon');
+        if (eyeIconEl) eyeIconEl.className = 'fa-regular fa-eye';
 
-        // 5. Đóng Dashboard Hub & Hiện lại Login (Khóa hoàn toàn mọi phân hệ & Trợ lý AI)
+        cancelLoginOtp();
+        hideTenantSetup();
+        const credentialsStepEl = document.getElementById('loginCredentialsStep');
+        const otpStepEl = document.getElementById('loginOtpStep');
+        const tenantStepEl = document.getElementById('tenantSetupStep');
+        if (credentialsStepEl) credentialsStepEl.style.display = 'flex';
+        if (otpStepEl) otpStepEl.style.display = 'none';
+        if (tenantStepEl) tenantStepEl.style.display = 'none';
+
+        // 5. Đóng mọi workspace & modal đang mở có z-index cao hơn #loginLayer rồi hiện lại Login
         document.body.classList.add('in-login');
+        document.body.classList.remove('in-retail-pos', 'in-fullscreen-erp-modal', 'mob-hub-submodule-open', 'sidebar-closed');
+        if (document.body.style) document.body.style.overflow = '';
+
         closeDashboardHub();
-        const quotationWorkspace = document.getElementById('posMainWorkspace');
-        if (quotationWorkspace) quotationWorkspace.style.display = 'none';
+        [
+            'posMainWorkspace',
+            'retailPosLayer',
+            'festiveWarehouseWorkspace',
+            'movementMainWorkspace',
+            'expiryMainWorkspace',
+            'loungeWorkspaceLayer',
+            'hubLogoutConfirmModal',
+            'customModal',
+            'exportModal'
+        ].forEach(id => {
+            const el = document.getElementById(id);
+            if (el && el.style) el.style.display = 'none';
+        });
+
+        const mandatoryPwdEl = document.getElementById('mandatoryPasswordChange');
+        if (mandatoryPwdEl) {
+            if (mandatoryPwdEl.style) mandatoryPwdEl.style.display = '';
+            if (mandatoryPwdEl.classList) {
+                mandatoryPwdEl.classList.add('hidden');
+                mandatoryPwdEl.classList.remove('flex');
+            }
+        }
+
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('.modal-overlay, .erp-fullscreen-modal, .rpos-modal-overlay').forEach(el => {
+                if (el && el.id !== 'activationLayer' && el.id !== 'loginLayer' && el.style) {
+                    el.style.display = 'none';
+                }
+            });
+        }
+
         closeDesktopLoginDrawer(true);
-        document.getElementById('loginLayer').style.display = 'flex';
-        if (document.getElementById('btnSettings')) document.getElementById('btnSettings').style.display = 'none';
+        const loginLayerEl = document.getElementById('loginLayer') || (typeof loginLayer !== 'undefined' ? loginLayer : null);
+        if (loginLayerEl && loginLayerEl.style) loginLayerEl.style.display = 'flex';
+        const btnSettingsEl = document.getElementById('btnSettings') || (typeof btnSettings !== 'undefined' ? btnSettings : null);
+        if (btnSettingsEl && btnSettingsEl.style) btnSettingsEl.style.display = 'none';
 
         // 6. Đóng và ẩn hoàn toàn Trợ lý AI khi đăng xuất
         const agAiL = document.getElementById('agAiLauncher');
@@ -8167,14 +8382,19 @@
             try { window.AnnamAi.close(); } catch (e) { }
         }
 
-        // 7. Làm mới danh sách tài khoản active trên màn hình đăng nhập
+        // 7. Làm mới danh sách tài khoản active trên màn hình đăng nhập (vẫn giữ sẵn danh sách cũ nếu có)
         if (typeof loadLoginUserOptions === 'function') {
             try { loadLoginUserOptions(); } catch (e) { }
         }
-
-        document.body.classList.remove('sidebar-closed');
     }
     window.loadLoginUserOptions = loadLoginUserOptions;
+    window.doLogin = doLogin;
+    window.doLoginOtp = doLoginOtp;
+    window.cancelLoginOtp = cancelLoginOtp;
+    window.confirmLogoutModal = confirmLogoutModal;
+    window.executeLogout = executeLogout;
+    window.openDashboardHub = openDashboardHub;
+    window.closeDashboardHub = closeDashboardHub;
     window.doLogout = doLogout;
     window.openRetailPosWorkspace = function () {
         openModule('retailpos');

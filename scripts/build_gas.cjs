@@ -45,6 +45,19 @@ const SVG_FLAG_URIS = {
   fr: 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22%20viewBox%3D%220%200%203%202%22%3E%3Crect%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23002395%22/%3E%3Crect%20x%3D%221%22%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23fff%22/%3E%3Crect%20x%3D%222%22%20width%3D%221%22%20height%3D%222%22%20fill%3D%22%23ED2939%22/%3E%3C/svg%3E',
 };
 
+const PODSMAN_LOGO_SVG_DATA_URI =
+  'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22%20viewBox%3D%220%200%20256%20256%22%3E%3Crect%20width%3D%22256%22%20height%3D%22256%22%20rx%3D%2228%22%20fill%3D%22%23D6181F%22/%3E%3Cg%20transform%3D%22translate(128,128)%20scale(1.14)%20translate(-128,-128)%22%20fill%3D%22%23F3F2EE%22%3E%3Cpath%20d%3D%22M34,34%20H78%20V79%20L57,84%20V126%20H34%20Z%20M55,49%20V67%20H58.5%20V49%20Z%22%20fill-rule%3D%22evenodd%22/%3E%3Cpath%20d%3D%22M82,34%20H126%20V126%20H82%20Z%20M102.2,51%20V109%20H105.8%20V51%20Z%22%20fill-rule%3D%22evenodd%22/%3E%3Cpath%20d%3D%22M130,34%20H165%20L174,45%20V115%20L165,126%20H130%20Z%20M150.2,51%20V109%20H153.8%20V51%20Z%22%20fill-rule%3D%22evenodd%22/%3E%3Cpolygon%20points%3D%22178,34%20222,34%20222,55%20195,59%20222,63%20222,126%20178,126%20178,103%20205,99%20178,95%22/%3E%3Cpolygon%20points%3D%2234,130%2057,130%2064,159%2071,130%2094,130%2094,222%2077,222%2077,172%2073.5,172%2073.5,222%2054.5,222%2054.5,172%2051,172%2051,222%2034,222%22/%3E%3Cpath%20d%3D%22M98,130%20H158%20V222%20H129.8%20V190%20H126.2%20V222%20H98%20Z%20M126.2,149%20V173%20H129.8%20V149%20Z%22%20fill-rule%3D%22evenodd%22/%3E%3Cpolygon%20points%3D%22162,130%20180.5,130%20180.5,180%20184,180%20184,130%20222,130%20222,222%20203.5,222%20203.5,172%20200,172%20200,222%20162,222%22/%3E%3C/g%3E%3C/svg%3E';
+
+function inlineGasStaticAssets(content, filename) {
+  let out = content.replace(/assets\/podsman-logo\.svg/g, PODSMAN_LOGO_SVG_DATA_URI);
+  if (filename === 'css_base.html') {
+    const heroImagePath = path.join(ROOT_DIR, 'desktop', 'assets', 'login-hero-bg.jpg');
+    const heroImage = fs.readFileSync(heroImagePath).toString('base64');
+    out = out.replace('assets/login-hero-bg.jpg', `data:image/jpeg;base64,${heroImage}`);
+  }
+  return out;
+}
+
 function optimizeGiantFlagPngs(content, filename) {
   if (filename !== 'js_module_i18n.html' && filename !== 'view_auth.html') {
     return content;
@@ -265,7 +278,7 @@ async function minifyJs(code, { isGas }) {
 }
 
 async function processHtmlFile(src, filename) {
-  const cleaned = optimizeGiantFlagPngs(src, filename);
+  const cleaned = inlineGasStaticAssets(optimizeGiantFlagPngs(src, filename), filename);
   let out = '';
   const blockRegex = /<(script|style)(\b[^>]*)>([\s\S]*?)<\/\1>/gi;
   let lastIdx = 0;

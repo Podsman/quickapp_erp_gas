@@ -70,7 +70,16 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
   const domElements = {
     agAiLauncher: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
     agAiPanel: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
-    agAiMessages: { innerHTML: '', appendChild: () => {}, scrollTop: 0, scrollHeight: 100 },
+    agAiMessages: {
+      innerHTML: '',
+      appendChild: (child) => {
+        if (!child || typeof child !== 'object' || typeof child.nodeType !== 'number') {
+          throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
+        }
+      },
+      scrollTop: 0,
+      scrollHeight: 100
+    },
     agAiHeaderEngineBadge: { innerText: '' },
     agAiFooterServerTag: { innerText: '' },
     agAiInput: { value: '', focus: () => {}, style: {} },
@@ -165,9 +174,16 @@ test('AI Assistant JS module executes and initializes correctly in VM', async ()
       body: bodyElement,
       getElementById: (id) => domElements[id] || null,
       createElement: (tag) => ({
+        nodeType: 1,
+        tagName: String(tag || 'DIV').toUpperCase(),
         className: '',
         innerHTML: '',
-        appendChild: () => {},
+        appendChild: (child) => {
+          if (!child || typeof child !== 'object' || typeof child.nodeType !== 'number') {
+            throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
+          }
+          return child;
+        },
         style: {}
       })
     },
@@ -352,7 +368,16 @@ test('AI Agent Workflow Automation Engine parses and executes multi-module playb
   const domElements = {
     agAiLauncher: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
     agAiPanel: { classList: { toggle: () => {}, add: () => {}, remove: () => {} }, style: { setProperty: () => {}, removeProperty: () => {} } },
-    agAiMessages: { innerHTML: '', appendChild: () => {}, scrollTop: 0, scrollHeight: 100 },
+    agAiMessages: {
+      innerHTML: '',
+      appendChild: (child) => {
+        if (!child || typeof child !== 'object' || typeof child.nodeType !== 'number') {
+          throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
+        }
+      },
+      scrollTop: 0,
+      scrollHeight: 100
+    },
     agAiHeaderEngineBadge: { innerText: '' },
     agAiFooterServerTag: { innerText: '' },
     agAiInput: { value: '', focus: () => {}, style: {} },
@@ -492,7 +517,20 @@ test('AI Agent Workflow Automation Engine parses and executes multi-module playb
       readyState: 'complete',
       body: bodyElement,
       getElementById: (id) => domElements[id] || null,
-      createElement: () => ({ className: '', innerHTML: '', innerText: '', appendChild: () => {}, style: {} })
+      createElement: (tag) => ({
+        nodeType: 1,
+        tagName: String(tag || 'DIV').toUpperCase(),
+        className: '',
+        innerHTML: '',
+        innerText: '',
+        appendChild: (child) => {
+          if (!child || typeof child !== 'object' || typeof child.nodeType !== 'number') {
+            throw new TypeError("Failed to execute 'appendChild' on 'Node': parameter 1 is not of type 'Node'.");
+          }
+          return child;
+        },
+        style: {}
+      })
     },
     localProductCache: sampleProducts,
     productCache: sampleProducts,
