@@ -2649,7 +2649,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     try {
                         if (window.storeConfig && typeof window.storeConfig === 'object') {
                             if (window.storeConfig.priceRegion) region = String(window.storeConfig.priceRegion).trim().toUpperCase();
-                            if (window.storeConfig.branch) storeCode = String(window.storeConfig.branch).trim().toUpperCase();
+                            const cfgBranch = window.storeConfig.branch || window.storeConfig.storeCode;
+                            if (cfgBranch) storeCode = String(cfgBranch).trim().toUpperCase();
                         }
                     } catch (e) {}
 
@@ -2708,61 +2709,115 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     };
                 }
 
+                function parseLabelPriceNumber(value) {
+                    if (value === undefined || value === null || value === '') return NaN;
+                    if (typeof value === 'number') {
+                        return Number.isFinite(value) ? value : NaN;
+                    }
+                    let str = String(value).replace(/[^\d.,-]/g, '').trim();
+                    if (!str || !/\d/.test(str)) return NaN;
+
+                    if (str.includes('.') && str.includes(',')) {
+                        if (str.indexOf('.') < str.indexOf(',')) {
+                            str = str.replace(/\./g, '').replace(',', '.');
+                        } else {
+                            str = str.replace(/,/g, '');
+                        }
+                    } else if (str.includes('.') && !str.includes(',')) {
+                        if (/^-?\d{1,3}(\.\d{3})+$/.test(str)) {
+                            str = str.replace(/\./g, '');
+                        }
+                    } else if (str.includes(',') && !str.includes('.')) {
+                        if (/^-?\d{1,3}(,\d{3})+$/.test(str)) {
+                            str = str.replace(/,/g, '');
+                        } else {
+                            str = str.replace(',', '.');
+                        }
+                    }
+
+                    const num = parseFloat(str);
+                    return Number.isFinite(num) ? num : NaN;
+                }
+
                 function resolveProductPriceByAccount(p) {
                     if (!p) return 0;
                     const cfg = getActiveAccountPriceConfig();
                     if (typeof resolveProductPriceForZone === 'function') {
-                        return resolveProductPriceForZone(p, cfg.region, 0).priceWithVat;
+                        const zoneRes = resolveProductPriceForZone(p, cfg.region, 0);
+                        const parsedZone = parseLabelPriceNumber(zoneRes && zoneRes.priceWithVat);
+                        return Number.isFinite(parsedZone) && parsedZone >= 0 ? parsedZone : 0;
                     }
-                    let price = 0;
+                    const isHN = cfg.region === 'HN';
+                    const primaryKeys = isHN
+                        ? ['pHN', 'priceHN', 'priceHanoi']
+                        : ['pHCM', 'priceHCM', 'priceHcm'];
+                    const exVatKeys = isHN
+                        ? ['wHN', 'priceHNExVat', 'priceHanoiExVat']
+                        : ['wHCM', 'priceHCMExVat', 'priceHcmExVat'];
+                    const fallbackKeys = isHN
+                        ? ['priceWithVat', 'pHCM', 'priceHCM', 'priceHcm', 'price', 'giaBan']
+                        : ['priceWithVat', 'pHN', 'priceHN', 'priceHanoi', 'price', 'giaBan'];
 
-                    if (cfg.region === 'HN') {
-                        price = (p.pHN !== undefined && p.pHN !== null && p.pHN !== '') ? p.pHN
-                              : ((p.priceHN !== undefined && p.priceHN !== null && p.priceHN !== '') ? p.priceHN
-                              : ((p.priceHanoi !== undefined && p.priceHanoi !== null && p.priceHanoi !== '') ? p.priceHanoi
-                              : ((p.priceWithVat !== undefined && p.priceWithVat !== null && p.priceWithVat !== '') ? p.priceWithVat
-                              : (p.pHCM || p.priceHCM || p.price || p.giaBan || 0))));
-                    } else {
-                        price = (p.pHCM !== undefined && p.pHCM !== null && p.pHCM !== '') ? p.pHCM
-                              : ((p.priceHCM !== undefined && p.priceHCM !== null && p.priceHCM !== '') ? p.priceHCM
-                              : ((p.priceHcm !== undefined && p.priceHcm !== null && p.priceHcm !== '') ? p.priceHcm
-                              : ((p.priceWithVat !== undefined && p.priceWithVat !== null && p.priceWithVat !== '') ? p.priceWithVat
-                              : (p.pHN || p.priceHN || p.price || p.giaBan || 0))));
+                    for (let i = 0; i < primaryKeys.length; i++) {
+                        const parsed = parseLabelPriceNumber(p[primaryKeys[i]]);
+                        if (Number.isFinite(parsed) && parsed > 0) return parsed;
                     }
 
-                    if (typeof price === 'string') {
-                        price = parseFloat(price.replace(/[^\d.-]/g, '')) || 0;
+                    const taxRaw = String(p.t || p.vat || p.salesTaxGroup || '').toUpperCase();
+                    const vatRate = taxRaw.includes('10') ? 0.10 : (taxRaw.includes('8') ? 0.08 : (taxRaw.includes('5') ? 0.05 : 0));
+                    for (let i = 0; i < exVatKeys.length; i++) {
+                        const parsedEx = parseLabelPriceNumber(p[exVatKeys[i]]);
+                        if (Number.isFinite(parsedEx) && parsedEx > 0) {
+                            return vatRate > 0 ? Math.round(parsedEx * (1 + vatRate)) : parsedEx;
+                        }
                     }
-                    return Number.isFinite(Number(price)) ? Number(price) : 0;
+
+                    const hasExplicitPrimaryField = primaryKeys.concat(exVatKeys).some(k =>
+                        p[k] !== undefined && p[k] !== null && p[k] !== ''
+                    );
+                    if (hasExplicitPrimaryField) {
+                        return 0;
+                    }
+
+                    for (let i = 0; i < fallbackKeys.length; i++) {
+                        const parsedFallback = parseLabelPriceNumber(p[fallbackKeys[i]]);
+                        if (Number.isFinite(parsedFallback) && parsedFallback > 0) return parsedFallback;
+                    }
+
+                    return 0;
                 }
 
                 function getAllAvailableProductsList() {
                     let list = [];
 
                     // 1. localProductCache & window.localProductCache (ERP master cache from Google Sheets)
-                    if (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache)) {
-                        list = list.concat(localProductCache);
-                    } else if (typeof window !== 'undefined' && window.localProductCache && Array.isArray(window.localProductCache)) {
-                        list = list.concat(window.localProductCache);
+                    const localArr = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache))
+                        ? localProductCache
+                        : ((typeof window !== 'undefined' && Array.isArray(window.localProductCache)) ? window.localProductCache : null);
+                    if (localArr && localArr.length > 0) {
+                        list = list.concat(localArr);
                     }
 
-                    // 2. productCache & window.productCache
-                    if (typeof productCache !== 'undefined' && Array.isArray(productCache)) {
-                        list = list.concat(productCache);
-                    } else if (typeof window !== 'undefined' && window.productCache && Array.isArray(window.productCache)) {
-                        list = list.concat(window.productCache);
+                    // 2. productCache & window.productCache (chỉ nối thêm nếu khác tham chiếu)
+                    const prodArr = (typeof productCache !== 'undefined' && Array.isArray(productCache))
+                        ? productCache
+                        : ((typeof window !== 'undefined' && Array.isArray(window.productCache)) ? window.productCache : null);
+                    if (prodArr && prodArr.length > 0 && prodArr !== localArr) {
+                        list = list.concat(prodArr);
                     }
 
-                    // 3. localStorage caches
-                    try {
-                        if (typeof localStorage !== 'undefined') {
-                            const rawLocal = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
-                            if (rawLocal) {
-                                const parsed = JSON.parse(rawLocal);
-                                if (Array.isArray(parsed)) list = list.concat(parsed);
+                    // 3. localStorage caches (chỉ fallback khi RAM chưa có Master Data)
+                    if (list.length === 0) {
+                        try {
+                            if (typeof localStorage !== 'undefined') {
+                                const rawLocal = localStorage.getItem('localProductCache') || localStorage.getItem('rpos_product_cache');
+                                if (rawLocal) {
+                                    const parsed = JSON.parse(rawLocal);
+                                    if (Array.isArray(parsed)) list = list.concat(parsed);
+                                }
                             }
-                        }
-                    } catch (e) {}
+                        } catch (e) {}
+                    }
 
                     // 4. productsMasterData
                     if (typeof productsMasterData !== 'undefined' && Array.isArray(productsMasterData)) {
@@ -2837,6 +2892,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     } else if (!printLabelBatchItems || printLabelBatchItems.length === 0) {
                         loadSampleMathieuLabel();
                         return;
+                    } else {
+                        refreshPrintLabelBatchPrices();
                     }
 
                     syncHiddenInputsWithActiveItem();
@@ -3335,6 +3392,11 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                             (it.barcode && it.barcode === itemObj.barcode)
                         );
                         if (existingIdx >= 0) {
+                            printLabelBatchItems[existingIdx].nameEn = itemObj.nameEn;
+                            printLabelBatchItems[existingIdx].nameVn = itemObj.nameVn;
+                            printLabelBatchItems[existingIdx].barcode = itemObj.barcode;
+                            printLabelBatchItems[existingIdx].unit = itemObj.unit;
+                            printLabelBatchItems[existingIdx].price = itemObj.price;
                             printLabelBatchItems[existingIdx].qty += 1;
                             currentActiveLabelIndex = existingIdx;
                         } else {
@@ -3503,22 +3565,28 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     if (printLabelBatchItems && printLabelBatchItems[currentActiveLabelIndex]) {
                         return printLabelBatchItems[currentActiveLabelIndex];
                     }
-                    const nameEn = (document.getElementById('labelNameEn') ? document.getElementById('labelNameEn').value : '') || 'Mathieu Teisseire\nSyrup Grenadine\n700Ml';
-                    const nameVn = (document.getElementById('labelNameVn') ? document.getElementById('labelNameVn').value : '') || 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl';
-                    const priceRaw = (document.getElementById('labelPrice') ? document.getElementById('labelPrice').value : '') || '196,000';
-                    const sku = (document.getElementById('labelSku') ? document.getElementById('labelSku').value : '') || 'B102885';
-                    const barcode = (document.getElementById('labelBarcode') ? document.getElementById('labelBarcode').value : '') || '3092719700330';
-                    const unit = (document.getElementById('labelUnit') ? document.getElementById('labelUnit').value : '') || 'pcs';
-                    const date = (document.getElementById('labelDate') ? document.getElementById('labelDate').value : '') || '01/12/25';
-                    const cleanPrice = parseFloat(priceRaw.replace(/[^\d.-]/g, '')) || 196000;
+                    const nameEnRaw = document.getElementById('labelNameEn') ? document.getElementById('labelNameEn').value : '';
+                    const nameVnRaw = document.getElementById('labelNameVn') ? document.getElementById('labelNameVn').value : '';
+                    const priceRaw = document.getElementById('labelPrice') ? document.getElementById('labelPrice').value : '';
+                    const skuRaw = document.getElementById('labelSku') ? document.getElementById('labelSku').value : '';
+                    const barcodeRaw = document.getElementById('labelBarcode') ? document.getElementById('labelBarcode').value : '';
+                    const unitRaw = document.getElementById('labelUnit') ? document.getElementById('labelUnit').value : '';
+                    const dateRaw = document.getElementById('labelDate') ? document.getElementById('labelDate').value : '';
+
+                    const isEmptyForm = !String(skuRaw || '').trim() && !String(nameEnRaw || '').trim() && !String(priceRaw || '').trim();
+                    const parsedPrice = parseLabelPriceNumber(priceRaw);
+                    const cleanPrice = isEmptyForm
+                        ? SAMPLE_MATHIEU_LABEL.price
+                        : (Number.isFinite(parsedPrice) ? parsedPrice : 0);
+
                     return {
-                        nameEn: nameEn,
-                        nameVn: nameVn,
+                        nameEn: nameEnRaw || (isEmptyForm ? SAMPLE_MATHIEU_LABEL.nameEn : ''),
+                        nameVn: nameVnRaw || (isEmptyForm ? SAMPLE_MATHIEU_LABEL.nameVn : ''),
                         price: cleanPrice,
-                        sku: sku,
-                        barcode: barcode,
-                        unit: unit,
-                        date: date,
+                        sku: skuRaw || (isEmptyForm ? SAMPLE_MATHIEU_LABEL.sku : ''),
+                        barcode: barcodeRaw || (isEmptyForm ? SAMPLE_MATHIEU_LABEL.barcode : ''),
+                        unit: unitRaw || 'pcs',
+                        date: dateRaw || (isEmptyForm ? SAMPLE_MATHIEU_LABEL.date : ''),
                         qty: 1
                     };
                 }
@@ -3527,14 +3595,18 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const card = document.getElementById('labelPreviewCard');
                     if (!card) return;
 
+                    const hasBatchItem = Boolean(printLabelBatchItems && printLabelBatchItems[currentActiveLabelIndex]);
                     const item = getActivePreviewItemData();
-                    const nameEn = item.nameEn || 'Mathieu Teisseire\nSyrup Grenadine\n700Ml';
-                    const nameVn = item.nameVn || 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl';
-                    const price = item.price || 196000;
-                    const sku = item.sku || 'B102885';
-                    const barcode = item.barcode || '3092719700330';
-                    const unit = item.unit || 'pcs';
-                    const date = item.date || '01/12/25';
+                    const nameEn = hasBatchItem ? String(item.nameEn || item.name || item.sku || '') : (item.nameEn || 'Mathieu Teisseire\nSyrup Grenadine\n700Ml');
+                    const nameVn = hasBatchItem ? String(item.nameVn || '') : (item.nameVn || 'Si Rô Grenadine Hiệu\nTeisseire Barman 70Cl');
+                    const parsedPrice = parseLabelPriceNumber(item.price);
+                    const price = Number.isFinite(parsedPrice) ? parsedPrice : 0;
+                    const sku = hasBatchItem ? String(item.sku || '') : (item.sku || 'B102885');
+                    const barcode = hasBatchItem ? String(item.barcode || item.sku || '') : (item.barcode || '3092719700330');
+                    const unit = hasBatchItem ? String(item.unit || 'pcs') : (item.unit || 'pcs');
+                    const date = hasBatchItem
+                        ? String(item.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' }))
+                        : (item.date || '01/12/25');
 
                     const formattedPrice = new Intl.NumberFormat('vi-VN').format(price);
                     const nameEnHtml = escapeHtml(nameEn).replace(/\n/g, '<br>');
@@ -3734,7 +3806,8 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                 function renderSingleLabelHtml(item, type) {
                     const nameEn = item.nameEn || item.name || 'Sản phẩm';
                     const nameVn = item.nameVn || '';
-                    const price = item.price || 0;
+                    const parsedPrice = parseLabelPriceNumber(item.price);
+                    const price = Number.isFinite(parsedPrice) ? parsedPrice : 0;
                     const sku = item.sku || item.itemNumber || item.code || '';
                     const barcode = item.barcode || sku;
                     const unit = item.unit || 'pcs';
@@ -4296,6 +4369,101 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     }
                 }
 
+                function refreshPrintLabelBatchPrices() {
+                    if (!Array.isArray(printLabelBatchItems) || printLabelBatchItems.length === 0) return false;
+
+                    const masterList = (typeof localProductCache !== 'undefined' && Array.isArray(localProductCache) && localProductCache.length > 0)
+                        ? localProductCache
+                        : ((typeof window !== 'undefined' && Array.isArray(window.localProductCache) && window.localProductCache.length > 0)
+                            ? window.localProductCache
+                            : ((typeof productCache !== 'undefined' && Array.isArray(productCache) && productCache.length > 0)
+                                ? productCache
+                                : ((typeof window !== 'undefined' && Array.isArray(window.productCache) && window.productCache.length > 0)
+                                    ? window.productCache
+                                    : [])));
+
+                    if (masterList.length === 0) {
+                        renderPrintLabelBatchList();
+                        updatePrintLabelPreview();
+                        return false;
+                    }
+
+                    let changed = false;
+                    printLabelBatchItems.forEach(item => {
+                        if (!item || item.isSample) return;
+                        const lookupCode = String(item.sku || item.barcode || '').trim();
+                        if (!lookupCode) return;
+
+                        let fresh = null;
+                        if (typeof window !== 'undefined' && typeof window.findProductFast === 'function') {
+                            fresh = window.findProductFast(lookupCode, masterList) ||
+                                (item.barcode ? window.findProductFast(item.barcode, masterList) : null);
+                        }
+                        if (!fresh) {
+                            const codeUpper = lookupCode.toUpperCase().replace(/^MS\s+D365\s+FO\s+/i, '');
+                            const barUpper = String(item.barcode || '').trim().toUpperCase();
+                            fresh = masterList.find(p => {
+                                const pId = String(p.id || p.sku || p.itemNumber || p.code || p.i || '').toUpperCase().replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+                                const pRaw = String(p.rawId || '').toUpperCase().replace(/^MS\s+D365\s+FO\s+/i, '').trim();
+                                const pBar = String(p.barcode || p.b || '').toUpperCase().trim();
+                                return (pId && pId === codeUpper) || (pRaw && pRaw === codeUpper) || (barUpper && pBar && pBar === barUpper);
+                            }) || null;
+                        }
+
+                        if (fresh) {
+                            const norm = normalizeProductToBatchItem(fresh);
+                            item.nameEn = norm.nameEn || item.nameEn;
+                            item.nameVn = norm.nameVn || item.nameVn;
+                            item.barcode = norm.barcode || item.barcode;
+                            item.unit = norm.unit || item.unit;
+                            item.price = norm.price;
+                            item.isNew = false;
+                            changed = true;
+                        } else {
+                            item.price = resolveProductPriceByAccount(item);
+                        }
+                    });
+
+                    syncHiddenInputsWithActiveItem();
+                    renderPrintLabelBatchList();
+                    updatePrintLabelPreview();
+                    return changed;
+                }
+
+                function syncPrintLabelMasterData() {
+                    const loader = (typeof loadDataWithCache === 'function')
+                        ? loadDataWithCache
+                        : ((typeof window !== 'undefined' && typeof window.loadDataWithCache === 'function') ? window.loadDataWithCache : null);
+
+                    if (!loader) {
+                        refreshPrintLabelBatchPrices();
+                        return;
+                    }
+
+                    if (typeof showToast === 'function') {
+                        showToast('Đang đồng bộ mã hàng & giá mới nhất từ Query result...', 'info');
+                    }
+
+                    loader(true, (success, count, errMsg) => {
+                        if (success) {
+                            refreshPrintLabelBatchPrices();
+                            if (typeof showToast === 'function') {
+                                showToast(`Đã đồng bộ ${count || 0} mã hàng & cập nhật giá mới nhất.`, 'success');
+                            }
+                        } else if (typeof showToast === 'function') {
+                            showToast(errMsg || 'Không thể đồng bộ Query result từ máy chủ.', 'error');
+                        }
+                    });
+                }
+
+                if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                    window.addEventListener('quickapp:masterdata-updated', () => {
+                        if (Array.isArray(printLabelBatchItems) && printLabelBatchItems.length > 0) {
+                            refreshPrintLabelBatchPrices();
+                        }
+                    });
+                }
+
                 // Export to window
                 window.openPrintLabelModal = openPrintLabelModal;
                 window.closePrintLabelModal = closePrintLabelModal;
@@ -4313,7 +4481,10 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                 window.generateCode128Svg = generateCode128Svg;
                 window.generateLabelQrSvg = generateLabelQrSvg;
                 window.getActiveAccountPriceConfig = getActiveAccountPriceConfig;
+                window.parseLabelPriceNumber = parseLabelPriceNumber;
                 window.resolveProductPriceByAccount = resolveProductPriceByAccount;
+                window.refreshPrintLabelBatchPrices = refreshPrintLabelBatchPrices;
+                window.syncPrintLabelMasterData = syncPrintLabelMasterData;
                 window.addMultipleSkusToPrintBatch = addMultipleSkusToPrintBatch;
                 window.renderPrintLabelBatchList = renderPrintLabelBatchList;
                 window.selectBatchItemForPreview = selectBatchItemForPreview;

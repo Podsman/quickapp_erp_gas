@@ -782,8 +782,9 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         if (tenantMode === null) {
                             isDataReady = false;
                         } else if (!tenantMode || sessionStorage.getItem('purchaseSession')) {
+                            // Tải dữ liệu hàng hóa (stale-while-revalidate: luôn đồng bộ lại Query result khi khởi động)
                             if (typeof loadDataWithCache === 'function') {
-                                loadDataWithCache();
+                                loadDataWithCache(false, null, { revalidateFromServer: true });
                             } else if (typeof google !== 'undefined' && google.script && google.script.run) {
                                 google.script.run.withSuccessHandler(d => {
                                     if (d && Array.isArray(d)) {
@@ -1470,6 +1471,98 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 }
                 window.clearProductCacheFromIndexedDB = clearProductCacheFromIndexedDB;
 
+                const QUICKAPP_SYNC_PRESERVED_STORAGE_KEYS = new Set([
+                    'quickapp_web_id',
+                    'quickapp_activation_cache',
+                    'quickapp_tenant_email',
+                    'currentUser',
+                    'currentUserFullName',
+                    'currentUserAddress',
+                    'currentRole',
+                    'currentStore',
+                    'currentStoreName',
+                    'theme',
+                    'quickapp_language',
+                    'app_lang',
+                    'sidebarState',
+                    'erp_gsheets_sync_logs'
+                ]);
+
+                function clearAllCachedStorageExceptWebId() {
+                    try { if (typeof productCache !== 'undefined') productCache = []; } catch (e) {}
+                    try { if (typeof localProductCache !== 'undefined') localProductCache = []; } catch (e) {}
+                    try { if (typeof storeConfig !== 'undefined') storeConfig = null; } catch (e) {}
+                    try { if (typeof isDataReady !== 'undefined') isDataReady = false; } catch (e) {}
+                    if (typeof window !== 'undefined') {
+                        window.productCache = [];
+                        window.localProductCache = [];
+                        window.cachedProducts = [];
+                        window.cachedRealTimeInventory = [];
+                        window.storeConfig = null;
+                        window._isFetchingProductCache = false;
+                        window._productCacheIndex = null;
+                        window._productCacheIndexedList = null;
+                    }
+
+                    const keysToInspect = new Set([
+                        'localProductCache',
+                        'rpos_product_cache',
+                        'quickapp_products_cache',
+                        'masterDataCache',
+                        'master_data_cache'
+                    ]);
+
+                    if (typeof localStorage !== 'undefined' && localStorage) {
+                        try {
+                            if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+                                for (let idx = 0; idx < localStorage.length; idx++) {
+                                    const k = localStorage.key(idx);
+                                    if (k) keysToInspect.add(k);
+                                }
+                            }
+                        } catch (e) {}
+                        try {
+                            Object.keys(localStorage).forEach(function(k) {
+                                if (k && !['getItem', 'setItem', 'removeItem', 'clear', 'key', 'length'].includes(k)) {
+                                    keysToInspect.add(k);
+                                }
+                            });
+                        } catch (e) {}
+
+                        keysToInspect.forEach(function(key) {
+                            if (!QUICKAPP_SYNC_PRESERVED_STORAGE_KEYS.has(key)) {
+                                try { localStorage.removeItem(key); } catch (error) {}
+                            }
+                        });
+                    }
+
+                    if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+                        const preservedSessionKeys = new Set(['purchaseSession', 'rpos_fresh_login']);
+                        const sessionKeys = new Set(['quickapp_lazy_modal_sig']);
+                        try {
+                            if (typeof sessionStorage.length === 'number' && typeof sessionStorage.key === 'function') {
+                                for (let idx = 0; idx < sessionStorage.length; idx++) {
+                                    const k = sessionStorage.key(idx);
+                                    if (k) sessionKeys.add(k);
+                                }
+                            }
+                        } catch (e) {}
+                        try {
+                            Object.keys(sessionStorage).forEach(function(k) {
+                                if (k && !['getItem', 'setItem', 'removeItem', 'clear', 'key', 'length'].includes(k)) {
+                                    sessionKeys.add(k);
+                                }
+                            });
+                        } catch (e) {}
+                        sessionKeys.forEach(function(key) {
+                            if (!preservedSessionKeys.has(key)) {
+                                try { sessionStorage.removeItem(key); } catch (error) {}
+                            }
+                        });
+                    }
+                }
+                window.clearAllCachedStorageExceptWebId = clearAllCachedStorageExceptWebId;
+
                 function clearBrowserProductCache(callback) {
                     productCache = [];
                     localProductCache = [];
@@ -1507,25 +1600,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 window.clearBrowserProductCache = clearBrowserProductCache;
 
                 function clearAndReloadMasterData(callback) {
-                    productCache = [];
-                    localProductCache = [];
-                    window.productCache = [];
-                    window.localProductCache = [];
-                    window.cachedProducts = [];
-                    window._isFetchingProductCache = false;
-                    window._productCacheIndex = null;
-                    window._productCacheIndexedList = null;
-                    isDataReady = false;
-
-                    [
-                        'localProductCache',
-                        'rpos_product_cache',
-                        'quickapp_products_cache',
-                        'masterDataCache',
-                        'master_data_cache'
-                    ].forEach(function(key) {
-                        try { localStorage.removeItem(key); } catch (error) {}
-                    });
+                    clearAllCachedStorageExceptWebId();
 
                     var clearIndexedDb = typeof clearProductCacheFromIndexedDB === 'function'
                         ? clearProductCacheFromIndexedDB().catch(function(error) {
@@ -1533,7 +1608,43 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         })
                         : Promise.resolve();
 
+                    try {
+                        if (typeof window !== 'undefined' && window.indexedDB && typeof window.indexedDB.deleteDatabase === 'function') {
+                            window.indexedDB.deleteDatabase('quickapp-i18n-cache');
+                        }
+                    } catch (e) {}
+
                     clearIndexedDb.finally(function() {
+                        if (typeof loadStoreConfigJS === 'function') {
+                            try { loadStoreConfigJS(); } catch (e) {}
+                        }
+                        if (typeof loadLoginUserOptions === 'function') {
+                            try { loadLoginUserOptions(); } catch (e) {}
+                        }
+                        try {
+                            var activeToken = (typeof sessionStorage !== 'undefined' && sessionStorage)
+                                ? sessionStorage.getItem('purchaseSession')
+                                : '';
+                            if (activeToken && typeof google !== 'undefined' && google.script && google.script.run &&
+                                typeof google.script.run.getUserStoreDetails === 'function') {
+                                google.script.run
+                                    .withSuccessHandler(function(details) {
+                                        if (!details || !details.username) return;
+                                        if (typeof updateHubUserStoreUI === 'function') updateHubUserStoreUI(details);
+                                        if (typeof window !== 'undefined' && typeof window.syncRposUserDropdownUI === 'function') {
+                                            window.syncRposUserDropdownUI();
+                                        }
+                                    })
+                                    .withFailureHandler(function(error) {
+                                        console.warn('Không làm mới được thông tin tài khoản:', error);
+                                    })
+                                    .getUserStoreDetails(activeToken);
+                            }
+                        } catch (e) {}
+                        if (typeof i18n !== 'undefined' && i18n && typeof i18n.syncFromServer === 'function') {
+                            try { i18n.syncFromServer(); } catch (e) {}
+                        }
+
                         if (typeof loadDataWithCache === 'function') {
                             loadDataWithCache(true, callback);
                         } else if (typeof google !== 'undefined' && google.script && google.script.run) {
@@ -1547,14 +1658,20 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     try {
                                         localStorage.setItem('localProductCache', JSON.stringify(normalized));
                                         localStorage.setItem('quickapp_products_cache', JSON.stringify(normalized));
-                                    } catch (error) {}
-                                    writeProductCacheToIndexedDB(normalized).catch(function() {});
+                                    } catch (error) {
+                                        ['localProductCache', 'rpos_product_cache', 'quickapp_products_cache'].forEach(function(staleKey) {
+                                            try { localStorage.removeItem(staleKey); } catch (e) {}
+                                        });
+                                    }
+                                    if (typeof writeProductCacheToIndexedDB === 'function') {
+                                        writeProductCacheToIndexedDB(normalized).catch(function() {});
+                                    }
                                     if (typeof callback === 'function') callback(true, normalized.length);
                                 })
                                 .withFailureHandler(function(error) {
                                     if (typeof callback === 'function') callback(false, 0, error && error.message ? error.message : String(error || 'Không thể tải Master Data.'));
                                 })
-                                .getAllDataForCache(window.quickappDeviceWebId || '');
+                                .getAllDataForCache((typeof window !== 'undefined' && window.quickappDeviceWebId) || '');
                         } else if (typeof callback === 'function') {
                             callback(false, 0, 'Không có kết nối Google Apps Script.');
                         }
@@ -1637,7 +1754,19 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     localProductCache = normalized;
                     window.productCache = normalized;
                     window.localProductCache = normalized;
+                    window._productCacheVersion = (window._productCacheVersion || 0) + 1;
+                    window._productCacheUpdatedAt = Date.now();
                     isDataReady = true;
+                    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                        try {
+                            window.dispatchEvent(new CustomEvent('quickapp:masterdata-updated', {
+                                detail: {
+                                    count: normalized.length,
+                                    version: window._productCacheVersion
+                                }
+                            }));
+                        } catch (error) {}
+                    }
                     return normalized;
                 }
 
@@ -1662,7 +1791,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                     }
                 });
 
-                function loadDataWithCache(forceRefresh, onReloadComplete) {
+                function loadDataWithCache(forceRefresh, onReloadComplete, options) {
                     const statusText = document.getElementById('cacheStatusText');
                     const progressBar = document.getElementById('dataLoadBar');
                     const dataStatusLayer = document.getElementById('dataStatus');
@@ -1679,7 +1808,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         if (cachedTenantEmail !== tenantEmail) {
                             localStorage.setItem('quickapp_products_cache_tenant_email', tenantEmail);
                             if (typeof window.clearBrowserProductCache === 'function') {
-                                window.clearBrowserProductCache(() => loadDataWithCache(forceRefresh, onReloadComplete));
+                                window.clearBrowserProductCache(() => loadDataWithCache(forceRefresh, onReloadComplete, options));
                             } else {
                                 [
                                     'localProductCache',
@@ -1692,7 +1821,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                 localProductCache = [];
                                 window.productCache = [];
                                 window.localProductCache = [];
-                                loadDataWithCache(forceRefresh, onReloadComplete);
+                                loadDataWithCache(forceRefresh, onReloadComplete, options);
                             }
                             return;
                         }
@@ -1750,7 +1879,11 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                                     try {
                                         localStorage.setItem('localProductCache', JSON.stringify(normalized));
                                         localStorage.setItem('quickapp_products_cache', JSON.stringify(normalized));
-                                    } catch (error) {}
+                                    } catch (error) {
+                                        ['localProductCache', 'rpos_product_cache', 'quickapp_products_cache'].forEach(function(staleKey) {
+                                            try { localStorage.removeItem(staleKey); } catch (e) {}
+                                        });
+                                    }
                                     if (typeof onReloadComplete === 'function') {
                                         onReloadComplete(true, normalized.length);
                                     }
@@ -1835,6 +1968,21 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             if (dataStatusLayer) dataStatusLayer.style.display = 'none';
                             updatePosEmptyState(true);
                             updateLoginCacheStatusDisplay(normalized.length, false);
+
+                            const hasGasRunner = typeof google !== 'undefined' && google.script && google.script.run;
+                            const shouldRevalidate = hasGasRunner && !(options && options.skipServerSync === true);
+                            if (!shouldRevalidate) {
+                                if (typeof onReloadComplete === 'function') {
+                                    onReloadComplete(true, normalized.length);
+                                }
+                                return;
+                            }
+
+                            if (statusText) {
+                                const countFormatted = normalized.length.toLocaleString(typeof i18n !== 'undefined' && i18n.currentLang === 'vi' ? 'vi-VN' : 'en-US');
+                                statusText.innerHTML = `<i class="fa-solid fa-arrows-rotate fa-spin text-sky-400"></i> <span class="text-sky-300 font-medium">Đang đồng bộ mã &amp; giá mới từ Query result...</span> <span class="text-slate-400">(${countFormatted} mã tạm)</span>`;
+                            }
+                            fetchFromServer();
                             return;
                         }
                         fetchFromServer();
@@ -1843,6 +1991,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         fetchFromServer();
                     });
                 }
+                window.loadDataWithCache = loadDataWithCache;
                 // Safe global fallbacks for POS action modals and location updates
                 window.openGeneralInfoModal = window.openGeneralInfoModal || function() {
                     const m = document.getElementById('generalInfoModal');

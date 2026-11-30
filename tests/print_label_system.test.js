@@ -387,4 +387,132 @@ test('parsePageRangeString and print page range filtering properly selects speci
     assert.match(modalHtml, /id="labelPrintRangeSummary"/);
 });
 
+test('zero-price product never jumps to 196.000 VNĐ in preview or printed HTML', () => {
+    const printHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_print.html'), 'utf8');
+    const scripts = Array.from(printHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi));
+    const source = scripts[0][1];
+
+    const hiddenInputs = {
+        labelNameEn: { value: '' },
+        labelNameVn: { value: '' },
+        labelPrice: { value: '' },
+        labelSku: { value: '' },
+        labelBarcode: { value: '' },
+        labelUnit: { value: '' },
+        labelDate: { value: '' },
+        labelQuantity: { value: '1' }
+    };
+    const dom = {
+        ...hiddenInputs,
+        labelProductSearchInput: { value: '' },
+        labelSearchResultsDropdown: { classList: { add: () => {}, remove: () => {} }, innerHTML: '' },
+        labelBatchTableBody: { innerHTML: '' },
+        labelBatchCountBadge: { innerText: '' },
+        labelPrintMainBtnText: { innerText: '' },
+        labelAccountPriceInfo: { innerHTML: '' },
+        labelPreviewCard: { style: {}, innerHTML: '' },
+        labelDimensionBadge: { innerText: '' }
+    };
+
+    const context = {
+        window: {
+            storeConfig: { priceRegion: 'HN', branch: 'RGSTBP' },
+            localProductCache: [
+                { i: 'F132065', b: '23132065', e: 'SH Baguette Mini (135g)', v: 'Bánh Mì Baguette Mini (135g)', u: 'PCS', t: 'VATIT8', pHN: 0, wHN: 0, pHCM: 196000 }
+            ]
+        },
+        document: {
+            getElementById: (id) => dom[id] || null,
+            body: { style: {} }
+        },
+        console
+    };
+
+    const fn = new Function('window', 'document', 'console', source);
+    fn(context.window, context.document, context.console);
+
+    context.window.addMultipleSkusToPrintBatch('F132065');
+
+    assert.ok(dom.labelBatchTableBody.innerHTML.includes('0 đ'), 'Batch table displays 0 đ for HN when pHN and wHN are 0');
+    assert.ok(dom.labelPreviewCard.innerHTML.includes('0 VNĐ'), 'Live preview displays 0 VNĐ rather than falling back to 196.000 VNĐ');
+    assert.ok(!dom.labelPreviewCard.innerHTML.includes('196.000 VNĐ'), 'Live preview must not jump to 196.000 VNĐ');
+
+    const singleHtml = context.window.renderSingleLabelHtml({
+        sku: 'F132065',
+        barcode: '23132065',
+        nameEn: 'SH Baguette Mini (135g)',
+        nameVn: 'Bánh Mì Baguette Mini (135g)',
+        unit: 'PCS',
+        price: 0
+    }, '38x40');
+    assert.ok(singleHtml.includes('0 VNĐ'), 'Printed HTML preserves 0 VNĐ');
+    assert.ok(!singleHtml.includes('196.000 VNĐ'), 'Printed HTML must not jump to 196.000 VNĐ');
+});
+
+test('parseLabelPriceNumber, ex-VAT fallback, and refreshPrintLabelBatchPrices work accurately', () => {
+    const printHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_print.html'), 'utf8');
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_print.html'), 'utf8');
+    assert.match(modalHtml, /syncPrintLabelMasterData\(\)/);
+
+    const scripts = Array.from(printHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi));
+    const source = scripts[0][1];
+
+    const dom = {
+        labelNameEn: { value: '' },
+        labelNameVn: { value: '' },
+        labelPrice: { value: '' },
+        labelSku: { value: '' },
+        labelBarcode: { value: '' },
+        labelUnit: { value: '' },
+        labelDate: { value: '' },
+        labelQuantity: { value: '1' },
+        labelProductSearchInput: { value: '' },
+        labelSearchResultsDropdown: { classList: { add: () => {}, remove: () => {} }, innerHTML: '' },
+        labelBatchTableBody: { innerHTML: '' },
+        labelBatchCountBadge: { innerText: '' },
+        labelPrintMainBtnText: { innerText: '' },
+        labelAccountPriceInfo: { innerHTML: '' },
+        labelPreviewCard: { style: {}, innerHTML: '' },
+        labelDimensionBadge: { innerText: '' }
+    };
+
+    const listeners = {};
+    const context = {
+        window: {
+            storeConfig: { priceRegion: 'HN', storeCode: 'RGSTBP' },
+            localProductCache: [
+                { i: 'F132065', b: '23132065', e: 'SH Baguette Mini (135g)', v: 'Bánh Mì Baguette Mini (135g)', u: 'PCS', t: 'VATIT8', pHN: 25000, wHN: 23148, pHCM: 28000 }
+            ],
+            addEventListener: (name, cb) => { listeners[name] = cb; }
+        },
+        document: {
+            getElementById: (id) => dom[id] || null,
+            body: { style: {} }
+        },
+        console
+    };
+
+    const fn = new Function('window', 'document', 'console', source);
+    fn(context.window, context.document, context.console);
+
+    // 1. String formatting parsing ("196.000" -> 196000, not 196)
+    assert.equal(context.window.parseLabelPriceNumber('196.000 VNĐ'), 196000);
+    assert.equal(context.window.parseLabelPriceNumber('1,250,000'), 1250000);
+    assert.equal(context.window.parseLabelPriceNumber('0'), 0);
+    assert.equal(context.window.resolveProductPriceByAccount({ pHN: '196.000', pHCM: '200.000' }), 196000);
+
+    // 2. Ex-VAT fallback + VAT when pHN is 0 and wHN > 0
+    assert.equal(context.window.resolveProductPriceByAccount({ pHN: 0, wHN: 100000, t: 'VATIT8', pHCM: 200000 }), 108000);
+
+    // 3. Refresh batch item price when localProductCache is updated from Query result
+    context.window.addMultipleSkusToPrintBatch('F132065');
+    assert.ok(dom.labelPreviewCard.innerHTML.includes('25.000 VNĐ'));
+
+    context.window.localProductCache[0].pHN = 32000;
+    assert.equal(typeof listeners['quickapp:masterdata-updated'], 'function');
+    listeners['quickapp:masterdata-updated']();
+    assert.ok(dom.labelBatchTableBody.innerHTML.includes('32.000 đ'));
+    assert.ok(dom.labelPreviewCard.innerHTML.includes('32.000 VNĐ'));
+});
+
 

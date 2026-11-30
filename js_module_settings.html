@@ -6347,42 +6347,40 @@ Bạn có chắc chắn muốn cập nhật không?`),
     }
 
     function runGSheetsSyncNow(type) {
-        const syncType = type || 'FULL';
         const progContainer = document.getElementById('gsheetsSyncProgressBox') || document.getElementById('gsheetSyncProgressContainer');
         const progBar = document.getElementById('gsheetsSyncProgressBar') || document.getElementById('gsheetSyncProgressBar');
         const progPercent = document.getElementById('gsheetsSyncProgressPercent') || document.getElementById('gsheetSyncProgressPercent');
         const progLabel = document.getElementById('gsheetsSyncProgressLabel') || document.getElementById('gsheetSyncProgressLabel');
-        const syncButton = document.getElementById(
-            syncType === 'PRODUCTS_ONLY' ? 'btnGSheetsSyncProducts' : 'btnGSheetsSyncMain'
-        );
+        const syncButton = document.getElementById('btnGSheetsSyncMain') || document.getElementById('btnGSheetsSyncProducts');
+        const syncControls = [
+            document.getElementById('btnGSheetsSyncMain'),
+            document.getElementById('btnGSheetsSyncProducts')
+        ].filter(Boolean);
         const finishAction = window.ActionFeedback
             ? window.ActionFeedback.begin(syncButton, {
                 key: 'gsheets-master-data-sync',
-                label: 'Đang đồng bộ...',
-                buttons: [
-                    document.getElementById('btnGSheetsSyncMain'),
-                    document.getElementById('btnGSheetsSyncProducts')
-                ],
-                busyButtons: [syncButton]
+                label: 'Đang xóa cache & đồng bộ...',
+                buttons: syncControls,
+                busyButtons: syncButton ? [syncButton] : []
             })
             : null;
         if (window.ActionFeedback && !finishAction) return;
 
         if (progContainer) progContainer.style.display = 'block';
         if (!window.ActionFeedback && syncButton) syncButton.disabled = true;
-        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bat_dau_dong_bo_du_lieu_dam_may') : 'Bắt đầu tiến trình đồng bộ dữ liệu đám mây...', 'info');
+        if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('bat_dau_dong_bo_du_lieu_dam_may') : 'Bắt đầu xóa cache cũ (giữ WebID) và đồng bộ lại dữ liệu từ Google Sheets...', 'info');
 
         const startedAt = Date.now();
         if (progBar) progBar.style.width = '20%';
         if (progPercent) progPercent.innerText = '20%';
-        if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang xóa cache trình duyệt...';
+        if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang xóa toàn bộ cache cũ (giữ WebID)...';
 
         var completeSync = function (success, recordCount, errorMessage) {
-            if (progBar) progBar.style.width = success ? '100%' : '100%';
+            if (progBar) progBar.style.width = '100%';
             if (progPercent) progPercent.innerText = success ? '100%' : 'Lỗi';
             if (progLabel) progLabel.innerHTML = success
-                ? `<i class="fa-solid fa-circle-check text-emerald-500 mr-1.5"></i>Đã nạp ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi Master Data`
-                : `<i class="fa-solid fa-triangle-exclamation text-rose-500 mr-1.5"></i>${errorMessage || 'Không thể đồng bộ Master Data'}`;
+                ? `<i class="fa-solid fa-circle-check text-emerald-500 mr-1.5"></i>Đã xóa cache cũ (giữ WebID) &amp; nạp ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi mới từ Google Sheets`
+                : `<i class="fa-solid fa-triangle-exclamation text-rose-500 mr-1.5"></i>${errorMessage || 'Không thể đồng bộ dữ liệu từ Google Sheets'}`;
 
             setTimeout(function () {
                 if (progContainer) progContainer.style.display = 'none';
@@ -6396,21 +6394,21 @@ Bạn có chắc chắn muốn cập nhật không?`),
             if (timeDisplay) timeDisplay.innerText = nowStr;
             addGSheetSyncLog({
                 time: nowStr,
-                task: 'Xóa cache & đồng bộ Master Data',
-                sheet: 'Query result',
+                task: 'Xóa cache (giữ WebID) & đồng bộ toàn bộ từ Google Sheets',
+                sheet: 'Query result & Configs',
                 records: success ? recordCount : 0,
                 durationMs: Date.now() - startedAt,
                 status: success ? 'SUCCESS' : 'FAILED'
             });
             logAuditEvent(success ? 'SYNC' : 'SYNC_FAILED', 'GSHEETS',
                 success
-                    ? `Xóa cache và nạp lại thành công ${recordCount} sản phẩm từ Query result`
-                    : `Đồng bộ Master Data thất bại: ${errorMessage || 'Không rõ lỗi'}`,
+                    ? `Xóa cache cũ (giữ WebID) và nạp lại thành công ${recordCount} sản phẩm từ Google Sheets`
+                    : `Đồng bộ Google Sheets thất bại: ${errorMessage || 'Không rõ lỗi'}`,
                 success ? 'INFO' : 'ERROR');
             if (typeof showToast === 'function') {
                 showToast(success
-                    ? `Đã xóa cache và đồng bộ ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi Master Data`
-                    : `Không thể đồng bộ Master Data: ${errorMessage || 'Vui lòng thử lại'}`,
+                    ? `Đã xóa cache cũ (giữ WebID) và đồng bộ ${Number(recordCount || 0).toLocaleString('vi-VN')} bản ghi mới từ Google Sheets`
+                    : `Không thể đồng bộ Google Sheets: ${errorMessage || 'Vui lòng thử lại'}`,
                     success ? 'success' : 'error');
             }
         };
@@ -6418,7 +6416,7 @@ Bạn có chắc chắn muốn cập nhật không?`),
         if (typeof clearAndReloadMasterData === 'function') {
             if (progBar) progBar.style.width = '45%';
             if (progPercent) progPercent.innerText = '45%';
-            if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang tải lại Query result...';
+            if (progLabel) progLabel.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-sky-400 mr-1.5"></i>Đang tải lại toàn bộ dữ liệu mới từ Google Sheets...';
             clearAndReloadMasterData(completeSync);
         } else {
             completeSync(false, 0, 'Không tìm thấy trình đồng bộ Master Data.');

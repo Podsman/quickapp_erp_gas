@@ -227,7 +227,7 @@ test('password settings validate inputs and show a busy state until the server r
     assert.equal(fields.cfgConfirmPassword.value, '');
 });
 
-test('Google Sheets sync locks both sync actions and restores them when the operation completes', () => {
+test('Google Sheets sync locks unified sync button and restores it when the operation completes', () => {
     const source = fs.readFileSync(path.join(root, 'js_module_settings.html'), 'utf8');
     const start = source.indexOf('function runGSheetsSyncNow(type) {');
     const endMarker = 'function addGSheetSyncLog(entry) {';
@@ -235,11 +235,9 @@ test('Google Sheets sync locks both sync actions and restores them when the oper
     assert.notEqual(start, -1, 'Google Sheets sync handler should exist');
     assert.notEqual(end, -1, 'Google Sheets sync handler boundary should exist');
 
-    const mainButton = { disabled: false, innerHTML: 'Sync all' };
-    const productsButton = { disabled: false, innerHTML: 'Sync products' };
+    const mainButton = { disabled: false, innerHTML: 'Xóa Cache & Đồng Bộ Dữ Liệu (Giữ WebID)' };
     const buttons = {
         btnGSheetsSyncMain: mainButton,
-        btnGSheetsSyncProducts: productsButton,
         gsheetsSyncProgressBox: { style: {} },
         gsheetsSyncProgressBar: { style: {} },
         gsheetsSyncProgressPercent: { innerText: '' },
@@ -294,20 +292,17 @@ test('Google Sheets sync locks both sync actions and restores them when the oper
     );
 
     sandbox.window.runGSheetsSyncNow('all');
-    sandbox.window.runGSheetsSyncNow('PRODUCTS_ONLY');
+    sandbox.window.runGSheetsSyncNow('all');
     assert.equal(pendingSyncs.length, 1);
     assert.equal(mainButton.disabled, true);
-    assert.equal(productsButton.disabled, true);
     assert.match(mainButton.innerHTML, /fa-spinner fa-spin/);
-    assert.equal(productsButton.innerHTML, 'Sync products');
 
     pendingSyncs[0](true, 4);
     assert.equal(mainButton.disabled, true);
     assert.equal(pendingTimers.length, 1);
     pendingTimers[0]();
     assert.equal(mainButton.disabled, false);
-    assert.equal(productsButton.disabled, false);
-    assert.equal(mainButton.innerHTML, 'Sync all');
+    assert.equal(mainButton.innerHTML, 'Xóa Cache & Đồng Bộ Dữ Liệu (Giữ WebID)');
 });
 
 test('POS PIN settings save reads the PIN field shown in the settings form', () => {
