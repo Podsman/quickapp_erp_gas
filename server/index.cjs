@@ -19,7 +19,7 @@ const TENANTS_HEADERS = [
 ];
 const ACTIVATION_HEADERS = [
   'WebID', 'Username', 'License Key', 'Activated At', 'Expires At',
-  'Last Validated At', 'Status', 'Validator Message', 'Cumulative Expires At', 'Granted Days'
+  'Last Validated At', 'Status', 'Validator Message', 'Cumulative Expires At', 'Granted Days', 'Store'
 ];
 const PURCHASE_SESSION_CACHE_PREFIX = 'purchase_session_';
 const MAX_JSON_BODY_BYTES = 15 * 1024 * 1024;

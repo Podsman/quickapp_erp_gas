@@ -9,7 +9,8 @@ var QUICKAPP_ACTIVATION_HEADERS_ = [
   'Status',
   'Validator Message',
   'Cumulative Expires At',
-  'Granted Days'
+  'Granted Days',
+  'Store'
 ];
 var QUICKAPP_ACTIVATION_LEGACY_HEADERS_ = QUICKAPP_ACTIVATION_HEADERS_.slice(0, 8);
 var QUICKAPP_LICENSE_VALIDATION_URL_ = 'https://www.xpods.vn/api/validate-key.php';
@@ -111,17 +112,17 @@ function quickappActivationEnsureSheet_() {
         throw new Error('SCHEMA_MISMATCH: Cấu trúc sheet App_Activations không hợp lệ.');
       }
     }
-    var extensionHeaders = sheet.getRange(1, 9, 1, 2).getValues()[0];
+    var extensionHeaders = sheet.getRange(1, 9, 1, QUICKAPP_ACTIVATION_HEADERS_.length - 8).getValues()[0];
     for (var extensionIndex = 0; extensionIndex < extensionHeaders.length; extensionIndex++) {
       var extensionHeader = String(extensionHeaders[extensionIndex] || '').trim();
       if (extensionHeader && extensionHeader !== QUICKAPP_ACTIVATION_HEADERS_[8 + extensionIndex]) {
-        throw new Error('SCHEMA_MISMATCH: Cấu trúc phần cộng dồn hạn trong App_Activations không hợp lệ.');
+        throw new Error('SCHEMA_MISMATCH: Tiêu đề cột bổ sung trong App_Activations không hợp lệ.');
       }
     }
     if (extensionHeaders.some(function (header, index) {
       return String(header || '').trim() !== QUICKAPP_ACTIVATION_HEADERS_[8 + index];
     })) {
-      sheet.getRange(1, 9, 1, 2).setValues([QUICKAPP_ACTIVATION_HEADERS_.slice(8)]);
+      sheet.getRange(1, 9, 1, QUICKAPP_ACTIVATION_HEADERS_.length - 8).setValues([QUICKAPP_ACTIVATION_HEADERS_.slice(8)]);
     }
   }
   var foodSafetySheet = spreadsheet.getSheetByName('FoodSafetyLog');
@@ -285,18 +286,29 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
 }
 
 function quickappActivationHasActiveBinding_(deviceId) {
+  return quickappActivationLoginStore_(deviceId) !== null;
+}
+
+// null means the WebID cannot log in. An empty store keeps the legacy account list.
+function quickappActivationLoginStore_(deviceId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
-  if (!normalizedDeviceId) return false;
+  if (!normalizedDeviceId) return null;
   var sheet = quickappActivationEnsureSheet_();
   var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
   var nowMs = quickappActivationNowMs_();
-  return records.some(function (record) {
+  var active = records.some(function (record) {
     var status = String(record.row[6] || '').trim();
     if (status !== 'ACTIVE' && status !== 'EXPIRED' && status !== 'TRIAL') return false;
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
     return !!expiry && expiry.getTime() > nowMs;
   });
+  if (!active) return null;
+  for (var i = records.length - 1; i >= 0; i--) {
+    var store = String(records[i].row[10] == null ? '' : records[i].row[10]).trim().toUpperCase();
+    if (store) return store;
+  }
+  return '';
 }
 
 function quickappActivationGrantTrial_(sheet, deviceId) {

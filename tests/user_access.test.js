@@ -296,7 +296,7 @@ test('tenant login isolates identical usernames, binds sessions to one company, 
     spreadsheetsById.set(registry.getId(), registry);
     properties.set('QUICKAPP_TENANT_REGISTRY_SPREADSHEET_ID', registry.getId());
     properties.set('QUICKAPP_TENANT_MODE', 'true');
-    context.quickappActivationHasActiveBinding_ = () => true;
+    context.quickappActivationLoginStore_ = () => '';
 
     for (let attempt = 0; attempt < 5; attempt++) {
         context.loginUser('worker', 'wrongPassword', deviceId, 'a@example.com');
@@ -468,6 +468,27 @@ test('previously granted keys recover after generic issuer rejection but explici
     assert.equal(sheet.rows[1][6], 'REVOKED');
 });
 
+test('WebID login uses the last assigned store across renewals', () => {
+    const { context, spreadsheet, activationSpreadsheet, deviceId } = createHarness();
+    const sheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const users = spreadsheet.getSheetByName('Users');
+    users.rows[2][7] = 'Employee Full Name';
+    spreadsheet.addUser('other', 'staff', 'OTHER', 'OTHER', 'StaffPassword2026');
+    spreadsheet.addUser('locked', 'staff', 'RGSTBP', 'RGSTBP', 'StaffPassword2026');
+    users.rows[4][14] = 'Disabled';
+    spreadsheet.addUser('second', 'staff', 'RGSTBP', 'RGSTBP', 'StaffPassword2026');
+    sheet.rows[1][10] = ' rgstbp ';
+    assert.equal(context.activateQuickapp('TEST-RENEW-0002', deviceId).success, true);
+    assert.deepEqual(Array.from(context.getLoginUserOptions('', deviceId), x => [x.username, x.fullName]), [['worker', 'worker'], ['second', 'second']]);
+    assert.equal(context.loginUser('other', 'StaffPassword2026', deviceId).success, false);
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, true);
+    sheet.rows.at(-1)[10] = 'OTHER';
+    assert.deepEqual(Array.from(context.getLoginUserOptions('', deviceId), x => x.username), ['other']);
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, false);
+    assert.equal(context.getLoginUserOptions('', 'WEB-0000000000000000').length, 0);
+    assert.equal(context.getLoginUserOptions('').length, 0);
+});
+
 test('activation storage migrates legacy key records into the ERP workbook', () => {
     const { context, properties, spreadsheet, legacyActivationSpreadsheet } = createHarness();
     const currentSheet = spreadsheet.getSheetByName('App_Activations');
@@ -495,6 +516,7 @@ test('activation storage migrates legacy key records into the ERP workbook', () 
     assert.equal(migrated.rows.length, 3);
     assert.equal(migrated.rows[0][8], 'Cumulative Expires At');
     assert.equal(migrated.rows[0][9], 'Granted Days');
+    assert.equal(migrated.rows[0][10], 'Store');
     assert.equal(migrated.rows[1][2], 'TEST-KEY-0001');
     assert.equal(migrated.rows[2][0], `WEB-${'c'.repeat(16)}`);
     assert.equal(migrated.rows[2][2], 'LEGACY-KEY-0001');
@@ -697,6 +719,21 @@ test('TOTP login withholds purchase session until a one-use challenge is verifie
     assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], 'Có');
 });
 
+test('changing the device store during MFA prevents session creation', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const enrollment = context.userAccessBeginTotpEnrollment(token);
+    const counter = Math.floor(Date.now() / 30000);
+    context.userAccessConfirmTotpEnrollment(token, context.userAccessTotpCode_(enrollment.secret, counter));
+    const login = context.loginUser('worker', 'legacyPassword', deviceId);
+    assert.equal(login.requiresTwoFactor, true);
+    activationSpreadsheet.getSheetByName('App_Activations').rows[1][10] = 'OTHER';
+    const result = context.verifyUserLoginTotp(login.challengeId, context.userAccessTotpCode_(enrollment.secret, counter + 1));
+    assert.equal(result.success, false);
+    assert.match(result.message, /store/);
+    assert.equal(result.purchaseSession, undefined);
+});
+
 test('TOTP login challenge expires and failed codes apply the existing account lockout', () => {
     const { context, cache, properties } = createHarness();
     const token = context.createPurchaseSession_('worker');
@@ -847,7 +884,7 @@ test('login dropdown exposes active usernames with full names and warehouse look
     spreadsheet.addUser('disabled', 'staff', 'RGSTBP', 'RGSTBP', 'StrongDisabledPass!2026');
     usersSheet.rows[3][14] = 'Đã khóa';
 
-    const options = context.getLoginUserOptions();
+    const options = context.getLoginUserOptions('', `WEB-${'a'.repeat(16)}`);
     assert.deepEqual(JSON.parse(JSON.stringify(Array.from(options))), [
         { username: 'administrator', fullName: 'Administrator Full Name' },
         { username: 'worker', fullName: 'Worker Full Name' }
@@ -906,7 +943,7 @@ test('login fullname lookup falls back to the schema FullName column when its he
     usersSheet.rows[2][7] = 'Worker Full Name';
 
     assert.deepEqual(
-        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions()))),
+        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions('', `WEB-${'a'.repeat(16)}`)))),
         [
             { username: 'administrator', fullName: 'Administrator Full Name' },
             { username: 'worker', fullName: 'Worker Full Name' }

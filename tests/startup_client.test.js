@@ -98,7 +98,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(view, /id="loginUserStatus"[^>]*role="status"[^>]*aria-live="polite"/);
     assert.match(view, /id="loginPass"[^>]*onbeforeinput="return blockDisallowedLoginPasswordInput\(event\)"/);
     assert.match(view, /id="loginPass"[^>]*oninput="filterLoginPasswordInput\(this\)"/);
-    assert.match(auth, /\.getLoginUserOptions\(\)/);
+    assert.match(auth, /\.getLoginUserOptions\(effectiveTenantEmail, deviceWebId\)/);
     assert.match(auth, /function loadLoginUserOptions\(\)/);
     assert.doesNotMatch(auth, /populateHubPermTargetUserDropdown\(\);/);
     assert.match(settings, /window\.openSettings\s*=\s*openSettings/);

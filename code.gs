@@ -2162,7 +2162,8 @@ function verifyUserLoginTotp(challengeId, code) {
       }
       throw new Error('INVALID_TOTP: Mã xác thực không hợp lệ hoặc đã hết hạn.');
     }
-    if (!quickappActivationHasActiveBinding_(challenge.deviceId)) {
+    var loginStore = quickappActivationLoginStore_(challenge.deviceId);
+    if (loginStore === null) {
       cache.remove(challengeKey);
       throw new Error('ACTIVATION_REQUIRED: WebID chưa được kích hoạt hoặc key đã hết hạn.');
     }
@@ -2181,6 +2182,10 @@ function verifyUserLoginTotp(challengeId, code) {
     if (rowIndex < 0) {
       cache.remove(challengeKey);
       throw new Error('USER_NOT_FOUND: Không tìm thấy tài khoản.');
+    }
+    if (loginStore && loginStore !== String(rows[rowIndex][4]).trim().toUpperCase()) {
+      cache.remove(challengeKey);
+      throw new Error('Tài khoản không thuộc store được gán cho WebID này.');
     }
     var result = userAccessCompleteLogin_(rows, rowIndex, challenge.deviceId, properties, failureKey, tenantId);
     if (result.success) cache.remove(challengeKey);
@@ -2493,7 +2498,9 @@ function getUserStoreDetails(token) {
   return null;
 }
 
-function getLoginUserOptions(tenantEmail) {
+function getLoginUserOptions(tenantEmail, deviceId) {
+  const loginStore = quickappActivationLoginStore_(deviceId);
+  if (loginStore === null) return [];
   const ss = quickappTenantModeEnabled_()
     ? quickappTenantSpreadsheetForEmail_(tenantEmail).spreadsheet
     : getPurchaseSpreadsheet_();
@@ -2533,7 +2540,7 @@ function getLoginUserOptions(tenantEmail) {
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     const username = String(row[userCol] || '').trim();
-    if (!username) continue;
+    if (!username || (loginStore && String(row[4]).trim().toUpperCase() !== loginStore)) continue;
 
     const accStatus = (accountStatusCol < row.length ? String(row[accountStatusCol] || '') : '').trim().toLowerCase();
     const wrkStatus = (workStatusCol < row.length ? String(row[workStatusCol] || '') : '').trim().toLowerCase();
@@ -2562,7 +2569,7 @@ function getLoginUserOptions(tenantEmail) {
     }
 
     const fullName = fullNameCol >= 0 ? String(row[fullNameCol] || '').trim() : '';
-    options.push({ username: username, fullName: fullName || username });
+    options.push({ username: username, fullName: loginStore ? username : (fullName || username) });
   }
   return options;
 }
@@ -2652,8 +2659,12 @@ function loginUser(username, password, deviceId, tenantEmail) {
         return { success: false, message: "Tài khoản chưa được cấu hình vai trò hoặc chi nhánh." };
       }
       var activationDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
-      if (!activationDeviceId || !quickappActivationHasActiveBinding_(activationDeviceId)) {
+      const loginStore = quickappActivationLoginStore_(activationDeviceId);
+      if (loginStore === null) {
         return { success: false, code: 'ACTIVATION_REQUIRED', message: "WebID chưa được kích hoạt hoặc key đã hết hạn. Vui lòng kích hoạt lại." };
+      }
+      if (loginStore && loginStore !== String(data[i][4]).trim().toUpperCase()) {
+        return { success: false, message: 'Tài khoản không thuộc store được gán cho WebID này.' };
       }
       if (passwordCheck.needsUpgrade) {
         sheet.getRange(i + 1, 2).setNumberFormat('@');

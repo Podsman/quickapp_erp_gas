@@ -7432,7 +7432,7 @@
 
     let loginAccountsForLanguage = null;
     let loginUserOptionsRequestId = 0;
-    let loginUserOptionsTenantEmail = null;
+    let loginUserOptionsScope = null;
     let quickappTenantMode = null;
     let quickappTenantModeLoading = false;
     let quickappTenantModeCallbacks = [];
@@ -7623,16 +7623,23 @@
             .getQuickappTenantModeStatus();
     }
 
+    function loginDeviceWebId() {
+        return (typeof window !== 'undefined' && window.quickappDeviceWebId) ||
+            ((typeof localStorage !== 'undefined' && localStorage) ? (localStorage.getItem('quickapp_web_id') || '') : '');
+    }
+
     function loadLoginUserOptions() {
         if (quickappTenantMode === null) {
             ensureQuickappTenantMode(loadLoginUserOptions);
             return;
         }
         const effectiveTenantEmail = resolveEffectiveTenantEmail();
-        const tenantKey = quickappTenantMode ? effectiveTenantEmail.toLowerCase() : '';
+        const deviceWebId = loginDeviceWebId();
+        const scope = JSON.stringify([quickappTenantMode ? effectiveTenantEmail.toLowerCase() : '', deviceWebId]);
+        const reqId = ++loginUserOptionsRequestId;
         const hasReusableAccounts = Array.isArray(loginAccountsForLanguage) &&
             loginAccountsForLanguage.length > 0 &&
-            loginUserOptionsTenantEmail === tenantKey;
+            loginUserOptionsScope === scope;
         const previousAccounts = hasReusableAccounts ? loginAccountsForLanguage.slice() : null;
 
         if (!hasReusableAccounts) {
@@ -7645,23 +7652,6 @@
         }
 
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            if (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees) && allEmployees.length > 0) {
-                const activeEmps = allEmployees.filter(function (e) {
-                    const st = String(e.accountStatus || '').trim().toLowerCase();
-                    const wk = String(e.workStatus || '').trim().toLowerCase();
-                    if (st.includes('khóa') || st.includes('khoá') || st.includes('inactive') || st.includes('suspended')) return false;
-                    if (wk.includes('nghỉ') || wk.includes('thôi việc')) return false;
-                    return true;
-                });
-                loginAccountsForLanguage = activeEmps.map(e => {
-                    const username = String(e.username || '').trim();
-                    const fullName = String(e.fullName || '').trim();
-                    return username ? { username, fullName: fullName || username } : null;
-                }).filter(Boolean);
-                loginUserOptionsTenantEmail = tenantKey;
-                renderLoginUserOptionsLanguage();
-                return;
-            }
             if (previousAccounts && previousAccounts.length > 0) {
                 loginAccountsForLanguage = previousAccounts;
                 renderLoginUserOptionsLanguage();
@@ -7677,7 +7667,7 @@
 
         if (quickappTenantMode && !effectiveTenantEmail) {
             loginAccountsForLanguage = null;
-            loginUserOptionsTenantEmail = null;
+            loginUserOptionsScope = null;
             loginUserOptionsMessage = {
                 key: 'tenant_email_required',
                 fallback: 'Nhập Gmail doanh nghiệp để tải danh sách tài khoản.'
@@ -7686,7 +7676,6 @@
             return;
         }
 
-        const reqId = ++loginUserOptionsRequestId;
         google.script.run
             .withSuccessHandler(options => {
                 if (reqId !== loginUserOptionsRequestId) return;
@@ -7736,7 +7725,7 @@
                     : null;
                 const previousSelectedValue = select && typeof select.value === 'string' ? select.value : '';
                 loginAccountsForLanguage = parsedAccounts;
-                loginUserOptionsTenantEmail = tenantKey;
+                loginUserOptionsScope = scope;
                 renderLoginUserOptionsLanguage();
                 if (select && previousSelectedValue && parsedAccounts.some(account => account.username === previousSelectedValue)) {
                     select.value = previousSelectedValue;
@@ -7766,7 +7755,7 @@
                 );
                 console.error(message, error);
             })
-            .getLoginUserOptions(effectiveTenantEmail);
+            .getLoginUserOptions(effectiveTenantEmail, deviceWebId);
     }
 
     function tenantRpc(method, ...args) {
@@ -8174,8 +8163,7 @@
             return;
         }
 
-        const deviceWebId = (typeof window !== 'undefined' && window.quickappDeviceWebId) ||
-            ((typeof localStorage !== 'undefined' && localStorage) ? (localStorage.getItem('quickapp_web_id') || '') : '');
+        const deviceWebId = loginDeviceWebId();
 
         google.script.run
             .withSuccessHandler(res => {

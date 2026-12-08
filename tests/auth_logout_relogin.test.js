@@ -383,6 +383,22 @@ test('tenant mode logout restores tenantEmail and WebID from localStorage for re
   });
 });
 
+test('switching WebID clears the previous account list when the new request fails', () => {
+  const { context, elements } = createAuthHarness({
+    tenantMode: false,
+    accountsSequence: [
+      { accounts: [{ username: 'cashier-a', fullName: 'cashier-a' }] },
+      { error: new Error('Store B is offline') }
+    ]
+  });
+  context.loadLoginUserOptions();
+  assert.equal(elements.loginUser.options[1].value, 'cashier-a');
+  context.window.quickappDeviceWebId = 'WEB-0000000000000002';
+  context.loadLoginUserOptions();
+  assert.equal(elements.loginUser.disabled, true);
+  assert.equal(elements.loginUser.options.length, 1);
+});
+
 test('dist-gas bundle inlines static assets without relative 404 paths', () => {
   const distDir = path.join(root, 'dist-gas');
   const htmlFilesToCheck = [

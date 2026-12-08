@@ -220,6 +220,7 @@ function createLoginOptionsHarness(dictionaries, response) {
                         this.onFailure = handler;
                         return this;
                     },
+                    getQuickappTenantModeStatus() { this.onSuccess(false); },
                     getLoginUserOptions() {
                         if (response.error) {
                             this.onFailure(response.error);
