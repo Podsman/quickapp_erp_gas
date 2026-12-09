@@ -5,7 +5,7 @@ const test = require('node:test');
 
 test('view_dashboard_hub.html has Print label card calling openPrintLabelModal', () => {
     const hubHtml = fs.readFileSync(path.join(__dirname, '..', 'view_dashboard_hub.html'), 'utf8');
-    assert.match(hubHtml, /<span class="max-w-full whitespace-normal break-words leading-tight">Print label<\/span>/);
+    assert.match(hubHtml, /<span class="max-w-full whitespace-normal break-words leading-tight"[^>]*>Print label<\/span>/);
     assert.match(hubHtml, /text-xs font-bold text-slate-800 flex flex-wrap items-center justify-center gap-1\.5/);
     assert.match(hubHtml, /onclick="openPrintLabelModal\(\)"/);
     assert.match(hubHtml, /id="hubPosStat"[^>]*>\s*MỞ\s*<\/span>/);
@@ -177,7 +177,7 @@ test('77x42 format layout strictly mirrors 38x40 vertical structure with stretch
     assert.match(printHtml, /\.pl-right-col-77/);
 });
 
-test('getAllAvailableProductsList integrates localProductCache and default demo items like F132065', () => {
+test('getAllAvailableProductsList includes localProductCache without seeding demo products', () => {
     const printHtml = fs.readFileSync(path.join(__dirname, '..', 'js_module_print.html'), 'utf8');
     const scripts = Array.from(printHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi));
     const source = scripts[0][1];
@@ -195,9 +195,9 @@ test('getAllAvailableProductsList integrates localProductCache and default demo 
     fn(context.window, context.document, context.console);
 
     const list = context.window.getAllAvailableProductsList();
-    const foundF132065 = list.find(p => (p.sku || p.code || p.id || p.i) === 'F132065');
+    const foundDemoProduct = list.find(p => (p.sku || p.code || p.id || p.i) === 'F132065');
     const foundLocal = list.find(p => (p.sku || p.code || p.id || p.i) === 'TEST_SHEET_01');
-    assert.ok(foundF132065, 'F132065 is present in catalog list');
+    assert.equal(foundDemoProduct, undefined, 'Demo products are not injected into the live catalog');
     assert.ok(foundLocal, 'localProductCache items are merged into catalog list');
 });
 

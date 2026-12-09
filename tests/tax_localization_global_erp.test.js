@@ -656,6 +656,7 @@ test('Settings & onboarding UI default company currency by location without appl
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     sessionStorage: { getItem: () => null },
     updateBusinessIndustrySettingsPreview() {},
+    updateSettingsBrandLogoPreview() {},
     showToast() {},
     console
   };

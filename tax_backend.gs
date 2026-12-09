@@ -2047,10 +2047,7 @@ function setupTaxBackend(token) {
     },
     {
       name: 'CurrencyCatalog',
-      headers: [
-        'Country', 'CurrencyCode', 'CurrencyName', 'ExchangeRate',
-        'IsFunctional', 'Status', 'UpdatedBy', 'UpdatedAt'
-      ]
+      headers: TAX_CURRENCY_CATALOG_HEADERS_
     },
     {
       name: 'IncomeTaxBrackets',

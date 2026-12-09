@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const zlib = require('node:zlib');
 
 const root = path.join(__dirname, '..');
 const reportsHtml = fs.readFileSync(path.join(root, 'js_module_reports.html'), 'utf8');
@@ -16,7 +17,10 @@ test('VAT XML export avoids Apps Script template delimiters and preserves the XM
     assert.doesNotMatch(exportFunction, /<\?xml/);
     const { build } = require(path.join(root, 'scripts', 'build_gas.cjs'));
     await build();
-    const builtReports = fs.readFileSync(path.join(root, 'dist-gas', 'js_module_reports.html'), 'utf8');
+    const packedReports = fs.readFileSync(path.join(root, 'dist-gas', 'js_module_reports.html'), 'utf8');
+    const packedMatch = packedReports.match(/^<script type="application\/json">(\{"gz1":"[A-Za-z0-9+/=]+"\})<\/script>$/);
+    assert.ok(packedMatch, 'Expected js_module_reports.html to be gzip-packed for deployment');
+    const builtReports = zlib.gunzipSync(Buffer.from(JSON.parse(packedMatch[1]).gz1, 'base64')).toString('utf8');
     const builtScript = builtReports.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i)[1];
     assert.doesNotMatch(builtScript, /<\?xml/);
     assert.doesNotThrow(() => new Function(builtScript));

@@ -79,7 +79,8 @@ function doGet() {
  * @return {string} Nội dung HTML đã render
  */
 function include(filename) {
-  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+  var content = HtmlService.createHtmlOutputFromFile(filename).getContent();
+  return filename === 'i18n_vi' ? content : decodeLazyHtml_(content);
 }
 
 /**

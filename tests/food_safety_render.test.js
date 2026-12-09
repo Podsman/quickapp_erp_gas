@@ -117,7 +117,8 @@ test('Movement CSV keeps Dynamics 365 columns and exports every row with negativ
 test('Printed cooking records use configured chefs for both shifts without hardcoded staff fallbacks', () => {
     const printModule = fs.readFileSync(path.join(__dirname, '..', 'js_module_print.html'), 'utf8');
     const start = printModule.indexOf('function generateCookingData(rawList, customStaffList) {');
-    const end = printModule.indexOf('\n                /* =========================================\n                  CÁC HÀM TẠO BẢNG HTML', start);
+    const separator = /\r?\n\s*\/\* =+\r?\n\s*CÁC HÀM TẠO BẢNG HTML/.exec(printModule.slice(start));
+    const end = separator ? start + separator.index : -1;
     assert.ok(start >= 0 && end > start, 'generateCookingData should be extractable for testing');
 
     const math = Object.create(Math);

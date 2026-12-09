@@ -281,6 +281,7 @@ test('LazyModalManager fetches domain modal on demand, wraps opener, and caches 
     sessionStorage,
     setTimeout,
     clearTimeout,
+    addEventListener() {},
     CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
     document: {
       readyState: 'complete',
@@ -335,6 +336,7 @@ test('LazyModalManager fetches domain modal on demand, wraps opener, and caches 
     sessionStorage: makeMemoryStorage(),
     setTimeout,
     clearTimeout,
+    addEventListener() {},
     CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
     document: {
       readyState: 'complete',
@@ -419,7 +421,11 @@ test('dist-gas scripts are GAS-safe (no unescaped // in literals, <script>, non-
   assert.ok(files.length > 0, 'Expected minified js_*.html files in dist-gas');
 
   for (const file of files) {
-    const html = fs.readFileSync(path.join(distDir, file), 'utf8');
+    const packedHtml = fs.readFileSync(path.join(distDir, file), 'utf8');
+    const packedMatch = packedHtml.match(/^<script type="application\/json">(\{"gz1":"[A-Za-z0-9+/=]+"\})<\/script>$/);
+    const html = packedMatch
+      ? zlib.gunzipSync(Buffer.from(JSON.parse(packedMatch[1]).gz1, 'base64')).toString('utf8')
+      : packedHtml;
     // HTML5 script scanning stops at the first </script (even inside JS strings)
     const lower = html.toLowerCase();
     const openIdx = lower.indexOf('<script');
@@ -586,6 +592,7 @@ test('getModalPartialsBatch, warmLazyModules, vi translation skip, and IndexedDB
 
   const win = {
     indexedDB: mockIndexedDB,
+    addEventListener() {},
     dispatchEvent() {}
   };
   const ctx = {

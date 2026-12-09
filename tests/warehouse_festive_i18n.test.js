@@ -256,7 +256,7 @@ async function createI18nVmContext(initialLang = 'fr') {
     return { ctx, domElements, windowListeners };
 }
 
-test('all 6 i18n dictionaries are synced, keep festive_static_labels (118) & festive_dynamic_messages, and avoid MISA/Microsoft', () => {
+test('all 6 i18n dictionaries are synced, keep festive_static_labels (146) & festive_dynamic_messages, and avoid MISA/Microsoft', () => {
     const dicts = {};
     const htmlDicts = {};
     for (const lang of ['vi', 'en', 'fr']) {
@@ -265,7 +265,7 @@ test('all 6 i18n dictionaries are synced, keep festive_static_labels (118) & fes
         dicts[lang] = JSON.parse(rawJson);
         htmlDicts[lang] = parseEmbeddedI18nHtml(`i18n_${lang}.html`, lang);
         assert.deepEqual(Object.keys(htmlDicts[lang]).sort(), Object.keys(dicts[lang]).sort(), `i18n_${lang}.html drifted from ${lang}.json`);
-        assert.equal(Object.keys(dicts[lang].festive_static_labels || {}).length, 118, `festive_static_labels count changed in ${lang}.json`);
+        assert.equal(Object.keys(dicts[lang].festive_static_labels || {}).length, 146, `festive_static_labels count changed in ${lang}.json`);
         assert.ok(dicts[lang].festive_dynamic_messages && Object.keys(dicts[lang].festive_dynamic_messages).length >= 90, `festive_dynamic_messages missing in ${lang}.json`);
     }
 

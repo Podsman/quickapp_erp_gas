@@ -279,10 +279,12 @@ test('quotation workspace stays hidden when opening or closing Timeline and Deli
             removeEventListener() {}
         },
         window: null,
+        whTr_: key => key,
         closeDashboardHub() {
             hubCloseCalls += 1;
             tlEls.dashboardHubLayer.style.display = 'none';
         },
+        whEsc_: value => String(value),
         openDashboardHub() {
             hubOpenCalls += 1;
             tlEls.dashboardHubLayer.style.display = 'flex';

@@ -550,11 +550,11 @@ test('Festive feature close handlers restore the workspace across module-owned s
     const settings = readScript('js_module_settings.html');
     const deliveryModal = fs.readFileSync(path.join(root, 'modal_delivery.html'), 'utf8');
 
-    assert.match(warehouse, /function closeWarehouseVoucherListView\(\) \{[\s\S]*?wasFestiveMode[\s\S]*?returnToFestiveWarehouseWorkspace/);
-    assert.match(warehouse, /function closeStockTakeModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
-    assert.match(bom, /function closeBOMModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
-    assert.match(bom, /function closeHamperScheduleModal\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
-    assert.match(settings, /window\.closeDeliveryModal = function\(\) \{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(warehouse, /function\s+closeWarehouseVoucherListView\s*\(\s*\)\s*\{[\s\S]*?wasFestiveMode[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(warehouse, /function\s+closeStockTakeModal\s*\(\s*\)\s*\{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(bom, /function\s+closeBOMModal\s*\(\s*\)\s*\{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(bom, /function\s+closeHamperScheduleModal\s*\(\s*\)\s*\{[\s\S]*?returnToFestiveWarehouseWorkspace/);
+    assert.match(settings, /window\.closeDeliveryModal\s*=\s*function\s*\(\s*\)\s*\{[\s\S]*?returnToFestiveWarehouseWorkspace/);
     assert.match(deliveryModal, /onclick="closeDeliveryModal\(\)"/);
 });
 

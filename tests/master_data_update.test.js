@@ -64,6 +64,8 @@ function createContext(rows) {
         console,
         Logger: { log() {} },
         PropertiesService: { getScriptProperties: () => ({ getProperty: () => '' }) },
+        quickappTenantModeEnabled_: () => false,
+        getPurchaseSpreadsheet_: () => spreadsheet,
         SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
         LockService: {
             getScriptLock: () => ({

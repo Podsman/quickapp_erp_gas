@@ -433,7 +433,7 @@ test('Dashboard Hub greeting, KPIs, calendar, tasks, assignments, and all 21 wid
         ctx
     );
 
-    const dailyGreeting = ctx.getDailyBusinessGreeting(new Date(2026, 10, 25, 9, 0, 0));
+    const dailyGreeting = ctx.getDailyBusinessGreeting({ date: new Date(2026, 10, 25, 9, 0, 0) });
     assert.equal(dailyGreeting.lang, 'fr', `Expected French daily greeting even when localStorage.preferred_lang='vi', got: ${JSON.stringify(dailyGreeting)}`);
     assert.equal(dailyGreeting.period, 'morning');
     assert.ok(dailyGreeting.title && dailyGreeting.sub);

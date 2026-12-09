@@ -17,26 +17,6 @@ const tailwindcss = require('tailwindcss');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT_DIR, 'dist-gas');
 
-// Gzip-packed partials decoded server-side before inclusion or endpoint responses.
-const GZIP_LAZY_FILES = new Set([
-  'i18n_vi.html',
-  'i18n_en.html',
-  'i18n_fr.html',
-  'user_manual.html',
-  'modal_lounge.html',
-  'modal_sales.html',
-  'modal_purchase.html',
-  'modal_employee.html',
-  'modal_settings.html',
-  'modal_detention.html',
-  'modal_accounting.html',
-  'modal_reports.html',
-  'modal_released_products.html',
-  'modal_warehouse.html',
-  'modal_promotions.html',
-  'modal_activation_admin.html',
-]);
-
 // Lightweight crisp inline SVG flags (~250 bytes each) to replace 512x512 PNG base64 icons (~23 KB each).
 // Uses %22 URL-encoded quotes so the URI safely embeds inside both '...' (JS) and "..." (HTML).
 const SVG_FLAG_URIS = {
@@ -358,11 +338,12 @@ async function build() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const files = getDeployableRootFiles().concat('css_tailwind.html').sort();
+  const gzipHtmlFiles = new Set(files.filter((file) => file.endsWith('.html') && file !== 'index.html'));
   const sigHash = crypto.createHash('sha256');
   for (const lf of files) {
-    if (GZIP_LAZY_FILES.has(lf)) {
+    if (gzipHtmlFiles.has(lf)) {
       sigHash.update(lf);
-      sigHash.update(fs.readFileSync(path.join(ROOT_DIR, lf)));
+      sigHash.update(lf === 'css_tailwind.html' ? tailwindPartial : fs.readFileSync(path.join(ROOT_DIR, lf)));
     }
   }
   const lazySig = sigHash.digest('hex').slice(0, 12);
@@ -393,7 +374,7 @@ async function build() {
       outContent = await processHtmlFile(src, f);
     }
 
-    if (GZIP_LAZY_FILES.has(f)) {
+    if (gzipHtmlFiles.has(f)) {
       const b64 = zlib.gzipSync(Buffer.from(outContent, 'utf8'), { level: 9 }).toString('base64');
       // Wrap GZ1 payload in <script type="application/json"> (not <!--...-->) so GAS HtmlService preserves it.
       const gzPayload = `<script type="application/json">{"gz1":"${b64}"}</script>`;

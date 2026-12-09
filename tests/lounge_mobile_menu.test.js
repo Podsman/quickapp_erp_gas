@@ -78,6 +78,7 @@ function createMenuHarness() {
         'let loungeMenuMobileExpandedCategoryId;',
         'let testItems = [];',
         'let testContainer = null;',
+        'const loungeFormatMoney = value => String(value);',
         'function updateLoungeMenuDisplay() { renderLoungeMobileMenuItems(testItems, testContainer); }',
         getFunctionSource('getLoungeMobileMenuCategoryGroups'),
         getFunctionSource('renderLoungeMobileMenuItems'),

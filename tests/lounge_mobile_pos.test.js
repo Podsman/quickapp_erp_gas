@@ -150,6 +150,7 @@ function createMenuHarness() {
         'let loungeMobilePosPage = 1;',
         'let loungeMobilePosCanEdit = true;',
         'const loungePosRowsPerPage = 2;',
+        'const loungeFormatMoney = value => String(value);',
         'const currentLoungeMenuData = ' + JSON.stringify(context.currentLoungeMenuData) + ';',
         'const currentLoungeCategories = ' + JSON.stringify(context.currentLoungeCategories) + ';',
         'function loungeInventoryEscape(value) { return String(value || ""); }',

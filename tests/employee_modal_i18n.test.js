@@ -632,6 +632,7 @@ test('js_module_employee.html renders main employee workspace Tabs 1-6 cleanly i
         extractBalancedBlock(empSrc, 'function empTrGender_('),
         extractBalancedBlock(empSrc, 'function empTrDept_('),
         'function escapeEmployeeHtml(value) { return String(value === undefined || value === null ? "" : value); }',
+        'const formatEmployeeMoney = value => window.formatERPAmount ? window.formatERPAmount(Number(value) || 0) : (Number(value) || 0).toLocaleString("vi-VN") + " ₫";',
         extractBalancedBlock(empSrc, 'function populateDynamicDropdownsAndCheckboxes('),
         extractBalancedBlock(empSrc, 'function renderEmployeeTable('),
         tab2Source,
@@ -646,6 +647,7 @@ test('js_module_employee.html renders main employee workspace Tabs 1-6 cleanly i
     ];
 
     Object.assign(ctx, {
+        formatERPAmount: value => Number(value || 0).toLocaleString('fr-FR'),
         confirm: () => true,
         prompt: () => '',
         alert: () => {},

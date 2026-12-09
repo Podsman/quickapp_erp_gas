@@ -9,6 +9,8 @@ function createFoodSafetyBackend() {
     math.random = () => 0.25;
     const context = {
         Math: math,
+        quickappTenantModeEnabled_: () => false,
+        getPurchaseSpreadsheet_: () => context.SpreadsheetApp.getActiveSpreadsheet(),
         SpreadsheetApp: {
             getActiveSpreadsheet() {
                 return { getId: () => 'test' };
