@@ -3224,9 +3224,11 @@
             total: 0,
             totalPages: 1,
             warehouses: [],
+            canViewAll: false,
             store: '',
             startDate: '',
             endDate: '',
+            search: '',
             exportWarehouses: [],
             exportReasons: []
         };
@@ -3252,37 +3254,71 @@
             const end = document.getElementById('loungeInventoryEndDate');
             const warehouse = document.getElementById('loungeInventoryWarehouse');
             const size = document.getElementById('loungeInventoryPageSize');
+            const search = document.getElementById('loungeInventorySearch');
             loungeInventoryState.startDate = start ? start.value : loungeInventoryState.startDate;
             loungeInventoryState.endDate = end ? end.value : loungeInventoryState.endDate;
             loungeInventoryState.store = warehouse ? warehouse.value : loungeInventoryState.store;
             loungeInventoryState.pageSize = size ? parseInt(size.value, 10) || 25 : loungeInventoryState.pageSize;
+            loungeInventoryState.search = search ? String(search.value || '').trim() : loungeInventoryState.search;
             return {
                 startDate: loungeInventoryState.startDate,
                 endDate: loungeInventoryState.endDate,
                 store: loungeInventoryState.store,
+                search: loungeInventoryState.search,
                 page: loungeInventoryState.page,
                 pageSize: loungeInventoryState.pageSize
             };
         }
 
-        window.openLoungeFoodSafetyInventoryWorkspace = function (openExport) {
-            if (openExport === 'export') {
+        window.setLoungeInventoryDatePreset = function (preset) {
+            const start = document.getElementById('loungeInventoryStartDate');
+            const end = document.getElementById('loungeInventoryEndDate');
+            const today = new Date();
+            const todayStr = loungeInventoryLocalDate(today);
+            if (end) end.value = todayStr;
+            if (start) {
+                if (preset === 'today') {
+                    start.value = todayStr;
+                } else if (preset === '7d') {
+                    start.value = loungeInventoryLocalDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6));
+                } else if (preset === '30d') {
+                    start.value = loungeInventoryLocalDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29));
+                } else {
+                    start.value = '2020-01-01';
+                }
+            }
+            loadLoungeFoodSafetyInventory(1);
+        };
+
+        window.openLoungeFoodSafetyInventoryWorkspace = function (mode) {
+            if (mode === 'export' || mode === 'log' || mode === 'foodsafetylog') {
                 const workspace = document.getElementById('loungeFoodSafetyInventoryWorkspace');
                 if (!workspace) return;
+                const isLogMode = mode === 'log' || mode === 'foodsafetylog';
+                const titleEl = document.getElementById('loungeInventoryWorkspaceTitle');
+                if (titleEl) {
+                    titleEl.textContent = isLogMode ? 'Foods Safety Log' : 'Yêu Cầu Nhập Kho Nguyên Liệu';
+                }
                 const start = document.getElementById('loungeInventoryStartDate');
                 const end = document.getElementById('loungeInventoryEndDate');
-                if (start && !start.value) {
-                    const today = new Date();
-                    if (end) end.value = loungeInventoryLocalDate(today);
-                    const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
-                    start.value = loungeInventoryLocalDate(from);
+                const today = new Date();
+                const todayStr = loungeInventoryLocalDate(today);
+                if (isLogMode) {
+                    if (start) start.value = '2020-01-01';
+                    if (end) end.value = todayStr;
+                } else {
+                    if (start && !start.value) {
+                        if (end) end.value = todayStr;
+                        const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+                        start.value = loungeInventoryLocalDate(from);
+                    }
+                    if (end && !end.value) end.value = todayStr;
                 }
-                if (end && !end.value) end.value = loungeInventoryLocalDate(new Date());
                 workspace.style.display = 'flex';
                 loungeInventoryState.page = 1;
-                loadLoungeFoodSafetyInventory(1, function () {
+                loadLoungeFoodSafetyInventory(1, mode === 'export' ? function () {
                     window.openLoungeMovementCsvConfig();
-                });
+                } : undefined);
                 return;
             }
 
@@ -3349,6 +3385,7 @@
                     loungeInventoryState.totalPages = Math.max(1, Number(res.totalPages) || 1);
                     loungeInventoryState.page = Number(res.page) || 1;
                     loungeInventoryState.warehouses = Array.isArray(res.warehouses) ? res.warehouses : [];
+                    loungeInventoryState.canViewAll = Boolean(res.canViewAll || res.store === 'ALL');
                     loungeInventoryState.store = String(res.store || '');
                     renderLoungeInventoryWarehouseOptions();
                     renderLoungeFoodSafetyInventory();
@@ -3365,7 +3402,9 @@
             if (!select) return;
             const selected = loungeInventoryState.store || select.value;
             const options = [];
-            if (selected === 'ALL') options.push('<option value="ALL">Tất cả kho được cấp quyền</option>');
+            if (loungeInventoryState.canViewAll || selected === 'ALL') {
+                options.push('<option value="ALL">Tất cả cửa hàng (Store)</option>');
+            }
             loungeInventoryState.warehouses.forEach(function (warehouse) {
                 options.push(`<option value="${loungeInventoryEscape(warehouse.code)}">${loungeInventoryEscape(warehouse.name)} (${loungeInventoryEscape(warehouse.code)})</option>`);
             });
@@ -3593,6 +3632,7 @@
                 startDate: loungeInventoryState.startDate,
                 endDate: loungeInventoryState.endDate,
                 store: store,
+                search: loungeInventoryState.search || '',
                 page: page,
                 pageSize: 100
             };
@@ -3703,6 +3743,109 @@
                 }
                 closeLoungeMovementCsvConfig();
                 showToast(`Đã xuất ${rows.length} dòng Movement CSV từ toàn bộ dữ liệu trong bộ lọc.`, 'success');
+            });
+        };
+
+        function buildLoungeFoodSafetyExcelRows(rows) {
+            const headers = [
+                'Date', 'Time', 'Item Code', 'Item Name', 'Unit', 'Quantity',
+                'Cat 2', 'Cat 3', 'Brand', 'Origin', 'Cat 5', 'Store'
+            ];
+            const aoa = [headers];
+            (Array.isArray(rows) ? rows : []).forEach(function (row) {
+                const rawQty = row && row.quantity;
+                const numQty = (rawQty !== '' && rawQty !== null && rawQty !== undefined && Number.isFinite(Number(rawQty)))
+                    ? Number(rawQty)
+                    : (rawQty || '');
+                aoa.push([
+                    String(row && row.date || ''),
+                    String(row && row.time || ''),
+                    String(row && row.code || ''),
+                    String(row && row.name || ''),
+                    String(row && row.unit || ''),
+                    numQty,
+                    String(row && row.cat2 || ''),
+                    String(row && row.cat3 || ''),
+                    String(row && row.brand || ''),
+                    String(row && row.origin || ''),
+                    String(row && row.cat5 || ''),
+                    String(row && row.store || '')
+                ]);
+            });
+            return aoa;
+        }
+        window.buildLoungeFoodSafetyExcelRows = buildLoungeFoodSafetyExcelRows;
+
+        window.exportLoungeFoodSafetyExcel = function () {
+            const token = loungeInventoryToken();
+            const filters = loungeInventoryFilters();
+            if (!token) {
+                showToast('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.', 'error');
+                return;
+            }
+            if (!filters.startDate || !filters.endDate || filters.startDate > filters.endDate) {
+                showToast('Vui lòng chọn khoảng ngày hợp lệ trước khi xuất Excel.', 'warning');
+                return;
+            }
+            if (typeof google === 'undefined' || !google.script || !google.script.run ||
+                typeof google.script.run.getLoungeFoodSafetyInventoryPage !== 'function') {
+                showToast('Không thể kết nối dịch vụ FoodSafetyLog.', 'error');
+                return;
+            }
+            const button = document.getElementById('loungeInventoryExportExcelBtn');
+            if (button) {
+                button.disabled = true;
+                button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xuất Excel...';
+            }
+            const activeStore = filters.store || '';
+            getAllLoungeInventoryRowsForExport(token, activeStore, 1, null, [], function (error, rows) {
+                if (button) {
+                    button.disabled = false;
+                    button.innerHTML = '<i class="fa-solid fa-file-excel"></i> Xuất Excel';
+                }
+                if (error) {
+                    showToast(error.message || 'Lỗi khi tải dữ liệu xuất Excel.', 'error');
+                    return;
+                }
+                if (!rows || !rows.length) {
+                    showToast('Không có dữ liệu FoodSafetyLog phù hợp để xuất Excel.', 'warning');
+                    return;
+                }
+                const aoa = buildLoungeFoodSafetyExcelRows(rows);
+                const storeLabel = (activeStore || 'ALL').replace(/[^A-Za-z0-9_-]/g, '');
+                const startLabel = String(filters.startDate || '').replace(/[^0-9-]/g, '');
+                const endLabel = String(filters.endDate || '').replace(/[^0-9-]/g, '');
+                if (typeof XLSX !== 'undefined' && XLSX.utils && typeof XLSX.writeFile === 'function') {
+                    const ws = XLSX.utils.aoa_to_sheet(aoa);
+                    ws['!cols'] = [
+                        { wch: 12 }, { wch: 8 }, { wch: 14 }, { wch: 36 }, { wch: 8 }, { wch: 11 },
+                        { wch: 24 }, { wch: 26 }, { wch: 18 }, { wch: 12 }, { wch: 34 }, { wch: 12 }
+                    ];
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, 'FoodSafetyLog');
+                    const filename = `FoodSafetyLog_${storeLabel}_${startLabel}_${endLabel}.xlsx`;
+                    XLSX.writeFile(wb, filename);
+                    showToast(`Đã xuất ${rows.length} dòng ra file ${filename}.`, 'success');
+                    return;
+                }
+                const csvFallback = '\uFEFF' + aoa.map(function (cols) {
+                    return cols.map(function (cell) {
+                        const text = String(cell === undefined || cell === null ? '' : cell).replace(/"/g, '""');
+                        return `"${text}"`;
+                    }).join(',');
+                }).join('\r\n');
+                const blob = new Blob([csvFallback], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                const csvName = `FoodSafetyLog_${storeLabel}_${startLabel}_${endLabel}.csv`;
+                link.href = url;
+                link.download = csvName;
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+                showToast(`Đã xuất ${rows.length} dòng ra file ${csvName}.`, 'success');
             });
         };
 

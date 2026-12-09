@@ -9,7 +9,9 @@ var QUICKAPP_ACTIVATION_HEADERS_ = [
   'Status',
   'Validator Message',
   'Cumulative Expires At',
-  'Granted Days'
+  'Granted Days',
+  'Store',
+  'Hidden Login Accounts'
 ];
 var QUICKAPP_ACTIVATION_LEGACY_HEADERS_ = QUICKAPP_ACTIVATION_HEADERS_.slice(0, 8);
 var QUICKAPP_LICENSE_VALIDATION_URL_ = 'https://www.xpods.vn/api/validate-key.php';
@@ -103,25 +105,29 @@ function quickappActivationEnsureSheet_() {
     sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_HEADERS_.length).setValues([QUICKAPP_ACTIVATION_HEADERS_]);
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
   } else {
-    var actualHeaders = sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_LEGACY_HEADERS_.length).getValues()[0];
+    if (typeof sheet.getMaxColumns === 'function' && typeof sheet.insertColumnsAfter === 'function' &&
+        sheet.getMaxColumns() < QUICKAPP_ACTIVATION_HEADERS_.length) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), QUICKAPP_ACTIVATION_HEADERS_.length - sheet.getMaxColumns());
+    }
+    var headerRow = sheet.getRange(1, 1, 1, QUICKAPP_ACTIVATION_HEADERS_.length).getValues()[0];
     for (var i = 0; i < QUICKAPP_ACTIVATION_LEGACY_HEADERS_.length; i++) {
-      var actualHeader = String(actualHeaders[i] || '').trim();
+      var actualHeader = String(headerRow[i] || '').trim();
       if (i === 0 && (actualHeader === 'WebID' || actualHeader === 'Device Fingerprint')) continue;
       if (actualHeader !== QUICKAPP_ACTIVATION_LEGACY_HEADERS_[i]) {
         throw new Error('SCHEMA_MISMATCH: Cấu trúc sheet App_Activations không hợp lệ.');
       }
     }
-    var extensionHeaders = sheet.getRange(1, 9, 1, 2).getValues()[0];
+    var extensionHeaders = headerRow.slice(8, QUICKAPP_ACTIVATION_HEADERS_.length);
     for (var extensionIndex = 0; extensionIndex < extensionHeaders.length; extensionIndex++) {
       var extensionHeader = String(extensionHeaders[extensionIndex] || '').trim();
       if (extensionHeader && extensionHeader !== QUICKAPP_ACTIVATION_HEADERS_[8 + extensionIndex]) {
-        throw new Error('SCHEMA_MISMATCH: Cấu trúc phần cộng dồn hạn trong App_Activations không hợp lệ.');
+        throw new Error('SCHEMA_MISMATCH: Tiêu đề cột bổ sung trong App_Activations không hợp lệ.');
       }
     }
     if (extensionHeaders.some(function (header, index) {
       return String(header || '').trim() !== QUICKAPP_ACTIVATION_HEADERS_[8 + index];
     })) {
-      sheet.getRange(1, 9, 1, 2).setValues([QUICKAPP_ACTIVATION_HEADERS_.slice(8)]);
+      sheet.getRange(1, 9, 1, QUICKAPP_ACTIVATION_HEADERS_.length - 8).setValues([QUICKAPP_ACTIVATION_HEADERS_.slice(8)]);
     }
   }
   var foodSafetySheet = spreadsheet.getSheetByName('FoodSafetyLog');
@@ -285,18 +291,44 @@ function quickappActivationValidateWithIssuer_(key, deviceId) {
 }
 
 function quickappActivationHasActiveBinding_(deviceId) {
+  return quickappActivationLoginStore_(deviceId) !== null;
+}
+
+// null means the WebID cannot log in. An empty store keeps the legacy account list.
+function quickappActivationLoginStore_(deviceId, tenantId) {
   var normalizedDeviceId = quickappActivationNormalizeDeviceId_(deviceId);
-  if (!normalizedDeviceId) return false;
+  if (!normalizedDeviceId) return null;
   var sheet = quickappActivationEnsureSheet_();
   var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
   var nowMs = quickappActivationNowMs_();
-  return records.some(function (record) {
+  var active = records.some(function (record) {
     var status = String(record.row[6] || '').trim();
     if (status !== 'ACTIVE' && status !== 'EXPIRED' && status !== 'TRIAL') return false;
     var expiry = quickappActivationParseExpiry_(record.row[8]) ||
       quickappActivationParseExpiry_(record.row[4]);
     return !!expiry && expiry.getTime() > nowMs;
   });
+  if (!active) return null;
+  return quickappDeviceAssignedStore_(records, tenantId, normalizedDeviceId);
+}
+
+function quickappTenantDeviceStoreKey_(tenantId, deviceId) {
+  return 'WEBID_STORE:' + tenantId + ':' + quickappActivationNormalizeDeviceId_(deviceId);
+}
+
+function quickappDeviceAssignedStore_(records, tenantId, deviceId, propsSnapshot) {
+  if (tenantId) {
+    var key = quickappTenantDeviceStoreKey_(tenantId, deviceId);
+    var override = propsSnapshot
+      ? (Object.prototype.hasOwnProperty.call(propsSnapshot, key) ? propsSnapshot[key] : null)
+      : PropertiesService.getScriptProperties().getProperty(key);
+    if (override != null && override !== 'inherit') return override === 'unrestricted' ? '' : override;
+  }
+  for (var i = records.length - 1; i >= 0; i--) {
+    var store = String(records[i].row[10] == null ? '' : records[i].row[10]).trim().toUpperCase();
+    if (store) return store;
+  }
+  return '';
 }
 
 function quickappActivationGrantTrial_(sheet, deviceId) {
@@ -665,6 +697,271 @@ function activateQuickapp(licenseKey, deviceId) {
 function quickappActivationFormatIso_(value) {
   var parsed = quickappActivationParseExpiry_(value);
   return parsed ? parsed.toISOString() : '';
+}
+
+function quickappDeviceHiddenAccountsKey_(tenantId, deviceId) {
+  return 'WEBID_HIDDEN_ACCOUNTS:' + (tenantId || 'default') + ':' + quickappActivationNormalizeDeviceId_(deviceId);
+}
+
+function quickappNormalizeHiddenAccounts_(list) {
+  if (!Array.isArray(list)) return [];
+  var seen = {};
+  var result = [];
+  list.forEach(function(item) {
+    var normalized = String(item || '').trim().toLowerCase();
+    if (!normalized || seen[normalized]) return;
+    seen[normalized] = true;
+    result.push(normalized);
+  });
+  result.sort();
+  return result;
+}
+
+function quickappReadScriptPropertiesSnapshot_() {
+  if (typeof PropertiesService === 'undefined') return null;
+  var props = PropertiesService.getScriptProperties();
+  return typeof props.getProperties === 'function' ? props.getProperties() : null;
+}
+
+function quickappParseHiddenAccountsCell_(value) {
+  if (Array.isArray(value)) return quickappNormalizeHiddenAccounts_(value);
+  var text = String(value == null ? '' : value).trim();
+  if (!text) return [];
+  if (text.charAt(0) === '[') {
+    try {
+      return quickappNormalizeHiddenAccounts_(JSON.parse(text));
+    } catch (e) {}
+  }
+  return quickappNormalizeHiddenAccounts_(text.split(/[,;\r\n]+/));
+}
+
+function quickappDeviceHiddenAccountsFromRecords_(records) {
+  if (!Array.isArray(records)) return [];
+  for (var i = records.length - 1; i >= 0; i--) {
+    var parsed = quickappParseHiddenAccountsCell_(records[i].row[11]);
+    if (parsed.length) return parsed;
+  }
+  return [];
+}
+
+function quickappDeviceHiddenLoginAccounts_(tenantId, deviceId, propsSnapshot, records) {
+  var id = quickappActivationNormalizeDeviceId_(deviceId);
+  if (!id) return [];
+  if (!tenantId) {
+    var deviceRecords = Array.isArray(records) ? records : null;
+    if (!deviceRecords) {
+      try {
+        deviceRecords = quickappActivationFindAllByDevice_(quickappActivationEnsureSheet_(), id);
+      } catch (e) {
+        deviceRecords = [];
+      }
+    }
+    var fromSheet = quickappDeviceHiddenAccountsFromRecords_(deviceRecords);
+    if (fromSheet.length) return fromSheet;
+  }
+  if (typeof PropertiesService === 'undefined') return [];
+  var key = quickappDeviceHiddenAccountsKey_(tenantId, id);
+  var raw = propsSnapshot
+    ? (Object.prototype.hasOwnProperty.call(propsSnapshot, key) ? propsSnapshot[key] : null)
+    : PropertiesService.getScriptProperties().getProperty(key);
+  return quickappParseHiddenAccountsCell_(raw);
+}
+
+function quickappDeviceHiddenLoginAccountsSet_(tenantId, deviceId) {
+  return new Set(quickappDeviceHiddenLoginAccounts_(tenantId, deviceId));
+}
+
+function quickappDeviceIsLoginAccountHidden_(tenantId, deviceId, username) {
+  var key = String(username || '').trim().toLowerCase();
+  if (!key) return false;
+  return quickappDeviceHiddenLoginAccounts_(tenantId, deviceId).indexOf(key) >= 0;
+}
+
+function quickappSaveDeviceHiddenLoginAccounts_(tenantId, deviceId, hiddenAccounts, scoped) {
+  var id = quickappActivationNormalizeDeviceId_(deviceId);
+  if (!id) return [];
+  var normalized = quickappNormalizeHiddenAccounts_(hiddenAccounts);
+  if (tenantId) {
+    if (typeof PropertiesService !== 'undefined') {
+      var props = PropertiesService.getScriptProperties();
+      var key = quickappDeviceHiddenAccountsKey_(tenantId, id);
+      if (normalized.length) props.setProperty(key, JSON.stringify(normalized));
+      else if (typeof props.deleteProperty === 'function') props.deleteProperty(key);
+      else props.setProperty(key, '[]');
+    }
+    return normalized;
+  }
+  var sheet = scoped && scoped.sheet ? scoped.sheet : quickappActivationEnsureSheet_();
+  var records = scoped && Array.isArray(scoped.records)
+    ? scoped.records
+    : quickappActivationFindAllByDevice_(sheet, id);
+  if (records.length) {
+    if (normalized.length) {
+      for (var i = 0; i < records.length - 1; i++) {
+        if (String(records[i].row[11] || '').trim()) {
+          sheet.getRange(records[i].rowNumber, 12).setValue('');
+        }
+      }
+      sheet.getRange(records[records.length - 1].rowNumber, 12).setValue(normalized.join(', '));
+    } else {
+      records.forEach(function(record) {
+        sheet.getRange(record.rowNumber, 12).setValue('');
+      });
+    }
+  }
+  if (typeof PropertiesService !== 'undefined') {
+    var legacyProps = PropertiesService.getScriptProperties();
+    var legacyKey = quickappDeviceHiddenAccountsKey_('', id);
+    if (typeof legacyProps.deleteProperty === 'function') legacyProps.deleteProperty(legacyKey);
+    else legacyProps.setProperty(legacyKey, '');
+  }
+  return normalized;
+}
+
+function quickappAssertAdminDeviceInScope_(actor, id) {
+  var sheet = quickappActivationEnsureSheet_();
+  var records = quickappActivationFindAllByDevice_(sheet, id);
+  if (!id || !records.length) throw new Error('Không tìm thấy WebID.');
+  var props = null;
+  var key = '';
+  if (actor.tenantId) {
+    props = PropertiesService.getScriptProperties();
+    key = quickappTenantDeviceStoreKey_(actor.tenantId, id);
+    if (props.getProperty(key) == null) throw new Error('WebID chưa đăng nhập vào doanh nghiệp này.');
+  }
+  var previous = quickappDeviceAssignedStore_(records, actor.tenantId, id);
+  if (!actor.isGlobal && actor.allowedStores.indexOf(previous) < 0) throw new Error('WebID nằm ngoài phạm vi quản trị.');
+  return { sheet: sheet, records: records, props: props, key: key };
+}
+
+function quickappAuthorizedStoresForWebId_(actor) {
+  var stores = getStoreListFromConfig_();
+  if (!stores) throw new Error('STORE_CONFIGURATION_UNAVAILABLE: Không tải được Config_Warehouse.');
+  return stores.filter(function(store) {
+    var code = String(store.code || '').trim().toUpperCase();
+    return actor.isGlobal || actor.allowedStores.indexOf(code) !== -1;
+  }).map(function(store) {
+    return { code: String(store.code || '').trim().toUpperCase(), name: store.name };
+  });
+}
+
+function getWebIdStoreSettings(token) {
+  var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+  var stores = quickappAuthorizedStoresForWebId_(actor);
+  var sheet = quickappActivationEnsureSheet_();
+  var rows = sheet.getDataRange().getValues().slice(1);
+  var devices = {};
+  rows.forEach(function(row) {
+    var id = quickappActivationNormalizeDeviceId_(row[0]);
+    if (!id) return;
+    if (!devices[id]) devices[id] = [];
+    devices[id].push({row: row});
+  });
+  var allProps = quickappReadScriptPropertiesSnapshot_();
+  var props = (actor.tenantId && !allProps) ? PropertiesService.getScriptProperties() : null;
+  var allEntries = quickappActiveUserEntriesForStore_(getPurchaseSpreadsheet_(), '');
+  var authorizedAccounts = allEntries.filter(function(entry) {
+    return actor.isGlobal || actor.allowedStores.indexOf(entry.store) >= 0;
+  }).map(function(entry) {
+    return {
+      username: entry.username,
+      fullName: entry.fullName,
+      role: entry.role,
+      store: entry.store
+    };
+  });
+  return {
+    devices: Object.keys(devices).filter(function(id) {
+      if (!actor.tenantId) return true;
+      var key = quickappTenantDeviceStoreKey_(actor.tenantId, id);
+      return allProps
+        ? (Object.prototype.hasOwnProperty.call(allProps, key) && allProps[key] != null)
+        : props.getProperty(key) != null;
+    }).map(function(id) {
+      return {
+        id: id,
+        store: quickappDeviceAssignedStore_(devices[id], actor.tenantId, id, allProps),
+        hiddenAccounts: quickappDeviceHiddenLoginAccounts_(actor.tenantId, id, allProps, devices[id])
+      };
+    }).filter(function(device) {
+      return actor.isGlobal || actor.allowedStores.indexOf(device.store) >= 0;
+    }),
+    stores: stores,
+    unrestricted: actor.isGlobal,
+    accounts: authorizedAccounts
+  };
+}
+
+function previewWebIdStoreAccounts(token, store) {
+  var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+  var code = quickappValidateStoreChoice_(actor, store);
+  return quickappLoginAccountsForStore_(getPurchaseSpreadsheet_(), code).map(function(account) { return account.username; });
+}
+
+function getWebIdStoreAccountsList(token, deviceId, store) {
+  var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+  var id = quickappActivationNormalizeDeviceId_(deviceId);
+  var code = quickappValidateStoreChoice_(actor, store);
+  var scoped = quickappAssertAdminDeviceInScope_(actor, id);
+  var hidden = quickappDeviceHiddenLoginAccounts_(actor.tenantId, id, null, scoped.records);
+  var entries = quickappActiveUserEntriesForStore_(getPurchaseSpreadsheet_(), code);
+  return {
+    deviceId: id,
+    store: code,
+    hiddenAccounts: hidden,
+    accounts: entries.map(function(entry) {
+      var key = entry.username.toLowerCase();
+      return {
+        username: entry.username,
+        fullName: entry.fullName,
+        role: entry.role,
+        store: entry.store,
+        visible: hidden.indexOf(key) < 0
+      };
+    })
+  };
+}
+
+function quickappValidateStoreChoice_(actor, store) {
+  if (typeof store !== 'string') throw new Error('Mã kho không hợp lệ.');
+  var code = store.trim().toUpperCase();
+  if ((!code && actor.isGlobal) || quickappAuthorizedStoresForWebId_(actor).some(function(s) { return s.code === code; })) return code;
+  throw new Error('Kho nằm ngoài phạm vi quản trị.');
+}
+
+function saveWebIdStoreSettings(token, deviceId, store, hiddenAccounts) {
+  var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
+  var id = quickappActivationNormalizeDeviceId_(deviceId);
+  var code = quickappValidateStoreChoice_(actor, store);
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+  try {
+    if (typeof lock.tryLock === 'function') {
+      lockAcquired = lock.tryLock(3000);
+    } else {
+      lock.waitLock(3000);
+      lockAcquired = true;
+    }
+  } catch (lockError) {
+    lockAcquired = false;
+  }
+  try {
+    var scoped = quickappAssertAdminDeviceInScope_(actor, id);
+    if (actor.tenantId) scoped.props.setProperty(scoped.key, code || 'unrestricted');
+    else if (code) scoped.sheet.getRange(scoped.records[scoped.records.length - 1].rowNumber, 11).setValue(code);
+    else scoped.records.forEach(function(record) { scoped.sheet.getRange(record.rowNumber, 11).setValue(''); });
+    var savedHidden = Array.isArray(hiddenAccounts)
+      ? quickappSaveDeviceHiddenLoginAccounts_(actor.tenantId, id, hiddenAccounts, scoped)
+      : quickappDeviceHiddenLoginAccounts_(actor.tenantId, id, null, scoped.records);
+    if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
+    return {id: id, store: code, hiddenAccounts: savedHidden};
+  } finally {
+    if (lockAcquired) {
+      try { lock.releaseLock(); } catch (ignored) {}
+    }
+  }
 }
 
 function listQuickappActivations(token) {

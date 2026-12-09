@@ -5308,13 +5308,22 @@
             })
             : function () {};
         if (window.ActionFeedback && !finishAction) return;
-        serverPermissionsByUser[targetUser] = { ...currentDraftPermissions };
-        try {
-            localStorage.setItem('erp_user_module_permissions', JSON.stringify(serverPermissionsByUser));
-        } catch (e) { }
+        const submitted = { ...currentDraftPermissions };
+        function rememberPermissions() {
+            serverPermissionsByUser[targetUser] = submitted;
+            try {
+                localStorage.setItem('erp_user_module_permissions', JSON.stringify(serverPermissionsByUser));
+            } catch (e) { }
+        }
 
         const token = sessionStorage.getItem('purchaseSession');
-        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+        if (!token && typeof google !== 'undefined' && google.script && google.script.run) {
+            finishAction();
+            showToast('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 'error');
+            return;
+        }
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            rememberPermissions();
             finishAction();
             showToast('Đã lưu cấu hình phân quyền cho [' + targetUser + '].', 'success');
             const modal = document.getElementById('hubModulePermissionsModal');
@@ -5331,7 +5340,7 @@
                     showToast(result && result.message || 'Không lưu được phân quyền.', 'error');
                     return;
                 }
-                serverPermissionsByUser[targetUser] = { ...currentDraftPermissions };
+                rememberPermissions();
                 showToast(result.message, 'success');
                 const modal = document.getElementById('hubModulePermissionsModal');
                 if (modal) modal.style.display = 'none';
@@ -5343,7 +5352,7 @@
                 finishAction();
                 showToast('Không lưu được phân quyền: ' + (error.message || error), 'error');
             })
-            .saveUserModulePermissions(token, targetUser, currentDraftPermissions);
+            .saveUserModulePermissions(token, targetUser, submitted);
     }
 
     /* ==============================================================
@@ -7293,6 +7302,17 @@
         return profile;
     }
 
+    function resolveDesktopBrandLogo(profile) {
+        const cfg = window.systemConfig;
+        if (cfg?.brandLogoDataUrl !== undefined) {
+            const email = String(profile.tenantEmail || profile.email || '').trim().toLowerCase();
+            const cachedEmail = String(cfg.brandingTenantEmail || '').trim().toLowerCase();
+            const sameCompany = profile.companyName && profile.companyName === cfg.companyName;
+            if ((email && email === cachedEmail) || (!email && sameCompany)) return cfg.brandLogoDataUrl;
+        }
+        return profile.brandLogoDataUrl || '';
+    }
+
     function initAppBranding() {
         const cached = getAppBrandProfile();
         applyAppBranding({
@@ -7308,7 +7328,7 @@
                 if (info.mode) window.__XPODS_DB_MODE = String(info.mode).trim();
                 applyAppBranding({
                     shortName: info.brandShortName || '',
-                    logoUrl: info.brandLogoDataUrl || '',
+                    logoUrl: resolveDesktopBrandLogo(info),
                     companyName: info.companyName || '',
                     businessIndustry: info.businessIndustry || (info.companyProfile && info.companyProfile.businessIndustry) || '',
                     priceRegions: info.priceRegions || (info.companyProfile && info.companyProfile.priceRegions) || null,
@@ -7352,11 +7372,11 @@
                 loadLoginUserOptions();
             }
         }
-        setTimeout(() => {
+        if (!isOtpActive && !isSetupActive) {
             if (passInput && userSelect && userSelect.value) passInput.focus();
             else if (userSelect && !userSelect.disabled) userSelect.focus();
             else if (passInput) passInput.focus();
-        }, 160);
+        }
     }
 
     function closeDesktopLoginDrawer(forceClose = false) {
@@ -7382,6 +7402,11 @@
     }
 
     window.getAppBrandProfile = getAppBrandProfile;
+    window.getCompanyPrintLogoHtml = function () {
+        const { rawLogoUrl } = getAppBrandProfile();
+        if (!/^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i.test(rawLogoUrl)) return '';
+        return `<img data-company-print-logo src="${rawLogoUrl}" alt="" style="display:block;width:auto;height:auto;max-width:120px;max-height:48px;margin:0 0 6px;object-fit:contain">`;
+    };
     window.getAppCompanyProfile = getAppCompanyProfile;
     window.applyAppBranding = applyAppBranding;
     window.initAppBranding = initAppBranding;
@@ -7432,7 +7457,8 @@
 
     let loginAccountsForLanguage = null;
     let loginUserOptionsRequestId = 0;
-    let loginUserOptionsTenantEmail = null;
+    let pendingLoginOptionsScope = null;
+    let loginUserOptionsScope = null;
     let quickappTenantMode = null;
     let quickappTenantModeLoading = false;
     let quickappTenantModeCallbacks = [];
@@ -7472,14 +7498,21 @@
 
         if (Array.isArray(loginAccountsForLanguage)) {
             const hasUsers = loginAccountsForLanguage.length > 0;
-            select.replaceChildren(new Option(
-                loginText(
-                    hasUsers ? 'chon_tai_khoan' : 'khong_co_tai_khoan_dang_hoat_dong',
-                    hasUsers ? 'Chọn tài khoản' : 'Không có tài khoản đang hoạt động'
-                ),
-                ''
-            ));
-            loginAccountsForLanguage.forEach(account => select.add(new Option(account.fullName, account.username)));
+            const placeholder = loginText(
+                hasUsers ? 'chon_tai_khoan' : 'khong_co_tai_khoan_dang_hoat_dong',
+                hasUsers ? 'Chọn tài khoản' : 'Không có tài khoản đang hoạt động'
+            );
+            const sameAccounts = select.options.length === loginAccountsForLanguage.length + 1 &&
+                select.options[0].value === '' && loginAccountsForLanguage.every((account, index) =>
+                    select.options[index + 1].value === account.username && select.options[index + 1].text === account.fullName);
+            if (sameAccounts) {
+                if (select.options[0].text !== placeholder) select.options[0].text = placeholder;
+            } else {
+                const selected = select.value;
+                select.replaceChildren(new Option(placeholder, ''));
+                loginAccountsForLanguage.forEach(account => select.add(new Option(account.fullName, account.username)));
+                if (selected && loginAccountsForLanguage.some(account => account.username === selected)) select.value = selected;
+            }
             select.disabled = !hasUsers;
             if (status) {
                 status.textContent = loginText(
@@ -7487,12 +7520,6 @@
                     hasUsers ? `Đã tải ${loginAccountsForLanguage.length} tài khoản đang hoạt động.` : 'Không có tài khoản đang hoạt động',
                     hasUsers ? { count: loginAccountsForLanguage.length } : undefined
                 );
-            }
-            if (!hasUsers) {
-                select.replaceChildren(new Option(loginText(
-                    'khong_co_tai_khoan_dang_hoat_dong',
-                    'Không có tài khoản đang hoạt động'
-                ), ''));
             }
             return;
         }
@@ -7531,7 +7558,7 @@
                 if (info && (info.brandShortName !== undefined || info.brandLogoDataUrl !== undefined || info.companyName || info.businessIndustry || info.companyProfile)) {
                     applyAppBranding({
                         shortName: info.brandShortName || '',
-                        logoUrl: info.brandLogoDataUrl || '',
+                        logoUrl: resolveDesktopBrandLogo(info),
                         companyName: info.companyName || '',
                         businessIndustry: info.businessIndustry || (info.companyProfile && info.companyProfile.businessIndustry) || '',
                         companyProfile: info.companyProfile || null,
@@ -7556,7 +7583,7 @@
                     if (profile.brandShortName !== undefined || profile.brandLogoDataUrl !== undefined || profile.companyName || profile.businessIndustry || profile.companyProfile) {
                         applyAppBranding({
                             shortName: profile.brandShortName || '',
-                            logoUrl: profile.brandLogoDataUrl || '',
+                            logoUrl: resolveDesktopBrandLogo(profile),
                             companyName: profile.companyName || '',
                             businessIndustry: profile.businessIndustry || (profile.companyProfile && profile.companyProfile.businessIndustry) || '',
                             companyProfile: profile.companyProfile || null,
@@ -7623,16 +7650,25 @@
             .getQuickappTenantModeStatus();
     }
 
+    function loginDeviceWebId() {
+        return (typeof window !== 'undefined' && window.quickappDeviceWebId) ||
+            ((typeof localStorage !== 'undefined' && localStorage) ? (localStorage.getItem('quickapp_web_id') || '') : '');
+    }
+
     function loadLoginUserOptions() {
         if (quickappTenantMode === null) {
             ensureQuickappTenantMode(loadLoginUserOptions);
             return;
         }
         const effectiveTenantEmail = resolveEffectiveTenantEmail();
-        const tenantKey = quickappTenantMode ? effectiveTenantEmail.toLowerCase() : '';
+        const deviceWebId = loginDeviceWebId();
+        const scope = JSON.stringify([quickappTenantMode ? effectiveTenantEmail.toLowerCase() : '', deviceWebId]);
+        if (pendingLoginOptionsScope === scope) return;
+        pendingLoginOptionsScope = null;
+        const reqId = ++loginUserOptionsRequestId;
         const hasReusableAccounts = Array.isArray(loginAccountsForLanguage) &&
             loginAccountsForLanguage.length > 0 &&
-            loginUserOptionsTenantEmail === tenantKey;
+            loginUserOptionsScope === scope;
         const previousAccounts = hasReusableAccounts ? loginAccountsForLanguage.slice() : null;
 
         if (!hasReusableAccounts) {
@@ -7645,23 +7681,6 @@
         }
 
         if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            if (typeof allEmployees !== 'undefined' && Array.isArray(allEmployees) && allEmployees.length > 0) {
-                const activeEmps = allEmployees.filter(function (e) {
-                    const st = String(e.accountStatus || '').trim().toLowerCase();
-                    const wk = String(e.workStatus || '').trim().toLowerCase();
-                    if (st.includes('khóa') || st.includes('khoá') || st.includes('inactive') || st.includes('suspended')) return false;
-                    if (wk.includes('nghỉ') || wk.includes('thôi việc')) return false;
-                    return true;
-                });
-                loginAccountsForLanguage = activeEmps.map(e => {
-                    const username = String(e.username || '').trim();
-                    const fullName = String(e.fullName || '').trim();
-                    return username ? { username, fullName: fullName || username } : null;
-                }).filter(Boolean);
-                loginUserOptionsTenantEmail = tenantKey;
-                renderLoginUserOptionsLanguage();
-                return;
-            }
             if (previousAccounts && previousAccounts.length > 0) {
                 loginAccountsForLanguage = previousAccounts;
                 renderLoginUserOptionsLanguage();
@@ -7677,7 +7696,7 @@
 
         if (quickappTenantMode && !effectiveTenantEmail) {
             loginAccountsForLanguage = null;
-            loginUserOptionsTenantEmail = null;
+            loginUserOptionsScope = null;
             loginUserOptionsMessage = {
                 key: 'tenant_email_required',
                 fallback: 'Nhập Gmail doanh nghiệp để tải danh sách tài khoản.'
@@ -7686,10 +7705,11 @@
             return;
         }
 
-        const reqId = ++loginUserOptionsRequestId;
+        pendingLoginOptionsScope = scope;
         google.script.run
             .withSuccessHandler(options => {
                 if (reqId !== loginUserOptionsRequestId) return;
+                pendingLoginOptionsScope = null;
                 if (!Array.isArray(options)) {
                     if (previousAccounts && previousAccounts.length > 0) {
                         loginAccountsForLanguage = previousAccounts;
@@ -7731,19 +7751,13 @@
                     return;
                 }
 
-                const select = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
-                    ? document.getElementById('loginUser')
-                    : null;
-                const previousSelectedValue = select && typeof select.value === 'string' ? select.value : '';
                 loginAccountsForLanguage = parsedAccounts;
-                loginUserOptionsTenantEmail = tenantKey;
+                loginUserOptionsScope = scope;
                 renderLoginUserOptionsLanguage();
-                if (select && previousSelectedValue && parsedAccounts.some(account => account.username === previousSelectedValue)) {
-                    select.value = previousSelectedValue;
-                }
             })
             .withFailureHandler(error => {
                 if (reqId !== loginUserOptionsRequestId) return;
+                pendingLoginOptionsScope = null;
                 const errorDetail = (error && error.message) || error;
                 if (previousAccounts && previousAccounts.length > 0) {
                     loginAccountsForLanguage = previousAccounts;
@@ -7766,7 +7780,7 @@
                 );
                 console.error(message, error);
             })
-            .getLoginUserOptions(effectiveTenantEmail);
+            .getLoginUserOptions(effectiveTenantEmail, deviceWebId);
     }
 
     function tenantRpc(method, ...args) {
@@ -7816,10 +7830,11 @@
     function hideTenantSetup() {
         const credentials = document.getElementById('loginCredentialsStep');
         const setup = document.getElementById('tenantSetupStep');
-        if (credentials) credentials.style.display = 'flex';
+        const wasOpen = setup && setup.style.display === 'flex';
+        if (wasOpen && credentials) credentials.style.display = 'flex';
         if (setup) setup.style.display = 'none';
         const loginUser = document.getElementById('loginUser');
-        if (loginUser && isDesktopLoginDrawerOpen()) loginUser.focus();
+        if (wasOpen && loginUser && isDesktopLoginDrawerOpen()) loginUser.focus();
     }
 
     async function beginTenantSetup() {
@@ -8075,8 +8090,8 @@
                     'success'
                 );
             }
-            if (quickappTenantMode && typeof loadDataWithCache === 'function') {
-                loadDataWithCache(true);
+            if (typeof loadLoginProductCache === 'function') {
+                loadLoginProductCache(quickappTenantMode);
             }
             const openHubFn = (typeof window !== 'undefined' && typeof window.openDashboardHub === 'function')
                 ? window.openDashboardHub
@@ -8174,8 +8189,7 @@
             return;
         }
 
-        const deviceWebId = (typeof window !== 'undefined' && window.quickappDeviceWebId) ||
-            ((typeof localStorage !== 'undefined' && localStorage) ? (localStorage.getItem('quickapp_web_id') || '') : '');
+        const deviceWebId = loginDeviceWebId();
 
         google.script.run
             .withSuccessHandler(res => {
@@ -8248,6 +8262,7 @@
     }
 
     function doLogout() {
+        if (window.resetWebStoreSettings) window.resetWebStoreSettings();
         // 1. Tắt Toast ngay lập tức
         const toast = document.getElementById('toast');
         if (toast) toast.className = toast.className.replace("show", "");

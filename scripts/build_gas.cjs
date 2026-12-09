@@ -50,10 +50,12 @@ const PODSMAN_LOGO_SVG_DATA_URI =
 
 function inlineGasStaticAssets(content, filename) {
   let out = content.replace(/assets\/podsman-logo\.svg/g, PODSMAN_LOGO_SVG_DATA_URI);
-  if (filename === 'css_base.html') {
-    const heroImagePath = path.join(ROOT_DIR, 'desktop', 'assets', 'login-hero-bg.jpg');
-    const heroImage = fs.readFileSync(heroImagePath).toString('base64');
-    out = out.replace('assets/login-hero-bg.jpg', `data:image/jpeg;base64,${heroImage}`);
+  if (filename === 'js_login_background.html') {
+    // Apps Script HtmlService serves HTML partials, so embed the local image assets.
+    out = out.replace(/assets\/login-background\/[1-9]\.webp/g, (asset) => {
+      const image = fs.readFileSync(path.join(ROOT_DIR, 'desktop', asset));
+      return 'data:image/webp;base64,' + image.toString('base64');
+    });
   }
   return out;
 }

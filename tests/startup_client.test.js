@@ -23,47 +23,47 @@ function createFakeIndexedDB() {
             transaction.objectStore = objectStoreName => {
                 const storeName = objectStoreName || (Array.isArray(name) ? name[0] : name);
                 return {
-                get(key) {
-                    const request = { error: null, onsuccess: null, onerror: null };
-                    queueMicrotask(() => {
-                        request.result = stores.get(storeName).get(key);
-                        if (request.onsuccess) request.onsuccess();
-                        if (transaction.oncomplete) transaction.oncomplete();
-                    });
-                    return request;
-                },
-                put(value) {
-                    queueMicrotask(() => {
-                        stores.get(storeName).set(value.key, value);
-                        if (transaction.oncomplete) transaction.oncomplete();
-                    });
-                },
-                clear() {
-                    queueMicrotask(() => {
-                        stores.get(storeName).clear();
-                        if (transaction.oncomplete) transaction.oncomplete();
-                    });
-                },
-                getAll() {
-                    const request = { error: null, onsuccess: null, onerror: null };
-                    queueMicrotask(() => {
-                        request.result = Array.from(stores.get(storeName).values());
-                        if (request.onsuccess) request.onsuccess();
-                        if (transaction.oncomplete) transaction.oncomplete();
-                    });
-                    return request;
-                },
-                delete(key) {
-                    queueMicrotask(() => {
-                        stores.get(storeName).delete(key);
-                        if (transaction.oncomplete) transaction.oncomplete();
-                    });
-                }
+                    get(key) {
+                        const request = { error: null, onsuccess: null, onerror: null };
+                        queueMicrotask(() => {
+                            request.result = stores.get(storeName).get(key);
+                            if (request.onsuccess) request.onsuccess();
+                            if (transaction.oncomplete) transaction.oncomplete();
+                        });
+                        return request;
+                    },
+                    put(value) {
+                        queueMicrotask(() => {
+                            stores.get(storeName).set(value.key, value);
+                            if (transaction.oncomplete) transaction.oncomplete();
+                        });
+                    },
+                    clear() {
+                        queueMicrotask(() => {
+                            stores.get(storeName).clear();
+                            if (transaction.oncomplete) transaction.oncomplete();
+                        });
+                    },
+                    getAll() {
+                        const request = { error: null, onsuccess: null, onerror: null };
+                        queueMicrotask(() => {
+                            request.result = Array.from(stores.get(storeName).values());
+                            if (request.onsuccess) request.onsuccess();
+                            if (transaction.oncomplete) transaction.oncomplete();
+                        });
+                        return request;
+                    },
+                    delete(key) {
+                        queueMicrotask(() => {
+                            stores.get(storeName).delete(key);
+                            if (transaction.oncomplete) transaction.oncomplete();
+                        });
+                    }
                 };
             };
             return transaction;
         },
-        close() {}
+        close() { }
     };
 
     let initialized = false;
@@ -98,7 +98,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.match(view, /id="loginUserStatus"[^>]*role="status"[^>]*aria-live="polite"/);
     assert.match(view, /id="loginPass"[^>]*onbeforeinput="return blockDisallowedLoginPasswordInput\(event\)"/);
     assert.match(view, /id="loginPass"[^>]*oninput="filterLoginPasswordInput\(this\)"/);
-    assert.match(auth, /\.getLoginUserOptions\(\)/);
+    assert.match(auth, /\.getLoginUserOptions\(effectiveTenantEmail, deviceWebId\)/);
     assert.match(auth, /function loadLoginUserOptions\(\)/);
     assert.doesNotMatch(auth, /populateHubPermTargetUserDropdown\(\);/);
     assert.match(settings, /window\.openSettings\s*=\s*openSettings/);
@@ -106,7 +106,7 @@ test('core and auth client scripts parse and login selector is accessible', () =
     assert.doesNotMatch(settings, /forceReloadData[\s\S]*location\.reload\(\)/);
 
     const startupStart = core.indexOf('window.onload = async () => {');
-    const startupEnd = core.indexOf('// 3. Khôi phục giao diện người dùng', startupStart);
+    const startupEnd = core.indexOf('window.startQuickappAfterActivation = bootQuickapp', startupStart);
     assert.ok(startupStart >= 0 && startupEnd > startupStart, 'async startup block should be available');
     const startup = core.slice(startupStart, startupEnd);
     assert.match(startup, /loadLoginUserOptions\(\)/);
@@ -469,7 +469,7 @@ test('dashboard original layout restored and AI Assistant high stacking context'
         document: {
             getElementById: () => null,
             querySelectorAll: () => [],
-            body: { classList: { contains: () => false, add: () => {}, remove: () => {} } }
+            body: { classList: { contains: () => false, add: () => { }, remove: () => { } } }
         },
         window: {}
     };
@@ -561,13 +561,13 @@ test('retail POS client script parses cleanly, exports all window functions, and
             removeItem: (k) => mockStorage.delete(k)
         },
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null,
             querySelectorAll: () => [],
             querySelector: () => null,
-            body: { classList: { add: () => {}, remove: () => {} } }
+            body: { classList: { add: () => { }, remove: () => { } } }
         },
-        addEventListener: () => {},
+        addEventListener: () => { },
         window: {}
     };
     sandbox.window = sandbox;
@@ -616,6 +616,7 @@ test('retail POS client script parses cleanly, exports all window functions, and
 
     const gasCalls = [];
     const gasRunner = {
+        withFailureHandler() { return this; },
         withSuccessHandler(handler) {
             gasCalls.push({ type: 'success-handler', handler });
             return this;
@@ -641,8 +642,7 @@ test('retail POS client script parses cleanly, exports all window functions, and
         }
     };
     sandbox.openRposCustomerModal();
-    assert.deepEqual(gasCalls.map(({ type }) => type), ['success-handler', 'getPartnersList']);
-    assert.equal(gasCalls[1].token, 'test-session');
+    assert.deepEqual(gasCalls, [], 'POS must not fall back to the unrestricted partner list');
 
     // Verify buildVietQrImageUrl constructs a valid VietQR endpoint without raw // in source
     const qrUrl = sandbox.buildVietQrImageUrl('970422', '123456789', 500000, 'POS TEST', 'ANNAM GOURMET');
@@ -680,7 +680,7 @@ test('Config_System applies only to VAT invoices and sales contracts, while POS,
 
     // 3. Retail POS receipt and Quotations and 3-step print selector use StoreConfigs, never window.systemConfig
     assert.doesNotMatch(posScript, /window\.systemConfig/);
-    assert.doesNotMatch(printScript, /window\.systemConfig/);
+    assert.doesNotMatch(printScript.slice(0, printScript.indexOf('// --- PHẦN 3:')), /systemConfig\.(?:companyName|address|branchName|hotline|mst)/);
 
     // 4. Delivery note and ERP settings keep storeConfig separate from Config_System
     assert.match(settingsScript, /function renderDeliveryPDF\(data\)/);
@@ -724,10 +724,10 @@ test('Config_System applies only to VAT invoices and sales contracts, while POS,
             document: {
                 written: '',
                 write(html) { this.written += html; },
-                close() {}
+                close() { }
             },
-            focus() {},
-            print() {}
+            focus() { },
+            print() { }
         })
     };
 
@@ -741,7 +741,7 @@ test('Config_System applies only to VAT invoices and sales contracts, while POS,
         salesContractsData: [
             { contractNo: 'HĐ-2026/01-METROPOLE', customer: 'Khách sạn Metropole Hanoi', signDate: '15/01/2026', validUntil: '31/12/2026', value: 1200000000, paid: 850000000, status: 'ACTIVE' }
         ],
-        setTimeout: () => {}
+        setTimeout: () => { }
     };
 
     vm.createContext(salesContext);
@@ -777,6 +777,7 @@ test('Today tasks widget isolates tasks by store and provides swipe-to-delete ma
     const mockStorage = new Map();
     let innerHtmlWritten = '';
     const taskContext = {
+        hubTr_: (_key, fallback) => fallback,
         currentUser: 'cashier_01',
         window: {},
         localStorage: {
@@ -800,7 +801,7 @@ test('Today tasks widget isolates tasks by store and provides swipe-to-delete ma
             querySelectorAll: () => []
         },
         confirm: () => true,
-        showToast: () => {}
+        showToast: () => { }
     };
     taskContext.window = taskContext;
 
@@ -929,10 +930,10 @@ test('Detention Report Check module replaces Sync notes, provides SOH, Retail Sa
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null // Fallback in-memory mode
     };
     detentionContext.window = detentionContext;
@@ -967,10 +968,10 @@ test('MTC masks only evaluate explicitly mapped stores while custom regional rul
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -998,8 +999,8 @@ test('MTC detail and KPI use identical rule minimums and pass thresholds', () =>
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1013,14 +1014,16 @@ test('MTC detail and KPI use identical rule minimums and pass thresholds', () =>
     const gramItem = { unit: 'g', ruleType: '7days' };
 
     assert.equal(getMinimum(currentItem, 100, 'current', 0), 10);
-    assert.equal(getMinimum(threeDayItem, 30, '3days', 0), 3);
+    assert.equal(getMinimum(threeDayItem, 30, '3days', 0), 1);
     assert.equal(getMinimum({ unit: 'g' }, 30, '3days', 0), 100);
-    assert.equal(getMinimum(gramItem, 3000, '7days', 0), 700);
+    assert.equal(getMinimum(gramItem, 3000, '7days', 0), 100);
     assert.equal(getMinimum({ unit: 'g' }, 0, 'current', 120), 100);
     assert.equal(isPass(currentItem, 100, 9.9, 'current'), false);
     assert.equal(isPass(currentItem, 100, 10, 'current'), true);
-    assert.equal(isPass(gramItem, 3000, 699, '7days'), false);
-    assert.equal(isPass(gramItem, 3000, 700, '7days'), true);
+    assert.equal(isPass(currentItem, 0.3333, 3, 'current'), true);
+    assert.equal(isPass({ ...gramItem, sales7DayQty: 99, movement7DayQty: 0 }, 3000, 700, '7days'), false);
+    assert.equal(isPass({ ...gramItem, sales7DayQty: 100, movement7DayQty: 0 }, 3000, 0, '7days'), true);
+    assert.equal(isPass({ ...gramItem, sales7DayQty: 0, movement7DayQty: -150 }, 3000, 0, '7days'), true);
     assert.equal(isPass(currentItem, 0, 1, 'current'), true);
     assert.equal(isPass(currentItem, 0, 0, 'current'), false);
     assert.equal(isPass({ unit: 'pcs', ruleType: '3days', salesDataAvailable: true }, 0, 1, 'all'), true);
@@ -1048,8 +1051,8 @@ test('MTC dashboard and report preserve per-rule availability instead of reusing
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1094,8 +1097,8 @@ test('MTC Beef Tenderloin quantity override is shared by dashboard and report ca
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1114,8 +1117,8 @@ test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day f
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1232,6 +1235,8 @@ test('Detention imports ERP sale/onhand keys and selects 20 days or the 10-day f
     assert.equal(monthlyAverage.quantityLookup.has('RGSAP__F123456'), false);
     assert.equal(monthlyAverage.storeCoverage.get('RGSAP').sales3DayAvailable, false);
     assert.match(detentionScript, /window\.addEventListener\('pagehide'/);
+    assert.match(detentionScript, /window\.processDetentionFileBatch\s*=/);
+    assert.match(detentionScript, /detention_slot_registry/);
 });
 
 test('Detention matrix workbooks retain reported units and monthly average revenue without inventing dates', () => {
@@ -1244,8 +1249,8 @@ test('Detention matrix workbooks retain reported units and monthly average reven
     ];
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         XLSX: { utils: { sheet_to_json: () => matrixRows } }
     };
     detentionContext.window = detentionContext;
@@ -1272,12 +1277,11 @@ test('Detention transaction upload filters Posted rows, preserves sale dates, re
         ['2026-10-28', 'RGSTBP', 'F123456', 3, 'Posted'],
         ['2026-10-29', 'RGSTBP', 'F123456', 50, 'Voided']
     ];
-    const detentionScript = readScript('js_module_detention.html')
-        .replace(/(await setDbBatch\('store_sales', parsedSales\);[\s\S]*?)await rebuildCustomizedDetentionSheet\(\);/, '$1await Promise.resolve();');
+    const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null,
         XLSX: {
             read: () => ({ SheetNames: ['Sales'], Sheets: { Sales: {} } }),
@@ -1286,7 +1290,7 @@ test('Detention transaction upload filters Posted rows, preserves sale dates, re
     };
     detentionContext.FileReader = function () {
         this.readAsArrayBuffer = () => {
-            detentionContext.fileTask = this.onload({ target: { result: new Uint8Array([1]) } });
+            this.onload({ target: { result: new Uint8Array([1]) } });
         };
     };
     detentionContext.window = detentionContext;
@@ -1294,8 +1298,7 @@ test('Detention transaction upload filters Posted rows, preserves sale dates, re
     vm.runInContext(detentionScript, detentionContext);
     detentionContext._detentionMemCache.store_sales = [{ store: 'RGSAP', itemNo: 'OLD-SKU' }];
 
-    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'transactions.xlsx' }], value: 'selected' });
-    await detentionContext.fileTask;
+    await detentionContext.window.handleSaleFileUpload({ files: [{ name: 'transactions.xlsx' }], value: 'selected' });
     const uploaded = detentionContext._detentionMemCache.store_sales;
     assert.equal(uploaded.length, 2);
     assert.deepEqual(Array.from(uploaded, row => row.quantity), [2, 3]);
@@ -1305,16 +1308,14 @@ test('Detention transaction upload filters Posted rows, preserves sale dates, re
         ['Transaction Date', 'Retail Store ID', 'Product ID', 'Quantity', 'Posting Status'],
         ['2026-10-29', 'RGSTBP', 'F123456', 50, 'Voided']
     ];
-    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'invalid-transactions.xlsx' }], value: 'selected' });
-    await detentionContext.fileTask;
+    await detentionContext.window.handleSaleFileUpload({ files: [{ name: 'invalid-transactions.xlsx' }], value: 'selected' });
     assert.equal(detentionContext._detentionMemCache.store_sales, uploaded);
 
     saleRows = [
         ['ItemID', 'Item Name', 'Section', 'Department', 'Sub Department', null, 'Category', 'Sub Category', 'Type', 'Sub Type', 'unit', 'RGSTBP', null],
         ['F123456', 'Matrix item', 'FRESH', 'FRESH', 'FRESH', null, 'Produce', 'Fruit', 'Item', 'Item', 'pcs', 12, 340000]
     ];
-    detentionContext.window.handleSaleFileUpload({ files: [{ name: 'retail-sales-by-item.xlsx' }], value: 'selected' });
-    await detentionContext.fileTask;
+    await detentionContext.window.handleSaleFileUpload({ files: [{ name: 'retail-sales-by-item.xlsx' }], value: 'selected' });
     const matrixSale = detentionContext._detentionMemCache.store_sales;
     assert.equal(matrixSale.length, 1);
     assert.equal(matrixSale[0].store, 'RGSTBP');
@@ -1330,8 +1331,8 @@ test('Detention report adds all-date sales by warehouse and SKU while allowing o
         .replace(/\}\)\(\);\s*$/, 'window.__buildCustomizedDetentionSheet = buildCustomizedDetentionSheet; window.__buildLiveMtcItems = buildLiveMtcItems; window.__renderTopCategoryReportView = renderTopCategoryReportView; window.__getCurrentTopCategoryRows = function () { return currentFilteredTopCat; }; window.__getDetentionTodayKey = function () { return detentionDateKey(new Date()); };\n    })();');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1441,14 +1442,14 @@ test('Detention clears uploaded data from memory when the session is closed', as
     const detentionScript = readScript('js_module_detention.html');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null,
         localStorage: {},
         sessionStorage: {
             getItem: () => 'active',
-            setItem: () => {},
-            removeItem: () => {}
+            setItem: () => { },
+            removeItem: () => { }
         }
     };
     detentionContext.window = detentionContext;
@@ -1475,6 +1476,8 @@ test('Detention Clear Cache removes imported and derived persistence but preserv
         quickapp_detention_master_custom: 'detention master',
         detention_file_sale: 'sale file',
         localProductCache: 'shared product cache',
+        quickapp_web_id: 'WEB-1122334455667788',
+        quickapp_activation_cache: '{"webId":"WEB-1122334455667788"}',
         theme: 'dark'
     };
     localStorage.removeItem = key => { delete localStorage[key]; };
@@ -1489,16 +1492,18 @@ test('Detention Clear Cache removes imported and derived persistence but preserv
     uiElements.set('detentionSalesWindowStatus', { textContent: '', className: '' });
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: id => uiElements.get(id) || null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: id => uiElements.get(id) || null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: fakeIndexedDB,
-        localStorage
+        localStorage,
+        quickappDeviceWebId: 'WEB-1122334455667788',
+        confirm: () => true
     };
     detentionContext.window = detentionContext;
     detentionContext.window.indexedDB = fakeIndexedDB;
     vm.createContext(detentionContext);
     vm.runInContext(detentionScript, detentionContext);
-    detentionContext.window.refreshDetentionDataView = () => {};
+    detentionContext.window.refreshDetentionDataView = () => { };
 
     await detentionContext.window.__setDbBatch('store_onhand', [{ id: 1, itemNo: 'F123456' }]);
     await detentionContext.window.__setDbBatch('store_sales', [{ id: 1, itemNo: 'F123456' }]);
@@ -1507,7 +1512,7 @@ test('Detention Clear Cache removes imported and derived persistence but preserv
     await detentionContext.window.__setDbMeta('detention_snapshot_date', '2026-10-30');
     detentionContext._detentionSnapshotDate = '2026-10-30';
 
-    await detentionContext.window.clearDetentionSessionData();
+    await detentionContext.window.clearDetentionDatabase();
 
     for (const store of ['store_onhand', 'store_sales', 'store_mtc', 'store_customized', 'store_meta']) {
         assert.equal(fakeIndexedDB.stores.get(store).size, 0, `${store} should be empty`);
@@ -1518,10 +1523,14 @@ test('Detention Clear Cache removes imported and derived persistence but preserv
     assert.equal(uiElements.get('mgrSaleFileInput').value, '');
     assert.equal(uiElements.get('badgeFileSohStatus').innerText, 'Chưa nạp');
     assert.equal(uiElements.get('badgeFileSaleStatus').innerText, 'Chưa nạp');
+    assert.equal(uiElements.get('badgeFileMasterStatus').innerText, 'Chưa nạp');
     assert.equal(localStorage.quickapp_detention_master_custom, undefined);
     assert.equal(localStorage.detention_file_sale, undefined);
     assert.equal(localStorage.localProductCache, 'shared product cache');
     assert.equal(localStorage.theme, 'dark');
+    assert.equal(localStorage.quickapp_web_id, 'WEB-1122334455667788');
+    assert.equal(localStorage.quickapp_activation_cache, '{"webId":"WEB-1122334455667788"}');
+    assert.equal(detentionContext.window.quickappDeviceWebId, 'WEB-1122334455667788');
     assert.equal(detentionContext._detentionMemCache.store_onhand.length, 0);
     assert.equal(detentionContext._detentionMemCache.store_sales.length, 0);
     assert.equal(detentionContext._detentionMemCache.store_customized.length, 0);
@@ -1532,8 +1541,8 @@ test('Detention discards legacy customized cache without the current calculation
         .replace(/\}\)\(\);\s*$/, 'window.__loadCurrentCustomizedDetentionSheet = loadCurrentCustomizedDetentionSheet;\n    })();');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1562,8 +1571,8 @@ test('MTC-only records remain available to MTC views but not overview Total Prod
         .replace(/\}\)\(\);\s*$/, 'window.__resolveOverviewMetric = resolveOverviewStoreMetricForCategory;\n    })();');
     const detentionContext = {
         window: {},
-        document: { addEventListener: () => {}, getElementById: () => null },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1619,10 +1628,10 @@ test('Detention customized calculation sheet removes mock seed data and computes
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1659,10 +1668,10 @@ test('Total Products report retrieves Master Data (Purchasing Status = None), ex
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1719,10 +1728,10 @@ test('Overview includes 20 configured stores while mask data remains limited to 
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null
     };
     detentionContext.window = detentionContext;
@@ -1769,14 +1778,14 @@ test('Stock On Hand retrieves selling prices according to store region (Hanoi ->
     const detentionContext = {
         window: mockWindow,
         document: {
-            addEventListener: () => {},
+            addEventListener: () => { },
             getElementById: () => null
         },
-        console: { log: () => {}, warn: () => {}, error: () => {} },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
         indexedDB: null,
         localStorage: {
             getItem: () => null,
-            setItem: () => {}
+            setItem: () => { }
         }
     };
     detentionContext.window = detentionContext;
@@ -1917,7 +1926,7 @@ test('StoreConfigs stays isolated from Config_System in backend resolvers and cl
         getPurchaseActor_: () => ({ actor: { username: 'admin', role: 'admin', store: 'ALL' } }),
         securityResolveActor_: () => ({ username: 'admin', role: 'admin', store: 'ALL' }),
         SpreadsheetApp: { getActiveSpreadsheet: () => mockSS },
-        Logger: { log: () => {} },
+        Logger: { log: () => { } },
         Date
     };
     vm.createContext(ctx);
@@ -1989,4 +1998,700 @@ test('StoreConfigs stays isolated from Config_System in backend resolvers and cl
     assert.equal(clientCtx.window.storeConfig.address, '41 Thảo Điền');
     assert.equal(clientCtx.window.currentUserStoreName, 'ANNAM GOURMET THẢO ĐIỀN');
     assert.equal(lsMap.get('rpos_bank_config'), undefined);
+});
+
+test('Unified Detention engine supports Pcs&SSL, FV custom %, Cat 5%, NON-FOOD, TOP-4CATs Foreign exceptions, Mapping Group Fresh+BOM, and 254 MTC items', async () => {
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__buildCustomizedDetentionSheet = buildCustomizedDetentionSheet; window.__renderTopCategoryReportView = renderTopCategoryReportView; window.__getCurrentTopCategoryRows = function () { return currentFilteredTopCat; }; window.__MTC_RAW_254 = MTC_RAW_254;\n    })();');
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => { }, getElementById: () => null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
+        indexedDB: null,
+        XLSX: {
+            utils: {
+                sheet_to_json: () => [
+                    ['MAPPING FRESH'],
+                    ['Product code', 'Detailed Item Group', 'Mapping name', 'Product name', 'Product name Vietnamese', 'Unit mapping', 'Status', 'Vendor', 'Region', 'Region2', 'YES'],
+                    ['F131154', 'Apple Tessa', 'Apple Tessa', 'Apple Tessa Netherlands (g)', 'Táo Tessa (g)', 'G', 'None', 'Local', '0', 'HCM', 'YES'],
+                    ['MAPPING BOM'],
+                    ['Code', 'Mapping', 'Mapping name', 'Product name VietNamese', 'Type', 'Unit', 'Status', 'Vendor type', 'Dept2', 'Dept3', 'Dept4', 'Dept5', 'Dept6', 'Group', 'Sale Ratio', 'Inv Unit', 'Sale Unit', 'Onhand Ratio', 'Price Excl VAT'],
+                    ['F130536', 'B102726', 'Perrier Sparkling Glass 330ml', 'Nước khoáng Perrier', 'BOM', 'PCS', 'None', 'Local in CL', '202 - NON ALCOHOL', '20205 - WATER', '2020502 - SPARKLING WATER', '', '', 'BEVERAGE', 1, 'PCS', 'PCS', 0.5, 46296]
+                ]
+            }
+        }
+    };
+    detentionContext.window = detentionContext;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    // 1. 254 MTC items catalog + 10% Current rule
+    assert.equal(detentionContext.window.__MTC_RAW_254.length, 254);
+
+    // 2. Retail group classification: 10101 is DRY (not BEVERAGE), NON-FOOD is included
+    assert.equal(detentionContext.window.resolveRetailGroup('101 - DRY FOOD', '10101 - SWEET GROCERY', '', ''), 'DRY');
+    assert.equal(detentionContext.window.resolveRetailGroup('NON-FOOD', '401 - NON FOOD', '', ''), 'NON-FOOD');
+    assert.equal(detentionContext.window.resolveRetailGroup('STORES CONSUMPTION', '', '', ''), 'NON_GOOD');
+
+    // 3. Standard Detention 4-tier minimum stock priority
+    const evalStd = detentionContext.window.evaluateStandardDetentionItem;
+    // Tier 1: Pcs & SSL => minStock = 2
+    const pcsSslFail = evalStd({ isOpen: true, unit: 'pcs', pcsSsl: true, shelfLife: 3, qty: 1, monthlyQty: 100, totalRetailSoh: 5, vendorType: 'Local' }, 'total_products');
+    assert.equal(pcsSslFail.minStock, 2);
+    assert.equal(pcsSslFail.statusCode, 'WARN');
+    const pcsSslPass = evalStd({ isOpen: true, unit: 'pcs', pcsSsl: true, shelfLife: 3, qty: 2, monthlyQty: 100, totalRetailSoh: 5, vendorType: 'Local' }, 'total_products');
+    assert.equal(pcsSslPass.statusCode, 'PASS');
+
+    // Tier 2: FV custom %detention (7% / 10% / 15%)
+    const fv15Fail = evalStd({ isOpen: true, unit: 'g', fvPct: 0.15, qty: 149, monthlyQty: 1000, totalRetailSoh: 500, vendorType: 'Local' }, 'total_products');
+    assert.equal(fv15Fail.minStock, 150);
+    assert.equal(fv15Fail.statusCode, 'WARN');
+    const fv7Pass = evalStd({ isOpen: true, unit: 'g', fvPct: 0.07, qty: 70, monthlyQty: 1000, totalRetailSoh: 500, vendorType: 'Local' }, 'total_products');
+    assert.equal(fv7Pass.statusCode, 'PASS');
+
+    // Tier 3: Cat 5% (10205 BAKERY, 10207 BUTCHERY, 10208 SEAFOOD)
+    const cat5Pass = evalStd({ isOpen: true, unit: 'pcs', cat2: '10205 - BAKERY', qty: 5, monthlyQty: 100, totalRetailSoh: 50, vendorType: 'Local' }, 'total_products');
+    assert.equal(cat5Pass.minStock, 5);
+    assert.equal(cat5Pass.statusCode, 'PASS');
+
+    // Tier 4: Standard 10%
+    const stdFail = evalStd({ isOpen: true, unit: 'pcs', cat2: '10101 - SWEET GROCERY', qty: 9, monthlyQty: 100, totalRetailSoh: 50, vendorType: 'Local' }, 'total_products');
+    assert.equal(stdFail.minStock, 10);
+    assert.equal(stdFail.statusCode, 'WARN');
+
+    // 4. TOP-4CATs Store KPI Foreign exceptions vs Total Products HO KPI
+    const foreignOosAllHo = evalStd({
+        isOpen: true, store: 'RGSAP', region: 'SGN', unit: 'pcs', qty: 0, monthlyQty: 10,
+        clQty: 0, nbQty: 0, totalRetailSoh: 0, regionalRetailSoh: 0, vendorType: 'Foreign'
+    }, 'total_products');
+    assert.equal(foreignOosAllHo.detailedStatus, 'OOS import all stores');
+
+    const foreignOosAllStore = evalStd({
+        isOpen: true, store: 'RGSAP', region: 'SGN', unit: 'pcs', qty: 0, monthlyQty: 10,
+        clQty: 0, nbQty: 0, totalRetailSoh: 0, regionalRetailSoh: 0, vendorType: 'Foreign'
+    }, 'top_4cats');
+    assert.equal(foreignOosAllStore.detailedStatus, 'With stock');
+
+    const foreignLowHcmStore = evalStd({
+        isOpen: true, store: 'RGSAP', region: 'SGN', unit: 'pcs', qty: 0, monthlyQty: 10,
+        clQty: 0, nbQty: 0, totalRetailSoh: 15, regionalRetailSoh: 15, vendorType: 'Foreign'
+    }, 'top_4cats');
+    assert.equal(foreignLowHcmStore.detailedStatus, 'With stock');
+
+    // 5. Mapping Group Fresh + BOM parser
+    const parsedMap = detentionContext.window.parseMappingGroupWorkbook({
+        SheetNames: ['Mapping 03.Nov.26'],
+        Sheets: { 'Mapping 03.Nov.26': {} },
+        Workbook: { Sheets: [{ Hidden: 0 }] }
+    });
+    assert.equal(parsedMap.freshCount, 1);
+    assert.equal(parsedMap.bomCount, 1);
+    assert.equal(parsedMap.fresh['F131154'].isCombined, true);
+    assert.equal(parsedMap.bom['F130536'].mappingNo, 'B102726');
+    assert.equal(parsedMap.bom['F130536'].onhandRatio, 0.5);
+
+    // 6. Cross-tab consistency: WCLCK excluded from retail stores, NON-FOOD included, Overview & TOP-4CATs aligned
+    const soh = [
+        { store: 'RGSAP', itemNo: 'N401001', mappingNo: 'N401001', name: 'Kitchen Towel', dept: 'NON-FOOD', onhandQuyDoi: 10, purchStatus: 'None' },
+        { store: 'WCLCK', itemNo: 'N401001', mappingNo: 'N401001', name: 'Kitchen Towel', dept: 'NON-FOOD', onhandQuyDoi: 50, purchStatus: 'None' },
+        { store: 'RGSAP', itemNo: 'C102010', mappingNo: 'C102010', name: 'Comte Cheese', dept: 'FRESH', cat4: '1020102 - CHEESE_TRADITIONAL', onhandQuyDoi: 0, purchStatus: 'None' },
+        { store: 'RGSEST', itemNo: 'C102010', mappingNo: 'C102010', name: 'Comte Cheese', dept: 'FRESH', cat4: '1020102 - CHEESE_TRADITIONAL', onhandQuyDoi: 100, purchStatus: 'None' }
+    ];
+    const sheet = detentionContext.window.__buildCustomizedDetentionSheet(soh, []);
+    const profiles = detentionContext.window.computeDynamicStoreProfiles(sheet).profiles;
+    assert.equal(profiles.RGSAP.hasNonFoodData, true);
+    assert.equal(profiles.RGSAP.nonFoodRate, 100);
+    // C102010 is Foreign (cheese), SOH=0 at RGSAP, SOH=100g <= 1000g HCM threshold, CL=0 => TOP-4CATs Store KPI = With stock (PASS), HO KPI = CHAIN_HAS
+    const c102010Row = sheet.find(r => r.store === 'RGSAP' && r.itemNo === 'C102010');
+    assert.equal(c102010Row.statusCode, 'CHAIN_HAS');
+    assert.equal(c102010Row.topCatStatusCode, 'PASS');
+    assert.equal(c102010Row.topCatDetailedStatus, 'With stock');
+});
+
+test('Detention batch uploader classifies 4-file folder, persists slots across sessions, reuses missing files on partial updates, and removes slots cleanly', async () => {
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+    [
+        'id="mgrBatchDetentionFilesInput"',
+        'id="detentionBatchDropZone"',
+        'id="detentionBatchRunSummary"',
+        'id="mgrMtcDetentionFileInput"',
+        'id="badgeFileMtcDetentionStatus"',
+        'id="mgrSohFileInput"',
+        'id="mgrSaleFileInput"',
+        'id="mgrMappingFileInput"',
+        'id="mgrDetentionFileInput"',
+        'id="mgrMasterDataFileInput"'
+    ].forEach(attr => {
+        assert.ok(modalHtml.includes(attr), `Expected ${attr} in modal_detention.html`);
+    });
+
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__getDbMeta = getDbMeta; window.__getDbAll = getDbAll; window.__buildCustomizedDetentionSheet = buildCustomizedDetentionSheet; window.__ensureDetentionSessionData = ensureDetentionSessionData;\n    })();');
+
+    const fakeIndexedDB = createFakeIndexedDB();
+    const uiElements = new Map();
+    ['detentionBatchRunSummary', 'detentionSnapshotDate', 'detentionLastUpdatedLabel',
+        'badgeFileSohStatus', 'badgeFileMappingStatus', 'badgeFileDetentionStatus', 'badgeFileMtcDetentionStatus',
+        'badgeFileSaleStatus', 'badgeFileMasterStatus',
+        'slotMetaSoh', 'slotMetaMapping', 'slotMetaDetentionMain', 'slotMetaDetentionMtc', 'slotMetaSale', 'slotMetaMaster',
+        'dbCountMaster', 'detentionWorkspaceLayer', 'dashboardHubLayer',
+        'overviewStoreCardsGrid', 'overviewSummaryMatrixContainer', 'overviewChainAvgPercent',
+        'overviewTopStoreBadge', 'detentionOverviewBadge', 'overviewReportSource',
+        'overviewTotalStoresCount', 'overviewVisibleCountBadge']
+        .forEach(id => uiElements.set(id, { innerText: '', textContent: '', innerHTML: '', className: '', value: '', style: {} }));
+
+    const sessionStore = new Map();
+    const detentionContext = {
+        window: {},
+        document: { addEventListener: () => { }, getElementById: id => uiElements.get(id) || null },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
+        indexedDB: fakeIndexedDB,
+        sessionStorage: {
+            getItem: k => sessionStore.get(k) || null,
+            setItem: (k, v) => sessionStore.set(k, String(v)),
+            removeItem: k => sessionStore.delete(k)
+        },
+        XLSX: {
+            utils: {
+                sheet_to_json: ws => (ws && ws._rows) || []
+            }
+        }
+    };
+    detentionContext.window = detentionContext;
+    detentionContext.window.indexedDB = fakeIndexedDB;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    const makeSohWb = (qtyAp) => ({
+        SheetNames: ['Sheet1'],
+        Sheets: {
+            Sheet1: {
+                _rows: [
+                    ['Item number', 'Product name', 'Department', 'Purchasing status', 'Category name level 2', 'Warehouse', 'Available physical', 'Onhand quy đổi'],
+                    ['F900001', 'Fresh Tomato Component', 'FRESH', 'None', '10206 - VEGETABLES', 'RGSAP', qtyAp, qtyAp],
+                    ['D900002', 'Dry Pasta Penne', 'DRY FOOD', 'None', '10101 - SWEET GROCERY', 'RGSAP', 12, 12]
+                ]
+            }
+        }
+    });
+
+    const makeMappingWb = (targetMapCode) => ({
+        SheetNames: ['Mapping 03.Nov.26'],
+        Workbook: { Sheets: [{ Hidden: 0 }] },
+        Sheets: {
+            'Mapping 03.Nov.26': {
+                _rows: [
+                    ['MAPPING FRESH'],
+                    ['Product code', 'Product mapping', 'Mapping name', 'Product name Vietnamese', 'Type', 'Unit', 'Status', 'Vendor', 'Region', 'Region2', 'Is combined code'],
+                    ['F900001', targetMapCode, targetMapCode, 'Cà chua chuẩn', 'Fresh', 'g', 'None', 'Local', '0', 'HCM', 'NO'],
+                    ['MAPPING BOM'],
+                    ['Code', 'Mapping', 'Mapping name', 'Product name Vietnamese', 'Type', 'Unit', 'Status', 'Vendor type', 'Dept2', 'Dept3', 'Dept4', 'Dept5', 'Dept6', 'Group', 'Sale Ratio', 'Inv Unit', 'Sale Unit', 'Onhand Ratio', 'Price Excl VAT'],
+                    ['B900010', 'B109999', 'Gift Hamper BOM', 'Giỏ quà', 'BOM', 'pcs', 'None', 'Local', '101', '', '', '', '', 'DRY', 1, 'pcs', 'pcs', 1, 50000]
+                ]
+            }
+        }
+    });
+
+    const makeMainDetentionWb = () => {
+        const hdr4 = new Array(110).fill('');
+        const hdr5 = new Array(110).fill('');
+        hdr5[0] = 'Product ID';
+        hdr5[1] = 'Product Name';
+        hdr5[2] = 'Group';
+        hdr5[4] = 'Sub-dept';
+        hdr5[5] = 'Category Name Level 4';
+        hdr5[8] = 'Is combined code';
+        hdr5[26] = 'Vendor type';
+        hdr5[29] = 'Unit';
+        hdr5[30] = 'Pcs & SSL';
+        hdr5[105] = 'Shelf life';
+        hdr5[107] = '%detention';
+        hdr4[32] = 'RGSAP';
+        hdr5[32] = 'Average sale';
+        hdr4[51] = 'RGSAP';
+        hdr5[51] = 'SOH';
+
+        const row1 = new Array(110).fill('');
+        row1[0] = 'D900002';
+        row1[1] = 'Dry Pasta Penne';
+        row1[2] = 'DRY';
+        row1[4] = '10101 - SWEET GROCERY';
+        row1[8] = 'NO';
+        row1[9] = 'YES'; // RGSAP open
+        row1[26] = 'Local';
+        row1[29] = 'pcs';
+        row1[32] = 100; // monthly sale 100 -> minStock 10
+        row1[51] = 12;
+
+        return {
+            SheetNames: ['Total Products', 'TOP-4CATs'],
+            Sheets: {
+                'Total Products': { _rows: [[], [], [], hdr4, hdr5, row1] },
+                'TOP-4CATs': { _rows: [[], [], [], hdr4, hdr5, row1] }
+            }
+        };
+    };
+
+    const makeMtcWb = (mvQty) => {
+        const hdr4 = new Array(90).fill('');
+        const hdr5 = new Array(90).fill('');
+        hdr5[0] = 'Product ID';
+        hdr5[1] = 'Product Name';
+        hdr5[2] = 'Group';
+        hdr5[4] = 'Sub-dept';
+        hdr5[8] = 'Is combined code';
+        hdr5[29] = 'Unit';
+        hdr4[32] = 'RGSAP';
+        hdr5[32] = 'Sales Qty';
+        hdr4[52] = 'RGSAP';
+        hdr5[52] = 'Damaged/Expred/Lounge';
+
+        const row3d = new Array(90).fill('');
+        row3d[0] = 'F000180';
+        row3d[1] = 'Banh mi nuong MTC';
+        row3d[2] = 'FRESH';
+        row3d[4] = '10205 - BAKERY';
+        row3d[8] = 'NO';
+        row3d[9] = 'YES'; // RGSAP open
+        row3d[29] = 'pcs';
+        row3d[32] = 0; // Sales Qty = 0
+        row3d[52] = mvQty; // Movement Journal >= 1 => PASS
+
+        return {
+            SheetNames: ['Total Products (Current rule)', 'Total Products (3 days rule)', 'Total Products (7 days rule)'],
+            Sheets: {
+                'Total Products (Current rule)': { _rows: [[], [], [], hdr4, hdr5] },
+                'Total Products (3 days rule)': { _rows: [[], [], [], hdr4, hdr5, row3d] },
+                'Total Products (7 days rule)': { _rows: [[], [], [], hdr4, hdr5] }
+            }
+        };
+    };
+
+    const saleWb = {
+        SheetNames: ['Sales'],
+        Sheets: {
+            Sales: {
+                _rows: [
+                    ['Transaction Date', 'Retail Store ID', 'Product ID', 'Quantity', 'Posting Status'],
+                    ['2026-11-25', 'RGSAP', 'D900002', 5, 'Posted']
+                ]
+            }
+        }
+    };
+    const masterWb = {
+        SheetNames: ['Master'],
+        Sheets: {
+            Master: {
+                _rows: [
+                    ['Product ID', 'Product Name', 'Hcm Sales Price', 'Hanoi Sales Price'],
+                    ['D900002', 'Dry Pasta Penne', 55000, 58000]
+                ]
+            }
+        }
+    };
+
+    // 1. Auto-classifier detects all 6 file types accurately
+    const classify = detentionContext.window.classifyDetentionWorkbook;
+    assert.deepEqual(Array.from(classify(makeSohWb(20), 'OH 26 Nov 2026 (ALL) 1.xlsx')), ['soh']);
+    assert.deepEqual(Array.from(classify(makeMappingWb('TOMATO_M1'), 'Mapping Group - update 2026.03.11 2.xlsx')), ['mapping']);
+    assert.deepEqual(Array.from(classify(makeMainDetentionWb(), 'AGM_Stock_detention_2026.11.26.xlsx')), ['detention_main']);
+    assert.deepEqual(Array.from(classify(makeMtcWb(1), 'AGM MTC_Stock_detention_2026.11.26 (1).xlsx')), ['detention_mtc']);
+    assert.deepEqual(Array.from(classify(saleWb, 'Retail_Sales_26Nov.xlsx')), ['sale']);
+    assert.deepEqual(Array.from(classify(masterWb, 'Master_Price.xlsx')), ['master']);
+
+    // 2. Full 4-file batch run
+    const fullRun = await detentionContext.window.processDetentionFileBatch([
+        { name: 'OH 26 Nov 2026 (ALL) 1.xlsx', workbook: makeSohWb(250) },
+        { name: 'Mapping Group - update 2026.03.11 2.xlsx', workbook: makeMappingWb('TOMATO_V1') },
+        { name: 'AGM_Stock_detention_2026.11.26.xlsx', workbook: makeMainDetentionWb() },
+        { name: 'AGM MTC_Stock_detention_2026.11.26 (1).xlsx', workbook: makeMtcWb(2) }
+    ]);
+    assert.deepEqual(Array.from(fullRun.updatedSlots).sort(), ['detention_main', 'detention_mtc', 'mapping', 'soh']);
+    assert.equal(fullRun.errors.length, 0);
+    assert.equal(fullRun.reusedSlots.length, 0);
+    assert.equal(detentionContext._detentionSlotRegistry.detention_mtc.importedPartial, false);
+    assert.equal(detentionContext._detentionSnapshotDate, '2026-11-26');
+    assert.equal(detentionContext._detentionMtcMovements['RGSAP__F000180'].movement3DayQty, 2);
+    assert.equal(detentionContext._detentionMappingRules.fresh['F900001'].mappingNo, 'TOMATO_V1');
+    const custom1 = await detentionContext.__getDbAll('store_customized');
+    assert.ok(custom1.some(r => r.itemNo === 'TOMATO_V1' && r.qty === 250));
+    assert.ok(custom1.some(r => r.itemNo === 'D900002' && r.minStock === 10 && r.statusCode === 'PASS'));
+    assert.ok(custom1.some(r => r.itemNo === 'F000180' && r.isMtc && r.statusCode === 'PASS'));
+
+    // 3. Persistence across workspace close and reload
+    detentionContext.window.closeDetentionReportWorkspace();
+    await detentionContext.__ensureDetentionSessionData();
+    assert.equal(detentionContext._detentionSlotRegistry.soh.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.mapping.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.detention_main.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.detention_mtc.status, 'loaded');
+
+    // 4. Partial 1-file update: ONLY new SOH file -> updates soh, auto-reuses mapping, detention_main, detention_mtc
+    const sohOnlyRun = await detentionContext.window.processDetentionFileBatch([
+        { name: 'OH 03 Dec 2026 (ALL).xlsx', workbook: makeSohWb(999) }
+    ]);
+    assert.deepEqual(Array.from(sohOnlyRun.updatedSlots), ['soh']);
+    assert.deepEqual(Array.from(sohOnlyRun.reusedSlots).sort(), ['detention_main', 'detention_mtc', 'mapping']);
+    assert.equal(detentionContext._detentionSnapshotDate, '2026-12-03');
+    const custom2 = await detentionContext.__getDbAll('store_customized');
+    assert.ok(custom2.some(r => r.itemNo === 'TOMATO_V1' && r.qty === 999), 'Reused mapping applied to updated SOH');
+    assert.ok(custom2.some(r => r.itemNo === 'D900002' && r.minStock === 10), 'Reused detention_main rules preserved');
+    assert.ok(custom2.some(r => r.itemNo === 'F000180' && r.statusCode === 'PASS'), 'Reused detention_mtc movement preserved');
+
+    // 5. Late Mapping update without re-uploading SOH immediately re-maps SOH rows
+    const mapOnlyRun = await detentionContext.window.processDetentionFileBatch([
+        { name: 'Mapping Group - update 2026.12.03.xlsx', workbook: makeMappingWb('TOMATO_V2') }
+    ]);
+    assert.deepEqual(Array.from(mapOnlyRun.updatedSlots), ['mapping']);
+    assert.deepEqual(Array.from(mapOnlyRun.reusedSlots).sort(), ['detention_main', 'detention_mtc', 'soh']);
+    const custom3 = await detentionContext.__getDbAll('store_customized');
+    assert.ok(custom3.some(r => r.itemNo === 'TOMATO_V2' && r.qty === 999));
+
+    // 6. Partial MTC update resets stale MTC movements cleanly
+    const mtcOnlyRun = await detentionContext.window.processDetentionFileBatch([
+        { name: 'AGM MTC_Stock_detention_2026.12.03.xlsx', workbook: makeMtcWb(0) }
+    ]);
+    assert.deepEqual(Array.from(mtcOnlyRun.updatedSlots), ['detention_mtc']);
+    assert.equal(detentionContext._detentionMtcMovements['RGSAP__F000180'].movement3DayQty, 0);
+    const custom4 = await detentionContext.__getDbAll('store_customized');
+    const f180Row = custom4.find(r => r.itemNo === 'F000180' && r.store === 'RGSAP');
+    assert.equal(f180Row.statusCode, 'NO_TRANSACTION');
+
+    // 7. Removing MTC slot clears only MTC slot while keeping SOH, Mapping & Detention Main intact
+    await detentionContext.window.removeDetentionSlot('detention_mtc');
+    assert.equal(detentionContext._detentionSlotRegistry.detention_mtc, undefined);
+    assert.equal(detentionContext._detentionSlotRegistry.soh.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.mapping.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.detention_main.status, 'loaded');
+    assert.deepEqual(Object.keys(detentionContext._detentionMtcMovements), []);
+
+    // 8. Browser close / new browser session wipes all Detention cache automatically while preserving WebID
+    detentionContext.window.localStorage = { quickapp_web_id: 'WEB-9988776655443322', removeItem: k => { delete detentionContext.window.localStorage[k]; } };
+    sessionStore.clear(); // Simulates closing and reopening the browser (new sessionStorage)
+    await detentionContext.__ensureDetentionSessionData();
+    assert.equal(Object.keys(detentionContext._detentionSlotRegistry).length, 0);
+    assert.equal((await detentionContext.__getDbAll('store_onhand')).length, 0);
+    assert.equal((await detentionContext.__getDbAll('store_customized')).length, 0);
+    assert.equal(detentionContext.window.localStorage.quickapp_web_id, 'WEB-9988776655443322');
+
+    // 9. Zero fake seeds: modal_detention has no hardcoded RGSTBP 88.5% or fake achieved %, and DETENTION_MASTER_CATALOG starts empty
+    assert.doesNotMatch(modalHtml, /88\.5%|RGSTBP\s*\(88\.5%|muc_tieu_95_dat_/);
+    const cleanSheet = detentionContext.window.__buildCustomizedDetentionSheet(
+        [{ store: 'RGSAP', itemNo: 'D900002', mappingNo: 'D900002', name: 'Dry Item', dept: 'DRY', onhandQuyDoi: 5, purchStatus: 'None' }],
+        []
+    );
+    assert.equal(cleanSheet.some(r => r.itemNo === 'C102010' || r.itemNo === 'M102040'), false);
+
+    // 10. UI: global top Xóa Cache button is removed, all 6 slots have per-slot Xóa buttons, and Stock Detention inputs allow multiple files
+    assert.doesNotMatch(modalHtml, /onclick="clearDetentionDatabase\(\)"/);
+    assert.match(modalHtml, /id="mgrDetentionFileInput"[^>]*\bmultiple\b/);
+    assert.match(modalHtml, /id="mgrMtcDetentionFileInput"[^>]*\bmultiple\b/);
+    ['soh', 'mapping', 'detention_main', 'detention_mtc', 'sale', 'master'].forEach(slotKey => {
+        assert.match(modalHtml, new RegExp(`onclick="removeDetentionSlot\\('${slotKey}'\\)"`));
+    });
+
+    // 11. Multi-file upload inside Stock Detention input routes both AGM_Stock_detention and AGM MTC_Stock_detention
+    const dualDetentionRes = await detentionContext.window.handleDetentionFileUpload({
+        files: [
+            { name: 'AGM_Stock_detention_2026.11.26.xlsx', workbook: makeMainDetentionWb() },
+            { name: 'AGM MTC_Stock_detention_2026.11.26 (1).xlsx', workbook: makeMtcWb(3) }
+        ],
+        value: 'selected'
+    });
+    assert.deepEqual(Array.from(dualDetentionRes.updatedSlots).sort(), ['detention_main', 'detention_mtc']);
+    assert.equal(detentionContext._detentionSlotRegistry.detention_main.status, 'loaded');
+    assert.equal(detentionContext._detentionSlotRegistry.detention_mtc.status, 'loaded');
+
+    // 12. Master Data alias deduplication (no 2x count inflation) + automatic replacement when uploading new Master Data
+    detentionContext.window.registerMasterDataItem('ITEM001', 'Cheese', 'FRESH', 'CHEESE', 'pcs', 0, 120000, 115000, 0, 0, '8930000000001');
+    detentionContext.window.registerMasterDataItem('ITEM002', 'Wine', 'BEVERAGE', 'WINE', 'pcs', 0, 350000, 340000, 0, 0, '8930000000002');
+    assert.equal(detentionContext.window.__getDetentionMasterCatalogCount(), 2);
+    assert.equal(detentionContext.window.getItemPriceForStore('ITEM001', 'RGSTBP'), 120000);
+    assert.equal(detentionContext.window.getItemPriceForStore('8930000000001', 'RGSTBP'), 120000);
+    assert.equal(detentionContext.window.getItemPriceForStore('8930000000001', 'RGSAP'), 115000);
+
+    const masterDupRes = await detentionContext.window.processMasterDataRows([
+        ['Product ID', 'Product Name', 'Hanoi Sales Price', 'Hcm Sales Price'],
+        ['ITEM003', 'Olive Oil 500ml', 210000, 200000],
+        ['ITEM003', 'Olive Oil 500ml', 215000, 205000]
+    ], 0, { itemNo: 0, name: 1, pHN: 2, pHCM: 3 }, 'Master_V2.xlsx', { skipRebuild: true });
+    assert.equal(masterDupRes.registeredCount, 1);
+    assert.equal(detentionContext.window.__getDetentionMasterCatalogCount(), 1);
+    assert.equal(detentionContext.window.getItemPriceForStore('ITEM001', 'RGSTBP'), 0);
+    assert.equal(detentionContext.window.getItemPriceForStore('ITEM003', 'RGSTBP'), 215000);
+
+    await detentionContext.window.removeDetentionSlot('master');
+    assert.equal(detentionContext.window.__getDetentionMasterCatalogCount(), 0);
+    assert.equal(detentionContext.document.getElementById('dbCountMaster').innerText, '0 products');
+
+    // 13. AGM Summary sheets populate Overview via reported store map, and missing MTC rule sheets mark importedPartial
+    const makeMainWithSummary = () => {
+        const base = makeMainDetentionWb();
+        base.SheetNames = ['Summary', 'Chart-all', 'Total Products', 'TOP-4CATs'];
+        base.Sheets.Summary = {
+            _rows: [
+                ['', 'Average per store', 'RGSAP'],
+                ['', 'Dry', 0.96],
+                ['', 'Fresh', 0.94],
+                ['', 'Beverage', 0.98],
+                ['', 'Total (excl. MTC)', 0.962]
+            ]
+        };
+        base.Sheets['Chart-all'] = {
+            _rows: [
+                ['', 'RGSAP'],
+                ['Stock detention', 0.962],
+                ['Not enough minimum stock', 0.025]
+            ]
+        };
+        return base;
+    };
+    const makePartialMtcWithSummary = () => {
+        const base = makeMtcWb(2);
+        base.SheetNames = ['Summary', 'Total Products (Current rule)', 'Total Products (3 days rule)'];
+        delete base.Sheets['Total Products (7 days rule)'];
+        base.Sheets.Summary = {
+            _rows: [
+                ['', 'Average per store', 'RGSAP'],
+                ['', 'Current rule', 0.91],
+                ['', '3 days', 0.89],
+                ['', 'Total (excl. ...)', 0.90]
+            ]
+        };
+        return base;
+    };
+    const mainSummaryRun = await detentionContext.window.processDetentionFileBatch([
+        { name: 'AGM_Stock_detention_2026.11.26.xlsx', workbook: makeMainWithSummary() },
+        { name: 'AGM MTC_Stock_detention_2026.11.26 (1).xlsx', workbook: makePartialMtcWithSummary() }
+    ]);
+    assert.deepEqual(Array.from(mainSummaryRun.updatedSlots).sort(), ['detention_main', 'detention_mtc']);
+    assert.equal(mainSummaryRun.errors.length, 0);
+    assert.equal(detentionContext._detentionSlotRegistry.detention_main.importedPartial, false);
+    assert.equal(detentionContext._detentionSlotRegistry.detention_mtc.importedPartial, true);
+    await detentionContext.window.renderDetentionOverview();
+    assert.equal(uiElements.get('overviewChainAvgPercent').innerText, '96.2%');
+    assert.equal(uiElements.get('overviewTotalStoresCount').innerText, '1 Chi Nhánh');
+    assert.equal(uiElements.get('overviewReportSource').textContent, 'AGM_Stock_detention_2026.11.26.xlsx');
+    assert.match(uiElements.get('overviewStoreCardsGrid').innerHTML, /RGSAP/);
+});
+
+test('Detention upload and recalculate buttons expose loading progress %, lock inputs, restore cleanly, and readDetentionFile falls back when Worker fails', async () => {
+    const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'modal_detention.html'), 'utf8');
+    [
+        'id="btnDetentionHeaderUpload"',
+        'id="btnOverviewBatchUpload"',
+        'id="btnOverviewSohUpload"',
+        'id="btnOverviewSaleUpload"',
+        'id="btnTabSohUpload"',
+        'id="btnTabSaleUpload"',
+        'id="btnTabRecalculateDetention"',
+        'id="btnMgrRecalculateDetention"',
+        'id="btnMgrBatchUpload"',
+        'id="btnMgrSohUpload"',
+        'id="btnMgrMappingUpload"',
+        'id="btnMgrDetentionMainUpload"',
+        'id="btnMgrDetentionMtcUpload"',
+        'id="btnMgrSaleUpload"',
+        'id="btnMgrMasterUpload"'
+    ].forEach(attr => {
+        assert.ok(modalHtml.includes(attr), `Expected ${attr} in modal_detention.html`);
+    });
+    assert.match(modalHtml, /\.detention-progress-btn\.detention-btn-loading/);
+    assert.match(modalHtml, /var\(--detention-progress,\s*0%\)/);
+
+    const detentionScript = readScript('js_module_detention.html')
+        .replace(/\}\)\(\);\s*$/, 'window.__readDetentionFile = readDetentionFile;\n    })();');
+
+    const fakeIndexedDB = createFakeIndexedDB();
+    const makeDomStub = (id, initialHtml, tagName = 'LABEL') => {
+        const classes = new Set();
+        const attrs = new Map();
+        const styleMap = {};
+        const el = {
+            id,
+            tagName,
+            disabled: false,
+            value: '',
+            innerHTML: initialHtml,
+            innerText: '',
+            textContent: '',
+            attrs,
+            classList: {
+                add: (...names) => names.forEach(n => classes.add(n)),
+                remove: (...names) => names.forEach(n => classes.delete(n)),
+                contains: name => classes.has(name)
+            },
+            setAttribute: (k, v) => attrs.set(k, String(v)),
+            getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+            removeAttribute: k => attrs.delete(k),
+            style: {
+                setProperty: (k, v) => { styleMap[k] = v; },
+                removeProperty: k => { delete styleMap[k]; },
+                getPropertyValue: k => styleMap[k] || ''
+            }
+        };
+        return el;
+    };
+
+    const uiElements = new Map();
+    [
+        ['btnDetentionHeaderUpload', '<span>Nạp File</span>', 'BUTTON'],
+        ['btnOverviewBatchUpload', '<span>Nạp bộ 3–4 File</span>', 'LABEL'],
+        ['btnOverviewSohUpload', '<span>Upload Onhand</span>', 'LABEL'],
+        ['btnOverviewSaleUpload', '<span>Upload Sale</span>', 'LABEL'],
+        ['btnTabSohUpload', '<span>Upload SOH</span>', 'LABEL'],
+        ['btnTabSaleUpload', '<span>Upload Sale</span>', 'LABEL'],
+        ['btnTabRecalculateDetention', '<span>Tính lại Sheet</span>', 'BUTTON'],
+        ['btnMgrRecalculateDetention', '<span>Tính Toán Lại Sheet Detention</span>', 'BUTTON'],
+        ['btnMgrBatchUpload', '<span>Chọn bộ 1–4 File để phân tích</span>', 'LABEL'],
+        ['btnMgrSohUpload', '<span>Chọn File Onhand</span>', 'LABEL'],
+        ['btnMgrMappingUpload', '<span>Chọn File Mapping</span>', 'LABEL'],
+        ['btnMgrDetentionMainUpload', '<span>Chọn File Detention</span>', 'LABEL'],
+        ['btnMgrDetentionMtcUpload', '<span>Chọn file MTC Detention</span>', 'LABEL'],
+        ['btnMgrSaleUpload', '<span>Chọn File Sale</span>', 'LABEL'],
+        ['btnMgrMasterUpload', '<span>Chọn File Master Data</span>', 'LABEL']
+    ].forEach(([id, html, tag]) => uiElements.set(id, makeDomStub(id, html, tag)));
+
+    [
+        'mgrBatchDetentionFilesInput', 'mgrSohFileInput', 'sohFileInput',
+        'mgrMappingFileInput', 'mgrDetentionFileInput', 'mgrMtcDetentionFileInput',
+        'mgrSaleFileInput', 'saleFileInput', 'mgrMasterDataFileInput'
+    ].forEach(id => uiElements.set(id, makeDomStub(id, '', 'INPUT')));
+
+    [
+        'detentionBatchRunSummary', 'detentionSnapshotDate', 'detentionLastUpdatedLabel',
+        'badgeFileSohStatus', 'badgeFileMappingStatus', 'badgeFileDetentionStatus', 'badgeFileMtcDetentionStatus',
+        'badgeFileSaleStatus', 'badgeFileMasterStatus',
+        'slotMetaSoh', 'slotMetaMapping', 'slotMetaDetentionMain', 'slotMetaDetentionMtc', 'slotMetaSale', 'slotMetaMaster',
+        'dbCountMaster', 'dbCountOnhand', 'dbCountSales', 'dbCountCustomized', 'dbCountMtc',
+        'detentionSohCountBadge', 'detentionSaleCountBadge', 'detentionCustomizedCountBadge'
+    ].forEach(id => uiElements.set(id, makeDomStub(id, '', 'DIV')));
+
+    const observedSohBtn = [];
+    const btnMgrSoh = uiElements.get('btnMgrSohUpload');
+    const origSetAttr = btnMgrSoh.setAttribute;
+    btnMgrSoh.setAttribute = (k, v) => {
+        origSetAttr(k, v);
+        if (k === 'data-progress') {
+            observedSohBtn.push({
+                pct: Number(v),
+                loading: btnMgrSoh.classList.contains('detention-btn-loading'),
+                inputDisabled: uiElements.get('mgrSohFileInput').disabled,
+                headerPct: uiElements.get('btnDetentionHeaderUpload').getAttribute('data-progress'),
+                text: btnMgrSoh.textContent
+            });
+        }
+    };
+
+    const observedRecalcBtn = [];
+    const btnMgrRecalc = uiElements.get('btnMgrRecalculateDetention');
+    const origRecalcSetAttr = btnMgrRecalc.setAttribute;
+    btnMgrRecalc.setAttribute = (k, v) => {
+        origRecalcSetAttr(k, v);
+        if (k === 'data-progress') {
+            observedRecalcBtn.push({
+                pct: Number(v),
+                loading: btnMgrRecalc.classList.contains('detention-btn-loading'),
+                disabled: btnMgrRecalc.disabled,
+                text: btnMgrRecalc.textContent
+            });
+        }
+    };
+
+    const sessionStore = new Map();
+    const workbookPayload = {
+        SheetNames: ['Sheet1', 'Sheet2'],
+        Sheets: {
+            Sheet1: {
+                _rows: [
+                    ['Item number', 'Product name', 'Department', 'Purchasing status', 'Category name level 2', 'Warehouse', 'Available physical', 'Onhand quy đổi'],
+                    ['D900010', 'Test Olive Oil', 'DRY FOOD', 'None', '10101 - SWEET GROCERY', 'RGSAP', 15, 15]
+                ]
+            },
+            Sheet2: { _rows: [['Empty']] }
+        }
+    };
+    const detentionContext = {
+        window: {},
+        setTimeout,
+        clearTimeout,
+        document: {
+            scripts: [{ src: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js' }],
+            addEventListener: () => { },
+            getElementById: id => uiElements.get(id) || null
+        },
+        console: { log: () => { }, warn: () => { }, error: () => { } },
+        indexedDB: fakeIndexedDB,
+        sessionStorage: {
+            getItem: k => sessionStore.get(k) || null,
+            setItem: (k, v) => sessionStore.set(k, String(v)),
+            removeItem: k => sessionStore.delete(k)
+        },
+        URL: { createObjectURL: () => 'blob:mock-worker', revokeObjectURL: () => { } },
+        Blob: function (parts) { this.parts = parts; },
+        Worker: function () { throw new Error('Simulated CSP Worker restriction'); },
+        XLSX: {
+            read: () => ({
+                SheetNames: ['Sheet1', 'Sheet2'],
+                Sheets: {
+                    Sheet1: workbookPayload.Sheets.Sheet1,
+                    Sheet2: workbookPayload.Sheets.Sheet2
+                },
+                Workbook: { Sheets: [{ Hidden: 0 }, { Hidden: 0 }] }
+            }),
+            utils: {
+                sheet_to_json: ws => (ws && ws._rows) || []
+            }
+        }
+    };
+    detentionContext.window = detentionContext;
+    detentionContext.window.indexedDB = fakeIndexedDB;
+    vm.createContext(detentionContext);
+    vm.runInContext(detentionScript, detentionContext);
+
+    // 1. Worker failure triggers main-thread fallback with incremental % progress
+    const fallbackEvents = [];
+    const fallbackBook = await detentionContext.window.__readDetentionFile(
+        { name: 'OH 26 Nov 2026 (ALL).xlsx', arrayBuffer: async () => new ArrayBuffer(8) },
+        (percent, stage) => fallbackEvents.push({ percent, stage })
+    );
+    assert.deepEqual(fallbackBook.SheetNames, ['Sheet1', 'Sheet2']);
+    assert.ok(fallbackEvents.some(e => e.percent === 20 && /Giải mã/i.test(e.stage)));
+    assert.ok(fallbackEvents.some(e => e.percent === 70 && /Sheet2/.test(e.stage)));
+
+    // 2. Upload button shows live % progress, locks paired inputs, and restores original markup
+    const sohInput = uiElements.get('mgrSohFileInput');
+    sohInput.files = [{ name: 'OH 26 Nov 2026 (ALL).xlsx', arrayBuffer: async () => new ArrayBuffer(8) }];
+    sohInput.value = 'selected';
+    const sohRes = await detentionContext.window.handleSohFileUpload(sohInput);
+    assert.deepEqual(Array.from(sohRes.updatedSlots), ['soh']);
+    assert.ok(observedSohBtn.some(s => s.pct > 0 && s.pct < 100 && s.loading && s.inputDisabled), 'Soh button should show intermediate % while busy');
+    assert.ok(observedSohBtn.some(s => s.pct === 100 && /100%/.test(s.text)), 'Soh button should reach 100%');
+    assert.equal(btnMgrSoh.innerHTML, '<span>Chọn File Onhand</span>');
+    assert.equal(btnMgrSoh.classList.contains('detention-btn-loading'), false);
+    assert.equal(btnMgrSoh.getAttribute('aria-busy'), null);
+    assert.equal(btnMgrSoh.getAttribute('data-progress'), null);
+    assert.equal(sohInput.disabled, false);
+    assert.equal(uiElements.get('btnDetentionHeaderUpload').innerHTML, '<span>Nạp File</span>');
+    assert.match(uiElements.get('slotMetaSoh').innerText, /OH 26 Nov 2026/);
+
+    // 3. Recalculate button shows live % progress and restores disabled=false + original label
+    await detentionContext.window.recalculateCustomizedSheet({ skipToast: true });
+    assert.ok(observedRecalcBtn.some(s => s.pct > 0 && s.pct < 100 && s.loading && s.disabled), 'Recalculate button should show intermediate % while busy');
+    assert.ok(observedRecalcBtn.some(s => s.pct === 100 && /100%/.test(s.text)));
+    assert.equal(btnMgrRecalc.innerHTML, '<span>Tính Toán Lại Sheet Detention</span>');
+    assert.equal(btnMgrRecalc.disabled, false);
+    assert.equal(btnMgrRecalc.classList.contains('detention-btn-loading'), false);
+
+    // 4. Error during batch upload still cleans up button loading state via finally
+    await detentionContext.window.processDetentionFileBatch([
+        { name: 'Broken.xlsx', arrayBuffer: async () => { throw new Error('Read failed'); } }
+    ]);
+    assert.equal(uiElements.get('btnMgrBatchUpload').innerHTML, '<span>Chọn bộ 1–4 File để phân tích</span>');
+    assert.equal(uiElements.get('btnMgrBatchUpload').classList.contains('detention-btn-loading'), false);
+    assert.equal(uiElements.get('mgrBatchDetentionFilesInput').disabled, false);
+
+    // 5. Removing SOH slot refreshes slotMetaSoh immediately
+    await detentionContext.window.removeDetentionSlot('soh');
+    assert.equal(uiElements.get('slotMetaSoh').innerText, 'Chưa có file lưu trong kho');
 });

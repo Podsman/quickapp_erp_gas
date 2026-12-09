@@ -35,6 +35,7 @@ function createContext(productRows, mappingRows) {
     };
     const context = {
         console,
+        quickappTenantModeEnabled_: () => false,
         Logger: { log() {} },
         PropertiesService: { getScriptProperties: () => ({ getProperty: () => '' }) },
         SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
@@ -85,6 +86,8 @@ test('product cache includes every non-Cancel code beyond the former limit', () 
 test('login options return only active accounts with display names', () => {
     const rows = [['Product Name English', 'Product ID', 'Purchasing Status']];
     const context = createContext(rows);
+    context.quickappTenantModeEnabled_ = () => false;
+    context.quickappActivationLoginStore_ = () => '';
     const users = [
         ['active.user', 'secret-hash', 'manager', '', 'RGSTBP', '', '', '', '', '', '', '', '', '', 'Active'],
         ['disabled.user', 'secret-hash', 'staff', '', 'RGSTBP', '', '', '', '', '', '', '', '', '', 'Disabled'],

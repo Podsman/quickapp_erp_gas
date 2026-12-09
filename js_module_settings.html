@@ -353,9 +353,93 @@
     window.runTT99ConversionModal = runTT99ConversionModal;
 
     let isSavingAllSettingsMinhQuang = false;
+    let settingsBrandLogoDraft;
+    let settingsBrandLogoReadId = 0;
+    let settingsBrandLogoReading = false;
+    let settingsConfigRequestId = 0;
+
+    function updateSettingsBrandLogoPreview(config = window.systemConfig) {
+        const preview = document.getElementById('cfgBrandLogoPreview');
+        if (!preview) return;
+        const logo = settingsBrandLogoDraft !== undefined ? settingsBrandLogoDraft
+            : (config?.brandLogoDataUrl ?? window.getAppBrandProfile?.().rawLogoUrl);
+        const source = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i.test(logo || '')
+            ? logo : window.XPODS_DEFAULT_BRAND_LOGO_DATA_URI;
+        if (source) preview.src = source;
+    }
+
+    function setSettingsBrandLogoStatus(key, error = false) {
+        const status = document.getElementById('cfgBrandLogoStatus');
+        if (!status) return;
+        status.textContent = key ? i18n.t(key) : '';
+        status.classList.toggle('text-red-600', error);
+    }
+
+    async function changeSettingsBrandLogo(input) {
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file || isSavingAllSettingsMinhQuang) return;
+        const requestId = ++settingsBrandLogoReadId;
+        const saveButton = document.getElementById('btnSaveAllSettings');
+        settingsBrandLogoReading = true;
+        if (saveButton) saveButton.disabled = true;
+        setSettingsBrandLogoStatus('dang_xu_ly');
+        try {
+            if (file.size > 5 * 1024 * 1024 ||
+                !(/^image\/(?:png|jpeg|webp)$/i.test(file.type) || /\.(?:png|jpe?g|webp)$/i.test(file.name))) {
+                throw new Error('Unsupported logo file');
+            }
+            const bitmap = await createImageBitmap(file);
+            let logo = '';
+            try {
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                for (const size of [512, 384, 256, 128]) {
+                    const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+                    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                    const encoded = canvas.toDataURL('image/webp', 0.86);
+                    if (encoded.length <= 48000) {
+                        logo = encoded;
+                        break;
+                    }
+                }
+            } finally {
+                bitmap.close();
+            }
+            if (!logo) throw new Error('Logo exceeds the configuration cell size');
+            if (requestId !== settingsBrandLogoReadId) return;
+            settingsBrandLogoDraft = logo;
+            updateSettingsBrandLogoPreview();
+            setSettingsBrandLogoStatus('settings_brand_logo_pending');
+        } catch (error) {
+            if (requestId === settingsBrandLogoReadId) {
+                setSettingsBrandLogoStatus('settings_brand_logo_invalid', true);
+            }
+        } finally {
+            if (requestId === settingsBrandLogoReadId) {
+                settingsBrandLogoReading = false;
+                if (saveButton) saveButton.disabled = false;
+            }
+        }
+    }
+    window.changeSettingsBrandLogo = changeSettingsBrandLogo;
+
+    function resetSettingsBrandLogo() {
+        if (isSavingAllSettingsMinhQuang) return;
+        ++settingsBrandLogoReadId;
+        settingsBrandLogoReading = false;
+        const saveButton = document.getElementById('btnSaveAllSettings');
+        if (saveButton) saveButton.disabled = false;
+        settingsBrandLogoDraft = '';
+        updateSettingsBrandLogoPreview();
+        setSettingsBrandLogoStatus('settings_brand_logo_pending');
+    }
+    window.resetSettingsBrandLogo = resetSettingsBrandLogo;
 
     function saveAllSettingsMinhQuang() {
-        if (isSavingAllSettingsMinhQuang) return;
+        if (isSavingAllSettingsMinhQuang || settingsBrandLogoReading) return;
 
         const saveButton = document.getElementById('btnSaveAllSettings');
         const originalButtonHtml = saveButton ? saveButton.innerHTML : '';
@@ -470,10 +554,11 @@
         const activePriceRegions = (typeof getAppPriceRegions === 'function')
             ? getAppPriceRegions()
             : (prevSysCfg.priceRegions || undefined);
+        const logoDraft = settingsBrandLogoDraft;
         const erpConfig = {
             companyName, englishName, tradeName, taxCode, mst: taxCode, entityType, address, phone, hotline: phone, email, website, industrySector, businessIndustry, estDate,
             operatingStatus: prevSysCfg.operatingStatus || '',
-            legalRep, repTitle, repId, bankAccount, bankName,
+            legalRep, repTitle, repId, authorizationText: getVal('cfgContractAuthorization', ''), bankAccount, bankName,
             accountHolder: prevSysCfg.accountHolder || companyName, bankBin: prevSysCfg.bankBin || '',
             ...(activePriceRegions ? { priceRegions: activePriceRegions } : {}),
             ...(defaultPriceRegionVal ? { priceRegion: defaultPriceRegionVal } : {}),
@@ -482,11 +567,15 @@
             sigMode, certProvider, certSerial, certSubject, signInvoice, signDelivery, signReceipt, signFinancial,
             vatProvider, vatEnv, vatApiUrl, vatInvoiceForm, vatInvoiceSeries, vatAccount, vatPassword, vatAutoIssue, vatAutoEmail,
             dbEngine, dbSyncMode, dbConnStr,
-            printSlogan, printFooter, themeColor, printShowQR, posPin
+            printSlogan, printFooter, themeColor, printShowQR, posPin,
+            ...(logoDraft !== undefined ? { brandLogoDataUrl: logoDraft } : {})
         };
 
         // Bảo mật: không bao giờ lưu bí mật (mật khẩu HĐĐT, PIN) vào localStorage/bộ nhớ trình duyệt
         const publicErpConfig = Object.assign({}, erpConfig, { vatPassword: '', posPin: '' });
+        if (prevSysCfg.brandLogoDataUrl !== undefined) publicErpConfig.brandLogoDataUrl = prevSysCfg.brandLogoDataUrl;
+        else delete publicErpConfig.brandLogoDataUrl;
+        if (prevSysCfg.brandingTenantEmail !== undefined) publicErpConfig.brandingTenantEmail = prevSysCfg.brandingTenantEmail;
         localStorage.setItem('erp_vat_tax_settings', JSON.stringify(publicErpConfig));
         window.systemConfig = publicErpConfig;
         if (typeof syncQuotationPriceRegionSelects === 'function') {
@@ -503,6 +592,17 @@
         if (curBadge) curBadge.innerText = functionalCurrency || (isVn ? 'VND' : '—');
 
         const completeSave = (remoteSaved) => {
+            if (logoDraft !== undefined) {
+                ++settingsConfigRequestId;
+                settingsBrandLogoDraft = undefined;
+                publicErpConfig.brandLogoDataUrl = logoDraft;
+                if (typeof window.applySystemConfigToClient === 'function') {
+                    window.applySystemConfigToClient(publicErpConfig);
+                } else {
+                    localStorage.setItem('erp_vat_tax_settings', JSON.stringify(publicErpConfig));
+                    window.applyAppBranding?.({ logoUrl: logoDraft });
+                }
+            }
             restoreSaveButton();
             logAuditEvent('CONFIG', 'ERP_DYNAMIC', `Lưu toàn bộ thiết lập hệ thống XPODS CLOUD ERP 247 (Công ty: ${companyName}, MST: ${taxCode}, Quốc gia: ${country})`, 'INFO', taxCode);
             if (typeof showToast === 'function') {
@@ -641,6 +741,7 @@
         // 2. Đại diện & Ngân hàng
         setVal('cfgTaxLegalRepresentative', cfg.legalRep || '');
         setVal('cfgTaxRepresentativeTitle', cfg.repTitle || '');
+        setVal('cfgContractAuthorization', cfg.authorizationText || '');
         setVal('cfgTaxRepresentativeIdNum', cfg.repId || '');
         setVal('cfgTaxBankAccount', cfg.bankAccount || '');
         setVal('cfgTaxBankName', cfg.bankName || '');
@@ -723,6 +824,7 @@
         setVal('cfgDbConnectionString', cfg.dbConnStr || '');
 
         // 8. Giao diện & In ấn
+        updateSettingsBrandLogoPreview(cfg);
         setVal('cfgPrintSlogan', cfg.printSlogan || '');
         setVal('cfgPrintFooter', cfg.printFooter || cfg.footerText || '');
         setVal('cfgThemeColor', cfg.themeColor || '#166534');
@@ -777,13 +879,22 @@
             if (saved) erpCfg = JSON.parse(saved);
         } catch (e) { }
 
+        ++settingsBrandLogoReadId;
+        if (settingsBrandLogoReading) {
+            settingsBrandLogoReading = false;
+            const saveButton = document.getElementById('btnSaveAllSettings');
+            if (saveButton && !isSavingAllSettingsMinhQuang) saveButton.disabled = false;
+        }
+        settingsBrandLogoDraft = undefined;
+        setSettingsBrandLogoStatus('');
         const mergedCfg = Object.assign({}, erpCfg, window.systemConfig || {});
         populateSettingsFormFromConfig(mergedCfg);
 
         // Luôn đồng bộ lại dữ liệu mới nhất từ Google Sheet Config_System khi mở Cài đặt
+        const configRequestId = ++settingsConfigRequestId;
         if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getSystemConfig === 'function') {
             google.script.run.withSuccessHandler(function (sysCfg) {
-                if (sysCfg && typeof sysCfg === 'object') {
+                if (configRequestId === settingsConfigRequestId && sysCfg && typeof sysCfg === 'object') {
                     if (typeof window.applySystemConfigToClient === 'function') {
                         window.applySystemConfigToClient(sysCfg);
                     } else {

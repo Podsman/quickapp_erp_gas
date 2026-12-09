@@ -53,6 +53,7 @@ function createDashboardContext(response, festiveOrders, inventoryResponse = { s
 
     const context = {
         console,
+        addEventListener(type, handler) { listeners[type] = handler; },
         setTimeout(fn) { if (typeof fn === 'function') fn(); return 1; },
         clearTimeout() {},
         document: {
@@ -851,6 +852,22 @@ test('Hamper contracts support manual creation and orders show contract value so
     assert.match(element('festiveContractTermsContainer').innerHTML, /ĐIỀU 6: BẢO MẬT THÔNG TIN VÀ DỮ LIỆU CÁ NHÂN/);
     assert.match(element('festiveContractTermsContainer').innerHTML, /ARTICLE 9: GENERAL TERMS/);
     assert.equal(element('partyABankAccountNumber').value, '');
+    context.systemConfig = { taxCode: '0311187079', legalRep: 'Configured signer', englishName: 'Seller Ltd',
+        bankName: 'Configured bank', bankAccount: '001234', authorizationText: 'POA 123' };
+    context.openNewFestiveContractModal({ customer: 'Buyer', taxCode: '0100112148', address: 'Order address' });
+    assert.equal(element('contractTaxCode').value, '');
+    assert.equal(element('contractAddress').value, '');
+    assert.equal(element('partyBPosition').value, '');
+    assert.equal(element('partyARepresentative').value, 'Configured signer');
+    assert.equal(element('partyAAuthorization').value, 'POA 123');
+    assert.equal(element('partyABankAccountNumber').value, '001234');
+    assert.equal(element('partyANameEn').value, 'Seller Ltd');
+    element('contractPenaltyPercent').value = '6';
+    const draft = context.festiveContractFormPayload();
+    assert.equal(draft.partyB.address, '');
+    const penalty = draft.terms.filter(term => term.titleEn.startsWith('ARTICLE 7:'));
+    assert.equal(penalty.length, 1);
+    assert.match(penalty[0].textVi, /sẽ bị phạt 6%/);
     context.systemConfig = { companyName: 'Sydney Pty Ltd', bankName: 'CBA', bankAccount: 'AU-889900' };
     context.openNewFestiveContractModal();
     assert.equal(element('partyABankAccountNumber').value, 'AU-889900');

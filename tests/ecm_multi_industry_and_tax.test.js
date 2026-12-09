@@ -205,30 +205,21 @@ test('Enterprise Contract Management: Dynamic Industry inference and KPI card ca
     assert.ok(!filteredTbody.includes('HD-HAMPER-01'));
 });
 
-test('Resilient Multi-Tier Tax Lookup: Cache persistence, branch 13-to-10 fallback, and backend proxy', async () => {
+test('Resilient Multi-Tier Tax Lookup: CRM data, branch 13-to-10 fallback, and backend proxy', async () => {
     const { context, makeElement } = createDOMContext();
     const script = read('js_module_festive_warehouse.html');
     vm.createContext(context);
     vm.runInContext(script, context);
 
-    // 1. Test localStorage persistent cache
-    context.localStorage.setItem('annam_tax_cache_v2', JSON.stringify({
-        '0311187079': {
-            name: 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU (CACHED)',
-            address: '41 Thảo Điền, TP Thủ Đức',
-            representative: 'Sơn Bình'
-        }
-    }));
-
-    // Re-eval script or reload cache
-    context.taxCodeCache = JSON.parse(context.localStorage.getItem('annam_tax_cache_v2'));
+    context.salesCustomersData = [{ taxCode: '0311187079', name: 'Doanh nghiệp ERP', address: '41 Thảo Điền, TP Thủ Đức' }];
+    context.localStorage.setItem('annam_tax_cache_v2', JSON.stringify({ '0311187079': { name: 'Stale' } }));
 
     const partyBInput = makeElement('contractTaxCode');
     partyBInput.value = '0311187079';
 
     context.lookupTaxForParty('B', true);
 
-    assert.equal(makeElement('contractCustomer').value, 'CÔNG TY TNHH PHÂN PHỐI SÀNH ĐIỆU (CACHED)');
+    assert.equal(makeElement('contractCustomer').value, 'Doanh nghiệp ERP');
     assert.equal(makeElement('contractAddress').value, '41 Thảo Điền, TP Thủ Đức');
 
     // 2. Test fallback to Google Apps Script backend proxy when external fetch fails / rate limits (429)

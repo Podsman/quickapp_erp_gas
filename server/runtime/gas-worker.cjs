@@ -151,9 +151,14 @@ function escapeHtml(str) {
 }
 
 function renderDocxFromBlocks(blocks) {
+  const logo = blocks.find(block => block.type === 'image');
   const bodyParts = blocks.map(block => {
+    if (block.type === 'image') {
+      const size = `cx="${block.width * 9525}" cy="${block.height * 9525}"`;
+      return `<w:p><w:r><w:drawing><wp:inline><wp:extent ${size}/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="logo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    }
     if (block.type === 'paragraph') {
-      const text = escapeXml(block.text || '');
+      const text = escapeXml(block.text || '').replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">');
       const isHeading = !!block.heading;
       const sz = block.heading === 'TITLE' ? '32' : block.heading === 'HEADING1' ? '28' : block.heading === 'HEADING2' ? '24' : '22';
       const bold = isHeading ? '<w:b/>' : '';
@@ -172,12 +177,13 @@ function renderDocxFromBlocks(blocks) {
   }).join('');
 
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>${bodyParts}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1418"/></w:sectPr></w:body>
 </w:document>`;
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="png" ContentType="image/png"/>
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
@@ -191,6 +197,10 @@ function renderDocxFromBlocks(blocks) {
   return buildZipBuffer([
     { name: '[Content_Types].xml', data: contentTypes },
     { name: '_rels/.rels', data: rels },
+    ...(logo ? [
+      { name: 'word/media/logo.png', data: Buffer.from(logo.data.split(',')[1], 'base64') },
+      { name: 'word/_rels/document.xml.rels', data: '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="logo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>' }
+    ] : []),
     { name: 'word/document.xml', data: documentXml }
   ]);
 }
@@ -1024,6 +1034,15 @@ function createGasSandbox() {
           setMarginBottom() { return bodyObj; },
           setMarginLeft() { return bodyObj; },
           setMarginRight() { return bodyObj; },
+          appendImage(blob) {
+            const buf = blob.getBuffer();
+            if (buf.length < 24 || buf.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error('Invalid PNG logo');
+            const block = { type: 'image', width: buf.readUInt32BE(16), height: buf.readUInt32BE(20),
+              data: 'data:image/png;base64,' + buf.toString('base64') };
+            blocks.push(block);
+            return { getWidth: () => block.width, getHeight: () => block.height,
+              setWidth(w) { block.width = w; return this; }, setHeight(h) { block.height = h; return this; } };
+          },
           appendParagraph(text) {
             const block = { type: 'paragraph', text: String(text == null ? '' : text), heading: null };
             blocks.push(block);
@@ -1080,6 +1099,10 @@ function createGasSandbox() {
               if (requested.includes('wordprocessingml')) {
                 const buf = renderDocxFromBlocks(doc.blocks);
                 return createCloudBlob(buf, requested, `${doc.title}.docx`);
+              }
+              if (requested === 'application/pdf') {
+                const encoded = hostCallSync('documents.renderPdf', { blocks: doc.blocks });
+                return createCloudBlob(Buffer.from(encoded, 'base64'), requested, `${doc.title}.pdf`);
               }
               const htmlBuf = renderHtmlFromBlocks(doc.title, doc.blocks);
               return createCloudBlob(htmlBuf, 'text/html; charset=utf-8', `${doc.title}.html`);

@@ -193,3 +193,53 @@ test('FoodSafetyLog inventory edits validate row version and warehouse authoriza
     assert.equal(deleted.success, true);
     assert.equal(rows.length, 2);
 });
+
+test('FoodSafetyLog inventory supports global ALL store flag and keyword search filtering', () => {
+    const rows = [
+        ['Date', 'Time', 'Code', 'Name', 'Unit', 'Qty', 'Cat2', 'Cat3', 'Brand', 'Origin', 'Cat5', 'Store'],
+        inventoryRow('2026-10-19', 'F169266', 'RGSTBP', 1),
+        inventoryRow('2026-10-19', 'F159290', 'RGSHN', 254)
+    ];
+    rows[1][3] = 'Bánh Donut đường (Pc)';
+    rows[1][8] = 'Annam Gourmet';
+    rows[2][3] = 'Tôm Sú Tự Nhiên Cà Mau';
+    rows[2][8] = 'HDC';
+
+    const { backend } = createInventoryBackend(rows, {
+        store: 'ALL',
+        allowedStores: ['ALL'],
+        isGlobal: true
+    });
+
+    const allStores = backend.getLoungeFoodSafetyInventoryPage('token', {
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+        store: 'ALL',
+        pageSize: 25
+    });
+    assert.equal(allStores.success, true);
+    assert.equal(allStores.canViewAll, true);
+    assert.equal(allStores.total, 2);
+
+    const singleStore = backend.getLoungeFoodSafetyInventoryPage('token', {
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+        store: 'RGSHN',
+        pageSize: 25
+    });
+    assert.equal(singleStore.success, true);
+    assert.equal(singleStore.canViewAll, true);
+    assert.equal(singleStore.total, 1);
+    assert.equal(singleStore.rows[0].code, 'F159290');
+
+    const bySearch = backend.getLoungeFoodSafetyInventoryPage('token', {
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+        store: 'ALL',
+        search: 'donut',
+        pageSize: 25
+    });
+    assert.equal(bySearch.success, true);
+    assert.equal(bySearch.total, 1);
+    assert.equal(bySearch.rows[0].code, 'F169266');
+});

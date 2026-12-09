@@ -1,0 +1,111 @@
+<script>
+    (function () {
+        const sources = [
+            'assets/login-background/1.webp',
+            'assets/login-background/2.webp',
+            'assets/login-background/3.webp',
+            'assets/login-background/4.webp',
+            'assets/login-background/5.webp',
+            'assets/login-background/6.webp',
+            'assets/login-background/7.webp',
+            'assets/login-background/8.webp',
+            'assets/login-background/9.webp'
+        ];
+        const desktop = document.getElementById('loginLayer');
+        const mobile = document.getElementById('mobileLoginLayer');
+        const toggles = document.querySelectorAll('[data-login-background-toggle]');
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const slideshow = document.createElement('div');
+        const slideDuration = 7000;
+        let current = createSlide();
+        let incoming = createSlide();
+        let index = 0;
+        let timer;
+        let started = false;
+        let loading = false;
+        let hasImage = false;
+        let paused = false;
+
+        function createSlide() {
+            const image = new Image();
+            image.className = 'login-background-image';
+            image.alt = '';
+            return image;
+        }
+
+        function visibleLogin() {
+            return [mobile, desktop].find(layer => layer.getClientRects().length > 0);
+        }
+
+        function canAdvance(layer) {
+            return Boolean(layer && !document.hidden && !paused && !reducedMotion.matches &&
+                !layer.classList.contains('is-auth-open') && !layer.classList.contains('is-form-open'));
+        }
+
+        async function showNext() {
+            loading = true;
+            incoming.classList.remove('is-visible');
+            incoming.src = sources[index];
+            try {
+                await incoming.decode();
+                const layer = visibleLogin();
+                if (!hasImage || canAdvance(layer)) {
+                    slideshow.append(incoming);
+                    // Commit the transparent frame before fading over the previous image.
+                    void getComputedStyle(incoming).opacity;
+                    incoming.classList.add('is-visible');
+                    [current, incoming] = [incoming, current];
+                    hasImage = true;
+                    index = (index + 1) % sources.length;
+                }
+            } catch {
+                // Keep the current frame if the next asset fails to load.
+                index = (index + 1) % sources.length;
+            } finally {
+                loading = false;
+                syncPlayback();
+            }
+        }
+
+        function syncPlayback() {
+            const layer = visibleLogin();
+            if (layer) {
+                const background = layer.querySelector('[data-login-background]');
+                if (slideshow.parentNode !== background) background.append(slideshow);
+            }
+            if (!canAdvance(layer)) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
+            if (loading || !layer || document.hidden) return;
+            if (!started) {
+                started = true;
+                void showNext();
+            } else if (canAdvance(layer) && timer === undefined) {
+                timer = setTimeout(() => {
+                    timer = undefined;
+                    if (canAdvance(visibleLogin())) void showNext();
+                }, slideDuration);
+            }
+        }
+
+        toggles.forEach(button => button.addEventListener('click', () => {
+            paused = !paused;
+            toggles.forEach(toggle => {
+                toggle.setAttribute('aria-pressed', String(!paused));
+                toggle.firstElementChild.classList.toggle('fa-play', paused);
+                toggle.firstElementChild.classList.toggle('fa-pause', !paused);
+            });
+            syncPlayback();
+        }));
+
+        const observer = new MutationObserver(syncPlayback);
+        observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        [desktop, mobile].forEach(layer => {
+            observer.observe(layer, { attributes: true, attributeFilter: ['class', 'style'] });
+        });
+        document.addEventListener('visibilitychange', syncPlayback);
+        reducedMotion.addEventListener('change', syncPlayback);
+        syncPlayback();
+    })();
+</script>

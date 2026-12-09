@@ -148,3 +148,43 @@ test('Printed cooking records use configured chefs for both shifts without hardc
     assert.equal(new Set(twoChefs.slice(12).map(item => item.staff)).size, 1);
     assert.notEqual(twoChefs[0].staff, twoChefs[12].staff);
 });
+
+test('Lounge overview exposes Foods Safety Log card with Store/date filters, Movement CSV, and Excel export', () => {
+    const modalLounge = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
+    const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');
+
+    assert.match(modalLounge, /id="loungeOverviewFoodSafetyLogCard"/);
+    assert.match(modalLounge, /onclick="openLoungeFoodSafetyInventoryWorkspace\('log'\)"/);
+    assert.match(modalLounge, /7\. Foods Safety Log/);
+    assert.match(modalLounge, /id="loungeInventoryExportExcelBtn"/);
+    assert.match(modalLounge, /onclick="exportLoungeFoodSafetyExcel\(\)"/);
+    assert.match(modalLounge, /id="loungeInventorySearch"/);
+    assert.match(modalLounge, /setLoungeInventoryDatePreset\('all'\)/);
+    assert.match(jsLounge, /window\.exportLoungeFoodSafetyExcel\s*=/);
+    assert.match(jsLounge, /window\.setLoungeInventoryDatePreset\s*=/);
+
+    const start = jsLounge.indexOf('function buildLoungeFoodSafetyExcelRows(rows) {');
+    const end = jsLounge.indexOf('\n        window.buildLoungeFoodSafetyExcelRows', start);
+    assert.ok(start >= 0 && end > start, 'Excel row builder should be extractable for testing');
+    const context = {};
+    vm.createContext(context);
+    vm.runInContext(
+        jsLounge.slice(start, end) + '\nthis.buildLoungeFoodSafetyExcelRows = buildLoungeFoodSafetyExcelRows;',
+        context
+    );
+    const aoa = context.buildLoungeFoodSafetyExcelRows([
+        {
+            date: '19/10/2026', time: '15:13', code: 'F169266', name: 'Bánh Donut đường (Pc)',
+            unit: 'PCS', quantity: '1', cat2: '102 - FRESH FOOD', cat3: '10205 - BAKERY',
+            brand: 'Annam Gourmet', origin: 'VNM', cat5: '102050203 - PASTRY_TRAD', store: 'RGSTBP'
+        }
+    ]);
+    assert.equal(aoa.length, 2);
+    assert.deepEqual(Array.from(aoa[0]), [
+        'Date', 'Time', 'Item Code', 'Item Name', 'Unit', 'Quantity',
+        'Cat 2', 'Cat 3', 'Brand', 'Origin', 'Cat 5', 'Store'
+    ]);
+    assert.equal(aoa[1][2], 'F169266');
+    assert.equal(aoa[1][5], 1);
+    assert.equal(aoa[1][11], 'RGSTBP');
+});

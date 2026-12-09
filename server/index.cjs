@@ -4,7 +4,6 @@ const http = require('node:http');
 const path = require('node:path');
 const { hashJoinSecret, verifyJoinSecret } = require('./runtime/crypto-utils.cjs');
 const { GasHostPool } = require('./runtime/gas-host.cjs');
-const { MemoryStorageDriver } = require('./storage/memory-driver.cjs');
 const { PostgresStorageDriver } = require('./storage/postgres-driver.cjs');
 const {
   auTaxRuleEngine,
@@ -19,7 +18,7 @@ const TENANTS_HEADERS = [
 ];
 const ACTIVATION_HEADERS = [
   'WebID', 'Username', 'License Key', 'Activated At', 'Expires At',
-  'Last Validated At', 'Status', 'Validator Message', 'Cumulative Expires At', 'Granted Days'
+  'Last Validated At', 'Status', 'Validator Message', 'Cumulative Expires At', 'Granted Days', 'Store', 'Hidden Login Accounts'
 ];
 const PURCHASE_SESSION_CACHE_PREFIX = 'purchase_session_';
 const MAX_JSON_BODY_BYTES = 15 * 1024 * 1024;
@@ -1428,9 +1427,7 @@ async function startCloudServer(options = {}) {
   const rootDir = options.rootDir || path.resolve(__dirname, '..');
   loadLocalEnvFile(rootDir);
 
-  const storage = options.storage || (process.env.DATABASE_URL
-    ? new PostgresStorageDriver({ connectionString: process.env.DATABASE_URL })
-    : new MemoryStorageDriver());
+  const storage = options.storage || new PostgresStorageDriver({ connectionString: process.env.DATABASE_URL });
 
   await storage.init();
   await ensureGlobalRegistryInitialized(storage);
@@ -1480,7 +1477,7 @@ async function startCloudServer(options = {}) {
 
 if (require.main === module) {
   startCloudServer().then(started => {
-    const mode = process.env.DATABASE_URL ? 'PostgreSQL/Supabase' : 'Memory (DEV ONLY - set DATABASE_URL for Supabase)';
+    const mode = 'PostgreSQL';
     console.log(`[xPods-miniERP Cloud API] Listening on ${started.url} (Storage: ${mode})`);
     const shutdown = () => {
       started.stop().then(() => process.exit(0)).catch(() => process.exit(1));

@@ -436,3 +436,269 @@ test('desktop mode binds WebID to hardware fingerprint, uses DPAPI cache, and bl
     assert.equal(storage.get('quickapp_web_id'), expectedWebId);
     assert.match(elements.activationStatus.textContent, /đồng hồ máy tính bị chỉnh lùi ngày/);
 });
+
+test('software license admin modal shows WebID store settings tab only for admins, previews/saves, handles preview errors, and resets on close', async () => {
+    function makeClassList(initial = []) {
+        const set = new Set(initial);
+        return {
+            add: (...cls) => cls.forEach(c => set.add(c)),
+            remove: (...cls) => cls.forEach(c => set.delete(c)),
+            toggle: (c, force) => {
+                if (force === undefined) {
+                    if (set.has(c)) { set.delete(c); return false; }
+                    set.add(c); return true;
+                }
+                if (force) set.add(c); else set.delete(c);
+                return Boolean(force);
+            },
+            contains: c => set.has(c)
+        };
+    }
+    function makeSelect() {
+        const opts = [];
+        let val = '';
+        return {
+            options: opts,
+            disabled: false,
+            get selectedIndex() {
+                return opts.findIndex(o => o.value === val);
+            },
+            get value() { return val; },
+            set value(next) {
+                const match = opts.find(o => o.value === String(next));
+                val = match ? match.value : '';
+            },
+            add(opt) {
+                opts.push(opt);
+                if (opts.length === 1) val = opt.value;
+            },
+            replaceChildren() {
+                opts.length = 0;
+                val = '';
+            }
+        };
+    }
+    function makeEl(initialClasses = []) {
+        return {
+            classList: makeClassList(initialClasses),
+            style: {
+                display: '',
+                setProperty(k, v) { this[k] = v; }
+            },
+            textContent: '',
+            disabled: false
+        };
+    }
+
+    const store = {
+        currentRole: 'staff',
+        quickapp_web_id: WEB_ID
+    };
+    const sess = {
+        purchaseSession: 'a'.repeat(64)
+    };
+    const elements = {
+        softwareLicenseAdminModal: makeEl(['hidden']),
+        licenseTabBtn_overview: makeEl(),
+        licenseTabBtn_industries: makeEl(),
+        licenseTabBtn_countries: makeEl(),
+        licenseTabBtn_nodes: makeEl(),
+        licenseTabBtn_store: makeEl(),
+        licenseTabContent_overview: makeEl(),
+        licenseTabContent_industries: makeEl(['hidden']),
+        licenseTabContent_countries: makeEl(['hidden']),
+        licenseTabContent_nodes: makeEl(['hidden']),
+        licenseTabContent_store: makeEl(['hidden']),
+        webStoreDevice: makeSelect(),
+        webStoreChoice: makeSelect(),
+        webStorePreview: makeEl(),
+        webStoreFeedback: makeEl(),
+        webStoreCountTotal: makeEl(),
+        webStoreCountVisible: makeEl(),
+        webStoreCountHidden: makeEl(),
+        webStoreAccountSearch: { value: '' },
+        webStoreEnableAll: { disabled: true },
+        webStoreDisableAll: { disabled: true },
+        webStoreAccountsList: { innerHTML: '' },
+        webStoreSave: { disabled: true },
+        licenseAdminTableBody: { innerHTML: '' }
+    };
+    elements.licenseTabBtn_store.style.display = 'none';
+    const byId = id => elements[id.replace(/-/g, '_')] || null;
+
+    let failPreviewOnce = false;
+    let savedCall = null;
+    let storeSettingsCalls = 0;
+    let storeAccountsListCalls = 0;
+    let bundledAccounts = null;
+    const windowMock = { addEventListener() {}, location: { reload() {} } };
+    const runner = {
+        withSuccessHandler(h) { this._ok = h; return this; },
+        withFailureHandler(h) { this._err = h; return this; },
+        getQuickappActivationStatus() { this._ok({ success: true, activated: true, expiry: '2099-12-31T00:00:00.000Z' }); },
+        listQuickappActivations() { this._ok({ success: true, records: [], summary: { total: 0, active: 0, expired: 0, revoked: 0 } }); },
+        getWebIdStoreSettings() {
+            storeSettingsCalls++;
+            const payload = {
+                devices: [{ id: WEB_ID, store: 'HNC', hiddenAccounts: [] }],
+                stores: [{ code: 'HNC', name: 'Hanoi' }, { code: 'SGN', name: 'Saigon' }],
+                unrestricted: true
+            };
+            if (bundledAccounts) payload.accounts = bundledAccounts;
+            this._ok(payload);
+        },
+        getWebIdStoreAccountsList(_token, _deviceId, code) {
+            storeAccountsListCalls++;
+            if (failPreviewOnce) {
+                failPreviewOnce = false;
+                this._err(new Error('Không thể tải danh sách tài khoản'));
+                return;
+            }
+            const accounts = code === 'SGN'
+                ? [
+                    { username: 'cashier_sgn', fullName: 'Thu ngân Sài Gòn', role: 'staff', store: 'SGN', visible: true },
+                    { username: 'mgr_sgn', fullName: 'Quản lý Sài Gòn', role: 'manager', store: 'SGN', visible: true }
+                ]
+                : [
+                    { username: 'cashier_hnc', fullName: 'Thu ngân Hà Nội', role: 'staff', store: 'HNC', visible: true },
+                    { username: 'mgr_hnc', fullName: 'Quản lý Hà Nội', role: 'manager', store: 'HNC', visible: true }
+                ];
+            this._ok({ deviceId: WEB_ID, store: code, hiddenAccounts: [], accounts });
+        },
+        saveWebIdStoreSettings(_token, id, code, hiddenAccounts) {
+            savedCall = { id, code, hiddenAccounts: Array.from(hiddenAccounts || []) };
+            this._ok({ id, store: code, hiddenAccounts: savedCall.hiddenAccounts });
+        }
+    };
+
+    class MockOption {
+        constructor(text, value) {
+            this.text = text;
+            this.value = value;
+        }
+    }
+
+    vm.runInNewContext(script, {
+        window: windowMock,
+        localStorage: {
+            getItem: k => (k in store ? store[k] : null),
+            setItem: (k, v) => { store[k] = String(v); },
+            removeItem: k => { delete store[k]; }
+        },
+        sessionStorage: {
+            getItem: k => (k in sess ? sess[k] : null),
+            setItem: (k, v) => { sess[k] = String(v); },
+            removeItem: k => { delete sess[k]; }
+        },
+        Option: MockOption,
+        document: {
+            body: { classList: makeClassList() },
+            getElementById: byId,
+            querySelectorAll: () => []
+        },
+        navigator: { clipboard: { async writeText() {} } },
+        google: { script: { run: runner } },
+        console,
+        Date,
+        Number,
+        setTimeout,
+        clearTimeout
+    });
+
+    // 1. Staff role: tab stays hidden and cannot be opened
+    windowMock.openSoftwareLicenseAdminModal();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(elements.licenseTabBtn_store.style.display, 'none');
+    windowMock.switchLicenseAdminTab('store');
+    assert.equal(elements.licenseTabContent_store.classList.contains('hidden'), true);
+    windowMock.closeSoftwareLicenseAdminModal();
+
+    // 2. Admin role: opening modal shows tab immediately without firing getWebIdStoreSettings prematurely
+    store.currentRole = 'admin';
+    windowMock.openSoftwareLicenseAdminModal();
+    assert.equal(elements.licenseTabBtn_store.style.display, '');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(storeSettingsCalls, 0);
+
+    // Switching to store tab loads settings and renders ERP list
+    windowMock.switchLicenseAdminTab('store');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(storeSettingsCalls, 1);
+    assert.equal(elements.webStoreDevice.value, WEB_ID);
+    assert.equal(elements.licenseTabContent_store.classList.contains('hidden'), false);
+    assert.equal(elements.webStoreChoice.value, 'HNC');
+    assert.equal(elements.webStorePreview.textContent, 'Đang mở 2/2 tài khoản trên trang đăng nhập');
+    assert.equal(elements.webStoreCountTotal.textContent, '2');
+    assert.equal(elements.webStoreCountVisible.textContent, '2');
+    assert.equal(elements.webStoreCountHidden.textContent, '0');
+    assert.match(elements.webStoreAccountsList.innerHTML, /Thu ngân Hà Nội/);
+    assert.match(elements.webStoreAccountsList.innerHTML, /hub-toggle-switch/);
+    assert.equal(elements.webStoreSave.disabled, false);
+
+    failPreviewOnce = true;
+    elements.webStoreChoice.value = 'SGN';
+    await windowMock.previewWebStoreChoice();
+    assert.equal(elements.webStorePreview.textContent, 'Không thể tải danh sách tài khoản');
+    assert.equal(elements.webStoreSave.disabled, true);
+
+    await windowMock.previewWebStoreChoice();
+    assert.equal(elements.webStorePreview.textContent, 'Đang mở 2/2 tài khoản trên trang đăng nhập');
+    assert.equal(elements.webStoreSave.disabled, false);
+
+    // Search filter + toggle off one account + bulk toggle
+    elements.webStoreAccountSearch.value = 'Quản lý';
+    windowMock.filterWebStoreAccountsList();
+    assert.doesNotMatch(elements.webStoreAccountsList.innerHTML, /cashier_sgn/);
+    assert.match(elements.webStoreAccountsList.innerHTML, /mgr_sgn/);
+
+    windowMock.toggleWebStoreAccountVisibility({
+        checked: false,
+        getAttribute: () => 'mgr_sgn'
+    });
+    assert.equal(elements.webStoreCountVisible.textContent, '1');
+    assert.equal(elements.webStoreCountHidden.textContent, '1');
+    assert.match(elements.webStoreFeedback.textContent, /Chưa lưu|chưa lưu/i);
+
+    elements.webStoreAccountSearch.value = '';
+    windowMock.filterWebStoreAccountsList();
+    assert.match(elements.webStoreAccountsList.innerHTML, /Đang đóng/);
+
+    windowMock.setAllWebStoreAccountsVisible(false);
+    assert.equal(elements.webStoreCountVisible.textContent, '0');
+    assert.equal(elements.webStoreCountHidden.textContent, '2');
+
+    windowMock.setAllWebStoreAccountsVisible(true);
+    windowMock.toggleWebStoreAccountVisibility({
+        checked: false,
+        getAttribute: () => 'cashier_sgn'
+    });
+
+    await windowMock.saveWebStoreChoice();
+    assert.deepEqual(savedCall, { id: WEB_ID, code: 'SGN', hiddenAccounts: ['cashier_sgn'] });
+    assert.equal(elements.webStoreFeedback.textContent, `Đã lưu cấu hình vào Google Sheets cho ${WEB_ID}`);
+
+    windowMock.closeSoftwareLicenseAdminModal();
+    assert.equal(elements.licenseTabBtn_store.style.display, 'none');
+    assert.equal(elements.licenseTabContent_store.classList.contains('hidden'), true);
+    assert.equal(elements.webStorePreview.textContent, '');
+    assert.equal(elements.webStoreFeedback.textContent, '');
+    assert.equal(elements.webStoreAccountsList.innerHTML, '');
+
+    // 3. Bundled accounts in getWebIdStoreSettings filters locally with zero extra RPC calls
+    const listCallsBefore = storeAccountsListCalls;
+    bundledAccounts = [
+        { username: 'cashier_hnc', fullName: 'Thu ngân Hà Nội', role: 'staff', store: 'HNC' },
+        { username: 'cashier_sgn', fullName: 'Thu ngân Sài Gòn', role: 'staff', store: 'SGN' }
+    ];
+    windowMock.openSoftwareLicenseAdminModal();
+    windowMock.switchLicenseAdminTab('store');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(elements.webStoreCountTotal.textContent, '1');
+    assert.match(elements.webStoreAccountsList.innerHTML, /cashier_hnc/);
+    elements.webStoreChoice.value = 'SGN';
+    await windowMock.previewWebStoreChoice();
+    assert.equal(elements.webStoreCountTotal.textContent, '1');
+    assert.match(elements.webStoreAccountsList.innerHTML, /cashier_sgn/);
+    assert.equal(storeAccountsListCalls, listCallsBefore);
+    windowMock.closeSoftwareLicenseAdminModal();
+});

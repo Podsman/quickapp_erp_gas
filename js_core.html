@@ -774,32 +774,6 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             loadLoginUserOptions();
                         }
 
-                        const tenantMode = window.quickappTenantModeReady
-                            ? await window.quickappTenantModeReady
-                            : false;
-
-                        // 2. Tenant mode must not load a previous company's browser cache before login.
-                        if (tenantMode === null) {
-                            isDataReady = false;
-                        } else if (!tenantMode || sessionStorage.getItem('purchaseSession')) {
-                            // Tải dữ liệu hàng hóa (stale-while-revalidate: luôn đồng bộ lại Query result khi khởi động)
-                            if (typeof loadDataWithCache === 'function') {
-                                loadDataWithCache(false, null, { revalidateFromServer: true });
-                            } else if (typeof google !== 'undefined' && google.script && google.script.run) {
-                                google.script.run.withSuccessHandler(d => {
-                                    if (d && Array.isArray(d)) {
-                                        productCache = d;
-                                        localProductCache = d;
-                                        window.productCache = d;
-                                        window.localProductCache = d;
-                                    }
-                                    isDataReady = true;
-                                }).getAllDataForCache(window.quickappDeviceWebId || '');
-                            } else {
-                                isDataReady = true;
-                            }
-                        }
-
                         // 3. Khôi phục giao diện
                         loadSavedTheme();
                         loadSidebarState();
@@ -943,11 +917,15 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                 // --- HÀM TẢI CẤU HÌNH TỪ BẢNG CONFIG_SYSTEM (CHỈ ÁP DỤNG CHO VAT & HỢP ĐỒNG) & STORECONFIGS ---
                 function applySystemConfigToClient(cfg) {
                     if (!cfg) return;
-                    systemConfig = cfg;
-                    window.systemConfig = cfg;
+                    const scopedConfig = { ...cfg };
+                    if (cfg.brandLogoDataUrl !== undefined) {
+                        scopedConfig.brandingTenantEmail = localStorage.getItem('quickapp_tenant_email') || '';
+                    }
+                    systemConfig = scopedConfig;
+                    window.systemConfig = scopedConfig;
 
                     try {
-                        localStorage.setItem('erp_vat_tax_settings', JSON.stringify(cfg));
+                        localStorage.setItem('erp_vat_tax_settings', JSON.stringify(scopedConfig));
                     } catch(e) {}
                     const curBadge = document.getElementById('mqHeaderCurrency');
                     if (window.ERPCurrency) window.ERPCurrency.setConfig(cfg);
@@ -968,7 +946,7 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                             persist: true
                         };
                         if (cfg.brandShortName) brandingPatch.shortName = cfg.brandShortName;
-                        if (cfg.brandLogoDataUrl) brandingPatch.logoUrl = cfg.brandLogoDataUrl;
+                        if (cfg.brandLogoDataUrl !== undefined) brandingPatch.logoUrl = cfg.brandLogoDataUrl;
                         if (cfg.priceRegions) brandingPatch.priceRegions = cfg.priceRegions;
                         window.applyAppBranding(brandingPatch);
                     }
@@ -1790,6 +1768,14 @@ let sessions = []; // Mảng chứa tất cả các bảng: [{id: 1, name: "Bả
                         updateLoginCacheStatusDisplay(productCache.length, false);
                     }
                 });
+
+                function loadLoginProductCache(tenantMode) {
+                    if (tenantMode) {
+                        loadDataWithCache(true);
+                    } else {
+                        loadDataWithCache(false, null, { revalidateFromServer: true });
+                    }
+                }
 
                 function loadDataWithCache(forceRefresh, onReloadComplete, options) {
                     const statusText = document.getElementById('cacheStatusText');

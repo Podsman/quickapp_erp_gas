@@ -84,7 +84,7 @@ test('Cloud API Server supports multi-machine onboarding, shared DB sync, tenant
     const optsRes = await fetch(`${baseUrl}/api/rpc/getLoginUserOptions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'CLT-machine-0001' },
-      body: JSON.stringify({ args: [created.tenantCode] })
+      body: JSON.stringify({ args: [created.tenantCode, webId1] })
     });
     const optsJson = await optsRes.json();
     assert.equal(optsJson.ok, true);

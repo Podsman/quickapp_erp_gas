@@ -224,6 +224,7 @@ function createHarness() {
             }
         },
         SpreadsheetApp: {
+            flush() {},
             getActiveSpreadsheet() { return spreadsheet; },
             openById() { return spreadsheet; }
         },
@@ -811,9 +812,9 @@ test('Client module scripts and Festive contract services validate expected beha
             partyA: {
                 name: 'Seller', representative: 'Rep A', position: 'Manager', address: 'Address A',
                 taxCode: 'A-TAX', authorization: 'Authorization A', bankAccountHolder: 'Seller Ltd',
-                bankName: 'Sample Bank', bankAccountNumber: '123456'
+                bankName: 'Sample Bank', bankAccountNumber: '123456', nameEn: 'Seller Ltd'
             },
-            partyB: { name: 'Customer One', representative: 'Rep B', buyerName: 'Buyer B', position: 'Director', address: 'Address B', taxCode: 'B-TAX' }
+            partyB: { name: 'Customer One', representative: 'Rep B', buyerName: 'Buyer B', nameEn: 'Buyer Ltd', position: 'Director', address: 'Address B', taxCode: 'B-TAX' }
         };
         const saved = context.saveFestiveContract(token, Object.assign({
             contractNumber: 'HD-HN-100',
@@ -831,6 +832,8 @@ test('Client module scripts and Festive contract services validate expected beha
         assert.equal(saved.contract.sourceOrderNumber, 'SO-HAMPER-100');
         assert.equal(saved.contract.partyA.bankAccountNumber, '123456');
         assert.equal(saved.contract.partyB.taxCode, 'B-TAX');
+        assert.equal(saved.contract.partyA.nameEn, 'Seller Ltd');
+        assert.equal(saved.contract.partyB.nameEn, 'Buyer Ltd');
         assert.equal(saved.contract.partyB.buyerName, 'Buyer B');
 
         const hcmToken = session(context, 'hamper_hcm');
@@ -995,6 +998,22 @@ test('Client module scripts and Festive contract services validate expected beha
         assert.equal(failedExport.success, false);
         assert.match(failedExport.message, /conversion failed/);
         assert.equal(sourceFiles[3].trashed, true);
+        failConversion = false;
+        const payment = context.exportFestivePaymentRequest(token, saved.contract.contractId, 'PDF', 1000000, 'HD-HN-100');
+        assert.equal(payment.success, true, payment.message);
+        const requestDoc = generatedDocs.at(-1);
+        assert.ok(requestDoc.paragraphs.includes('GIẤY ĐỀ NGHỊ THANH TOÁN'));
+        assert.ok(requestDoc.tables.flat(2).includes('Một triệu đồng'));
+        assert.ok(requestDoc.tables.flat(2).includes('123456'));
+        const history = context.getFestiveContracts(token, 'HAN_FESTIVE').documents;
+        const receipt = history.find(doc => doc.fileId === payment.fileId);
+        assert.equal(receipt.kind, 'PAYMENT');
+        assert.equal(receipt.contractId, saved.contract.contractId);
+        assert.equal(receipt.amount, 1000000);
+        assert.equal(context.getFestiveDocumentFile(token, payment.fileId).url, payment.url);
+        assert.equal(context.getFestiveDocumentFile(hcmToken, payment.fileId).success, false);
+        assert.equal(context.exportFestivePaymentRequest(hcmToken, saved.contract.contractId, 'PDF', 1, '').success, false);
+
     });
 
     await t.test('Legacy Hamper order can be completed with totals before contract creation', () => {

@@ -337,6 +337,18 @@ test('user can cleanly logout and log back in even when modals/layers are open a
   assert.equal(harness.localStorage.getItem('currentUser'), 'cashier1');
 });
 
+test('refreshing the same login accounts keeps the selected option in the DOM', () => {
+  const { context, elements } = createAuthHarness();
+  context.loadLoginUserOptions();
+  const select = elements.loginUser;
+  const cashier = select.options.find(option => option.value === 'cashier1');
+  select.value = cashier.value;
+  context.loadLoginUserOptions();
+  context.renderLoginUserOptionsLanguage();
+  assert.equal(select.value, cashier.value);
+  assert.equal(select.options.find(option => option.value === cashier.value), cashier);
+});
+
 test('tenant mode logout restores tenantEmail and WebID from localStorage for re-login', () => {
   const harness = createAuthHarness({
     tenantMode: true,
@@ -383,6 +395,22 @@ test('tenant mode logout restores tenantEmail and WebID from localStorage for re
   });
 });
 
+test('switching WebID clears the previous account list when the new request fails', () => {
+  const { context, elements } = createAuthHarness({
+    tenantMode: false,
+    accountsSequence: [
+      { accounts: [{ username: 'cashier-a', fullName: 'cashier-a' }] },
+      { error: new Error('Store B is offline') }
+    ]
+  });
+  context.loadLoginUserOptions();
+  assert.equal(elements.loginUser.options[1].value, 'cashier-a');
+  context.window.quickappDeviceWebId = 'WEB-0000000000000002';
+  context.loadLoginUserOptions();
+  assert.equal(elements.loginUser.disabled, true);
+  assert.equal(elements.loginUser.options.length, 1);
+});
+
 test('dist-gas bundle inlines static assets without relative 404 paths', () => {
   const distDir = path.join(root, 'dist-gas');
   const htmlFilesToCheck = [
@@ -402,12 +430,11 @@ test('dist-gas bundle inlines static assets without relative 404 paths', () => {
     assert.equal(content.includes('assets/login-hero-bg.jpg'), false, `${file} in dist-gas must not reference assets/login-hero-bg.jpg`);
   }
 
-  const baseCss = fs.readFileSync(path.join(distDir, 'css_base.html'), 'utf8');
-  const mobileCss = fs.readFileSync(path.join(distDir, 'css_mobile.html'), 'utf8');
-  const heroImage = fs.readFileSync(path.join(root, 'desktop', 'assets', 'login-hero-bg.jpg'));
-  const embeddedImage = baseCss.match(/--login-hero-image:url\('data:image\/jpeg;base64,([A-Za-z0-9+/=]+)'\)/);
-  assert.ok(embeddedImage, 'The GAS stylesheet must embed the login hero image');
-  assert.deepEqual(Buffer.from(embeddedImage[1], 'base64'), heroImage);
-  assert.match(baseCss, /\.login-hero-bg\{[^}]*background-image:var\(--login-hero-image\),/);
-  assert.match(mobileCss, /#mobileLoginLayer \.mob-login-hero-bg\{[^}]*background-image:var\(--login-hero-image\),/);
+  const slideshow = fs.readFileSync(path.join(distDir, 'js_login_background.html'), 'utf8');
+  const frames = [...slideshow.replaceAll('\\x2f', '/').matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/g)];
+  assert.equal(frames.length, 9);
+  frames.forEach((frame, index) => {
+    const original = fs.readFileSync(path.join(root, 'desktop', 'assets', 'login-background', `${index + 1}.webp`));
+    assert.ok(Buffer.from(frame[1], 'base64').equals(original), `Embedded frame ${index + 1} differs from its source`);
+  });
 });

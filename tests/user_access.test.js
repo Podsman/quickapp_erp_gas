@@ -41,7 +41,7 @@ class MockRange {
         });
     }
     setValue(value) { this.setValues([[value]]); }
-    setNumberFormat() {}
+    setNumberFormat() { }
 }
 
 class MockSheet {
@@ -60,14 +60,14 @@ class MockSheet {
     }
     appendRow(row) { this.rows.push(row.slice()); }
     deleteRow(row) { this.rows.splice(row - 1, 1); }
-    setFrozenRows() {}
+    setFrozenRows() { }
     protect() {
         return {
-            setDescription() {},
+            setDescription() { },
             getEditors() { return []; },
-            removeEditors() {},
+            removeEditors() { },
             canDomainEdit() { return false; },
-            setDomainEdit() {}
+            setDomainEdit() { }
         };
     }
 }
@@ -134,7 +134,7 @@ function createHarness() {
         Object,
         RegExp,
         Buffer,
-        Logger: { log() {} },
+        Logger: { log() { } },
         Utilities: {
             DigestAlgorithm: { SHA_256: 'SHA_256' },
             Charset: { UTF_8: 'UTF-8' },
@@ -195,7 +195,7 @@ function createHarness() {
             }
         },
         LockService: {
-            getScriptLock() { return { waitLock() {}, releaseLock() {} }; }
+            getScriptLock() { return { waitLock() { }, releaseLock() { } }; }
         },
         SpreadsheetApp: {
             getActiveSpreadsheet() { return spreadsheet; },
@@ -203,7 +203,7 @@ function createHarness() {
                 if (spreadsheetsById.has(id)) return spreadsheetsById.get(id);
                 throw new Error('Spreadsheet not found');
             },
-            flush() {}
+            flush() { }
         },
         Session: {
             getScriptTimeZone() { return 'GMT+7'; },
@@ -236,7 +236,7 @@ function createHarness() {
     const activation = context.activateQuickapp('TEST-KEY-0001', deviceId);
     if (!activation.success) throw new Error(`Failed to initialize activation test fixture: ${activation.message}`);
     const originalLoginUser = context.loginUser;
-    context.loginUser = function(username, password, requestedDeviceId, tenantEmail) {
+    context.loginUser = function (username, password, requestedDeviceId, tenantEmail) {
         const selectedDeviceId = requestedDeviceId || deviceId;
         if (arguments.length < 3 &&
             !context.quickappActivationHasActiveBinding_(selectedDeviceId)) {
@@ -296,7 +296,7 @@ test('tenant login isolates identical usernames, binds sessions to one company, 
     spreadsheetsById.set(registry.getId(), registry);
     properties.set('QUICKAPP_TENANT_REGISTRY_SPREADSHEET_ID', registry.getId());
     properties.set('QUICKAPP_TENANT_MODE', 'true');
-    context.quickappActivationHasActiveBinding_ = () => true;
+    context.quickappActivationLoginStore_ = () => '';
 
     for (let attempt = 0; attempt < 5; attempt++) {
         context.loginUser('worker', 'wrongPassword', deviceId, 'a@example.com');
@@ -468,6 +468,154 @@ test('previously granted keys recover after generic issuer rejection but explici
     assert.equal(sheet.rows[1][6], 'REVOKED');
 });
 
+test('only administrators can view, preview, assign and clear WebID stores', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const staff = context.createPurchaseSession_('worker');
+    const admin = context.createPurchaseSession_('administrator');
+    for (const token of [staff, '']) {
+        assert.throws(() => context.getWebIdStoreSettings(token));
+        assert.throws(() => context.previewWebIdStoreAccounts(token, 'RGSTBP'));
+        assert.throws(() => context.saveWebIdStoreSettings(token, deviceId, 'RGSTBP'));
+    }
+    const settings = context.getWebIdStoreSettings(admin);
+    assert.equal(settings.devices[0].id, deviceId);
+    assert.ok(settings.stores.some(store => store.code === 'RGSTBP'));
+    assert.deepEqual(Array.from(settings.accounts, acc => acc.username), ['administrator', 'worker']);
+    assert.deepEqual(Array.from(context.previewWebIdStoreAccounts(admin, 'RGSTBP')), ['worker']);
+    assert.throws(() => context.saveWebIdStoreSettings(admin, deviceId, 'MISSING'));
+    context.saveWebIdStoreSettings(admin, deviceId, 'RGSTBP');
+    assert.equal(context.activateQuickapp('TEST-RENEW-0002', deviceId).success, true);
+    assert.equal(context.getWebIdStoreSettings(admin).devices[0].store, 'RGSTBP');
+    context.saveWebIdStoreSettings(admin, deviceId, 'RGSHN');
+    assert.equal(context.getLoginUserOptions('', deviceId).length, 0);
+    context.saveWebIdStoreSettings(admin, deviceId, '');
+    assert.ok(activationSpreadsheet.getSheetByName('App_Activations').rows.slice(1).every(row => !row[10]));
+    assert.equal(context.getLoginUserOptions('', deviceId).length, 2);
+});
+
+test('tenant store assignments are confined to enrolled devices and the current company', () => {
+    const { context, properties, deviceId } = createHarness();
+    const admin = context.createPurchaseSession_('administrator');
+    const actor = context.userAccessRequireAdmin_(admin);
+    context.userAccessRequireAdmin_ = () => ({ ...actor, tenantId: 'company-a' });
+    assert.equal(context.getWebIdStoreSettings(admin).devices.length, 0);
+    assert.throws(() => context.saveWebIdStoreSettings(admin, deviceId, 'RGSTBP'));
+    properties.set(context.quickappTenantDeviceStoreKey_('company-a', deviceId), 'inherit');
+    context.saveWebIdStoreSettings(admin, deviceId, 'RGSTBP');
+    assert.equal(context.quickappActivationLoginStore_(deviceId, 'company-a'), 'RGSTBP');
+    assert.equal(context.quickappActivationLoginStore_(deviceId, 'company-b'), '');
+    context.saveWebIdStoreSettings(admin, deviceId, '');
+    assert.equal(context.quickappActivationLoginStore_(deviceId, 'company-a'), '');
+});
+
+test('admin can toggle per-WebID login account visibility and hidden accounts are blocked from login and MFA', () => {
+    const { context, spreadsheet, activationSpreadsheet, deviceId } = createHarness();
+    const actSheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const staff = context.createPurchaseSession_('worker');
+    const admin = context.createPurchaseSession_('administrator');
+    assert.throws(() => context.getWebIdStoreAccountsList(staff, deviceId, ''));
+    assert.throws(() => context.getWebIdStoreAccountsList('', deviceId, ''));
+
+    spreadsheet.addUser('ANNAM GOURMET SYRENA', 'staff', 'RGSTBP', 'RGSTBP', 'StaffPassword2026');
+
+    const initialList = context.getWebIdStoreAccountsList(admin, deviceId, '');
+    assert.equal(initialList.deviceId, deviceId);
+    assert.equal(initialList.accounts.length, 3);
+    assert.equal(initialList.accounts.every(acc => acc.visible === true), true);
+
+    const savedHidden = context.saveWebIdStoreSettings(admin, deviceId, '', ['WORKER', 'ANNAM GOURMET SYRENA']);
+    assert.deepEqual(Array.from(savedHidden.hiddenAccounts), ['annam gourmet syrena', 'worker']);
+    assert.equal(actSheet.rows[1][11], 'annam gourmet syrena, worker');
+    assert.deepEqual(
+        Array.from(context.getLoginUserOptions('', deviceId), x => x.username),
+        ['administrator']
+    );
+
+    const blockedLogin = context.loginUser('worker', 'legacyPassword', deviceId);
+    assert.equal(blockedLogin.success, false);
+    assert.match(blockedLogin.message, /tắt hiển thị đăng nhập/);
+    assert.equal(context.loginUser('ANNAM GOURMET SYRENA', 'StaffPassword2026', deviceId).success, false);
+
+    const updatedList = context.getWebIdStoreAccountsList(admin, deviceId, '');
+    const workerEntry = updatedList.accounts.find(acc => acc.username === 'worker');
+    assert.equal(workerEntry.visible, false);
+
+    context.saveWebIdStoreSettings(admin, deviceId, '', []);
+    assert.equal(actSheet.rows[1][11], '');
+    assert.deepEqual(
+        Array.from(context.getLoginUserOptions('', deviceId), x => x.username),
+        ['administrator', 'worker', 'ANNAM GOURMET SYRENA']
+    );
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, true);
+
+    const workerToken = context.createPurchaseSession_('worker');
+    const enrollment = context.userAccessBeginTotpEnrollment(workerToken);
+    const counter = Math.floor(Date.now() / 30000);
+    context.userAccessConfirmTotpEnrollment(workerToken, context.userAccessTotpCode_(enrollment.secret, counter));
+    const mfaLogin = context.loginUser('worker', 'legacyPassword', deviceId);
+    assert.equal(mfaLogin.requiresTwoFactor, true);
+
+    context.saveWebIdStoreSettings(admin, deviceId, '', ['worker']);
+    const mfaResult = context.verifyUserLoginTotp(mfaLogin.challengeId, context.userAccessTotpCode_(enrollment.secret, counter + 1));
+    assert.equal(mfaResult.success, false);
+    assert.match(mfaResult.message, /tắt hiển thị đăng nhập/);
+    assert.equal(spreadsheet.getSheetByName('Users').rows[2][0], 'worker');
+});
+
+test('loginUser succeeds after logout even when global ScriptLock is busy', () => {
+    const { context, deviceId } = createHarness();
+    let released = false;
+    context.LockService.getScriptLock = () => ({
+        tryLock: () => false,
+        releaseLock: () => { released = true; }
+    });
+    const first = context.loginUser('administrator', 'SecureAdminPass!123', deviceId);
+    assert.equal(first.success, true);
+    context.logoutPurchaseSession(first.purchaseSession);
+    const second = context.loginUser('administrator', 'SecureAdminPass!123', deviceId);
+    assert.equal(second.success, true);
+    assert.equal(released, false);
+});
+
+test('saveWebIdStoreSettings persists store and hidden accounts even when global ScriptLock is busy', () => {
+    const { context, deviceId } = createHarness();
+    const admin = context.createPurchaseSession_('administrator');
+    let released = false;
+    context.LockService.getScriptLock = () => ({
+        tryLock: () => false,
+        releaseLock: () => { released = true; }
+    });
+    const saved = context.saveWebIdStoreSettings(admin, deviceId, 'RGSTBP', ['worker']);
+    assert.equal(saved.id, deviceId);
+    assert.equal(saved.store, 'RGSTBP');
+    assert.deepEqual(Array.from(saved.hiddenAccounts), ['worker']);
+    assert.equal(released, false);
+    const settings = context.getWebIdStoreSettings(admin);
+    assert.equal(settings.devices[0].store, 'RGSTBP');
+    assert.deepEqual(Array.from(settings.devices[0].hiddenAccounts), ['worker']);
+});
+
+test('WebID login uses the last assigned store across renewals', () => {
+    const { context, spreadsheet, activationSpreadsheet, deviceId } = createHarness();
+    const sheet = activationSpreadsheet.getSheetByName('App_Activations');
+    const users = spreadsheet.getSheetByName('Users');
+    users.rows[2][7] = 'Employee Full Name';
+    spreadsheet.addUser('other', 'staff', 'OTHER', 'OTHER', 'StaffPassword2026');
+    spreadsheet.addUser('locked', 'staff', 'RGSTBP', 'RGSTBP', 'StaffPassword2026');
+    users.rows[4][14] = 'Disabled';
+    spreadsheet.addUser('second', 'staff', 'RGSTBP', 'RGSTBP', 'StaffPassword2026');
+    sheet.rows[1][10] = ' rgstbp ';
+    assert.equal(context.activateQuickapp('TEST-RENEW-0002', deviceId).success, true);
+    assert.deepEqual(Array.from(context.getLoginUserOptions('', deviceId), x => [x.username, x.fullName]), [['worker', 'worker'], ['second', 'second']]);
+    assert.equal(context.loginUser('other', 'StaffPassword2026', deviceId).success, false);
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, true);
+    sheet.rows.at(-1)[10] = 'OTHER';
+    assert.deepEqual(Array.from(context.getLoginUserOptions('', deviceId), x => x.username), ['other']);
+    assert.equal(context.loginUser('worker', 'legacyPassword', deviceId).success, false);
+    assert.equal(context.getLoginUserOptions('', 'WEB-0000000000000000').length, 0);
+    assert.equal(context.getLoginUserOptions('').length, 0);
+});
+
 test('activation storage migrates legacy key records into the ERP workbook', () => {
     const { context, properties, spreadsheet, legacyActivationSpreadsheet } = createHarness();
     const currentSheet = spreadsheet.getSheetByName('App_Activations');
@@ -495,6 +643,8 @@ test('activation storage migrates legacy key records into the ERP workbook', () 
     assert.equal(migrated.rows.length, 3);
     assert.equal(migrated.rows[0][8], 'Cumulative Expires At');
     assert.equal(migrated.rows[0][9], 'Granted Days');
+    assert.equal(migrated.rows[0][10], 'Store');
+    assert.equal(migrated.rows[0][11], 'Hidden Login Accounts');
     assert.equal(migrated.rows[1][2], 'TEST-KEY-0001');
     assert.equal(migrated.rows[2][0], `WEB-${'c'.repeat(16)}`);
     assert.equal(migrated.rows[2][2], 'LEGACY-KEY-0001');
@@ -697,6 +847,21 @@ test('TOTP login withholds purchase session until a one-use challenge is verifie
     assert.equal(spreadsheet.getSheetByName('Users').rows[2][28], 'Có');
 });
 
+test('changing the device store during MFA prevents session creation', () => {
+    const { context, activationSpreadsheet, deviceId } = createHarness();
+    const token = context.createPurchaseSession_('worker');
+    const enrollment = context.userAccessBeginTotpEnrollment(token);
+    const counter = Math.floor(Date.now() / 30000);
+    context.userAccessConfirmTotpEnrollment(token, context.userAccessTotpCode_(enrollment.secret, counter));
+    const login = context.loginUser('worker', 'legacyPassword', deviceId);
+    assert.equal(login.requiresTwoFactor, true);
+    activationSpreadsheet.getSheetByName('App_Activations').rows[1][10] = 'OTHER';
+    const result = context.verifyUserLoginTotp(login.challengeId, context.userAccessTotpCode_(enrollment.secret, counter + 1));
+    assert.equal(result.success, false);
+    assert.match(result.message, /store/);
+    assert.equal(result.purchaseSession, undefined);
+});
+
 test('TOTP login challenge expires and failed codes apply the existing account lockout', () => {
     const { context, cache, properties } = createHarness();
     const token = context.createPurchaseSession_('worker');
@@ -847,7 +1012,7 @@ test('login dropdown exposes active usernames with full names and warehouse look
     spreadsheet.addUser('disabled', 'staff', 'RGSTBP', 'RGSTBP', 'StrongDisabledPass!2026');
     usersSheet.rows[3][14] = 'Đã khóa';
 
-    const options = context.getLoginUserOptions();
+    const options = context.getLoginUserOptions('', `WEB-${'a'.repeat(16)}`);
     assert.deepEqual(JSON.parse(JSON.stringify(Array.from(options))), [
         { username: 'administrator', fullName: 'Administrator Full Name' },
         { username: 'worker', fullName: 'Worker Full Name' }
@@ -906,7 +1071,7 @@ test('login fullname lookup falls back to the schema FullName column when its he
     usersSheet.rows[2][7] = 'Worker Full Name';
 
     assert.deepEqual(
-        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions()))),
+        JSON.parse(JSON.stringify(Array.from(context.getLoginUserOptions('', `WEB-${'a'.repeat(16)}`)))),
         [
             { username: 'administrator', fullName: 'Administrator Full Name' },
             { username: 'worker', fullName: 'Worker Full Name' }
@@ -950,6 +1115,31 @@ test('module permissions are persisted by username in the permission sheet', () 
     assert.equal(result.data.permissions['inventory:stock_movement'], true);
     assert.equal(result.data.permissions['purchase:po_list'], false);
     assert.equal(spreadsheet.getSheetByName('UserModulePermissions').getLastRow(), 3);
+});
+
+test('replacing permissions batches existing keys and leaves other users intact', () => {
+    const { context, spreadsheet } = createHarness();
+    const token = context.createPurchaseSession_('administrator');
+    const grants = Object.fromEntries(Array.from({ length: 80 }, (_, i) => ['inventory:item' + i, true]));
+    assert.equal(context.saveUserModulePermissions(token, 'worker', grants).success, true);
+    assert.equal(context.saveUserModulePermissions(token, 'manager', grants).success, true);
+    const sheet = spreadsheet.getSheetByName('UserModulePermissions');
+    const getRange = sheet.getRange.bind(sheet);
+    let writes = 0;
+    sheet.getRange = (...args) => {
+        const range = getRange(...args);
+        const setValues = range.setValues.bind(range);
+        range.setValues = values => { writes++; return setValues(values); };
+        return range;
+    };
+    delete grants['inventory:item1'];
+    grants['inventory:new'] = true;
+    assert.equal(context.saveUserModulePermissions(token, 'worker', grants).success, true);
+    assert.equal(writes, 2);
+    const worker = context.getUserModulePermissions(token, 'worker').data.permissions;
+    assert.equal(worker['inventory:item1'], false);
+    assert.equal(worker['inventory:new'], true);
+    assert.equal(context.getUserModulePermissions(token, 'manager').data.permissions['inventory:item1'], true);
 });
 
 test('employee access is restricted to assigned branches and generated IDs use Sheet rows', () => {
@@ -1504,7 +1694,7 @@ test('employee shift writes report partial failures instead of claiming success'
     const token = context.createPurchaseSession_('administrator');
     const getRange = roster.getRange.bind(roster);
     let writeAttempts = 0;
-    roster.getRange = function(row, column, rowCount, columnCount) {
+    roster.getRange = function (row, column, rowCount, columnCount) {
         const range = getRange(row, column, rowCount, columnCount);
         const setValue = range.setValue.bind(range);
         range.setValue = value => {

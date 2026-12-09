@@ -40,23 +40,27 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
     const branchCode = text(branchInfo && branchInfo.code);
     const branchLabel = text(branchInfo && branchInfo.name);
 
-    const coDefaults = (typeof window.getActiveCompanyDefaults === 'function' ? window.getActiveCompanyDefaults() : null) || {};
-    const activeBrand = coDefaults.brandShortName || (typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247');
+    const app = typeof window === 'undefined' ? {} : window;
+    const printConfig = app.systemConfig || {};
+    const coDefaults = (typeof app.getActiveCompanyDefaults === 'function' ? app.getActiveCompanyDefaults() : null) || {};
+    const activeBrand = coDefaults.brandShortName || (typeof app.getActiveBrandDisplayName === 'function' ? app.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247');
     return {
         customerName: text(customerName) || 'Khách lẻ',
         phone: text(phone),
         email: text(email),
-        date: (window.ERPDateTime && typeof window.ERPDateTime.formatDate === 'function')
-            ? window.ERPDateTime.formatDate(date)
+        date: (app.ERPDateTime && typeof app.ERPDateTime.formatDate === 'function')
+            ? app.ERPDateTime.formatDate(date)
             : date.toLocaleDateString('vi-VN'),
         companyName: text(config && config.companyName) || coDefaults.companyName || activeBrand,
-        branchName: branchCode && branchLabel
+        branchName: text(config && config.branchName) || (branchCode && branchLabel
             ? `${branchCode} - ${branchLabel}`
-            : branchCode || branchLabel || text(config && config.branchName) || activeBrand,
-        address: text(accountAddress),
-        hotline: text(branchInfo && branchInfo.hotline) || text(config && config.hotline),
+            : branchCode || branchLabel || activeBrand),
+        address: text(config && config.address) || text(accountAddress),
+        hotline: text(config && config.hotline) || text(branchInfo && branchInfo.hotline),
         mst: text(config && config.mst),
-        footerText: text(config && config.footerText)
+        slogan: text(printConfig.printSlogan),
+        logo: app.getAppBrandProfile?.().rawLogoUrl || printConfig.brandLogoDataUrl || app.XPODS_DEFAULT_BRAND_LOGO_DATA_URI || '',
+        footerText: text(config && config.footerText) || text(printConfig.printFooter)
     };
 }
 
@@ -69,7 +73,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
                         ? window.getCurrentUserStoreAddress()
                         : '';
-                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('dang_tao_file_excel_tong_hop') : 'Đang tạo file Excel tổng hợp...', 'info');
 
                     // 2. Lấy thông tin chung
@@ -102,14 +105,14 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                     // --- TẠO 1 SHEET DUY NHẤT ---
                     const sheet = workbook.addWorksheet("BAO_GIA_CHI_TIET", {
+                        views: [{ state: 'normal', zoomScale: 100, showGridLines: false }],
                         pageSetup: {
                             paperSize: 9,
                             orientation: 'landscape',
-                            fitToPage: true,
-                            fitToWidth: 1,
-                            fitToHeight: 0,
+                            fitToPage: false,
+                            scale: 100,
                             horizontalCentered: true,
-                            margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0, footer: 0 }
+                            margins: { left: 10 / 25.4, right: 10 / 25.4, top: 10 / 25.4, bottom: 10 / 25.4, header: 0, footer: 0 }
                         }
                     });
 
@@ -127,25 +130,29 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const hasLineDisc = sessions.some(sess => sess.items && sess.items.some(i => (i.lineDiscount || 0) > 0));
 
                     // Cấu hình cột cho toàn bộ Sheet
+                    // 148 Excel width units occupy about 274 mm at 100% (A4 landscape minus two 10 mm margins).
+                    const nameWidth = hasLineDisc ? 22.5 : 26;
                     const columns = [
-                        { key: 'no', width: 6 },        // A
-                        { key: 'code', width: 15 },     // B
-                        { key: 'barcode', width: 16 },  // C
-                        { key: 'name_en', width: 35 },  // D
-                        { key: 'name_vn', width: 35 },  // E
-                        { key: 'unit', width: 8 },      // F
-                        { key: 'qty', width: 8 },       // G
-                        { key: 'vat', width: 10 },      // H
-                        { key: 'price_novat', width: 15 }, // I
-                        { key: 'price', width: 15 }     // J
+                        { key: 'no', width: 5 }, { key: 'code', width: 11 }, { key: 'barcode', width: 15 },
+                        { key: 'name_en', width: nameWidth }, { key: 'name_vn', width: nameWidth },
+                        { key: 'unit', width: 6 }, { key: 'qty', width: 6 }, { key: 'vat', width: 8 },
+                        { key: 'price_novat', width: 14 }, { key: 'price', width: 14 }
                     ];
-
-                    if (hasLineDisc) {
-                        columns.push({ key: 'disc', width: 8 }); // K
-                    }
-                    columns.push({ key: 'total', width: 18 });   // L (hoặc K)
-
+                    if (hasLineDisc) columns.push({ key: 'disc', width: 7 });
+                    columns.push({ key: 'total', width: 17 });
                     sheet.columns = columns;
+
+                    function wrappedLines(value, capacity) {
+                        return String(value || '').split(/\r?\n/).reduce((total, line) => {
+                            let count = 1, used = 0;
+                            for (const word of line.split(/\s+/)) {
+                                if (used && used + word.length + 1 > capacity) { count++; used = 0; }
+                                used += (used ? 1 : 0) + word.length;
+                                while (used > capacity) { count++; used -= capacity; }
+                            }
+                            return total + count;
+                        }, 0);
+                    }
 
                     // Xác định cột cuối cùng (để merge)
                     const lastColChar = hasLineDisc ? 'L' : 'K';
@@ -155,13 +162,53 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     // ==========================================
                     // A. HEADER CHUNG (CÔNG TY & KHÁCH HÀNG)
                     // ==========================================
-                    sheet.mergeCells(`A1:${lastColChar}1`);
-                    const quoteTitle = sheet.getCell('A1');
+                    sheet.mergeCells('A1:B2');
+                    sheet.mergeCells(`C1:${lastColChar}${quotationHeader.slogan ? 1 : 2}`);
+                    const quoteTitle = sheet.getCell('C1');
                     quoteTitle.value = `BÁO GIÁ: ${quotationHeader.customerName.toUpperCase()} / QUOTATION`;
                     quoteTitle.font = { name: 'Arial', bold: true, color: { argb: 'FF003366' }, size: 18 };
-                    quoteTitle.alignment = centerAlign;
-                    sheet.getRow(1).height = 30;
-                    sheet.addRow([]);
+                    quoteTitle.alignment = { ...centerAlign, wrapText: true };
+                    sheet.getRow(1).height = Math.max(44, wrappedLines(quoteTitle.value, 58) * 25 + 6);
+                    sheet.getRow(2).height = 30;
+                    if (quotationHeader.slogan) {
+                        sheet.mergeCells(`C2:${lastColChar}2`);
+                        const slogan = sheet.getCell('C2');
+                        slogan.value = quotationHeader.slogan;
+                        slogan.font = { name: 'Arial', bold: true, size: 12, color: { argb: 'FF003366' } };
+                        slogan.alignment = { ...centerAlign, wrapText: true };
+                        sheet.getRow(2).height = Math.max(30, wrappedLines(slogan.value, 85) * 18 + 6);
+                    }
+                    if (quotationHeader.logo) {
+                        const image = new Image();
+                        image.src = quotationHeader.logo;
+                        try {
+                            await image.decode();
+                            const canvas = document.createElement('canvas');
+                            const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+                            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+                            const id = workbook.addImage({ base64: canvas.toDataURL('image/png'), extension: 'png' });
+                            const firstColPx = columns[0].width * 7;
+                            const logoBoxWidth = firstColPx + columns[1].width * 7;
+                            const firstRowPx = sheet.getRow(1).height * 96 / 72;
+                            const logoBoxHeight = firstRowPx + sheet.getRow(2).height * 96 / 72;
+                            const fit = Math.min((logoBoxWidth - 10) / canvas.width, 86 / canvas.height);
+                            const width = canvas.width * fit;
+                            const height = canvas.height * fit;
+                            const anchor = (x, y) => ({
+                                nativeCol: x < firstColPx ? 0 : 1,
+                                nativeColOff: Math.round((x < firstColPx ? x : x - firstColPx) * 9525),
+                                nativeRow: y < firstRowPx ? 0 : 1,
+                                nativeRowOff: Math.round((y < firstRowPx ? y : y - firstRowPx) * 9525)
+                            });
+                            const x = (logoBoxWidth - width) / 2;
+                            const y = (logoBoxHeight - height) / 2;
+                            sheet.addImage(id, { tl: anchor(x, y), br: anchor(x + width, y + height), editAs: 'oneCell' });
+                        } catch {
+                            return showToast('Không đọc được logo đã cấu hình để xuất Excel.', 'error');
+                        }
+                    }
 
                     const customerInfo = [
                         `Ngày: ${quotationHeader.date}`,
@@ -177,17 +224,20 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         quotationHeader.mst ? `MST: ${quotationHeader.mst}` : ''
                     ].filter(Boolean);
 
-                    sheet.mergeCells('A3:D7');
-                    const cellCust = sheet.getCell('A3');
+                    sheet.mergeCells(`E3:${lastColChar}8`);
+                    const cellCust = sheet.getCell('E3');
                     cellCust.value = customerInfo.join('\n');
-                    cellCust.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
-                    cellCust.font = { name: 'Arial', size: 11 };
+                    cellCust.alignment = { vertical: 'top', horizontal: 'right', wrapText: true };
+                    cellCust.font = { name: 'Arial', bold: true, color: { argb: 'FF003366' }, size: 11 };
 
-                    sheet.mergeCells(`E3:${lastColChar}7`);
-                    const cellComp = sheet.getCell('E3');
+                    sheet.mergeCells('A3:D8');
+                    const cellComp = sheet.getCell('A3');
                     cellComp.value = storeInfo.join('\n');
-                    cellComp.alignment = { vertical: 'top', horizontal: 'right', wrapText: true };
+                    cellComp.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
                     cellComp.font = { name: 'Arial', bold: true, color: { argb: 'FF003366' }, size: 11 };
+
+                    const infoLines = Math.max(wrappedLines(cellComp.value, 46), wrappedLines(cellCust.value, 75));
+                    for (let row = 3; row <= 8; row++) sheet.getRow(row).height = Math.max(16, Math.ceil((infoLines * 16 + 6) / 6));
 
                     // ==========================================
                     // B. VÒNG LẶP CÁC SESSIONS (XẾP CHỒNG)
@@ -206,6 +256,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         // 1. TIÊU ĐỀ SECTION (Vd: HAMPER A / QUOTATION)
                         const titleRow = sheet.addRow([`${sess.name.toUpperCase()} / QUOTATION`]);
                         // Merge cells cho tiêu đề
+                        titleRow.height = 26;
                         const rTitleIdx = titleRow.number;
                         sheet.mergeCells(`A${rTitleIdx}:${lastColChar}${rTitleIdx}`);
                         const cellTitle = sheet.getCell(`A${rTitleIdx}`);
@@ -232,7 +283,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         sess.items.forEach((item, i) => {
                             const lineVal = (item.priceWithVat * item.quantity) * ((100 - (item.lineDiscount || 0)) / 100);
                             subTotal += lineVal;
-                            const priceNoVatTotal = item.priceNoVat * item.quantity;
 
                             const rowValues = [
                                 i + 1,
@@ -243,13 +293,16 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                                 item.unit,
                                 item.quantity,
                                 item.vat,
-                                priceNoVatTotal,
+                                item.priceNoVat,
                                 item.priceWithVat
                             ];
                             if (hasLineDisc) rowValues.push(item.lineDiscount || 0);
                             rowValues.push(lineVal);
 
                             const r = sheet.addRow(rowValues);
+                            const capacity = Math.floor(nameWidth * 0.85);
+                            const nameLines = Math.max(wrappedLines(item.nameEn, capacity), wrappedLines(item.nameVn, capacity));
+                            r.height = Math.min(409, Math.max(25, nameLines * 16 + 6));
 
                             // Style cho dòng
                             r.eachCell((cell, colNumber) => {
@@ -313,7 +366,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         cellValGrand.alignment = rightAlign;
 
                         // Footer Note
-                        const noteRow = sheet.addRow([`* ${cfg.footerText}`]);
+                        const noteRow = sheet.addRow([quotationHeader.footerText ? `* ${quotationHeader.footerText}` : '']);
                         const rNoteIdx = noteRow.number;
                         sheet.mergeCells(`A${rNoteIdx}:${totalValCol}${rNoteIdx}`);
                         sheet.getCell(`A${rNoteIdx}`).font = { italic: true, color: { argb: 'FF666666' } };
@@ -375,9 +428,11 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         finalVal.border = { bottom: { style: 'double' } };
                     }
 
-                    sheet.eachRow(row => row.eachCell(cell => {
-                        cell.font = { ...(cell.font || {}), name: 'Arial' };
-                    }));
+                    sheet.eachRow(row => {
+                        if (!row.height) row.height = 20;
+                        row.eachCell(cell => { cell.font = { ...(cell.font || {}), name: 'Arial' }; });
+                    });
+                    sheet.pageSetup.printArea = `A1:${lastColChar}${sheet.rowCount}`;
 
                     // 6. Xuất File
                     const buffer = await workbook.xlsx.writeBuffer();
@@ -488,7 +543,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
                         ? window.getCurrentUserStoreAddress()
                         : '';
-                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
 
                     // ========================================================================
                     // [LOGIC MỚI] XÁC ĐỊNH THÔNG TIN CỬA HÀNG/KHO ĐỂ IN
@@ -510,6 +564,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         typeof globalBranchInfo !== 'undefined' ? globalBranchInfo : null
                     );
                     const safeCustomerName = escapeHtml(quotationHeader.customerName);
+                    const logoHtml = quotationHeader.logo ? `<img class="quote-logo" src="${escapeHtml(quotationHeader.logo)}" alt="">` : '';
                     const safeBranchName = escapeHtml(quotationHeader.branchName);
                     const w = window.open('', '_blank', 'width=1200,height=900');
                     if (!w) { if (typeof ui !== 'undefined') ui.alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); else alert((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up!'); return; }
@@ -533,13 +588,18 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
         .print-page:last-child { page-break-after: auto; }
         
         .main-header { text-align: center; font-family: Arial, Tahoma, sans-serif; font-weight: 900; font-size: 18pt; text-transform: uppercase; margin-bottom: 10px; color: #003366; }
+        .quote-heading { display: grid; grid-template-columns: 12% 1fr; align-items: center; min-height: 24mm; }
+        .quote-logo { width: 100%; max-height: 23mm; object-fit: contain; }
+        .quote-heading .main-header { grid-column: 2; }
+        .quote-slogan { font-size: 11pt; text-transform: none; }
         .info-container { display: flex; gap: 20px; margin-bottom: 15px; }
-        .info-box { flex: 1; border: 1px solid #ccc; background: #fdfdfd; }
+        .info-box { flex: 1; font-weight: bold; padding: 4px; overflow-wrap: anywhere; }
+        .info-box.store-info { flex: 0 0 40%; }
         .box-title { background: #f0f4f8; color: #003366; font-weight: bold; text-transform: uppercase; padding: 5px 10px; border-bottom: 1px solid #ccc; font-size: 9.5pt; }
         .box-content { padding: 8px 10px; line-height: 1.4; color: #333; font-size: 9pt; }
         
         .store-name { font-weight: bold; font-size: 11pt; color: #003366; margin-bottom: 3px; }
-        .branch-name { font-weight: bold; color: #b45309; margin: 3px 0; }
+        .branch-name { font-weight: bold; color: #003366; margin: 3px 0; }
 
         .table-wrapper { margin-bottom: 10px; }
         table { width: 100%; border-collapse: collapse; margin-bottom: 5px; }
@@ -553,7 +613,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
         
         .footer-note { 
             font-style: italic; font-size: 8pt; color: #666; 
-            margin-top: auto; 
+            margin-top: 6px;
             padding-top: 10px; text-align: center; border-top: 1px dotted #ccc; 
         }
 
@@ -601,11 +661,12 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                 <td class="text-center">${i + 1}</td>
                 <td class="bold">${r.itemNumber}</td>
                 <td class="text-center">${r.barcode}</td>
-                <td><div style="max-height:35px; overflow:hidden;">${r.nameEn}</div></td>
-                <td><div style="max-height:35px; overflow:hidden;">${r.nameVn}</div></td>
+                <td><div>${r.nameEn}</div></td>
+                <td><div>${r.nameVn}</div></td>
                 <td class="text-center">${r.unit}</td>
                 <td class="text-center bold">${r.quantity}</td>
                 <td class="text-center" style="font-size:8pt">${r.vat}</td>
+                <td class="text-right">${formatPrintMoney_(r.priceNoVat)}</td>
                 <td class="text-right">${formatPrintMoney_(r.priceWithVat)}</td>
                 ${hasLineDisc ? `<td class="text-center">${r.lineDiscount}%</td>` : ''}
                 <td class="text-right bold">${formatPrintMoney_(lineVal)}</td>
@@ -619,37 +680,30 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                         // HTML TRANG
                         htmlContent += `
         <div class="print-page">
-            <div class="main-header">BÁO GIÁ: ${safeCustomerName.toUpperCase()} / QUOTATION</div>
-            
+            <div class="quote-heading">${logoHtml}<div class="main-header">BÁO GIÁ: ${safeCustomerName.toUpperCase()} / QUOTATION
+                ${quotationHeader.slogan ? `<div class="quote-slogan">${escapeHtml(quotationHeader.slogan)}</div>` : ''}
+            </div></div>
             <div class="info-container">
-                <div class="info-box">
-                    <div class="box-title">THÔNG TIN KHÁCH HÀNG</div>
-                    <div class="box-content">
-                        <div><b>Ngày:</b> ${escapeHtml(quotationHeader.date)}</div>
-                        <div><b>Khách hàng:</b> ${safeCustomerName}</div>
-                        ${quotationHeader.phone ? `<div><b>SĐT:</b> ${escapeHtml(quotationHeader.phone)}</div>` : ''}
-                        ${quotationHeader.email ? `<div><b>Email:</b> ${escapeHtml(quotationHeader.email)}</div>` : ''}
-                    </div>
-                </div>
-                <div class="info-box">
-                    <div class="box-title" style="text-align:right">THÔNG TIN CỬA HÀNG</div>
-                    <div class="box-content store-info">
+                <div class="info-box store-info">
                         <div class="store-name">${escapeHtml(quotationHeader.companyName)}</div>
                         <div class="branch-name">${safeBranchName}</div>
                         <div>Địa chỉ: ${escapeHtml(quotationHeader.address)}</div>
                         ${quotationHeader.hotline ? `<div>Hotline: ${escapeHtml(quotationHeader.hotline)}</div>` : ''}
                         ${quotationHeader.mst ? `<div>MST: ${escapeHtml(quotationHeader.mst)}</div>` : ''}
-                    </div>
+                </div>
+                <div class="info-box text-right bold">
+                        <div><b>Ngày:</b> ${escapeHtml(quotationHeader.date)}</div>
+                        <div><b>Khách hàng:</b> ${safeCustomerName}</div>
+                        ${quotationHeader.phone ? `<div><b>SĐT:</b> ${escapeHtml(quotationHeader.phone)}</div>` : ''}
+                        ${quotationHeader.email ? `<div><b>Email:</b> ${escapeHtml(quotationHeader.email)}</div>` : ''}
                 </div>
             </div>
-
-            <div style="font-weight:bold; color:#003366; margin-bottom:5px; font-size:11pt;">
-                ${sess.name.toUpperCase()} (Bảng số ${idx + 1})
+            <div style="font-weight:bold; color:#003366; background:#e6e6e6; text-align:center; font-size:11pt;">
+                ${escapeHtml(sess.name.toUpperCase())} / QUOTATION
             </div>
-
             <div class="table-wrapper">
                 <table>
-                    <thead><tr><th width="30">NO</th><th width="80">CODE</th><th width="100">BARCODE</th><th>NAME (EN)</th><th>NAME (VN)</th><th width="35">UNIT</th><th width="35">QTY</th><th width="50">VAT</th><th width="80">PRICE</th>${hasLineDisc ? '<th width="40">DISC</th>' : ''}<th width="100">TOTAL</th></tr></thead>
+                    <thead><tr><th width="30">NO</th><th width="80">ITEM #</th><th width="100">BARCODE</th><th>NAME (EN)</th><th>NAME (VN)</th><th width="35">UNIT</th><th width="35">QTY</th><th width="50">VAT</th><th>PRICE (-VAT)</th><th>PRICE (+VAT)</th>${hasLineDisc ? '<th width="40">DISC</th>' : ''}<th width="100">TOTAL</th></tr></thead>
                     <tbody>${rowsHtml}</tbody>
                 </table>
             </div>
@@ -686,8 +740,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                         htmlContent += `
         <div class="print-page" style="display:flex; flex-direction:column; justify-content:center;">
-            <div style="text-align:center; margin-bottom:30px;"><img src="https://res.cloudinary.com/dc22pifj3/image/upload/v1765199942/annam-gourmet_logo_rgb_mympjy.png" style="width:200px;"></div>
-            <h1>BẢNG TỔNG HỢP THANH TOÁN</h1>
+            <div class="quote-heading">${logoHtml}<h1 class="main-header">BẢNG TỔNG HỢP THANH TOÁN</h1></div>
             <div style="text-align:center; margin-bottom:20px; font-weight:bold; color:#003366;">${safeBranchName}</div>
             
             <table style="width:80%; margin:20px auto; border:2px solid #003366;">
@@ -708,7 +761,7 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     if (quotationImageBlocks.length > 0) {
                         htmlContent += `
         <div class="print-page">
-            <div class="img-section-title">PHỤ LỤC HÌNH ẢNH SẢN PHẨM</div>
+            <div class="quote-heading">${logoHtml}<div class="main-header">PHỤ LỤC HÌNH ẢNH SẢN PHẨM</div></div>
             <div class="img-main-grid">${quotationImageBlocks.join('')}</div>
             <div class="footer-note" style="margin-top:auto;">${escapeHtml(quotationHeader.footerText)}</div>
         </div>`;
@@ -716,9 +769,12 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
 
                     htmlContent += `</body></html>`;
                     w.document.write(htmlContent);
+                    w.onload = () => {
+                        translatePrintDocument(w.document);
+                        w.focus();
+                        w.print();
+                    };
                     w.document.close();
-                    translatePrintDocument(w.document);
-                    w.onload = () => { w.focus(); setTimeout(() => w.print(), 1000); };
                 }
 
 
@@ -889,7 +945,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
                         ? window.getCurrentUserStoreAddress()
                         : '';
-                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     const w = window.open('', '_blank', 'width=450,height=600,top=50,left=50');
                     if (!w) { return showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_cho_phep_popup_de_in') : 'Vui lòng cho phép Pop-up để in!', 'error'); }
 
@@ -1013,7 +1068,6 @@ function buildQuotationHeader(customerName, phone, email, accountAddress, config
                     const accountAddress = typeof window.getCurrentUserStoreAddress === 'function'
                         ? window.getCurrentUserStoreAddress()
                         : '';
-                    if (!accountAddress) return showToast('Chưa cấu hình địa chỉ cho tài khoản đang đăng nhập. Vui lòng cập nhật cột Address trong Users.', 'error');
                     const modal = document.getElementById('billReviewModal');
                     const preview = document.getElementById('billPreviewContent');
                     modal.classList.remove('hidden');

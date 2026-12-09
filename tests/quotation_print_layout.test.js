@@ -8,7 +8,7 @@ const headerFunction = printSource.match(/function buildQuotationHeader\([\s\S]*
 assert.ok(headerFunction, 'shared quotation header formatter must exist');
 const buildQuotationHeader = new Function(`${headerFunction[0]}\nreturn buildQuotationHeader;`)();
 
-test('shared quotation header uses account address and the same configured company details', () => {
+test('shared quotation header prefers the configured store details', () => {
     const header = buildQuotationHeader(
         '  Nguyễn Văn An ',
         ' 0900 123 456 ',
@@ -17,7 +17,7 @@ test('shared quotation header uses account address and the same configured compa
         {
             companyName: 'Công ty ABC',
             branchName: 'Branch fallback',
-            address: 'VAT address',
+            address: 'Configured store address',
             hotline: '0900 000 000',
             mst: '0123456789',
             footerText: 'Valid for seven days'
@@ -32,8 +32,10 @@ test('shared quotation header uses account address and the same configured compa
         email: 'an@example.com',
         date: '11/11/2026',
         companyName: 'Công ty ABC',
-        branchName: 'RGSHN - Hà Nội',
-        address: '18 Hai Bà Trưng, Hà Nội',
+        branchName: 'Branch fallback',
+        address: 'Configured store address',
+        slogan: '',
+        logo: '',
         hotline: '0900 000 000',
         mst: '0123456789',
         footerText: 'Valid for seven days'
@@ -47,6 +49,19 @@ test('shared quotation header defaults the customer and normalizes optional cont
     assert.equal(header.phone, '');
     assert.equal(header.email, '');
     assert.equal(header.address, 'Store address');
+});
+
+test('both quotation formats use the active brand logo and configured print slogan', () => {
+    const app = {
+        getAppBrandProfile: () => ({ rawLogoUrl: 'data:image/png;base64,YWJj' }),
+        systemConfig: { printSlogan: '  Chất lượng mỗi ngày  ', companyName: 'VAT-only company' }
+    };
+    const format = new Function('window', `${headerFunction[0]}\nreturn buildQuotationHeader;`)(app);
+    const header = format('Khách lẻ', '', '', 'Account address', { companyName: 'Store company' });
+    assert.equal(header.logo, app.getAppBrandProfile().rawLogoUrl);
+    assert.equal(header.slogan, 'Chất lượng mỗi ngày');
+    assert.equal(header.companyName, 'Store company');
+    assert.equal(header.address, 'Account address');
 });
 
 test('Excel and PDF use matching customer/store information without member data', () => {
@@ -87,7 +102,8 @@ test('quotation exports use Vietnamese-capable fonts and print without browser m
 
     assert.match(excelSource, /name: 'Arial'/);
     assert.match(excelSource, /orientation: 'landscape'/);
-    assert.match(excelSource, /fitToWidth: 1/);
+    assert.match(excelSource, /fitToPage: false/);
+    assert.match(excelSource, /scale: 100/);
     assert.match(pdfSource, /@page \{ size: A4 landscape; margin: 0; \}/);
     assert.match(pdfSource, /font-family: Arial, Tahoma, sans-serif/);
     assert.match(pdfSource, /padding: 10mm/);
