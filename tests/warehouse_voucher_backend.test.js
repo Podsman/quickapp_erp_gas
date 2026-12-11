@@ -62,6 +62,7 @@ class MockSheet {
         return new MockRange(this, 1, 1, this.getLastRow(), this.getLastColumn());
     }
     appendRow(row) { this.values.push(row.slice()); }
+    deleteRow(row) { this.values.splice(row - 1, 1); }
     setFrozenRows() {}
 }
 
@@ -1006,14 +1007,214 @@ test('delivery save reports lock timeout without releasing an unacquired lock or
         waitLock() { throw new Error('Delivery lock timeout'); },
         releaseLock() { assert.fail('an unacquired lock must not be released'); }
     });
+    context.CacheService.getScriptCache().put('DELIVERY_WRITE_LOCK:ACTIVE:GHN', 'other-worker', 45);
 
     const result = context.saveDeliveryNote(session(context, 'ghn-user'), deliveryPayload('GHN'));
     assert.equal(result.success, false);
     assert.match(result.error, /Delivery lock timeout/);
     assert.equal(deliveryLog.getLastRow(), 1);
-    assert.throws(
-        () => context.getNextDeliveryId(session(context, 'ghn-user'), 'GHN'),
-        /Delivery lock timeout/
+    assert.equal(
+        context.getNextDeliveryId(session(context, 'ghn-user'), 'GHN'),
+        'GHN-DN00001',
+        'previews must not acquire the delivery write lock'
     );
-    assert.equal(deliveryLog.getLastRow(), 1, 'preview lock timeout must not create or append delivery rows');
+    assert.equal(deliveryLog.getLastRow(), 1, 'preview must not create or append delivery rows');
+});
+
+test('delivery save succeeds via dedicated per-warehouse lock even when global ScriptLock is busy', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    const { deliveryLog } = configureDeliveryHarness(harness);
+    deliveryLog.appendRow = row => {
+        const cache = context.CacheService.getScriptCache();
+        const store = String(row[9] || '').trim().toUpperCase();
+        assert.ok(cache.get(`DELIVERY_WRITE_LOCK:ACTIVE:${store}`), 'dedicated per-warehouse lock must be held on append');
+        deliveryLog.values.push(row.slice());
+    };
+    spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    spreadsheet.addUser('glb-user', 'warehouse', 'GLB', 'active', 'GLB');
+    context.LockService.getScriptLock = () => ({
+        tryLock() { return false; },
+        releaseLock() { assert.fail('unacquired ScriptLock must not be released'); }
+    });
+
+    const regular = context.saveDeliveryNote(session(context, 'ghn-user'), deliveryPayload('GHN'));
+    const festive = context.saveFestiveDeliveryNote(session(context, 'glb-user'), deliveryPayload('GLB_FESTIVE'));
+
+    assert.equal(regular.success, true);
+    assert.equal(regular.newId, 'GHN-DN00001');
+    assert.equal(festive.success, true);
+    assert.equal(festive.newId, 'GLB_FESTIVE-DN00001');
+    assert.equal(deliveryLog.getLastRow(), 3);
+    assert.equal(context.CacheService.getScriptCache().get('DELIVERY_WRITE_LOCK:ACTIVE:GHN'), null);
+    assert.equal(context.CacheService.getScriptCache().get('DELIVERY_WRITE_LOCK:ACTIVE:GLB_FESTIVE'), null);
+});
+
+test('delivery save repairs duplicate ID if a concurrent write raced without ScriptLock', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    const { deliveryLog } = configureDeliveryHarness(harness);
+    spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    context.LockService.getScriptLock = () => ({
+        tryLock() { return false; },
+        releaseLock() { assert.fail('unacquired ScriptLock must not be released'); }
+    });
+
+    let raced = false;
+    deliveryLog.appendRow = row => {
+        if (!raced) {
+            raced = true;
+            deliveryLog.values.push(['2026-12-11', 'GHN-DN00001', 'Raced Worker', 50, 0, '', '', 0, '[]', 'GHN', 'race-key-1']);
+        }
+        deliveryLog.values.push(row.slice());
+    };
+
+    const result = context.saveDeliveryNote(
+        session(context, 'ghn-user'),
+        Object.assign(deliveryPayload('GHN'), { idempotencyKey: 'race-key-2' })
+    );
+    assert.equal(result.success, true);
+    assert.equal(result.newId, 'GHN-DN00002');
+    assert.equal(deliveryLog.values[1][1], 'GHN-DN00001');
+    assert.equal(deliveryLog.values[2][1], 'GHN-DN00002');
+});
+
+test('delivery save deduplicates by idempotencyKey within the same warehouse but isolates across warehouses', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    const { deliveryLog } = configureDeliveryHarness(harness);
+    spreadsheet.addUser('multi-user', 'warehouse', 'GHN', 'active', 'GHN,GLB');
+    const token = session(context, 'multi-user');
+
+    const first = context.saveDeliveryNote(token, Object.assign(deliveryPayload('GHN'), {
+        idempotencyKey: 'idem-key-1'
+    }));
+    assert.equal(first.success, true);
+    assert.equal(first.newId, 'GHN-DN00001');
+    assert.equal(deliveryLog.getLastRow(), 2);
+
+    const duplicate = context.saveDeliveryNote(token, Object.assign(deliveryPayload('GHN'), {
+        idempotencyKey: 'idem-key-1'
+    }));
+    assert.equal(duplicate.success, true);
+    assert.equal(duplicate.newId, 'GHN-DN00001');
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(deliveryLog.getLastRow(), 2);
+
+    const otherWarehouse = context.saveDeliveryNote(token, Object.assign(deliveryPayload('GLB'), {
+        idempotencyKey: 'idem-key-1'
+    }));
+    assert.equal(otherWarehouse.success, true);
+    assert.equal(otherWarehouse.newId, 'GLB-DN00001');
+    assert.notEqual(otherWarehouse.duplicate, true);
+    assert.equal(deliveryLog.getLastRow(), 3);
+});
+
+test('delivery notes support metadata persistence, update, delete, and Festive ALL listing with authorization', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    const { deliveryLog } = configureDeliveryHarness(harness);
+    context.warehouseFestiveMappingsOrEmpty_ = () => [
+        { code: 'GHN_FESTIVE', branch: 'GHN', name: 'GHN Festive' },
+        { code: 'GLB_FESTIVE', branch: 'GLB', name: 'Global Festive' }
+    ];
+    context.warehouseIsFestiveWarehouseCode_ = code =>
+        ['GHN_FESTIVE', 'GLB_FESTIVE'].includes(String(code || '').trim().toUpperCase());
+    spreadsheet.addUser('multi-user', 'warehouse', 'GHN', 'active', 'GHN,GLB');
+    spreadsheet.addUser('other-user', 'warehouse', 'GLB', 'active', 'GLB');
+    spreadsheet.addUser('ghn-only', 'warehouse', 'GHN', 'active', 'GHN');
+    const multiToken = session(context, 'multi-user');
+    const otherToken = session(context, 'other-user');
+    const ghnOnlyToken = session(context, 'ghn-only');
+
+    const created = context.saveDeliveryNote(multiToken, Object.assign(deliveryPayload('GHN'), {
+        address: '18 Minh Khai, HN',
+        shipping: '35.000 đ',
+        isCompany: true,
+        compName: 'CÔNG TY TEST',
+        compTax: '0101234567',
+        compAddr: 'Hà Nội',
+        payMethod: 'bank',
+        bankRef: 'VCB-999',
+        datePay: '2026-12-20'
+    }));
+    assert.equal(created.success, true);
+    assert.equal(created.newId, 'GHN-DN00001');
+
+    const detail = context.getDeliveryNoteDetail(created.newId, multiToken);
+    assert.equal(detail.success, true);
+    assert.equal(detail.data.address, '18 Minh Khai, HN');
+    assert.equal(detail.data.shipping, '35.000 đ');
+    assert.equal(detail.data.isCompany, true);
+    assert.equal(detail.data.compTax, '0101234567');
+    assert.equal(detail.data.payMethod, 'bank');
+    assert.equal(detail.data.bankRef, 'VCB-999');
+
+    // Update authorized note
+    const updated = context.updateDeliveryNote(multiToken, {
+        id: created.newId,
+        customerName: 'Khách Đã Sửa',
+        grandTotal: '250.000 đ',
+        deposit: '50.000 đ',
+        deliverer: 'Shipper B',
+        contact: '0999888777',
+        discPercent: 5,
+        address: '99 Phố Huế',
+        shipping: '20.000 đ',
+        payMethod: 'cash',
+        items: [{ code: 'SKU-2', name: 'Quà Tết', unit: 'Hộp', qty: 2, price: 125000, total: 250000 }]
+    });
+    assert.equal(updated.success, true);
+    assert.equal(updated.newId, 'GHN-DN00001');
+    const updatedDetail = context.getDeliveryNoteDetail(created.newId, multiToken);
+    assert.equal(updatedDetail.data.customerName, 'Khách Đã Sửa');
+    assert.equal(updatedDetail.data.address, '99 Phố Huế');
+    assert.equal(updatedDetail.data.items.length, 1);
+
+    // Unauthorized update / delete must be denied
+    const forbiddenUpdate = context.updateDeliveryNote(otherToken, { id: created.newId, customerName: 'Hack' });
+    assert.equal(forbiddenUpdate.success, false);
+    assert.match(forbiddenUpdate.error, /FORBIDDEN/);
+    const forbiddenDelete = context.deleteDeliveryNote(otherToken, created.newId);
+    assert.equal(forbiddenDelete.success, false);
+    assert.match(forbiddenDelete.error, /FORBIDDEN/);
+
+    // Festive ALL listing returns all authorized Festive warehouses and excludes regular warehouses
+    const f1 = context.saveFestiveDeliveryNote(multiToken, deliveryPayload('GHN_FESTIVE'));
+    const f2 = context.saveFestiveDeliveryNote(multiToken, deliveryPayload('GLB_FESTIVE'));
+    assert.equal(f1.success, true);
+    assert.equal(f2.success, true);
+
+    const allFestive = context.getFestiveDeliveryList(multiToken, 'ALL');
+    assert.deepEqual(Array.from(allFestive, r => r.id).sort(), ['GHN_FESTIVE-DN00001', 'GLB_FESTIVE-DN00001'].sort());
+    const otherFestiveAll = context.getFestiveDeliveryList(otherToken, 'ALL');
+    assert.deepEqual(Array.from(otherFestiveAll, r => r.id), ['GLB_FESTIVE-DN00001']);
+    assert.throws(() => context.getFestiveDeliveryList(otherToken, 'GHN_FESTIVE'), /FORBIDDEN/);
+    assert.throws(() => context.getFestiveDeliveryList(ghnOnlyToken, 'GLB_FESTIVE'), /FORBIDDEN/);
+
+    // Festive update & delete
+    const updFestive = context.updateFestiveDeliveryNote(multiToken, {
+        id: f1.newId,
+        customerName: 'Festive Updated',
+        grandTotal: '500.000 đ',
+        deposit: '0 đ',
+        deliverer: 'Shipper Festive',
+        contact: '090111222',
+        discPercent: 0,
+        address: 'Festive Addr',
+        items: [{ code: 'HAMPER-1', name: 'Hamper', unit: 'Set', qty: 1, price: 500000, total: 500000 }]
+    });
+    assert.equal(updFestive.success, true);
+    assert.equal(context.getFestiveDeliveryNoteDetail(multiToken, f1.newId).data.customerName, 'Festive Updated');
+
+    const delFestive = context.deleteFestiveDeliveryNote(multiToken, f1.newId);
+    assert.equal(delFestive.success, true);
+    assert.equal(context.getFestiveDeliveryNoteDetail(multiToken, f1.newId).success, false);
+
+    // Delete regular note
+    const rowsBeforeDelete = deliveryLog.getLastRow();
+    const delRegular = context.deleteDeliveryNote(multiToken, created.newId);
+    assert.equal(delRegular.success, true);
+    assert.equal(delRegular.deletedId, created.newId);
+    assert.equal(deliveryLog.getLastRow(), rowsBeforeDelete - 1);
 });

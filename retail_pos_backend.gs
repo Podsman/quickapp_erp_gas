@@ -229,8 +229,29 @@ function retailPosAllowedPriceRegions_() {
   return allowed;
 }
 
+function retailPosWithScopedLock_(scope, spreadsheet, subKey, callback) {
+  if (typeof quickappWithScopedLock_ === 'function') {
+    return quickappWithScopedLock_(scope, { spreadsheet: spreadsheet, subKey: subKey, timeoutMs: 10000 }, callback);
+  }
+  var lock = null;
+  var acquired = false;
+  try {
+    if (typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+      acquired = true;
+    }
+    return callback();
+  } finally {
+    if (acquired && lock) {
+      try { lock.releaseLock(); } catch (releaseError) {
+        console.error('Unable to release retail POS configuration lock: ' + String(releaseError && releaseError.message || releaseError));
+      }
+    }
+  }
+}
+
 function saveRetailPosBranchConfig(payload, token) {
-  var lock;
   try {
     var actor = retailPosActor_(token, true);
     if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu chi nhánh không hợp lệ.');
@@ -252,40 +273,32 @@ function saveRetailPosBranchConfig(payload, token) {
 
     var spreadsheet = retailPosGetSpreadsheet_();
     var sheet = retailPosEnsureSheet_(spreadsheet, 'branches', false);
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
-    var rows = sheet.getDataRange().getValues();
-    var matches = [];
-    for (var i = 1; i < rows.length; i++) {
-      if (String(rows[i][0] || '').trim().toUpperCase() === branch) matches.push(i + 1);
-    }
-    if (matches.length > 1) throw new Error('BRANCH_CONFIGURATION: Có nhiều cấu hình trùng chi nhánh; cần đối soát trước khi lưu.');
-    var config = [branch, warehouse, priceRegion, payload.enabled !== false, registers.join(',')];
-    if (matches.length === 1) {
-      sheet.getRange(matches[0], 1, 1, config.length).setValues([config]);
-    } else {
-      sheet.appendRow(config);
-    }
-    var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
-    audit.appendRow([
-      RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), new Date(), actor.username, branch,
-      'POS_BRANCH_CONFIGURED', 'RetailPOSBranch', branch, 'POS branch, warehouse, price region and registers configured'
-    ]);
-    return retailPosResult_(true, 'OK', 'Đã lưu cấu hình chi nhánh POS.');
+    return retailPosWithScopedLock_('RETAIL_POS_BRANCH_CONFIG', spreadsheet, branch, function() {
+      var rows = sheet.getDataRange().getValues();
+      var matches = [];
+      for (var i = 1; i < rows.length; i++) {
+        if (String(rows[i][0] || '').trim().toUpperCase() === branch) matches.push(i + 1);
+      }
+      if (matches.length > 1) throw new Error('BRANCH_CONFIGURATION: Có nhiều cấu hình trùng chi nhánh; cần đối soát trước khi lưu.');
+      var config = [branch, warehouse, priceRegion, payload.enabled !== false, registers.join(',')];
+      if (matches.length === 1) {
+        sheet.getRange(matches[0], 1, 1, config.length).setValues([config]);
+      } else {
+        sheet.appendRow(config);
+      }
+      var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
+      audit.appendRow([
+        RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), new Date(), actor.username, branch,
+        'POS_BRANCH_CONFIGURED', 'RetailPOSBranch', branch, 'POS branch, warehouse, price region and registers configured'
+      ]);
+      return retailPosResult_(true, 'OK', 'Đã lưu cấu hình chi nhánh POS.');
+    });
   } catch (error) {
     if (error && error.success === false) return error;
     var raw = String(error && error.message || error);
     var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'BRANCH_CONFIG_FAILED';
     console.error('saveRetailPosBranchConfig failed: ' + raw);
     return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể lưu cấu hình chi nhánh POS.');
-  } finally {
-    if (lock) {
-      try { lock.releaseLock(); } catch (releaseError) {
-        console.error('Unable to release branch configuration lock: ' + String(releaseError && releaseError.message || releaseError));
-      }
-    }
   }
 }
 
@@ -2110,7 +2123,6 @@ function confirmRetailPosVatInvoice(payload, token) {
 }
 
 function saveRetailPosTaxRate(payload, token) {
-  var lock;
   try {
     var actor = retailPosActor_(token, true);
     if (!payload || typeof payload !== 'object') throw new Error('INVALID_REQUEST: Dữ liệu thuế không hợp lệ.');
@@ -2127,43 +2139,37 @@ function saveRetailPosTaxRate(payload, token) {
     }
     var spreadsheet = retailPosGetSpreadsheet_();
     var sheet = retailPosEnsureSheet_(spreadsheet, 'taxRates', false);
-    lock = LockService.getScriptLock();
-    lock.waitLock(10000);
-    var values = sheet.getDataRange().getValues();
-    for (var i = 1; i < values.length; i++) {
-      var row = values[i];
-      if (String(row[2] || '').trim().toUpperCase() !== sku ||
-          !['true', '1', 'yes', 'active', 'enabled'].includes(String(row[8]).trim().toLowerCase())) continue;
-      var existingFrom = retailPosNormalizeDate_(row[4]);
-      var existingTo = row[5] ? retailPosNormalizeDate_(row[5]) : '';
-      var overlaps = (!to || !existingFrom || existingFrom < to) &&
-        (!existingTo || existingTo > from);
-      if (overlaps) throw new Error('TAX_OVERLAP: Khoảng hiệu lực bị trùng với quy tắc đang hoạt động cho mã hàng này.');
-    }
-    var now = new Date();
-    var ruleId = 'TAX-' + Utilities.getUuid().replace(/-/g, '').toUpperCase();
-    sheet.appendRow([
-      RETAIL_POS_SCHEMA_VERSION_, ruleId, sku, rate, from, to, category, legalBasis,
-      true, actor.username, now
-    ]);
-    var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
-    audit.appendRow([
-      RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), now, actor.username, actor.store,
-      'POS_TAX_RATE_CREATED', 'RetailPOSTaxRate', ruleId, 'Tax rate configured for ' + sku
-    ]);
-    return retailPosResult_(true, 'OK', 'Đã thêm quy tắc thuế có hiệu lực.', { ruleId: ruleId });
+    return retailPosWithScopedLock_('RETAIL_POS_TAX_RATE', spreadsheet, sku, function() {
+      var values = sheet.getDataRange().getValues();
+      for (var i = 1; i < values.length; i++) {
+        var row = values[i];
+        if (String(row[2] || '').trim().toUpperCase() !== sku ||
+            !['true', '1', 'yes', 'active', 'enabled'].includes(String(row[8]).trim().toLowerCase())) continue;
+        var existingFrom = retailPosNormalizeDate_(row[4]);
+        var existingTo = row[5] ? retailPosNormalizeDate_(row[5]) : '';
+        var overlaps = (!to || !existingFrom || existingFrom < to) &&
+          (!existingTo || existingTo > from);
+        if (overlaps) throw new Error('TAX_OVERLAP: Khoảng hiệu lực bị trùng với quy tắc đang hoạt động cho mã hàng này.');
+      }
+      var now = new Date();
+      var ruleId = 'TAX-' + Utilities.getUuid().replace(/-/g, '').toUpperCase();
+      sheet.appendRow([
+        RETAIL_POS_SCHEMA_VERSION_, ruleId, sku, rate, from, to, category, legalBasis,
+        true, actor.username, now
+      ]);
+      var audit = retailPosEnsureSheet_(spreadsheet, 'audit', false);
+      audit.appendRow([
+        RETAIL_POS_SCHEMA_VERSION_, Utilities.getUuid(), now, actor.username, actor.store,
+        'POS_TAX_RATE_CREATED', 'RetailPOSTaxRate', ruleId, 'Tax rate configured for ' + sku
+      ]);
+      return retailPosResult_(true, 'OK', 'Đã thêm quy tắc thuế có hiệu lực.', { ruleId: ruleId });
+    });
   } catch (error) {
     if (error && error.success === false) return error;
     var raw = String(error && error.message || error);
     var code = raw.indexOf(':') > 0 ? raw.substring(0, raw.indexOf(':')) : 'TAX_CONFIG_FAILED';
     console.error('saveRetailPosTaxRate failed: ' + raw);
     return retailPosResult_(false, code, raw.indexOf(':') > 0 ? raw.substring(raw.indexOf(':') + 1).trim() : 'Không thể lưu cấu hình thuế.');
-  } finally {
-    if (lock) {
-      try { lock.releaseLock(); } catch (releaseError) {
-        console.error('Unable to release tax configuration lock: ' + String(releaseError && releaseError.message || releaseError));
-      }
-    }
   }
 }
 

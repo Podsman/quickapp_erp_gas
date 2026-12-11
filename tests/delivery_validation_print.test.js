@@ -6,7 +6,54 @@ const vm = require('node:vm');
 
 function createDeliveryTestContext() {
     const elements = new Map();
-    const calls = { toasts: [], saves: [], festiveSaves: [], previews: [], iframePrints: 0, workspaceRestores: 0, managerCloses: [] };
+    const calls = {
+        toasts: [],
+        saves: [],
+        festiveSaves: [],
+        updates: [],
+        festiveUpdates: [],
+        deletes: [],
+        festiveDeletes: [],
+        listRequests: [],
+        festiveListRequests: [],
+        detailRequests: [],
+        festiveDetailRequests: [],
+        previews: [],
+        iframePrints: 0,
+        workspaceRestores: 0,
+        managerCloses: []
+    };
+    const mockState = {
+        deliveryRows: [
+            {
+                id: 'GHN-DN00001',
+                date: '2026-12-10 09:30',
+                store: 'GHN',
+                customer: 'Khách A Hà Nội',
+                contact: '0911111111',
+                createdBy: 'Shipper 1',
+                total: '300.000 đ',
+                deposit: '50.000 đ',
+                address: '10 Tràng Tiền',
+                itemCount: 1,
+                items: [{ code: 'SKU-1', name: 'Quà Tết', unit: 'Hộp', qty: 1, price: 300000, total: 300000 }]
+            },
+            {
+                id: 'SITE-1_FESTIVE-DN00002',
+                date: '2026-12-11 14:00',
+                store: 'SITE-1_FESTIVE',
+                customer: 'Công Ty Festive B',
+                contact: '0922222222',
+                createdBy: 'Shipper 2',
+                total: '500.000 đ',
+                deposit: '0 đ',
+                address: '20 Hai Bà Trưng',
+                itemCount: 1,
+                items: [{ code: 'HAMPER-1', name: 'Hamper Gold', unit: 'Set', qty: 1, price: 500000, total: 500000 }]
+            }
+        ],
+        confirmResult: true
+    };
 
     function element(id) {
         if (!elements.has(id)) {
@@ -124,6 +171,11 @@ function createDeliveryTestContext() {
                 notifyClosed(id) {
                     calls.managerCloses.push(id);
                 }
+            },
+            confirm(msg) {
+                calls.confirms = calls.confirms || [];
+                calls.confirms.push(msg);
+                return mockState.confirmResult;
             }
         },
         google: {
@@ -149,6 +201,90 @@ function createDeliveryTestContext() {
                             calls.festiveSaves.push({ token, data });
                             if (this._success) this._success({ success: true, newId: 'DN-FESTIVE-888' });
                         },
+                        updateDeliveryNote(token, data) {
+                            calls.updates.push({ token, data });
+                            if (this._success) this._success({ success: true, newId: data.id, updated: true });
+                        },
+                        updateFestiveDeliveryNote(token, data) {
+                            calls.festiveUpdates.push({ token, data });
+                            if (this._success) this._success({ success: true, newId: data.id, updated: true });
+                        },
+                        deleteDeliveryNote(token, dnId) {
+                            calls.deletes.push({ token, dnId });
+                            mockState.deliveryRows = mockState.deliveryRows.filter(r => r.id !== dnId);
+                            if (this._success) this._success({ success: true, deletedId: dnId });
+                        },
+                        deleteFestiveDeliveryNote(token, dnId) {
+                            calls.festiveDeletes.push({ token, dnId });
+                            mockState.deliveryRows = mockState.deliveryRows.filter(r => r.id !== dnId);
+                            if (this._success) this._success({ success: true, deletedId: dnId });
+                        },
+                        getDeliveryList(token, warehouseCode) {
+                            calls.listRequests.push({ token, warehouseCode });
+                            const filtered = warehouseCode
+                                ? mockState.deliveryRows.filter(r => r.store === warehouseCode)
+                                : mockState.deliveryRows.slice();
+                            if (this._success) this._success(filtered);
+                        },
+                        getFestiveDeliveryList(token, festiveWarehouse) {
+                            calls.festiveListRequests.push({ token, festiveWarehouse });
+                            const filtered = (festiveWarehouse && festiveWarehouse !== 'ALL')
+                                ? mockState.deliveryRows.filter(r => r.store === festiveWarehouse)
+                                : mockState.deliveryRows.filter(r => String(r.store).endsWith('_FESTIVE'));
+                            if (this._success) this._success(filtered);
+                        },
+                        getDeliveryNoteDetail(dnId, token) {
+                            calls.detailRequests.push({ dnId, token });
+                            const row = mockState.deliveryRows.find(r => r.id === dnId);
+                            if (!row) {
+                                if (this._success) this._success({ success: false, message: 'Not found' });
+                                return;
+                            }
+                            if (this._success) this._success({
+                                success: true,
+                                data: {
+                                    id: row.id,
+                                    date: row.date,
+                                    customerName: row.customer,
+                                    contact: row.contact,
+                                    deliverer: row.createdBy,
+                                    address: row.address,
+                                    grandTotal: row.total,
+                                    deposit: row.deposit,
+                                    shipping: '0 đ',
+                                    discPercent: 0,
+                                    store: row.store,
+                                    payMethod: 'cash',
+                                    items: row.items
+                                }
+                            });
+                        },
+                        getFestiveDeliveryNoteDetail(token, dnId) {
+                            calls.festiveDetailRequests.push({ token, dnId });
+                            const row = mockState.deliveryRows.find(r => r.id === dnId);
+                            if (!row) {
+                                if (this._success) this._success({ success: false, message: 'Not found' });
+                                return;
+                            }
+                            if (this._success) this._success({
+                                success: true,
+                                data: {
+                                    id: row.id,
+                                    date: row.date,
+                                    customerName: row.customer,
+                                    contact: row.contact,
+                                    deliverer: row.createdBy,
+                                    address: row.address,
+                                    grandTotal: row.total,
+                                    deposit: row.deposit,
+                                    shipping: '0 đ',
+                                    discPercent: 0,
+                                    store: row.store,
+                                    payMethod: 'cash',
+                                    items: row.items
+                                }
+                            });
+                        },
                         getNextDeliveryId(token, warehouseCode) {
                             calls.previews.push({ token, warehouseCode });
                             if (this._success) this._success(`${warehouseCode}-DN00001`);
@@ -171,7 +307,7 @@ function createDeliveryTestContext() {
     assert.ok(script, 'settings script should exist');
     vm.runInContext(script[1], context);
 
-    return { context, element, calls };
+    return { context, element, calls, mockState };
 }
 
 test('Delivery Note uses viewport flex sizing without legacy grid overrides', () => {
@@ -234,6 +370,9 @@ test('processSaveDeliveryOnly: reveals Lưu & In Phiếu Giao only after valid s
     assert.equal(calls.saves[0].data.contact, '0988776655');
     assert.equal(calls.saves[0].data.address, '456 Hai Ba Trung, HCM');
     assert.equal(calls.saves[0].data.store, 'GHN');
+    assert.ok(calls.saves[0].data.idempotencyKey);
+    assert.equal(element('btnSaveDelivery').disabled, true);
+    assert.equal(element('btnSaveDelivery').style.display, 'none');
     assert.equal(printBtn.style.display, 'inline-flex');
     assert.ok(calls.toasts.some(t => t.type === 'success'));
 });
@@ -352,4 +491,133 @@ test('lookupDnTaxCode: auto-matches tax code from portal and auto-populates comp
     assert.equal(element('dnAddress').value, '175 Nguyễn Thái Học, Ba Đình, Hà Nội');
     assert.ok(element('dnTaxStatusBadge').innerText.includes('Đã khớp') || element('dnTaxStatusBadge').innerHTML.includes('Đã khớp'));
     assert.ok(calls.toasts.some(t => t.type === 'success' && t.msg.includes('SÀNH ĐIỆU')));
+});
+
+test('onDeliveryWarehouseChange re-enables save button and rotates idempotencyKey after saving', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    context.openDeliveryModal();
+    element('dnWarehouseSelect').value = 'GHN';
+    context.onDeliveryWarehouseChange();
+
+    element('dnCustName').value = 'Cong ty ABC';
+    element('dnContact').value = '0988776655';
+    element('dnAddress').value = '456 Hai Ba Trung, HCM';
+
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.saves.length, 1);
+    assert.equal(element('btnSaveDelivery').disabled, true);
+    assert.equal(element('btnSavePrintDelivery').style.display, 'inline-flex');
+    const firstKey = calls.saves[0].data.idempotencyKey;
+    assert.ok(firstKey);
+
+    element('dnWarehouseSelect').value = 'SITE-1_FESTIVE';
+    context.onDeliveryWarehouseChange();
+    assert.equal(element('btnSaveDelivery').disabled, false);
+    assert.equal(element('btnSavePrintDelivery').style.display, 'none');
+    assert.deepEqual(calls.previews[calls.previews.length - 1], {
+        token: 'mock-session-token',
+        warehouseCode: 'SITE-1_FESTIVE'
+    });
+
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.saves.length, 2);
+    assert.equal(calls.saves[1].data.store, 'SITE-1_FESTIVE');
+    assert.ok(calls.saves[1].data.idempotencyKey);
+    assert.notEqual(calls.saves[1].data.idempotencyKey, firstKey);
+});
+
+test('processPrintDelivery reuses already-saved delivery note without duplicate save RPC', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    element('dnWarehouseSelect').value = 'GHN';
+    element('dnCustName').value = 'Cong ty ABC';
+    element('dnContact').value = '0988776655';
+    element('dnAddress').value = '456 Hai Ba Trung, HCM';
+
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.saves.length, 1);
+    assert.equal(element('dnNextId').innerText, 'DN-TEST-999');
+
+    context.processPrintDelivery();
+    assert.equal(calls.saves.length, 1, 'should print the already-saved delivery note without a second save RPC');
+    const printedHtml = calls.writtenHtml || calls.popupWrittenHtml || '';
+    assert.ok(printedHtml.includes('DN-TEST-999'));
+    assert.ok(printedHtml.includes('@page { size: A4 portrait; margin: 0; }'));
+    assert.ok(printedHtml.includes('print-page-frame'));
+    assert.equal(element('deliveryModal').style.display, 'none');
+    assert.equal(calls.toasts.filter(t => t.type === 'success').length, 2);
+});
+
+test('Delivery Note overview modal supports warehouse filter, live search, create, edit, print, and delete', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    // 1. Open overview in standard mode -> fetches warehouses & all authorized delivery notes
+    context.openDeliveryNoteListView();
+    assert.equal(element('deliveryNoteListModal').style.display, 'flex');
+    assert.equal(calls.listRequests.length, 1);
+    assert.equal(calls.listRequests[0].warehouseCode, '', 'multi-warehouse query passes empty string so non-global accounts succeed');
+    assert.ok(element('dnListTableBody').innerHTML.includes('GHN-DN00001'));
+    assert.ok(element('dnListTableBody').innerHTML.includes('SITE-1_FESTIVE-DN00002'));
+    assert.equal(element('dnListKpiCount').innerText, '2');
+
+    // 2. Live search filters displayed rows cleanly
+    element('dnListSearchInput').value = 'Festive B';
+    context.filterDeliveryNoteList();
+    assert.equal(element('dnListKpiCount').innerText, '1');
+    assert.ok(!element('dnListTableBody').innerHTML.includes('GHN-DN00001'));
+    assert.ok(element('dnListTableBody').innerHTML.includes('SITE-1_FESTIVE-DN00002'));
+
+    element('dnListSearchInput').value = '';
+    context.filterDeliveryNoteList();
+    assert.equal(element('dnListKpiCount').innerText, '2');
+
+    // 3. Create from list view hides save and shows print after save, then returns & refreshes overview on close
+    element('dnListWarehouseFilter').value = 'GHN';
+    context.openCreateDeliveryNoteFromList();
+    assert.equal(element('deliveryModal').style.display, 'flex');
+    assert.equal(element('btnSaveDelivery').style.display, 'inline-flex');
+    assert.equal(element('btnSavePrintDelivery').style.display, 'none');
+
+    element('dnCustName').value = 'New Customer';
+    element('dnContact').value = '0988111222';
+    element('dnAddress').value = '100 Hue Street';
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.saves.length, 1);
+    assert.equal(element('btnSaveDelivery').style.display, 'none');
+    assert.equal(element('btnSavePrintDelivery').style.display, 'inline-flex');
+
+    context.closeDeliveryModal();
+    assert.equal(element('deliveryModal').style.display, 'none');
+    assert.equal(element('deliveryNoteListModal').style.display, 'flex');
+    assert.equal(calls.workspaceRestores, 0);
+    assert.equal(calls.listRequests.length, 2, 'overview reloads after save+close');
+
+    // 4. Edit existing note -> updates via updateDeliveryNote, hides Save, reveals Print
+    context.editDeliveryNoteFromList('GHN-DN00001');
+    assert.equal(element('deliveryModal').style.display, 'flex');
+    assert.equal(element('dnNextId').innerText, 'GHN-DN00001');
+    assert.equal(element('dnCustName').value, 'Khách A Hà Nội');
+    element('dnCustName').value = 'Khách A Đã Sửa';
+    context.processSaveDeliveryOnly();
+    assert.equal(calls.updates.length, 1);
+    assert.equal(calls.updates[0].data.id, 'GHN-DN00001');
+    assert.equal(calls.updates[0].data.customerName, 'Khách A Đã Sửa');
+    assert.equal(element('btnSaveDelivery').style.display, 'none');
+    assert.equal(element('btnSavePrintDelivery').style.display, 'inline-flex');
+    context.closeDeliveryModal();
+
+    // 5. Direct Print & Delete from overview
+    context.printDeliveryNoteFromList('GHN-DN00001');
+    const printedHtml = calls.writtenHtml || calls.popupWrittenHtml || '';
+    assert.ok(printedHtml.includes('GHN-DN00001'));
+
+    context.deleteDeliveryNoteFromList('GHN-DN00001');
+    assert.equal(calls.deletes.length, 1);
+    assert.equal(calls.deletes[0].dnId, 'GHN-DN00001');
+    assert.ok(!element('dnListTableBody').innerHTML.includes('GHN-DN00001'));
+
+    // 6. Close overview
+    context.closeDeliveryNoteListView();
+    assert.equal(element('deliveryNoteListModal').style.display, 'none');
 });

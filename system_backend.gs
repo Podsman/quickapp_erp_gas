@@ -778,8 +778,25 @@ function systemGetBackups(token) {
   return { success: true, data: list };
 }
 
+function systemWithScopedLock_(scope, spreadsheet, callback) {
+  if (typeof quickappWithScopedLock_ === 'function') {
+    return quickappWithScopedLock_(scope, { spreadsheet: spreadsheet, timeoutMs: 10000 }, callback);
+  }
+  var lock = null;
+  var acquired = false;
+  try {
+    if (typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+      acquired = true;
+    }
+    return callback();
+  } finally {
+    if (acquired && lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
 function systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceDate, token, vendorTaxId) {
-  let lock;
   try {
     purchaseRequireActor_(token, ['admin', 'superadmin', 'accounting', 'accountant', 'manager']);
     const normalizedStatus = String(status || '').trim().toUpperCase();
@@ -789,303 +806,289 @@ function systemSavePurchaseInvoiceProviderStatus(invoiceNumber, status, invoiceD
     if (!number || !fixedStatuses.includes(normalizedStatus)) {
       return { success: false, code: 'INVALID_PROVIDER_STATUS', message: 'Số hóa đơn và trạng thái phát hành hợp lệ là bắt buộc.' };
     }
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
     const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName('PurchaseOrders');
-    if (!sheet || sheet.getLastRow() < 2) {
-      return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet PurchaseOrders.' };
-    }
-    const rows = sheet.getDataRange().getValues();
-    const headers = systemGoLiveHeaderMap_(rows[0].map(function(header) { return String(header || '').trim(); }));
-    const numberIdx = headers.InvoiceNumber;
-    const statusIdx = headers.InvoiceProviderStatus;
-    const dateIdx = headers.InvoiceDate;
-    const taxIdx = headers.VendorTaxId;
-    if (numberIdx === undefined || statusIdx === undefined) {
-      return { success: false, code: 'HEADER_MISMATCH', message: 'Thiếu cột InvoiceNumber hoặc InvoiceProviderStatus.' };
-    }
-    const matched = [];
-    for (let i = 1; i < rows.length; i++) {
-      if (String(rows[i][numberIdx] || '').trim() !== number) continue;
-      const rowTaxId = taxIdx !== undefined ? String(rows[i][taxIdx] || '').trim() : '';
-      if (taxFilter && rowTaxId !== taxFilter) continue;
-      matched.push({ rowIndex: i + 1, taxId: rowTaxId });
-    }
-    if (!matched.length) {
-      return { success: false, code: 'INVOICE_NOT_FOUND', message: 'Không tìm thấy hóa đơn mua vào: ' + number };
-    }
-    if (!taxFilter) {
-      const distinctTaxIds = matched.map(function(item) { return item.taxId; })
-        .filter(Boolean)
-        .filter(function(val, idx, arr) { return arr.indexOf(val) === idx; });
-      if (distinctTaxIds.length > 1) {
-        return {
-          success: false,
-          code: 'AMBIGUOUS_INVOICE',
-          message: 'Số hóa đơn ' + number + ' trùng giữa nhiều MST nhà cung cấp. Vui lòng nhập MST nhà cung cấp.',
-          data: { invoiceNumber: number, vendorTaxIds: distinctTaxIds }
-        };
+    return systemWithScopedLock_('SYSTEM_PURCHASE_INVOICE_STATUS', ss, function() {
+      const sheet = ss.getSheetByName('PurchaseOrders');
+      if (!sheet || sheet.getLastRow() < 2) {
+        return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet PurchaseOrders.' };
       }
-    }
-    const parsedDate = invoiceDate ? new Date(invoiceDate) : null;
-    const hasValidDate = !!(parsedDate && !isNaN(parsedDate.getTime()));
-    matched.forEach(function(item) {
-      sheet.getRange(item.rowIndex, statusIdx + 1).setValue(normalizedStatus);
-      if (hasValidDate && dateIdx !== undefined) {
-        sheet.getRange(item.rowIndex, dateIdx + 1).setValue(parsedDate);
+      const rows = sheet.getDataRange().getValues();
+      const headers = systemGoLiveHeaderMap_(rows[0].map(function(header) { return String(header || '').trim(); }));
+      const numberIdx = headers.InvoiceNumber;
+      const statusIdx = headers.InvoiceProviderStatus;
+      const dateIdx = headers.InvoiceDate;
+      const taxIdx = headers.VendorTaxId;
+      if (numberIdx === undefined || statusIdx === undefined) {
+        return { success: false, code: 'HEADER_MISMATCH', message: 'Thiếu cột InvoiceNumber hoặc InvoiceProviderStatus.' };
       }
+      const matched = [];
+      for (let i = 1; i < rows.length; i++) {
+        if (String(rows[i][numberIdx] || '').trim() !== number) continue;
+        const rowTaxId = taxIdx !== undefined ? String(rows[i][taxIdx] || '').trim() : '';
+        if (taxFilter && rowTaxId !== taxFilter) continue;
+        matched.push({ rowIndex: i + 1, taxId: rowTaxId });
+      }
+      if (!matched.length) {
+        return { success: false, code: 'INVOICE_NOT_FOUND', message: 'Không tìm thấy hóa đơn mua vào: ' + number };
+      }
+      if (!taxFilter) {
+        const distinctTaxIds = matched.map(function(item) { return item.taxId; })
+          .filter(Boolean)
+          .filter(function(val, idx, arr) { return arr.indexOf(val) === idx; });
+        if (distinctTaxIds.length > 1) {
+          return {
+            success: false,
+            code: 'AMBIGUOUS_INVOICE',
+            message: 'Số hóa đơn ' + number + ' trùng giữa nhiều MST nhà cung cấp. Vui lòng nhập MST nhà cung cấp.',
+            data: { invoiceNumber: number, vendorTaxIds: distinctTaxIds }
+          };
+        }
+      }
+      const parsedDate = invoiceDate ? new Date(invoiceDate) : null;
+      const hasValidDate = !!(parsedDate && !isNaN(parsedDate.getTime()));
+      matched.forEach(function(item) {
+        sheet.getRange(item.rowIndex, statusIdx + 1).setValue(normalizedStatus);
+        if (hasValidDate && dateIdx !== undefined) {
+          sheet.getRange(item.rowIndex, dateIdx + 1).setValue(parsedDate);
+        }
+      });
+      return {
+        success: true,
+        code: 'OK',
+        message: 'Đã cập nhật trạng thái hóa đơn mua vào.',
+        data: { invoiceNumber: number, status: normalizedStatus, vendorTaxId: taxFilter, updated: matched.length }
+      };
     });
-    return {
-      success: true,
-      code: 'OK',
-      message: 'Đã cập nhật trạng thái hóa đơn mua vào.',
-      data: { invoiceNumber: number, status: normalizedStatus, vendorTaxId: taxFilter, updated: matched.length }
-    };
   } catch (error) {
     if (error && error.success === false) return error;
     return { success: false, code: 'PURCHASE_INVOICE_STATUS_ERROR', message: String(error && error.message || error) };
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
   }
 }
 
 function systemMigrateLegacyVatInvoices(token) {
-  let lock;
   try {
     purchaseRequireActor_(token, ['admin', 'superadmin']);
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
     const ss = getPurchaseSpreadsheet_();
-    if (!systemHasRecentBackup_(ss)) {
-      return {
-        success: false,
-        code: 'BACKUP_REQUIRED',
-        message: 'Cần tạo backup thành công trong vòng 24 giờ trước khi migrate VatInvoices.'
+    return systemWithScopedLock_('SYSTEM_VAT_MIGRATION', ss, function() {
+      if (!systemHasRecentBackup_(ss)) {
+        return {
+          success: false,
+          code: 'BACKUP_REQUIRED',
+          message: 'Cần tạo backup thành công trong vòng 24 giờ trước khi migrate VatInvoices.'
+        };
+      }
+      const sheet = ss.getSheetByName('VatInvoices');
+      if (!sheet) {
+        return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet VatInvoices.' };
+      }
+      if (sheet.getLastRow() < 1) {
+        return { success: false, code: 'UNKNOWN_SCHEMA', message: 'VatInvoices chưa có hàng tiêu đề.', data: { headers: [] } };
+      }
+      const vatDef = typeof ERP_SCHEMAS_REGISTRY_ !== 'undefined' ? ERP_SCHEMAS_REGISTRY_.VatInvoices : null;
+      if (!vatDef) {
+        return { success: false, code: 'REGISTRY_MISSING', message: 'Thiếu cấu hình schema VatInvoices.' };
+      }
+      const rows = sheet.getDataRange().getValues();
+      const actualHeaders = rows[0].map(function(h) { return String(h || '').trim(); });
+      if (typeof systemCompareSchemaHeaders_ === 'function' && systemCompareSchemaHeaders_(vatDef, actualHeaders).ok) {
+        return {
+          success: true,
+          code: 'OK',
+          noop: true,
+          message: 'VatInvoices đã đúng schema chuẩn, không cần migrate.',
+          data: { noop: true, migratedRows: 0 }
+        };
+      }
+      const isLegacy = (actualHeaders.indexOf('InvoiceNumber') >= 0 || actualHeaders.indexOf('IssueDate') >= 0) &&
+        actualHeaders.indexOf('InvoiceNo') < 0;
+      if (!isLegacy) {
+        return {
+          success: false,
+          code: 'UNKNOWN_SCHEMA',
+          message: 'Cấu trúc VatInvoices không khớp schema legacy để migrate tự động.',
+          data: { headers: actualHeaders }
+        };
+      }
+
+      const now = new Date();
+      const tz = (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : 'UTC'));
+      const stamp = Utilities.formatDate(now, tz, 'yyyyMMddHHmm');
+      let legacySheetName = 'VatInvoices_Legacy_' + stamp;
+      let suffix = 1;
+      while (ss.getSheetByName(legacySheetName)) {
+        legacySheetName = 'VatInvoices_Legacy_' + stamp + '_' + suffix;
+        suffix++;
+      }
+      sheet.setName(legacySheetName);
+
+      const newSheet = ss.insertSheet('VatInvoices');
+      const targetHeaders = vatDef.headers.slice();
+      newSheet.getRange(1, 1, 1, targetHeaders.length).setValues([targetHeaders]);
+      if (typeof newSheet.setFrozenRows === 'function') newSheet.setFrozenRows(1);
+
+      const legacyMap = systemGoLiveHeaderMap_(actualHeaders);
+      const pick = function(row, col) {
+        const idx = legacyMap[col];
+        return idx !== undefined ? row[idx] : '';
       };
-    }
-    const sheet = ss.getSheetByName('VatInvoices');
-    if (!sheet) {
-      return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet VatInvoices.' };
-    }
-    if (sheet.getLastRow() < 1) {
-      return { success: false, code: 'UNKNOWN_SCHEMA', message: 'VatInvoices chưa có hàng tiêu đề.', data: { headers: [] } };
-    }
-    const vatDef = typeof ERP_SCHEMAS_REGISTRY_ !== 'undefined' ? ERP_SCHEMAS_REGISTRY_.VatInvoices : null;
-    if (!vatDef) {
-      return { success: false, code: 'REGISTRY_MISSING', message: 'Thiếu cấu hình schema VatInvoices.' };
-    }
-    const rows = sheet.getDataRange().getValues();
-    const actualHeaders = rows[0].map(function(h) { return String(h || '').trim(); });
-    if (typeof systemCompareSchemaHeaders_ === 'function' && systemCompareSchemaHeaders_(vatDef, actualHeaders).ok) {
+      const consumedHeaders = [
+        'InvoiceNumber', 'InvoiceSeries', 'IssueDate', 'OrderId', 'OrderType',
+        'CustomerName', 'CustomerTaxId', 'Address', 'Email', 'Phone',
+        'Subtotal', 'VatAmount', 'GrandTotal', 'Status', 'ProviderStatus',
+        'InvoiceId', 'CreatedBy', 'CreatedAt'
+      ];
+      const unmappedLegacyHeaders = actualHeaders.filter(function(header) {
+        return header && consumedHeaders.indexOf(header) < 0;
+      });
+
+      const migratedData = [];
+      const reviewRows = [];
+      for (let i = 1; i < rows.length; i++) {
+        const row = rows[i];
+        const hasAnyValue = row.some(function(cell) { return String(cell === undefined || cell === null ? '' : cell).trim() !== ''; });
+        if (!hasAnyValue) continue;
+        const invoiceNo = pick(row, 'InvoiceNumber');
+        const taxCode = String(pick(row, 'CustomerTaxId') || '').trim();
+        const customerName = pick(row, 'CustomerName');
+        const subtotalRaw = pick(row, 'Subtotal');
+        const vatAmountRaw = pick(row, 'VatAmount');
+        const subtotalNum = Number(subtotalRaw);
+        const vatAmountNum = Number(vatAmountRaw);
+        let taxRate = '';
+        if (isFinite(subtotalNum) && subtotalNum > 0 && isFinite(vatAmountNum)) {
+          const computedRate = Math.round((vatAmountNum / subtotalNum) * 100 * 100) / 100;
+          if ([0, 5, 8, 10].includes(computedRate)) {
+            taxRate = computedRate;
+          } else {
+            reviewRows.push(String(invoiceNo || ('row-' + (i + 1))));
+          }
+        }
+        migratedData.push([
+          invoiceNo,
+          pick(row, 'InvoiceSeries'),
+          pick(row, 'IssueDate'),
+          pick(row, 'OrderId'),
+          pick(row, 'OrderType'),
+          taxCode ? 'COMPANY' : 'INDIVIDUAL',
+          customerName,
+          taxCode ? customerName : '',
+          taxCode,
+          pick(row, 'Address'),
+          pick(row, 'Email'),
+          pick(row, 'Phone'),
+          subtotalRaw,
+          taxRate,
+          vatAmountRaw,
+          pick(row, 'GrandTotal'),
+          pick(row, 'Status'),
+          pick(row, 'ProviderStatus'),
+          '',
+          pick(row, 'InvoiceId'),
+          '',
+          String(pick(row, 'CreatedBy') || '').trim() || 'LEGACY_MIGRATION',
+          pick(row, 'CreatedAt')
+        ]);
+      }
+      if (migratedData.length > 0) {
+        newSheet.getRange(2, 1, migratedData.length, targetHeaders.length).setValues(migratedData);
+      }
       return {
         success: true,
         code: 'OK',
-        noop: true,
-        message: 'VatInvoices đã đúng schema chuẩn, không cần migrate.',
-        data: { noop: true, migratedRows: 0 }
-      };
-    }
-    const isLegacy = (actualHeaders.indexOf('InvoiceNumber') >= 0 || actualHeaders.indexOf('IssueDate') >= 0) &&
-      actualHeaders.indexOf('InvoiceNo') < 0;
-    if (!isLegacy) {
-      return {
-        success: false,
-        code: 'UNKNOWN_SCHEMA',
-        message: 'Cấu trúc VatInvoices không khớp schema legacy để migrate tự động.',
-        data: { headers: actualHeaders }
-      };
-    }
-
-    const now = new Date();
-    const tz = (typeof getSystemTimeZone_ === 'function' ? getSystemTimeZone_() : ((typeof Session !== 'undefined' && Session.getScriptTimeZone) ? Session.getScriptTimeZone() : 'UTC'));
-    const stamp = Utilities.formatDate(now, tz, 'yyyyMMddHHmm');
-    let legacySheetName = 'VatInvoices_Legacy_' + stamp;
-    let suffix = 1;
-    while (ss.getSheetByName(legacySheetName)) {
-      legacySheetName = 'VatInvoices_Legacy_' + stamp + '_' + suffix;
-      suffix++;
-    }
-    sheet.setName(legacySheetName);
-
-    const newSheet = ss.insertSheet('VatInvoices');
-    const targetHeaders = vatDef.headers.slice();
-    newSheet.getRange(1, 1, 1, targetHeaders.length).setValues([targetHeaders]);
-    if (typeof newSheet.setFrozenRows === 'function') newSheet.setFrozenRows(1);
-
-    const legacyMap = systemGoLiveHeaderMap_(actualHeaders);
-    const pick = function(row, col) {
-      const idx = legacyMap[col];
-      return idx !== undefined ? row[idx] : '';
-    };
-    const consumedHeaders = [
-      'InvoiceNumber', 'InvoiceSeries', 'IssueDate', 'OrderId', 'OrderType',
-      'CustomerName', 'CustomerTaxId', 'Address', 'Email', 'Phone',
-      'Subtotal', 'VatAmount', 'GrandTotal', 'Status', 'ProviderStatus',
-      'InvoiceId', 'CreatedBy', 'CreatedAt'
-    ];
-    const unmappedLegacyHeaders = actualHeaders.filter(function(header) {
-      return header && consumedHeaders.indexOf(header) < 0;
-    });
-
-    const migratedData = [];
-    const reviewRows = [];
-    for (let i = 1; i < rows.length; i++) {
-      const row = rows[i];
-      const hasAnyValue = row.some(function(cell) { return String(cell === undefined || cell === null ? '' : cell).trim() !== ''; });
-      if (!hasAnyValue) continue;
-      const invoiceNo = pick(row, 'InvoiceNumber');
-      const taxCode = String(pick(row, 'CustomerTaxId') || '').trim();
-      const customerName = pick(row, 'CustomerName');
-      const subtotalRaw = pick(row, 'Subtotal');
-      const vatAmountRaw = pick(row, 'VatAmount');
-      const subtotalNum = Number(subtotalRaw);
-      const vatAmountNum = Number(vatAmountRaw);
-      let taxRate = '';
-      if (isFinite(subtotalNum) && subtotalNum > 0 && isFinite(vatAmountNum)) {
-        const computedRate = Math.round((vatAmountNum / subtotalNum) * 100 * 100) / 100;
-        if ([0, 5, 8, 10].includes(computedRate)) {
-          taxRate = computedRate;
-        } else {
-          reviewRows.push(String(invoiceNo || ('row-' + (i + 1))));
+        message: 'Đã migrate ' + migratedData.length + ' hóa đơn sang cấu trúc VatInvoices chuẩn.',
+        data: {
+          migratedRows: migratedData.length,
+          legacySheetName: legacySheetName,
+          reviewRows: reviewRows.slice(0, 50),
+          unmappedLegacyHeaders: unmappedLegacyHeaders
         }
-      }
-      migratedData.push([
-        invoiceNo,
-        pick(row, 'InvoiceSeries'),
-        pick(row, 'IssueDate'),
-        pick(row, 'OrderId'),
-        pick(row, 'OrderType'),
-        taxCode ? 'COMPANY' : 'INDIVIDUAL',
-        customerName,
-        taxCode ? customerName : '',
-        taxCode,
-        pick(row, 'Address'),
-        pick(row, 'Email'),
-        pick(row, 'Phone'),
-        subtotalRaw,
-        taxRate,
-        vatAmountRaw,
-        pick(row, 'GrandTotal'),
-        pick(row, 'Status'),
-        pick(row, 'ProviderStatus'),
-        '',
-        pick(row, 'InvoiceId'),
-        '',
-        String(pick(row, 'CreatedBy') || '').trim() || 'LEGACY_MIGRATION',
-        pick(row, 'CreatedAt')
-      ]);
-    }
-    if (migratedData.length > 0) {
-      newSheet.getRange(2, 1, migratedData.length, targetHeaders.length).setValues(migratedData);
-    }
-    return {
-      success: true,
-      code: 'OK',
-      message: 'Đã migrate ' + migratedData.length + ' hóa đơn sang cấu trúc VatInvoices chuẩn.',
-      data: {
-        migratedRows: migratedData.length,
-        legacySheetName: legacySheetName,
-        reviewRows: reviewRows.slice(0, 50),
-        unmappedLegacyHeaders: unmappedLegacyHeaders
-      }
-    };
+      };
+    });
   } catch (error) {
     if (error && error.success === false) return error;
     return { success: false, code: 'VAT_MIGRATION_ERROR', message: String(error && error.message || error) };
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
   }
 }
 
 function systemRepairPurchaseOrderColumns(token) {
-  let lock;
   try {
     purchaseRequireActor_(token, ['admin', 'superadmin']);
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
     const ss = getPurchaseSpreadsheet_();
-    if (!systemHasRecentBackup_(ss)) {
-      return {
-        success: false,
-        code: 'BACKUP_REQUIRED',
-        message: 'Cần tạo backup thành công trong vòng 24 giờ trước khi bổ sung cột PurchaseOrders.'
-      };
-    }
-    const sheet = ss.getSheetByName('PurchaseOrders');
-    if (!sheet || sheet.getLastRow() < 1) {
-      return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet PurchaseOrders hoặc chưa có tiêu đề.' };
-    }
-    if (typeof PURCHASE_SHEETS_ === 'undefined' || !PURCHASE_SHEETS_.orders) {
-      return { success: false, code: 'REGISTRY_MISSING', message: 'Không tìm thấy định nghĩa PURCHASE_SHEETS_.orders.' };
-    }
-    const expected = PURCHASE_SHEETS_.orders.headers.slice();
-    const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
-      .map(function(h) { return String(h || '').trim(); });
-    const extraHeaders = actual.filter(function(h) { return h && expected.indexOf(h) < 0; });
-    const duplicateHeaders = actual.filter(function(h, idx) { return h && actual.indexOf(h) !== idx; })
-      .filter(function(h, idx, all) { return all.indexOf(h) === idx; });
-    if (extraHeaders.length || duplicateHeaders.length) {
-      return {
-        success: false,
-        code: 'HEADER_CONFLICT',
-        message: 'PurchaseOrders có cột lạ hoặc tiêu đề trùng.',
-        data: { extraHeaders: extraHeaders, duplicateHeaders: duplicateHeaders }
-      };
-    }
-
-    const insertedHeaders = [];
-    for (let i = 0; i < expected.length; i++) {
-      if (actual[i] === expected[i]) continue;
-      const existingPos = actual.indexOf(expected[i]);
-      if (existingPos >= 0) {
+    return systemWithScopedLock_('SYSTEM_PO_REPAIR', ss, function() {
+      if (!systemHasRecentBackup_(ss)) {
         return {
           success: false,
-          code: 'ORDER_CONFLICT',
-          message: 'Cột ' + expected[i] + ' nằm sai thứ tự tại vị trí ' + (existingPos + 1) + '.',
-          data: { header: expected[i], expectedIndex: i, actualIndex: existingPos }
+          code: 'BACKUP_REQUIRED',
+          message: 'Cần tạo backup thành công trong vòng 24 giờ trước khi bổ sung cột PurchaseOrders.'
         };
       }
-      if (i + 1 <= sheet.getLastColumn()) {
-        sheet.insertColumnBefore(i + 1);
+      const sheet = ss.getSheetByName('PurchaseOrders');
+      if (!sheet || sheet.getLastRow() < 1) {
+        return { success: false, code: 'SOURCE_MISSING', message: 'Không tìm thấy sheet PurchaseOrders hoặc chưa có tiêu đề.' };
       }
-      sheet.getRange(1, i + 1).setValue(expected[i]);
-      actual.splice(i, 0, expected[i]);
-      insertedHeaders.push(expected[i]);
-    }
+      if (typeof PURCHASE_SHEETS_ === 'undefined' || !PURCHASE_SHEETS_.orders) {
+        return { success: false, code: 'REGISTRY_MISSING', message: 'Không tìm thấy định nghĩa PURCHASE_SHEETS_.orders.' };
+      }
+      const expected = PURCHASE_SHEETS_.orders.headers.slice();
+      const actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+        .map(function(h) { return String(h || '').trim(); });
+      const extraHeaders = actual.filter(function(h) { return h && expected.indexOf(h) < 0; });
+      const duplicateHeaders = actual.filter(function(h, idx) { return h && actual.indexOf(h) !== idx; })
+        .filter(function(h, idx, all) { return all.indexOf(h) === idx; });
+      if (extraHeaders.length || duplicateHeaders.length) {
+        return {
+          success: false,
+          code: 'HEADER_CONFLICT',
+          message: 'PurchaseOrders có cột lạ hoặc tiêu đề trùng.',
+          data: { extraHeaders: extraHeaders, duplicateHeaders: duplicateHeaders }
+        };
+      }
 
-    const verified = sheet.getRange(1, 1, 1, expected.length).getValues()[0]
-      .map(function(h) { return String(h || '').trim(); });
-    const matchesExactly = verified.length === expected.length && expected.every(function(h, idx) {
-      return verified[idx] === h;
-    });
-    if (!matchesExactly) {
+      const insertedHeaders = [];
+      for (let i = 0; i < expected.length; i++) {
+        if (actual[i] === expected[i]) continue;
+        const existingPos = actual.indexOf(expected[i]);
+        if (existingPos >= 0) {
+          return {
+            success: false,
+            code: 'ORDER_CONFLICT',
+            message: 'Cột ' + expected[i] + ' nằm sai thứ tự tại vị trí ' + (existingPos + 1) + '.',
+            data: { header: expected[i], expectedIndex: i, actualIndex: existingPos }
+          };
+        }
+        if (i + 1 <= sheet.getLastColumn()) {
+          sheet.insertColumnBefore(i + 1);
+        }
+        sheet.getRange(1, i + 1).setValue(expected[i]);
+        actual.splice(i, 0, expected[i]);
+        insertedHeaders.push(expected[i]);
+      }
+
+      const verified = sheet.getRange(1, 1, 1, expected.length).getValues()[0]
+        .map(function(h) { return String(h || '').trim(); });
+      const matchesExactly = verified.length === expected.length && expected.every(function(h, idx) {
+        return verified[idx] === h;
+      });
+      if (!matchesExactly) {
+        return {
+          success: false,
+          code: 'REPAIR_VERIFY_FAILED',
+          message: 'Không thể xác nhận header PurchaseOrders khớp schema sau khi chèn cột.',
+          data: { insertedHeaders: insertedHeaders, verifiedHeaders: verified }
+        };
+      }
       return {
-        success: false,
-        code: 'REPAIR_VERIFY_FAILED',
-        message: 'Không thể xác nhận header PurchaseOrders khớp schema sau khi chèn cột.',
-        data: { insertedHeaders: insertedHeaders, verifiedHeaders: verified }
+        success: true,
+        code: 'OK',
+        message: insertedHeaders.length
+          ? 'Đã bổ sung ' + insertedHeaders.length + ' cột vào PurchaseOrders.'
+          : 'PurchaseOrders đã khớp đầy đủ cột chuẩn.',
+        data: { insertedHeaders: insertedHeaders }
       };
-    }
-    return {
-      success: true,
-      code: 'OK',
-      message: insertedHeaders.length
-        ? 'Đã bổ sung ' + insertedHeaders.length + ' cột vào PurchaseOrders.'
-        : 'PurchaseOrders đã khớp đầy đủ cột chuẩn.',
-      data: { insertedHeaders: insertedHeaders }
-    };
+    });
   } catch (error) {
     if (error && error.success === false) return error;
     return { success: false, code: 'PURCHASE_REPAIR_ERROR', message: String(error && error.message || error) };
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
   }
 }
 

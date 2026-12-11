@@ -2844,17 +2844,35 @@ function taxCurrencyRowsForCountry_(sheet, country) {
   return records;
 }
 
+function taxWithScopedLock_(scope, ss, subKey, timeoutMs, ttlSeconds, callback) {
+  if (typeof quickappWithScopedLock_ === 'function') {
+    return quickappWithScopedLock_(scope, {
+      spreadsheet: ss,
+      subKey: subKey,
+      timeoutMs: timeoutMs || 10000,
+      ttlSeconds: ttlSeconds || 45
+    }, callback);
+  }
+  let lock = null;
+  let acquired = false;
+  try {
+    if (typeof LockService !== 'undefined' && LockService && typeof LockService.getScriptLock === 'function') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(timeoutMs || 10000);
+      acquired = true;
+    }
+    return callback();
+  } finally {
+    if (acquired && lock) try { lock.releaseLock(); } catch (releaseError) {}
+  }
+}
+
 function taxEnsureCountryFunctionalCurrency_(ss, country) {
   const config = typeof getSystemConfig === 'function' ? (getSystemConfig() || {}) : {};
   const currencyCode = taxResolveFunctionalCurrency_(country, config);
   const defaultRecord = taxBuildFunctionalCurrencyRecord_(country, 'Location Defaults', new Date(), currencyCode);
   if (!defaultRecord) return [];
-  let lock;
-  try {
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
+  return taxWithScopedLock_('TAX_CURRENCY_CATALOG', ss, country, 10000, 45, function() {
     const sheet = taxEnsureCurrencyCatalogSheet_(ss);
     let records = taxCurrencyRowsForCountry_(sheet, country);
     if (!records.length) {
@@ -2862,9 +2880,7 @@ function taxEnsureCountryFunctionalCurrency_(ss, country) {
       records = taxCurrencyRowsForCountry_(sheet, country);
     }
     return records;
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
-  }
+  });
 }
 
 function taxCurrencyRecordToRow_(record, headers) {
@@ -3824,16 +3840,9 @@ function taxGetCurrencyCatalog(token, options) {
 }
 
 function taxRunCurrencySync_(ss, country, source, actorName) {
-  let lock;
-  try {
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(15000);
-    }
+  return taxWithScopedLock_('TAX_CURRENCY_CATALOG', ss, country, 15000, 60, function() {
     return taxSyncCurrencyRates_(ss, country, source, actorName);
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
-  }
+  });
 }
 
 function taxSyncCurrencyRates(payload, token) {
@@ -3857,7 +3866,6 @@ function taxSyncCurrencyRates(payload, token) {
 }
 
 function taxSaveCurrencyRow(payload, token) {
-  let lock;
   try {
     const actor = purchaseRequireActor_(token, TAX_ROLES_);
     const ss = getPurchaseSpreadsheet_();
@@ -3870,84 +3878,80 @@ function taxSaveCurrencyRow(payload, token) {
         !isFinite(exchangeRate) || exchangeRate <= 0) {
       throw new Error('INVALID_CURRENCY: Mã ISO 4217 ba ký tự, tên và tỷ giá dương là bắt buộc.');
     }
-    if (typeof LockService !== 'undefined') {
-      lock = LockService.getScriptLock();
-      lock.waitLock(10000);
-    }
-    const sheet = taxEnsureCurrencyCatalogSheet_(ss);
-    const records = taxCurrencyRowsForCountry_(sheet, country);
-    const matches = records.filter(function(item) { return item.currencyCode === currencyCode; });
-    if (matches.length > 1) throw new Error('DUPLICATE_CURRENCY: Duplicate country/currency rows must be resolved first.');
-    const existing = matches[0] || {};
-    if (existing.isFunctional && !isFunctional) {
-      throw new Error('FUNCTIONAL_CURRENCY_REQUIRED: The active functional currency cannot be disabled.');
-    }
-    const now = new Date();
-    const currentFunctional = records.find(function(item) { return item.isFunctional; });
-    const isSwitchingFunctional = isFunctional && currentFunctional &&
-      currentFunctional.currencyCode !== currencyCode;
-    const previousBaseRate = Number(existing.exchangeRate || exchangeRate);
-    if (isSwitchingFunctional && !(previousBaseRate > 0)) {
-      throw new Error('FUNCTIONAL_CURRENCY_RATE_REQUIRED: Sync rates before selecting this functional currency.');
-    }
-    const nextRecords = records.map(function(item) {
-      const record = Object.assign({}, item);
-      if (isFunctional) {
-        record.isFunctional = item.currencyCode === currencyCode;
-        if (isSwitchingFunctional && Number(item.exchangeRate) > 0) {
-          record.exchangeRate = item.currencyCode === currencyCode
-            ? 1
-            : Number(item.exchangeRate) / previousBaseRate;
-          record.rateSource = 'REBASED';
-          record.updatedBy = actor.username || actor.email || 'Admin';
-          record.updatedAt = now;
+    return taxWithScopedLock_('TAX_CURRENCY_CATALOG', ss, country, 10000, 45, function() {
+      const sheet = taxEnsureCurrencyCatalogSheet_(ss);
+      const records = taxCurrencyRowsForCountry_(sheet, country);
+      const matches = records.filter(function(item) { return item.currencyCode === currencyCode; });
+      if (matches.length > 1) throw new Error('DUPLICATE_CURRENCY: Duplicate country/currency rows must be resolved first.');
+      const existing = matches[0] || {};
+      if (existing.isFunctional && !isFunctional) {
+        throw new Error('FUNCTIONAL_CURRENCY_REQUIRED: The active functional currency cannot be disabled.');
+      }
+      const now = new Date();
+      const currentFunctional = records.find(function(item) { return item.isFunctional; });
+      const isSwitchingFunctional = isFunctional && currentFunctional &&
+        currentFunctional.currencyCode !== currencyCode;
+      const previousBaseRate = Number(existing.exchangeRate || exchangeRate);
+      if (isSwitchingFunctional && !(previousBaseRate > 0)) {
+        throw new Error('FUNCTIONAL_CURRENCY_RATE_REQUIRED: Sync rates before selecting this functional currency.');
+      }
+      const nextRecords = records.map(function(item) {
+        const record = Object.assign({}, item);
+        if (isFunctional) {
+          record.isFunctional = item.currencyCode === currencyCode;
+          if (isSwitchingFunctional && Number(item.exchangeRate) > 0) {
+            record.exchangeRate = item.currencyCode === currencyCode
+              ? 1
+              : Number(item.exchangeRate) / previousBaseRate;
+            record.rateSource = 'REBASED';
+            record.updatedBy = actor.username || actor.email || 'Admin';
+            record.updatedAt = now;
+          }
+        }
+        return record;
+      });
+      const next = {
+        country: country,
+        currencyCode: currencyCode,
+        currencyName: currencyName,
+        exchangeRate: isFunctional ? 1 : exchangeRate,
+        isFunctional: isFunctional,
+        status: isFunctional ? 'Đang sử dụng' : String(payload.status || 'Đang sử dụng').trim(),
+        updatedBy: actor.username || actor.email || 'Admin',
+        updatedAt: now,
+        currencySymbol: String(payload.currencySymbol || existing.currencySymbol || taxCurrencySymbol_(currencyCode)).trim(),
+        decimalDigits: payload.decimalDigits !== undefined && payload.decimalDigits !== ''
+          ? Number(payload.decimalDigits)
+          : (existing.decimalDigits === '' || existing.decimalDigits === undefined
+            ? taxCurrencyDecimalDigits_(currencyCode)
+            : existing.decimalDigits),
+        rateDate: isFunctional ? '' : String(payload.rateDate || now.toISOString().slice(0, 10)),
+        rateSource: isFunctional ? 'FUNCTIONAL_CURRENCY' : 'MANUAL',
+        rateFetchedAt: isFunctional ? (existing.rateFetchedAt || '') : now
+      };
+      if (!Number.isInteger(next.decimalDigits) || next.decimalDigits < 0 || next.decimalDigits > 4) {
+        throw new Error('INVALID_CURRENCY: Decimal digits must be between 0 and 4.');
+      }
+      const existingIndex = nextRecords.findIndex(function(item) { return item.currencyCode === currencyCode; });
+      if (existingIndex >= 0) nextRecords[existingIndex] = next;
+      else nextRecords.push(next);
+      taxReplaceCurrencyCountryRows_(sheet, country, nextRecords);
+      if (isFunctional && typeof saveSystemConfig === 'function') {
+        const configResult = saveSystemConfig({
+          country: country,
+          functionalCurrency: currencyCode
+        }, token);
+        if (!configResult || !configResult.success) {
+          taxReplaceCurrencyCountryRows_(sheet, country, records);
+          throw new Error(configResult && (configResult.message || configResult.error) ||
+            'FUNCTIONAL_CURRENCY_CONFIG_ERROR: Could not persist the company functional currency.');
         }
       }
-      return record;
+      return { success: true, message: 'Đã lưu loại tiền ' + currencyCode + '.', currencyCode: currencyCode, country: country };
     });
-    const next = {
-      country: country,
-      currencyCode: currencyCode,
-      currencyName: currencyName,
-      exchangeRate: isFunctional ? 1 : exchangeRate,
-      isFunctional: isFunctional,
-      status: isFunctional ? 'Đang sử dụng' : String(payload.status || 'Đang sử dụng').trim(),
-      updatedBy: actor.username || actor.email || 'Admin',
-      updatedAt: now,
-      currencySymbol: String(payload.currencySymbol || existing.currencySymbol || taxCurrencySymbol_(currencyCode)).trim(),
-      decimalDigits: payload.decimalDigits !== undefined && payload.decimalDigits !== ''
-        ? Number(payload.decimalDigits)
-        : (existing.decimalDigits === '' || existing.decimalDigits === undefined
-          ? taxCurrencyDecimalDigits_(currencyCode)
-          : existing.decimalDigits),
-      rateDate: isFunctional ? '' : String(payload.rateDate || now.toISOString().slice(0, 10)),
-      rateSource: isFunctional ? 'FUNCTIONAL_CURRENCY' : 'MANUAL',
-      rateFetchedAt: isFunctional ? (existing.rateFetchedAt || '') : now
-    };
-    if (!Number.isInteger(next.decimalDigits) || next.decimalDigits < 0 || next.decimalDigits > 4) {
-      throw new Error('INVALID_CURRENCY: Decimal digits must be between 0 and 4.');
-    }
-    const existingIndex = nextRecords.findIndex(function(item) { return item.currencyCode === currencyCode; });
-    if (existingIndex >= 0) nextRecords[existingIndex] = next;
-    else nextRecords.push(next);
-    taxReplaceCurrencyCountryRows_(sheet, country, nextRecords);
-    if (isFunctional && typeof saveSystemConfig === 'function') {
-      const configResult = saveSystemConfig({
-        country: country,
-        functionalCurrency: currencyCode
-      }, token);
-      if (!configResult || !configResult.success) {
-        taxReplaceCurrencyCountryRows_(sheet, country, records);
-        throw new Error(configResult && (configResult.message || configResult.error) ||
-          'FUNCTIONAL_CURRENCY_CONFIG_ERROR: Could not persist the company functional currency.');
-      }
-    }
-    return { success: true, message: 'Đã lưu loại tiền ' + currencyCode + '.', currencyCode: currencyCode, country: country };
   } catch (e) {
     if (e && e.success === false) return e;
     return taxReportError_('CURRENCY_SAVE_ERROR', String(e && e.message || e));
-  } finally {
-    if (lock) try { lock.releaseLock(); } catch (releaseError) {}
   }
 }
 

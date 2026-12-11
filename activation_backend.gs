@@ -933,6 +933,22 @@ function saveWebIdStoreSettings(token, deviceId, store, hiddenAccounts) {
   var actor = userAccessRequireAdmin_(token, { allowExpiredActivation: true });
   var id = quickappActivationNormalizeDeviceId_(deviceId);
   var code = quickappValidateStoreChoice_(actor, store);
+  var writeSettings_ = function () {
+    var scoped = quickappAssertAdminDeviceInScope_(actor, id);
+    if (actor.tenantId) scoped.props.setProperty(scoped.key, code || 'unrestricted');
+    else if (code) scoped.sheet.getRange(scoped.records[scoped.records.length - 1].rowNumber, 11).setValue(code);
+    else scoped.records.forEach(function(record) { scoped.sheet.getRange(record.rowNumber, 11).setValue(''); });
+    var savedHidden = Array.isArray(hiddenAccounts)
+      ? quickappSaveDeviceHiddenLoginAccounts_(actor.tenantId, id, hiddenAccounts, scoped)
+      : quickappDeviceHiddenLoginAccounts_(actor.tenantId, id, null, scoped.records);
+    if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
+    return {id: id, store: code, hiddenAccounts: savedHidden};
+  };
+  if (typeof quickappWithScopedLock_ === 'function') {
+    return quickappWithScopedLock_('WEBID_ACTIVATION', { subKey: id, timeoutMs: 10000 }, writeSettings_);
+  }
   var lock = LockService.getScriptLock();
   var lockAcquired = false;
   try {
@@ -946,17 +962,7 @@ function saveWebIdStoreSettings(token, deviceId, store, hiddenAccounts) {
     lockAcquired = false;
   }
   try {
-    var scoped = quickappAssertAdminDeviceInScope_(actor, id);
-    if (actor.tenantId) scoped.props.setProperty(scoped.key, code || 'unrestricted');
-    else if (code) scoped.sheet.getRange(scoped.records[scoped.records.length - 1].rowNumber, 11).setValue(code);
-    else scoped.records.forEach(function(record) { scoped.sheet.getRange(record.rowNumber, 11).setValue(''); });
-    var savedHidden = Array.isArray(hiddenAccounts)
-      ? quickappSaveDeviceHiddenLoginAccounts_(actor.tenantId, id, hiddenAccounts, scoped)
-      : quickappDeviceHiddenLoginAccounts_(actor.tenantId, id, null, scoped.records);
-    if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.flush === 'function') {
-      SpreadsheetApp.flush();
-    }
-    return {id: id, store: code, hiddenAccounts: savedHidden};
+    return writeSettings_();
   } finally {
     if (lockAcquired) {
       try { lock.releaseLock(); } catch (ignored) {}
@@ -1025,13 +1031,7 @@ function updateQuickappActivationStatusAdmin(token, targetWebId, nextStatus) {
   if (cleanStatus !== 'ACTIVE' && cleanStatus !== 'REVOKED') {
     return { success: false, message: 'Trạng thái cập nhật không hợp lệ.' };
   }
-  var lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(10000);
-  } catch (lockError) {
-    return { success: false, message: 'Hệ thống đang bận. Vui lòng thử lại.' };
-  }
-  try {
+  var updateStatus_ = function () {
     var sheet = quickappActivationEnsureSheet_();
     var records = quickappActivationFindAllByDevice_(sheet, normalizedDeviceId);
     if (!records.length) {
@@ -1049,6 +1049,27 @@ function updateQuickappActivationStatusAdmin(token, targetWebId, nextStatus) {
       sheet.getRange(record.rowNumber, 8).setValue(note);
     });
     return { success: true, webId: normalizedDeviceId, status: cleanStatus, message: note };
+  };
+  if (typeof quickappWithScopedLock_ === 'function') {
+    try {
+      return quickappWithScopedLock_('WEBID_ACTIVATION', { subKey: normalizedDeviceId, timeoutMs: 10000 }, updateStatus_);
+    } catch (error) {
+      var msg = String(error && error.message || error);
+      if (/LOCK_TIMEOUT|lock|khóa/i.test(msg)) {
+        return { success: false, message: 'Hệ thống đang bận. Vui lòng thử lại.' };
+      }
+      Logger.log('Unable to update xPods-miniERP activation status: ' + msg);
+      return { success: false, message: 'Không thể cập nhật trạng thái WebID.' };
+    }
+  }
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (lockError) {
+    return { success: false, message: 'Hệ thống đang bận. Vui lòng thử lại.' };
+  }
+  try {
+    return updateStatus_();
   } catch (error) {
     Logger.log('Unable to update xPods-miniERP activation status: ' + String(error && error.message || error));
     return { success: false, message: 'Không thể cập nhật trạng thái WebID.' };
