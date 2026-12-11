@@ -1408,7 +1408,7 @@ test('Festive Order: Auto-resolve HN/HCM prices, auto-calculate gross total, ren
     assert.ok(tableHtml.includes('1.500.000') || tableHtml.includes('1500000'), 'Table should show unit price');
 
     // Test line discount: 10% on item 1 (1.500.000 * 10% = 150.000)
-    context.updateFestiveOrderItemDiscount(0, 10);
+    context.updateFestiveOrderItemDiscount('H200219', 10);
     assert.equal(item1.discountAmount, 150000);
     assert.equal(item1.totalAmount, 1350000);
     assert.equal(Number(element('newOrderDiscountAmount').value), 150000);
@@ -1893,4 +1893,274 @@ test('Festive Order Detail: Add, edit, remove products, modify order info, save 
     assert.equal(element('festiveOrderDetailModal').style.display, 'none');
 
     context.confirm = originalConfirm;
+});
+
+test('Festive Order: Rounds floating-point prices/totals, supports multi-quantity & paste SKU entry, and deduplicates SO numbers', () => {
+    const serverOrders = [
+        {
+            id: 'DH-SOHANATBPFESTIVE000001',
+            orderNumber: 'SO-HANATBP_FESTIVE-000001',
+            customer: 'CÔNG TY CŨ (BẢN CŨ)',
+            phone: '0900000001',
+            festiveWarehouse: 'HANATBP_FESTIVE',
+            qty: 1,
+            grossAmount: 99000,
+            discountAmount: 0,
+            netAmount: 99000,
+            status: 'UNALLOCATED',
+            updatedAt: '2026-12-09T01:00:00Z',
+            items: [{ code: 'F119087', name: 'Hạt Mắc-Ca', qty: 1, unitPrice: 99000, totalAmount: 99000 }]
+        },
+        {
+            id: 'DH-SOHANATBPFESTIVE000001',
+            orderNumber: 'SO-HANATBP_FESTIVE-000001',
+            customer: 'CÔNG TY MỚI NHẤT',
+            phone: '0900000002',
+            festiveWarehouse: 'HANATBP_FESTIVE',
+            qty: 2,
+            grossAmount: 198000,
+            discountAmount: 0,
+            netAmount: 198000,
+            status: 'UNALLOCATED',
+            updatedAt: '2026-12-09T02:00:00Z',
+            items: [{ code: 'F119087', name: 'Hạt Mắc-Ca', qty: 2, unitPrice: 99000, totalAmount: 198000 }]
+        }
+    ];
+
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [{ name: 'Kho Tổng Miền Bắc', code: 'HANATBP_FESTIVE', festiveWarehouse: 'HANATBP_FESTIVE' }],
+        vouchers: []
+    }, serverOrders, {
+        warehouse: 'HANATBP_FESTIVE',
+        stock: [
+            { code: 'F119087', name: 'Hạt Mắc-Ca Sấy Nguyên Vỏ', unit: 'Gói', qty: 500 },
+            { code: 'F132065', name: 'Hộp Rượu Dahlia', unit: 'Hộp', qty: 200 },
+            { code: 'BOX20X30', name: 'Hộp Quà 20x30', unit: 'Cái', qty: 200 }
+        ],
+        bom: []
+    });
+
+    context.productCache = [
+        { i: 'F119087', n: 'Hạt Mắc-Ca Sấy Nguyên Vỏ', u: 'Gói', pHN: 90000 * 1.1, pHCM: 99000.00000000001 },
+        { i: 'F132065', n: 'Hộp Rượu Dahlia', u: 'Hộp', pHN: 350000.49, pHCM: 350000.49 },
+        { i: 'BOX20X30', n: 'Hộp Quà 20x30', u: 'Cái', pHN: 25000, pHCM: 25000 }
+    ];
+
+    let savedPayloads = [];
+    context.google = {
+        script: {
+            run: {
+                withSuccessHandler(fn) { this._success = fn; return this; },
+                withFailureHandler(fn) { this._fail = fn; return this; },
+                getFestiveInventoryData(token, wh) {
+                    if (this._success) this._success({
+                        warehouse: wh || 'ALL',
+                        stock: [
+                            { code: 'F119087', name: 'Hạt Mắc-Ca Sấy Nguyên Vỏ', unit: 'Gói', qty: 500 },
+                            { code: 'F132065', name: 'Hộp Rượu Dahlia', unit: 'Hộp', qty: 200 },
+                            { code: 'BOX20X30', name: 'Hộp Quà 20x30', unit: 'Cái', qty: 200 }
+                        ],
+                        bom: []
+                    });
+                },
+                getFestiveOrders(token, wh) {
+                    if (this._success) this._success({ success: true, orders: serverOrders });
+                },
+                saveFestiveHamperOrder(token, payload) {
+                    savedPayloads.push(payload);
+                    const assignedNum = 'SO-HANATBP_FESTIVE-000002';
+                    if (this._success) {
+                        this._success({
+                            success: true,
+                            order: Object.assign({}, payload, {
+                                id: 'DH-' + assignedNum.replace(/[^a-zA-Z0-9]/g, ''),
+                                orderNumber: assignedNum
+                            })
+                        });
+                    }
+                }
+            }
+        }
+    };
+
+    // 1. Duplicate SO-000001 from server is deduplicated, keeping latest updatedAt
+    context.openOrderReservationModal('HANATBP_FESTIVE');
+    const tbodyHtml = element('reservationTableBody').innerHTML;
+    assert.equal(tbodyHtml.match(/SO-HANATBP_FESTIVE-000001/g).length, 1);
+    assert.match(tbodyHtml, /CÔNG TY MỚI NHẤT/);
+    assert.doesNotMatch(tbodyHtml, /CÔNG TY CŨ \(BẢN CŨ\)/);
+
+    // 2. Open new order modal -> auto SO number increments to 000002
+    context.openNewFestiveOrderModal();
+    assert.equal(element('newOrderNumber').value, 'SO-HANATBP_FESTIVE-000002');
+
+    // 3. Floating-point unit price (90000 * 1.1 = 99000.00000000001) must round cleanly to 99000
+    element('festiveBarcodeInput').value = 'F119087*10';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    assert.equal(element('newOrderTotalQtyCount').textContent, '10');
+    assert.equal(element('newOrderGrossAmount').value, '990000');
+    assert.doesNotMatch(element('newOrderProductsTableBody').innerHTML, /99000\.0000/);
+    assert.match(element('newOrderProductsTableBody').innerHTML, /value="99000"/);
+
+    // 4. Space-separated qty & SKU containing X without space (BOX20X30)
+    element('festiveBarcodeInput').value = 'F132065 5';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    element('festiveBarcodeInput').value = 'BOX20X30';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    assert.equal(element('newOrderTotalQtyCount').textContent, '16'); // 10 + 5 + 1
+    assert.equal(element('newOrderGrossAmount').value, String(990000 + 5 * 350000 + 25000));
+
+    // 5. Excel multi-line tab-separated paste into #festiveBarcodeInput
+    let pastePrevented = false;
+    context.handleFestiveBarcodePaste({
+        clipboardData: { getData: () => 'F119087\t15\nF132065, 5' },
+        preventDefault: () => { pastePrevented = true; }
+    }, element('festiveBarcodeInput'));
+    assert.equal(pastePrevented, true);
+    assert.equal(element('newOrderTotalQtyCount').textContent, '36'); // 16 + 15 + 5
+
+    // 6. Save sends isNew: true and does not duplicate SO-000002
+    element('newOrderCustomer').value = 'Công Ty Kiểm Thử';
+    element('newOrderPhone').value = '0912345678';
+    context.saveNewFestiveHamperOrder();
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].isNew, true);
+    assert.equal(savedPayloads[0].grossAmount, 25 * 99000 + 10 * 350000 + 25000);
+    assert.equal(element('reservationTableBody').innerHTML.match(/SO-HANATBP_FESTIVE-000002/g).length, 1);
+});
+
+test('Festive Order: Keeps duplicate SKU rows separate with newest on top and supports multi-option ERP stock, detail grouping, and export', () => {
+    const serverOrders = [];
+    const addedVoucherRows = [];
+
+    const { context, element } = createDashboardContext({
+        success: true,
+        stores: [{ name: 'Kho Tổng Miền Bắc', code: 'HANATBP_FESTIVE', festiveWarehouse: 'HANATBP_FESTIVE' }],
+        vouchers: []
+    }, serverOrders, {
+        warehouse: 'HANATBP_FESTIVE',
+        stock: [
+            { code: 'SKU-WINE', name: 'Rượu Vang Đỏ', unit: 'Chai', qty: 10 },
+            { code: 'SKU-CAKE', name: 'Bánh Quy Bơ', unit: 'Hộp', qty: 50 }
+        ],
+        bom: []
+    });
+
+    context.productCache = [
+        { i: 'SKU-WINE', n: 'Rượu Vang Đỏ', u: 'Chai', pHN: 200000, pHCM: 200000 },
+        { i: 'SKU-CAKE', n: 'Bánh Quy Bơ', u: 'Hộp', pHN: 100000, pHCM: 100000 }
+    ];
+
+    context.openWarehouseVoucherModal = () => {};
+    context.addVoucherItemRow = (row) => { addedVoucherRows.push(row); };
+    context.recalculateVoucherTotals = () => {};
+
+    let savedPayloads = [];
+    context.google = {
+        script: {
+            run: {
+                withSuccessHandler(fn) { this._success = fn; return this; },
+                withFailureHandler(fn) { this._fail = fn; return this; },
+                getFestiveInventoryData(token, wh) {
+                    if (this._success) this._success({
+                        warehouse: wh || 'ALL',
+                        stock: [
+                            { code: 'SKU-WINE', name: 'Rượu Vang Đỏ', unit: 'Chai', qty: 10 },
+                            { code: 'SKU-CAKE', name: 'Bánh Quy Bơ', unit: 'Hộp', qty: 50 }
+                        ],
+                        bom: []
+                    });
+                },
+                getFestiveOrders(token, wh) {
+                    if (this._success) this._success({ success: true, orders: serverOrders });
+                },
+                saveFestiveHamperOrder(token, payload) {
+                    savedPayloads.push(payload);
+                    if (this._success) {
+                        this._success({
+                            success: true,
+                            order: Object.assign({}, payload, {
+                                id: 'DH-' + payload.orderNumber.replace(/[^a-zA-Z0-9]/g, '')
+                            })
+                        });
+                    }
+                }
+            }
+        }
+    };
+
+    context.openOrderReservationModal('HANATBP_FESTIVE');
+    context.openNewFestiveOrderModal();
+    assert.equal(element('newOrderNumber').value, 'SO-HANATBP_FESTIVE-000001');
+
+    // 1. Scan SKU-WINE twice (qty 3, then qty 4) and SKU-CAKE once -> no merging, newest at index 0
+    element('festiveBarcodeInput').value = 'SKU-WINE*3';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    element('festiveBarcodeInput').value = 'SKU-CAKE*2';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    element('festiveBarcodeInput').value = 'SKU-WINE*4';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+
+    // Most recently entered item (SKU-WINE*4) must be Row #1 (top of rendered table)
+    const tableBodyHtml1 = element('newOrderProductsTableBody').innerHTML;
+    const firstWineIdx = tableBodyHtml1.indexOf('SKU-WINE');
+    const cakeIdx = tableBodyHtml1.indexOf('SKU-CAKE');
+    assert.ok(firstWineIdx > -1 && cakeIdx > -1 && firstWineIdx < cakeIdx, 'Newest SKU-WINE*4 row must appear above SKU-CAKE');
+    assert.equal(tableBodyHtml1.match(/<div>SKU-WINE<\/div>/g).length, 2, 'Duplicate SKU must remain 2 separate rows');
+    assert.equal(tableBodyHtml1.match(/<tr\b/g).length, 3, 'Table must have 3 separate rows total');
+    assert.equal(element('newOrderTotalItemsCount').textContent, '3');
+    assert.equal(element('newOrderTotalQtyCount').textContent, '9'); // 3 + 2 + 4
+
+    // Edit only the newest row's qty (index 0) without affecting the older SKU-WINE row (index 2)
+    const topWineLine = context.findFestiveOrderItem(0);
+    const oldWineLine = context.findFestiveOrderItem(2);
+    assert.equal(topWineLine.qty, 4);
+    assert.equal(oldWineLine.qty, 3);
+    context.updateFestiveOrderItemQty(topWineLine.lineId, 2);
+    assert.equal(topWineLine.qty, 2);
+    assert.equal(oldWineLine.qty, 3);
+
+    // 2. Add Option B (SO-HANATBP_FESTIVE-000001B) and scan SKU-WINE*6 (3 + 2 + 6 = 11 > onHand 10 => SHORTAGE!)
+    context.addNewFestiveOrderOption();
+    assert.match(element('newOrderOptionsBar').innerHTML, /SO-HANATBP_FESTIVE-000001B/);
+
+    element('festiveBarcodeInput').value = 'SKU-WINE*6';
+    context.handleFestiveBarcodeScan(element('festiveBarcodeInput'));
+    assert.match(element('newOrderStockStatusBadge').innerHTML, /Thiếu linh kiện/, 'Cumulative demand 11 > 10 across options must trigger shortage');
+
+    // Adjust Option B's SKU-WINE down to 4 (3 + 2 + 4 = 9 <= 10 => ENOUGH!)
+    const optBWineLine = context.findFestiveOrderItem(0);
+    assert.equal(optBWineLine.optionKey, 'B');
+    assert.equal(optBWineLine.optionCode, 'SO-HANATBP_FESTIVE-000001B');
+    context.updateFestiveOrderItemQty(optBWineLine.lineId, 4);
+    assert.match(element('newOrderStockStatusBadge').innerHTML, /Đủ tồn kho/);
+
+    // 3. Save multi-option order -> outer table shows ONLY parent SO-HANATBP_FESTIVE-000001 with Option badge
+    element('newOrderCustomer').value = 'Công Ty Đa Option';
+    element('newOrderPhone').value = '0988776655';
+    context.saveNewFestiveHamperOrder();
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].items.length, 4);
+    assert.equal(savedPayloads[0].status, 'RESERVED');
+
+    const outerHtml = element('reservationTableBody').innerHTML;
+    assert.equal(outerHtml.match(/SO-HANATBP_FESTIVE-000001/g).length, 1, 'Outer table shows only parent order number');
+    assert.doesNotMatch(outerHtml, /SO-HANATBP_FESTIVE-000001A/);
+    assert.doesNotMatch(outerHtml, /SO-HANATBP_FESTIVE-000001B/);
+    assert.match(outerHtml, /2 Option: A, B/);
+
+    // 4. Open Order Detail -> shows grouped sections for Option A & Option B separately
+    context.openFestiveOrderDetail('DH-SOHANATBPFESTIVE000001');
+    const detailHtml = element('orderDetailBomTableBody').innerHTML;
+    assert.match(detailHtml, /SO-HANATBP_FESTIVE-000001A/);
+    assert.match(detailHtml, /SO-HANATBP_FESTIVE-000001B/);
+    assert.match(element('detailOrderOptionsBar').innerHTML, /Option A/);
+    assert.match(element('detailOrderOptionsBar').innerHTML, /Option B/);
+
+    // 5. ERP Export Deduction -> emits voucher lines for all 4 rows across both options with optionCode notes
+    context.markOrderDepositedAndDeduct('DH-SOHANATBPFESTIVE000001');
+    assert.equal(addedVoucherRows.length, 4);
+    assert.ok(addedVoucherRows.some(r => r.note === 'SO-HANATBP_FESTIVE-000001A' && r.code === 'SKU-WINE'));
+    assert.ok(addedVoucherRows.some(r => r.note === 'SO-HANATBP_FESTIVE-000001B' && r.code === 'SKU-WINE' && r.qty === 4));
 });

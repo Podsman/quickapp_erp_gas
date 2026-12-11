@@ -52,7 +52,7 @@ function getTrialGuard() {
   }
   return trialGuardInstance;
 }
-const APP_PRODUCT_NAME = 'XPODS CLOUD ERP 247';
+const APP_PRODUCT_NAME = 'Annam Gourmet Distribution System';
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RENDERER_ROOT = path.join(ROOT_DIR, 'dist-desktop', 'renderer');
 const PARTIALS_ROOT = path.join(RENDERER_ROOT, 'partials');
@@ -1208,7 +1208,7 @@ function createWindow(startUrl) {
 
   mainWindow.loadURL(startUrl).catch(error => {
     console.error('Unable to load desktop shell:', error);
-    dialog.showErrorBox(APP_PRODUCT_NAME, 'Không thể mở ứng dụng XPODS CLOUD ERP 247. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
+    dialog.showErrorBox(APP_PRODUCT_NAME, 'Không thể mở ứng dụng Annam Gourmet Distribution System. Hãy kiểm tra lại kết nối hoặc cấu hình trong Onboarding (Ctrl+Shift+O).');
     app.quit();
   });
 }

@@ -181,7 +181,7 @@ test('suspendNameModal renders ERP dynamic summary, assigns customer safely, and
     const source = fs.readFileSync(path.join(root, 'js_module_warehouse.html'), 'utf8');
     const slice = extractBetween(
         source,
-        '// 🛠️ LOGIC SUSPEND BILL - XPODS CLOUD ERP 247 STANDARD',
+        '// 🛠️ LOGIC SUSPEND BILL - Annam Gourmet Distribution System STANDARD',
         'ensureSuspendModal();'
     );
 
@@ -284,7 +284,7 @@ test('discountListModal renders full promotion names in table, filters cleanly, 
     const source = fs.readFileSync(path.join(root, 'js_module_settings.html'), 'utf8');
     const slice = extractBetween(
         source,
-        '// HỆ THỐNG CHƯƠNG TRÌNH KHUYẾN MÃI - XPODS CLOUD ERP 247 STANDARD',
+        '// HỆ THỐNG CHƯƠNG TRÌNH KHUYẾN MÃI - Annam Gourmet Distribution System STANDARD',
         'window.closeDiscountModal = closeDiscountModal;'
     );
 

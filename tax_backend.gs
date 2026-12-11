@@ -1145,7 +1145,7 @@ function taxBuildVnCashFlowCategories_() {
 }
 
 // ============================================================================
-// XPODS CLOUD ERP 247 DEFAULT OPERATIONAL CATALOGS (ISO/SI & IFRS — NON-VN)
+// Annam Gourmet Distribution System DEFAULT OPERATIONAL CATALOGS (ISO/SI & IFRS — NON-VN)
 // ============================================================================
 const GLOBAL_UNITS_OF_MEASURE_TUPLES_ = [
   ['pcs', 'Piece'],
@@ -2534,7 +2534,7 @@ function taxGetLocationLocalizationBundle(country, accStandard, token) {
       costItems: taxBuildGlobalCostItems_(activeCountry),
       fixedAssetTypes: taxBuildGlobalFixedAssetTypes_(activeCountry),
       cashFlowCategories: taxBuildGlobalCashFlowCategories_(activeCountry),
-      message: 'Địa điểm ' + activeCountry + ' (XPODS CLOUD ERP 247): giữ trống dữ liệu thuế và tài khoản chưa xác minh; tiền hạch toán mặc định theo quốc gia khi có chuẩn ISO; đã nạp 5 danh mục vận hành quốc tế.'
+      message: 'Địa điểm ' + activeCountry + ' (Annam Gourmet Distribution System): giữ trống dữ liệu thuế và tài khoản chưa xác minh; tiền hạch toán mặc định theo quốc gia khi có chuẩn ISO; đã nạp 5 danh mục vận hành quốc tế.'
     };
   }
   const std = String(accStandard || 'TT99').trim().toUpperCase();
@@ -3313,7 +3313,7 @@ function taxApplyLocationPreset(payload, token) {
         costItemsCount: opCounts.cost_items || 0,
         fixedAssetTypesCount: opCounts.fixed_asset_types || 0,
         cashFlowCategoriesCount: opCounts.cash_flow_categories || 0,
-        message: 'Đã đặt cấu hình địa điểm ' + country + ' (XPODS CLOUD ERP 247): giữ trống bảng thuế/tài khoản chờ cấu hình theo quốc gia, bảo toàn danh mục tiền tệ theo từng quốc gia và nạp sẵn 5 danh mục vận hành quốc tế.'
+        message: 'Đã đặt cấu hình địa điểm ' + country + ' (Annam Gourmet Distribution System): giữ trống bảng thuế/tài khoản chờ cấu hình theo quốc gia, bảo toàn danh mục tiền tệ theo từng quốc gia và nạp sẵn 5 danh mục vận hành quốc tế.'
       };
     }
 

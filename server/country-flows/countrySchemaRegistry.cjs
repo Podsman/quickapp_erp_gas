@@ -1057,14 +1057,14 @@ function buildGlobalPendingCountrySchema(rawCountryCode, metadata = {}) {
     return deepCloneJson(BUILTIN_COUNTRY_SCHEMAS[code]);
   }
   const currency = String(metadata.functionalCurrency || BUILTIN_CURRENCY_BY_COUNTRY[code] || '').trim().toUpperCase();
-  const displayName = metadata.name || `${code} — XPODS CLOUD ERP 247 (Chờ cấu hình theo quốc gia)`;
+  const displayName = metadata.name || `${code} — Annam Gourmet Distribution System (Chờ cấu hình theo quốc gia)`;
   return {
     countryCode: code,
     name: displayName,
     shortName: metadata.shortName || code,
     status: metadata.status || 'PENDING_CONFIGURATION',
-    badgeLabel: `${code} • XPODS CLOUD ERP 247`,
-    policyTitle: `Địa điểm ${code} — XPODS CLOUD ERP 247 (Thuế/TK chờ cấu hình)`,
+    badgeLabel: `${code} • Annam Gourmet Distribution System`,
+    policyTitle: `Địa điểm ${code} — Annam Gourmet Distribution System (Thuế/TK chờ cấu hình)`,
     policyDescription: `Các bảng Thuế/Phí, Biểu thuế thu nhập, Thuế TTĐB, Hệ thống tài khoản và Loại tiền để trống chờ cấu hình theo luật ${code}; đã tự động nạp 5 danh mục vận hành quốc tế (Đơn vị tính, Chứng từ, Khoản mục chi phí, TSCĐ, Thu chi).`,
     applyPresetLabel: `Khôi phục mặc định Global (${code})`,
     taxEngine: metadata.taxEngine || 'GLOBAL_CUSTOMIZABLE',
@@ -1124,7 +1124,7 @@ function buildGlobalPendingCountrySchema(rawCountryCode, metadata = {}) {
         warehouseCode: 'WH-MAIN',
         siteCode: 'SITE-MAIN'
       },
-      summaryHtml: `<strong>Địa điểm ${code} (XPODS CLOUD ERP 247):</strong> Các bảng thuế/phí, biểu thuế thu nhập, thuế TTĐB, hệ thống tài khoản, danh sách loại tiền và cổng hóa đơn điện tử sẽ <strong>được để trống</strong> chờ cấu hình theo luật ${code}; tự động nạp <strong>5 danh mục vận hành quốc tế</strong> (Đơn vị tính ISO/SI, Chứng từ, Khoản mục chi phí COGS/OPEX, Loại TSCĐ IAS 16/38, Mã mục thu chi IAS 7).`,
+      summaryHtml: `<strong>Địa điểm ${code} (Annam Gourmet Distribution System):</strong> Các bảng thuế/phí, biểu thuế thu nhập, thuế TTĐB, hệ thống tài khoản, danh sách loại tiền và cổng hóa đơn điện tử sẽ <strong>được để trống</strong> chờ cấu hình theo luật ${code}; tự động nạp <strong>5 danh mục vận hành quốc tế</strong> (Đơn vị tính ISO/SI, Chứng từ, Khoản mục chi phí COGS/OPEX, Loại TSCĐ IAS 16/38, Mã mục thu chi IAS 7).`,
       accountingStandardOptions: [
         { value: '', label: '-- Để trống (Cấu hình sau theo quốc gia) --' },
         { value: 'IFRS', label: 'IFRS Full Standard' },

@@ -354,7 +354,7 @@ test('NSIS installer switches to current-user AppData, clears local DB bindings,
   assert.match(nsh, /supabase-secret\.enc/);
   assert.match(nsh, /tenant-profile\.json/);
   assert.match(nsh, /activation-cache\.enc/);
-  assert.doesNotMatch(nsh, /DeleteRegKey.*(?:xPods ERP Dynamic|XPODS CLOUD ERP 247)/i);
+  assert.doesNotMatch(nsh, /DeleteRegKey.*(?:xPods ERP Dynamic|Annam Gourmet Distribution System)/i);
 });
 
 test('enforceFreshInstallResetIfNeeded wipes old DB bindings once per reinstall marker and preserves normal restarts', async () => {

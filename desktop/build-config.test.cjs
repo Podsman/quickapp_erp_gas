@@ -45,10 +45,10 @@ test('release config rejects invalid default mode, cloud URL, and GAS URL', () =
 
 test('Windows installer packages dist-desktop renderer and unpacks embedded server and *.gs for worker_threads', () => {
   assert.equal(packageJson.scripts['dist:windows'], 'node scripts/dist_windows.cjs');
-  assert.equal(packageJson.build.productName, 'XPODS CLOUD ERP 247');
-  assert.equal(packageJson.build.artifactName, 'XPODS-CLOUD-ERP-247-Setup-${version}.${ext}');
+  assert.equal(packageJson.build.productName, 'Annam Gourmet Distribution System');
+  assert.equal(packageJson.build.artifactName, 'ANNAM-GOURMET-DISTRIBUTION-SYSTEM-Setup-${version}.${ext}');
   assert.equal(packageJson.build.win.icon, 'desktop/assets/app-icon.ico');
-  assert.equal(packageJson.build.nsis.shortcutName, 'XPODS CLOUD ERP 247');
+  assert.equal(packageJson.build.nsis.shortcutName, 'Annam Gourmet Distribution System');
   assert.equal(packageJson.build.nsis.include, 'desktop/installer.nsh');
   assert.equal(packageJson.build.nsis.installerHeader, 'desktop/assets/installer-header.bmp');
   assert.equal(packageJson.build.nsis.installerSidebar, 'desktop/assets/installer-sidebar.bmp');

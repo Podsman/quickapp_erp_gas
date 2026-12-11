@@ -241,7 +241,7 @@
             if (storeLabel) {
                 const brandName = (typeof window.getActiveBrandDisplayName === 'function')
                     ? window.getActiveBrandDisplayName()
-                    : ((window.getActiveCompanyDefaults && window.getActiveCompanyDefaults().brandShortName) || 'XPODS CLOUD ERP 247');
+                    : ((window.getActiveCompanyDefaults && window.getActiveCompanyDefaults().brandShortName) || 'Annam Gourmet Distribution System');
                 const currentStore = localStorage.getItem('currentStore') || window.currentUserStore || ((window.getActiveCompanyDefaults && window.getActiveCompanyDefaults().storeName) || 'Chi nhánh');
                 storeLabel.innerText = currentStore + ' - ' + brandName;
             }
@@ -2929,7 +2929,7 @@
                     .divider{border-top:1px dashed #000;margin:10px 0}
                     table{width:100%;border-collapse:collapse}th,td{padding:4px 0}
                 </style></head><body>
-                <div class="center"><h2 class="bold">${loungeInventoryEscape(((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247').toUpperCase())}</h2><div>LOUNGE &amp; BAKERY</div>
+                <div class="center"><h2 class="bold">${loungeInventoryEscape(((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'Annam Gourmet Distribution System').toUpperCase())}</h2><div>LOUNGE &amp; BAKERY</div>
                 <div>Chi nhánh: ${store}</div><div class="divider"></div>
                 <div class="bold">BILL NHÁP - CHƯA THANH TOÁN</div><div>Bàn: ${table}</div>
                 <div>Giờ: ${loungeInventoryEscape(now)} · Account: ${user}</div></div>
@@ -3047,7 +3047,7 @@
                 </head>
                 <body>
                     <div class="text-center">
-                        <h2 style="margin: 0;">${loungeInventoryEscape(((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247').toUpperCase())}</h2>
+                        <h2 style="margin: 0;">${loungeInventoryEscape(((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'Annam Gourmet Distribution System').toUpperCase())}</h2>
                         <div>F&amp;B &amp; LOUNGE</div>
                         <div>Chi nhánh: ${store}</div>
                         <div class="divider"></div>
@@ -3230,7 +3230,8 @@
             endDate: '',
             search: '',
             exportWarehouses: [],
-            exportReasons: []
+            exportReasons: [],
+            selectedRowKeys: new Set()
         };
 
         function loungeInventoryLocalDate(date) {
@@ -3358,6 +3359,7 @@
             const filters = loungeInventoryFilters();
             loungeInventoryState.page = Math.max(1, parseInt(page, 10) || 1);
             filters.page = loungeInventoryState.page;
+            loungeInventoryState.selectedRowKeys.clear();
             if (!token) {
                 renderLoungeFoodSafetyInventoryError('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
                 return;
@@ -3367,7 +3369,7 @@
                 return;
             }
             if (!tbody) return;
-            tbody.innerHTML = '<tr><td colspan="10" class="p-10 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu FoodSafetyLog...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="11" class="p-10 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu FoodSafetyLog...</td></tr>';
 
             if (typeof google === 'undefined' || !google.script || !google.script.run ||
                 typeof google.script.run.getLoungeFoodSafetyInventoryPage !== 'function') {
@@ -3414,7 +3416,7 @@
 
         function renderLoungeFoodSafetyInventoryError(message) {
             const tbody = document.getElementById('loungeInventoryTableBody');
-            if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="p-10 text-center text-rose-600">${loungeInventoryEscape(message)}</td></tr>`;
+            if (tbody) tbody.innerHTML = `<tr><td colspan="11" class="p-10 text-center text-rose-600">${loungeInventoryEscape(message)}</td></tr>`;
             const count = document.getElementById('loungeInventoryCount');
             if (count) count.innerText = 'Không tải được';
             if (typeof showToast === 'function') showToast(message, 'error');
@@ -3424,12 +3426,19 @@
             const tbody = document.getElementById('loungeInventoryTableBody');
             if (!tbody) return;
             if (!loungeInventoryState.rows.length) {
-                tbody.innerHTML = '<tr><td colspan="10" class="p-10 text-center text-slate-400">Không có dữ liệu FoodSafetyLog trong bộ lọc đã chọn.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="11" class="p-10 text-center text-slate-400">Không có dữ liệu FoodSafetyLog trong bộ lọc đã chọn.</td></tr>';
             } else {
                 tbody.innerHTML = loungeInventoryState.rows.map(function (row, index) {
                     const category = [row.cat2, row.cat3, row.cat5].filter(Boolean).join(' / ');
                     const brandOrigin = [row.brand, row.origin].filter(Boolean).join(' / ');
+                    const rowKey = String(row.rowNumber);
+                    const selected = loungeInventoryState.selectedRowKeys.has(rowKey);
                     return `<tr class="hover:bg-slate-50">
+                        <td class="p-3 text-center">
+                            <input type="checkbox" data-lounge-inventory-row="${rowKey}" onchange="toggleLoungeInventoryRow(this)"
+                                class="lounge-inventory-row-check w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                aria-label="Chọn dòng ${loungeInventoryEscape(row.code)}" ${selected ? 'checked' : ''}>
+                        </td>
                         <td class="p-3 whitespace-nowrap text-slate-600">${loungeInventoryEscape(row.date)}</td>
                         <td class="p-3 whitespace-nowrap text-slate-600">${loungeInventoryEscape(row.time)}</td>
                         <td class="p-3 font-mono font-bold text-slate-700">${loungeInventoryEscape(row.code)}</td>
@@ -3456,7 +3465,50 @@
                 summary.innerText = `Hiển thị ${first}-${last} / ${loungeInventoryState.total} dòng`;
             }
             if (pageLabel) pageLabel.innerText = `${loungeInventoryState.page} / ${loungeInventoryState.totalPages}`;
+            updateLoungeInventorySelectionUi();
         }
+
+        function loungeInventorySelectionRows() {
+            return loungeInventoryState.rows.filter(function (row) {
+                return loungeInventoryState.selectedRowKeys.has(String(row.rowNumber));
+            });
+        }
+
+        function updateLoungeInventorySelectionUi() {
+            const selectedRows = loungeInventorySelectionRows();
+            const selectAll = document.getElementById('loungeInventorySelectAll');
+            if (selectAll) {
+                selectAll.checked = loungeInventoryState.rows.length > 0 && selectedRows.length === loungeInventoryState.rows.length;
+                selectAll.indeterminate = selectedRows.length > 0 && selectedRows.length < loungeInventoryState.rows.length;
+            }
+            const button = document.getElementById('loungeInventoryDeleteSelectedBtn');
+            const text = document.getElementById('loungeInventoryDeleteSelectedText');
+            if (button) {
+                button.classList.toggle('hidden', selectedRows.length === 0);
+                button.disabled = selectedRows.length === 0;
+            }
+            if (text) text.innerText = selectedRows.length ? `Xóa ${selectedRows.length} dòng đã chọn` : 'Xóa dòng đã chọn';
+        }
+
+        window.toggleLoungeInventoryRow = function (checkbox) {
+            const rowKey = String(checkbox.getAttribute('data-lounge-inventory-row') || '');
+            if (!rowKey) return;
+            if (checkbox.checked) loungeInventoryState.selectedRowKeys.add(rowKey);
+            else loungeInventoryState.selectedRowKeys.delete(rowKey);
+            updateLoungeInventorySelectionUi();
+        };
+
+        window.toggleLoungeInventorySelectAll = function (checkbox) {
+            loungeInventoryState.rows.forEach(function (row) {
+                const rowKey = String(row.rowNumber);
+                if (checkbox.checked) loungeInventoryState.selectedRowKeys.add(rowKey);
+                else loungeInventoryState.selectedRowKeys.delete(rowKey);
+            });
+            document.querySelectorAll('.lounge-inventory-row-check').forEach(function (rowCheckbox) {
+                rowCheckbox.checked = checkbox.checked;
+            });
+            updateLoungeInventorySelectionUi();
+        };
 
         window.loungeInventoryPreviousPage = function () {
             return Math.max(1, loungeInventoryState.page - 1);
@@ -3567,6 +3619,64 @@
                     showToast(error && error.message ? error.message : String(error || 'Lỗi máy chủ.'), 'error');
                 })
                 .deleteLoungeFoodSafetyInventoryRow(loungeInventoryToken(), row.rowNumber, row.version);
+        };
+
+        window.deleteLoungeInventorySelectedRows = function () {
+            const selectedRows = loungeInventorySelectionRows();
+            if (!selectedRows.length) return;
+            if (!confirm(`Xóa ${selectedRows.length} dòng đã chọn khỏi FoodSafetyLog? Dữ liệu không thể khôi phục sau khi xóa.`)) return;
+            const button = document.getElementById('loungeInventoryDeleteSelectedBtn');
+            if (button) {
+                button.disabled = true;
+                button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Đang xóa...';
+            }
+            const targets = selectedRows.map(function (row) {
+                return { rowNumber: row.rowNumber, version: row.version };
+            });
+            let attempt = 0;
+            const retryBusyLock = function () {
+                attempt += 1;
+                google.script.run
+                    .withSuccessHandler(function (res) {
+                        if (!res || !res.success) {
+                            const message = res && res.message ? res.message : 'Không thể xóa các dòng FoodSafetyLog đã chọn.';
+                            if (/tác vụ khác|đang được xử lý|lock|khóa/i.test(message) && attempt < 3) {
+                                if (button) button.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>Đang chờ khóa xóa (${attempt}/3)...`;
+                                setTimeout(retryBusyLock, 3000);
+                                return;
+                            }
+                            showToast(message, 'error');
+                            if (button) {
+                                button.disabled = false;
+                                button.innerHTML = '<i class="fa-solid fa-trash mr-1"></i><span id="loungeInventoryDeleteSelectedText">Xóa dòng đã chọn</span>';
+                            }
+                            updateLoungeInventorySelectionUi();
+                            return;
+                        }
+                        loungeInventoryState.selectedRowKeys.clear();
+                        showToast(`Đã xóa ${Number(res.deleted) || targets.length} dòng FoodSafetyLog.`, 'success');
+                        const nextPage = targets.length >= loungeInventoryState.rows.length && loungeInventoryState.page > 1
+                            ? loungeInventoryState.page - 1
+                            : loungeInventoryState.page;
+                        loadLoungeFoodSafetyInventory(nextPage);
+                    })
+                    .withFailureHandler(function (error) {
+                        const message = error && error.message ? error.message : String(error || 'Lỗi máy chủ.');
+                        if (/tác vụ khác|đang được xử lý|lock|khóa/i.test(message) && attempt < 3) {
+                            if (button) button.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>Đang chờ khóa xóa (${attempt}/3)...`;
+                            setTimeout(retryBusyLock, 3000);
+                            return;
+                        }
+                        if (button) {
+                            button.disabled = false;
+                            button.innerHTML = '<i class="fa-solid fa-trash mr-1"></i><span id="loungeInventoryDeleteSelectedText">Xóa dòng đã chọn</span>';
+                        }
+                        showToast(message, 'error');
+                        updateLoungeInventorySelectionUi();
+                    })
+                    .deleteLoungeFoodSafetyInventoryRows(loungeInventoryToken(), targets);
+            };
+            retryBusyLock();
         };
 
         window.openLoungeMovementCsvConfig = function () {
@@ -3858,7 +3968,7 @@
             activeTab: 'all', // 'all' | 'step1' | 'step2' | 'step3'
             loaded: false,
             storeConfig: {
-                branchName: (typeof window !== 'undefined' && typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : "XPODS CLOUD ERP 247",
+                branchName: (typeof window !== 'undefined' && typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : "Annam Gourmet Distribution System",
                 address: "",
                 companyName: "",
                 checker: "Bếp Trưởng/Quản Lý"
@@ -4928,7 +5038,7 @@
             let html = `<html><head><title>SoKiemThuc3Buoc_${d}_${m}_${y}</title><style>${css}</style></head><body>`;
 
             function buildPage(formTitle, sectionTitle, tableContent) {
-                const cName = cfg.branchName || localStorage.getItem('currentStoreName') || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : "XPODS CLOUD ERP 247");
+                const cName = cfg.branchName || localStorage.getItem('currentStoreName') || ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : "Annam Gourmet Distribution System");
                 const rawAddr = cfg.address || "Quầy chế biến";
                 const displayAddr = rawAddr.includes("Quầy chế biến") ? rawAddr : `Quầy chế biến - ${rawAddr}`;
                 const checker = cfg.checker || "Bếp Trưởng/Quản Lý";
@@ -5694,7 +5804,7 @@
                 (window.storeConfig && window.storeConfig.branchName) ||
                 localStorage.getItem('currentStore') ||
                 window.currentUserStore ||
-                ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247');
+                ((typeof window.getActiveBrandDisplayName === 'function') ? window.getActiveBrandDisplayName() : 'Annam Gourmet Distribution System');
         }
 
         function initLoungeSOPScreen() {
@@ -6174,7 +6284,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>BIÊN BẢN CHECKLIST VẬN HÀNH F&amp;B &amp; LOUNGE - XPODS CLOUD ERP 247</title>
+    <title>BIÊN BẢN CHECKLIST VẬN HÀNH F&amp;B &amp; LOUNGE - Annam Gourmet Distribution System</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111827; padding: 24px; font-size: 11px; line-height: 1.4; }
         .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
@@ -6207,7 +6317,7 @@
 <body>
     <div class="header">
         <div>
-            <div class="brand-title">${(typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'XPODS CLOUD ERP 247').toUpperCase()} F&amp;B &amp; LOUNGE</div>
+            <div class="brand-title">${(typeof window.getActiveBrandDisplayName === 'function' ? window.getActiveBrandDisplayName() : 'Annam Gourmet Distribution System').toUpperCase()} F&amp;B &amp; LOUNGE</div>
             <div class="brand-sub">Tiêu Chuẩn Vận Hành Đẳng Cấp 5 Sao - Không Gian Triển Lãm Nghệ Thuật Ẩm Thực</div>
         </div>
         <div style="text-align: right;">

@@ -1994,3 +1994,79 @@ test('Festive analytics reports authorized stock, sold revenue, Hamper shortages
     assert.equal(unauthorized.success, false);
     assert.match(unauthorized.message, /Không có quyền thao tác/);
 });
+
+test('getFestiveOrders deduplicates duplicate SO numbers and saveFestiveHamperOrder with isNew prevents duplicate SO-000001 and rounds amounts', () => {
+    const { context: dedupeCtx, spreadsheet: dedupeSs } = createHarness();
+    const cfg = dedupeSs.getSheetByName('Config_Warehouse');
+    cfg.getRange(1, 1, 1, 5).setValues([['Store Name', 'Dept', 'Warehouse', 'Site', 'Festive Warehouse']]);
+    cfg.getRange(2, 5).setValue('HANATBP_FESTIVE');
+    dedupeSs.addUser('hana_user', 'warehouse', 'RGSTBP', 'active', 'RGSTBP');
+    const hanaToken = session(dedupeCtx, 'hana_user');
+
+    const ordersSheet = dedupeCtx.getFestiveOrdersSheet_();
+    ordersSheet.appendRow([
+        'SO-HANATBP_FESTIVE-000001', '2026-12-01', 'CÔNG TY A (CŨ)', '0901111111', 'HANATBP_FESTIVE',
+        1, 0, 'SHORTAGE', 'UNALLOCATED', JSON.stringify([{ code: 'SKU1', qty: 1, unitPrice: 99000 }]),
+        '', '2026-12-01T10:00:00Z', '', '', '', 99000, 0, 99000, 99000, '2026-12-10', ''
+    ]);
+    ordersSheet.appendRow([
+        'SO-HANATBP_FESTIVE-000001', '2026-12-02', 'CÔNG TY A (MỚI)', '0902222222', 'HANATBP_FESTIVE',
+        2, 0, 'SHORTAGE', 'UNALLOCATED', JSON.stringify([{ code: 'SKU1', qty: 2, unitPrice: 99000 }]),
+        '', '2026-12-02T10:00:00Z', '', '', '', 198000, 0, 198000, 198000, '2026-12-10', ''
+    ]);
+
+    const listed = dedupeCtx.getFestiveOrders(hanaToken, 'HANATBP_FESTIVE');
+    assert.equal(listed.success, true);
+    assert.equal(listed.orders.length, 1);
+    assert.equal(listed.orders[0].customer, 'CÔNG TY A (MỚI)');
+
+    const created = dedupeCtx.saveFestiveHamperOrder(hanaToken, {
+        orderNumber: 'SO-HANATBP_FESTIVE-000001',
+        isNew: true,
+        customer: 'CÔNG TY B',
+        phone: '0903333333',
+        festiveWarehouse: 'HANATBP_FESTIVE',
+        grossAmount: 99000.00000000001,
+        discountAmount: 0,
+        items: [{ code: 'SKU2', name: 'Item 2', qty: 1, unitPrice: 99000.00000000001 }],
+        stockAvailable: false
+    });
+    assert.equal(created.success, true, created.message);
+    assert.equal(created.order.orderNumber, 'SO-HANATBP_FESTIVE-000002');
+    assert.equal(created.order.grossAmount, 99000);
+    assert.equal(created.order.netAmount, 99000);
+
+    const listedAfter = dedupeCtx.getFestiveOrders(hanaToken, 'HANATBP_FESTIVE');
+    assert.equal(listedAfter.orders.length, 2);
+    assert.deepEqual(
+        Array.from(listedAfter.orders, o => o.orderNumber),
+        ['SO-HANATBP_FESTIVE-000001', 'SO-HANATBP_FESTIVE-000002']
+    );
+
+    // Multi-option persistence: 1 parent row in FESTIVE_ORDERS, option codes in FESTIVE_ORDER_ITEMS col 17
+    const multiOptionSave = dedupeCtx.saveFestiveHamperOrder(hanaToken, {
+        isNew: true,
+        customer: 'CÔNG TY ĐA OPTION',
+        phone: '0904444444',
+        festiveWarehouse: 'HANATBP_FESTIVE',
+        grossAmount: 600000,
+        discountAmount: 0,
+        items: [
+            { lineId: 'L1', optionKey: 'A', optionName: 'Option A', code: 'SKU1', name: 'Item 1', qty: 2, unitPrice: 100000 },
+            { lineId: 'L2', optionKey: 'B', optionName: 'Option B', code: 'SKU1', name: 'Item 1', qty: 4, unitPrice: 100000 }
+        ],
+        stockAvailable: true
+    });
+    assert.equal(multiOptionSave.success, true, multiOptionSave.message);
+    assert.equal(multiOptionSave.order.orderNumber, 'SO-HANATBP_FESTIVE-000003');
+    assert.equal(multiOptionSave.order.items[0].optionCode, 'SO-HANATBP_FESTIVE-000003A');
+    assert.equal(multiOptionSave.order.items[1].optionCode, 'SO-HANATBP_FESTIVE-000003B');
+
+    const itemLinesRes = dedupeCtx.getFestiveOrderItems(hanaToken, 'SO-HANATBP_FESTIVE-000003');
+    assert.equal(itemLinesRes.success, true);
+    assert.equal(itemLinesRes.items.length, 2);
+    assert.equal(itemLinesRes.items[0].optionCode, 'SO-HANATBP_FESTIVE-000003A');
+    assert.equal(itemLinesRes.items[0].optionKey, 'A');
+    assert.equal(itemLinesRes.items[1].optionCode, 'SO-HANATBP_FESTIVE-000003B');
+    assert.equal(itemLinesRes.items[1].optionKey, 'B');
+});

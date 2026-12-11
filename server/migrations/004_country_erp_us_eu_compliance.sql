@@ -1,4 +1,4 @@
--- XPODS CLOUD ERP 247 — Multi-Country US & EU Statutory Tax, SaaS, E-Invoicing & Fiscal POS Migration (004_country_erp_us_eu_compliance)
+-- Annam Gourmet Distribution System — Multi-Country US & EU Statutory Tax, SaaS, E-Invoicing & Fiscal POS Migration (004_country_erp_us_eu_compliance)
 -- Covers US (IRS EIN, Wayfair Economic Nexus, State/Local Sales & Use Tax, SaaS Taxability,
 -- Resale Exemptions, § 3406 24% Backup Withholding, ASC 606 Deferred Revenue, DBNA UBL 2.3,
 -- IRS Form 941/FUTA Payroll, Anti-Zapper & FACTA POS) and EU (VAT Directive 2006/112/EC, ViDA,
@@ -133,7 +133,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'USD',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"USA_GAAP_SALES_TAX_DBNA","einvoiceStandard":"DBNA-UBL-2.3","posCompliance":"US_ANTI_ZAPPER_FACTA"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"USA_GAAP_SALES_TAX_DBNA","einvoiceStandard":"DBNA-UBL-2.3","posCompliance":"US_ANTI_ZAPPER_FACTA"}'::jsonb,
     '{"tax_returns":{"returnType":"US_SALES_USE_TAX_RETURN","boxes":["G1_GROSS_SALES","E1_EXEMPT_RESALE","T1_TAXABLE_SALES","T2_SAAS_TAXABLE","S1_STATE_TAX_COLLECTED","L1_LOCAL_TAX_COLLECTED","U1_USE_TAX_SELF_ASSESSED","W1_PAYROLL_GROSS","W2_FICA_MED_FIT","W3_BACKUP_WITHHOLDING_24"]}}'::jsonb,
     '{"ein_digits":9,"backup_withholding_rate":0.24,"form_1099_threshold_usd":600,"wayfair_nexus_sales_usd":100000,"wayfair_nexus_tx_count":200,"social_security_rate":0.062,"medicare_rate":0.0145,"futa_rate":0.006}'::jsonb
 ),
@@ -143,7 +143,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"PEPPOL-BIS-3.0","posCompliance":"EU_FISCAL_CHAIN"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"PEPPOL-BIS-3.0","posCompliance":"EU_FISCAL_CHAIN"}'::jsonb,
     '{"tax_returns":{"returnType":"EU_VAT_OSS_RETURN","boxes":["S1_DOMESTIC_NET","S2_DOMESTIC_VAT","B2B_IC_ESL","OSS_B2C_VAT","EXP_NON_EU","P1_INPUT_VAT_DEDUCTIBLE","R1_REVERSE_CHARGE_ACQ"]}}'::jsonb,
     '{"standard_vat_rate":0.20,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":400}'::jsonb
 ),
@@ -153,7 +153,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"XRECHNUNG-3.0","posCompliance":"KASSENSICHV_TSE"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"XRECHNUNG-3.0","posCompliance":"KASSENSICHV_TSE"}'::jsonb,
     '{"tax_returns":{"returnType":"DE_USTVA_OSS_RETURN","boxes":["KZ81_19_NET","KZ81_19_VAT","KZ86_7_NET","KZ86_7_VAT","KZ41_IC_B2B_ESL","OSS_B2C_VAT","KZ66_INPUT_VAT","KZ46_REVERSE_CHARGE"]}}'::jsonb,
     '{"standard_vat_rate":0.19,"reduced_vat_rate":0.07,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":250}'::jsonb
 ),
@@ -163,7 +163,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FACTUR-X-1.0","posCompliance":"NF525_ISCA"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FACTUR-X-1.0","posCompliance":"NF525_ISCA"}'::jsonb,
     '{"tax_returns":{"returnType":"FR_CA3_OSS_RETURN","boxes":["CA3_01_TAXABLE","CA3_08_VAT_20","CA3_09_VAT_10","CA3_06_IC_ESL","OSS_B2C_VAT","CA3_20_INPUT_VAT"]}}'::jsonb,
     '{"standard_vat_rate":0.20,"reduced_vat_rate":0.10,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":150}'::jsonb
 ),
@@ -173,7 +173,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FATTURAPA-EN16931","posCompliance":"RT_SDI"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FATTURAPA-EN16931","posCompliance":"RT_SDI"}'::jsonb,
     '{"tax_returns":{"returnType":"IT_LIPE_OSS_RETURN","boxes":["VP2_TOTAL_SUPPLIES","VP4_VAT_DUE","VP5_INPUT_VAT","B2B_IC_ESL","OSS_B2C_VAT"]}}'::jsonb,
     '{"standard_vat_rate":0.22,"reduced_vat_rate":0.10,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":400}'::jsonb
 ),
@@ -183,7 +183,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FACTURAE-EN16931","posCompliance":"VERIFACTU"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"FACTURAE-EN16931","posCompliance":"VERIFACTU"}'::jsonb,
     '{"tax_returns":{"returnType":"ES_MOD303_OSS_RETURN","boxes":["M303_09_TAX_DUE","M303_29_INPUT_VAT","B2B_IC_ESL","OSS_B2C_VAT"]}}'::jsonb,
     '{"standard_vat_rate":0.21,"reduced_vat_rate":0.10,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":400}'::jsonb
 ),
@@ -193,7 +193,7 @@ INSERT INTO country_erp_schemas (
     'READY',
     'EUR',
     1,
-    '{"brand":"XPODS CLOUD ERP 247","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"PEPPOL-BIS-3.0","posCompliance":"EU_FISCAL_CHAIN"}'::jsonb,
+    '{"brand":"Annam Gourmet Distribution System","taxEngine":"EU_VAT_VIDA_EN16931","einvoiceStandard":"PEPPOL-BIS-3.0","posCompliance":"EU_FISCAL_CHAIN"}'::jsonb,
     '{"tax_returns":{"returnType":"NL_BTW_OSS_RETURN","boxes":["BTW_1A_NET","BTW_1A_VAT","BTW_3B_IC_ESL","OSS_B2C_VAT","BTW_5B_INPUT_VAT"]}}'::jsonb,
     '{"standard_vat_rate":0.21,"reduced_vat_rate":0.09,"oss_distance_selling_threshold_eur":10000,"simplified_invoice_limit_eur":400}'::jsonb
 )

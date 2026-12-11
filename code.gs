@@ -4,7 +4,7 @@
 const SHEET_NAME = 'Query result';      // Sheet dữ liệu hàng hóa
 const USERS_SHEET_NAME = 'Users';        // Sheet user
 const CONFIG_SHEET = 'StoreConfigs';     // Sheet cấu hình cửa hàng
-const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (XPODS CLOUD ERP 247 Core Settings)
+const SYSTEM_CONFIG_SHEET = 'Config_System'; // Bảng cấu hình hệ thống tập trung (Annam Gourmet Distribution System Core Settings)
 const INVOICE_SHEET = 'InvoiceLog';      // Sheet lưu lịch sử Bill
 const DELIVERY_SHEET = 'DeliveryLogs';   // Sheet lưu Delivery Note
 const SAFETY_SHEET = 'FoodSafetyLog';    // Sheet lưu Sổ 3 bước
@@ -66,7 +66,7 @@ function doGet() {
   }
   return HtmlService.createTemplateFromFile('index')
       .evaluate()
-      .setTitle('XPODS CLOUD ERP 247')
+      .setTitle('Annam Gourmet Distribution System')
       .setFaviconUrl('https://iili.io/nSmjCOP.png')
       // DEFAULT => X-Frame-Options: SAMEORIGIN (chống Clickjacking). Desktop shell tải trực tiếp, không nhúng iframe.
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT)
@@ -6132,7 +6132,7 @@ function mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, 
     const rowIndex = parseInt(rowNumber, 10);
     if (!Number.isInteger(rowIndex) || rowIndex < 2) throw new Error('VALIDATION: Dòng dữ liệu không hợp lệ.');
     lock = LockService.getScriptLock();
-    lock.waitLock(10000);
+    lock.waitLock(300000);
     lockAcquired = true;
 
     const sheet = getPurchaseSpreadsheet_().getSheetByName('FoodSafetyLog');
@@ -6195,8 +6195,12 @@ function mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, 
     SpreadsheetApp.flush();
     return { success: true };
   } catch (error) {
-    Logger.log('mutateLoungeFoodSafetyInventoryRow_ error: ' + error);
-    return { success: false, message: String(error.message || error) };
+    const errorMessage = String(error.message || error);
+    Logger.log('mutateLoungeFoodSafetyInventoryRow_ error: ' + errorMessage);
+    if (/lock|khóa|timeout/i.test(errorMessage)) {
+      return { success: false, message: 'Dữ liệu đang được xử lý bởi một tác vụ khác. Vui lòng đợi một chút rồi thử lại.' };
+    }
+    return { success: false, message: errorMessage };
   } finally {
     if (lockAcquired) lock.releaseLock();
   }
@@ -6208,6 +6212,101 @@ function updateLoungeFoodSafetyInventoryRow(token, rowNumber, expectedVersion, u
 
 function deleteLoungeFoodSafetyInventoryRow(token, rowNumber, expectedVersion) {
   return mutateLoungeFoodSafetyInventoryRow_(token, rowNumber, expectedVersion, null);
+}
+
+function deleteLoungeFoodSafetyInventoryRows(token, targets) {
+  let lock;
+  let lockAcquired = false;
+  try {
+    const actor = purchaseRequireActor_(token);
+    if (!Array.isArray(targets) || targets.length === 0) {
+      throw new Error('VALIDATION: Chưa chọn dòng dữ liệu để xóa.');
+    }
+    if (targets.length > 100) {
+      throw new Error('VALIDATION: Chỉ có thể xóa tối đa 100 dòng mỗi lần.');
+    }
+
+    const uniqueTargets = [];
+    const seen = {};
+    targets.forEach(function(target) {
+      const rowNumber = parseInt(target && target.rowNumber, 10);
+      if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+        throw new Error('VALIDATION: Dòng dữ liệu không hợp lệ.');
+      }
+      const key = String(rowNumber);
+      if (!seen[key]) {
+        seen[key] = true;
+        uniqueTargets.push({
+          rowNumber: rowNumber,
+          version: String(target && target.version || '')
+        });
+      }
+    });
+
+    lock = LockService.getScriptLock();
+    lock.waitLock(300000);
+    lockAcquired = true;
+    const sheet = getPurchaseSpreadsheet_().getSheetByName('FoodSafetyLog');
+    if (!sheet) throw new Error('Không tìm thấy sheet FoodSafetyLog.');
+
+    const lastRow = sheet.getLastRow();
+    const firstDataRow = 2;
+    const dataRows = lastRow >= firstDataRow
+      ? sheet.getRange(firstDataRow, 1, lastRow - firstDataRow + 1, 12)
+      : null;
+    const values = dataRows ? dataRows.getValues() : [];
+    const displayValues = dataRows && typeof dataRows.getDisplayValues === 'function'
+      ? dataRows.getDisplayValues()
+      : values;
+    const rowsToDelete = uniqueTargets.map(function(target) {
+      if (target.rowNumber > lastRow) {
+        throw new Error('NOT_FOUND: Một dòng dữ liệu không còn tồn tại.');
+      }
+      const offset = target.rowNumber - firstDataRow;
+      const rowValues = values[offset] || [];
+      const display = displayValues[offset] || rowValues;
+      const version = JSON.stringify(display.map(function(value) {
+        return value === 0 ? '0' : String(value || '');
+      }));
+      if (version !== target.version) {
+        throw new Error('CONFLICT: Dữ liệu đã thay đổi. Vui lòng tải lại trước khi thao tác.');
+      }
+      const currentStore = String(rowValues[11] || '').trim().toUpperCase();
+      warehouseResolveAuthorizedBranch_(actor, currentStore);
+      if (!warehouseConfiguredBranches_().some(function(branch) { return branch.code === currentStore; })) {
+        throw new Error('INVALID_BRANCH: Kho của dòng dữ liệu không có trong cấu hình.');
+      }
+      return target.rowNumber;
+    });
+
+    rowsToDelete.sort(function(a, b) { return b - a; });
+    let rangeEnd = rowsToDelete[0];
+    let rangeStart = rangeEnd;
+    for (let i = 1; i < rowsToDelete.length; i++) {
+      const rowNumber = rowsToDelete[i];
+      if (rowNumber === rangeStart - 1) {
+        rangeStart = rowNumber;
+        continue;
+      }
+      sheet.deleteRows(rangeStart, rangeEnd - rangeStart + 1);
+      rangeEnd = rowNumber;
+      rangeStart = rowNumber;
+    }
+    if (rowsToDelete.length) {
+      sheet.deleteRows(rangeStart, rangeEnd - rangeStart + 1);
+    }
+    if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush();
+    return { success: true, deleted: rowsToDelete.length };
+  } catch (error) {
+    const errorMessage = String(error.message || error);
+    Logger.log('deleteLoungeFoodSafetyInventoryRows error: ' + errorMessage);
+    if (/lock|khóa|timeout/i.test(errorMessage)) {
+      return { success: false, message: 'Dữ liệu đang được xử lý bởi một tác vụ khác. Vui lòng đợi một chút rồi thử xóa lại.' };
+    }
+    return { success: false, message: errorMessage };
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
 }
 
 function saveBatchFoodSafetyLog(token, posItems) {
@@ -9572,7 +9671,7 @@ const FESTIVE_ORDER_ITEMS_HEADERS_ = [
   "Mã đơn hàng", "Ngày đặt", "Khách hàng", "Số điện thoại", "Kho Festive",
   "Mã SKU / Barcode", "Tên sản phẩm / Linh kiện", "ĐVT",
   "Số lượng đặt", "Đơn giá (VNĐ)", "CK (%)", "Số tiền giảm giá (VNĐ)", "Thành tiền (VNĐ)",
-  "Tình trạng tồn", "Ghi chú", "Cập nhật lúc"
+  "Tình trạng tồn", "Ghi chú", "Cập nhật lúc", "Mã Option"
 ];
 
 function getFestiveOrderItemsSheet_() {
@@ -9587,6 +9686,11 @@ function getFestiveOrderItemsSheet_() {
       .setFontColor("white");
     if (typeof sheet.setFrozenRows === 'function') sheet.setFrozenRows(1);
     return sheet;
+  }
+
+  if (typeof sheet.getMaxColumns === 'function' && sheet.getMaxColumns() < FESTIVE_ORDER_ITEMS_HEADERS_.length &&
+      typeof sheet.insertColumnsAfter === 'function') {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), FESTIVE_ORDER_ITEMS_HEADERS_.length - sheet.getMaxColumns());
   }
 
   var lastCol = Math.max(sheet.getLastColumn(), FESTIVE_ORDER_ITEMS_HEADERS_.length);
@@ -9667,6 +9771,13 @@ function getFestiveOrders(token, festiveWarehouse) {
     var sheet = getFestiveOrdersSheet_();
     var data = sheet.getDataRange().getValues();
     var orders = [];
+    var orderIndexByNum = {};
+    var parseUpdatedTs_ = function(val) {
+      var str = String(val || '').trim();
+      if (!str) return NaN;
+      var parsed = Date.parse(str);
+      return isFinite(parsed) ? parsed : NaN;
+    };
     if (data.length > 1) {
       for (var i = 1; i < data.length; i++) {
         var row = data[i];
@@ -9688,7 +9799,7 @@ function getFestiveOrders(token, festiveWarehouse) {
         } catch(e) {
           try { itemsJson = JSON.parse(row[11] || '[]'); } catch(e2) {}
         }
-        orders.push({
+        var orderObj = {
           id: 'DH-' + String(row[0] || '').replace(/[^a-zA-Z0-9]/g, ''),
           orderNumber: String(row[0] || ''),
           date: String(row[1] || ''),
@@ -9713,7 +9824,32 @@ function getFestiveOrders(token, festiveWarehouse) {
           balanceAmount: row[18] !== '' && row[18] !== undefined ? Number(row[18]) : ((row[15] === '' || row[15] === undefined ? 0 : Number(row[15]) - (Number(row[16]) || 0)) - (Number(row[6]) || 0)),
           deliveryDate: String(row[19] || row[1] || ''),
           deliveryShift: String(row[20] || '')
-        });
+        };
+        var normOrderNum = String(orderObj.orderNumber || '').trim().toUpperCase();
+        if (!normOrderNum) {
+          orders.push(orderObj);
+        } else if (orderIndexByNum[normOrderNum] === undefined) {
+          orderIndexByNum[normOrderNum] = orders.length;
+          orders.push(orderObj);
+        } else {
+          var existingIdx = orderIndexByNum[normOrderNum];
+          var existingObj = orders[existingIdx];
+          var prevTs = parseUpdatedTs_(existingObj && existingObj.updatedAt);
+          var nextTs = parseUpdatedTs_(orderObj.updatedAt);
+          var shouldReplace = true;
+          if (!isNaN(prevTs) && !isNaN(nextTs)) {
+            shouldReplace = nextTs >= prevTs;
+          } else if (!isNaN(prevTs) && isNaN(nextTs)) {
+            shouldReplace = false;
+          } else if (existingObj && existingObj.updatedAt && orderObj.updatedAt) {
+            shouldReplace = String(orderObj.updatedAt) >= String(existingObj.updatedAt);
+          } else if (existingObj && existingObj.updatedAt && !orderObj.updatedAt) {
+            shouldReplace = false;
+          }
+          if (shouldReplace) {
+            orders[existingIdx] = orderObj;
+          }
+        }
       }
     }
     return { success: true, orders: orders };
@@ -9735,8 +9871,15 @@ function getFestiveOrderItems(token, orderNumber) {
         var row = data[i];
         var rowOrder = String(row[0] || '').trim().toUpperCase();
         if (targetNum && rowOrder !== targetNum) continue;
+        var baseOrderNum = String(row[0] || '').trim();
+        var optionCodeVal = String(row[16] || '').trim();
+        var optionKeyVal = 'A';
+        if (optionCodeVal && baseOrderNum && optionCodeVal.toUpperCase().indexOf(baseOrderNum.toUpperCase()) === 0) {
+          var suffix = optionCodeVal.substring(baseOrderNum.length).trim().toUpperCase();
+          if (suffix) optionKeyVal = suffix;
+        }
         lines.push({
-          orderNumber: String(row[0] || ''),
+          orderNumber: baseOrderNum,
           date: String(row[1] || ''),
           customer: String(row[2] || ''),
           phone: String(row[3] || ''),
@@ -9751,7 +9894,9 @@ function getFestiveOrderItems(token, orderNumber) {
           totalAmount: Number(row[12]) || 0,
           stockStatus: String(row[13] || ''),
           notes: String(row[14] || ''),
-          updatedAt: String(row[15] || '')
+          updatedAt: String(row[15] || ''),
+          optionCode: optionCodeVal || (baseOrderNum ? (baseOrderNum + optionKeyVal) : ''),
+          optionKey: optionKeyVal
         });
       }
     }
@@ -10306,12 +10451,12 @@ function saveFestiveHamperOrder(token, orderData) {
       throw new Error('VALIDATION: Đơn hàng cần ít nhất 1 sản phẩm.');
     }
 
-    var grossAmount = Number(orderData.grossAmount);
-    var discountAmount = Number(orderData.discountAmount);
+    var grossAmount = Math.round(Number(orderData.grossAmount));
+    var discountAmount = Math.round(Number(orderData.discountAmount));
     if (!isFinite(grossAmount) || grossAmount <= 0) {
-      grossAmount = items.reduce(function(acc, it) {
-        return acc + ((Number(it.qty) || 1) * (Number(it.unitPrice) || 0));
-      }, 0);
+      grossAmount = Math.round(items.reduce(function(acc, it) {
+        return acc + ((Number(it.qty) || 1) * Math.round(Number(it.unitPrice) || 0));
+      }, 0));
     }
     if (!isFinite(discountAmount) || discountAmount < 0) {
       discountAmount = 0;
@@ -10319,9 +10464,9 @@ function saveFestiveHamperOrder(token, orderData) {
     if (discountAmount > grossAmount && grossAmount > 0) {
       discountAmount = grossAmount;
     }
-    var depositAmount = Number(orderData.deposit) || 0;
-    var netAmount = Math.max(0, grossAmount - discountAmount);
-    var balanceAmount = Math.max(0, netAmount - depositAmount);
+    var depositAmount = Math.round(Number(orderData.deposit) || 0);
+    var netAmount = Math.round(Math.max(0, grossAmount - discountAmount));
+    var balanceAmount = Math.round(Math.max(0, netAmount - depositAmount));
 
     var warehouseCode = String(orderData.festiveWarehouse || orderData.warehouse || actor.store || 'ALL').trim().toUpperCase();
     if (!warehouseCode || warehouseCode === 'ALL') {
@@ -10340,9 +10485,42 @@ function saveFestiveHamperOrder(token, orderData) {
     lockAcquired = true;
     var sheet = getFestiveOrdersSheet_();
 
+    var isNewOrder = Boolean(orderData.isNew);
+    var existingRowIdx = -1;
+    var existingOrderSet = {};
+    if (sheet && sheet.getLastRow() > 1) {
+      var existingOrders = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var r = 0; r < existingOrders.length; r++) {
+        var rowOrderNorm = String(existingOrders[r][0] || '').trim().toUpperCase();
+        if (!rowOrderNorm) continue;
+        existingOrderSet[rowOrderNorm] = r + 2;
+      }
+    }
+
     var orderNum = String(orderData.orderNumber || '').trim();
-    if (!orderNum) {
-      orderNum = generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode);
+    if (isNewOrder) {
+      if (!orderNum || existingOrderSet[orderNum.toUpperCase()]) {
+        orderNum = generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode);
+      }
+      var seqAttempt = 0;
+      while (existingOrderSet[orderNum.toUpperCase()] && seqAttempt < 500) {
+        seqAttempt++;
+        var seqMatch = orderNum.match(/^(.*-)(\d+)$/);
+        if (seqMatch) {
+          var nextNum = parseInt(seqMatch[2], 10) + 1;
+          orderNum = seqMatch[1] + ('000000' + nextNum).slice(-6);
+        } else {
+          orderNum = orderNum + '-' + seqAttempt;
+        }
+      }
+      existingRowIdx = -1;
+    } else {
+      if (!orderNum) {
+        orderNum = generateNextFestiveOrderNumberFromSheet_(sheet, warehouseCode);
+      }
+      if (existingOrderSet[orderNum.toUpperCase()]) {
+        existingRowIdx = existingOrderSet[orderNum.toUpperCase()];
+      }
     }
     
     // Determine stock availability & reservation status
@@ -10350,15 +10528,31 @@ function saveFestiveHamperOrder(token, orderData) {
     var status = stockAvailable ? 'RESERVED' : 'UNALLOCATED';
     if (orderData.status) status = String(orderData.status).toUpperCase();
 
-    var enrichedItems = items.map(function(it) {
+    var enrichedItems = items.map(function(it, idx) {
       var qty = Number(it.qty) || 1;
-      var unitPrice = Number(it.unitPrice) || 0;
+      var unitPrice = Math.round(Number(it.unitPrice) || 0);
       var discPct = Number(it.discountPercent) || 0;
-      var gross = qty * unitPrice;
-      var discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round(gross * (discPct / 100));
-      var totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : (gross - discAmt);
+      var gross = Math.round(qty * unitPrice);
+      var discAmt = it.discountAmount !== undefined ? Math.round(Number(it.discountAmount) || 0) : Math.round(gross * (discPct / 100));
+      var totalAmt = it.totalAmount !== undefined ? Math.round(Number(it.totalAmount) || 0) : Math.round(Math.max(0, gross - discAmt));
       var stockTag = it.isEnough !== undefined ? (it.isEnough ? 'Đủ tồn' : 'Thiếu tồn') : (it.stockStatus || 'Đủ tồn');
+      var optKey = String(it.optionKey || '').trim().toUpperCase();
+      if (!optKey && it.optionCode) {
+        var oc = String(it.optionCode).trim().toUpperCase();
+        var ordUpper = orderNum.toUpperCase();
+        if (oc.indexOf(ordUpper) === 0 && oc.length > ordUpper.length) {
+          optKey = oc.substring(ordUpper.length);
+        }
+      }
+      if (!optKey) optKey = 'A';
+      var optCode = orderNum + optKey;
+      var optName = String(it.optionName || ('Option ' + optKey)).trim();
+      var lineId = String(it.lineId || ('L-' + (idx + 1))).trim();
       return {
+        lineId: lineId,
+        optionKey: optKey,
+        optionCode: optCode,
+        optionName: optName,
         code: String(it.code || '').trim(),
         name: String(it.name || '').trim(),
         unit: String(it.unit || 'Cái').trim(),
@@ -10408,17 +10602,6 @@ function saveFestiveHamperOrder(token, orderData) {
       deliveryShift
     ];
 
-    var existingRowIdx = -1;
-    if (orderNum && sheet.getLastRow() > 1) {
-      var existingOrders = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
-      for (var r = 0; r < existingOrders.length; r++) {
-        if (String(existingOrders[r][0] || '').trim().toUpperCase() === orderNum.toUpperCase()) {
-          existingRowIdx = r + 2;
-          break;
-        }
-      }
-    }
-
     if (existingRowIdx > 1) {
       sheet.getRange(existingRowIdx, 1, 1, newRow.length).setValues([newRow]);
     } else {
@@ -10454,7 +10637,8 @@ function saveFestiveHamperOrder(token, orderData) {
             it.totalAmount,
             it.stockStatus,
             String(orderData.notes || '').trim(),
-            nowStr
+            nowStr,
+            it.optionCode || (orderNum + (it.optionKey || 'A'))
           ];
         });
         if (itemRows.length > 0) {

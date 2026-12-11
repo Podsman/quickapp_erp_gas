@@ -150,6 +150,25 @@ test('Printed cooking records use configured chefs for both shifts without hardc
     assert.notEqual(twoChefs[0].staff, twoChefs[12].staff);
 });
 
+test('Lounge Foods Safety Log supports row checkboxes and select-all on the current page', () => {
+    const modalLounge = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
+    const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');
+    const backend = fs.readFileSync(path.join(__dirname, '..', 'code.gs'), 'utf8');
+
+    assert.match(modalLounge, /id="loungeInventorySelectAll"/);
+    assert.match(modalLounge, /onchange="toggleLoungeInventorySelectAll\(this\)"/);
+    assert.match(modalLounge, /id="loungeInventoryDeleteSelectedBtn"/);
+    assert.match(jsLounge, /lounge-inventory-row-check/);
+    assert.match(jsLounge, /toggleLoungeInventoryRow/);
+    assert.match(jsLounge, /toggleLoungeInventorySelectAll/);
+    assert.match(jsLounge, /deleteLoungeInventorySelectedRows/);
+    assert.match(jsLounge, /Xóa \$\{selectedRows\.length\} dòng đã chọn/);
+    assert.match(jsLounge, /3000/);
+    assert.match(jsLounge, /attempt < 3/);
+    assert.match(backend, /function deleteLoungeFoodSafetyInventoryRows\(token, targets\)/);
+    assert.match(backend, /Chỉ có thể xóa tối đa 100 dòng mỗi lần/);
+});
+
 test('Lounge overview exposes Foods Safety Log card with Store/date filters, Movement CSV, and Excel export', () => {
     const modalLounge = fs.readFileSync(path.join(__dirname, '..', 'modal_lounge.html'), 'utf8');
     const jsLounge = fs.readFileSync(path.join(__dirname, '..', 'js_module_lounge.html'), 'utf8');

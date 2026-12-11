@@ -109,7 +109,7 @@ test('No legacy Annam Gourmet / Phan Phoi Sanh Dieu / 0311187079 seeds or placeh
     ];
 
     const forbiddenPatterns = [
-        /Annam\s*Gourmet/i,
+        /Annam\s*Gourmet(?!\s*Distribution\s*System)/i,
         /Ph[aâ]n\s*Ph[oố]i\s*S[aà]nh\s*[ĐD]i[eệ]u/i,
         /0311187079/,
         /S01_17/,
@@ -138,7 +138,7 @@ test('js_core getActiveCompanyDefaults & getActiveBrandDisplayName reflect activ
     const initialDefaults = context.getActiveCompanyDefaults();
     assert.equal(initialDefaults.companyName, '');
     assert.equal(initialDefaults.taxCode, '');
-    assert.equal(context.getActiveBrandDisplayName(), 'XPODS CLOUD ERP 247');
+    assert.equal(context.getActiveBrandDisplayName(), 'Annam Gourmet Distribution System');
 
     // Configured tenant (e.g., Australian or US company)
     context.systemConfig = {

@@ -27,7 +27,7 @@ test('AI Assistant files exist and contain required components', () => {
   const modal = fs.readFileSync(modalPath, 'utf8');
   assert.ok(modal.includes('id="agAiLauncher"'), 'Modal must have launcher button');
   assert.ok(modal.includes('id="agAiPanel"'), 'Modal must have panel');
-  assert.ok(modal.includes('XPODS CLOUD ERP 247 AI'), 'Modal must include XPODS CLOUD ERP 247 AI header');
+  assert.ok(modal.includes('Annam Gourmet Distribution System AI'), 'Modal must include Annam Gourmet Distribution System AI header');
   assert.ok(modal.includes('agAiInput'), 'Modal must include input textarea');
   assert.ok(modal.includes('data-i18n-placeholder="hoi_ve_san_pham_gia_ban_kho_date_workflow"'), 'Chat input placeholder must use a translation key');
   assert.ok(modal.includes('agAiMicBtn'), 'Modal must include mic button');

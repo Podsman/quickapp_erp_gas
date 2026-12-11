@@ -91,7 +91,7 @@ function listenForAuthorizationCode(server, state, timeoutMs) {
         return;
       }
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      response.end('<!doctype html><title>XPODS CLOUD ERP 247</title><p>Google sign-in complete. Return to XPODS CLOUD ERP 247.</p>');
+      response.end('<!doctype html><title>Annam Gourmet Distribution System</title><p>Google sign-in complete. Return to Annam Gourmet Distribution System.</p>');
       finish(null, code);
     });
   });

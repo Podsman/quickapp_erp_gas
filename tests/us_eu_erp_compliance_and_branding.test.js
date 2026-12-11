@@ -377,20 +377,20 @@ test('GAS tax_backend & accounting_backend load full US & EU presets cleanly', (
   assert.equal(deRoles.cashDenominations[0], 500);
 });
 
-test('XPODS CLOUD ERP 247 Rebrand, Trademark Scrub & SEO Metadata checks', () => {
+test('Annam Gourmet Distribution System Rebrand, Trademark Scrub & SEO Metadata checks', () => {
   const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
   const onboardingHtml = fs.readFileSync(path.join(ROOT_DIR, 'desktop', 'onboarding.html'), 'utf8');
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
 
-  assert.equal(pkg.build.productName, 'XPODS CLOUD ERP 247');
-  assert.equal(pkg.build.nsis.shortcutName, 'XPODS CLOUD ERP 247');
-  assert.match(indexHtml, /<title>XPODS CLOUD ERP 247/);
-  assert.match(indexHtml, /<meta name="application-name" content="XPODS CLOUD ERP 247">/);
-  assert.match(indexHtml, /<meta name="description" content="XPODS CLOUD ERP 247/);
-  assert.match(indexHtml, /<meta property="og:site_name" content="XPODS CLOUD ERP 247">/);
+  assert.equal(pkg.build.productName, 'Annam Gourmet Distribution System');
+  assert.equal(pkg.build.nsis.shortcutName, 'Annam Gourmet Distribution System');
+  assert.match(indexHtml, /<title>Annam Gourmet Distribution System/);
+  assert.match(indexHtml, /<meta name="application-name" content="Annam Gourmet Distribution System">/);
+  assert.match(indexHtml, /<meta name="description" content="Annam Gourmet Distribution System/);
+  assert.match(indexHtml, /<meta property="og:site_name" content="Annam Gourmet Distribution System">/);
   assert.match(indexHtml, /"@type": "SoftwareApplication"/);
-  assert.match(onboardingHtml, /<title>XPODS CLOUD ERP 247/);
-  assert.match(onboardingHtml, /<meta name="application-name" content="XPODS CLOUD ERP 247"/);
+  assert.match(onboardingHtml, /<title>Annam Gourmet Distribution System/);
+  assert.match(onboardingHtml, /<meta name="application-name" content="Annam Gourmet Distribution System"/);
 
   // Zero trademark strings in core source views/scripts/dictionaries
   const forbiddenRe = /\b(?:Microsoft|Dynamics\s*365|Dynamics|MISA)\b|xPods\s*ERP\s*Dynamic|ERP\s*Dynamic/i;

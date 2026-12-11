@@ -3023,7 +3023,58 @@
         // --- ORDER RESERVATION & MULTI-STAGE DEDUCTION CONTROLLER ---
         let reservationOrders = [];
         let newOrderItems = [];
+        let newOrderOptions = [{ key: 'A', name: 'Option A' }];
+        let activeNewOrderOptionKey = 'A';
+        let newOrderOptionViewFilter = 'A';
+        let festiveLineIdSeq = 0;
         let currentSelectedOrderId = null;
+
+        function nextFestiveLineId() {
+            return 'FL-' + Date.now() + '-' + (++festiveLineIdSeq);
+        }
+
+        function getFestiveOptionCode(orderNumber, optionKey) {
+            const base = String(orderNumber || '').trim();
+            const key = String(optionKey || 'A').trim().toUpperCase() || 'A';
+            return base ? (base + key) : key;
+        }
+
+        function getNextFestiveOptionKey(existingKeys) {
+            const used = new Set((existingKeys || []).map(k => String(k || '').trim().toUpperCase()));
+            for (let code = 65; code <= 90; code++) {
+                const letter = String.fromCharCode(code);
+                if (!used.has(letter)) return letter;
+            }
+            let idx = 1;
+            while (used.has('O' + idx)) idx++;
+            return 'O' + idx;
+        }
+
+        function extractFestiveOrderOptions(items, orderNumber) {
+            const list = [];
+            const seen = new Set();
+            (items || []).forEach(it => {
+                let key = String(it && it.optionKey || '').trim().toUpperCase();
+                if (!key && it && it.optionCode && orderNumber) {
+                    const oc = String(it.optionCode).trim().toUpperCase();
+                    const ordUpper = String(orderNumber).trim().toUpperCase();
+                    if (oc.startsWith(ordUpper) && oc.length > ordUpper.length) {
+                        key = oc.substring(ordUpper.length);
+                    }
+                }
+                if (!key) key = 'A';
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    list.push({
+                        key: key,
+                        name: String(it && it.optionName || ('Option ' + key)).trim()
+                    });
+                }
+            });
+            if (!list.length) list.push({ key: 'A', name: 'Option A' });
+            list.sort((a, b) => a.key.localeCompare(b.key));
+            return list;
+        }
         let isReservationFullscreen = false;
         let festiveContracts = [];
         let festiveContractWarehouses = [];
@@ -3040,6 +3091,100 @@
         window.getFestiveContractsData = function () {
             return festiveContracts;
         };
+
+        function roundFestiveMoney(val) {
+            const num = Number(val);
+            return Number.isFinite(num) ? Math.round(num) : 0;
+        }
+        window.roundFestiveMoney = roundFestiveMoney;
+
+        function dedupeFestiveReservationOrders(list) {
+            if (!Array.isArray(list)) return [];
+            const deduped = [];
+            const indexByOrderNum = new Map();
+            const parseTs = (val) => {
+                const str = String(val || '').trim();
+                if (!str) return NaN;
+                const ts = Date.parse(str);
+                return Number.isFinite(ts) ? ts : NaN;
+            };
+            list.forEach(order => {
+                if (!order || typeof order !== 'object') return;
+                const normNum = String(order.orderNumber || '').trim().toUpperCase();
+                if (!normNum) {
+                    deduped.push(order);
+                    return;
+                }
+                if (!indexByOrderNum.has(normNum)) {
+                    indexByOrderNum.set(normNum, deduped.length);
+                    deduped.push(order);
+                    return;
+                }
+                const existingIdx = indexByOrderNum.get(normNum);
+                const existing = deduped[existingIdx];
+                const prevTs = parseTs(existing && existing.updatedAt);
+                const nextTs = parseTs(order.updatedAt);
+                let shouldReplace = true;
+                if (!Number.isNaN(prevTs) && !Number.isNaN(nextTs)) {
+                    shouldReplace = nextTs >= prevTs;
+                } else if (!Number.isNaN(prevTs) && Number.isNaN(nextTs)) {
+                    shouldReplace = false;
+                } else if (existing && existing.updatedAt && order.updatedAt) {
+                    shouldReplace = String(order.updatedAt) >= String(existing.updatedAt);
+                } else if (existing && existing.updatedAt && !order.updatedAt) {
+                    shouldReplace = false;
+                }
+                if (shouldReplace) {
+                    deduped[existingIdx] = order;
+                }
+            });
+            return deduped;
+        }
+        window.dedupeFestiveReservationOrders = dedupeFestiveReservationOrders;
+
+        function parseFestiveSingleTokenEntry(token) {
+            const clean = String(token || '').trim();
+            if (!clean) return null;
+            let m = clean.match(/^(.+?)\s*[*:]\s*(\d+)$/);
+            if (m && m[1].trim()) {
+                return { code: m[1].trim(), qty: Math.max(1, parseInt(m[2], 10) || 1) };
+            }
+            m = clean.match(/^(.+?)\s+[xX]\s*(\d+)$/);
+            if (m && m[1].trim()) {
+                return { code: m[1].trim(), qty: Math.max(1, parseInt(m[2], 10) || 1) };
+            }
+            m = clean.match(/^(\S.*?)\s+(\d+)$/);
+            if (m && m[1].trim()) {
+                return { code: m[1].trim(), qty: Math.max(1, parseInt(m[2], 10) || 1) };
+            }
+            return { code: clean, qty: 1 };
+        }
+
+        function parseFestiveSkuInputEntries(rawText) {
+            const text = String(rawText || '').trim();
+            if (!text) return [];
+            const entries = [];
+            const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            lines.forEach(line => {
+                if (/[\t,;]/.test(line)) {
+                    const parts = line.split(/[\t,;]/).map(p => p.trim()).filter(Boolean);
+                    if ((parts.length === 2 || (line.includes('\t') && parts.length >= 2)) &&
+                        /^\d+$/.test(parts[1]) && parseInt(parts[1], 10) >= 1) {
+                        entries.push({ code: parts[0], qty: Math.max(1, parseInt(parts[1], 10)) });
+                        return;
+                    }
+                    parts.forEach(part => {
+                        const sub = parseFestiveSingleTokenEntry(part);
+                        if (sub) entries.push(sub);
+                    });
+                    return;
+                }
+                const single = parseFestiveSingleTokenEntry(line);
+                if (single) entries.push(single);
+            });
+            return entries;
+        }
+        window.parseFestiveSkuInputEntries = parseFestiveSkuInputEntries;
 
         function getFestivePricingLocation(targetWh) {
             let wh = String(targetWh || '').trim().toUpperCase();
@@ -3134,33 +3279,33 @@
 
             // Khi chọn khu vực HCM: Chỉ áp dụng giá HCM (pHCM hoặc wHCM). Tuyệt đối không fallback sang giá Hà Nội
             if (targetLoc === 'HCM') {
-                if (pHCM > 0) return pHCM;
-                if (wHCM > 0) return wHCM;
+                if (pHCM > 0) return roundFestiveMoney(pHCM);
+                if (wHCM > 0) return roundFestiveMoney(wHCM);
                 return 0; // Không có giá cho khu vực HCM thì trả về 0
             }
 
             // Khi chọn khu vực HN: Chỉ áp dụng giá Hà Nội (pHN hoặc wHN). Tuyệt đối không fallback sang giá HCM
             if (targetLoc === 'HN') {
-                if (pHN > 0) return pHN;
-                if (wHN > 0) return wHN;
+                if (pHN > 0) return roundFestiveMoney(pHN);
+                if (wHN > 0) return roundFestiveMoney(wHN);
                 return 0; // Không có giá cho khu vực HN thì trả về 0
             }
 
             // Trường hợp không xác định khu vực (ALL hoặc chưa chọn kho):
-            if (pHN > 0) return pHN;
-            if (pHCM > 0) return pHCM;
-            if (wHN > 0) return wHN;
-            if (wHCM > 0) return wHCM;
+            if (pHN > 0) return roundFestiveMoney(pHN);
+            if (pHCM > 0) return roundFestiveMoney(pHCM);
+            if (wHN > 0) return roundFestiveMoney(wHN);
+            if (wHCM > 0) return roundFestiveMoney(wHCM);
 
-            return cleanNum(prod.price || prod.unitPrice || prod.donGia) || 0;
+            return roundFestiveMoney(cleanNum(prod.price || prod.unitPrice || prod.donGia));
         }
         window.resolveFestiveProductPrice = resolveFestiveProductPrice;
 
         function recalculateFestiveItem(it, headerDiscountPct) {
             if (!it) return;
             const qty = Math.max(1, parseInt(it.qty, 10) || 1);
-            const unitPrice = Math.max(0, parseFloat(it.unitPrice) || 0);
-            const gross = qty * unitPrice;
+            const unitPrice = roundFestiveMoney(Math.max(0, parseFloat(it.unitPrice) || 0));
+            const gross = roundFestiveMoney(qty * unitPrice);
 
             // Xác định loại giảm giá: Mỗi sản phẩm CHỈ ĐƯỢC ÁP DỤNG 1 LOẠI GIẢM GIÁ tại 1 thời điểm (không chồng giảm giá)
             let discPct = 0;
@@ -3185,7 +3330,7 @@
             }
 
             const discAmt = Math.round(gross * (discPct / 100));
-            const net = Math.max(0, gross - discAmt);
+            const net = roundFestiveMoney(Math.max(0, gross - discAmt));
 
             it.qty = qty;
             it.unitPrice = unitPrice;
@@ -3266,24 +3411,34 @@
         function evaluateOrderItemsAvailability(items, ignoreOrderId) {
             let allAvailable = festiveStockLoaded;
             const loc = getFestivePricingLocation();
+            const skuTotalDemand = {};
+            (items || []).forEach(it => {
+                const skuKey = String(it && it.code || '').trim().toUpperCase();
+                if (!skuKey) return;
+                const q = Number(it.qty) || Number(it.reqQty) || 1;
+                skuTotalDemand[skuKey] = (skuTotalDemand[skuKey] || 0) + q;
+            });
+
             const evaluated = (items || []).map(it => {
+                const skuKey = String(it && it.code || '').trim().toUpperCase();
                 const prod = resolveFestiveProduct(it.code);
                 const onHand = prod ? Number(prod.onHand) || 0 : 0;
                 const allocated = calculateAllocatedForProduct(it.code, ignoreOrderId);
                 const available = Math.max(0, onHand - allocated);
                 const reqQty = Number(it.qty) || Number(it.reqQty) || 1;
-                const diff = available - reqQty;
+                const combinedReqQty = skuTotalDemand[skuKey] || reqQty;
+                const diff = available - combinedReqQty;
                 const isEnough = festiveStockLoaded && diff >= 0;
                 if (!isEnough) allAvailable = false;
 
-                const unitPrice = it.unitPrice !== undefined ? Number(it.unitPrice) : resolveFestiveProductPrice(prod, loc);
+                const unitPrice = roundFestiveMoney(it.unitPrice !== undefined ? Number(it.unitPrice) : resolveFestiveProductPrice(prod, loc));
                 const discPct = Number(it.discountPercent) || 0;
-                const gross = reqQty * unitPrice;
+                const gross = roundFestiveMoney(reqQty * unitPrice);
                 const previousGross = Number(it.grossAmount) || gross;
                 const previousDiscount = Number(it.discountAmount) || 0;
                 const effectiveDiscPct = discPct || (previousGross > 0 ? (previousDiscount / previousGross) * 100 : 0);
                 const discAmt = Math.round(gross * (effectiveDiscPct / 100));
-                const totalAmt = Math.max(0, gross - discAmt);
+                const totalAmt = roundFestiveMoney(Math.max(0, gross - discAmt));
 
                 it.unitPrice = unitPrice;
                 it.discountPercent = effectiveDiscPct;
@@ -3292,7 +3447,14 @@
                 it.grossAmount = gross;
                 it.prodData = prod;
 
+                const optKey = String(it.optionKey || 'A').trim().toUpperCase() || 'A';
+                const optName = String(it.optionName || ('Option ' + optKey)).trim();
+
                 return {
+                    lineId: String(it.lineId || ''),
+                    optionKey: optKey,
+                    optionCode: String(it.optionCode || ''),
+                    optionName: optName,
                     code: it.code,
                     name: it.name || (prod ? prod.name : it.code),
                     unit: it.unit || (prod ? prod.unit : 'Cái'),
@@ -3395,7 +3557,7 @@
                     google.script.run
                         .withSuccessHandler(function (res) {
                             if (res && res.success && Array.isArray(res.orders)) {
-                                reservationOrders = res.orders;
+                                reservationOrders = dedupeFestiveReservationOrders(res.orders);
                                 updateReservationKpis();
                                 renderReservationOrders();
                             }
@@ -3435,10 +3597,10 @@
                 google.script.run
                     .withSuccessHandler(function (res) {
                         if (res && res.success && Array.isArray(res.orders)) {
-                            reservationOrders = res.orders;
+                            reservationOrders = dedupeFestiveReservationOrders(res.orders);
                             updateReservationKpis();
                             renderReservationOrders();
-                            if (typeof showToast === 'function') showToast(festiveT('fest_js_res_synced_ok', 'Đã đồng bộ {count} đơn hàng từ Google Sheet!', { count: res.orders.length }), 'success');
+                            if (typeof showToast === 'function') showToast(festiveT('fest_js_res_synced_ok', 'Đã đồng bộ {count} đơn hàng từ Google Sheet!', { count: reservationOrders.length }), 'success');
                         }
                     })
                     .withFailureHandler(function (err) {
@@ -3651,6 +3813,10 @@
 
                 const itemsSummary = (o.items || o.components || []).map(it => `${it.qty} ${it.unit || ''} ${it.name}`).slice(0, 2).join(', ');
                 const itemsMore = (o.componentsCount > 2) ? festiveT('fest_js_res_more_items', ' (+{count} món khác)', { count: o.componentsCount - 2 }) : '';
+                const optionKeys = Array.from(new Set((o.items || o.components || []).map(it => String(it && it.optionKey || 'A').trim().toUpperCase()).filter(Boolean))).sort();
+                const optionBadge = optionKeys.length > 1
+                    ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold ml-1">${optionKeys.length} Option: ${escapeFestiveHtml(optionKeys.join(', '))}</span>`
+                    : '';
                 const orderTotal = getFestiveOrderNetAmount(o);
 
                 return `
@@ -3668,7 +3834,7 @@
                         </td>
                         <td class="p-3">
                             <div class="font-semibold text-slate-700 text-xs">${escapeFestiveHtml(itemsSummary + itemsMore)}</div>
-                            <div class="text-[11px] text-slate-500 font-semibold">${escapeFestiveHtml(festiveT('fest_js_res_total_pcs_html', 'Tổng:'))} <b class="text-slate-900">${o.qty || o.componentsCount}</b> ${escapeFestiveHtml(festiveT('fest_js_unit_pcs_item', 'món'))}</div>
+                            <div class="text-[11px] text-slate-500 font-semibold">${escapeFestiveHtml(festiveT('fest_js_res_total_pcs_html', 'Tổng:'))} <b class="text-slate-900">${o.qty || o.componentsCount}</b> ${escapeFestiveHtml(festiveT('fest_js_unit_pcs_item', 'món'))}${optionBadge}</div>
                         </td>
                         <td class="p-3 text-right whitespace-nowrap font-extrabold text-emerald-700">${formatFestiveNumber(orderTotal)} ${escapeFestiveHtml(festiveCurrencyShort_())}</td>
                         <td class="p-3 text-center font-bold text-slate-600">${escapeFestiveHtml(festiveT('fest_js_res_sku_count', '{count} mã hàng', { count: o.componentsCount }))}</td>
@@ -3760,29 +3926,32 @@
             updatePricingRegionBadge(newLoc);
 
             const orderNumInput = document.getElementById('newOrderNumber');
+            const currentOrderNum = generateNextFestiveOrderNumber(targetWh || 'FESTIVE');
             if (orderNumInput) {
-                orderNumInput.value = generateNextFestiveOrderNumber(targetWh || 'FESTIVE');
+                orderNumInput.value = currentOrderNum;
             }
 
             // Cập nhật lại đơn giá cho tất cả sản phẩm trong đơn theo kho/vùng giá mới (HN vs HCM)
             let newItemsGross = 0;
             newOrderItems.forEach(it => {
+                it.optionCode = getFestiveOptionCode(currentOrderNum, it.optionKey || 'A');
                 const prod = it.prodData || resolveFestiveProduct(it.code);
                 if (prod) {
                     it.prodData = prod;
                     const newPrice = resolveFestiveProductPrice(prod, newLoc);
-                    it.unitPrice = newPrice;
+                    it.unitPrice = roundFestiveMoney(newPrice);
                 }
                 recalculateFestiveItem(it);
-                newItemsGross += (Number(it.grossAmount) || 0);
+                newItemsGross = roundFestiveMoney(newItemsGross + (Number(it.grossAmount) || 0));
             });
 
             const grossInput = document.getElementById('newOrderGrossAmount');
             if (grossInput) {
-                grossInput.value = newItemsGross;
+                grossInput.value = newItemsGross > 0 ? String(newItemsGross) : '';
             }
 
             updateFestiveFinancialCalculations('line');
+            renderNewOrderOptionsBar();
             renderNewOrderProductsTable();
 
             if (typeof showToast === 'function') {
@@ -3903,6 +4072,10 @@
             }
 
             newOrderItems = [];
+            newOrderOptions = [{ key: 'A', name: 'Option A' }];
+            activeNewOrderOptionKey = 'A';
+            newOrderOptionViewFilter = 'A';
+            renderNewOrderOptionsBar();
             renderNewOrderProductsTable();
             if (typeof toggleFestiveOrderHeaderCollapse === 'function') {
                 toggleFestiveOrderHeaderCollapse(true);
@@ -4082,7 +4255,7 @@
             }
         };
 
-        // --- XPODS CLOUD ERP 247 HEADER COLLAPSE & SUMMARY CONTROLLER ---
+        // --- Annam Gourmet Distribution System HEADER COLLAPSE & SUMMARY CONTROLLER ---
         window.toggleFestiveOrderHeaderCollapse = function (forceExpand) {
             const section = document.getElementById('festiveOrderHeaderSection');
             const compactBar = document.getElementById('festiveOrderHeaderCompactBar');
@@ -4156,10 +4329,116 @@
                 const idx = parseInt(codeOrIdx.trim(), 10);
                 if (newOrderItems[idx]) return newOrderItems[idx];
             }
-            const search = String(codeOrIdx || '').trim().toUpperCase();
+            const rawStr = String(codeOrIdx || '').trim();
+            if (rawStr) {
+                const byLineId = newOrderItems.find(i => String(i.lineId || '') === rawStr);
+                if (byLineId) return byLineId;
+            }
+            const search = rawStr.toUpperCase();
             return newOrderItems.find(i => String(i.code).toUpperCase() === search) || null;
         }
         window.findFestiveOrderItem = findFestiveOrderItem;
+
+        function renderNewOrderOptionsBar() {
+            const bar = document.getElementById('newOrderOptionsBar');
+            if (!bar) return;
+            const orderNum = (document.getElementById('newOrderNumber')?.value || '').trim();
+            const counts = {};
+            const totals = {};
+            newOrderItems.forEach(it => {
+                const k = String(it.optionKey || 'A').trim().toUpperCase() || 'A';
+                counts[k] = (counts[k] || 0) + 1;
+                totals[k] = roundFestiveMoney((totals[k] || 0) + (Number(it.totalAmount) || 0));
+            });
+
+            const fmt = (typeof formatFestiveNumber === 'function') ? formatFestiveNumber : (v) => v.toLocaleString('vi-VN');
+            const optionTabs = newOrderOptions.map(opt => {
+                const k = opt.key;
+                const isActive = (newOrderOptionViewFilter === k) || (newOrderOptionViewFilter === 'ALL' && activeNewOrderOptionKey === k);
+                const optCode = getFestiveOptionCode(orderNum, k);
+                const lineCnt = counts[k] || 0;
+                const optTotal = totals[k] || 0;
+                const removeBtn = newOrderOptions.length > 1
+                    ? `<button type="button" onclick="event.stopPropagation();removeNewFestiveOrderOption('${escapeFestiveHtml(k)}')" class="ml-1 w-4 h-4 rounded-full hover:bg-rose-500 hover:text-white inline-flex items-center justify-center text-[10px] opacity-80" title="Xóa ${escapeFestiveHtml(opt.name)}">&times;</button>`
+                    : '';
+                return `
+                    <div onclick="selectNewFestiveOrderOption('${escapeFestiveHtml(k)}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition ${isActive ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-indigo-50'}">
+                        <span>${escapeFestiveHtml(opt.name)}</span>
+                        <span class="font-mono text-[10px] ${isActive ? 'text-indigo-100' : 'text-indigo-700'}">(${escapeFestiveHtml(optCode)})</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] ${isActive ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600'}">${lineCnt}</span>
+                        ${optTotal > 0 ? `<span class="text-[10px] ${isActive ? 'text-emerald-200' : 'text-emerald-700'}">${fmt(optTotal)} ${escapeFestiveHtml(festiveCurrencyShort_())}</span>` : ''}
+                        ${removeBtn}
+                    </div>
+                `;
+            }).join('');
+
+            const allTab = newOrderOptions.length > 1
+                ? `<button type="button" onclick="selectNewFestiveOrderOption('ALL')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${newOrderOptionViewFilter === 'ALL' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}">Tất cả (${newOrderItems.length})</button>`
+                : '';
+
+            bar.innerHTML = `
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] font-black uppercase text-indigo-900 flex items-center gap-1">
+                        <i class="fa-solid fa-layer-group text-indigo-600"></i> Option Hamper:
+                    </span>
+                    ${allTab}
+                    ${optionTabs}
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="text-[11px] text-slate-600">Đang nhập vào: <b class="text-indigo-700 font-mono">${escapeFestiveHtml(getFestiveOptionCode(orderNum, activeNewOrderOptionKey))}</b></span>
+                    <button type="button" onclick="addNewFestiveOrderOption()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs">
+                        <i class="fa-solid fa-plus text-[10px]"></i> Thêm Option
+                    </button>
+                </div>
+            `;
+        }
+        window.renderNewOrderOptionsBar = renderNewOrderOptionsBar;
+
+        window.selectNewFestiveOrderOption = function (key) {
+            const norm = String(key || 'A').trim().toUpperCase();
+            if (norm === 'ALL') {
+                newOrderOptionViewFilter = 'ALL';
+            } else {
+                const exists = newOrderOptions.some(o => o.key === norm);
+                if (!exists) return;
+                activeNewOrderOptionKey = norm;
+                newOrderOptionViewFilter = norm;
+            }
+            renderNewOrderOptionsBar();
+            renderNewOrderProductsTable();
+        };
+
+        window.addNewFestiveOrderOption = function () {
+            const nextKey = getNextFestiveOptionKey(newOrderOptions.map(o => o.key));
+            newOrderOptions.push({ key: nextKey, name: 'Option ' + nextKey });
+            activeNewOrderOptionKey = nextKey;
+            newOrderOptionViewFilter = nextKey;
+            renderNewOrderOptionsBar();
+            renderNewOrderProductsTable();
+            if (typeof showToast === 'function') {
+                const orderNum = (document.getElementById('newOrderNumber')?.value || '').trim();
+                showToast(`Đã thêm Option ${nextKey} (${getFestiveOptionCode(orderNum, nextKey)})`, 'info');
+            }
+        };
+
+        window.removeNewFestiveOrderOption = function (key) {
+            const norm = String(key || '').trim().toUpperCase();
+            if (newOrderOptions.length <= 1) return;
+            newOrderOptions = newOrderOptions.filter(o => o.key !== norm);
+            newOrderItems = newOrderItems.filter(it => String(it.optionKey || 'A').trim().toUpperCase() !== norm);
+            if (!newOrderOptions.length) {
+                newOrderOptions = [{ key: 'A', name: 'Option A' }];
+            }
+            if (activeNewOrderOptionKey === norm) {
+                activeNewOrderOptionKey = newOrderOptions[0].key;
+            }
+            if (newOrderOptionViewFilter === norm) {
+                newOrderOptionViewFilter = activeNewOrderOptionKey;
+            }
+            updateFestiveFinancialCalculations('line');
+            renderNewOrderOptionsBar();
+            renderNewOrderProductsTable();
+        };
 
         window.updateFestiveFinancialCalculations = function (source) {
             const grossInput = document.getElementById('newOrderGrossAmount');
@@ -4184,8 +4463,8 @@
 
             (newOrderItems || []).forEach(it => {
                 recalculateFestiveItem(it, orderDiscountPercent);
-                itemsGross += (Number(it.grossAmount) || 0);
-                itemsDiscount += (Number(it.discountAmount) || 0);
+                itemsGross = roundFestiveMoney(itemsGross + (Number(it.grossAmount) || 0));
+                itemsDiscount = roundFestiveMoney(itemsDiscount + (Number(it.discountAmount) || 0));
                 if (it.hasLineDiscount && it.discountPercent > 0) {
                     lineDiscountCount++;
                 } else if (!it.hasLineDiscount && it.discountPercent > 0) {
@@ -4193,11 +4472,11 @@
                 }
             });
 
-            let gross = itemsGross;
+            let gross = roundFestiveMoney(itemsGross);
             if (gross > 0) {
-                if (grossInput) grossInput.value = gross;
+                if (grossInput) grossInput.value = String(gross);
             } else if (grossInput && Number(grossInput.value) > 0) {
-                gross = Number(grossInput.value);
+                gross = roundFestiveMoney(grossInput.value);
             } else {
                 gross = 0;
                 if (grossInput) grossInput.value = '';
@@ -4217,12 +4496,13 @@
                 } else if (orderDiscountPercent > 0) {
                     discountAmount = Math.round(gross * (orderDiscountPercent / 100));
                 } else {
-                    const rawAmt = Number(discountAmountInput ? discountAmountInput.value : 0) || 0;
+                    const rawAmt = roundFestiveMoney(discountAmountInput ? discountAmountInput.value : 0);
                     if (rawAmt > 0) {
                         discountAmount = Math.min(gross, rawAmt);
                     }
                 }
             }
+            discountAmount = roundFestiveMoney(discountAmount);
 
             // TUYỆT ĐỐI KHÔNG ghi đè discountPctInput bằng tỷ lệ bình quân của các dòng!
             // discountPctInput giữ nguyên giá trị chiết khấu toàn đơn do người dùng nhập.
@@ -4245,8 +4525,8 @@
                 }
             }
 
-            const net = Math.max(0, gross - discountAmount);
-            const balance = Math.max(0, net - deposit);
+            const net = roundFestiveMoney(Math.max(0, gross - discountAmount));
+            const balance = roundFestiveMoney(Math.max(0, net - roundFestiveMoney(deposit)));
 
             const netEl = document.getElementById('newOrderNetDisplay');
             const balEl = document.getElementById('newOrderBalanceDisplay');
@@ -4264,7 +4544,7 @@
         window.updateFestiveOrderItemPrice = function (codeOrIdx, priceVal) {
             const it = findFestiveOrderItem(codeOrIdx);
             if (!it) return;
-            it.unitPrice = Math.max(0, parseFloat(priceVal) || 0);
+            it.unitPrice = roundFestiveMoney(Math.max(0, parseFloat(priceVal) || 0));
             const discountPctInput = document.getElementById('newOrderDiscountPercent');
             const hdrPct = discountPctInput ? (parseFloat(discountPctInput.value) || 0) : 0;
             recalculateFestiveItem(it, hdrPct);
@@ -4336,80 +4616,109 @@
                 }
                 if (countItems) countItems.textContent = '0';
                 if (countQty) countQty.textContent = '0';
+                renderNewOrderOptionsBar();
                 return;
             }
 
             const evalRes = evaluateOrderItemsAvailability(newOrderItems);
             let totalQty = 0;
+            evalRes.breakdown.forEach(it => { totalQty += it.qty; });
 
-            tbody.innerHTML = evalRes.breakdown.map((it, idx) => {
-                totalQty += it.qty;
-                const statusTag = it.isEnough
-                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">${escapeFestiveHtml(festiveT('fest_js_ord_tag_enough', '✓ Đủ (+{diff})', { diff: it.diff }))}</span>`
-                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800">${escapeFestiveHtml(festiveT('fest_js_ord_tag_short', '⚠ Thiếu ({diff})', { diff: it.diff }))}</span>`;
+            const orderNum = (document.getElementById('newOrderNumber')?.value || '').trim();
+            const activeFilter = String(newOrderOptionViewFilter || 'A').trim().toUpperCase();
+            const visibleBreakdown = (activeFilter === 'ALL')
+                ? evalRes.breakdown
+                : evalRes.breakdown.filter(it => (String(it.optionKey || 'A').trim().toUpperCase() === activeFilter));
 
-                const unitPrice = Number(it.unitPrice) || 0;
-                const pricingLoc = getFestivePricingLocation();
-                const hasNoPrice = (unitPrice <= 0);
-                const discPct = Number(it.discountPercent) || 0;
-                const discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round((it.qty * unitPrice) * (discPct / 100));
-                const totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : Math.max(0, (it.qty * unitPrice) - discAmt);
-                const isLineDisc = !!it.hasLineDiscount;
-                const isOrderDisc = !isLineDisc && discPct > 0;
-                const discBadge = isLineDisc
-                    ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-rose-50 text-rose-700 border border-rose-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_line', 'Chiết khấu riêng theo dòng sản phẩm (không nhận thêm chiết khấu đơn)'))}">${escapeFestiveHtml(festiveT('fest_js_badge_disc_line', 'CK dòng'))}</span>`
-                    : (isOrderDisc
-                        ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-indigo-50 text-indigo-700 border border-indigo-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_order', 'Hưởng chiết khấu theo toàn đơn'))}">${escapeFestiveHtml(festiveT('fest_js_badge_disc_order', 'CK đơn'))}</span>`
-                        : `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-bold rounded bg-slate-50 text-slate-400 border border-slate-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_none', 'Chưa có chiết khấu'))}">0%</span>`);
-
-                const noPriceMsg = pricingLoc === 'HCM'
-                    ? festiveT('fest_js_no_price_hcm', 'Chưa có giá HCM')
-                    : festiveT('fest_js_no_price_hn', 'Chưa có giá HN');
-
-                return `
-                    <tr class="hover:bg-slate-50 border-b border-slate-100">
-                        <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
-                        <td class="p-3 font-mono font-bold text-slate-800">${escapeFestiveHtml(it.code)}</td>
-                        <td class="p-3">
-                            <div class="font-bold text-slate-800">${escapeFestiveHtml(it.name)}</div>
-                        </td>
-                        <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(it.unit)}</td>
-                        <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.onHand)}</td>
-                        <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.available)}</td>
-                        <td class="p-3 text-center">
-                            <input type="number" min="1" value="${it.qty}" onchange="updateFestiveOrderItemQty('${it.code}', this.value)" class="w-16 px-1.5 py-1 border rounded-lg text-center font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500 shadow-2xs">
-                        </td>
-                        <td class="p-3 text-right">
-                            <input type="number" min="0" step="1000" value="${unitPrice}" onchange="updateFestiveOrderItemPrice('${it.code}', this.value)" class="w-24 px-1.5 py-1 border rounded-lg text-right font-mono font-bold text-xs ${hasNoPrice ? 'border-rose-400 bg-rose-50 text-rose-700' : 'bg-white text-slate-800'} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="${escapeFestiveHtml(festiveT('fest_js_ttl_unit_price', 'Đơn giá theo kho hàng (VNĐ)'))}">
-                            ${hasNoPrice ? `<div class="text-[10px] text-rose-600 font-extrabold mt-0.5 leading-tight whitespace-nowrap"><i class="fa-solid fa-triangle-exclamation mr-0.5"></i>${escapeFestiveHtml(noPriceMsg)}</div>` : ''}
-                        </td>
-                        <td class="p-3 text-center">
-                            <div class="inline-flex flex-col items-center justify-center">
-                                <div class="inline-flex items-center justify-center gap-0.5">
-                                    <input type="number" min="0" max="100" step="0.5" value="${discPct}" onchange="updateFestiveOrderItemDiscount('${it.code}', this.value)" class="w-14 px-1 py-1 border rounded-lg text-center font-bold text-xs ${isLineDisc ? 'border-rose-300 bg-rose-50/60 text-rose-700' : (isOrderDisc ? 'border-indigo-200 bg-indigo-50/40 text-indigo-700' : 'bg-white text-slate-700')} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="${escapeFestiveHtml(festiveT('fest_js_ttl_line_disc_input', 'Nhập % chiết khấu riêng cho dòng này (Mỗi sản phẩm chỉ áp dụng 1 loại giảm giá, không chồng giảm giá)'))}">
-                                    <span class="text-[10px] font-bold text-slate-400 select-none">%</span>
-                                </div>
-                                ${discBadge}
-                            </div>
-                        </td>
-                        <td class="p-3 text-right font-mono font-bold text-rose-600">
-                            ${formatFestiveNumber(discAmt)} ${escapeFestiveHtml(festiveCurrencyShort_())}
-                        </td>
-                        <td class="p-3 text-right font-mono font-black text-indigo-700">
-                            ${formatFestiveNumber(totalAmt)} ${escapeFestiveHtml(festiveCurrencyShort_())}
-                        </td>
-                        <td class="p-3 text-center">${statusTag}</td>
-                        <td class="p-3 text-center">
-                            <button type="button" onclick="removeFestiveOrderItem('${it.code}')" class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition" title="${escapeFestiveHtml(festiveT('fest_js_ttl_remove_item', 'Xóa dòng sản phẩm'))}">
-                                <i class="fa-solid fa-trash-can text-xs"></i>
-                            </button>
+            if (!visibleBreakdown.length) {
+                const optCode = getFestiveOptionCode(orderNum, activeFilter === 'ALL' ? activeNewOrderOptionKey : activeFilter);
+                tbody.innerHTML = `
+                    <tr id="emptyProductRow">
+                        <td colspan="13" class="text-center py-16 text-slate-400">
+                            <i class="fa-solid fa-layer-group text-3xl mb-2 text-indigo-300 block"></i>
+                            Option ${escapeFestiveHtml(activeFilter)} (${escapeFestiveHtml(optCode)}) chưa có sản phẩm nào.<br>
+                            <span class="text-xs text-slate-500">Hãy quét mã vạch hoặc dán danh sách SKU để thêm vào Option này.</span>
                         </td>
                     </tr>
                 `;
-            }).join('');
+            } else {
+                tbody.innerHTML = visibleBreakdown.map((it, idx) => {
+                    const statusTag = it.isEnough
+                        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">${escapeFestiveHtml(festiveT('fest_js_ord_tag_enough', '✓ Đủ (+{diff})', { diff: it.diff }))}</span>`
+                        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800">${escapeFestiveHtml(festiveT('fest_js_ord_tag_short', '⚠ Thiếu ({diff})', { diff: it.diff }))}</span>`;
+
+                    const unitPrice = roundFestiveMoney(Number(it.unitPrice) || 0);
+                    const pricingLoc = getFestivePricingLocation();
+                    const hasNoPrice = (unitPrice <= 0);
+                    const discPct = Number(it.discountPercent) || 0;
+                    const discAmt = roundFestiveMoney(it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round((it.qty * unitPrice) * (discPct / 100)));
+                    const totalAmt = roundFestiveMoney(it.totalAmount !== undefined ? Number(it.totalAmount) : Math.max(0, (it.qty * unitPrice) - discAmt));
+                    const isLineDisc = !!it.hasLineDiscount;
+                    const isOrderDisc = !isLineDisc && discPct > 0;
+                    const discBadge = isLineDisc
+                        ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-rose-50 text-rose-700 border border-rose-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_line', 'Chiết khấu riêng theo dòng sản phẩm (không nhận thêm chiết khấu đơn)'))}">${escapeFestiveHtml(festiveT('fest_js_badge_disc_line', 'CK dòng'))}</span>`
+                        : (isOrderDisc
+                            ? `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-black rounded bg-indigo-50 text-indigo-700 border border-indigo-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_order', 'Hưởng chiết khấu theo toàn đơn'))}">${escapeFestiveHtml(festiveT('fest_js_badge_disc_order', 'CK đơn'))}</span>`
+                            : `<span class="inline-block mt-0.5 px-1 py-0.2 text-[9px] font-bold rounded bg-slate-50 text-slate-400 border border-slate-200" title="${escapeFestiveHtml(festiveT('fest_js_ttl_disc_none', 'Chưa có chiết khấu'))}">0%</span>`);
+
+                    const noPriceMsg = pricingLoc === 'HCM'
+                        ? festiveT('fest_js_no_price_hcm', 'Chưa có giá HCM')
+                        : festiveT('fest_js_no_price_hn', 'Chưa có giá HN');
+
+                    const rowKey = escapeFestiveHtml(it.lineId || it.code);
+                    const optCodeBadge = newOrderOptions.length > 1
+                        ? `<div class="mt-0.5"><span class="inline-block px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-mono font-bold">${escapeFestiveHtml(it.optionCode || getFestiveOptionCode(orderNum, it.optionKey))}</span></div>`
+                        : '';
+
+                    return `
+                        <tr class="hover:bg-slate-50 border-b border-slate-100">
+                            <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
+                            <td class="p-3 font-mono font-bold text-slate-800">
+                                <div>${escapeFestiveHtml(it.code)}</div>
+                                ${optCodeBadge}
+                            </td>
+                            <td class="p-3">
+                                <div class="font-bold text-slate-800">${escapeFestiveHtml(it.name)}</div>
+                            </td>
+                            <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(it.unit)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.onHand)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.available)}</td>
+                            <td class="p-3 text-center">
+                                <input type="number" min="1" value="${it.qty}" onchange="updateFestiveOrderItemQty('${rowKey}', this.value)" class="w-20 px-1.5 py-1 border rounded-lg text-center font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500 shadow-2xs">
+                            </td>
+                            <td class="p-3 text-right">
+                                <input type="number" min="0" step="1000" value="${unitPrice}" onchange="updateFestiveOrderItemPrice('${rowKey}', this.value)" class="w-28 px-1.5 py-1 border rounded-lg text-right font-mono font-bold text-xs ${hasNoPrice ? 'border-rose-400 bg-rose-50 text-rose-700' : 'bg-white text-slate-800'} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="${escapeFestiveHtml(festiveT('fest_js_ttl_unit_price', 'Đơn giá theo kho hàng (VNĐ)'))}">
+                                ${hasNoPrice ? `<div class="text-[10px] text-rose-600 font-extrabold mt-0.5 leading-tight whitespace-nowrap"><i class="fa-solid fa-triangle-exclamation mr-0.5"></i>${escapeFestiveHtml(noPriceMsg)}</div>` : ''}
+                            </td>
+                            <td class="p-3 text-center">
+                                <div class="inline-flex flex-col items-center justify-center">
+                                    <div class="inline-flex items-center justify-center gap-0.5">
+                                        <input type="number" min="0" max="100" step="0.5" value="${discPct}" onchange="updateFestiveOrderItemDiscount('${rowKey}', this.value)" class="w-14 px-1 py-1 border rounded-lg text-center font-bold text-xs ${isLineDisc ? 'border-rose-300 bg-rose-50/60 text-rose-700' : (isOrderDisc ? 'border-indigo-200 bg-indigo-50/40 text-indigo-700' : 'bg-white text-slate-700')} focus:ring-2 focus:ring-indigo-500 shadow-2xs" title="${escapeFestiveHtml(festiveT('fest_js_ttl_line_disc_input', 'Nhập % chiết khấu riêng cho dòng này (Mỗi sản phẩm chỉ áp dụng 1 loại giảm giá, không chồng giảm giá)'))}">
+                                        <span class="text-[10px] font-bold text-slate-400 select-none">%</span>
+                                    </div>
+                                    ${discBadge}
+                                </div>
+                            </td>
+                            <td class="p-3 text-right font-mono font-bold text-rose-600">
+                                ${formatFestiveNumber(discAmt)} ${escapeFestiveHtml(festiveCurrencyShort_())}
+                            </td>
+                            <td class="p-3 text-right font-mono font-black text-indigo-700">
+                                ${formatFestiveNumber(totalAmt)} ${escapeFestiveHtml(festiveCurrencyShort_())}
+                            </td>
+                            <td class="p-3 text-center">${statusTag}</td>
+                            <td class="p-3 text-center">
+                                <button type="button" onclick="removeFestiveOrderItem('${rowKey}')" class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition" title="${escapeFestiveHtml(festiveT('fest_js_ttl_remove_item', 'Xóa dòng sản phẩm'))}">
+                                    <i class="fa-solid fa-trash-can text-xs"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
 
             if (countItems) countItems.textContent = String(newOrderItems.length);
             if (countQty) countQty.textContent = formatFestiveNumber(totalQty);
+            renderNewOrderOptionsBar();
 
             if (badge) {
                 if (evalRes.allAvailable) {
@@ -4420,6 +4729,71 @@
                     badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-[10px] mr-1"></i>${escapeFestiveHtml(festiveT('fest_js_ord_badge_short', 'Thiếu linh kiện trong kho'))}`;
                 }
             }
+        }
+
+        function addFestiveOrderEntriesToNewOrder(entries) {
+            if (!Array.isArray(entries) || !entries.length) return { addedLines: 0, addedQty: 0, lastItem: null };
+            const loc = getFestivePricingLocation();
+            const hdrEl = document.getElementById('newOrderDiscountPercent');
+            const hdrPct = hdrEl ? (parseFloat(hdrEl.value) || 0) : 0;
+            const orderNum = (document.getElementById('newOrderNumber')?.value || '').trim();
+            const activeOpt = newOrderOptions.find(o => o.key === activeNewOrderOptionKey) || newOrderOptions[0] || { key: 'A', name: 'Option A' };
+            const optionKey = activeOpt.key || 'A';
+            const optionCode = getFestiveOptionCode(orderNum, optionKey);
+            const optionName = activeOpt.name || ('Option ' + optionKey);
+
+            let addedLines = 0;
+            let addedQty = 0;
+            let lastItem = null;
+            const createdItems = [];
+
+            entries.forEach(entry => {
+                const rawCode = String(entry && entry.code || '').trim();
+                const qty = Math.max(1, parseInt(entry && entry.qty, 10) || 1);
+                if (!rawCode) return;
+
+                const prod = resolveFestiveProduct(rawCode);
+                const code = prod ? prod.code : rawCode;
+                const unitPrice = roundFestiveMoney(resolveFestiveProductPrice(prod, loc));
+
+                const newItem = {
+                    lineId: nextFestiveLineId(),
+                    optionKey: optionKey,
+                    optionCode: optionCode,
+                    optionName: optionName,
+                    code: code,
+                    name: prod ? prod.name : code,
+                    unit: prod ? prod.unit : festiveT('fest_js_def_unit_pcs', 'Cái'),
+                    qty: qty,
+                    unitPrice: unitPrice,
+                    hasLineDiscount: false,
+                    lineDiscountPercent: null,
+                    discountPercent: hdrPct,
+                    discountAmount: 0,
+                    discountType: hdrPct > 0 ? 'ORDER' : 'NONE',
+                    totalAmount: roundFestiveMoney(qty * unitPrice),
+                    grossAmount: roundFestiveMoney(qty * unitPrice),
+                    prodData: prod
+                };
+                recalculateFestiveItem(newItem, hdrPct);
+                createdItems.push(newItem);
+                lastItem = { name: newItem.name, unitPrice: unitPrice, qty: qty };
+                addedLines++;
+                addedQty += qty;
+            });
+
+            if (createdItems.length) {
+                newOrderItems.unshift(...createdItems);
+            }
+
+            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
+                updateFestiveFinancialCalculations('line');
+            } else {
+                updateFestiveFinancialCalculations();
+            }
+            renderNewOrderProductsTable();
+
+            return { addedLines: addedLines, addedQty: addedQty, lastItem: lastItem };
         }
 
         window.handleFestiveBarcodeScan = function (inputElOrEvent) {
@@ -4438,52 +4812,52 @@
             const rawVal = inputEl ? String(inputEl.value || '').trim() : '';
             if (!rawVal) return;
 
-            const loc = getFestivePricingLocation();
-            const prod = resolveFestiveProduct(rawVal);
-            const code = prod ? prod.code : rawVal;
-            const unitPrice = resolveFestiveProductPrice(prod, loc);
-
-            const existing = newOrderItems.find(it => String(it.code).toUpperCase() === String(code).toUpperCase());
-            if (existing) {
-                existing.qty = (existing.qty || 1) + 1;
-                if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
-                recalculateFestiveItem(existing);
-            } else {
-                const hdrEl = document.getElementById('newOrderDiscountPercent');
-                const hdrPct = hdrEl ? (parseFloat(hdrEl.value) || 0) : 0;
-                const newItem = {
-                    code: code,
-                    name: prod ? prod.name : code,
-                    unit: prod ? prod.unit : 'Cái',
-                    qty: 1,
-                    unitPrice: unitPrice,
-                    hasLineDiscount: false,
-                    lineDiscountPercent: null,
-                    discountPercent: hdrPct,
-                    discountAmount: 0,
-                    discountType: hdrPct > 0 ? 'ORDER' : 'NONE',
-                    totalAmount: unitPrice,
-                    grossAmount: unitPrice,
-                    prodData: prod
-                };
-                recalculateFestiveItem(newItem, hdrPct);
-                newOrderItems.push(newItem);
-            }
+            const entries = parseFestiveSkuInputEntries(rawVal);
+            if (!entries.length) return;
+            const summary = addFestiveOrderEntriesToNewOrder(entries);
 
             inputEl.value = '';
             inputEl.focus();
-            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
-                updateFestiveFinancialCalculations('line');
-            } else {
-                updateFestiveFinancialCalculations();
-            }
-            renderNewOrderProductsTable();
 
-            if (typeof showToast === 'function') {
-                showToast(festiveT('fest_js_ord_added_toast', 'Đã thêm: {name} ({price} {cur})', {
-                    name: prod ? prod.name : code,
-                    price: formatFestiveNumber(unitPrice),
-                    cur: festiveCurrencyShort_()
+            if (typeof showToast === 'function' && summary.addedLines > 0) {
+                if (summary.addedLines === 1 && summary.lastItem) {
+                    const qtySuffix = summary.addedQty > 1 ? ` x${summary.addedQty}` : '';
+                    showToast(festiveT('fest_js_ord_added_toast', 'Đã thêm: {name} ({price} {cur})', {
+                        name: `${summary.lastItem.name}${qtySuffix}`,
+                        price: formatFestiveNumber(summary.lastItem.unitPrice),
+                        cur: festiveCurrencyShort_()
+                    }), 'success');
+                } else {
+                    showToast(festiveT('fest_js_batch_added_order_qty', 'Đã thêm {count} dòng ({qty} món) vào đơn hàng!', {
+                        count: summary.addedLines,
+                        qty: summary.addedQty
+                    }), 'success');
+                }
+            }
+        };
+
+        window.handleFestiveBarcodePaste = function (event, inputEl) {
+            const clipboardText = event && event.clipboardData && typeof event.clipboardData.getData === 'function'
+                ? String(event.clipboardData.getData('text') || '')
+                : '';
+            if (!clipboardText || (!/[\r\n\t]/.test(clipboardText))) {
+                return;
+            }
+            if (event && typeof event.preventDefault === 'function') {
+                event.preventDefault();
+            }
+            const entries = parseFestiveSkuInputEntries(clipboardText);
+            if (!entries.length) return;
+            const summary = addFestiveOrderEntriesToNewOrder(entries);
+            const targetInput = inputEl || document.getElementById('festiveBarcodeInput') || document.getElementById('newOrderBarcodeInput');
+            if (targetInput) {
+                targetInput.value = '';
+                try { targetInput.focus(); } catch (e) { }
+            }
+            if (typeof showToast === 'function' && summary.addedLines > 0) {
+                showToast(festiveT('fest_js_batch_added_order_qty', 'Đã thêm {count} dòng ({qty} món) vào đơn hàng!', {
+                    count: summary.addedLines,
+                    qty: summary.addedQty
                 }), 'success');
             }
         };
@@ -4497,7 +4871,7 @@
             renderNewOrderProductsTable();
         };
 
-        window.applyBatchQtyToAllLines = function (qtyVal) {
+        window.applyBatchQtyToAllLines = function (qtyVal, silent) {
             let val = qtyVal;
             if (val === undefined || val === null || val === '') {
                 const inp = document.getElementById('batchAllItemsQty');
@@ -4507,20 +4881,27 @@
             if (isNaN(qty) || qty < 1) return;
 
             if (!newOrderItems || !newOrderItems.length) {
-                if (typeof showToast === 'function') {
+                if (!silent && typeof showToast === 'function') {
                     showToast(festiveT('fest_js_ord_need_item_qty', 'Vui lòng thêm sản phẩm vào đơn hàng trước khi điều chỉnh số lượng!'), 'warning');
                 }
                 return;
             }
 
+            const activeFilter = String(newOrderOptionViewFilter || 'A').trim().toUpperCase();
+            let updatedCount = 0;
             newOrderItems.forEach(it => {
+                if (newOrderOptions.length > 1 && activeFilter !== 'ALL') {
+                    const itOpt = String(it.optionKey || 'A').trim().toUpperCase() || 'A';
+                    if (itOpt !== activeFilter) return;
+                }
                 it.qty = qty;
                 recalculateFestiveItem(it);
+                updatedCount++;
             });
             updateFestiveFinancialCalculations('line');
             renderNewOrderProductsTable();
-            if (typeof showToast === 'function') {
-                showToast(festiveT('fest_js_ord_batch_qty_ok', 'Đã điều chỉnh nhanh số lượng {qty} cho toàn bộ {count} sản phẩm!', { qty: qty, count: newOrderItems.length }), 'info');
+            if (!silent && typeof showToast === 'function') {
+                showToast(festiveT('fest_js_ord_batch_qty_ok', 'Đã điều chỉnh nhanh số lượng {qty} cho toàn bộ {count} sản phẩm!', { qty: qty, count: updatedCount || newOrderItems.length }), 'info');
             }
         };
 
@@ -4529,8 +4910,19 @@
                 if (codeOrIdx >= 0 && codeOrIdx < newOrderItems.length) {
                     newOrderItems.splice(codeOrIdx, 1);
                 }
+            } else if (typeof codeOrIdx === 'string' && /^\d+$/.test(codeOrIdx.trim())) {
+                const idx = parseInt(codeOrIdx.trim(), 10);
+                if (idx >= 0 && idx < newOrderItems.length) {
+                    newOrderItems.splice(idx, 1);
+                }
             } else {
-                newOrderItems = newOrderItems.filter(i => String(i.code).toUpperCase() !== String(codeOrIdx).toUpperCase());
+                const rawStr = String(codeOrIdx || '').trim();
+                const hasLineMatch = rawStr && newOrderItems.some(i => String(i.lineId || '') === rawStr);
+                if (hasLineMatch) {
+                    newOrderItems = newOrderItems.filter(i => String(i.lineId || '') !== rawStr);
+                } else {
+                    newOrderItems = newOrderItems.filter(i => String(i.code).toUpperCase() !== rawStr.toUpperCase());
+                }
             }
             updateFestiveFinancialCalculations('line');
             renderNewOrderProductsTable();
@@ -4583,42 +4975,49 @@
                 return;
             }
 
-            const lines = val.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const entries = parseFestiveSkuInputEntries(val);
             let addedCount = 0;
 
             if (window.festiveBatchSkuTarget === 'DETAIL' && window.currentEditingOrderDetail) {
-                const loc = getFestivePricingLocation(window.currentEditingOrderDetail.festiveWarehouse);
-                if (!Array.isArray(window.currentEditingOrderDetail.items)) {
-                    window.currentEditingOrderDetail.items = [];
+                const detailOrder = window.currentEditingOrderDetail;
+                const loc = getFestivePricingLocation(detailOrder.festiveWarehouse);
+                if (!Array.isArray(detailOrder.items)) {
+                    detailOrder.items = [];
                 }
-                lines.forEach(line => {
-                    const parts = line.split(/[,;\t]/).map(p => p.trim()).filter(Boolean);
-                    const code = parts[0];
-                    const qty = parts.length > 1 ? (Math.max(1, parseInt(parts[1], 10) || 1)) : 1;
+                const detailOptions = Array.isArray(window.currentDetailOrderOptions) && window.currentDetailOrderOptions.length
+                    ? window.currentDetailOrderOptions
+                    : extractFestiveOrderOptions(detailOrder.items, detailOrder.orderNumber);
+                const targetOptKey = (window.currentDetailOptionFilter && window.currentDetailOptionFilter !== 'ALL')
+                    ? window.currentDetailOptionFilter
+                    : (detailOptions[0] ? detailOptions[0].key : 'A');
+                const targetOptObj = detailOptions.find(o => o.key === targetOptKey) || { key: targetOptKey, name: 'Option ' + targetOptKey };
+                const targetOptCode = getFestiveOptionCode(detailOrder.orderNumber, targetOptKey);
+
+                entries.forEach(entry => {
+                    const code = entry.code;
+                    const qty = entry.qty;
                     if (!code) return;
 
                     const prod = resolveFestiveProduct(code);
                     const prodCode = prod ? prod.code : code;
-                    const unitPrice = resolveFestiveProductPrice(prod, loc);
+                    const unitPrice = roundFestiveMoney(resolveFestiveProductPrice(prod, loc));
 
-                    const existing = window.currentEditingOrderDetail.items.find(it => String(it.code).toUpperCase() === String(prodCode).toUpperCase());
-                    if (existing) {
-                        existing.qty = (Number(existing.qty) || 1) + qty;
-                        if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
-                    } else {
-                        window.currentEditingOrderDetail.items.push({
-                            code: prodCode,
-                            name: prod ? prod.name : prodCode,
-                            unit: prod ? prod.unit : 'Cái',
-                            qty: qty,
-                            unitPrice: unitPrice,
-                            discountPercent: 0,
-                            discountAmount: 0,
-                            totalAmount: qty * unitPrice,
-                            grossAmount: qty * unitPrice,
-                            prodData: prod
-                        });
-                    }
+                    detailOrder.items.push({
+                        lineId: nextFestiveLineId(),
+                        optionKey: targetOptKey,
+                        optionCode: targetOptCode,
+                        optionName: targetOptObj.name,
+                        code: prodCode,
+                        name: prod ? prod.name : prodCode,
+                        unit: prod ? prod.unit : 'Cái',
+                        qty: qty,
+                        unitPrice: unitPrice,
+                        discountPercent: 0,
+                        discountAmount: 0,
+                        totalAmount: roundFestiveMoney(qty * unitPrice),
+                        grossAmount: roundFestiveMoney(qty * unitPrice),
+                        prodData: prod
+                    });
                     addedCount++;
                 });
 
@@ -4632,54 +5031,10 @@
                 return;
             }
 
-            const loc = getFestivePricingLocation();
-            lines.forEach(line => {
-                // Split by comma or tab if quantity provided: "SKU, 5" or "SKU\t5"
-                const parts = line.split(/[,;\t]/).map(p => p.trim()).filter(Boolean);
-                const code = parts[0];
-                const qty = parts.length > 1 ? (Math.max(1, parseInt(parts[1], 10) || 1)) : 1;
-                if (!code) return;
-
-                const prod = resolveFestiveProduct(code);
-                const prodCode = prod ? prod.code : code;
-                const unitPrice = resolveFestiveProductPrice(prod, loc);
-
-                const existing = newOrderItems.find(it => String(it.code).toUpperCase() === String(prodCode).toUpperCase());
-                if (existing) {
-                    existing.qty += qty;
-                    if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
-                    recalculateFestiveItem(existing);
-                } else {
-                    const hdrEl = document.getElementById('newOrderDiscountPercent');
-                    const hdrPct = hdrEl ? (parseFloat(hdrEl.value) || 0) : 0;
-                    const newItem = {
-                        code: prodCode,
-                        name: prod ? prod.name : prodCode,
-                        unit: prod ? prod.unit : festiveT('fest_js_def_unit_pcs', 'Cái'),
-                        qty: qty,
-                        unitPrice: unitPrice,
-                        hasLineDiscount: false,
-                        lineDiscountPercent: null,
-                        discountPercent: hdrPct,
-                        discountAmount: 0,
-                        discountType: hdrPct > 0 ? 'ORDER' : 'NONE',
-                        totalAmount: qty * unitPrice,
-                        grossAmount: qty * unitPrice,
-                        prodData: prod
-                    };
-                    recalculateFestiveItem(newItem, hdrPct);
-                    newOrderItems.push(newItem);
-                }
-                addedCount++;
-            });
+            const summary = addFestiveOrderEntriesToNewOrder(entries);
+            addedCount = summary.addedLines;
 
             closeFestiveBatchSkuModal();
-            if (newOrderItems.some(item => Number(item.discountPercent) > 0)) {
-                updateFestiveFinancialCalculations('line');
-            } else {
-                updateFestiveFinancialCalculations();
-            }
-            renderNewOrderProductsTable();
 
             if (typeof showToast === 'function') {
                 showToast(festiveT('fest_js_batch_added_order', 'Đã thêm {count} mã hàng vào đơn hàng!', { count: addedCount }), 'success');
@@ -4705,9 +5060,11 @@
             const taxCode = taxInput ? taxInput.value.trim() : '';
             const email = emailInput ? emailInput.value.trim() : '';
             const address = addressInput ? addressInput.value.trim() : '';
-            const deposit = Math.max(0, parseFloat(depositInput ? depositInput.value : 0) || 0);
-            const grossAmount = grossAmountInput ? Number(grossAmountInput.value) : NaN;
-            const discountAmount = discountAmountInput ? Number(discountAmountInput.value) : NaN;
+            const deposit = roundFestiveMoney(Math.max(0, parseFloat(depositInput ? depositInput.value : 0) || 0));
+            const rawGross = grossAmountInput ? Number(grossAmountInput.value) : NaN;
+            const grossAmount = Number.isFinite(rawGross) ? roundFestiveMoney(rawGross) : NaN;
+            const rawDiscount = discountAmountInput ? Number(discountAmountInput.value) : NaN;
+            const discountAmount = Number.isFinite(rawDiscount) ? roundFestiveMoney(rawDiscount) : NaN;
             const date = dateInput ? dateInput.value : new Date().toISOString().split('T')[0];
             const deliveryShift = shiftInput ? shiftInput.value : '';
             const notes = notesInput ? notesInput.value.trim() : '';
@@ -4753,6 +5110,7 @@
             const newOrder = {
                 id: 'DH-' + orderNumber.replace(/[^a-zA-Z0-9]/g, ''),
                 orderNumber: orderNumber,
+                isNew: true,
                 customer: customer,
                 phone: phone,
                 festiveWarehouse: targetWh,
@@ -4763,7 +5121,7 @@
                 deposit: deposit,
                 grossAmount: grossAmount,
                 discountAmount: discountAmount,
-                netAmount: grossAmount - discountAmount,
+                netAmount: roundFestiveMoney(grossAmount - discountAmount),
                 depositStatus: deposit > 0 ? 'DEPOSITED' : 'UNPAID',
                 deliveryDate: date,
                 deliveryShift: deliveryShift,
@@ -4775,17 +5133,31 @@
                 notes: notes
             };
 
-            const finishOrderSave = function () {
-                reservationOrders.unshift(newOrder);
+            const finishOrderSave = function (savedOrder) {
+                const effectiveOrder = (savedOrder && typeof savedOrder === 'object')
+                    ? Object.assign({}, newOrder, savedOrder, {
+                        components: Array.isArray(savedOrder.components) ? savedOrder.components : newOrder.components,
+                        items: Array.isArray(savedOrder.items) ? savedOrder.items : newOrder.items
+                    })
+                    : newOrder;
+                const normNum = String(effectiveOrder.orderNumber || '').trim().toUpperCase();
+                const existingIdx = normNum
+                    ? reservationOrders.findIndex(o => String(o && o.orderNumber || '').trim().toUpperCase() === normNum)
+                    : -1;
+                if (existingIdx >= 0) {
+                    reservationOrders[existingIdx] = effectiveOrder;
+                } else {
+                    reservationOrders.unshift(effectiveOrder);
+                }
                 updateReservationKpis();
                 renderReservationOrders();
                 closeNewFestiveOrderModal();
 
                 if (typeof showToast === 'function') {
                     if (evalRes.allAvailable) {
-                        showToast(festiveT('fest_js_ord_saved_reserved', 'Đã lưu đơn {order} và TỰ ĐỘNG GIỮ CHỖ (Allocated) {qty} món thành công!', { order: orderNumber, qty: totalQty }), 'success');
+                        showToast(festiveT('fest_js_ord_saved_reserved', 'Đã lưu đơn {order} và TỰ ĐỘNG GIỮ CHỖ (Allocated) {qty} món thành công!', { order: effectiveOrder.orderNumber, qty: totalQty }), 'success');
                     } else {
-                        showToast(festiveT('fest_js_ord_saved_short', 'Đã lưu đơn {order} vào sheet. Kho THIẾU TỒN linh kiện nên ở trạng thái Chưa giữ chỗ!', { order: orderNumber }), 'warning');
+                        showToast(festiveT('fest_js_ord_saved_short', 'Đã lưu đơn {order} vào sheet. Kho THIẾU TỒN linh kiện nên ở trạng thái Chưa giữ chỗ!', { order: effectiveOrder.orderNumber }), 'warning');
                     }
                 }
             };
@@ -4819,7 +5191,7 @@
                             if (typeof showToast === 'function') showToast(res && res.message ? res.message : festiveT('fest_js_ord_save_fail', 'Lưu đơn hàng thất bại.'), 'error');
                             return;
                         }
-                        finishOrderSave();
+                        finishOrderSave(res.order);
                     })
                     .withFailureHandler(function (err) {
                         restoreSaveBtn();
@@ -4836,6 +5208,8 @@
 
         // --- ORDER DETAIL & SHORTAGE / SURPLUS BREAKDOWN CONTROLLER ---
         window.currentEditingOrderDetail = null;
+        window.currentDetailOrderOptions = [{ key: 'A', name: 'Option A' }];
+        window.currentDetailOptionFilter = 'ALL';
         let festiveDetailOriginalOrder = null;
 
         window.openFestiveOrderDetail = function (orderId) {
@@ -4848,30 +5222,49 @@
             const rawItems = Array.isArray(order.items) ? order.items : (Array.isArray(order.components) ? order.components : []);
             const loc = getFestivePricingLocation(order.festiveWarehouse);
 
+            const clonedItems = rawItems.map(it => {
+                const prod = resolveFestiveProduct(it.code);
+                const unitPrice = roundFestiveMoney(it.unitPrice !== undefined ? Number(it.unitPrice) : resolveFestiveProductPrice(prod, loc));
+                const discPct = Number(it.discountPercent) || 0;
+                const qty = Math.max(1, parseInt(it.qty !== undefined ? it.qty : it.reqQty, 10) || 1);
+                const gross = roundFestiveMoney(qty * unitPrice);
+                const discAmt = it.discountAmount !== undefined ? roundFestiveMoney(Number(it.discountAmount)) : Math.round(gross * (discPct / 100));
+                const totalAmt = it.totalAmount !== undefined ? roundFestiveMoney(Number(it.totalAmount)) : roundFestiveMoney(Math.max(0, gross - discAmt));
+                let optKey = String(it.optionKey || '').trim().toUpperCase();
+                if (!optKey && it.optionCode && order.orderNumber) {
+                    const oc = String(it.optionCode).trim().toUpperCase();
+                    const ordUpper = String(order.orderNumber).trim().toUpperCase();
+                    if (oc.startsWith(ordUpper) && oc.length > ordUpper.length) {
+                        optKey = oc.substring(ordUpper.length);
+                    }
+                }
+                if (!optKey) optKey = 'A';
+                const optCode = String(it.optionCode || getFestiveOptionCode(order.orderNumber, optKey)).trim();
+                const optName = String(it.optionName || ('Option ' + optKey)).trim();
+                return {
+                    lineId: String(it.lineId || nextFestiveLineId()),
+                    optionKey: optKey,
+                    optionCode: optCode,
+                    optionName: optName,
+                    code: String(it.code || '').trim(),
+                    name: String(it.name || (prod ? prod.name : it.code) || '').trim(),
+                    unit: String(it.unit || (prod ? prod.unit : 'Cái') || 'Cái').trim(),
+                    qty: qty,
+                    unitPrice: unitPrice,
+                    discountPercent: discPct,
+                    discountAmount: discAmt,
+                    totalAmount: totalAmt,
+                    grossAmount: gross,
+                    prodData: prod
+                };
+            });
+
             window.currentEditingOrderDetail = {
                 ...order,
-                items: rawItems.map(it => {
-                    const prod = resolveFestiveProduct(it.code);
-                    const unitPrice = it.unitPrice !== undefined ? Number(it.unitPrice) : resolveFestiveProductPrice(prod, loc);
-                    const discPct = Number(it.discountPercent) || 0;
-                    const qty = Math.max(1, parseInt(it.qty !== undefined ? it.qty : it.reqQty, 10) || 1);
-                    const gross = qty * unitPrice;
-                    const discAmt = it.discountAmount !== undefined ? Number(it.discountAmount) : Math.round(gross * (discPct / 100));
-                    const totalAmt = it.totalAmount !== undefined ? Number(it.totalAmount) : Math.max(0, gross - discAmt);
-                    return {
-                        code: String(it.code || '').trim(),
-                        name: String(it.name || (prod ? prod.name : it.code) || '').trim(),
-                        unit: String(it.unit || (prod ? prod.unit : 'Cái') || 'Cái').trim(),
-                        qty: qty,
-                        unitPrice: unitPrice,
-                        discountPercent: discPct,
-                        discountAmount: discAmt,
-                        totalAmount: totalAmt,
-                        grossAmount: gross,
-                        prodData: prod
-                    };
-                })
+                items: clonedItems
             };
+            window.currentDetailOrderOptions = extractFestiveOrderOptions(clonedItems, order.orderNumber);
+            window.currentDetailOptionFilter = 'ALL';
 
             const modal = document.getElementById('festiveOrderDetailModal');
             if (!modal) return;
@@ -4883,6 +5276,76 @@
             if (batchInp) batchInp.value = '';
 
             renderFestiveOrderDetailContent();
+        };
+
+        function renderDetailOrderOptionsBar(order, evalRes) {
+            const bar = document.getElementById('detailOrderOptionsBar');
+            if (!bar || !order) return;
+            const optionsList = Array.isArray(window.currentDetailOrderOptions) && window.currentDetailOrderOptions.length
+                ? window.currentDetailOrderOptions
+                : extractFestiveOrderOptions(order.items, order.orderNumber);
+            window.currentDetailOrderOptions = optionsList;
+
+            const counts = {};
+            const totals = {};
+            (evalRes && Array.isArray(evalRes.breakdown) ? evalRes.breakdown : order.items || []).forEach(it => {
+                const k = String(it.optionKey || 'A').trim().toUpperCase() || 'A';
+                counts[k] = (counts[k] || 0) + 1;
+                totals[k] = roundFestiveMoney((totals[k] || 0) + (Number(it.totalAmount) || 0));
+            });
+
+            const fmt = (typeof formatFestiveNumber === 'function') ? formatFestiveNumber : (v) => v.toLocaleString('vi-VN');
+            const activeFilter = String(window.currentDetailOptionFilter || 'ALL').trim().toUpperCase();
+
+            const allTab = `<button type="button" onclick="selectDetailOrderOption('ALL')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${activeFilter === 'ALL' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}">Tất cả (${(order.items || []).length})</button>`;
+            const optTabs = optionsList.map(opt => {
+                const k = opt.key;
+                const isActive = activeFilter === k;
+                const optCode = getFestiveOptionCode(order.orderNumber, k);
+                const lineCnt = counts[k] || 0;
+                const optTotal = totals[k] || 0;
+                return `
+                    <button type="button" onclick="selectDetailOrderOption('${escapeFestiveHtml(k)}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${isActive ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-indigo-50'}">
+                        <span>${escapeFestiveHtml(opt.name)}</span>
+                        <span class="font-mono text-[10px] ${isActive ? 'text-indigo-100' : 'text-indigo-700'}">(${escapeFestiveHtml(optCode)})</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[10px] ${isActive ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600'}">${lineCnt}</span>
+                        ${optTotal > 0 ? `<span class="text-[10px] ${isActive ? 'text-emerald-200' : 'text-emerald-700'}">${fmt(optTotal)} ${escapeFestiveHtml(festiveCurrencyShort_())}</span>` : ''}
+                    </button>
+                `;
+            }).join('');
+
+            bar.innerHTML = `
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] font-black uppercase text-indigo-900 flex items-center gap-1">
+                        <i class="fa-solid fa-layer-group text-indigo-600"></i> Phân tách Option:
+                    </span>
+                    ${allTab}
+                    ${optTabs}
+                </div>
+                <button type="button" onclick="addDetailOrderOption()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs">
+                    <i class="fa-solid fa-plus text-[10px]"></i> Thêm Option
+                </button>
+            `;
+        }
+
+        window.selectDetailOrderOption = function (key) {
+            window.currentDetailOptionFilter = String(key || 'ALL').trim().toUpperCase() || 'ALL';
+            renderFestiveOrderDetailContent();
+        };
+
+        window.addDetailOrderOption = function () {
+            if (!window.currentEditingOrderDetail) return;
+            const list = Array.isArray(window.currentDetailOrderOptions) && window.currentDetailOrderOptions.length
+                ? window.currentDetailOrderOptions
+                : extractFestiveOrderOptions(window.currentEditingOrderDetail.items, window.currentEditingOrderDetail.orderNumber);
+            const nextKey = getNextFestiveOptionKey(list.map(o => o.key));
+            list.push({ key: nextKey, name: 'Option ' + nextKey });
+            window.currentDetailOrderOptions = list;
+            window.currentDetailOptionFilter = nextKey;
+            renderFestiveOrderDetailContent();
+            if (typeof showToast === 'function') {
+                showToast(`Đã thêm Option ${nextKey} (${getFestiveOptionCode(window.currentEditingOrderDetail.orderNumber, nextKey)})`, 'info');
+            }
         };
 
         window.renderFestiveOrderDetailContent = function () {
@@ -4964,15 +5427,85 @@
             const summaryAmountEl = document.getElementById('detailOrderAmountSummaryText');
             let totalEstimatedAmount = 0;
             evalRes.breakdown.forEach(it => {
-                totalEstimatedAmount += ((Number(it.reqQty) || 1) * (Number(it.unitPrice) || 0));
+                totalEstimatedAmount = roundFestiveMoney(totalEstimatedAmount + ((Number(it.reqQty) || 1) * roundFestiveMoney(Number(it.unitPrice) || 0)));
             });
             if (summaryItemsEl) summaryItemsEl.textContent = festiveT('fest_js_det_qty_summary', '{items} mặt hàng ({qty} món)', { items: totalItemsCount, qty: formatFestiveNumber(totalQty) });
             if (summaryAmountEl) summaryAmountEl.textContent = festiveT('fest_js_det_est_amount', 'Ước tính: {amt} {cur}', { amt: formatFestiveNumber(totalEstimatedAmount), cur: festiveCurrencyShort_() });
 
             // Render detailed BOM table with shortage/surplus & inline qty editor & delete button
+            renderDetailOrderOptionsBar(order, evalRes);
             const tbody = document.getElementById('orderDetailBomTableBody');
             if (tbody) {
-                if (!evalRes.breakdown.length) {
+                const optionsList = Array.isArray(window.currentDetailOrderOptions) && window.currentDetailOrderOptions.length
+                    ? window.currentDetailOrderOptions
+                    : extractFestiveOrderOptions(order.items, order.orderNumber);
+                const activeOptFilter = String(window.currentDetailOptionFilter || 'ALL').trim().toUpperCase();
+                const filteredBreakdown = (activeOptFilter === 'ALL')
+                    ? evalRes.breakdown
+                    : evalRes.breakdown.filter(it => (String(it.optionKey || 'A').trim().toUpperCase() === activeOptFilter));
+
+                const renderDetailItemRow = (it, rowNum) => {
+                    let diffBadge = '';
+                    let statusCol = '';
+                    if (it.isEnough) {
+                        diffBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">${escapeFestiveHtml(festiveT('fest_js_det_diff_surplus', '+{diff} dư', { diff: formatFestiveNumber(it.diff) }))}</span>`;
+                        statusCol = `<span class="text-emerald-700 font-extrabold text-[11px] flex items-center justify-center gap-1"><i class="fa-solid fa-check text-[9px]"></i> ${escapeFestiveHtml(festiveT('fest_js_det_status_ok', 'Đủ tồn'))}</span>`;
+                    } else {
+                        diffBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800">${escapeFestiveHtml(festiveT('fest_js_det_diff_short', '{diff} thiếu', { diff: formatFestiveNumber(it.diff) }))}</span>`;
+                        statusCol = `<span class="text-rose-600 font-extrabold text-[11px] flex items-center justify-center gap-1"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> ${escapeFestiveHtml(festiveT('fest_js_res_avail_short', 'Thiếu tồn'))}</span>`;
+                    }
+
+                    const reqQty = Number(it.reqQty) || 1;
+                    const unitPrice = roundFestiveMoney(Number(it.unitPrice) || 0);
+                    const rowKey = escapeFestiveHtml(it.lineId || it.code);
+                    const optCode = it.optionCode || getFestiveOptionCode(order.orderNumber, it.optionKey || 'A');
+                    const optBadge = optionsList.length > 1
+                        ? `<div class="mt-0.5"><span class="inline-block px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-mono font-bold">${escapeFestiveHtml(optCode)}</span></div>`
+                        : '';
+
+                    return `
+                        <tr class="hover:bg-slate-50 border-b border-slate-100">
+                            <td class="p-3 text-center font-mono text-slate-400">${rowNum}</td>
+                            <td class="p-3 font-mono font-bold text-slate-800">
+                                <div>${escapeFestiveHtml(it.code)}</div>
+                                ${optBadge}
+                            </td>
+                            <td class="p-3">
+                                <div class="font-bold text-slate-800">${escapeFestiveHtml(it.name)}</div>
+                            </td>
+                            <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(it.unit)}</td>
+                            <td class="p-3 text-center">
+                                <div class="flex items-center justify-center gap-1">
+                                    <button type="button" onclick="adjustFestiveDetailItemQty('${rowKey}', -1)"
+                                        class="w-6 h-6 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-black flex items-center justify-center text-xs transition cursor-pointer select-none"
+                                        title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_dec', 'Giảm 1 món'))}">-</button>
+                                    <input type="number" min="1" value="${reqQty}"
+                                        onchange="updateFestiveDetailItemQty('${rowKey}', this.value)"
+                                        class="w-16 px-1 py-1 text-center font-black text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-500 shadow-2xs bg-white">
+                                    <button type="button" onclick="adjustFestiveDetailItemQty('${rowKey}', 1)"
+                                        class="w-6 h-6 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-black flex items-center justify-center text-xs transition cursor-pointer select-none"
+                                        title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_inc', 'Tăng 1 món'))}">+</button>
+                                </div>
+                            </td>
+                            <td class="p-3 text-right font-mono font-bold text-slate-800">
+                                ${formatFestiveNumber(unitPrice)} ${escapeFestiveHtml(festiveCurrencyShort_())}
+                            </td>
+                            <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.onHand)}</td>
+                            <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.available)}</td>
+                            <td class="p-3 text-center">${diffBadge}</td>
+                            <td class="p-3 text-center">${statusCol}</td>
+                            <td class="p-3 text-center">
+                                <button type="button" onclick="removeFestiveDetailOrderItem('${rowKey}')"
+                                    class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer flex items-center justify-center mx-auto"
+                                    title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_del_item', 'Xóa mặt hàng này khỏi đơn'))}">
+                                    <i class="fa-solid fa-trash-can text-xs"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                };
+
+                if (!filteredBreakdown.length) {
                     tbody.innerHTML = `
                         <tr>
                             <td colspan="11" class="text-center py-16 text-slate-400">
@@ -4982,59 +5515,38 @@
                             </td>
                         </tr>
                     `;
-                } else {
-                    tbody.innerHTML = evalRes.breakdown.map((it, idx) => {
-                        let diffBadge = '';
-                        let statusCol = '';
-                        if (it.isEnough) {
-                            diffBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">${escapeFestiveHtml(festiveT('fest_js_det_diff_surplus', '+{diff} dư', { diff: formatFestiveNumber(it.diff) }))}</span>`;
-                            statusCol = `<span class="text-emerald-700 font-extrabold text-[11px] flex items-center justify-center gap-1"><i class="fa-solid fa-check text-[9px]"></i> ${escapeFestiveHtml(festiveT('fest_js_det_status_ok', 'Đủ tồn'))}</span>`;
-                        } else {
-                            diffBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800">${escapeFestiveHtml(festiveT('fest_js_det_diff_short', '{diff} thiếu', { diff: formatFestiveNumber(it.diff) }))}</span>`;
-                            statusCol = `<span class="text-rose-600 font-extrabold text-[11px] flex items-center justify-center gap-1"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> ${escapeFestiveHtml(festiveT('fest_js_res_avail_short', 'Thiếu tồn'))}</span>`;
-                        }
-
-                        const reqQty = Number(it.reqQty) || 1;
-                        const unitPrice = Number(it.unitPrice) || 0;
-
-                        return `
-                            <tr class="hover:bg-slate-50 border-b border-slate-100">
-                                <td class="p-3 text-center font-mono text-slate-400">${idx + 1}</td>
-                                <td class="p-3 font-mono font-bold text-slate-800">${escapeFestiveHtml(it.code)}</td>
-                                <td class="p-3">
-                                    <div class="font-bold text-slate-800">${escapeFestiveHtml(it.name)}</div>
-                                </td>
-                                <td class="p-3 text-center font-semibold text-slate-600">${escapeFestiveHtml(it.unit)}</td>
-                                <td class="p-3 text-center">
-                                    <div class="flex items-center justify-center gap-1">
-                                        <button type="button" onclick="adjustFestiveDetailItemQty('${escapeFestiveHtml(it.code)}', -1)"
-                                            class="w-6 h-6 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-black flex items-center justify-center text-xs transition cursor-pointer select-none"
-                                            title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_dec', 'Giảm 1 món'))}">-</button>
-                                        <input type="number" min="1" value="${reqQty}"
-                                            onchange="updateFestiveDetailItemQty('${escapeFestiveHtml(it.code)}', this.value)"
-                                            class="w-16 px-1 py-1 text-center font-black text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-500 shadow-2xs bg-white">
-                                        <button type="button" onclick="adjustFestiveDetailItemQty('${escapeFestiveHtml(it.code)}', 1)"
-                                            class="w-6 h-6 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 font-black flex items-center justify-center text-xs transition cursor-pointer select-none"
-                                            title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_inc', 'Tăng 1 món'))}">+</button>
+                } else if (activeOptFilter === 'ALL' && optionsList.length > 1) {
+                    let rowCounter = 0;
+                    const groupedHtml = [];
+                    optionsList.forEach(opt => {
+                        const groupItems = filteredBreakdown.filter(it => (String(it.optionKey || 'A').trim().toUpperCase() || 'A') === opt.key);
+                        if (!groupItems.length) return;
+                        const optCode = getFestiveOptionCode(order.orderNumber, opt.key);
+                        const groupQty = groupItems.reduce((s, it) => s + (Number(it.reqQty) || 1), 0);
+                        const groupTotal = roundFestiveMoney(groupItems.reduce((s, it) => s + (Number(it.totalAmount) || 0), 0));
+                        groupedHtml.push(`
+                            <tr class="bg-indigo-50/90 border-y border-indigo-200">
+                                <td colspan="11" class="px-3 py-2">
+                                    <div class="flex items-center justify-between flex-wrap gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-2 py-0.5 rounded bg-indigo-600 text-white font-mono text-[11px] font-black">${escapeFestiveHtml(optCode)}</span>
+                                            <span class="text-xs font-extrabold text-indigo-950">${escapeFestiveHtml(opt.name)}</span>
+                                        </div>
+                                        <div class="text-[11px] font-bold text-indigo-900">
+                                            ${groupItems.length} mặt hàng &bull; ${formatFestiveNumber(groupQty)} món &bull; Thành tiền: <span class="text-emerald-700 font-black">${formatFestiveNumber(groupTotal)} ${escapeFestiveHtml(festiveCurrencyShort_())}</span>
+                                        </div>
                                     </div>
                                 </td>
-                                <td class="p-3 text-right font-mono font-bold text-slate-800">
-                                    ${formatFestiveNumber(unitPrice)} ${escapeFestiveHtml(festiveCurrencyShort_())}
-                                </td>
-                                <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.onHand)}</td>
-                                <td class="p-3 text-right font-mono font-bold text-slate-700">${formatFestiveNumber(it.available)}</td>
-                                <td class="p-3 text-center">${diffBadge}</td>
-                                <td class="p-3 text-center">${statusCol}</td>
-                                <td class="p-3 text-center">
-                                    <button type="button" onclick="removeFestiveDetailOrderItem('${escapeFestiveHtml(it.code)}')"
-                                        class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer flex items-center justify-center mx-auto"
-                                        title="${escapeFestiveHtml(festiveT('fest_js_det_ttl_del_item', 'Xóa mặt hàng này khỏi đơn'))}">
-                                        <i class="fa-solid fa-trash-can text-xs"></i>
-                                    </button>
-                                </td>
                             </tr>
-                        `;
-                    }).join('');
+                        `);
+                        groupItems.forEach(it => {
+                            rowCounter++;
+                            groupedHtml.push(renderDetailItemRow(it, rowCounter));
+                        });
+                    });
+                    tbody.innerHTML = groupedHtml.join('');
+                } else {
+                    tbody.innerHTML = filteredBreakdown.map((it, idx) => renderDetailItemRow(it, idx + 1)).join('');
                 }
             }
 
@@ -5082,31 +5594,50 @@
                 return;
             }
 
-            const loc = getFestivePricingLocation(window.currentEditingOrderDetail.festiveWarehouse);
-            const prod = resolveFestiveProduct(rawVal);
-            const code = prod ? prod.code : rawVal;
-            const unitPrice = resolveFestiveProductPrice(prod, loc);
+            const entries = parseFestiveSkuInputEntries(rawVal);
+            if (!entries.length) return;
+            const detailOrder = window.currentEditingOrderDetail;
+            const loc = getFestivePricingLocation(detailOrder.festiveWarehouse);
+            if (!Array.isArray(detailOrder.items)) detailOrder.items = [];
 
-            if (!Array.isArray(window.currentEditingOrderDetail.items)) window.currentEditingOrderDetail.items = [];
-            const existing = window.currentEditingOrderDetail.items.find(it => String(it.code).toUpperCase() === String(code).toUpperCase());
+            const detailOptions = Array.isArray(window.currentDetailOrderOptions) && window.currentDetailOrderOptions.length
+                ? window.currentDetailOrderOptions
+                : extractFestiveOrderOptions(detailOrder.items, detailOrder.orderNumber);
+            const targetOptKey = (window.currentDetailOptionFilter && window.currentDetailOptionFilter !== 'ALL')
+                ? window.currentDetailOptionFilter
+                : (detailOptions[0] ? detailOptions[0].key : 'A');
+            const targetOptObj = detailOptions.find(o => o.key === targetOptKey) || { key: targetOptKey, name: 'Option ' + targetOptKey };
+            const targetOptCode = getFestiveOptionCode(detailOrder.orderNumber, targetOptKey);
 
-            if (existing) {
-                existing.qty = (Number(existing.qty) || 1) + 1;
-                if (!existing.unitPrice && unitPrice > 0) existing.unitPrice = unitPrice;
-            } else {
-                window.currentEditingOrderDetail.items.push({
+            let addedLines = 0;
+            let addedQty = 0;
+            let lastLabel = '';
+            entries.forEach(entry => {
+                const prod = resolveFestiveProduct(entry.code);
+                const code = prod ? prod.code : entry.code;
+                const qty = Math.max(1, parseInt(entry.qty, 10) || 1);
+                const unitPrice = roundFestiveMoney(resolveFestiveProductPrice(prod, loc));
+
+                detailOrder.items.push({
+                    lineId: nextFestiveLineId(),
+                    optionKey: targetOptKey,
+                    optionCode: targetOptCode,
+                    optionName: targetOptObj.name,
                     code: code,
                     name: prod ? prod.name : code,
                     unit: prod ? prod.unit : festiveT('fest_js_def_unit_pcs', 'Cái'),
-                    qty: 1,
+                    qty: qty,
                     unitPrice: unitPrice,
                     discountPercent: 0,
                     discountAmount: 0,
-                    totalAmount: unitPrice,
-                    grossAmount: unitPrice,
+                    totalAmount: roundFestiveMoney(qty * unitPrice),
+                    grossAmount: roundFestiveMoney(qty * unitPrice),
                     prodData: prod
                 });
-            }
+                addedLines++;
+                addedQty += qty;
+                lastLabel = prod ? prod.name : code;
+            });
 
             if (barcodeInp) {
                 barcodeInp.value = '';
@@ -5114,38 +5645,56 @@
             }
 
             renderFestiveOrderDetailContent();
-            if (typeof showToast === 'function') {
-                showToast(festiveT('fest_js_det_added_item', 'Đã thêm vào đơn: {name} (+1)', { name: prod ? prod.name : code }), 'success');
+            if (typeof showToast === 'function' && addedLines > 0) {
+                if (addedLines === 1) {
+                    showToast(festiveT('fest_js_det_added_item', 'Đã thêm vào đơn: {name} (+1)', { name: addedQty > 1 ? `${lastLabel} (+${addedQty})` : lastLabel }), 'success');
+                } else {
+                    showToast(festiveT('fest_js_batch_added_detail', 'Đã thêm {count} mã hàng vào chi tiết đơn hàng!', { count: addedLines }), 'success');
+                }
             }
         };
 
-        window.updateFestiveDetailItemQty = function (code, qtyVal) {
+        function findDetailOrderItemByKey(items, key) {
+            const raw = String(key || '').trim();
+            if (!raw || !Array.isArray(items)) return null;
+            return items.find(item => String(item.lineId || '') === raw)
+                || items.find(item => String(item.code).toUpperCase() === raw.toUpperCase())
+                || null;
+        }
+
+        window.updateFestiveDetailItemQty = function (key, qtyVal) {
             if (!window.currentEditingOrderDetail || !Array.isArray(window.currentEditingOrderDetail.items)) return;
-            const it = window.currentEditingOrderDetail.items.find(item => String(item.code).toUpperCase() === String(code).toUpperCase());
+            const it = findDetailOrderItemByKey(window.currentEditingOrderDetail.items, key);
             if (!it) return;
             it.qty = Math.max(1, parseInt(qtyVal, 10) || 1);
             renderFestiveOrderDetailContent();
         };
 
-        window.adjustFestiveDetailItemQty = function (code, delta) {
+        window.adjustFestiveDetailItemQty = function (key, delta) {
             if (!window.currentEditingOrderDetail || !Array.isArray(window.currentEditingOrderDetail.items)) return;
-            const it = window.currentEditingOrderDetail.items.find(item => String(item.code).toUpperCase() === String(code).toUpperCase());
+            const it = findDetailOrderItemByKey(window.currentEditingOrderDetail.items, key);
             if (!it) return;
             const currentQty = Math.max(1, parseInt(it.qty, 10) || 1);
             it.qty = Math.max(1, currentQty + delta);
             renderFestiveOrderDetailContent();
         };
 
-        window.removeFestiveDetailOrderItem = function (code) {
+        window.removeFestiveDetailOrderItem = function (key) {
             if (!window.currentEditingOrderDetail || !Array.isArray(window.currentEditingOrderDetail.items)) return;
-            const it = window.currentEditingOrderDetail.items.find(item => String(item.code).toUpperCase() === String(code).toUpperCase());
+            const it = findDetailOrderItemByKey(window.currentEditingOrderDetail.items, key);
             if (!it) return;
             if (!confirm(festiveT('fest_js_det_remove_confirm', 'Bạn có chắc muốn xóa mặt hàng "{name}" ({code}) khỏi đơn hàng?', { name: it.name || it.code, code: it.code }))) return;
 
-            window.currentEditingOrderDetail.items = window.currentEditingOrderDetail.items.filter(item => String(item.code).toUpperCase() !== String(code).toUpperCase());
+            const rawKey = String(key || '').trim();
+            const hasLineMatch = rawKey && window.currentEditingOrderDetail.items.some(item => String(item.lineId || '') === rawKey);
+            if (hasLineMatch) {
+                window.currentEditingOrderDetail.items = window.currentEditingOrderDetail.items.filter(item => String(item.lineId || '') !== rawKey);
+            } else {
+                window.currentEditingOrderDetail.items = window.currentEditingOrderDetail.items.filter(item => String(item.code).toUpperCase() !== rawKey.toUpperCase());
+            }
             renderFestiveOrderDetailContent();
             if (typeof showToast === 'function') {
-                showToast(festiveT('fest_js_det_removed_ok', 'Đã xóa mặt hàng {code} khỏi đơn hàng!', { code: code }), 'info');
+                showToast(festiveT('fest_js_det_removed_ok', 'Đã xóa mặt hàng {code} khỏi đơn hàng!', { code: it.code }), 'info');
             }
         };
 
@@ -5492,7 +6041,8 @@
                     name: String(item && item.name || '').trim(),
                     unit: String(item && item.unit || '').trim(),
                     qty: Number(item && (item.qty !== undefined ? item.qty : item.reqQty)),
-                    price: Number(item && item.unitPrice) || 0
+                    price: Number(item && item.unitPrice) || 0,
+                    optionCode: String(item && item.optionCode || '').trim()
                 };
             });
             if (!voucherItems.length || voucherItems.some(function (item) {
@@ -5530,7 +6080,7 @@
                     unit: item.unit,
                     qty: item.qty,
                     price: item.price,
-                    note: order.orderNumber
+                    note: item.optionCode || order.orderNumber
                 });
             });
             if (typeof window.recalculateVoucherTotals === 'function') window.recalculateVoucherTotals();

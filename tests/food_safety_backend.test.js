@@ -88,6 +88,73 @@ function foodSafetyLogRow(code, name, quantity, cat2, cat3) {
     return row;
 }
 
+test('Bulk FoodSafetyLog deletion verifies every target and deletes only authorized rows', () => {
+    const backend = createFoodSafetyBackend();
+    const deleteCalls = [];
+    const lockWaits = [];
+    const rows = [
+        ['Date', 'Time', 'Product ID', 'Product Name', 'Unit', 'Quantity', 'Cat2', 'Cat3', 'Brand', 'Origin', 'Cat5', 'Store'],
+        foodSafetyLogRow('SKU-1', 'Item 1', 1, '102 - FRESH FOOD', '10205 - BAKERY'),
+        foodSafetyLogRow('SKU-2', 'Item 2', 2, '102 - FRESH FOOD', '10205 - BAKERY')
+    ];
+    const sheet = {
+        getLastRow: () => rows.length,
+        getRange(row, column, rowCount, columnCount) {
+            return {
+                getValues: () => rows.slice(row - 1, row - 1 + rowCount).map(function(sourceRow) {
+                    return Array.from({ length: columnCount }, function(_, offset) {
+                        return (sourceRow || [])[column - 1 + offset] || '';
+                    });
+                }),
+                getDisplayValues() {
+                    return this.getValues();
+                }
+            };
+        },
+        deleteRows(rowNumber, count) {
+            deleteCalls.push([rowNumber, count]);
+            rows.splice(rowNumber - 1, count);
+        }
+    };
+    backend.SpreadsheetApp.getActiveSpreadsheet = () => ({
+        getId: () => 'test',
+        getSheetByName: name => name === 'FoodSafetyLog' ? sheet : null
+    });
+    backend.SpreadsheetApp.flush = () => {};
+    backend.purchaseRequireActor_ = () => ({
+        actor: 'store-user',
+        isGlobal: false,
+        allowedStores: ['RGSTBP']
+    });
+    backend.warehouseResolveAuthorizedBranch_ = () => ({ code: 'RGSTBP' });
+    backend.warehouseConfiguredBranches_ = () => [{ code: 'RGSTBP' }];
+    backend.LockService = {
+        getScriptLock: () => ({
+            waitLock(timeout) {
+                lockWaits.push(timeout);
+            },
+            releaseLock() {}
+        })
+    };
+
+    const targets = [2, 3].map(function(rowNumber) {
+        const range = sheet.getRange(rowNumber, 1, 1, 12);
+        const values = range.getValues()[0];
+        return {
+            rowNumber,
+            version: JSON.stringify(values.map(function(value) { return value === 0 ? '0' : String(value || ''); }))
+        };
+    });
+    const deleted = backend.deleteLoungeFoodSafetyInventoryRows('valid-token', targets);
+
+    assert.equal(deleted.success, true);
+    assert.equal(deleted.deleted, 2);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0][0], 'Date');
+    assert.deepEqual(deleteCalls, [[2, 2]]);
+    assert.deepEqual(lockWaits, [300000]);
+});
+
 test('Chef settings list and CRUD stay within the assigned store and only change AutomateConfig J:L', () => {
     const header = Array(14).fill('');
     header[0] = 'Header';
