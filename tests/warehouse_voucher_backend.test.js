@@ -870,3 +870,150 @@ test('Festive Movement Journal posts positive lines as IMPORT and negative lines
     assert.equal(itemAdd.qty, 15);
     assert.equal(itemExp.qty, -5);
 });
+
+function configureDeliveryHarness(harness) {
+    const { context, spreadsheet } = harness;
+    context.warehouseFestiveMappingsOrEmpty_ = () => [
+        { code: 'GLB_FESTIVE', branch: 'GLB', name: 'Global Festive' }
+    ];
+    context.warehouseIsFestiveWarehouseCode_ = code =>
+        String(code || '').trim().toUpperCase() === 'GLB_FESTIVE';
+    context.warehouseResolveAuthorizedBranch_ = (actor, requestedCode) => {
+        const code = String(requestedCode || '').trim().toUpperCase();
+        if (!context.purchaseBranchAllowed_(actor, code)) throw new Error('FORBIDDEN: Branch access denied.');
+        if (!['GHN', 'GLB'].includes(code)) throw new Error('INVALID_BRANCH: Unknown branch.');
+        return { code, name: code, warehouse: code, site: '' };
+    };
+    context.getAuthorizedStoreListForActor_ = actor =>
+        ['GHN', 'GLB']
+            .filter(code => actor.isGlobal || actor.allowedStores.includes(code))
+            .map(code => ({ code, name: code, fullName: `Kho ${code}` }));
+
+    const deliveryLog = spreadsheet.insertSheet('DeliveryLogs');
+    deliveryLog.appendRow(['Date', 'ID', 'Customer', 'Total', 'Deposit', 'CreatedBy', 'Contact', 'Discount', 'Detail Items (JSON)', 'Store']);
+
+    const lockState = { held: false, acquisitions: 0, releases: 0 };
+    context.LockService.getScriptLock = () => ({
+        waitLock() {
+            assert.equal(lockState.held, false, 'delivery lock should not be acquired recursively');
+            lockState.held = true;
+            lockState.acquisitions++;
+        },
+        releaseLock() {
+            assert.equal(lockState.held, true, 'delivery lock should be held before release');
+            lockState.held = false;
+            lockState.releases++;
+        }
+    });
+    const appendRow = deliveryLog.appendRow.bind(deliveryLog);
+    deliveryLog.appendRow = row => {
+        assert.equal(lockState.held, true, 'delivery rows must be appended while the script lock is held');
+        appendRow(row);
+    };
+    return { deliveryLog, lockState };
+}
+
+function deliveryPayload(store) {
+    return {
+        store,
+        customerName: 'Customer',
+        grandTotal: 125,
+        deposit: 0,
+        deliverer: 'Driver',
+        contact: '0900000000',
+        discPercent: 0,
+        items: [{ code: 'ITEM-1', qty: 1 }]
+    };
+}
+
+test('delivery notes use tenant-wide warehouse sequences and enforce warehouse access', () => {
+    const firstTenant = createHarness();
+    const { context, spreadsheet } = firstTenant;
+    const { deliveryLog, lockState } = configureDeliveryHarness(firstTenant);
+    spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    spreadsheet.addUser('ghn-user-2', 'warehouse', 'GHN', 'active', 'GHN');
+    spreadsheet.addUser('glb-user', 'warehouse', 'GLB', 'active', 'GLB');
+
+    deliveryLog.values.push(['2026-12-11', 'DN000001', 'Legacy scoped', 10, 0, '', '', 0, '[]', 'GHN']);
+    deliveryLog.values.push(['2026-12-11', 'DN000002', 'Legacy unscoped', 10, 0, '', '', 0, '[]', '']);
+
+    const ghnToken = session(context, 'ghn-user');
+    const secondGhnToken = session(context, 'ghn-user-2');
+    const glbToken = session(context, 'glb-user');
+    const ghnNote = context.saveDeliveryNote(ghnToken, deliveryPayload('GHN'));
+    const secondGhnNote = context.saveDeliveryNote(secondGhnToken, deliveryPayload('GHN'));
+    const glbNote = context.saveDeliveryNote(glbToken, deliveryPayload('GLB'));
+    assert.equal(ghnNote.success, true);
+    assert.equal(ghnNote.newId, 'GHN-DN00001');
+    assert.equal(secondGhnNote.success, true);
+    assert.equal(secondGhnNote.newId, 'GHN-DN00002', 'employees in one tenant share the warehouse sequence');
+    assert.equal(glbNote.success, true);
+    assert.equal(glbNote.newId, 'GLB-DN00001');
+    assert.equal(context.getNextDeliveryId(ghnToken, 'GHN'), 'GHN-DN00003');
+
+    deliveryLog.values.push(['2026-12-11', 'GHN-DN00009', 'Imported scoped', 10, 0, '', '', 0, '[]', 'GHN']);
+    assert.equal(context.getNextDeliveryId(ghnToken, 'GHN'), 'GHN-DN00010');
+    assert.equal(lockState.held, false);
+    assert.equal(lockState.acquisitions, lockState.releases);
+    assert.deepEqual(
+        Array.from(context.getDeliveryWarehouseOptions(ghnToken).warehouses, warehouse => warehouse.code),
+        ['GHN']
+    );
+
+    assert.deepEqual(
+        Array.from(context.getDeliveryList(ghnToken), note => note.store),
+        ['GHN', 'GHN', 'GHN', 'GHN']
+    );
+    assert.throws(() => context.getDeliveryList(ghnToken, 'GLB'), /FORBIDDEN/);
+    assert.equal(context.getDeliveryNoteDetail(glbNote.newId, ghnToken).success, false);
+    assert.equal(context.getDeliveryNoteDetail(ghnNote.newId, ghnToken).success, true);
+
+    const deniedSave = context.saveDeliveryNote(ghnToken, deliveryPayload('GLB'));
+    assert.equal(deniedSave.success, false);
+    assert.match(deniedSave.error, /FORBIDDEN/);
+    assert.equal(context.saveDeliveryNote(deliveryPayload('GHN')).success, false, 'legacy unauthenticated save must be rejected');
+    assert.throws(() => context.getDeliveryList('GHN', 'admin'));
+
+    const festiveNote = context.saveFestiveDeliveryNote(glbToken, deliveryPayload('GLB_FESTIVE'));
+    assert.equal(festiveNote.success, true);
+    assert.equal(festiveNote.newId, 'GLB_FESTIVE-DN00001');
+    assert.equal(context.getNextFestiveDeliveryId(glbToken, 'GLB_FESTIVE'), 'GLB_FESTIVE-DN00002');
+    assert.deepEqual(Array.from(context.getFestiveDeliveryList(glbToken, 'GLB_FESTIVE'), note => note.id), [festiveNote.newId]);
+    assert.equal(context.getFestiveDeliveryNoteDetail(glbToken, festiveNote.newId).success, true);
+    assert.equal(context.getDeliveryNoteDetail(festiveNote.newId, ghnToken).success, false);
+    assert.throws(() => context.getFestiveDeliveryList(ghnToken, 'GLB_FESTIVE'), /FORBIDDEN/);
+
+    const adminToken = session(context, 'admin');
+    assert.ok(context.getDeliveryList(adminToken).some(note => !note.store), 'global administrators can review unscoped legacy notes');
+
+    const secondTenant = createHarness();
+    const secondContext = secondTenant.context;
+    configureDeliveryHarness(secondTenant);
+    secondTenant.spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    assert.equal(
+        secondContext.saveDeliveryNote(session(secondContext, 'ghn-user'), deliveryPayload('GHN')).newId,
+        'GHN-DN00001',
+        'the same warehouse in another tenant starts its own sequence'
+    );
+});
+
+test('delivery save reports lock timeout without releasing an unacquired lock or writing a row', () => {
+    const harness = createHarness();
+    const { context, spreadsheet } = harness;
+    const { deliveryLog } = configureDeliveryHarness(harness);
+    spreadsheet.addUser('ghn-user', 'warehouse', 'GHN', 'active', 'GHN');
+    context.LockService.getScriptLock = () => ({
+        waitLock() { throw new Error('Delivery lock timeout'); },
+        releaseLock() { assert.fail('an unacquired lock must not be released'); }
+    });
+
+    const result = context.saveDeliveryNote(session(context, 'ghn-user'), deliveryPayload('GHN'));
+    assert.equal(result.success, false);
+    assert.match(result.error, /Delivery lock timeout/);
+    assert.equal(deliveryLog.getLastRow(), 1);
+    assert.throws(
+        () => context.getNextDeliveryId(session(context, 'ghn-user'), 'GHN'),
+        /Delivery lock timeout/
+    );
+    assert.equal(deliveryLog.getLastRow(), 1, 'preview lock timeout must not create or append delivery rows');
+});

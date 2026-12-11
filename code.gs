@@ -5418,169 +5418,165 @@ function importDataChunk(data, isFirstChunk) {
    DELIVERY NOTE MANAGEMENT (JSON SUPPORT)
    ========================================= */
 
-// 1. Get Next Delivery ID (Auto-increment)
-function getNextDeliveryId() {
+function deliveryResolveWarehouse_(actor, requestedCode, requireFestive) {
+  var code = String(requestedCode || '').trim().toUpperCase();
+  if (!code || code === 'ALL') throw new Error('INVALID_BRANCH: Cần chọn một mã kho cụ thể.');
+  var mappings = warehouseFestiveMappingsOrEmpty_();
+  var festiveMapping = mappings.find(function(item) { return item.code === code; });
+  if (requireFestive && !festiveMapping) {
+    throw new Error('INVALID_BRANCH: Mã kho không phải kho Festive.');
+  }
+  return warehouseResolveAuthorizedWarehouse_(actor, code, mappings);
+}
+
+function deliveryAuthorizedWarehouseOptions_(actor) {
+  var options = [];
+  var seen = {};
+  getAuthorizedStoreListForActor_(actor).forEach(function(store) {
+    var code = String(store.code || '').trim().toUpperCase();
+    if (!code || seen[code]) return;
+    seen[code] = true;
+    options.push({ code: code, name: String(store.fullName || store.name || code), isFestive: false });
+  });
+  warehouseFestiveMappingsOrEmpty_().forEach(function(mapping) {
+    var code = String(mapping.code || '').trim().toUpperCase();
+    if (!code || seen[code] || !purchaseBranchAllowed_(actor, mapping.branch)) return;
+    seen[code] = true;
+    options.push({ code: code, name: String(mapping.name || code) + ' (Festive)', isFestive: true });
+  });
+  return options;
+}
+
+function getDeliveryWarehouseOptions(token) {
+  var actor = purchaseRequireActor_(token);
+  return { warehouses: deliveryAuthorizedWarehouseOptions_(actor) };
+}
+
+function deliveryEnsureSheet_(spreadsheet) {
+  var sheet = spreadsheet.getSheetByName(DELIVERY_SHEET);
+  if (!sheet) sheet = spreadsheet.insertSheet(DELIVERY_SHEET);
+  if (sheet.getLastRow() < 1) {
+    sheet.appendRow(["Date", "ID", "Customer", "Total", "Deposit", "CreatedBy", "Contact", "Discount", "Detail Items (JSON)", "Store"]);
+  } else {
+    ensureStoreColumn(sheet);
+  }
+  return sheet;
+}
+
+function deliveryNextIdForWarehouse_(sheet, warehouseCode) {
+  var prefix = String(warehouseCode || '').trim().toUpperCase() + '-DN';
+  var highest = 0;
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 2, lastRow - 1, 1).getValues().forEach(function(row) {
+      var id = String(row[0] || '').trim().toUpperCase();
+      if (id.indexOf(prefix) !== 0) return;
+      var suffix = id.slice(prefix.length);
+      if (!/^\d+$/.test(suffix)) return;
+      var value = Number(suffix);
+      if (isFinite(value) && value > highest) highest = value;
+    });
+  }
+  return prefix + String(highest + 1).padStart(5, '0');
+}
+
+function deliveryNextId_(warehouseCode) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
   try {
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(DELIVERY_SHEET);
-    if (!sheet) {
-      sheet = ss.insertSheet(DELIVERY_SHEET);
-      sheet.appendRow(["Date", "ID", "Customer", "Total", "Deposit", "CreatedBy", "Contact", "Discount", "Detail Items (JSON)"]);
-      return "DN000001";
-    }
-    
-    const lastRow = sheet.getLastRow();
-    if (lastRow < 2) return "DN000001";
-    
-    // Get ID from column B (index 2)
-    const lastId = sheet.getRange(lastRow, 2).getValue(); 
-    const num = parseInt(String(lastId).replace(/\D/g, '')) || 0;
-    return "DN" + String(num + 1).padStart(6, '0');
-  } catch(e) { return "DN-ERROR"; }
+    lock.waitLock(5000);
+    lockAcquired = true;
+    var sheet = deliveryEnsureSheet_(getPurchaseSpreadsheet_());
+    return deliveryNextIdForWarehouse_(sheet, warehouseCode);
+  } finally {
+    if (lockAcquired) lock.releaseLock();
+  }
+}
+
+function getNextDeliveryId(token, warehouseCode) {
+  var actor = purchaseRequireActor_(token);
+  var warehouse = deliveryResolveWarehouse_(actor, warehouseCode, false);
+  return deliveryNextId_(warehouse.code);
 }
 
 function getNextFestiveDeliveryId(token, festiveWarehouse) {
   var actor = purchaseRequireActor_(token);
-  warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
-  return getNextDeliveryId();
+  var warehouse = deliveryResolveWarehouse_(actor, festiveWarehouse, true);
+  return deliveryNextId_(warehouse.code);
 }
 
-// 2. Save Delivery Note (Saves Items as JSON string)
-function saveDeliveryNote(data) {
-  if (data && warehouseIsFestiveWarehouseCode_(data.store)) {
-    return { success: false, error: 'FORBIDDEN: Phiếu giao hàng Festive cần được lưu bằng phiên đăng nhập và API Festive.' };
+function saveDeliveryNote(token, data) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    if (!data || typeof data !== 'object') throw new Error('VALIDATION: Thiếu dữ liệu phiếu giao hàng.');
+    var warehouse = deliveryResolveWarehouse_(actor, data.store, false);
+    return saveDeliveryNote_(data, warehouse);
+  } catch (error) {
+    return { success: false, error: String(error && error.message || error) };
   }
-  return saveDeliveryNote_(data);
 }
 
 function saveFestiveDeliveryNote(token, data) {
   try {
     var actor = purchaseRequireActor_(token);
     if (!data || typeof data !== 'object') throw new Error('VALIDATION: Thiếu dữ liệu phiếu giao hàng.');
-    var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, data.store || data.festiveWarehouse);
-    var festiveData = Object.assign({}, data, { store: warehouse.code });
-    return saveDeliveryNote_(festiveData);
+    var warehouse = deliveryResolveWarehouse_(actor, data.store || data.festiveWarehouse, true);
+    return saveDeliveryNote_(data, warehouse);
   } catch (error) {
     return { success: false, error: String(error && error.message || error) };
   }
 }
 
-function saveDeliveryNote_(data) {
-  const lock = LockService.getScriptLock();
+function saveDeliveryNote_(data, warehouse) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
   try {
     lock.waitLock(5000);
-    const ss = getPurchaseSpreadsheet_();
-    let sheet = ss.getSheetByName(DELIVERY_SHEET);
-    
-    if(!sheet) {
-      sheet = ss.insertSheet(DELIVERY_SHEET);
-      sheet.appendRow(["Date", "ID", "Customer", "Total", "Deposit", "CreatedBy", "Contact", "Discount", "Detail Items (JSON)", "Store"]);
-    } else {
-      ensureStoreColumn(sheet); // append Store if missing
-    }
-
-    const newId = getNextDeliveryId();
-    const now = new Date();
-    const dateStr = Utilities.formatDate(now, getSystemTimeZone_(), "yyyy-MM-dd HH:mm");
-
-    // --- CRITICAL CHANGE: SAVE AS JSON ---
-    let itemsJSON = "[]";
-    if (data.items && Array.isArray(data.items)) {
-       itemsJSON = JSON.stringify(data.items);
-    } else {
-       // Fallback for manual entry if items array is missing
-       itemsJSON = JSON.stringify([{
-         name: data.manDesc || "Manual Item",
-         qty: data.manQty || 1,
-         unit: "Lô",
-         price: data.manAmount || 0,
-         total: data.manAmount || 0
-       }]);
-    }
-
-    var storeCode = (data && data.store) ? String(data.store).trim().toUpperCase() : (getStoreForActiveUser() || "ALL");
+    lockAcquired = true;
+    var sheet = deliveryEnsureSheet_(getPurchaseSpreadsheet_());
+    var newId = deliveryNextIdForWarehouse_(sheet, warehouse.code);
+    var now = new Date();
+    var dateStr = Utilities.formatDate(now, getSystemTimeZone_(), "yyyy-MM-dd HH:mm");
+    var itemsJSON = Array.isArray(data.items) ? JSON.stringify(data.items) : JSON.stringify([{
+      name: data.manDesc || "Manual Item",
+      qty: data.manQty || 1,
+      unit: "Lô",
+      price: data.manAmount || 0,
+      total: data.manAmount || 0
+    }]);
 
     sheet.appendRow([
-      "'" + dateStr,      // A: Date
-      newId,              // B: ID
-      data.customerName,  // C: Customer
-      data.grandTotal,    // D: Grand Total
-      data.deposit,       // E: Deposit
-      data.deliverer,     // F: CreatedBy
-      "'" + data.contact, // G: Phone
-      data.discPercent,   // H: Discount
-      itemsJSON,          // I: Items (JSON)
-      storeCode           // J: Store
+      "'" + dateStr,
+      newId,
+      data.customerName,
+      data.grandTotal,
+      data.deposit,
+      data.deliverer,
+      "'" + data.contact,
+      data.discPercent,
+      itemsJSON,
+      warehouse.code
     ]);
-
     return { success: true, newId: newId };
-
-  } catch (e) {
-    return { success: false, error: e.toString() };
+  } catch (error) {
+    return { success: false, error: String(error && error.message || error) };
   } finally {
-    lock.releaseLock();
+    if (lockAcquired) lock.releaseLock();
   }
 }
 
-// 3. Get Delivery Note Detail (For Re-printing)
-function getDeliveryNoteDetail(dnId, token) {
-  const ss = getPurchaseSpreadsheet_();
-  const sheet = ss.getSheetByName(DELIVERY_SHEET);
-  if (!sheet) return { success: false, message: "Chưa có dữ liệu!" };
-
-  const data = sheet.getDataRange().getValues();
-  const searchKey = String(dnId).trim().toUpperCase();
-
-  // Search backwards for speed
-  for (let i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][1]).trim().toUpperCase() === searchKey) {
-      const row = data[i];
-      var rowStore = String(row[9] || '').trim().toUpperCase();
-      if (warehouseIsFestiveWarehouseCode_(rowStore)) {
-        if (!token) return { success: false, message: 'FORBIDDEN: Cần phiên đăng nhập để xem phiếu giao hàng Festive.' };
-        warehouseResolveAuthorizedFestiveWarehouse_(purchaseRequireActor_(token), rowStore);
-      }
-      let items = [];
-      
-      try {
-        if (row[8] && String(row[8]).startsWith('[')) {
-           items = JSON.parse(row[8]);
-        } else {
-           items = []; // Handle legacy text format here if needed
-        }
-      } catch (e) { items = []; }
-
-      return {
-        success: true,
-        data: {
-          date: row[0],
-          id: row[1],
-          customerName: row[2],
-          grandTotal: row[3],
-          deposit: row[4],
-          deliverer: row[5],
-          contact: row[6],
-          discPercent: row[7],
-          items: items 
-        }
-      };
-    }
-  }
-  return { success: false, message: "Không tìm thấy phiếu: " + dnId };
-}
-
-function getFestiveDeliveryList(token, festiveWarehouse) {
-  var actor = purchaseRequireActor_(token);
-  var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, festiveWarehouse);
-  const sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
+function deliveryListForWarehouses_(warehouseCodes, includeUnscoped) {
+  var sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  const lastRow = sheet.getLastRow();
-  const startRow = Math.max(2, lastRow - 199);
-  const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, Math.max(sheet.getLastColumn(), 10)).getValues();
-  return data.slice().reverse().filter(function(row) {
-    return String(row[9] || '').trim().toUpperCase() === warehouse.code;
-  }).map(function(row) {
-    return {
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(sheet.getLastColumn(), 10)).getValues();
+  var allowed = {};
+  warehouseCodes.forEach(function(code) { allowed[String(code).toUpperCase()] = true; });
+  var result = [];
+  for (var i = values.length - 1; i >= 0; i--) {
+    var row = values[i];
+    var rowStore = String(row[9] || '').trim().toUpperCase();
+    if (rowStore ? !allowed[rowStore] : !includeUnscoped) continue;
+    result.push({
       date: String(row[0] || '').replace(/'/g, ''),
       id: row[1],
       customer: row[2],
@@ -5589,77 +5585,89 @@ function getFestiveDeliveryList(token, festiveWarehouse) {
       createdBy: row[5],
       contact: String(row[6] || '').replace(/'/g, ''),
       discount: row[7],
-      store: warehouse.code
-    };
-  });
+      store: rowStore
+    });
+    if (result.length >= 200) break;
+  }
+  return result;
 }
 
-function getFestiveDeliveryNoteDetail(token, dnId) {
+function getDeliveryList(token, warehouseCode) {
   var actor = purchaseRequireActor_(token);
-  const sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
-  if (!sheet) return { success: false, message: 'Chưa có dữ liệu!' };
+  var warehouseCodes;
+  if (warehouseCode && String(warehouseCode).trim().toUpperCase() !== 'ALL') {
+    warehouseCodes = [deliveryResolveWarehouse_(actor, warehouseCode, false).code];
+  } else if (String(warehouseCode || '').trim().toUpperCase() === 'ALL' && !actor.isGlobal) {
+    throw new Error('FORBIDDEN: Không có quyền xem phiếu giao hàng của tất cả kho.');
+  } else {
+    warehouseCodes = deliveryAuthorizedWarehouseOptions_(actor).map(function(item) { return item.code; });
+  }
+  return deliveryListForWarehouses_(warehouseCodes, actor.isGlobal);
+}
+
+function getDeliveryNoteDetail(dnId, token) {
+  var actor = purchaseRequireActor_(token);
+  var sheet = getPurchaseSpreadsheet_().getSheetByName(DELIVERY_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
   var values = sheet.getDataRange().getValues();
   var target = String(dnId || '').trim().toUpperCase();
   for (var i = values.length - 1; i >= 1; i--) {
     var row = values[i];
     if (String(row[1] || '').trim().toUpperCase() !== target) continue;
-    var warehouse = warehouseResolveAuthorizedFestiveWarehouse_(actor, row[9]);
+    var rowStore = String(row[9] || '').trim().toUpperCase();
+    if (!rowStore && !actor.isGlobal) return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
+    if (rowStore) {
+      try {
+        deliveryResolveWarehouse_(actor, rowStore, false);
+      } catch (error) {
+        var errorMessage = String(error && error.message || error);
+        if (errorMessage.indexOf('FORBIDDEN:') === 0 || errorMessage.indexOf('INVALID_BRANCH:') === 0) {
+          return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
+        }
+        throw error;
+      }
+    }
+
     var items = [];
-    if (row[8]) items = JSON.parse(String(row[8]));
+    if (row[8] && String(row[8]).charAt(0) === '[') {
+      try {
+        items = JSON.parse(String(row[8]));
+      } catch (error) {
+        return { success: false, message: 'Dữ liệu chi tiết phiếu giao hàng không hợp lệ.' };
+      }
+      if (!Array.isArray(items)) return { success: false, message: 'Dữ liệu chi tiết phiếu giao hàng không hợp lệ.' };
+    }
     return {
       success: true,
       data: {
-        date: row[0], id: row[1], customerName: row[2], grandTotal: row[3],
-        deposit: row[4], deliverer: row[5], contact: row[6], discPercent: row[7],
-        items: items, store: warehouse.code
+        date: row[0],
+        id: row[1],
+        customerName: row[2],
+        grandTotal: row[3],
+        deposit: row[4],
+        deliverer: row[5],
+        contact: row[6],
+        discPercent: row[7],
+        items: items,
+        store: rowStore
       }
     };
   }
   return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
 }
 
-// 4. Get Delivery List (Multi-store isolation)
-function getDeliveryList(userStore, userRole) {
-  try {
-    const ss = getPurchaseSpreadsheet_();
-    const sheet = ss.getSheetByName(DELIVERY_SHEET);
-    if (!sheet || sheet.getLastRow() < 2) return [];
+function getFestiveDeliveryList(token, festiveWarehouse) {
+  var actor = purchaseRequireActor_(token);
+  var warehouse = deliveryResolveWarehouse_(actor, festiveWarehouse, true);
+  return deliveryListForWarehouses_([warehouse.code], false);
+}
 
-    const lastRow = sheet.getLastRow();
-    const startRow = Math.max(2, lastRow - 199);
-    const maxCols = Math.max(sheet.getLastColumn(), 10);
-    const data = sheet.getRange(startRow, 1, lastRow - startRow + 1, maxCols).getValues();
-
-    const isSuperAdmin = (userRole === 'admin' || !userStore || userStore === 'ALL');
-    const targetStore = String(userStore || '').trim().toUpperCase();
-    const festiveMappings = warehouseFestiveMappingsOrEmpty_();
-
-    const list = [];
-    for (let i = data.length - 1; i >= 0; i--) {
-      const r = data[i];
-      const rowStore = String(r[9] || "").trim().toUpperCase(); // Cột J: Store (index 9)
-      if (festiveMappings.some(function(item) { return item.code === rowStore; })) continue;
-      if (!isSuperAdmin && rowStore && rowStore !== targetStore) {
-        continue;
-      }
-
-      list.push({
-        date: String(r[0] || "").replace(/'/g, ""),
-        id: r[1],
-        customer: r[2],
-        total: r[3],
-        deposit: r[4],
-        createdBy: r[5],
-        contact: String(r[6] || "").replace(/'/g, ""),
-        discount: r[7],
-        store: rowStore
-      });
-    }
-    return list;
-  } catch(e) {
-    console.error("Lỗi getDeliveryList: " + e.toString());
-    return [];
+function getFestiveDeliveryNoteDetail(token, dnId) {
+  var result = getDeliveryNoteDetail(dnId, token);
+  if (!result.success || !warehouseIsFestiveWarehouseCode_(result.data.store)) {
+    return { success: false, message: 'Không tìm thấy phiếu: ' + dnId };
   }
+  return result;
 }
 
 /* =========================================

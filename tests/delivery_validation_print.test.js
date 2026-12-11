@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 function createDeliveryTestContext() {
     const elements = new Map();
-    const calls = { toasts: [], saves: [], festiveSaves: [], iframePrints: 0, workspaceRestores: 0, managerCloses: [] };
+    const calls = { toasts: [], saves: [], festiveSaves: [], previews: [], iframePrints: 0, workspaceRestores: 0, managerCloses: [] };
 
     function element(id) {
         if (!elements.has(id)) {
@@ -132,19 +132,30 @@ function createDeliveryTestContext() {
                     return {
                         withSuccessHandler(h) { this._success = h; return this; },
                         withFailureHandler(h) { this._failure = h; return this; },
-                        saveDeliveryNote(data) {
-                            calls.saves.push(data);
+                        getDeliveryWarehouseOptions(token) {
+                            calls.warehouseOptionsToken = token;
+                            if (this._success) this._success({
+                                warehouses: [
+                                    { code: 'GHN', name: 'Kho Hà Nội' },
+                                    { code: 'SITE-1_FESTIVE', name: 'Kho Festive', isFestive: true }
+                                ]
+                            });
+                        },
+                        saveDeliveryNote(token, data) {
+                            calls.saves.push({ token, data });
                             if (this._success) this._success({ success: true, newId: 'DN-TEST-999' });
                         },
                         saveFestiveDeliveryNote(token, data) {
                             calls.festiveSaves.push({ token, data });
                             if (this._success) this._success({ success: true, newId: 'DN-FESTIVE-888' });
                         },
-                        getNextDeliveryId() {
-                            if (this._success) this._success('DN-NEXT-001');
+                        getNextDeliveryId(token, warehouseCode) {
+                            calls.previews.push({ token, warehouseCode });
+                            if (this._success) this._success(`${warehouseCode}-DN00001`);
                         },
                         getNextFestiveDeliveryId(token, wh) {
-                            if (this._success) this._success('DN-FESTIVE-001');
+                            calls.previews.push({ token, warehouseCode: wh, festive: true });
+                            if (this._success) this._success(`${wh}-DN00001`);
                         }
                     };
                 }
@@ -203,6 +214,7 @@ test('processSaveDeliveryOnly: reveals Lưu & In Phiếu Giao only after valid s
 
     const printBtn = element('btnSavePrintDelivery');
     printBtn.style.display = 'none';
+    element('dnWarehouseSelect').value = 'GHN';
 
     // 1. Click save without mandatory fields -> rejected, print button stays hidden
     element('dnCustName').value = '';
@@ -217,9 +229,11 @@ test('processSaveDeliveryOnly: reveals Lưu & In Phiếu Giao only after valid s
 
     context.processSaveDeliveryOnly();
     assert.equal(calls.saves.length, 1);
-    assert.equal(calls.saves[0].customerName, 'Cong ty ABC');
-    assert.equal(calls.saves[0].contact, '0988776655');
-    assert.equal(calls.saves[0].address, '456 Hai Ba Trung, HCM');
+    assert.equal(calls.saves[0].token, 'mock-session-token');
+    assert.equal(calls.saves[0].data.customerName, 'Cong ty ABC');
+    assert.equal(calls.saves[0].data.contact, '0988776655');
+    assert.equal(calls.saves[0].data.address, '456 Hai Ba Trung, HCM');
+    assert.equal(calls.saves[0].data.store, 'GHN');
     assert.equal(printBtn.style.display, 'inline-flex');
     assert.ok(calls.toasts.some(t => t.type === 'success'));
 });
@@ -227,6 +241,7 @@ test('processSaveDeliveryOnly: reveals Lưu & In Phiếu Giao only after valid s
 test('processPrintDelivery: validates VAT red invoice if checked and prevents submit if incomplete', () => {
     const { context, element, calls } = createDeliveryTestContext();
 
+    element('dnWarehouseSelect').value = 'GHN';
     element('dnCustName').value = 'Nguyen Van B';
     element('dnContact').value = '0901234567';
     element('dnAddress').value = '789 Lang Ha, Ha Noi';
@@ -270,9 +285,31 @@ test('Delivery Note restores the Festive workspace only when launched from Festi
 
     const festive = createDeliveryTestContext();
     festive.context.openDeliveryModal('SITE-1_FESTIVE');
+    assert.deepEqual(festive.calls.previews[0], {
+        token: 'mock-session-token',
+        warehouseCode: 'SITE-1_FESTIVE',
+        festive: true
+    });
     festive.context.closeDeliveryModal();
     assert.equal(festive.calls.workspaceRestores, 1);
     assert.equal(festive.calls.managerCloses.length, 1);
+});
+
+test('Delivery Note requires a warehouse selection and requests a warehouse-specific preview', () => {
+    const { context, element, calls } = createDeliveryTestContext();
+
+    context.openDeliveryModal();
+    assert.equal(calls.warehouseOptionsToken, 'mock-session-token');
+    assert.equal(element('dnWarehouseSelect').value, '');
+    assert.equal(element('dnNextId').innerText, 'Chọn kho...');
+
+    element('dnWarehouseSelect').value = 'GHN';
+    context.onDeliveryWarehouseChange();
+    assert.deepEqual(calls.previews[calls.previews.length - 1], {
+        token: 'mock-session-token',
+        warehouseCode: 'GHN'
+    });
+    assert.equal(element('dnNextId').innerText, 'GHN-DN00001');
 });
 
 test('lookupDnTaxCode: auto-matches tax code from portal and auto-populates company name and address', async () => {

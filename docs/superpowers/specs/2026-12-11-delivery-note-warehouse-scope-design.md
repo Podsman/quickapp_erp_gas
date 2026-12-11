@@ -1,7 +1,7 @@
 # Delivery Note Numbering and Warehouse Access
 
 **Date:** 2026-12-11
-**Status:** Design approved; spec awaiting user review
+**Status:** Approved for implementation
 **Scope:** Delivery Notes created from Festive Warehouse and the quick-access Delivery Note workflow
 
 ## Goal

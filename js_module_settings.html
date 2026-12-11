@@ -1324,13 +1324,32 @@
     let dnItems = [];
     let festiveDeliveryWarehouseScope = '';
     let deliveryOpenedFromDashboardHub = false;
+    let selectedDeliveryWarehouseCode = '';
+    let deliveryWarehouseRequestId = 0;
+    let deliveryNumberRequestId = 0;
+
+    function deliveryText_(key, fallback, params) {
+        if (typeof delivTr_ === 'function') return delivTr_(key, fallback, params);
+        if (typeof i18n !== 'undefined' && typeof i18n.t === 'function') {
+            const translated = i18n.t(key, params);
+            if (translated && translated !== key) return translated;
+        }
+        let text = String(fallback || key);
+        Object.keys(params || {}).forEach(name => {
+            text = text.replace(new RegExp('\\{' + name + '\\}', 'g'), String(params[name]));
+        });
+        return text;
+    }
 
     window.closeDeliveryModal = function () {
+        deliveryWarehouseRequestId++;
+        deliveryNumberRequestId++;
         const restoreFestiveWorkspace = Boolean(festiveDeliveryWarehouseScope);
         const restoreDashboardHub = deliveryOpenedFromDashboardHub;
         const modal = document.getElementById('deliveryModal');
         if (modal) modal.style.display = 'none';
         festiveDeliveryWarehouseScope = '';
+        selectedDeliveryWarehouseCode = '';
         deliveryOpenedFromDashboardHub = false;
         if (restoreFestiveWorkspace && typeof window.returnToFestiveWarehouseWorkspace === 'function') {
             window.returnToFestiveWarehouseWorkspace();
@@ -1346,6 +1365,161 @@
         }
     };
     function closeDeliveryModal() { return window.closeDeliveryModal(); }
+
+    function currentDeliveryWarehouseCode_() {
+        if (festiveDeliveryWarehouseScope) {
+            return selectedDeliveryWarehouseCode === festiveDeliveryWarehouseScope
+                ? festiveDeliveryWarehouseScope
+                : '';
+        }
+        const select = document.getElementById('dnWarehouseSelect');
+        return String((select && select.value) || selectedDeliveryWarehouseCode || '').trim().toUpperCase();
+    }
+
+    function updateDeliveryNumberPreview_() {
+        const idElement = document.getElementById('dnNextId');
+        const warehouseCode = currentDeliveryWarehouseCode_();
+        if (!idElement) return;
+        if (!warehouseCode) {
+            idElement.innerText = deliveryText_('deliv_ui_warehouse_choose', 'Chọn kho...');
+            deliveryNumberRequestId++;
+            return;
+        }
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+            showToast(deliveryText_('deliv_js_warehouse_preview_no_session', 'Không có phiên đăng nhập để lấy số phiếu giao hàng.'), 'error');
+            return;
+        }
+
+        const requestId = ++deliveryNumberRequestId;
+        idElement.innerText = deliveryText_('deliv_js_loading_opt', 'Đang tải...');
+        const runner = google.script.run
+            .withSuccessHandler(id => {
+                if (requestId === deliveryNumberRequestId && warehouseCode === currentDeliveryWarehouseCode_()) {
+                    idElement.innerText = String(id || deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng'));
+                }
+            })
+            .withFailureHandler(error => {
+                if (requestId !== deliveryNumberRequestId) return;
+                idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+                showToast(deliveryText_('deliv_js_warehouse_preview_failed', 'Không lấy được số phiếu giao hàng: {error}', {
+                    error: error.message || error
+                }), 'error');
+            });
+        if (festiveDeliveryWarehouseScope) {
+            runner.getNextFestiveDeliveryId(token, warehouseCode);
+        } else {
+            runner.getNextDeliveryId(token, warehouseCode);
+        }
+    }
+
+    function setDeliveryWarehouseOptions_(options) {
+        const group = document.getElementById('dnWarehouseGroup');
+        const select = document.getElementById('dnWarehouseSelect');
+        const idElement = document.getElementById('dnNextId');
+        if (!select) return;
+        const warehouses = Array.isArray(options) ? options.filter(item => item && item.code) : [];
+        select.innerHTML = '';
+
+        if (festiveDeliveryWarehouseScope) {
+            const selected = warehouses.find(item =>
+                String(item.code).trim().toUpperCase() === festiveDeliveryWarehouseScope && item.isFestive === true
+            );
+            if (!selected) {
+                selectedDeliveryWarehouseCode = '';
+                if (group) group.style.display = 'none';
+                if (idElement) idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+                showToast(deliveryText_('deliv_js_warehouse_festive_forbidden', 'Kho Festive không có trong phạm vi được cấp quyền.'), 'error');
+                return;
+            }
+            selectedDeliveryWarehouseCode = festiveDeliveryWarehouseScope;
+            select.value = festiveDeliveryWarehouseScope;
+            select.disabled = true;
+            if (group) group.style.display = 'none';
+            updateDeliveryNumberPreview_();
+            return;
+        }
+
+        if (group) group.style.display = 'flex';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = warehouses.length > 1
+            ? deliveryText_('deliv_ui_warehouse_choose', 'Chọn kho...')
+            : deliveryText_('deliv_ui_warehouse_none', 'Không có kho được cấp quyền');
+        select.appendChild(placeholder);
+
+        warehouses.forEach(item => {
+            const option = document.createElement('option');
+            option.value = String(item.code).trim().toUpperCase();
+            option.textContent = String(item.name || item.code);
+            select.appendChild(option);
+        });
+
+        if (warehouses.length === 1) {
+            selectedDeliveryWarehouseCode = String(warehouses[0].code).trim().toUpperCase();
+            select.value = selectedDeliveryWarehouseCode;
+            select.disabled = true;
+        } else {
+            selectedDeliveryWarehouseCode = '';
+            select.value = '';
+            select.disabled = warehouses.length === 0;
+        }
+        if (!warehouses.length) {
+            if (idElement) idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+            showToast(deliveryText_('deliv_js_warehouse_no_access', 'Tài khoản chưa được cấp quyền kho để lập phiếu giao hàng.'), 'error');
+            return;
+        }
+        updateDeliveryNumberPreview_();
+    }
+
+    function loadDeliveryWarehouseOptions_() {
+        const select = document.getElementById('dnWarehouseSelect');
+        const idElement = document.getElementById('dnNextId');
+        const token = sessionStorage.getItem('purchaseSession');
+        const requestId = ++deliveryWarehouseRequestId;
+        selectedDeliveryWarehouseCode = '';
+        if (select) {
+            select.disabled = true;
+            select.innerHTML = `<option value="">${deliveryText_('deliv_ui_warehouse_loading', 'Đang tải danh sách kho...')}</option>`;
+        }
+        if (idElement) idElement.innerText = deliveryText_('deliv_js_loading_opt', 'Đang tải...');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            if (select) {
+                select.innerHTML = `<option value="">${deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng')}</option>`;
+            }
+            if (idElement) idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+            showToast(deliveryText_('deliv_js_warehouse_no_session', 'Không có phiên đăng nhập để tải danh sách kho giao hàng.'), 'error');
+            return;
+        }
+
+        google.script.run
+            .withSuccessHandler(result => {
+                if (requestId !== deliveryWarehouseRequestId) return;
+                setDeliveryWarehouseOptions_(result && result.warehouses);
+            })
+            .withFailureHandler(error => {
+                if (requestId !== deliveryWarehouseRequestId) return;
+                if (select) {
+                    select.disabled = true;
+                    select.innerHTML = `<option value="">${deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng')}</option>`;
+                }
+                if (idElement) idElement.innerText = deliveryText_('deliv_ui_warehouse_unavailable', 'Không khả dụng');
+                showToast(deliveryText_('deliv_js_warehouse_load_failed', 'Không tải được danh sách kho giao hàng: {error}', {
+                    error: error.message || error
+                }), 'error');
+            })
+            .getDeliveryWarehouseOptions(token);
+    }
+
+    function onDeliveryWarehouseChange() {
+        selectedDeliveryWarehouseCode = currentDeliveryWarehouseCode_();
+        const printBtn = document.getElementById('btnSavePrintDelivery');
+        if (printBtn) printBtn.style.display = 'none';
+        window.lastSavedDeliveryData = null;
+        updateDeliveryNumberPreview_();
+    }
+    window.onDeliveryWarehouseChange = onDeliveryWarehouseChange;
 
     // 1. Open Delivery Modal
     function openDeliveryModal(festiveWarehouseCode) {
@@ -1451,19 +1625,7 @@
         renderDnTable();
         updateDnTotals();
 
-        // Get Next ID
-        document.getElementById('dnNextId').innerText = "...";
-        const idHandler = id => {
-            document.getElementById('dnNextId').innerText = id;
-        };
-        const idRunner = google.script.run.withSuccessHandler(idHandler).withFailureHandler(error => {
-            showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('khong_lay_duoc_so_phieu_giao_hang') : 'Không lấy được số phiếu giao hàng: ') + (error.message || error), 'error');
-        });
-        if (festiveDeliveryWarehouseScope) {
-            idRunner.getNextFestiveDeliveryId(sessionStorage.getItem('purchaseSession'), festiveDeliveryWarehouseScope);
-        } else {
-            idRunner.getNextDeliveryId();
-        }
+        loadDeliveryWarehouseOptions_();
     }
 
     // 2. Toggles
@@ -2177,7 +2339,7 @@
             deliverer: document.getElementById('dnDeliverer')?.value ||
                 (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
                 localStorage.getItem('currentUser') || 'Staff',
-            store: festiveDeliveryWarehouseScope || window.currentUserStore || localStorage.getItem('currentStore') || '',
+            store: currentDeliveryWarehouseCode_(),
             isCompany: !!document.getElementById('chkCompany')?.checked,
             compName: (document.getElementById('dnCompName')?.value || '').trim(),
             compTax: (document.getElementById('dnTax')?.value || '').trim(),
@@ -2202,8 +2364,16 @@
         };
     }
 
+    function ensureDeliveryWarehouseSelected_() {
+        if (currentDeliveryWarehouseCode_()) return true;
+        showToast(deliveryText_('deliv_js_warehouse_required', 'Vui lòng chọn kho được cấp quyền trước khi lưu phiếu giao hàng.'), 'error');
+        return false;
+    }
+
     function processSaveDeliveryOnly() {
         if (isDnSaving || isDnPrinting) return;
+
+        if (!ensureDeliveryWarehouseSelected_()) return;
 
         // 1. Kiểm tra bắt buộc: Tên khách hàng, Số điện thoại và Địa chỉ giao
         if (!validateDnCustomerInfo()) {
@@ -2262,24 +2432,25 @@
             showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_phieu_giao_hang') : 'Lỗi lưu phiếu giao hàng: ') + (error.message || error), 'error');
         };
 
-        if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            setTimeout(() => {
-                saveHandler({ success: true, newId: data.id || ('DN-' + Date.now().toString().slice(-6)) });
-            }, 150);
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            failHandler(new Error(deliveryText_('deliv_js_warehouse_save_unavailable', 'Không có phiên đăng nhập hoặc kết nối máy chủ để lưu phiếu.')));
             return;
         }
 
         const saveRunner = google.script.run.withSuccessHandler(saveHandler).withFailureHandler(failHandler);
         if (festiveDeliveryWarehouseScope) {
-            saveRunner.saveFestiveDeliveryNote(sessionStorage.getItem('purchaseSession'), data);
+            saveRunner.saveFestiveDeliveryNote(token, data);
         } else {
-            saveRunner.saveDeliveryNote(data);
+            saveRunner.saveDeliveryNote(token, data);
         }
     }
     window.processSaveDeliveryOnly = processSaveDeliveryOnly;
 
     function processPrintDelivery() {
         if (isDnPrinting || isDnSaving) return;
+
+        if (!ensureDeliveryWarehouseSelected_()) return;
 
         // 1. Kiểm tra bắt buộc: Tên khách hàng, Số điện thoại và Địa chỉ giao
         if (!validateDnCustomerInfo()) {
@@ -2349,18 +2520,17 @@
             showToast(((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('loi_luu_phieu_giao_hang') : 'Lỗi lưu phiếu giao hàng: ') + (error.message || error), 'error');
         };
 
-        if (typeof google === 'undefined' || !google.script || !google.script.run) {
-            setTimeout(() => {
-                saveHandler({ success: true, newId: data.id || ('DN-' + Date.now().toString().slice(-6)) });
-            }, 150);
+        const token = sessionStorage.getItem('purchaseSession');
+        if (!token || typeof google === 'undefined' || !google.script || !google.script.run) {
+            failHandler(new Error(deliveryText_('deliv_js_warehouse_save_unavailable', 'Không có phiên đăng nhập hoặc kết nối máy chủ để lưu phiếu.')));
             return;
         }
 
         const saveRunner = google.script.run.withSuccessHandler(saveHandler).withFailureHandler(failHandler);
         if (festiveDeliveryWarehouseScope) {
-            saveRunner.saveFestiveDeliveryNote(sessionStorage.getItem('purchaseSession'), data);
+            saveRunner.saveFestiveDeliveryNote(token, data);
         } else {
-            saveRunner.saveDeliveryNote(data);
+            saveRunner.saveDeliveryNote(token, data);
         }
     }
     window.processPrintDelivery = processPrintDelivery;
