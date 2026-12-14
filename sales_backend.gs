@@ -44,6 +44,15 @@ const SALES_SHEETS_ = {
       'CreatedBy', 'CreatedAt'
     ]
   },
+  returnLines: {
+    name: 'SalesReturnLines',
+    headers: [
+      'SchemaVersion', 'ReturnNo', 'LineId', 'OriginOrderId', 'OriginOrderLineId',
+      'ItemCode', 'ItemName', 'BatchNo', 'Unit', 'Quantity', 'UnitPrice',
+      'DiscountPercent', 'DiscountAmount', 'VatPercent', 'VatAmount',
+      'TotalAmount', 'Condition', 'CreatedAt'
+    ]
+  },
   rebates: {
     name: 'SalesRebates',
     headers: [
@@ -196,6 +205,8 @@ function salesGetCustomers(token) {
               });
             }
           }
+
+
         }
       }
     }
@@ -918,18 +929,32 @@ function salesGetReturns(token) {
     var headers = data[0].map(function(h) { return String(h || '').trim(); });
     var returns = [];
 
+    var lineCounts = {};
+    if (sheets && sheets.returnLines && sheets.returnLines.getLastRow() > 1) {
+      var lineData = sheets.returnLines.getDataRange().getValues();
+      var lineHeaders = lineData[0].map(function(h) { return String(h || '').trim(); });
+      var lineReturnIdx = lineHeaders.indexOf('ReturnNo');
+      for (var l = 1; l < lineData.length; l++) {
+        var lineReturnNo = String(lineData[l][lineReturnIdx] || '').trim();
+        if (lineReturnNo) lineCounts[lineReturnNo] = (lineCounts[lineReturnNo] || 0) + 1;
+      }
+    }
+
     for (var i = 1; i < data.length; i++) {
       var r = data[i];
+      var returnNo = String(r[headers.indexOf('ReturnNo')] || '');
       returns.push({
-        returnNo: String(r[headers.indexOf('ReturnNo')] || ''),
+        returnNo: returnNo,
         date: String(r[headers.indexOf('ReturnDate')] || ''),
         customer: String(r[headers.indexOf('CustomerName')] || ''),
+        customerCode: String(r[headers.indexOf('CustomerCode')] || ''),
         invoiceRef: String(r[headers.indexOf('InvoiceRef')] || ''),
         amount: Number(r[headers.indexOf('Amount')]) || 0,
         method: String(r[headers.indexOf('RefundMethod')] || 'Cấn trừ nợ TK 131'),
         status: String(r[headers.indexOf('Status')] || 'RESTOCKED'),
         statusText: String(r[headers.indexOf('StatusText')] || 'Đã nhập kho 1561'),
-        reason: String(r[headers.indexOf('Reason')] || '')
+        reason: String(r[headers.indexOf('Reason')] || ''),
+        lineCount: lineCounts[returnNo] || 0
       });
     }
     return salesResult_(true, 'OK', 'Tải danh sách trả hàng thành công.', returns);
@@ -940,33 +965,275 @@ function salesGetReturns(token) {
 
 function salesSaveReturn(payload, token) {
   try {
-    if (!payload || !payload.returnNo || !payload.customer) {
-      return salesResult_(false, 'VALIDATION_ERROR', 'Số phiếu trả và tên khách hàng là bắt buộc.');
+    if (!payload || !payload.customer) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Tên khách hàng là bắt buộc.');
     }
-    var sheets = salesEnsureSheets_(true);
-    var rSheet = sheets.returns;
-    var actor = getSalesActor_(token);
-    var now = new Date().toISOString();
+    if (!Array.isArray(payload.lines) || payload.lines.length === 0) {
+      return salesResult_(false, 'VALIDATION_ERROR', 'Vui lòng thêm ít nhất một mặt hàng trả.');
+    }
 
-    var row = [
-      SALES_SCHEMA_VERSION_,
-      payload.returnNo,
-      payload.date || now.split('T')[0],
-      payload.customerCode || '',
-      payload.customer,
-      payload.invoiceRef || '',
-      Number(payload.amount) || 0,
-      payload.method || 'Cấn trừ nợ TK 131',
-      payload.status || 'RESTOCKED',
-      payload.statusText || 'Đã nhập kho 1561',
-      payload.reason || '',
-      actor.username,
-      now
-    ];
+    var lock = null;
+    if (typeof LockService !== 'undefined') {
+      lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+    }
 
-    rSheet.appendRow(row);
-    return salesResult_(true, 'OK', 'Đã lưu đơn trả hàng bán ' + payload.returnNo);
+    try {
+      var actor = purchaseRequireActor_(token);
+      var warehouses = salesGetWarehouses(token);
+      if (!warehouses.success) return warehouses;
+      var warehouse = warehouses.data.find(function(w) {
+        return w.warehouseCode === payload.warehouseCode && (!payload.deptCode || payload.deptCode === w.deptCode);
+      });
+      if (!warehouse) return salesResult_(false, 'FORBIDDEN', 'Hãy chọn kho nhận hàng trong phạm vi phân quyền.');
+      purchaseValidateDate_(payload.date, 'Ngày trả');
+      var sheets = salesEnsureSheets_(true);
+      var rSheet = sheets.returns;
+      var lineSheet = sheets.returnLines;
+      var now = new Date().toISOString();
+      var idempotencyKey = String(payload.idempotencyKey || '').trim();
+      var records = rSheet.getDataRange().getValues();
+      var headers = records[0].slice();
+      ['RequestId', 'WarehouseCode', 'CustomerAddress', 'CustomerTaxId', 'PrintStoreProfile'].forEach(function(key) {
+        if (headers.indexOf(key) < 0) {
+          headers.push(key);
+          rSheet.getRange(1, headers.length).setValue(key);
+        }
+      });
+      var previous = records.slice(1).find(function(row) {
+        return idempotencyKey && row[headers.indexOf('RequestId')] === idempotencyKey &&
+          row[headers.indexOf('CreatedBy')] === actor.username;
+      });
+      if (previous) {
+        if (previous[headers.indexOf('Status')] === 'RECONCILIATION_REQUIRED')
+          return salesResult_(false, 'RECONCILIATION_REQUIRED', 'Phiếu đã ghi một phần, cần đối soát.');
+        return salesGetReturnDetail({returnNo: previous[headers.indexOf('ReturnNo')]}, token);
+      }
+      var nextRes = salesGenerateReturnNo_(token);
+      if (!nextRes.success) return nextRes;
+      var returnNo = nextRes.data.returnNo;
+
+      var checkVendor = salesReturnVendorRule_(payload.customerCode);
+      var normalizedLines = [];
+      var subtotal = 0;
+      var discountTotal = 0;
+      var vatTotal = 0;
+      var grandTotal = 0;
+      var requestedOriginQty = {};
+      var origin = null;
+      if (payload.originOrderId) {
+        var originRes = salesLookupReturnOrigin({invoiceRef: payload.originOrderId, customerCode: payload.customerCode}, token);
+        if (!originRes.success) return originRes;
+        origin = originRes.data;
+      }
+
+      var productLookup = {};
+      for (var i = 0; i < payload.lines.length; i++) {
+        var source = payload.lines[i] || {};
+        var code = String(source.code || source.itemCode || '').trim();
+        var name = String(source.name || source.itemName || '').trim();
+        var quantity = Number(source.quantity);
+        var unitPrice = Number(source.unitPrice);
+        var discountPercent = Math.max(0, Math.min(100, Number(source.discountPercent) || 0));
+        var vatPercent = Math.max(0, Math.min(100, Number(source.vatPercent) || 0));
+        var originLineId = String(source.lineId || '').trim();
+        var unit = String(source.unit || 'Cái').trim();
+        var batchNo = String(source.batchNo || '').trim();
+
+        if (origin) {
+          var originLine = null;
+          var originLines = origin.lines || [];
+          for (var oi = 0; oi < originLines.length; oi++) {
+            if (originLineId && String(originLines[oi].lineId || '') === originLineId ||
+                !originLineId && String(originLines[oi].code || '').toLowerCase() === code.toLowerCase()) {
+              originLine = originLines[oi];
+              break;
+            }
+          }
+          if (!originLine) throw new Error('VALIDATION_ERROR: Mã hàng không thuộc đơn bán gốc.');
+
+          var alreadyReturned = 0;
+          if (lineSheet.getLastRow() > 1) {
+            var existingLineData = lineSheet.getDataRange().getValues();
+            var existingLineHeaders = existingLineData[0].map(function(h) { return String(h || '').trim(); });
+            var existingOriginLineIdx = existingLineHeaders.indexOf('OriginOrderLineId');
+            var existingQtyIdx = existingLineHeaders.indexOf('Quantity');
+            for (var li = 1; li < existingLineData.length; li++) {
+              if (String(existingLineData[li][existingLineHeaders.indexOf('OriginOrderId')]) === origin.orderId && String(existingLineData[li][existingOriginLineIdx] || '').trim() === String(originLine.lineId || '').trim()) {
+                alreadyReturned += Number(existingLineData[li][existingQtyIdx]) || 0;
+              }
+            }
+          }
+          var remaining = Math.max(0, Number(originLine.quantity) - alreadyReturned);
+          var requestedBefore = requestedOriginQty[String(originLine.lineId || '')] || 0;
+          if (quantity + requestedBefore > remaining) {
+            throw new Error('VALIDATION_ERROR: Số lượng trả vượt quá số lượng còn được phép trả của mã ' + originLine.code + '.');
+          }
+          requestedOriginQty[String(originLine.lineId || '')] = requestedBefore + quantity;
+
+          code = String(originLine.code || '').trim();
+          name = String(originLine.name || '').trim();
+          unit = String(originLine.unit || 'Cái').trim();
+          originLineId = String(originLine.lineId || '').trim();
+          unitPrice = Number(originLine.unitPrice) || 0;
+          discountPercent = Number(originLine.discountPercent) || 0;
+          vatPercent = Number(originLine.vatPercent) || 0;
+        } else {
+          var productRes = salesReadReturnProduct_({ itemCode: code }, token, productLookup);
+          if (!productRes.success) throw new Error('VALIDATION_ERROR: ' + productRes.message);
+          var product = productRes.data;
+          code = String(product.code || code).trim();
+          name = String(product.name || name).trim();
+          unit = String(product.unit || unit).trim();
+          unitPrice = Number(product.unitPrice) || 0;
+          vatPercent = Number(product.vatPercent) || 0;
+        }
+
+        checkVendor(code);
+        if (!code || !name) {
+          throw new Error('VALIDATION_ERROR: Mã và tên mặt hàng là bắt buộc.');
+        }
+        if (!isFinite(quantity) || quantity <= 0) {
+          throw new Error('VALIDATION_ERROR: Số lượng trả phải lớn hơn 0.');
+        }
+        if (!isFinite(unitPrice) || unitPrice < 0) {
+          throw new Error('VALIDATION_ERROR: Đơn giá hoàn không hợp lệ.');
+        }
+
+        var base = quantity * unitPrice;
+        var discountAmount = base * discountPercent / 100;
+        var afterDiscount = base - discountAmount;
+        var vatAmount = afterDiscount * vatPercent / 100;
+        var totalAmount = afterDiscount + vatAmount;
+
+        subtotal += base;
+        discountTotal += discountAmount;
+        vatTotal += vatAmount;
+        grandTotal += totalAmount;
+
+        normalizedLines.push({
+          lineId: 'RTL-' + returnNo + '-' + ('0' + String(i + 1)).slice(-2),
+          originOrderId: origin ? origin.orderId : '',
+          originOrderLineId: originLineId,
+          itemCode: code,
+          itemName: name,
+          batchNo: batchNo,
+          unit: unit,
+          quantity: quantity,
+          unitPrice: unitPrice,
+          discountPercent: discountPercent,
+          discountAmount: discountAmount,
+          vatPercent: vatPercent,
+          vatAmount: vatAmount,
+          totalAmount: totalAmount,
+          condition: source.condition === 'SCRAP' ? 'SCRAP' : 'RESTOCKED',
+          createdAt: now
+        });
+      }
+
+      var headerRow = [
+        SALES_SCHEMA_VERSION_,
+        returnNo,
+        payload.date || now.split('T')[0],
+        payload.customerCode || '',
+        payload.customer,
+        payload.invoiceRef || '',
+        Math.round(grandTotal),
+        payload.method || 'Cấn trừ nợ TK 131',
+        payload.status || 'RESTOCKED',
+        payload.statusText || 'Đã nhập kho 1561',
+        payload.reason || '',
+        actor.username,
+        now
+      ];
+      headerRow[headers.indexOf('RequestId')] = idempotencyKey;
+      headerRow[headers.indexOf('WarehouseCode')] = payload.warehouseCode;
+      headerRow[headers.indexOf('CustomerAddress')] = payload.customerAddress || '';
+      headerRow[headers.indexOf('CustomerTaxId')] = payload.customerTaxId || '';
+      headerRow[headers.indexOf('PrintStoreProfile')] = payload.printSource === 'store' ? JSON.stringify(salesReturnStoreProfile_(actor, warehouse)) : '';
+      rSheet.appendRow(headerRow);
+      try {
+        var lineRows = normalizedLines.map(function(line) {
+          return [
+            SALES_SCHEMA_VERSION_,
+            returnNo,
+            line.lineId,
+            line.originOrderId,
+            line.originOrderLineId,
+            line.itemCode,
+            line.itemName,
+            line.batchNo,
+            line.unit,
+            line.quantity,
+            line.unitPrice,
+            line.discountPercent,
+            line.discountAmount,
+            line.vatPercent,
+            line.vatAmount,
+            line.totalAmount,
+            line.condition,
+            line.createdAt
+          ];
+        });
+        lineSheet.getRange(lineSheet.getLastRow() + 1, 1, lineRows.length, lineRows[0].length).setValues(lineRows);
+
+        var warehouseSheet = getSalesSpreadsheet_().getSheetByName('WarehouseLog');
+        if (!warehouseSheet) {
+          warehouseSheet = getSalesSpreadsheet_().insertSheet('WarehouseLog');
+          warehouseSheet.getRange(1, 1, 1, 13).setValues([[
+            'Timestamp', 'Action Type', 'Item Code', 'Item Name', 'Unit', 'Quantity',
+            'User', 'Branch', 'Partner', 'Note', 'DeliveryDate', 'Status', 'Nhà Cung Cấp'
+          ]]);
+          warehouseSheet.setFrozenRows(1);
+        }
+        normalizedLines.forEach(function(line) {
+          if (line.condition !== 'RESTOCKED') return;
+          warehouseSheet.appendRow([
+            now,
+            'RETURN',
+            line.itemCode,
+            line.itemName,
+            line.unit,
+            line.quantity,
+            actor.username,
+            payload.warehouseCode || '',
+            payload.customerCode || '',
+            'Trả lại hàng bán ' + returnNo,
+            payload.date || now.split('T')[0],
+            'COMPLETED',
+            ''
+          ]);
+        });
+      } catch (warehouseError) {
+        var reconciliationData = rSheet.getDataRange().getValues();
+        var reconciliationHeaders = reconciliationData[0].map(function(h) { return String(h || '').trim(); });
+        var reconciliationNoIdx = reconciliationHeaders.indexOf('ReturnNo');
+        var reconciliationStatusIdx = reconciliationHeaders.indexOf('Status');
+        var reconciliationTextIdx = reconciliationHeaders.indexOf('StatusText');
+        for (var ri = 1; ri < reconciliationData.length; ri++) {
+          if (String(reconciliationData[ri][reconciliationNoIdx] || '').trim() === returnNo) {
+            if (reconciliationStatusIdx >= 0) rSheet.getRange(ri + 1, reconciliationStatusIdx + 1).setValue('RECONCILIATION_REQUIRED');
+            if (reconciliationTextIdx >= 0) rSheet.getRange(ri + 1, reconciliationTextIdx + 1).setValue('Cần đối soát kho');
+            break;
+          }
+        }
+        throw new Error('RECONCILIATION_REQUIRED: Phiếu đã lưu nhưng ghi WarehouseLog thất bại. ' + warehouseError.message);
+      }
+
+      return salesGetReturnDetail({ returnNo: returnNo }, token);
+    } finally {
+      if (lock) {
+        try { if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush(); } finally { lock.releaseLock(); }
+      }
+    }
   } catch (e) {
+    if (String(e.message || '').indexOf('VALIDATION_ERROR:') === 0) {
+      return salesResult_(false, 'VALIDATION_ERROR', String(e.message).replace('VALIDATION_ERROR: ', ''));
+    }
+    if (String(e.message || '').indexOf('RECONCILIATION_REQUIRED:') === 0) {
+      return salesResult_(false, 'RECONCILIATION_REQUIRED', String(e.message).replace('RECONCILIATION_REQUIRED: ', ''));
+    }
+    if (e && e.success === false) return e;
     return salesResult_(false, 'ERROR', 'Lỗi lưu trả hàng: ' + e.message);
   }
 }
@@ -1264,5 +1531,532 @@ function salesSaveRma(payload, token) {
     }, token);
   } catch (e) {
     return salesResult_(false, 'ERROR', 'Lỗi lưu hồ sơ RMA: ' + e.message);
+  }
+}
+
+function salesGetCustomerByCode(payload, token) {
+  try {
+    var code = String((payload && (payload.code || payload.customerCode)) || '').trim();
+    if (!code) return salesResult_(false, 'VALIDATION_ERROR', 'Vui lòng nhập mã khách hàng.');
+
+    var customersRes = salesGetCustomers(token);
+    if (!customersRes.success) return customersRes;
+    var found = (customersRes.data || []).filter(function(customer) {
+      return String(customer.code || '').trim().toLowerCase() === code.toLowerCase();
+    });
+    if (!found.length) {
+      return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy khách hàng với mã ' + code + '.', null);
+    }
+    if (found.length > 1) {
+      return salesResult_(false, 'DUPLICATE_CUSTOMER', 'Mã khách hàng ' + code + ' bị trùng trong danh mục.', null);
+    }
+    return salesResult_(true, 'OK', 'Tìm thấy thông tin khách hàng.', found[0]);
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Không thể tra cứu khách hàng: ' + e.message, null);
+  }
+}
+
+function salesGetReturnVendors(token) {
+  try {
+    purchaseRequireActor_(token);
+    var vendors = [];
+    if (typeof purchaseGetVendorMasterData === 'function') {
+      var vendorRes = purchaseGetVendorMasterData();
+      if (vendorRes && Array.isArray(vendorRes.vendors)) vendors = vendorRes.vendors;
+      if (!vendors.length && Array.isArray(vendorRes && vendorRes.data)) vendors = vendorRes.data;
+    }
+
+    if (!vendors.length) {
+      var spreadsheet = getSalesSpreadsheet_();
+      var sheet = spreadsheet.getSheetByName('Export') || spreadsheet.getSheetByName('Query result');
+      if (sheet && sheet.getLastRow() > 1) {
+        var data = sheet.getDataRange().getValues();
+        var headers = data[0].map(function(h) { return String(h || '').trim().toLowerCase().replace(/\s+/g, ' '); });
+        var codeIdx = -1;
+        for (var h = 0; h < headers.length; h++) {
+          if (['vendor id', 'vendor code', 'supplier id', 'supplier code'].indexOf(headers[h]) !== -1) {
+            codeIdx = h;
+            break;
+          }
+        }
+        var nameIdx = -1;
+        for (var n = 0; n < headers.length; n++) {
+          if (['vendor name', 'supplier name'].indexOf(headers[n]) !== -1) {
+            nameIdx = n;
+            break;
+          }
+        }
+        if (codeIdx >= 0 && nameIdx >= 0) {
+          for (var r = 1; r < data.length; r++) {
+            var rowCode = String(data[r][codeIdx] || '').trim();
+            var rowName = String(data[r][nameIdx] || '').trim();
+            if (rowCode && rowName) vendors.push({ code: rowCode, id: rowCode, name: rowName });
+          }
+        }
+      }
+    }
+
+    if (!vendors.length && vendorRes && vendorRes.success === false) return vendorRes;
+    return salesResult_(true, 'OK', '', vendors);
+  } catch (e) {
+    return e && e.success === false ? e : salesResult_(false, 'ERROR', 'Không thể tải danh mục NCC: ' + e.message);
+  }
+}
+
+function salesGetVendorByCode(payload, token) {
+  try {
+    if (typeof purchaseRequireActor_ === 'function') purchaseRequireActor_(token);
+    var code = String((payload && (payload.query || payload.code || payload.vendorCode || payload.customerCode)) || '').trim();
+    if (!code) return salesResult_(false, 'VALIDATION_ERROR', 'Vui lòng nhập mã nhà cung cấp.');
+
+    var directory = salesGetReturnVendors(token);
+    if (!directory.success) return directory;
+    var vendors = directory.data;
+
+    function normalizeName(value) {
+      return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+    }
+    var mode = payload && payload.mode;
+    var found = mode === 'name' ? [] : vendors.filter(function(vendor) {
+      return String(vendor.code || vendor.id || '').trim().toLowerCase() === code.toLowerCase();
+    });
+    if (!found.length && mode !== 'code') {
+      var search = normalizeName(code);
+      found = vendors.filter(function(vendor) {
+        return normalizeName(vendor.name).includes(search);
+      });
+    }
+    if (found.length > 1) {
+      return salesResult_(true, 'MULTIPLE_VENDORS', 'Chọn nhà cung cấp trong danh sách.', found);
+    }
+    if (!found.length) {
+      return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp cho ' + code + '.', null);
+    }
+    var vendor = found[0];
+    return salesResult_(true, 'OK', 'Tìm thấy nhà cung cấp.', {
+      code: String(vendor.code || vendor.id || '').trim(),
+      name: String(vendor.name || '').trim(),
+      taxId: String(vendor.taxId || ''),
+      address: String(vendor.address || ''),
+      phone: String(vendor.phone || ''),
+      email: String(vendor.email || ''),
+      contact: String(vendor.contact || vendor.name || '')
+    });
+  } catch (e) {
+    return salesResult_(false, 'ERROR', 'Không thể tra cứu nhà cung cấp: ' + e.message, null);
+  }
+}
+
+function salesGetWarehouses(token) {
+  try {
+    var actor = purchaseRequireActor_(token);
+    var allowedStores = actor && Array.isArray(actor.allowedStores) ? actor.allowedStores : [];
+    var isGlobal = actor && actor.isGlobal;
+    var globalAllowed = isGlobal || allowedStores.indexOf('ALL') >= 0;
+
+    var warehouses = [];
+    var seen = {};
+    var ss = getSalesSpreadsheet_();
+    var sheetName = typeof WAREHOUSE_CONFIG !== 'undefined' ? WAREHOUSE_CONFIG : 'Config_Warehouse';
+    var sheet = ss.getSheetByName(sheetName);
+    if (sheet && sheet.getLastRow() > 1) {
+      var rows = sheet.getDataRange().getValues();
+      for (var i = 1; i < rows.length; i++) {
+        var detailsStore = String(rows[i][0] || '').trim();
+        var deptCode = String(rows[i][1] || '').trim().toUpperCase();
+        var whCode = String(rows[i][2] || '').trim();
+        var siteCode = String(rows[i][3] || '').trim();
+        if (!deptCode && !whCode) continue;
+
+        var allowed = globalAllowed ||
+          allowedStores.some(function(store) {
+            var norm = String(store || '').trim().toUpperCase();
+            return norm && (norm === deptCode || norm === whCode.toUpperCase() || norm === detailsStore.toUpperCase());
+          });
+        if (!allowed) continue;
+
+        var key = (deptCode + '_' + whCode + '_' + detailsStore).toLowerCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        warehouses.push({
+          code: whCode || deptCode,
+          deptCode: deptCode,
+          warehouseCode: whCode || deptCode,
+          detailsStore: detailsStore,
+          storeName: detailsStore,
+          label: detailsStore + (deptCode ? ' (' + deptCode + ')' : ''),
+          site: siteCode
+        });
+      }
+    }
+
+    return salesResult_(true, 'OK', 'Đã tải kho theo phân quyền.', warehouses);
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return salesResult_(false, 'WAREHOUSE_READ_FAILED', 'Không thể tải danh sách kho: ' + e.message, []);
+  }
+}
+
+function salesLookupReturnOrigin(payload, token) {
+  try {
+    purchaseRequireActor_(token);
+    var invoiceRef = String((payload && (payload.invoiceRef || payload.invoice || payload.orderRef)) || '').trim();
+    var customerCode = String((payload && (payload.customerCode || payload.code)) || '').trim();
+    if (!invoiceRef) return salesResult_(false, 'VALIDATION_ERROR', 'Vui lòng nhập hóa đơn/SO gốc.');
+
+    var sheets = salesEnsureSheets_(false);
+    if (!sheets || !sheets.orders || sheets.orders.getLastRow() < 2) {
+      return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy đơn bán gốc ' + invoiceRef + '.', null);
+    }
+
+    var spreadsheet = getSalesSpreadsheet_();
+    var orderSheet = sheets.orders;
+    var orderData = orderSheet.getDataRange().getValues();
+    var orderHeaders = orderData[0].map(function(h) { return String(h || '').trim(); });
+    var orderIdIdx = orderHeaders.indexOf('OrderId');
+    var orderNoIdx = orderHeaders.indexOf('OrderNumber');
+    var customerCodeIdx = orderHeaders.indexOf('CustomerCode');
+    var customerNameIdx = orderHeaders.indexOf('CustomerName');
+    var statusIdx = orderHeaders.indexOf('Status');
+    var orderMatch = null;
+
+    for (var i = 1; i < orderData.length; i++) {
+      var row = orderData[i];
+      var orderId = String(row[orderIdIdx] || '').trim();
+      var orderNo = String(row[orderNoIdx] || '').trim();
+      var rowCustomerCode = String(row[customerCodeIdx] || '').trim();
+      if (orderId.toLowerCase() === invoiceRef.toLowerCase() || orderNo.toLowerCase() === invoiceRef.toLowerCase()) {
+        if (customerCode && rowCustomerCode && rowCustomerCode.toLowerCase() !== customerCode.toLowerCase()) continue;
+        orderMatch = {
+          orderId: orderId,
+          orderNumber: orderNo,
+          customerCode: rowCustomerCode,
+          customerName: customerNameIdx >= 0 ? String(row[customerNameIdx] || '').trim() : '',
+          status: statusIdx >= 0 ? String(row[statusIdx] || '').trim() : ''
+        };
+        break;
+      }
+    }
+
+    if (!orderMatch) {
+      return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy đơn bán gốc ' + invoiceRef + ' hoặc mã khách hàng không khớp.', null);
+    }
+
+    var lines = [];
+    if (sheets.lines && sheets.lines.getLastRow() > 1) {
+      var lineData = sheets.lines.getDataRange().getValues();
+      var lineHeaders = lineData[0].map(function(h) { return String(h || '').trim(); });
+      var lineOrderIdx = lineHeaders.indexOf('OrderId');
+      var lineIdIdx = lineHeaders.indexOf('LineId');
+      var itemCodeIdx = lineHeaders.indexOf('ItemCode');
+      var itemNameIdx = lineHeaders.indexOf('ItemName');
+      var unitIdx = lineHeaders.indexOf('Unit');
+      var qtyIdx = lineHeaders.indexOf('Quantity');
+      var priceIdx = lineHeaders.indexOf('UnitPrice');
+      var discountPercentIdx = lineHeaders.indexOf('DiscountPercent');
+      var discountAmountIdx = lineHeaders.indexOf('DiscountAmount');
+      var vatPercentIdx = lineHeaders.indexOf('VatPercent');
+      var vatAmountIdx = lineHeaders.indexOf('VatAmount');
+      var totalIdx = lineHeaders.indexOf('TotalAmount');
+
+      for (var j = 1; j < lineData.length; j++) {
+        var line = lineData[j];
+        if (String(line[lineOrderIdx] || '').trim() !== orderMatch.orderId) continue;
+        lines.push({
+          lineId: String(line[lineIdIdx] || '').trim(),
+          code: String(line[itemCodeIdx] || '').trim(),
+          name: String(line[itemNameIdx] || '').trim(),
+          unit: String(line[unitIdx] || '').trim(),
+          quantity: Number(line[qtyIdx]) || 0,
+          unitPrice: Number(line[priceIdx]) || 0,
+          discountPercent: Number(line[discountPercentIdx]) || 0,
+          discountAmount: Number(line[discountAmountIdx]) || 0,
+          vatPercent: Number(line[vatPercentIdx]) || 0,
+          vatAmount: Number(line[vatAmountIdx]) || 0,
+          totalAmount: Number(line[totalIdx]) || 0
+        });
+      }
+    }
+
+    orderMatch.lines = lines;
+    return salesResult_(true, 'OK', 'Tìm thấy hóa đơn/SO gốc.', orderMatch);
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return salesResult_(false, 'ERROR', 'Không thể tra cứu hóa đơn/SO gốc: ' + e.message, null);
+  }
+}
+
+function salesReturnStoreProfile_(actor, warehouse) {
+  var config = resolveStoreConfigForAccount_(actor, warehouse.deptCode || warehouse.code, getSalesSpreadsheet_());
+  return {companyName: config.companyName || warehouse.detailsStore, branchName: config.branchName,
+    address: config.address, taxId: config.mst, phone: config.hotline};
+}
+
+function salesGetReturnStoreProfile(payload, token) {
+  var warehouses = salesGetWarehouses(token);
+  if (!warehouses.success) return warehouses;
+  var warehouse = warehouses.data.find(function(w) {
+    return w.warehouseCode === payload.warehouseCode && w.deptCode === payload.deptCode;
+  });
+  if (!warehouse) return salesResult_(false, 'FORBIDDEN', 'Kho ngoài phạm vi của tài khoản.');
+  return salesResult_(true, 'OK', '', salesReturnStoreProfile_(purchaseRequireActor_(token), warehouse));
+}
+
+// Index every assignment, including multiple vendor rows for a single SKU.
+function salesReturnVendorIndex_() {
+  var master = getMasterSpreadsheet();
+  var sheet = master.getSheetByName('Export') || master.getSheetByName('Query result');
+  if (!sheet) throw new Error('Không tìm thấy danh mục sản phẩm và nhà cung cấp.');
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function(h) { return String(h).trim().toLowerCase(); });
+  var skuCol = headers.findIndex(function(h) { return ['product id','item number','item id','itemcode','sku','i','mã sản phẩm','mã hàng'].includes(h); });
+  var mapping = {};
+  var configSheet = master.getSheetByName('Config_ColumnMapping');
+  if (configSheet) configSheet.getDataRange().getValues().forEach(function(row) {
+    if (row[0]) mapping[String(row[0])] = String(row[1] || '');
+  });
+  var mappedSku = headers.indexOf(String(mapping.id || '').toLowerCase());
+  if (mappedSku >= 0 && mapping.id) skuCol = mappedSku;
+  var vendorCol = resolveReleasedProductSourceColumn_(headers, mapping,
+    ['vendorId','vendor id','vid','supplierId','supplier id','ncc'],
+    function(h) { return /vendor (id|code|account)|supplier (id|code)|ma ncc|ma nha cung cap|^vid$|^vendorid$/.test(h) && !/group|name/.test(h); });
+  if (skuCol < 0) skuCol = 1;
+  if (vendorCol < 0 && headers.length >= 38) vendorCol = 37;
+  var bySku = new Map();
+  var rowCount = sheet.getLastRow() - 1;
+  if (rowCount < 1 || vendorCol < 0) return bySku;
+  var skus = sheet.getRange(2, skuCol + 1, rowCount, 1).getValues();
+  var assignments = sheet.getRange(2, vendorCol + 1, rowCount, 1).getValues();
+  skus.forEach(function(row, i) {
+    var sku = String(row[0] || '').trim().toUpperCase().replace(/^MS\s+D365\s+FO\s+/,'');
+    if (!sku) return;
+    var assigned = bySku.get(sku) || new Set();
+    String(assignments[i][0] || '').toUpperCase().split(/[,;|\n]/).forEach(function(id) {
+      id = id.trim();
+      if (id) assigned.add(id);
+    });
+    bySku.set(sku, assigned);
+  });
+  return bySku;
+}
+
+function salesReturnVendorRule_(partner) {
+  var id = String(partner || '').trim().toUpperCase();
+  if (!id) throw new Error('Hãy chọn nhà cung cấp trước khi thêm sản phẩm.');
+  var index = salesReturnVendorIndex_();
+  return function(code) {
+    var key = String(code || '').trim().toUpperCase().replace(/^MS\s+D365\s+FO\s+/, '');
+    var assigned = index.get(key);
+    if (!assigned || !assigned.has(id)) throw new Error('Sản phẩm ' + code + ' chưa được gán cho vendor ' + id + '.');
+  };
+}
+
+function salesLookupReturnProduct(payload, token) {
+  try {
+    purchaseRequireActor_(token);
+    var result = salesReadReturnProduct_(payload, token);
+    if (result.success) salesReturnVendorRule_(payload.customerCode)(result.data.code);
+    return result;
+  } catch (e) {
+    return e && e.success === false ? e : salesResult_(false, 'VALIDATION_ERROR', e.message);
+  }
+}
+
+function salesReadReturnProduct_(payload, token, lookup) {
+  try {
+    purchaseRequireActor_(token);
+    var code = String((payload && (payload.itemCode || payload.code || payload.barcode)) || '').trim();
+    var originOrderId = String((payload && (payload.originOrderId || payload.orderId)) || '').trim();
+    if (!code) return salesResult_(false, 'VALIDATION_ERROR', 'Vui lòng nhập mã hàng hoặc quét barcode.');
+
+    var originRes = originOrderId ? salesLookupReturnOrigin({ invoiceRef: originOrderId }, token) : null;
+    if (originRes && originRes.success) {
+      var originLines = originRes.data.lines || [];
+      for (var i = 0; i < originLines.length; i++) {
+        if (String(originLines[i].code || '').trim().toLowerCase() === code.toLowerCase()) {
+          return salesResult_(true, 'OK', 'Tìm thấy mặt hàng trong đơn gốc.', originLines[i]);
+        }
+      }
+    }
+
+    lookup = lookup || {};
+    if (!lookup.rows) {
+      var master = getMasterSpreadsheet();
+      var productSheet = master && (master.getSheetByName('Export') || master.getSheetByName('Query result'));
+      lookup.rows = productSheet && productSheet.getLastRow() > 1 ? productSheet.getDataRange().getValues() : [];
+    }
+    var headers = lookup.rows[0] || [];
+    var itemColumn = ['ItemCode', 'i', 'Mã sản phẩm'].map(function(key) { return headers.indexOf(key); }).find(function(i) { return i >= 0; });
+    if (itemColumn !== undefined) {
+      if (!lookup.rawIndex) {
+        lookup.rawIndex = new Map();
+        var codeColumns = [itemColumn, headers.indexOf('Barcode'), headers.indexOf('Mã vạch')];
+        lookup.rows.slice(1).forEach(function(row) {
+          codeColumns.forEach(function(index) {
+            var key = String(row[index] == null ? '' : row[index]).trim().toLowerCase();
+            if (key && !lookup.rawIndex.has(key)) lookup.rawIndex.set(key, row);
+          });
+        });
+      }
+      var match = lookup.rawIndex.get(code.toLowerCase());
+      if (match) {
+        function field(keys) {
+          var key = keys.find(function(k) { return headers.includes(k); });
+          return match[headers.indexOf(key)];
+        }
+        var rate = String(field(['VatPercent', 'VAT', 'Tax']) || 0).match(/\d+(?:\.\d+)?/);
+        var percent = rate ? Number(rate[0]) : 0;
+        var price = field(['SalePrice', 'Giá bán', 's']);
+        return salesResult_(true, 'OK', 'Tìm thấy mặt hàng.', {
+          code: String(match[itemColumn]), name: String(field(['ItemName', 'Tên sản phẩm', 'n']) || ''),
+          unit: field(['Unit', 'ĐVT', 'j']) || 'Cái', vatPercent: percent,
+          unitPrice: price == null ? Number(field(['PriceHN', 'PriceHCM']) || 0) / (1 + percent / 100) : Number(price)
+        });
+      }
+    }
+    if (!lookup.catalogIndex) {
+      lookup.catalogIndex = new Map();
+      getAllDataForCacheInternal_().forEach(function(row) {
+        [row.i, row.rawId, row.b].forEach(function(value) {
+          var key = String(value == null ? '' : value).trim().toLowerCase();
+          if (key && !lookup.catalogIndex.has(key)) lookup.catalogIndex.set(key, row);
+        });
+      });
+    }
+    var product = lookup.catalogIndex.get(code.toLowerCase());
+    if (product) {
+      var tax = String(product.t || '').match(/\d+(?:[.,]\d+)?/);
+      var vat = tax ? Number(tax[0].replace(',', '.')) : 0;
+      var gross = Number(product.pHN) || Number(product.pHCM) || 0;
+      return salesResult_(true, 'OK', 'Tìm thấy mặt hàng.', {
+        code: product.i, name: product.v || product.e, unit: product.u,
+        unitPrice: gross / (1 + vat / 100), vatPercent: vat
+      });
+    }
+    return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy mặt hàng ' + code + ' trong CSDL.', null);
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return salesResult_(false, 'ERROR', 'Không thể tra cứu mặt hàng: ' + e.message, null);
+  }
+}
+
+function salesGenerateReturnNo_(token) {
+  try {
+    purchaseRequireActor_(token);
+    var sheets = salesEnsureSheets_(true);
+    var year = new Date().getFullYear();
+    var prefix = 'THB-' + year + '-';
+    var maxNo = 0;
+    var sheet = sheets.returns;
+    if (sheet.getLastRow() > 1) {
+      var data = sheet.getDataRange().getValues();
+      var headers = data[0].map(function(h) { return String(h || '').trim(); });
+      var noIdx = headers.indexOf('ReturnNo');
+      for (var i = 1; i < data.length; i++) {
+        var value = String(data[i][noIdx] || '').trim();
+        if (value.indexOf(prefix) === 0) {
+          var parsed = parseInt(value.substring(prefix.length), 10);
+          if (isFinite(parsed)) maxNo = Math.max(maxNo, parsed);
+        }
+      }
+    }
+    var next = String(maxNo + 1);
+    while (next.length < 4) next = '0' + next;
+    return salesResult_(true, 'OK', 'Đã tạo số phiếu.', { returnNo: prefix + next });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return salesResult_(false, 'ERROR', 'Không thể tạo số phiếu trả: ' + e.message);
+  }
+}
+
+function salesGenerateReturnNo(token) {
+  return salesGenerateReturnNo_(token);
+}
+
+function salesGetReturnDetail(payload, token) {
+  try {
+    purchaseRequireActor_(token);
+    var returnNo = String((payload && (payload.returnNo || payload.id)) || '').trim();
+    if (!returnNo) return salesResult_(false, 'VALIDATION_ERROR', 'Số phiếu trả là bắt buộc.');
+
+    var sheets = salesEnsureSheets_(false);
+    if (!sheets || !sheets.returns || sheets.returns.getLastRow() < 2) {
+      return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy phiếu trả ' + returnNo + '.', null);
+    }
+
+    var headerData = sheets.returns.getDataRange().getValues();
+    var headerHeaders = headerData[0].map(function(h) { return String(h || '').trim(); });
+    var noIdx = headerHeaders.indexOf('ReturnNo');
+    var header = null;
+    for (var i = 1; i < headerData.length; i++) {
+      if (String(headerData[i][noIdx] || '').trim() === returnNo) {
+        var row = headerData[i];
+        header = {
+          returnNo: String(row[headerHeaders.indexOf('ReturnNo')] || ''),
+          date: String(row[headerHeaders.indexOf('ReturnDate')] || ''),
+          customerCode: String(row[headerHeaders.indexOf('CustomerCode')] || ''),
+          customer: String(row[headerHeaders.indexOf('CustomerName')] || ''),
+          invoiceRef: String(row[headerHeaders.indexOf('InvoiceRef')] || ''),
+          amount: Number(row[headerHeaders.indexOf('Amount')]) || 0,
+          method: String(row[headerHeaders.indexOf('RefundMethod')] || ''),
+          status: String(row[headerHeaders.indexOf('Status')] || ''),
+          statusText: String(row[headerHeaders.indexOf('StatusText')] || ''),
+          reason: String(row[headerHeaders.indexOf('Reason')] || '')
+        };
+        header.customerAddress = row[headerHeaders.indexOf('CustomerAddress')] || '';
+        header.customerTaxId = row[headerHeaders.indexOf('CustomerTaxId')] || '';
+        var profile = row[headerHeaders.indexOf('PrintStoreProfile')];
+        if (profile) header.storeProfile = JSON.parse(profile);
+        header.warehouseCode = row[headerHeaders.indexOf('WarehouseCode')] || '';
+        if (header.customerCode && !row[headerHeaders.indexOf('RequestId')] && !header.customerAddress) {
+          var customerRes = salesGetCustomerByCode({ code: header.customerCode }, token);
+          if (customerRes.success) {
+            var customer = customerRes.data || {};
+            header.customerTaxId = customer.taxId || '';
+            header.customerAddress = customer.address || '';
+            header.customerContact = customer.contact || '';
+            header.customerPhone = customer.phone || '';
+            header.customerEmail = customer.email || '';
+          }
+        }
+        break;
+      }
+    }
+    if (!header) return salesResult_(false, 'NOT_FOUND', 'Không tìm thấy phiếu trả ' + returnNo + '.', null);
+
+    var lines = [];
+    if (sheets.returnLines && sheets.returnLines.getLastRow() > 1) {
+      var lineData = sheets.returnLines.getDataRange().getValues();
+      var lineHeaders = lineData[0].map(function(h) { return String(h || '').trim(); });
+      var lineNoIdx = lineHeaders.indexOf('ReturnNo');
+      for (var j = 1; j < lineData.length; j++) {
+        var line = lineData[j];
+        if (String(line[lineNoIdx] || '').trim() !== returnNo) continue;
+        lines.push({
+          lineId: String(line[lineHeaders.indexOf('LineId')] || ''),
+          originOrderId: String(line[lineHeaders.indexOf('OriginOrderId')] || ''),
+          originOrderLineId: String(line[lineHeaders.indexOf('OriginOrderLineId')] || ''),
+          code: String(line[lineHeaders.indexOf('ItemCode')] || ''),
+          name: String(line[lineHeaders.indexOf('ItemName')] || ''),
+          batchNo: String(line[lineHeaders.indexOf('BatchNo')] || ''),
+          unit: String(line[lineHeaders.indexOf('Unit')] || ''),
+          quantity: Number(line[lineHeaders.indexOf('Quantity')]) || 0,
+          unitPrice: Number(line[lineHeaders.indexOf('UnitPrice')]) || 0,
+          discountPercent: Number(line[lineHeaders.indexOf('DiscountPercent')]) || 0,
+          discountAmount: Number(line[lineHeaders.indexOf('DiscountAmount')]) || 0,
+          vatPercent: Number(line[lineHeaders.indexOf('VatPercent')]) || 0,
+          vatAmount: Number(line[lineHeaders.indexOf('VatAmount')]) || 0,
+          totalAmount: Number(line[lineHeaders.indexOf('TotalAmount')]) || 0,
+          condition: String(line[lineHeaders.indexOf('Condition')] || '')
+        });
+      }
+    }
+
+    return salesResult_(true, 'OK', 'Tải chi tiết phiếu trả thành công.', {
+      header: header,
+      lines: lines
+    });
+  } catch (e) {
+    if (e && e.success === false) return e;
+    return salesResult_(false, 'ERROR', 'Không thể tải chi tiết phiếu trả: ' + e.message, null);
   }
 }

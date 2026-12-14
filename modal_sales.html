@@ -2108,7 +2108,7 @@
                     <i class="fa-solid fa-print text-rose-600"></i>
                     <span data-i18n="in_c41_a4">In C41-HD A4</span>
                 </button>
-                <button type="button" onclick="saveSalesReturnForm()"
+                <button type="button" id="retSaveButton" onclick="saveSalesReturnForm(this)"
                     class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md transition active:scale-95 cursor-pointer">
                     <i class="fa-solid fa-floppy-disk"></i>
                     <span data-i18n="luu_phieu_tra">+ Lưu Phiếu Trả</span>
@@ -2120,6 +2120,9 @@
                 </button>
             </div>
         </div>
+
+        <p id="retSaveStatus" role="status" aria-live="polite" hidden
+            class="shrink-0 px-4 py-2 text-xs font-semibold border-b"></p>
 
         <!-- MAIN BODY: Left Vertical Sidebar + Right Content Area -->
         <div class="flex-1 flex flex-col md:flex-row overflow-hidden bg-slate-50/50">
@@ -2211,18 +2214,27 @@
                                 <i class="fa-solid fa-user-check text-rose-700"></i>
                                 <span data-i18n="1_thong_tin_khach_hang_tra_hang">1. Thông Tin Khách Hàng Trả Hàng</span>
                             </div>
-                            <button type="button" onclick="openSalesCustomersModal()"
-                                class="text-rose-600 hover:text-rose-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer">
-                                <i class="fa-solid fa-address-book"></i>
-                                <span data-i18n="danh_muc_kh">Danh mục KH</span>
-                            </button>
+
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                            <div class="lg:col-span-2">
-                                <label class="block font-bold text-slate-600 mb-1" data-i18n="chon_khach_hang_doi_tac">CHỌN KHÁCH HÀNG ĐỐI TÁC *</label>
-                                <select id="retFormCustomer" onchange="onRetCustomerChange()" required
+                            <div>
+                                <label class="block font-bold text-slate-600 mb-1" data-i18n="sales_return_partner_query">MÃ NCC *</label>
+                                <input type="text" id="retFormCustomerCode" maxlength="64"
+                                    onkeydown="if(event.key==='Enter'){event.preventDefault(); lookupSalesReturnCustomerByCode(this.value);}"
+                                    oninput="lookupSalesReturnCustomerByCode(this.value,false,false)"
+                                    placeholder="Nhập mã vendor" data-i18n-placeholder="sales_return_partner_hint"
+                                    class="w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-rose-600 font-mono font-bold text-rose-800">
+                            </div>
+                            <div>
+                                <label class="block font-bold text-slate-600 mb-1" data-i18n="sales_return_partner_select">TÊN NHÀ CUNG CẤP *</label>
+                                <input id="retVendorNameSearch" type="search" aria-label="Vendor name" data-i18n-placeholder="sales_return_vendor_name_hint"
+                                    placeholder="Tìm theo tên NCC" oninput="queueReturnVendorNameSearch(this.value)"
+                                    onkeydown="if(event.key==='Enter'){event.preventDefault(); lookupSalesReturnCustomerByCode(this.value,true);}"
+                                    class="w-full p-2 border border-slate-200 rounded-lg mb-1">
+                                <p id="retVendorStatus" role="status" class="text-rose-700"></p>
+                                <select id="retFormCustomer" onchange="onRetCustomerChange()"
                                     class="w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-rose-600 font-semibold text-slate-800 bg-white">
-                                    <option value="">-- Chọn khách hàng đối tác --</option>
+                                    <option value="">—</option>
                                 </select>
                             </div>
                             <div class="lg:col-span-2">
@@ -2283,6 +2295,7 @@
                             <div>
                                 <label class="block font-bold text-slate-600 mb-1" data-i18n="hoa_don_ban_goc_ma_don_so">HÓA ĐƠN BÁN GỐC / SO</label>
                                 <input type="text" id="retFormInvoiceRef" placeholder="VD: INV-2026-0982 hoặc SO260001" data-i18n-placeholder="sales_ui_ph_orig_inv"
+                                    onchange="lookupSalesReturnOrigin(this.value)" onblur="lookupSalesReturnOrigin(this.value)"
                                     class="w-full p-2 border border-slate-200 rounded-lg outline-none font-semibold text-rose-800">
                             </div>
                             <div>
@@ -2299,9 +2312,7 @@
                                 <label class="block font-bold text-slate-600 mb-1" data-i18n="kho_tiep_nhan">KHO TIẾP NHẬN TRẢ</label>
                                 <select id="retFormBranch"
                                     class="w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-rose-600 font-semibold">
-                                    <option value="KHO-TONG-01" data-i18n="sales_ui_wh_center">Kho Tổng Trung Tâm (Chi nhánh chính)</option>
-                                    <option value="KHO-CN-01" data-i18n="sales_ui_wh_region1">Kho Chi Nhánh Khu Vực 1</option>
-                                    <option value="KHO-CN-02" data-i18n="sales_ui_wh_region2">Kho Chi Nhánh Khu Vực 2</option>
+                                    <option value="" data-i18n="wh_loading_authorized_warehouses">Đang tải kho được cấp quyền...</option>
                                 </select>
                             </div>
                             <div>
@@ -2314,6 +2325,13 @@
                                 <input type="text" id="retFormReason"
                                     placeholder="Ghi rõ lý do hoàn trả từ khách hàng..." data-i18n-placeholder="sales_ui_ph_ret_reason"
                                     class="w-full p-2 border border-slate-200 rounded-lg outline-none focus:border-rose-600">
+                            </div>
+                            <div>
+                                <label for="retPrintSource" class="block font-bold text-slate-600 mb-1" data-i18n="ret_print_source">Thông tin đơn vị trên phiếu in</label>
+                                <select id="retPrintSource" onchange="rememberReturnPrintSource()" class="w-full p-2 border rounded-lg">
+                                    <option value="system" data-i18n="ret_print_system">Theo cấu hình hệ thống</option>
+                                    <option value="store" data-i18n="ret_print_store">Theo cửa hàng của kho tiếp nhận</option>
+                                </select>
                             </div>
                         </div>
                     </div>
@@ -2331,12 +2349,14 @@
                             <div class="relative">
                                 <i
                                     class="fa-solid fa-barcode absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                <input type="text" id="retBarcodeInput" list="soProductCodeDatalist"
+                                <input type="text" id="retBarcodeInput" list="retProductSuggestions" autocomplete="off"
+                                    oninput="updateReturnProductSuggestions(this)" onfocus="updateReturnProductSuggestions(this)"
                                     data-i18n-placeholder="quet_barcode_ma_hang" placeholder="Quét Barcode / Mã hàng..."
-                                    onkeydown="if(event.key==='Enter'){handleRetBarcodeEnter(this.value); this.value='';}"
+                                    onkeydown="handleReturnTableKey(event)"
                                     class="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-rose-600 w-48 font-mono">
+                            <datalist id="retProductSuggestions"></datalist>
                             </div>
-                            <button type="button" onclick="addSalesReturnLine()"
+                            <button type="button" onclick="handleRetBarcodeEnter(document.getElementById('retBarcodeInput')?.value)"
                                 class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer">
                                 <i class="fa-solid fa-plus text-xs"></i>
                                 <span data-i18n="them_dong_moi">+ Thêm dòng mới</span>
@@ -2345,12 +2365,13 @@
                     </div>
 
                     <!-- Items Table -->
+                    <p id="retProductStatus" role="status" class="mb-2 text-xs text-rose-700"></p>
                     <div class="border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
                         <table class="w-full text-left text-xs border-collapse">
                             <thead>
                                 <tr class="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-bold text-[11px]">
                                     <th class="p-2 text-center w-10">STT</th>
-                                    <th class="p-2 min-w-[130px]" data-i18n="ma_hang">Mã hàng</th>
+                                    <th class="p-2 w-[130px] min-w-[130px]" data-i18n="ma_hang">Mã hàng</th>
                                     <th class="p-2 min-w-[220px]" data-i18n="ten_mat_hang">Tên mặt hàng trả</th>
                                     <th class="p-2 w-16 text-center" data-i18n="dvt">ĐVT</th>
                                     <th class="p-2 w-20 text-right" data-i18n="so_luong_tra">SL Trả</th>
@@ -2364,7 +2385,7 @@
                                     <th class="p-2 w-10 text-center">Xóa</th>
                                 </tr>
                             </thead>
-                            <tbody id="retFormLinesBody">
+                            <tbody id="retFormLinesBody" onkeydown="handleReturnTableKey(event)">
                                 <tr>
                                     <td colspan="13" class="text-center py-6 text-slate-400" data-i18n="chua_co_san_pham_hoan_tra">
                                         Chưa có sản phẩm hoàn trả. Quét mã vạch hoặc nhấn "+ Thêm dòng mới".

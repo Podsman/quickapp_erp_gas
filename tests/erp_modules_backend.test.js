@@ -484,8 +484,26 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
     assert.equal(getCsgRes.data[0].sold, 25);
 
     // 12. Sales Returns & RMA CRUD
+    context.getMasterSpreadsheet = () => spreadsheet;
+    const products = spreadsheet.getSheetByName('Query result');
+    products.getRange(1, 11, 3, 2).setValues([
+        ['Vendor ID', 'Vendor Name'], ['V01', 'Dalat Farm'], ['V02', 'Dalat Foods']
+    ]);
+    assert.equal(context.salesGetVendorByCode({code: 'v01'}, adminToken).data.name, 'Dalat Farm');
+    assert.equal(context.salesGetVendorByCode({code: 'Farm'}, adminToken).data.code, 'V01');
+    assert.equal(context.salesGetVendorByCode({code: 'Dalat'}, adminToken).data.length, 2);
+    assert.equal(context.salesGetVendorByCode({query: 'Farm', mode: 'code'}, adminToken).success, false);
+    assert.equal(context.salesGetVendorByCode({query: 'Farm', mode: 'name'}, adminToken).data.code, 'V01');
+    assert.equal(context.salesLookupReturnProduct({itemCode: 'F132080', customerCode: 'KH001'}, adminToken).success, false);
+    products.appendRow([...products.values[1].slice(0,10), 'KH001', 'Vendor also recorded as a customer']);
     const retPayload = {
-        returnNo: 'THB-2026-001',
+        returnNo: context.salesGenerateReturnNo(adminToken).data.returnNo,
+        idempotencyKey: 'draft-1',
+        warehouseCode: newOrder.warehouse,
+        date: '2026-10-29',
+        customerCode: newOrder.customerCode,
+        originOrderId: saveOrderRes.data.id,
+        lines: [{code: 'F132080', quantity: 1}],
         customer: 'Khách Sạn Metropole Hanoi',
         invoiceRef: 'SO260001',
         amount: 1450000,
@@ -493,11 +511,30 @@ test('Sales backend: schema setup, customer sync with Partners sheet, and order 
         reason: 'Hàng cận date theo thỏa thuận'
     };
     const saveRetRes = context.salesSaveReturn(retPayload, adminToken);
-    assert.equal(saveRetRes.success, true);
+    assert.equal(saveRetRes.success, true, saveRetRes.message);
+    assert.equal(saveRetRes.data.lines[0].quantity, 1);
+    assert.equal(saveRetRes.data.header.amount, 156600);
+    assert.equal(context.salesSaveReturn(retPayload, adminToken).data.header.returnNo, retPayload.returnNo);
+    assert.equal(context.salesSaveReturn({...retPayload, warehouseCode: 'DENIED'}, adminToken).success, false);
+    assert.equal(context.salesLookupReturnProduct({barcode: 'F132080', customerCode: 'V01'}, adminToken).data.name, 'Bơ Lạt Tươi Nhập Khẩu');
+    const vendorDraft = {...retPayload, originOrderId: '', customerCode: 'V02', customer: 'Dalat Foods', idempotencyKey: 'vendor-return'};
+    assert.match(context.salesLookupReturnProduct({itemCode: 'F132080', customerCode: 'V02'}, adminToken).message, /chưa được gán cho vendor V02/);
+    assert.equal(context.salesSaveReturn(vendorDraft, adminToken).success, false);
+    products.appendRow([...products.values[1].slice(0,10), 'V02', 'Dalat Foods']);
+    assert.equal(context.salesLookupReturnProduct({itemCode: 'F132080', customerCode: 'V02'}, adminToken).success, true);
     const getRetRes = context.salesGetReturns(adminToken);
     assert.equal(getRetRes.success, true);
     assert.equal(getRetRes.data.length, 1);
-    assert.equal(getRetRes.data[0].returnNo, 'THB-2026-001');
+    assert.equal(getRetRes.data[0].returnNo, retPayload.returnNo);
+    const concurrent = context.salesSaveReturn({...retPayload, idempotencyKey: 'draft-2'}, adminToken);
+    assert.equal(concurrent.success, true, concurrent.message);
+    assert.notEqual(concurrent.data.header.returnNo, retPayload.returnNo);
+
+    const warehouse = context.salesGetWarehouses(adminToken).data[0];
+    const storeReturn = context.salesSaveReturn({...vendorDraft, printSource: 'store', deptCode: warehouse.deptCode}, adminToken);
+    assert.equal(storeReturn.success, true, storeReturn.message);
+    assert.ok(storeReturn.data.header.storeProfile.companyName);
+    assert.equal(context.salesGetReturnStoreProfile({...warehouse, deptCode: 'OTHER'}, adminToken).success, false);
 
     const getRmaRes = context.salesGetRma(adminToken);
     assert.equal(getRmaRes.success, true);

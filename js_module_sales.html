@@ -73,7 +73,6 @@
             const selectIds = [
                 'contractFormCustomer',
                 'soFormCustomer',
-                'retFormCustomer',
                 'boFormCustomer',
                 'rebFormCustomer',
                 'rmaFormCustomer'
@@ -1572,6 +1571,7 @@
         function openSalesReturnsModal() {
             openSalesModal('salesReturnsModal');
             loadSalesReturns();
+            if (isSalesBackendMode()) loadReturnVendorDirectory().catch(() => {});
         }
 
         function loadSalesReturns() {
@@ -1643,7 +1643,7 @@
                     <td class="p-3 text-slate-700">${r.method}</td>
                     <td class="p-3 text-center">${badge}</td>
                     <td class="p-3 text-center">
-                        <button onclick="if(typeof showToast==='function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('in_phieu_tra_lai_hang_ban', { no: '${r.returnNo}' }) : 'In Phiếu trả lại hàng bán ${r.returnNo} Mẫu C41 - HD...', 'info');" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold text-[11px] border border-rose-200 transition cursor-pointer">
+                        <button onclick="printSalesReturnC41('${String(r.returnNo || '').replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold text-[11px] border border-rose-200 transition cursor-pointer">
                             ${salesT('sales_print_c41_button', "In C41")}
                         </button>
                     </td>
@@ -1659,24 +1659,114 @@
         }
 
         
+        function returnPrintPreferenceKey() {
+            return 'c41.printSource.' + (window.currentUser || 'default');
+        }
+        function rememberReturnPrintSource() {
+            localStorage.setItem(returnPrintPreferenceKey(), document.getElementById('retPrintSource').value);
+        }
+
+        const returnCodeInputClass = 'w-full min-w-0 p-1 border border-slate-200 rounded font-mono font-bold text-rose-700 text-xs';
+
+        function updateReturnProductSuggestions(input) {
+            const list = document.getElementById('retProductSuggestions');
+            if (!list) return;
+            const normalize = text => String(text || '').trim().toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+            const query = normalize(input.value);
+            const suggestions = new Map();
+            if (query.length >= 2) {
+                const exact = window.findProductFast?.(input.value);
+                const products = window.productCache?.length ? window.productCache : window.localProductCache || [];
+                function suggest(product) {
+                    const code = String(product.i || product.code || product.id || '').trim();
+                    if (code && !suggestions.has(code)) {
+                        suggestions.set(code, new Option(product.v || product.name || product.e || code, code));
+                    }
+                }
+                if (exact) suggest(exact);
+                for (const product of products) {
+                    if (suggestions.size >= 10) break;
+                    if ([product.i || product.code || product.id, product.b || product.barcode,
+                        product.v || product.name, product.e].some(value => normalize(value).includes(query))) {
+                        suggest(product);
+                    }
+                }
+            }
+            list.replaceChildren(...suggestions.values());
+        }
+
+        function handleReturnTableKey(event) {
+            const input = event.target;
+            const isProductSearch = input.id === 'retBarcodeInput' || input.matches('[data-new-return-code]');
+            if (isProductSearch && event.key === 'Enter') {
+                event.preventDefault();
+                if (!event.repeat && !input.readOnly) handleRetBarcodeEnter(input.value, input.id === 'retBarcodeInput' ? undefined : input);
+                return;
+            }
+            if (event.key !== 'ArrowDown' || input.tagName === 'SELECT') return;
+            if (isProductSearch && input.value.trim() && input.list?.options.length) return;
+            event.preventDefault();
+            openReturnProductRow();
+        }
+
+        function openReturnProductRow() {
+            const body = document.getElementById('retFormLinesBody');
+            let input = body.querySelector('[data-new-return-code]');
+            if (!input) {
+                if (!currentSalesReturnLines.length) body.replaceChildren();
+                const row = body.insertRow();
+                row.className = 'border-b border-slate-100';
+                const numberCell = row.insertCell();
+                numberCell.className = 'p-2 text-center text-slate-400 font-mono text-[11px]';
+                numberCell.textContent = currentSalesReturnLines.length + 1;
+                const cell = row.insertCell();
+                cell.className = 'p-2';
+                input = document.createElement('input');
+                input.dataset.newReturnCode = '1';
+                input.className = returnCodeInputClass;
+                input.placeholder = salesT('ma_hang', 'Mã hàng');
+                input.setAttribute('aria-label', input.placeholder);
+                input.setAttribute('list', 'retProductSuggestions');
+                input.addEventListener('input', () => updateReturnProductSuggestions(input));
+                input.addEventListener('focus', () => updateReturnProductSuggestions(input));
+                cell.append(input);
+                for (let column = 2; column < 13; column++) row.insertCell();
+            }
+            input.focus();
+        }
+
         function openCreateSalesReturnModal() {
+            showReturnSaveStatus('', false);
+            const printSource = document.getElementById('retPrintSource');
+            if (printSource) printSource.value = localStorage.getItem(returnPrintPreferenceKey()) === 'store' ? 'store' : 'system';
+            window.salesReturnRequestId = crypto.randomUUID();
+            window.currentSalesReturnOrigin = null;
             populateSalesCustomerSelects();
-            const nextIdx = salesReturnsData.length + 1;
-            const retNo = 'THB-2026-' + ('0000' + nextIdx).slice(-4);
+            document.getElementById('retFormCustomer').replaceChildren(new Option('—', ''));
+            const vendorName = document.getElementById('retVendorNameSearch');
+            if (vendorName) vendorName.value = '';
+            returnVendorSearchId++;
+            setReturnLookupStatus('retVendorStatus', '');
+            setReturnLookupStatus('retProductStatus', '');
+            const barcodeInput = document.getElementById('retBarcodeInput');
+            if (barcodeInput) barcodeInput.value = '';
             const today = (window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0];
 
             const noEl = document.getElementById('retFormNo');
             const badgeEl = document.getElementById('retModalCodeBadge');
             const dateEl = document.getElementById('retFormDate');
             const invEl = document.getElementById('retFormInvoiceRef');
+            const codeEl = document.getElementById('retFormCustomerCode');
             const staffEl = document.getElementById('retFormStaff');
             const reasonEl = document.getElementById('retFormReason');
             const qcNoteEl = document.getElementById('retFormQcNote');
 
-            if (noEl) noEl.value = retNo;
-            if (badgeEl) badgeEl.innerText = retNo;
+            if (noEl) noEl.value = '';
+            if (badgeEl) badgeEl.innerText = 'Đang tạo mã';
             if (dateEl) dateEl.value = today;
             if (invEl) invEl.value = '';
+            if (codeEl) codeEl.value = '';
             if (staffEl) staffEl.value =
                 (typeof window.getCurrentUserDisplayName === 'function' && window.getCurrentUserDisplayName()) ||
                 window.currentUser || 'admin';
@@ -1690,15 +1780,35 @@
             renderSalesReturnLines();
             recalcSalesReturnTotals();
             openSalesModal('salesCreateSalesReturnModal');
+            loadSalesReturnWarehouses(true);
+
+            if (isSalesBackendMode()) {
+                const token = getSalesSessionToken();
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (!res?.success) { if (badgeEl) badgeEl.innerText = res?.message || 'Lỗi tạo mã'; return; }
+                        if (noEl) noEl.value = res.data?.returnNo || '';
+                        if (badgeEl) badgeEl.innerText = res.data?.returnNo || '';
+                    })
+                    .withFailureHandler(() => {
+                        if (noEl) noEl.value = '';
+                        if (badgeEl) badgeEl.innerText = 'Lỗi tạo mã';
+                    })
+                    .salesGenerateReturnNo(token);
+            } else {
+                const nextIdx = salesReturnsData.length + 1;
+                const retNo = 'THB-' + today.substring(0, 4) + '-' + ('0000' + nextIdx).slice(-4);
+                if (noEl) noEl.value = retNo;
+                if (badgeEl) badgeEl.innerText = retNo;
+            }
         }
 
         function onRetCustomerChange() {
             const select = document.getElementById('retFormCustomer');
             if (!select) return;
             const selectedOpt = select.options[select.selectedIndex];
-            const custName = select.value;
-            const custObj = salesCustomersData.find(c => c.name === custName) || {};
-
+            const custObj = selectedOpt?.returnPartner || {};
+            const code = custObj.code || selectedOpt?.getAttribute('data-code') || '';
             const tax = custObj.taxId || selectedOpt?.getAttribute('data-tax') || '';
             const addr = custObj.address || selectedOpt?.getAttribute('data-address') || '';
             const contact = custObj.contact || selectedOpt?.getAttribute('data-contact') || custObj.name || '';
@@ -1708,12 +1818,22 @@
             const debt = custObj.debt || selectedOpt?.getAttribute('data-debt') || 0;
 
             const taxEl = document.getElementById('retCustomerTaxId');
+            const codeEl = document.getElementById('retFormCustomerCode');
             const addrEl = document.getElementById('retCustomerAddress');
             const contactEl = document.getElementById('retCustomerContact');
             const phoneEl = document.getElementById('retCustomerPhone');
             const emailEl = document.getElementById('retCustomerEmail');
             const debtEl = document.getElementById('retCustomerDebtInfo');
 
+            if (codeEl) codeEl.value = code;
+            const nameSearch = document.getElementById('retVendorNameSearch');
+            if (nameSearch && custObj.name) nameSearch.value = custObj.name;
+            if (currentSalesReturnLines.some(line => line.vendorCode !== code)) {
+                currentSalesReturnLines = [];
+                renderSalesReturnLines();
+                recalcSalesReturnTotals();
+                setReturnLookupStatus('retVendorStatus', 'Đã bỏ các dòng của NCC trước.');
+            }
             if (taxEl) taxEl.value = tax;
             if (addrEl) addrEl.value = addr;
             if (contactEl) contactEl.value = contact;
@@ -1722,39 +1842,237 @@
             if (debtEl) debtEl.value = `HM: ${fmtVND(credit)} / Nợ: ${fmtVND(debt)}`;
         }
 
-        function handleRetBarcodeEnter(val) {
-            const code = (val || '').trim();
-            if (!code) return;
-            addSalesReturnLine({
-                code: code,
-                name: 'Sản phẩm ' + code,
-                unit: 'Cái',
-                quantity: 1,
-                unitPrice: 0,
-                discountPercent: 0,
-                discountAmount: 0,
-                vatPercent: 8,
-                vatAmount: 0,
-                totalAmount: 0,
-                condition: 'RESTOCKED'
+        let returnVendorSearchId = 0;
+        let returnVendorDirectory;
+
+        function normalizeReturnVendorName(name) {
+            return String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+        }
+
+        function loadReturnVendorDirectory() {
+            const token = getSalesSessionToken();
+            if (returnVendorDirectory?.token === token && returnVendorDirectory.expires > Date.now()) {
+                return returnVendorDirectory.promise;
+            }
+            const directory = {token, expires: Infinity};
+            returnVendorDirectory = directory;
+            directory.promise = new Promise((resolve, reject) => {
+                const fail = err => {
+                    if (returnVendorDirectory === directory) returnVendorDirectory = null;
+                    reject(err);
+                };
+                google.script.run.withSuccessHandler(res => {
+                    if (!res?.success || !Array.isArray(res.data)) { fail(res); return; }
+                    const vendors = res.data.map(vendor => ({
+                        ...vendor, searchName: normalizeReturnVendorName(vendor.name)
+                    }));
+                    const byCode = new Map(vendors.map(vendor => [String(vendor.code).trim().toLowerCase(), vendor]));
+                    directory.expires = Date.now() + 5 * 60 * 1000;
+                    resolve({vendors, byCode});
+                }).withFailureHandler(fail).salesGetReturnVendors(token);
             });
+            return directory.promise;
+        }
+
+        function setReturnLookupStatus(id, message) {
+            const status = document.getElementById(id);
+            if (status) status.textContent = message;
+            else if (message) window.showToast?.(message, 'error');
+        }
+
+        function lookupSalesReturnCustomerByCode(code, byName = false, reportMissing = true) {
+            const query = String(code || '').trim();
+            const select = document.getElementById('retFormCustomer');
+            const previous = select.selectedOptions[0];
+            const requestId = ++returnVendorSearchId;
+            const current = () => requestId === returnVendorSearchId;
+            select.replaceChildren(new Option('—', ''));
+            setReturnLookupStatus('retVendorStatus', '');
+            if (!query) {
+                onRetCustomerChange();
+                return;
+            }
+            if (!isSalesBackendMode()) {
+                setReturnLookupStatus('retVendorStatus', 'Cần kết nối danh mục NCC.');
+                return;
+            }
+
+            const fail = err => {
+                if (current()) setReturnLookupStatus('retVendorStatus', err?.message || 'Không tìm thấy NCC.');
+            };
+            if (returnVendorDirectory?.expires === Infinity || !returnVendorDirectory) {
+                setReturnLookupStatus('retVendorStatus', 'Đang tải danh mục NCC…');
+            }
+            loadReturnVendorDirectory().then(directory => {
+                if (!current()) return;
+                const codeMatch = directory.byCode.get(query.toLowerCase());
+                const searchName = byName ? normalizeReturnVendorName(query) : '';
+                const vendors = byName
+                    ? directory.vendors.filter(vendor => vendor.searchName.includes(searchName))
+                    : codeMatch ? [codeMatch] : [];
+                if (!vendors.length) {
+                    if (reportMissing) fail();
+                    else setReturnLookupStatus('retVendorStatus', '');
+                    return;
+                }
+                vendors.forEach(vendor => {
+                    const option = new Option(vendor.name + ' (' + vendor.code + ')', vendor.name);
+                    option.dataset.code = vendor.code;
+                    option.returnPartner = vendor;
+                    select.add(option);
+                });
+                setReturnLookupStatus('retVendorStatus', '');
+                const existing = vendors.findIndex(vendor => vendor.code === previous?.dataset.code);
+                if (vendors.length === 1 || existing >= 0) {
+                    select.selectedIndex = existing >= 0 ? existing + 1 : 1;
+                    onRetCustomerChange();
+                } else {
+                    setReturnLookupStatus('retVendorStatus', 'Chọn một NCC trong danh sách kết quả.');
+                }
+            }).catch(fail);
+        }
+
+        function queueReturnVendorNameSearch(query) {
+            lookupSalesReturnCustomerByCode(query, true);
+        }
+
+        function lookupSalesReturnOrigin(ref) {
+            const normalizedRef = String(ref || '').trim();
+            window.currentSalesReturnOrigin = null;
+            if (!normalizedRef) return;
+            if (!isSalesBackendMode()) return;
+
+            const code = document.getElementById('retFormCustomerCode')?.value || '';
+            const token = getSalesSessionToken();
+            google.script.run
+                .withSuccessHandler(res => {
+                    if (!res || !res.success) {
+                        if (typeof showToast === 'function') showToast(res?.message || 'Không tìm thấy hóa đơn/SO gốc.', 'error');
+                        return;
+                    }
+                    const origin = res.data || {};
+                    window.currentSalesReturnOrigin = origin;
+                    if (!document.getElementById('retFormCustomerCode')?.value && origin.customerCode) {
+                        document.getElementById('retFormCustomerCode').value = origin.customerCode;
+                        lookupSalesReturnCustomerByCode(origin.customerCode);
+                    }
+                    if (typeof showToast === 'function') showToast(`Đã tải ${Array.isArray(origin.lines) ? origin.lines.length : 0} dòng hàng từ đơn gốc.`, 'success');
+                })
+                .withFailureHandler(err => {
+                    if (typeof showToast === 'function') showToast('Lỗi tra cứu đơn gốc: ' + (err?.message || err), 'error');
+                })
+                .salesLookupReturnOrigin({ invoiceRef: normalizedRef, customerCode: code }, token);
+        }
+
+        function loadSalesReturnWarehouses(forceReload) {
+            const select = document.getElementById('retFormBranch');
+            if (!select) return;
+            const current = select.value;
+
+            if (!isSalesBackendMode()) return;
+            select.innerHTML = '<option value="">Đang tải kho theo phân quyền...</option>';
+            google.script.run
+                .withSuccessHandler(res => {
+                    const warehouses = res && res.success && Array.isArray(res.data) ? res.data : [];
+                    if (warehouses.length === 0) {
+                        select.innerHTML = '<option value="">Không có kho trong phạm vi phân quyền</option>';
+                        return;
+                    }
+                    select.innerHTML = warehouses.map((warehouse, idx) => {
+                        const code = warehouse.warehouseCode || warehouse.code || warehouse.deptCode || '';
+                        const label = warehouse.label || warehouse.detailsStore || warehouse.storeName || code;
+                        const selected = current === code || (!current && idx === 0) ? 'selected' : '';
+                        return `<option data-dept="${escapeSalesCustomerHtml(warehouse.deptCode)}" value="${String(code).replace(/"/g, '&quot;')}" ${selected}>${String(label).replace(/</g, '&lt;')}</option>`;
+                    }).join('');
+                })
+                .withFailureHandler(err => {
+                    select.innerHTML = '<option value="">Không thể tải kho: ' + String(err?.message || err).replace(/</g, '&lt;') + '</option>';
+                })
+                .salesGetWarehouses(getSalesSessionToken());
+        }
+
+        function handleRetBarcodeEnter(val, rowInput) {
+            const code = (val || '').trim();
+            if (!code) { openReturnProductRow(); return; }
+
+            const partnerSelect = document.getElementById('retFormCustomer');
+            const input = rowInput || document.getElementById('retBarcodeInput');
+            if (input?.readOnly) return;
+            const partner = partnerSelect.selectedOptions[0]?.dataset.code;
+            if (!partner || partner !== document.getElementById('retFormCustomerCode').value.trim()) {
+                setReturnLookupStatus('retProductStatus', 'Hãy chọn nhà cung cấp trước khi thêm sản phẩm.');
+                return;
+            }
+            if (isSalesBackendMode()) {
+                const accept = item => {
+                    setReturnLookupStatus('retProductStatus', '');
+                    if (input) {
+                        input.value = '';
+                        updateReturnProductSuggestions(input);
+                    }
+                    addSalesReturnLine({
+                        vendorCode: partner,
+                        lineId: item.lineId || '',
+                        code: item.code || code,
+                        name: item.name || '',
+                        unit: item.unit || 'Cái',
+                        quantity: 1,
+                        unitPrice: Number(item.unitPrice) || 0,
+                        discountPercent: Number(item.discountPercent) || 0,
+                        discountAmount: 0,
+                        vatPercent: Number(item.vatPercent) || 0,
+                        vatAmount: 0,
+                        totalAmount: 0,
+                        condition: 'RESTOCKED'
+                    });
+                    if (rowInput) document.querySelector('#retFormLinesBody tr:last-child input')?.focus();
+                };
+                const hasOrigin = document.getElementById('retFormInvoiceRef')?.value.trim();
+                const cached = !hasOrigin && window.findProductFast?.(code);
+                if (cached) {
+                    const vendorIds = String(cached.vendorId || cached.vid || '').toUpperCase().split(/[,;|\n]/);
+                    const sku = cached.i || cached.code || cached.id;
+                    const price = Number(cached.pHN) || Number(cached.pHCM);
+                    const vat = String(cached.t || '').match(/\d+(?:[.,]\d+)?/);
+                    const name = cached.v || cached.name || cached.e;
+                    if (sku && name && price > 0 && vendorIds.some(id => id.trim() === partner.toUpperCase())) {
+                        const vatPercent = vat ? Number(vat[0].replace(',', '.')) : 0;
+                        accept({code: sku, name, unit: cached.u || cached.unit, unitPrice: price / (1 + vatPercent / 100), vatPercent});
+                        return;
+                    }
+                }
+                if (input) input.readOnly = true;
+                setReturnLookupStatus('retProductStatus', 'Đang kiểm tra mã hàng…');
+                const draft = window.salesReturnRequestId;
+                const origin = window.currentSalesReturnOrigin || {};
+                const token = getSalesSessionToken();
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (input) input.readOnly = false;
+                        if (draft !== window.salesReturnRequestId || partnerSelect.selectedOptions[0]?.dataset.code !== partner) return;
+                        if (!res || !res.success) {
+                            setReturnLookupStatus('retProductStatus', res?.message || 'Không tìm thấy mã hàng.');
+                            return;
+                        }
+                        accept(res.data || {});
+                    })
+                    .withFailureHandler(err => {
+                        if (input) input.readOnly = false;
+                        setReturnLookupStatus('retProductStatus', 'Lỗi tra cứu mã hàng: ' + (err?.message || err));
+                    })
+                    .salesLookupReturnProduct({
+                        itemCode: code, customerCode: partner,
+                        originOrderId: origin.orderId || ''
+                    }, token);
+                return;
+            }
+
+            showToast('Cần kết nối danh mục để kiểm tra sản phẩm theo nhà cung cấp.', 'warning');
         }
 
         function addSalesReturnLine(item) {
-            const line = item || {
-                code: 'SP-THB-' + (currentSalesReturnLines.length + 1),
-                name: 'Hàng trả lại ' + (currentSalesReturnLines.length + 1),
-                unit: 'Cái',
-                quantity: 1,
-                unitPrice: 0,
-                discountPercent: 0,
-                discountAmount: 0,
-                vatPercent: 8,
-                vatAmount: 0,
-                totalAmount: 0,
-                condition: 'RESTOCKED'
-            };
-            currentSalesReturnLines.push(line);
+            if (!item) { document.getElementById('retBarcodeInput')?.focus(); return; }
+            currentSalesReturnLines.push(item);
             renderSalesReturnLines();
             recalcSalesReturnTotals();
         }
@@ -1783,7 +2101,10 @@
             line.vatAmount = vat;
             line.totalAmount = afterDisc + vat;
 
+            const active = document.activeElement;
+            const cell = active?.closest('#retFormLinesBody td');
             renderSalesReturnLines();
+            if (cell) document.getElementById('retFormLinesBody').rows[idx]?.cells[cell.cellIndex]?.querySelector('input,select')?.focus();
             recalcSalesReturnTotals();
         }
 
@@ -1812,16 +2133,15 @@
                 <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                     <td class="p-2 text-center text-slate-400 font-mono text-[11px]">${idx + 1}</td>
                     <td class="p-2">
-                        <input type="text" value="${line.code || ''}" onchange="updateSalesReturnLine(${idx}, 'code', this.value)"
-                            list="soProductCodeDatalist"
-                            class="w-full p-1 border border-slate-200 rounded font-mono font-bold text-rose-700 text-xs">
+                        <input type="text" value="${escapeSalesCustomerHtml(line.code || '')}" readonly
+                            class="${returnCodeInputClass}">
                     </td>
                     <td class="p-2">
-                        <input type="text" value="${line.name || ''}" onchange="updateSalesReturnLine(${idx}, 'name', this.value)"
+                        <input type="text" value="${escapeSalesCustomerHtml(line.name || '')}" onchange="updateSalesReturnLine(${idx}, 'name', this.value)"
                             class="w-full p-1 border border-slate-200 rounded text-xs font-semibold text-slate-800">
                     </td>
                     <td class="p-2">
-                        <input type="text" value="${line.unit || 'Cái'}" onchange="updateSalesReturnLine(${idx}, 'unit', this.value)"
+                        <input type="text" value="${escapeSalesCustomerHtml(line.unit || 'Cái')}" onchange="updateSalesReturnLine(${idx}, 'unit', this.value)"
                             class="w-full p-1 border border-slate-200 rounded text-center text-xs">
                     </td>
                     <td class="p-2">
@@ -1910,115 +2230,316 @@
             if (vasCogsEl) vasCogsEl.innerText = fmtVND(Math.round((subtotal - discount) * 0.7));
         }
 
-        function printSalesReturnC41() {
+        function printSalesReturnC41(savedReturnNo) {
+            const printWindow = window.open('', '_blank', 'width=1050,height=760');
+            if (!printWindow) { showToast('Hãy cho phép cửa sổ bật lên để in phiếu.', 'error'); return; }
+            const printSavedDetail = (detail) => {
+                const header = detail?.header || {};
+                const lines = Array.isArray(detail?.lines) ? detail.lines : [];
+                if (!savedReturnNo && document.getElementById('retPrintSource')?.value === 'store') {
+                    const select = document.getElementById('retFormBranch');
+                    const deptCode = select.selectedOptions[0]?.dataset.dept;
+                    const fail = err => { printWindow.close(); showToast(err?.message || 'Không tải được thông tin cửa hàng.', 'error'); };
+                    if (!deptCode || !isSalesBackendMode()) { fail(); return; }
+                    google.script.run.withSuccessHandler(res => {
+                        if (!res?.success) { fail(res); return; }
+                        header.storeProfile = res.data;
+                        renderSalesReturnC41Print(header, lines, printWindow);
+                    }).withFailureHandler(fail).salesGetReturnStoreProfile({deptCode, warehouseCode: select.value}, getSalesSessionToken());
+                    return;
+                }
+                renderSalesReturnC41Print(header, lines, printWindow);
+            };
+
+            if (savedReturnNo && isSalesBackendMode()) {
+                google.script.run
+                    .withSuccessHandler(res => {
+                        if (!res || !res.success) {
+                            printWindow.close();
+                            if (typeof showToast === 'function') showToast(res?.message || 'Không thể tải phiếu để in.', 'error');
+                            return;
+                        }
+                        printSavedDetail(res.data);
+                    })
+                    .withFailureHandler(err => {
+                        printWindow.close();
+                        if (typeof showToast === 'function') showToast('Lỗi tải phiếu in: ' + (err?.message || err), 'error');
+                    })
+                    .salesGetReturnDetail({ returnNo: savedReturnNo }, getSalesSessionToken());
+                return;
+            }
+
             const no = (document.getElementById('retFormNo')?.value || '').trim();
             const customer = (document.getElementById('retFormCustomer')?.value || '').trim();
+            const customerCode = (document.getElementById('retFormCustomerCode')?.value || '').trim();
             const date = document.getElementById('retFormDate')?.value || ((window.ERPDateTime && window.ERPDateTime.getLocalDateKey) ? window.ERPDateTime.getLocalDateKey() : new Date().toISOString().split('T')[0]);
             const inv = (document.getElementById('retFormInvoiceRef')?.value || '').trim();
-            const total = parseFloat(document.getElementById('retFormAmount')?.value) || 0;
-            const compDef = (typeof window.getActiveCompanyDefaults === 'function') ? window.getActiveCompanyDefaults() : {};
-            const compTitle = compDef.companyName || compDef.brandShortName || 'DOANH NGHIỆP';
-            const compBrand = compDef.tradeName || compDef.brandShortName || 'Hệ thống Quản trị Doanh nghiệp';
+            printSavedDetail({
+                header: {
+                    returnNo: no,
+                    date: date,
+                    customerCode: customerCode,
+                    customer: customer,
+                    warehouseCode: document.getElementById('retFormBranch')?.value || '',
+                    customerTaxId: document.getElementById('retCustomerTaxId')?.value || '',
+                    customerAddress: document.getElementById('retCustomerAddress')?.value || '',
+                    invoiceRef: inv,
+                    reason: document.getElementById('retFormReason')?.value || '',
+                    amount: parseFloat(document.getElementById('retFormAmount')?.value) || 0
+                },
+                lines: (currentSalesReturnLines || []).map(line => ({
+                    code: line.code || '',
+                    name: line.name || '',
+                    batchNo: line.batchNo || '',
+                    unit: line.unit || 'Cái',
+                    quantity: Number(line.quantity) || 0,
+                    unitPrice: Number(line.unitPrice) || 0,
+                    discountPercent: Number(line.discountPercent) || 0,
+                    discountAmount: Number(line.discountAmount) || 0,
+                    vatPercent: Number(line.vatPercent) || 0,
+                    vatAmount: Number(line.vatAmount) || 0,
+                    totalAmount: Number(line.totalAmount) || 0
+                }))
+            });
+        }
 
+        function renderSalesReturnC41Print(header, lines, printWindow) {
+            const compDef = header.storeProfile || window.getActiveCompanyDefaults?.() || {};
+            const compTitle = compDef.companyName || compDef.brandShortName || 'DOANH NGHIỆP';
+            const compAddress = compDef.address || compDef.companyAddress || '';
+            const compTaxId = compDef.taxId || compDef.taxCode || '';
+            const compPhone = compDef.phone || '';
+            let subtotal = 0;
+            let discountTotal = 0;
+            let vatTotal = 0;
+            let grandTotal = 0;
+            const rowsHtml = (lines || []).map((line, idx) => {
+                const base = (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
+                const discount = Number(line.discountAmount) || (base * ((Number(line.discountPercent) || 0) / 100));
+                const afterDiscount = base - discount;
+                const vat = Number(line.vatAmount) || (afterDiscount * ((Number(line.vatPercent) || 0) / 100));
+                const total = Number(line.totalAmount) || (afterDiscount + vat);
+                subtotal += base;
+                discountTotal += discount;
+                vatTotal += vat;
+                grandTotal += total;
+                return `<tr>
+                    <td>${idx + 1}</td>
+                    <td>${escapeSalesCustomerHtml(line.code)}</td>
+                    <td>${escapeSalesCustomerHtml(line.batchNo)}</td>
+                    <td>${escapeSalesCustomerHtml(line.name)}</td>
+                    <td>${escapeSalesCustomerHtml(line.unit)}</td>
+                    <td class="num">${Number(line.quantity) || 0}</td>
+                    <td class="num">${Number(line.discountPercent) || 0}%</td>
+                    <td class="num">${fmtVND(Math.round(afterDiscount / (Number(line.quantity) || 1)))}</td>
+                    <td class="num">${fmtVND(Math.round(afterDiscount))}</td>
+                </tr>`;
+            }).join('');
+            if (!grandTotal) grandTotal = Number(header.amount) || 0;
+            if (!subtotal) subtotal = grandTotal - vatTotal + discountTotal;
             const printHtml = `
-                <div style="font-family: Arial, sans-serif; padding: 24px; color: #1e293b;">
-                    <div style="display: flex; justify-content: space-between; align-items: start; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 20px;">
-                        <div>
+                <html><head><title>Phiếu Trả Hàng C41 - ${escapeSalesCustomerHtml(header.returnNo)}</title><style>
+                    @page { size: A4 landscape; margin: 12mm; }
+                    body { font-family: Arial, sans-serif; color: #111827; font-size: 12px; }
+                    .top { display:flex; justify-content:space-between; border-bottom:1px solid #d1d5db; padding-bottom:10px; }
+                    .company { display:flex; align-items:center; gap:5mm; min-width:0; }
+                    .company img[data-company-print-logo] { width:25mm!important; height:25mm!important; max-width:none!important; max-height:none!important; margin:0!important; object-fit:contain; flex:none; }
+                    .company h2 { margin:0 0 4px; font-size:16px; }
+                    .company p,.top-right p { margin:2px 0; }
+                    .top-right { text-align:right; }
+                    h1 { text-align:center; margin:14px 0 4px; font-size:20px; }
+                    .sub { text-align:center; margin:0 0 14px; font-size:12px; }
+                    .meta { display:grid; grid-template-columns: 1.7fr 1fr; gap:18px; margin-bottom:12px; }
+                    .meta p { margin:4px 0; }
+                    table { width:100%; border-collapse:collapse; table-layout:fixed; }
+                    th,td { border:1px solid #9ca3af; padding:5px 4px; vertical-align:top; }
+                    th { background:#f3f4f6; text-align:center; }
+                    td.num { text-align:right; }
+                    .signatures { display:flex; justify-content:space-between; margin-top:28px; text-align:center; }
+                    .signature { width:23%; }
+                    .signature strong { display:block; margin-bottom:52px; }
+                    thead { display: table-header-group; } tr, .totals, .signatures { break-inside: avoid; }
+                    @media print { button { display:none; } }
+                </style></head><body>
+                    <div class="top">
+                        <div class="company">
                             ${window.getCompanyPrintLogoHtml?.() || ''}
-                            <h2 style="margin: 0; font-size: 18px; color: #0f172a;">${compTitle}</h2>
-                            <p style="margin: 4px 0; font-size: 12px; color: #64748b;">${compBrand}</p>
+                            <div><h2>${escapeSalesCustomerHtml(compTitle)}</h2>
+                            ${compDef.branchName && compDef.branchName !== compTitle ? '<p>' + escapeSalesCustomerHtml(compDef.branchName) + '</p>' : ''}
+                            <p>${escapeSalesCustomerHtml(compAddress)}</p>
+                            <p>${compTaxId ? 'MST: ' + escapeSalesCustomerHtml(compTaxId) : ''}${compPhone ? ' - ĐT: ' + escapeSalesCustomerHtml(compPhone) : ''}</p>
                         </div>
-                        <div style="text-align: right; font-size: 12px;">
-                            <p style="margin: 0; font-weight: bold;">Mẫu số C41 - HD</p>
-                            <p style="margin: 4px 0; color: #64748b;">(Ban hành theo TT 200/2014/TT-BTC)</p>
+                        </div>
+                        <div class="top-right">
+                            <p><strong>Mẫu số C41-HD</strong></p>
+                            <p>Kho: ${escapeSalesCustomerHtml(header.warehouseCode)}</p>
+                            <p>${escapeSalesCustomerHtml(header.date)}</p>
                         </div>
                     </div>
-                    <div style="text-align: center; margin-bottom: 20px;">
-                        <h1 style="margin: 0; font-size: 20px; font-weight: bold; color: #e11d48;">PHIẾU NHẬP LẠI HÀNG BÁN BỊ TRẢ LẠI</h1>
-                        <p style="margin: 6px 0; font-size: 12px;">Số: <b>${no}</b> - Ngày lập: ${date}</p>
+                    <h1>RETURN NOTE</h1>
+                    <p class="sub">(Phiếu trả hàng) - Số: <strong>${escapeSalesCustomerHtml(header.returnNo)}</strong></p>
+                    <div class="meta">
+                        <div>
+                            <p><strong>Customer Name:</strong> ${escapeSalesCustomerHtml(header.customer)}</p>
+                            <p><strong>Address:</strong> ${escapeSalesCustomerHtml(header.customerAddress)}</p>
+                            <p><strong>Tax code:</strong> ${escapeSalesCustomerHtml(header.customerTaxId)}</p>
+                            <p><strong>Notes:</strong> ${escapeSalesCustomerHtml(header.reason)}</p>
+                        </div>
+                        <div>
+                            <p><strong>Sale order / Invoice:</strong> ${escapeSalesCustomerHtml(header.invoiceRef)}</p>
+                            <p><strong>Return date:</strong> ${escapeSalesCustomerHtml(header.date)}</p>
+                            <p><strong>Customer code:</strong> ${escapeSalesCustomerHtml(header.customerCode)}</p>
+                        </div>
                     </div>
-                    <table style="width: 100%; font-size: 12px; margin-bottom: 16px; border-collapse: collapse;">
-                        <tr>
-                            <td style="padding: 4px 0; width: 140px; font-weight: bold;">Khách hàng hoàn trả:</td>
-                            <td style="padding: 4px 0;">${customer || 'Khách hàng đối tác'}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 4px 0; font-weight: bold;">Hóa đơn bán gốc / SO:</td>
-                            <td style="padding: 4px 0;">${inv || 'N/A'}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 4px 0; font-weight: bold;">Tổng tiền hoàn trả:</td>
-                            <td style="padding: 4px 0; font-weight: bold; color: #e11d48;">${fmtVND(total)}</td>
-                        </tr>
+                    <table>
+                        <thead><tr>
+                            <th style="width:34px">No</th><th style="width:82px">Item code</th><th style="width:70px">Batch No</th>
+                            <th>Item name</th><th style="width:48px">Unit</th><th style="width:48px">Qty</th>
+                            <th style="width:55px">Disc %</th><th style="width:82px">Final price</th><th style="width:92px">Amount</th>
+                        </tr></thead>
+                        <tbody>${rowsHtml || '<tr><td colspan="9" style="text-align:center">Không có dòng hàng</td></tr>'}</tbody>
+                        <tbody class="totals">
+                          <tr><td colspan="8">Tổng số tiền đã trừ chiết khấu</td><td class="num">${fmtVND(Math.round(subtotal-discountTotal))}</td></tr>
+                          <tr><td colspan="4">Chiết khấu: ${fmtVND(Math.round(discountTotal))}</td><td colspan="4">VAT / Thuế</td><td class="num">${fmtVND(Math.round(vatTotal))}</td></tr>
+                          <tr><td colspan="8"><strong>Tổng số tiền phải thanh toán</strong></td><td class="num"><strong>${fmtVND(Math.round(grandTotal))}</strong></td></tr>
+                        </tbody>
                     </table>
-                    <div style="display: flex; justify-content: space-between; margin-top: 40px; font-size: 12px; text-align: center;">
-                        <div><p style="font-weight: bold; margin-bottom: 50px;">Người Nhận Hàng</p><p>(Ký, họ tên)</p></div>
-                        <div><p style="font-weight: bold; margin-bottom: 50px;">Thủ Kho</p><p>(Ký, họ tên)</p></div>
-                        <div><p style="font-weight: bold; margin-bottom: 50px;">Kế Toán Trưởng</p><p>(Ký, họ tên)</p></div>
-                        <div><p style="font-weight: bold; margin-bottom: 50px;">Giám Đốc</p><p>(Ký, họ tên, đóng dấu)</p></div>
+                    <p>Bằng chữ: ${salesDocSoTienBangChu(Math.round(grandTotal))}</p>
+                    <div class="signatures">
+                        <div class="signature"><strong>Received by / Người nhận</strong><span>(Ký, họ tên)</span></div>
+                        <div class="signature"><strong>Delivered by / Người giao</strong><span>(Ký, họ tên)</span></div>
+                        <div class="signature"><strong>Warehouse Manager</strong><span>(Ký, họ tên)</span></div>
+                        <div class="signature"><strong>Logistics Manager</strong><span>(Ký, họ tên)</span></div>
                     </div>
-                </div>
-            `;
-            const w = window.open('', '_blank', 'width=850,height=700');
+                </body></html>`;
+            const w = printWindow;
             if (w) {
-                w.document.write('<html><head><title>Phiếu Trả Hàng C41 - ' + no + '</title></head><body>' + printHtml + '</body></html>');
+                w.document.write(printHtml);
                 w.document.close();
                 w.focus();
                 setTimeout(() => { w.print(); }, 250);
             }
         }
 
-        function saveSalesReturnForm() {
+        function showReturnSaveStatus(message, error = true) {
+            const status = document.getElementById('retSaveStatus');
+            if (!status) {
+                if (message) window.showToast?.(message, error ? 'error' : 'info');
+                return;
+            }
+            status.hidden = !message;
+            status.textContent = message;
+            status.classList.toggle('bg-rose-50', error);
+            status.classList.toggle('text-rose-800', error);
+            status.classList.toggle('bg-sky-50', !error);
+            status.classList.toggle('text-sky-800', !error);
+        }
+
+        async function saveSalesReturnForm(sourceButton = document.getElementById('retSaveButton')) {
+            if (sourceButton?.disabled) return;
             const no = (document.getElementById('retFormNo')?.value || '').trim();
-            const date = document.getElementById('retFormDate')?.value || new Date().toISOString().split('T')[0];
-            const customer = (document.getElementById('retFormCustomer')?.value || '').trim();
+            const date = document.getElementById('retFormDate')?.value;
+            const vendorSelect = document.getElementById('retFormCustomer');
+            const customer = (vendorSelect?.value || '').trim();
+            const selected = vendorSelect?.selectedOptions[0];
+            const customerCode = (document.getElementById('retFormCustomerCode')?.value || '').trim();
+            const warehouse = document.getElementById('retFormBranch');
             const inv = (document.getElementById('retFormInvoiceRef')?.value || '').trim();
             const amt = parseFloat(document.getElementById('retFormAmount')?.value) || 0;
             const method = document.getElementById('retFormMethod')?.value || 'Cấn trừ nợ TK 131';
             const status = document.getElementById('retFormStatus')?.value || 'RESTOCKED';
             const reason = (document.getElementById('retFormReason')?.value || '').trim();
 
-            if (!no || !customer) {
-                if (typeof showToast === 'function') showToast((typeof i18n !== 'undefined' && i18n.t) ? i18n.t('vui_long_nhap_so_phieu_tra_va_khach_hang') : 'Vui lòng nhập Số phiếu trả và Khách hàng!', 'error');
+            function showFormError(message, tab, field) {
+                showReturnSaveStatus(message);
+                switchRetTab(tab);
+                field?.focus();
+            }
+            if (!customer || !customerCode || selected?.dataset.code !== customerCode) {
+                showFormError('Hãy chọn nhà cung cấp trước khi lưu phiếu.', 1, document.getElementById('retFormCustomerCode'));
+                return;
+            }
+            if (!date) {
+                showFormError('Hãy chọn ngày trả hàng.', 1, document.getElementById('retFormDate'));
+                return;
+            }
+            if (!warehouse?.value) {
+                showFormError('Hãy chọn kho tiếp nhận.', 1, warehouse);
+                return;
+            }
+            if (!currentSalesReturnLines.length || currentSalesReturnLines.some(line => !(Number(line.quantity) > 0))) {
+                showFormError('Thêm ít nhất một mặt hàng và nhập số lượng trả lớn hơn 0 cho từng dòng.', 2, document.getElementById('retBarcodeInput'));
+                return;
+            }
+            if (!isSalesBackendMode()) {
+                showReturnSaveStatus('Cần kết nối Apps Script để lưu phiếu. Các dòng hàng vẫn còn trên biểu mẫu.');
                 return;
             }
 
             const ret = {
                 returnNo: no,
+                customerCode: customerCode,
                 customer: customer,
                 invoiceRef: inv,
+                originOrderId: inv,
                 amount: amt,
                 method: method,
                 status: status,
                 statusText: status === 'RESTOCKED' ? 'Đã nhập kho 1561' : 'Hủy do hỏng',
                 reason: reason,
-                date: date
+                date: date,
+                printSource: document.getElementById('retPrintSource')?.value || 'system',
+                deptCode: warehouse.selectedOptions[0]?.dataset.dept || '',
+                warehouseCode: document.getElementById('retFormBranch')?.value || '',
+                staffName: document.getElementById('retFormStaff')?.value || '',
+                qcNote: document.getElementById('retFormQcNote')?.value || '',
+                idempotencyKey: window.salesReturnRequestId,
+                customerAddress: document.getElementById('retCustomerAddress')?.value || '',
+                customerTaxId: document.getElementById('retCustomerTaxId')?.value || '',
+                lines: (currentSalesReturnLines || []).map(line => ({
+                    lineId: line.lineId || '',
+                    code: line.code || '',
+                    name: line.name || '',
+                    batchNo: line.batchNo || '',
+                    unit: line.unit || 'Cái',
+                    quantity: Number(line.quantity) || 0,
+                    unitPrice: Number(line.unitPrice) || 0,
+                    discountPercent: Number(line.discountPercent) || 0,
+                    vatPercent: Number(line.vatPercent) || 0,
+                    condition: line.condition || 'RESTOCKED'
+                }))
             };
 
-            if (isSalesBackendMode()) {
-                const token = getSalesSessionToken();
-                google.script.run
-                    .withSuccessHandler(res => {
-                        if (res && res.success) {
-                            if (typeof showToast === 'function') showToast(res.message, 'success');
-                            closeSalesModal('salesCreateSalesReturnModal');
-                            loadSalesReturns();
-                        } else {
-                            if (typeof showToast === 'function') showToast(res?.message || 'Lỗi lưu phiếu trả hàng.', 'error');
-                        }
-                    })
-                    .withFailureHandler(err => {
-                        if (typeof showToast === 'function') showToast('Lỗi máy chủ: ' + (err?.message || err), 'error');
-                    })
-                    .salesSaveReturn(ret, token);
-                return;
+            const token = getSalesSessionToken();
+            const draft = window.salesReturnRequestId;
+            const finish = window.ActionFeedback?.begin(sourceButton, {
+                label: 'Đang lưu phiếu trả…',
+                key: 'sales-return-save'
+            });
+            if (window.ActionFeedback && sourceButton && !finish) return;
+            if (!finish && sourceButton) sourceButton.disabled = true;
+            showReturnSaveStatus('Đang lưu phiếu trả hàng…', false);
+            try {
+                const res = await new Promise((resolve, reject) => {
+                    google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).salesSaveReturn(ret, token);
+                });
+                if (draft !== window.salesReturnRequestId) return;
+                if (!res?.success) {
+                    showReturnSaveStatus(res?.message || 'Không lưu được phiếu trả hàng.');
+                    return;
+                }
+                const savedNo = res.data?.header?.returnNo || '';
+                closeSalesModal('salesCreateSalesReturnModal');
+                window.showToast?.(savedNo ? 'Đã lưu phiếu ' + savedNo : 'Đã lưu phiếu trả hàng.', 'success');
+                loadSalesReturns();
+            } catch (err) {
+                if (draft === window.salesReturnRequestId) {
+                    showReturnSaveStatus('Không nhận được xác nhận lưu. Thử lại trên phiếu này. ' + (err?.message || err || ''));
+                }
+            } finally {
+                if (finish) finish();
+                else if (sourceButton) sourceButton.disabled = false;
             }
-
-            salesReturnsData.unshift(ret);
-            closeSalesModal('salesCreateSalesReturnModal');
-            renderSalesReturnsTable(salesReturnsData);
-            updateSalesReturnKpis();
-            if (typeof showToast === 'function') showToast('Đã lưu phiếu trả hàng ' + no, 'success');
         }
 
         // 5. ĐƠN HÀNG KHUNG (BLANKET ORDERS)
@@ -3094,8 +3615,15 @@
         window.filterSalesRmaTable = filterSalesRmaTable;
         window.exportSalesCustomersExcel = exportSalesCustomersExcel;
         window.exportSalesOrdersExcel = exportSalesOrdersExcel;
+        window.updateReturnProductSuggestions = updateReturnProductSuggestions;
+        window.handleReturnTableKey = handleReturnTableKey;
+        window.rememberReturnPrintSource = rememberReturnPrintSource;
         window.switchRetTab = switchRetTab;
         window.onRetCustomerChange = onRetCustomerChange;
+        window.queueReturnVendorNameSearch = queueReturnVendorNameSearch;
+        window.lookupSalesReturnCustomerByCode = lookupSalesReturnCustomerByCode;
+        window.lookupSalesReturnOrigin = lookupSalesReturnOrigin;
+        window.loadSalesReturnWarehouses = loadSalesReturnWarehouses;
         window.addSalesReturnLine = addSalesReturnLine;
         window.removeSalesReturnLine = removeSalesReturnLine;
         window.updateSalesReturnLine = updateSalesReturnLine;

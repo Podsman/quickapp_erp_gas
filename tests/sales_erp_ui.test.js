@@ -107,4 +107,35 @@ test('Sales ERP UI & Backend Compliance Suite', async (t) => {
         assert.ok(modalSalesHtml.includes('Nghị định 123/2020/NĐ-CP') || modalSalesHtml.includes('NĐ 123'), 'Decree 123 present');
         assert.ok(modalSalesHtml.includes('Thông tư 78/2021/TT-BTC') || modalSalesHtml.includes('TT 78') || modalSalesHtml.includes('TT78'), 'Circular 78 present');
     });
+
+    await t.test('7. Sales return C41 persistence and database lookup', () => {
+        assert.ok(modalSalesHtml.includes('id="retFormCustomerCode"'), 'Customer code input present');
+        assert.ok(modalSalesHtml.includes('lookupSalesReturnCustomerByCode'), 'Customer code lookup wired');
+        assert.ok(modalSalesHtml.includes('lookupSalesReturnOrigin'), 'Origin lookup wired');
+
+        assert.ok(jsSalesHtml.includes('.salesGetReturnVendors(token)'), 'Vendor code and name share one authenticated directory request');
+        assert.ok(modalSalesHtml.includes('id="retVendorNameSearch"'), 'Dedicated vendor name search');
+        assert.ok(jsSalesHtml.includes('.salesLookupReturnOrigin'), 'Origin lookup uses SalesOrders backend');
+        assert.ok(jsSalesHtml.includes('.salesLookupReturnProduct'), 'Barcode lookup uses database-backed product lookup');
+        assert.ok(jsSalesHtml.includes('.salesSaveReturn(ret, token)'), 'Return save uses backend endpoint');
+        assert.ok(jsSalesHtml.includes('.salesGetReturnDetail'), 'Print loads persisted return detail');
+
+        assert.ok(backendSalesGs.includes("name: 'SalesReturnLines'"), 'Dedicated return-lines sheet registered');
+        assert.ok(backendSalesGs.includes('function salesGetCustomerByCode'), 'Customer lookup endpoint present');
+        assert.ok(backendSalesGs.includes('function salesLookupReturnOrigin'), 'Origin lookup endpoint present');
+        assert.ok(backendSalesGs.includes('function salesLookupReturnProduct'), 'Product lookup endpoint present');
+        assert.ok(backendSalesGs.includes('function salesSaveReturn'), 'Persistent return save endpoint present');
+        assert.ok(backendSalesGs.includes('function salesGetReturnDetail'), 'Persisted detail endpoint present');
+        assert.ok(backendSalesGs.includes("throw new Error('VALIDATION_ERROR: Số lượng trả vượt quá"), 'Over-return validation present');
+        assert.ok(backendSalesGs.includes("'RECONCILIATION_REQUIRED'"), 'Warehouse reconciliation state present');
+        assert.ok(backendSalesGs.includes('function salesGetVendorByCode'), 'Vendor ID/Name lookup endpoint present');
+        assert.ok(backendSalesGs.includes("['vendor id', 'vendor code', 'supplier id', 'supplier code']"), 'Vendor master column matching present');
+        assert.ok(backendSalesGs.includes('function salesGetWarehouses'), 'Permission-scoped warehouse endpoint present');
+        assert.ok(jsSalesHtml.includes('.salesGetWarehouses(getSalesSessionToken())'), 'Warehouse select loads via backend');
+        assert.ok(modalSalesHtml.includes('handleRetBarcodeEnter(document.getElementById'), 'Add product button performs database barcode lookup');
+
+        assert.ok(jsSalesHtml.includes('RETURN NOTE'), 'C41/RETURN NOTE print title present');
+        assert.ok(jsSalesHtml.includes('Warehouse Manager'), 'C41 warehouse signature present');
+        assert.ok(jsSalesHtml.includes('Logistics Manager'), 'C41 logistics signature present');
+    });
 });
